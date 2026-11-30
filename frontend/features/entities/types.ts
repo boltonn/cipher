@@ -413,6 +413,8 @@ export interface GraphNode extends Omit<EntitySummary, "entityType"> {
   entityType: GraphNodeType;
   /** selectors only this actor owns: what "Consolidate selectors" folds into it */
   selectorCount?: number | null;
+  /** only for selector nodes */
+  selectorType?: SelectorType | null;
 }
 
 export interface GraphResponse {

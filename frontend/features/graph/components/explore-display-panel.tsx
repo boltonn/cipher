@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
@@ -18,6 +19,10 @@ import {
   type Choice,
 } from "@/features/graph/components/graph-controls";
 import { ConsolidateFigure } from "@/features/graph/components/info-figures";
+import {
+  countSelectorTypes,
+  SelectorTypeRows,
+} from "@/features/graph/components/selector-type-rows";
 import { RelationshipBullets } from "@/features/graph/components/relationship-bullets";
 import { CommunityLegend } from "@/features/graph/components/graph-legend";
 import type { LabelsMode } from "@/features/graph/components/network-canvas";
@@ -165,6 +170,10 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
     const type = attrs.entityType as string;
     counts.set(type, (counts.get(type) ?? 0) + 1);
   });
+  const selectorCounts = countSelectorTypes(
+    graph,
+    (node) => !props.hiddenIds.has(node) && !props.timeHiddenIds.has(node)
+  );
   const relCounts = new Map<string, number>();
   graph?.forEachEdge((_edge, attrs) => {
     const type = attrs.relationshipType as string;
@@ -182,13 +191,15 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
           label="All kinds"
           allOn={
             filters.includeEvents &&
-            filters.entityTypes.length === GRAPH_NODE_TYPES.length
+            filters.entityTypes.length === GRAPH_NODE_TYPES.length &&
+            filters.hiddenSelectorTypes.length === 0
           }
           noneOn={filters.entityTypes.length === 0 && !filters.includeEvents}
           onChange={(on) =>
             onFiltersChange({
               ...filters,
               entityTypes: on ? [...GRAPH_NODE_TYPES] : [],
+              hiddenSelectorTypes: on ? [] : filters.hiddenSelectorTypes,
               includeEvents: on,
             })
           }
@@ -201,25 +212,34 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
               ? filters.includeEvents && isShown(filters.entityTypes, type)
               : isShown(filters.entityTypes, type);
             return (
-              <ToggleRow
-                key={type}
-                checked={checked}
-                onCheckedChange={(on) =>
-                  isEvent
-                    ? onFiltersChange({
-                        ...filters,
-                        includeEvents: on,
-                        entityTypes: on
-                          ? withAll(filters.entityTypes, [type], true)
-                          : filters.entityTypes,
-                      })
-                    : set("entityTypes", toggled(filters.entityTypes, type))
-                }
-                icon={meta.Icon}
-                iconColor={meta.color}
-                label={`${meta.label}s`}
-                count={counts.get(type)}
-              />
+              <Fragment key={type}>
+                <ToggleRow
+                  checked={checked}
+                  onCheckedChange={(on) =>
+                    isEvent
+                      ? onFiltersChange({
+                          ...filters,
+                          includeEvents: on,
+                          entityTypes: on
+                            ? withAll(filters.entityTypes, [type], true)
+                            : filters.entityTypes,
+                        })
+                      : set("entityTypes", toggled(filters.entityTypes, type))
+                  }
+                  icon={meta.Icon}
+                  iconColor={meta.color}
+                  label={`${meta.label}s`}
+                  count={counts.get(type)}
+                />
+                {type === "selector" && (
+                  <SelectorTypeRows
+                    counts={selectorCounts}
+                    hidden={filters.hiddenSelectorTypes}
+                    disabled={!checked}
+                    onChange={(hidden) => set("hiddenSelectorTypes", hidden)}
+                  />
+                )}
+              </Fragment>
             );
           })}
         </div>

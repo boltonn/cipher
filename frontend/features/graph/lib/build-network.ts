@@ -83,12 +83,13 @@ export function buildNetwork({
     const radius = 8 + i * 0.12;
     const selectorType =
       node.entityType === "selector"
-        ? guessSelectorType(node.displayName)
+        ? (node.selectorType ?? guessSelectorType(node.displayName))
         : null;
     graph.addNode(node.id, {
       label: node.displayName,
       entityType: node.entityType,
       type: "entity",
+      selectorType,
       image: nodeGlyphUrl(node.entityType, selectorType),
       color: meta.color,
       x: Math.cos(angle) * radius,

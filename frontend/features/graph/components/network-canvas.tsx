@@ -3,6 +3,7 @@
 import type {
   GraphNodeType,
   RelationshipType,
+  SelectorType,
 } from "@/features/entities/types";
 import type {
   ColorMode,
@@ -85,6 +86,8 @@ export interface NetworkCanvasProps {
   multiIds: ReadonlySet<string>;
   /** the kinds of node drawn (empty = none) */
   visibleTypes: GraphNodeType[];
+  /** selector types hidden on the canvas (email, phone, ...) */
+  hiddenSelectorTypes?: readonly SelectorType[];
   /** empty = all relationship types visible */
   visibleRelTypes: RelationshipType[];
   labelsMode: LabelsMode;
@@ -118,6 +121,7 @@ interface CanvasState {
   timeWindow: TimeWindow | null;
   multiIds: ReadonlySet<string>;
   visibleTypes: GraphNodeType[];
+  hiddenSelectorTypes: readonly SelectorType[];
   visibleRelTypes: RelationshipType[];
   labelsMode: LabelsMode;
   colorMode: ColorMode;
@@ -137,8 +141,12 @@ function isNodeVisible(
   attrs: Record<string, unknown>
 ) {
   if (s.hiddenIds.has(node) || s.timeHiddenIds.has(node)) return false;
-  return s.visibleTypes.includes(attrs.entityType as GraphNodeType);
+  if (!s.visibleTypes.includes(attrs.entityType as GraphNodeType)) return false;
+  const selectorType = attrs.selectorType as SelectorType | null | undefined;
+  return !selectorType || !s.hiddenSelectorTypes.includes(selectorType);
 }
+
+const NO_SELECTOR_TYPES: readonly SelectorType[] = [];
 
 /** Frame the visible nodes. Positions come from graph attributes, not sigma's
  * display cache -- that holds raw graph coords between an attribute write and
@@ -205,6 +213,7 @@ export function NetworkCanvas({
   timeWindow,
   multiIds,
   visibleTypes,
+  hiddenSelectorTypes = NO_SELECTOR_TYPES,
   visibleRelTypes,
   labelsMode,
   labelDensity,
@@ -255,6 +264,7 @@ export function NetworkCanvas({
     timeWindow,
     multiIds,
     visibleTypes,
+    hiddenSelectorTypes,
     visibleRelTypes,
     labelsMode,
     colorMode,
@@ -275,6 +285,7 @@ export function NetworkCanvas({
       timeWindow,
       multiIds,
       visibleTypes,
+      hiddenSelectorTypes,
       visibleRelTypes,
       labelsMode,
       colorMode,
@@ -294,7 +305,11 @@ export function NetworkCanvas({
 
     sigma.refresh({ skipIndexation: true });
 
-    if (prev.hiddenIds !== hiddenIds || prev.visibleTypes !== visibleTypes) {
+    if (
+      prev.hiddenIds !== hiddenIds ||
+      prev.visibleTypes !== visibleTypes ||
+      prev.hiddenSelectorTypes !== hiddenSelectorTypes
+    ) {
       fit(sigma);
     } else if (selectedId && selectedId !== prev.selectedId) {
       // A canvas click may be the first half of a double-click (expand): hold the
@@ -311,6 +326,7 @@ export function NetworkCanvas({
     timeWindow,
     multiIds,
     visibleTypes,
+    hiddenSelectorTypes,
     visibleRelTypes,
     labelsMode,
     labelDensity,

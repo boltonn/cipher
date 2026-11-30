@@ -14,6 +14,7 @@ from cipher.datastores.postgres.tables.event_participant import EventParticipant
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
+from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.utils import any_of
 from cipher.names import is_role_address
 from cipher.schemas._base.exceptions import EntityNotFoundError
@@ -43,6 +44,7 @@ from cipher.schemas.graph.ontology import (
     GraphNodeType,
     RelationshipSource,
     RelationshipType,
+    SelectorType,
 )
 
 _MAX_DEPTH = 3
@@ -301,9 +303,22 @@ class PostgresGraphRepository(GraphRepository):
 
         nodes = await self._graph_nodes(visited)
         counts = await self._sole_selector_counts({n.id for n in nodes})
+        types = await self._selector_types({n.id for n in nodes if n.entity_type == GraphNodeType.SELECTOR})
         for node in nodes:
             node.selector_count = counts.get(node.id)
+            node.selector_type = types.get(node.id)
         return GraphResponse(nodes=nodes, edges=all_edges, truncated=len(all_edges) >= limit)
+
+    async def _selector_types(self, entity_ids: set[str]) -> dict[str, SelectorType]:
+        """Selector entity -> its selector type (email, phone, ...)."""
+        if not entity_ids:
+            return {}
+        rows = await self.session.execute(
+            select(SelectorTable.entity_id, SelectorTable.selector_type).where(
+                any_of(SelectorTable.entity_id, entity_ids)
+            )
+        )
+        return dict(rows.all())
 
     async def _sole_selector_counts(self, entity_ids: set[str]) -> dict[str, int]:
         """Actor -> how many selectors only it owns (what consolidation folds into it)."""

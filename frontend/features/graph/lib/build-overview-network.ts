@@ -45,7 +45,7 @@ export function buildOverviewNetwork(overview: GraphOverview): BuiltNetwork {
     const m = node.metrics;
     const selectorType =
       node.entityType === "selector"
-        ? guessSelectorType(node.displayName)
+        ? (node.selectorType ?? guessSelectorType(node.displayName))
         : null;
     const byImportance =
       NODE_MIN +
@@ -58,6 +58,7 @@ export function buildOverviewNetwork(overview: GraphOverview): BuiltNetwork {
       label: node.displayName,
       entityType: node.entityType,
       type: "entity",
+      selectorType,
       image: nodeGlyphUrl(node.entityType, selectorType),
       color: GRAPH_NODE_TYPE_META[node.entityType].color,
       x: m.x * POSITION_SCALE,

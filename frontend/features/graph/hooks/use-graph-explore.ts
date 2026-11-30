@@ -6,6 +6,7 @@ import {
   type EntityRelationship,
   type GraphNode,
   type GraphNodeType,
+  type SelectorType,
   type RelationshipType,
   type TraversalDirection,
 } from "@/features/entities/types";
@@ -24,6 +25,8 @@ import { useCallback, useMemo, useState } from "react";
 
 export interface GraphFilters {
   entityTypes: GraphNodeType[];
+  /** selector types hidden on the canvas (email, phone, ...); client-side only */
+  hiddenSelectorTypes: SelectorType[];
   relationshipTypes: RelationshipType[];
   minWeight: number;
   direction: TraversalDirection;
@@ -41,6 +44,7 @@ export interface GraphFilters {
 
 export const EMPTY_GRAPH_FILTERS: GraphFilters = {
   entityTypes: [...GRAPH_NODE_TYPES],
+  hiddenSelectorTypes: [],
   relationshipTypes: [...LAYER_TYPES],
   minWeight: 0,
   direction: "both",
@@ -137,7 +141,6 @@ export function useGraphExplore(datasetIds: string[]) {
       // nothing ticked: nothing to draw, so nothing to fetch
       enabled: datasetIds.length > 0 && filters.relationshipTypes.length > 0,
       staleTime: 30_000,
-      
     })),
   });
 
