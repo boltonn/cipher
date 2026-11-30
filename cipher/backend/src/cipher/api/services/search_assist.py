@@ -17,8 +17,8 @@ from pydantic_ai.settings import ModelSettings
 from cipher.api.agent import build_model, resolve_llm_settings
 from cipher.api.services.global_search import plan_query, read_query_filters
 from cipher.api.settings import Settings
-from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
-from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
+from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.mention import MentionRepository
 from cipher.names import (
     AddressAgreement,
     Level,
@@ -154,8 +154,8 @@ async def assist(
     *,
     record: SearchRecord,
     results: list[FileSearchResult],
-    entities: PostgresEntityRepository,
-    mentions: PostgresMentionRepository,
+    entities: EntityRepository,
+    mentions: MentionRepository,
 ) -> SearchAssist:
     """Answer (if a question) and suggest a narrower search, from the search's own top passages."""
     passages = _passages(results)
@@ -202,7 +202,7 @@ def _spellings(name: str) -> list[str]:
 
 
 async def name_choice(
-    *, name: str, dataset_id: str | None, entities: PostgresEntityRepository, mentions: PostgresMentionRepository
+    *, name: str, dataset_id: str | None, entities: EntityRepository, mentions: MentionRepository
 ) -> NameChoice | None:
     """What a typed name could mean, with the very likely ones ticked.
 
@@ -259,8 +259,8 @@ async def name_choice(
         entity_id: option.display_name for option in options if option.is_suggested for entity_id in option.entity_ids
     }
     owned = {
-        selector_id: (address, ticked[owner_id])
-        for owner_id, selector_id, address in await entities.owned_selectors(list(ticked))
+        selector.selector_id: (selector.display_name, ticked[selector.owner_id])
+        for selector in await entities.owned_selectors(list(ticked))
     }
     options += [
         NameOption(
@@ -276,17 +276,17 @@ async def name_choice(
     for row in await mentions.header_addresses_for_name(
         name=name, dataset_id=dataset_id, exclude_owner=anchor.id if anchor else None
     ):
-        agreement = address_name_agreement(row["address"], owner_names)
-        if row["entityId"] in owned or is_role_address(row["address"]) or agreement == AddressAgreement.CONFLICT:
+        agreement = address_name_agreement(row.address, owner_names)
+        if row.entity_id in owned or is_role_address(row.address) or agreement == AddressAgreement.CONFLICT:
             continue
         options.append(
             NameOption(
-                entity_ids=[row["entityId"]],
-                display_name=row["address"],
+                entity_ids=[row.entity_id],
+                display_name=row.address,
                 entity_type=EntityType.SELECTOR,
-                detail=f"{row['emailCount']} emails · "
-                + (f"linked to {row['linkedTo']}" if row["linkedTo"] else "not linked to anyone"),
-                is_suggested=not row["linkedTo"] and agreement == AddressAgreement.MATCH,
+                detail=f"{row.email_count} emails · "
+                + (f"linked to {row.linked_to}" if row.linked_to else "not linked to anyone"),
+                is_suggested=not row.linked_to and agreement == AddressAgreement.MATCH,
             )
         )
     return NameChoice(name=name, options=options) if options else None

@@ -1,3 +1,4 @@
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { organizationsService } from "@/features/organizations/api";
 import type {
   NameSuggestion,
@@ -45,6 +46,7 @@ export function useOrganizationSuggestions(unitId: string) {
 export function useResolveSuggestion() {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       candidateId,
       status,
@@ -106,6 +108,7 @@ export function useReviewNameSuggestion() {
     );
   return {
     accept: useMutation({
+      meta: KNOWLEDGE_MUTATION,
       mutationFn: (args: {
         suggestion: NameSuggestion;
         source: NameSuggestionChoice;
@@ -120,6 +123,7 @@ export function useReviewNameSuggestion() {
       onError,
     }),
     dismiss: useMutation({
+      meta: KNOWLEDGE_MUTATION,
       mutationFn: (suggestion: NameSuggestion) =>
         organizationsService.dismissNameSuggestion(
           suggestion.mentionRelationshipIds

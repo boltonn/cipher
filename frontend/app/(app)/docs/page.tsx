@@ -602,198 +602,6 @@ const ONTOLOGY_NODE_ATTRS = [
   "selector_type",
 ];
 
-const ONTOLOGY_ENTITIES: {
-  name: string;
-  description: string;
-  attributes: string[];
-}[] = [
-  {
-    name: "person",
-    description:
-      "Real-world individual of interest. Reuses the existing person table; the node bridges to it via entity.person_id, so faces stay reachable.",
-    attributes: [
-      "name",
-      "aliases[]",
-      "date_of_birth",
-      "sex",
-      "notes",
-      "tags[]",
-      "is_verified",
-      "source",
-    ],
-  },
-  {
-    name: "organization",
-    description:
-      "Company, agency, or unit. Sub-units (regional offices, subsidiaries) are themselves organizations linked with part_of / subsidiary_of.",
-    attributes: [
-      "legal_name",
-      "aliases[]",
-      "category",
-      "parent_id",
-      "country",
-      "notes",
-    ],
-  },
-  {
-    name: "location",
-    description:
-      "An address, a named place, or a geolocation from text or image EXIF. The point lives in the standalone PostGIS location table (the map viewer's source); the node bridges to it via entity.location_id.",
-    attributes: [
-      "address",
-      "latitude",
-      "longitude",
-      "geohash",
-      "source (name_mention | coordinate_mention | exif | geocoded | device_gps)",
-      "precision_m",
-      "country",
-      "admin_area",
-    ],
-  },
-  {
-    name: "selector",
-    description:
-      "A strong identifier that resolves to one thing. Its own node so it can carry mentions and edges -- one phone shared across three files is one node. Unique per (dataset, kind, normalized_value).",
-    attributes: [
-      "selector_type",
-      "raw_value",
-      "normalized_value",
-      "region_hint",
-    ],
-  },
-];
-
-const ONTOLOGY_SELECTOR_TYPES = [
-  "phone",
-  "email",
-  "ip",
-  "iban",
-  "bank_card",
-  "passport",
-  "national_id",
-  "imei",
-  "imsi",
-  "mac_address",
-  "social_handle",
-  "crypto_address",
-  "license_plate",
-  "domain",
-];
-
-const ONTOLOGY_RELATIONSHIPS: {
-  type: string;
-  from: string;
-  to: string;
-  symmetric?: boolean;
-  description: string;
-}[] = [
-  {
-    type: "has_selector",
-    from: "person · organization",
-    to: "selector",
-    description: "An actor uses this phone / email / passport / handle / IBAN.",
-  },
-  {
-    type: "member_of",
-    from: "person",
-    to: "organization",
-    description:
-      "Belongs to an organization (a club, gym, association, account). Produced from vCards and from membership emails (welcome, renewal, dues receipt) read by the events LLM pass, as suggestions.",
-  },
-  {
-    type: "employed_by",
-    from: "person",
-    to: "organization",
-    description:
-      "Employed by an organization (or one of its units); role in attributes. Produced from email signatures and email domains, as suggestions.",
-  },
-  {
-    type: "part_of",
-    from: "organization",
-    to: "organization",
-    description:
-      "A sub-unit (division, department, office) is part of a parent org; an org has at most one parent. Signature unit chains propose these.",
-  },
-  {
-    type: "subsidiary_of",
-    from: "organization",
-    to: "organization",
-    description: "An organization is a subsidiary of another.",
-  },
-  {
-    type: "located_in",
-    from: "person · organization · location",
-    to: "location",
-    description: "Located at / within a place.",
-  },
-
-  {
-    type: "emailed",
-    from: "person · organization · selector",
-    to: "(same)",
-    description:
-      "Sender emailed recipient (to/cc/bcc); weight = emails sent that way, a reply is its own edge back. Endpoints are the bare email selectors, so links exist before names are known.",
-  },
-  {
-    type: "called",
-    from: "person · organization · selector",
-    to: "(same)",
-    description:
-      "Caller phoned callee, from call records in a table; weight = calls placed that way.",
-  },
-  {
-    type: "messaged",
-    from: "person · organization · selector",
-    to: "(same)",
-    description:
-      "Sender messaged recipient (SMS, chat exports); weight = messages sent that way.",
-  },
-  {
-    type: "paid",
-    from: "person · organization · selector",
-    to: "(same)",
-    description:
-      "Payer transferred money to payee (bank exports); weight = payments that way, amounts on the edge.",
-  },
-  {
-    type: "family_of",
-    from: "person",
-    to: "person",
-    symmetric: true,
-    description: "Two people are family.",
-  },
-  {
-    type: "appears_in_photo_with",
-    from: "person",
-    to: "person",
-    symmetric: true,
-    description:
-      "Two people's faces appear in the same photo (confirmed or pending face matches); weight = shared photos.",
-  },
-  {
-    type: "co_mention_of",
-    from: "any",
-    to: "any",
-    symmetric: true,
-    description:
-      "Two entities are mentioned in the same chunk of text; weight = shared chunks. For co-occurrence-style knowledge graphs -- available, but no producer ships yet. Not walked by default graph traversal.",
-  },
-
-  {
-    type: "same_as",
-    from: "any",
-    to: "any",
-    symmetric: true,
-    description: "Two nodes asserted to be the same real-world thing.",
-  },
-  {
-    type: "owns",
-    from: "person · organization",
-    to: "any",
-    description: "An actor owns an asset, account, or other entity.",
-  },
-];
-
 // Analyst-facing resolution terms -- keep in sync with docs/glossary.md "Resolution workflow".
 const RESOLUTION_TERMS: [string, string][] = [
   [
@@ -1381,9 +1189,9 @@ export default function DocsPage() {
           every mention resolves to an entity: a bare place or facility name
           with no coordinates stays unresolved until it is geolocated. Full
           reference:{" "}
-          <span className="font-mono text-xs text-foreground">
-            docs/ontology.md
-          </span>
+          <Link href="/docs/ontology" className="text-primary hover:underline">
+            ontology
+          </Link>
           .
         </p>
 
@@ -1404,100 +1212,26 @@ export default function DocsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {ONTOLOGY_ENTITIES.map((e) => (
-            <Collapsible key={e.name}>
-              <div className="rounded-lg border border-border bg-white/[0.02]">
-                <CollapsibleTrigger className="group/trigger flex w-full items-center gap-2.5 px-3.5 py-3 text-left">
-                  <Box size={15} className="shrink-0 text-primary" />
-                  <span className="flex-1 font-mono text-[13px] text-foreground">
-                    {e.name}
-                  </span>
-                  <ChevronRight
-                    size={13}
-                    className="shrink-0 text-muted-foreground transition-transform group-data-[state=open]/trigger:rotate-90"
-                  />
-                </CollapsibleTrigger>
-                <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-none">
-                  <div className="border-t border-dashed border-border px-3.5 py-3">
-                    <p className="mb-2 text-xs text-muted-foreground">
-                      {e.description}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {e.attributes.map((a) => (
-                        <span
-                          key={a}
-                          className="rounded border border-border bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-cyan-400"
-                        >
-                          {a}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </CollapsibleContent>
-              </div>
-            </Collapsible>
-          ))}
-        </div>
-
-        <div className="mt-3 rounded-lg border border-border bg-white/[0.02] px-3.5 py-3">
-          <span className="font-mono text-[13px] text-foreground">
-            selector_type
-          </span>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {ONTOLOGY_SELECTOR_TYPES.map((k) => (
-              <span
-                key={k}
-                className="rounded border border-border bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-cyan-400"
-              >
-                {k}
-              </span>
-            ))}
+        <Link
+          href="/docs/ontology"
+          className="group flex items-center gap-4 rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/40"
+        >
+          <Share2 size={20} className="shrink-0 text-primary" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-foreground">
+              Ontology reference
+            </div>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              Every entity type and relationship type, grouped by meaning, each
+              with a description and a worked example: interaction, affiliation
+              and ownership, identity, family, co-occurrence, places and events.
+            </p>
           </div>
-        </div>
-
-        <div className="mt-5 mb-2 flex items-center gap-2">
-          <Workflow size={14} className="text-primary" />
-          <span className="text-xs font-semibold text-foreground">
-            Relationship types
-          </span>
-        </div>
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full min-w-[640px] text-left text-[12px]">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr className="border-b border-border">
-                <th className="px-3 py-2 font-semibold">type</th>
-                <th className="px-3 py-2 font-semibold">source</th>
-                <th className="px-3 py-2 font-semibold">dest</th>
-                <th className="px-3 py-2 font-semibold">description</th>
-              </tr>
-            </thead>
-            <tbody className="text-muted-foreground">
-              {ONTOLOGY_RELATIONSHIPS.map((r) => (
-                <tr
-                  key={r.type}
-                  className="border-b border-border/60 last:border-0"
-                >
-                  <td className="whitespace-nowrap px-3 py-2 font-mono text-foreground">
-                    {r.type}
-                    {r.symmetric && (
-                      <span className="ml-1.5 text-[11px] text-muted-foreground">
-                        ↔
-                      </span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 font-mono">
-                    {r.from}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 font-mono">
-                    {r.to}
-                  </td>
-                  <td className="px-3 py-2">{r.description}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          <ArrowRight
+            size={16}
+            className="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+          />
+        </Link>
       </section>
 
       <Separator />

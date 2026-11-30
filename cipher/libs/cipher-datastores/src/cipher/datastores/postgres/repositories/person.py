@@ -1,24 +1,26 @@
-from sqlalchemy import asc, delete, desc, exists, func, literal, or_, select, update
+from sqlalchemy import asc, delete, desc, exists, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.person import PersonRepository
 from cipher.datastores.postgres.repositories._merge import repoint_entity_references
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.person import PersonTable
+from cipher.datastores.postgres.utils import contains_pattern
+from cipher.datastores.postgres.vectors import nearest
+from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import SortOrder
+from cipher.schemas.identity.face import FACE_EMBEDDING_DIMENSION
 from cipher.schemas.identity.face_match import FaceMatchStatus
 from cipher.schemas.identity.person import (
-    PaginatedPersonSimilarityResponse,
     PaginatedPersonsResponse,
     Person,
     PersonCreate,
     PersonMergeResult,
     PersonMergeSuggestion,
     PersonSearchParameters,
-    PersonSimilarityResult,
-    PersonSimilaritySearchRequest,
     PersonSortField,
     PersonSource,
     PersonUpdate,
@@ -26,7 +28,7 @@ from cipher.schemas.identity.person import (
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
 
 
-class PostgresPersonRepository:
+class PostgresPersonRepository(PersonRepository):
     """Postgres datastore implementation for persons using SQLAlchemy."""
 
     def __init__(self, session: AsyncSession):
@@ -236,7 +238,7 @@ class PostgresPersonRepository:
         """Query persons with filtering, pagination, and sorting."""
         where_clause = []
         if request.query:
-            pattern = f"%{request.query}%"
+            pattern = contains_pattern(request.query)
             tag_matches = func.jsonb_array_elements_text(PersonTable.tags).table_valued("value")
             where_clause.append(
                 or_(
@@ -268,10 +270,15 @@ class PostgresPersonRepository:
                 .where(FaceTable.person_id == PersonTable.id, FaceTable.date_rejected.is_(None))
                 .scalar_subquery()
             )
-            order = [desc(PersonTable.is_verified), desc(is_named), desc(face_count), asc(PersonTable.name)]
+            order = [
+                desc(PersonTable.is_verified),
+                desc(is_named),
+                desc(face_count),
+                asc(PersonTable.name.collate("C")),
+            ]
         else:
             sort_column = {
-                PersonSortField.NAME: PersonTable.name,
+                PersonSortField.NAME: PersonTable.name.collate("C"),
                 PersonSortField.DATE_CREATED: PersonTable.date_created,
                 PersonSortField.DATE_UPDATED: PersonTable.date_updated,
             }[request.sort_by]
@@ -295,113 +302,62 @@ class PostgresPersonRepository:
             data=persons,
         )
 
-    async def search_similar_persons(self, request: PersonSimilaritySearchRequest) -> PaginatedPersonSimilarityResponse:
-        """Find candidate persons by KNN search against representative faces.
-
-        A person has no single centroid embedding: they match if the query
-        embedding is close to *any* of their representative faces. For each
-        person we keep only their single best-matching representative face
-        (via DISTINCT ON), then rank persons by that best match.
-        """
-        distance_expr = FaceTable.embedding.max_inner_product(request.embedding)
-
-        best_face_per_person = (
-            select(
-                FaceTable.person_id.label("person_id"),
-                FaceTable.id.label("face_id"),
-                (-distance_expr).label("similarity_score"),
-            )
-            .where(
-                FaceTable.is_representative.is_(True),
-                FaceTable.person_id.is_not(None),
-                FaceTable.embedding.is_not(None),
-            )
-            .distinct(FaceTable.person_id)
-            .order_by(FaceTable.person_id, asc(distance_expr))
-            .subquery()
-        )
-
-        stmt = select(
-            PersonTable,
-            best_face_per_person.c.face_id,
-            best_face_per_person.c.similarity_score,
-        ).join(best_face_per_person, PersonTable.id == best_face_per_person.c.person_id)
-        if request.min_similarity is not None:
-            stmt = stmt.where(best_face_per_person.c.similarity_score >= request.min_similarity)
-        stmt = stmt.order_by(desc(best_face_per_person.c.similarity_score)).limit(request.limit)
-
-        result = await self.session.execute(stmt)
-        rows = list(result.all())
-
-        persons = [
-            PersonSimilarityResult(
-                **Person.model_validate(person).model_dump(),
-                # Similarity is surfaced as a 0-1 "match strength", not a raw
-                # signed cosine value: floor negative cosine similarity to 0,
-                # and cap float32 rounding overshoot (e.g. 1.0000001192...) to 1.
-                similarity_score=max(0.0, min(1.0, similarity_score)),
-                matched_face_id=face_id,
-            )
-            for person, face_id, similarity_score in rows
-        ]
-
-        return PaginatedPersonSimilarityResponse(
-            total=len(persons),
-            page=1,
-            limit=request.limit,
-            data=persons,
-        )
-
     async def suggest_merge_candidates(
         self, *, person_id: str, min_similarity: float = 0.5, limit: int = 8
     ) -> list[PersonMergeSuggestion]:
-        """Other persons whose representative faces resemble this person's.
+        """Other persons whose representative faces resemble this person's, most similar first.
 
-        For every *other* person, take the strongest match between any of their
-        representative faces and any of this person's, keep those above
-        ``min_similarity``, and return them most-similar first -- the "did you
-        mean to merge these?" shortlist. Returns nothing if this person has no
-        representative face with an embedding.
+        For each of this person's representative faces, the nearest representative faces of other
+        persons (quantized shortlist, re-ranked exactly; `postgres/vectors.py`); each person keeps their
+        best similarity. Returns nothing if this person has no representative face with an embedding.
         """
+        settings = vector_search()
         mine = (
-            select(FaceTable.embedding.label("emb"))
-            .where(
-                FaceTable.person_id == person_id,
-                FaceTable.is_representative.is_(True),
-                FaceTable.embedding.is_not(None),
+            await self.session.execute(
+                select(FaceTable.embedding).where(
+                    FaceTable.person_id == person_id,
+                    FaceTable.is_representative.is_(True),
+                    FaceTable.embedding.is_not(None),
+                )
             )
-            .subquery()
-        )
-        # pgvector max_inner_product is the negative inner product; for the
-        # normalized face embeddings that is -cosine, so similarity = -distance
-        # and the closest pairing is the smallest (most negative) value.
-        distance = FaceTable.embedding.max_inner_product(mine.c.emb)
-        best = (
-            select(
-                FaceTable.person_id.label("person_id"),
-                func.min(distance).label("dist"),
+        ).scalars()
+        await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        others = [
+            FaceTable.is_representative.is_(True),
+            FaceTable.person_id.is_not(None),
+            FaceTable.person_id != person_id,
+        ]
+        best: dict[str, float] = {}
+        for embedding in mine:
+            vector = [float(x) for x in embedding]
+            distance = FaceTable.embedding.max_inner_product(vector)
+            window = nearest(
+                id_column=FaceTable.id,
+                embedding=FaceTable.embedding,
+                distance=distance,
+                query=vector,
+                dims=FACE_EMBEDDING_DIMENSION,
+                where=others,
+                limit=max(settings.window, limit),
+                oversample=settings.face_oversample,
             )
-            .where(
-                FaceTable.is_representative.is_(True),
-                FaceTable.embedding.is_not(None),
-                FaceTable.person_id.is_not(None),
-                FaceTable.person_id != person_id,
+            rows = await self.session.execute(
+                select(FaceTable.person_id, -distance).where(FaceTable.id.in_(window), distance <= -min_similarity)
             )
-            .group_by(FaceTable.person_id)
-            .subquery()
-        )
-        stmt = (
-            select(PersonTable, best.c.dist)
-            .join(best, PersonTable.id == best.c.person_id)
-            .where(best.c.dist <= -min_similarity)
-            .order_by(asc(best.c.dist))
-            .limit(limit)
-        )
-        rows = (await self.session.execute(stmt)).all()
+            for other_id, similarity in rows.tuples():
+                best[other_id] = max(best.get(other_id, similarity), similarity)
+        ranked = sorted(best.items(), key=lambda pair: (-pair[1], pair[0]))[:limit]
+        persons = {
+            row.id: row
+            for row in (
+                await self.session.execute(select(PersonTable).where(PersonTable.id.in_([p for p, _ in ranked])))
+            ).scalars()
+        }
         return [
             PersonMergeSuggestion(
-                **Person.model_validate(person).model_dump(),
-                similarity_score=max(0.0, min(1.0, -float(dist))),
+                **Person.model_validate(persons[other_id]).model_dump(),
+                similarity_score=max(0.0, min(1.0, float(similarity))),
             )
-            for person, dist in rows
+            for other_id, similarity in ranked
+            if other_id in persons
         ]

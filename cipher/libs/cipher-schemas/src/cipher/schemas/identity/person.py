@@ -4,7 +4,6 @@ from pydantic import Field, computed_field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams, PaginatedResponse, Sex
-from cipher.schemas.identity.face import FaceEmbedding
 
 
 class PersonSource(StrEnum):
@@ -156,38 +155,6 @@ class PaginatedPersonsResponse(PaginatedResponse):
     """Paginated response for persons."""
 
     data: list[Person] = Field(description="List of persons")
-
-
-class PersonSimilaritySearchRequest(BaseModel):
-    """Search request for persons whose representative faces match a query face.
-
-    A person matches if the query embedding is close enough to *any* of
-    their representative faces (see `Face.is_representative`) — there is no
-    single centroid embedding per person. Used by the matching pipeline to
-    find candidate identities for a newly detected face before creating a
-    FaceMatch for analyst review.
-    """
-
-    embedding: FaceEmbedding = Field(description="Face embedding to search")
-    min_similarity: float | None = Field(default=None, ge=0, le=1)
-    limit: int = Field(default=10, ge=1, le=100)
-
-
-class PersonSimilarityResult(Person):
-    """A person returned from a KNN search, carrying its best-matching similarity.
-
-    `similarity_score` and `matched_face_id` reflect whichever of the
-    person's representative faces was closest to the query embedding.
-    """
-
-    similarity_score: float = Field(ge=0, le=1, description="Similarity of the best-matching representative face")
-    matched_face_id: str = Field(description="ID of the representative face that produced this match")
-
-
-class PaginatedPersonSimilarityResponse(PaginatedResponse):
-    """Paginated response for person similarity search."""
-
-    data: list[PersonSimilarityResult] = Field(description="List of persons with similarity scores")
 
 
 class PersonMergeSuggestion(Person):

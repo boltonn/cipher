@@ -280,6 +280,20 @@ class PostgresEnrichmentRunRepository:
             row.progress = progress
             await self.session.commit()
 
+    async def pending_run(self, *, dataset_id: str, enrichment_type: str) -> EnrichmentRunTable | None:
+        """A queued or running step of this type on the dataset, if any (the newest)."""
+        stmt = (
+            select(EnrichmentRunTable)
+            .where(
+                EnrichmentRunTable.dataset_id == dataset_id,
+                EnrichmentRunTable.enrichment_type == enrichment_type,
+                EnrichmentRunTable.status.in_([RunStatus.QUEUED.value, RunStatus.RUNNING.value]),
+            )
+            .order_by(EnrichmentRunTable.date_created.desc())
+            .limit(1)
+        )
+        return (await self.session.execute(stmt)).scalar()
+
     async def latest_run(
         self, *, dataset_id: str, enrichment_type: str, status: str | None = None
     ) -> EnrichmentRunTable | None:

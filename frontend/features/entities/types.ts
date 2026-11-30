@@ -5,6 +5,7 @@ export const ENTITY_TYPES = [
   "organization",
   "location",
   "selector",
+  "group",
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
@@ -110,8 +111,7 @@ export const RELATIONSHIP_TYPES = [
   "hasSelector",
   "memberOf",
   "employedBy",
-  "partOf",
-  "subsidiaryOf",
+  "subOrgOf",
   "locatedIn",
   "emailed",
   "called",
@@ -120,7 +120,6 @@ export const RELATIONSHIP_TYPES = [
   "familyOf",
   "appearsInPhotoWith",
   "coMentionOf",
-  "sameAs",
   "owns",
   "participantIn",
 ] as const;
@@ -176,13 +175,41 @@ export interface OntologyRelationship {
   inverseLabel: string | null;
   description: string;
   roles: string[];
+  /** What `weight` counts; null = unweighted */
+  weight: string | null;
+  /** Not walked by default graph traversal */
+  isLowSignal: boolean;
+  examples: RelationshipExample[];
+}
+
+/** One worked example of an edge, for the ontology reference. */
+export interface RelationshipExample {
+  src: string;
+  srcType: GraphNodeType;
+  dst: string;
+  dstType: GraphNodeType;
+  note: string | null;
+}
+
+/** One entity type from `GET /entities/ontology`. */
+export interface OntologyEntityType {
+  entityType: EntityType;
+  label: string;
+  labelPlural: string;
+  description: string;
+  selectorTypes: SelectorType[];
+  mentionAttributes: string[];
+  examples: string[];
 }
 
 export interface Ontology {
   entityTypes: EntityType[];
+  entities: OntologyEntityType[];
   selectorTypes: SelectorType[];
   selectorSubtypes: Partial<Record<SelectorType, SelectorSubtype[]>>;
   relationships: OntologyRelationship[];
+  /** Edges computed at read time (participantIn) -- never stored or added by hand */
+  derivedRelationships: OntologyRelationship[];
 }
 
 export type TraversalDirection = "out" | "in" | "both";
@@ -204,10 +231,28 @@ export type EntitySource =
   | "faceClustering";
 export type EntityMatchStatus = "pending" | "confirmed" | "rejected";
 
+/** POST /entities/groups: an analyst-made group (a saved community, or people picked on the graph). */
+export interface GroupCreatePayload {
+  datasetId: string;
+  name: string;
+  description?: string;
+  memberIds: string[];
+  /** stored on each member edge, e.g. savedCommunity */
+  evidence?: string;
+}
+
+export interface GroupCreated {
+  entity: Entity;
+  /** people added as members; other kinds of node are skipped */
+  memberCount: number;
+}
+
 export interface Entity {
   id: string;
-  /** null for dataset-agnostic nodes such as a person bridge entity */
+  /** The dataset it was found in; null for analyst-made, reference and face-cluster entities. */
   datasetId: string | null;
+  /** Every dataset or deck it belongs to: a member of any one can see it. */
+  datasetIds: string[];
   entityType: EntityType;
   displayName: string;
   displayNameNormalized: string;
@@ -366,6 +411,8 @@ export interface EntityRelationship {
 /** A traversal node: an entity, or an event. Mirrors backend `GraphNode`. */
 export interface GraphNode extends Omit<EntitySummary, "entityType"> {
   entityType: GraphNodeType;
+  /** selectors only this actor owns: what "Consolidate selectors" folds into it */
+  selectorCount?: number | null;
 }
 
 export interface GraphResponse {

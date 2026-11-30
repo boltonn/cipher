@@ -68,6 +68,7 @@ class MentionTable(Base):
         nullable=False,
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
+        index=True,
     )
 
     __table_args__ = (

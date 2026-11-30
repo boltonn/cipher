@@ -15,12 +15,11 @@ import numpy as np
 from loguru import logger
 from pyselectors.extract import extract_selectors
 
-from cipher.api.deps.postgres import get_session
+from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.face import FaceRepository
+from cipher.datastores.base.global_search import GlobalSearchRepository
+from cipher.datastores.base.image import ImageRepository
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository
-from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
-from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
-from cipher.datastores.postgres.repositories.global_search import PostgresGlobalSearchRepository
-from cipher.datastores.postgres.repositories.image import PostgresImageRepository
 from cipher.names import Level, compare_names
 from cipher.schemas.content.image import ImageSimilarityResult, ImageSimilaritySearchRequest
 from cipher.schemas.content.results import PaginatedFileSearchResponse
@@ -353,12 +352,15 @@ async def run_overview(
     request: SearchRequest,
     dataset_ids: list[str] | None,
     chunks: ChunkRetrievalRepository,
-    images: PostgresImageRepository,
+    images: ImageRepository,
+    lookups: GlobalSearchRepository,
+    entities: EntityRepository,
+    faces: FaceRepository,
     text_model,
     image_model,
     budget_ms: int,
 ) -> tuple[OverviewLayout, dict[LaneName, Lane]]:
-    """Run every lane concurrently (three sessions: text, images, names) and lay out the page.
+    """Run every lane concurrently (text, images, names) and lay out the page.
 
     Each lane embeds its own query, so name lookups never wait on model inference, and the
     budget covers inference too.
@@ -397,27 +399,28 @@ async def run_overview(
         return Lane(items=items[:IMAGE_PREVIEW], total=len(items), total_is_exact=len(items) < IMAGE_CANDIDATES)
 
     async def name_lanes() -> dict[LaneName, Lane]:
-        async with get_session() as session:
-            lookups = PostgresGlobalSearchRepository(session=session)
-            entity_query = plan.entity_query
-            out: dict[LaneName, Lane] = {}
-            if len(query) >= MIN_NAME_QUERY:
-                out[LaneName.FILES] = await _timed(
-                    _files(lookups, query, dataset_ids, filters.filetype_groups), budget_s, LaneName.FILES
+        entity_query = plan.entity_query
+        out: dict[LaneName, Lane] = {}
+        if len(query) >= MIN_NAME_QUERY:
+            out[LaneName.FILES] = await _timed(
+                lookups.files_by_name(query=query, dataset_ids=dataset_ids, filetype_groups=filters.filetype_groups),
+                budget_s,
+                LaneName.FILES,
+            )
+            date_from, date_to = filters.datetime_range()
+            out[LaneName.EVENTS] = await _timed(
+                lookups.events_by_title(query=query, date_from=date_from, date_to=date_to), budget_s, LaneName.EVENTS
+            )
+            out[LaneName.PLACES] = await _timed(lookups.places_by_name(query=query), budget_s, LaneName.PLACES)
+        if len(entity_query) >= MIN_NAME_QUERY:
+            out[LaneName.ENTITIES] = matched = await _timed(
+                _entities(entities, entity_query), budget_s, LaneName.ENTITIES
+            )
+            if plan.kind != QueryKind.SELECTOR and (not wants or "image" in wants):
+                out[LaneName.FACES] = await _timed(
+                    _faces(faces, entity_query, matched.items, dataset_ids), budget_s, LaneName.FACES
                 )
-                out[LaneName.EVENTS] = await _timed(_events(lookups, query, filters), budget_s, LaneName.EVENTS)
-                out[LaneName.PLACES] = await _timed(_places(lookups, query), budget_s, LaneName.PLACES)
-            if len(entity_query) >= MIN_NAME_QUERY:
-                out[LaneName.ENTITIES] = entities = await _timed(
-                    _entities(PostgresEntityRepository(session=session), entity_query), budget_s, LaneName.ENTITIES
-                )
-                if plan.kind != QueryKind.SELECTOR and (not wants or "image" in wants):
-                    out[LaneName.FACES] = await _timed(
-                        _faces(PostgresFaceRepository(session=session), entity_query, entities.items, dataset_ids),
-                        budget_s,
-                        LaneName.FACES,
-                    )
-            return out
+        return out
 
     text, image, names = await asyncio.gather(
         _timed(text_lane(), budget_s, LaneName.TEXT),
@@ -431,7 +434,7 @@ async def run_overview(
 async def images_matching_text(
     *,
     text: str,
-    images: PostgresImageRepository,
+    images: ImageRepository,
     image_model,
     dataset_ids: list[str] | None,
     date_from: datetime | None = None,
@@ -470,13 +473,13 @@ async def images_matching_text(
     return [image for image in result.data if image.id in visible]
 
 
-async def _entities(repo: PostgresEntityRepository, query: str) -> Lane:
+async def _entities(repo: EntityRepository, query: str) -> Lane:
     items = await repo.search_by_name(dataset_id=None, query=query, limit=ENTITY_PREVIEW)
     return Lane(items=items, total=len(items), total_is_exact=len(items) < ENTITY_PREVIEW)
 
 
 async def _faces(
-    repo: PostgresFaceRepository, query: str, entities: list[EntitySearchResult], dataset_ids: list[str] | None
+    repo: FaceRepository, query: str, entities: list[EntitySearchResult], dataset_ids: list[str] | None
 ) -> Lane:
     """Faces of the people the query names (assigned or pending a match), best quality first."""
     person_ids = [
@@ -495,21 +498,3 @@ async def _faces(
         )
     )
     return Lane(items=result.data, total=result.total)
-
-
-async def _files(repo: PostgresGlobalSearchRepository, query: str, dataset_ids, filetype_groups) -> Lane:
-    items, total, exact = await repo.files_by_name(
-        query=query, dataset_ids=dataset_ids, filetype_groups=filetype_groups
-    )
-    return Lane(items=items, total=total, total_is_exact=exact)
-
-
-async def _events(repo: PostgresGlobalSearchRepository, query: str, filters) -> Lane:
-    date_from, date_to = filters.datetime_range()
-    items, total, exact = await repo.events_by_title(query=query, date_from=date_from, date_to=date_to)
-    return Lane(items=items, total=total, total_is_exact=exact)
-
-
-async def _places(repo: PostgresGlobalSearchRepository, query: str) -> Lane:
-    items, total, exact = await repo.places_by_name(query=query)
-    return Lane(items=items, total=total, total_is_exact=exact)

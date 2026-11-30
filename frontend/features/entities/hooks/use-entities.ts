@@ -1,8 +1,10 @@
 "use client";
 
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { entitiesService, mentionsService } from "@/features/entities/api";
 import type {
   EntityCreatePayload,
+  GroupCreatePayload,
   EntitySearchParameters,
   EntityType,
   EntityUpdatePayload,
@@ -156,6 +158,7 @@ export function useRelationshipSuggestions(entityId: string | undefined) {
 export function useResolveRelationshipSuggestion() {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       id,
       status,
@@ -197,6 +200,7 @@ export function useEntityRelatedInfinite(
 export function useCreateEntity(onSuccess?: (id: string) => void) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: EntityCreatePayload) =>
       entitiesService.create(payload),
     onSuccess: (entity) => {
@@ -206,9 +210,20 @@ export function useCreateEntity(onSuccess?: (id: string) => void) {
   });
 }
 
+export function useCreateGroup() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: (payload: GroupCreatePayload) =>
+      entitiesService.createGroup(payload),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["entities"] }),
+  });
+}
+
 export function useUpdateEntity(entityId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: EntityUpdatePayload) =>
       entitiesService.update(entityId, payload),
     onSuccess: () => {
@@ -218,12 +233,37 @@ export function useUpdateEntity(entityId: string, onSuccess?: () => void) {
   });
 }
 
+/** Add entities to a dataset or deck you're a member of, so its members can see them. */
+export function useAttachEntities(onSuccess?: (attached: number) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: ({ entityIds, datasetId }: { entityIds: string[]; datasetId: string }) =>
+      entitiesService.attach(entityIds, datasetId),
+    onSuccess: ({ attached }) => {
+      qc.invalidateQueries({ queryKey: ["entities"] });
+      onSuccess?.(attached);
+    },
+  });
+}
+
+/** Take an entity off a dataset or deck (refused while it has mentions there). */
+export function useDetachEntity(entityId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: (datasetId: string) => entitiesService.detach(entityId, datasetId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["entities"] }),
+  });
+}
+
 export function useUpdateEntityDetail(
   entityId: string,
   onSuccess?: () => void
 ) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (detail: Record<string, unknown>) =>
       entitiesService.updateDetail(entityId, detail),
     onSuccess: () => {
@@ -247,6 +287,7 @@ export function useAttachSelector(
 ) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: SelectorLinkPayload) =>
       entitiesService.attachSelector(entityId, payload),
     onSuccess: (result) => {
@@ -365,6 +406,7 @@ export function useLinkSelector(
     predicate: isSelectorListQuery,
   };
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: async ({
       selector,
       moveFrom = [],
@@ -443,6 +485,7 @@ function isSelectorListQuery(query: { queryKey: readonly unknown[] }) {
 export function useDetachSelector(entityId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (selectorId: string) =>
       entitiesService.detachSelector(entityId, selectorId),
     onSuccess: () => {
@@ -459,6 +502,7 @@ export function useDetachSelector(entityId: string, onSuccess?: () => void) {
 export function useDeleteEntity(onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       entityId,
       discardMentions,
@@ -491,6 +535,7 @@ export function useCreateRelationship(
 ) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: {
       datasetId?: string;
       dstEntityId: string;

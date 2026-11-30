@@ -1,11 +1,23 @@
 from datetime import UTC, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, false as sa_false, text as sa_text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    false as sa_false,
+    func,
+    text as sa_text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.vectors import quantized_index
 
 # CLIR multilingual text embedding (Jina). Kept local to the table like
 # IMAGE_EMBEDDING_DIMENSION; must match the model the embed pipeline uses.
@@ -30,6 +42,11 @@ class ChunkTable(Base):
     """
 
     __tablename__ = "chunk"
+
+    date_updated: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )
+    """When the row last changed (set by the `cipher_touch` trigger); read models sync from it."""
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
 
@@ -78,13 +95,7 @@ class ChunkTable(Base):
         Index("ix_chunk_dataset_date_content", "dataset_id", sa_text("date_content DESC NULLS LAST")),
         # covers browse's distinct-file total as an index-only scan
         Index("ix_chunk_dataset_group_file", "dataset_id", "filetype_group", "file_id"),
-        Index(
-            "ix_chunk_embedding_hnsw",
-            "embedding",
-            postgresql_using="hnsw",
-            postgresql_with={"m": 16, "ef_construction": 64},
-            postgresql_ops={"embedding": "vector_cosine_ops"},
-        ),
+        quantized_index("ix_chunk_embedding_bq", column="embedding", dims=CHUNK_EMBEDDING_DIMENSION),
         Index("ix_chunk_text_tsv", "text_tsv", postgresql_using="gin"),
         Index("ix_chunk_summary_sha256", "sha256", postgresql_where=sa_text("is_summary")),
     )

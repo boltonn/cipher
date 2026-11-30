@@ -24,6 +24,11 @@ class AnalyzerName(StrEnum):
     UKRAINIAN = "ukrainian"
     CHINESE = "chinese"
     ICU = "icu"
+    TRANSLIT = "translit"
+    ARABIC = "arabic"
+    PERSIAN = "persian"
+    FRENCH = "french"
+    SPANISH = "spanish"
     AUTOCOMPLETE = "autocomplete"
     PHONE = "phone"
 
@@ -47,9 +52,6 @@ STEMMER_EN: dict = {"type": "stemmer", "language": "english"}
 STOP_FILTER_RU: dict = {"type": "stop", "stopwords": "_russian_"}
 STEMMER_RU: dict = {"type": "stemmer", "language": "russian"}
 
-# Ukrainian has no built-in ES stopword list. Snowball handles the morphology;
-# for production supply a custom stopwords_path file.
-STEMMER_UK: dict = {"type": "snowball", "language": "Ukrainian"}
 
 # ICU normalizer — unicode NFKC + case folding.
 # Handles ligatures, compatibility characters, fullwidth forms, etc.
@@ -85,12 +87,12 @@ RUSSIAN_ANALYZER: dict = {
     "filter": ["lowercase", "stop_ru", "stemmer_ru"],
 }
 
-# Ukrainian — snowball stemmer (no built-in ES language support).
-# ICU normalizer runs first to normalize Cyrillic variants before stemming.
+# Ukrainian — ICU-normalized, not stemmed: Elasticsearch has no built-in Ukrainian stemmer (Snowball
+# has none either). Morphological stemming needs the `analysis-ukrainian` plugin.
 UKRAINIAN_ANALYZER: dict = {
     "type": "custom",
-    "tokenizer": "standard",
-    "filter": ["icu_normalizer", "lowercase", "stemmer_uk"],
+    "tokenizer": "icu_tokenizer",
+    "filter": ["icu_normalizer", "lowercase"],
 }
 
 # Chinese — smartcn plugin, HMM-based tokenizer for simplified + traditional.
@@ -104,6 +106,14 @@ ICU_ANALYZER: dict = {
     "type": "custom",
     "tokenizer": "icu_tokenizer",
     "filter": ["icu_normalizer", "icu_folding", "lowercase"],
+}
+
+# Transliterated — any script to Latin ASCII, so "Болтон", "Bólton" and "bolton" share tokens.
+TRANSLIT_FILTER: dict = {"type": "icu_transform", "id": "Any-Latin; Latin-ASCII"}
+TRANSLIT_ANALYZER: dict = {
+    "type": "custom",
+    "tokenizer": "icu_tokenizer",
+    "filter": ["icu_normalizer", "translit", "icu_folding", "lowercase"],
 }
 
 # Autocomplete — edge ngrams at index time, standard tokenization at query time.
@@ -157,7 +167,6 @@ _REGISTRY: dict[AnalyzerName, dict] = {
         "analyzer": {"ukrainian_analyzer": UKRAINIAN_ANALYZER},
         "filter": {
             "icu_normalizer": ICU_NORMALIZER_FILTER,
-            "stemmer_uk": STEMMER_UK,
         },
     },
     AnalyzerName.CHINESE: {
@@ -173,6 +182,19 @@ _REGISTRY: dict[AnalyzerName, dict] = {
             "icu_folding": ICU_FOLDING_FILTER,
         },
     },
+    AnalyzerName.TRANSLIT: {
+        "analyzer": {"translit_analyzer": TRANSLIT_ANALYZER},
+        "filter": {
+            "icu_normalizer": ICU_NORMALIZER_FILTER,
+            "translit": TRANSLIT_FILTER,
+            "icu_folding": ICU_FOLDING_FILTER,
+        },
+    },
+    # Built-in language analyzers (stemming + stop words), no plugin needed.
+    AnalyzerName.ARABIC: {"analyzer": {"arabic_analyzer": {"type": "arabic"}}},
+    AnalyzerName.PERSIAN: {"analyzer": {"persian_analyzer": {"type": "persian"}}},
+    AnalyzerName.FRENCH: {"analyzer": {"french_analyzer": {"type": "french"}}},
+    AnalyzerName.SPANISH: {"analyzer": {"spanish_analyzer": {"type": "spanish"}}},
     AnalyzerName.AUTOCOMPLETE: {
         "analyzer": {
             "autocomplete_index": AUTOCOMPLETE_INDEX_ANALYZER,

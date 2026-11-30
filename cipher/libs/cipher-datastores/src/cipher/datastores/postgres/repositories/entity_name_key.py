@@ -14,11 +14,11 @@ exact value, not by name.
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, distinct, func, or_, select, tuple_
+from sqlalchemy import delete, distinct, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cipher.datastores.postgres.tables.entity import EntityTable
+from cipher.datastores.postgres.tables.entity import EntityTable, resolvable_in
 from cipher.datastores.postgres.tables.entity_name_key import EntityNameKeyTable
 from cipher.names import entity_keys
 from cipher.schemas.graph.ontology import EntityType
@@ -132,7 +132,7 @@ class PostgresEntityNameKeyRepository:
 
         where = [key_pair.in_(pairs), key_pair.not_in(hot)]
         if not cross_dataset:
-            where.append(or_(EntityTable.dataset_id == dataset_id, EntityTable.dataset_id.is_(None)))
+            where.append(resolvable_in(dataset_id))
         if entity_type is not None:
             where.append(EntityTable.entity_type == entity_type)
         if exclude_entity_id is not None:

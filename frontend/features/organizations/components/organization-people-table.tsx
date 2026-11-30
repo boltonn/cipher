@@ -22,8 +22,6 @@ const label = (value: string) => humanize(value);
 const RELATIONSHIP_OPTIONS: RelationshipType[] = [
   "employedBy",
   "memberOf",
-  "emailed",
-  "coMentionOf",
   "owns",
 ];
 const SOURCE_OPTIONS: RelationshipSource[] = [

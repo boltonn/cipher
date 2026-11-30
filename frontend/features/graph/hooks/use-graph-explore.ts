@@ -1,17 +1,22 @@
 "use client";
 
 import { entitiesService } from "@/features/entities/api";
-import type {
-  EntityRelationship,
-  GraphNode,
-  GraphNodeType,
-  RelationshipType,
-  TraversalDirection,
+import {
+  GRAPH_NODE_TYPES,
+  type EntityRelationship,
+  type GraphNode,
+  type GraphNodeType,
+  type RelationshipType,
+  type TraversalDirection,
 } from "@/features/entities/types";
-import { buildNetwork, neighbourhood } from "@/features/graph/lib/build-network";
+import {
+  buildNetwork,
+  neighbourhood,
+} from "@/features/graph/lib/build-network";
 import { shortestPath } from "@/features/graph/lib/graph-analytics";
 import type { LayoutKind } from "@/features/graph/lib/graph-layouts";
 import { edgeInWindow, toTimeWindow } from "@/features/graph/lib/time-window";
+import { LAYER_TYPES } from "@/features/graph/lib/relationship-layers";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { apiErrorCode } from "@/lib/api-errors";
 import { useQueries } from "@tanstack/react-query";
@@ -25,15 +30,26 @@ export interface GraphFilters {
   /** ISO timestamps bounding when a dated edge must have been active; client-side only */
   dateFrom: string | undefined;
   dateTo: string | undefined;
+  /** consolidate selectors: draw each address / phone with a single owner as that person or organization */
+  rollUp: boolean;
+  /** with rollUp: owners whose own selectors are drawn separately anyway */
+  unrolledIds: string[];
+  includeEvents: boolean;
+  /** show unowned noreply@ / info@ style addresses */
+  showAutomated: boolean;
 }
 
 export const EMPTY_GRAPH_FILTERS: GraphFilters = {
-  entityTypes: [],
-  relationshipTypes: [],
+  entityTypes: [...GRAPH_NODE_TYPES],
+  relationshipTypes: [...LAYER_TYPES],
   minWeight: 0,
   direction: "both",
   dateFrom: undefined,
   dateTo: undefined,
+  rollUp: true,
+  unrolledIds: [],
+  includeEvents: false,
+  showAutomated: false,
 };
 
 export type ColorMode = "type" | "community";
@@ -52,9 +68,18 @@ const NO_IDS: string[] = [];
  * page navigation (localStorage) so opening an entity doesn't lose the canvas.
  */
 export function useGraphExplore(datasetIds: string[]) {
-  const [storedSeedIds, setSeedIds] = useLocalStorageState<string[]>("graph:seedIds", NO_IDS);
-  const [storedExpandedIds, setExpandedIds] = useLocalStorageState<string[]>("graph:expandedIds", NO_IDS);
-  const [hiddenList, setHiddenList] = useLocalStorageState<string[]>("graph:hiddenIds", NO_IDS);
+  const [storedSeedIds, setSeedIds] = useLocalStorageState<string[]>(
+    "graph:seedIds",
+    NO_IDS
+  );
+  const [storedExpandedIds, setExpandedIds] = useLocalStorageState<string[]>(
+    "graph:expandedIds",
+    NO_IDS
+  );
+  const [hiddenList, setHiddenList] = useLocalStorageState<string[]>(
+    "graph:hiddenIds",
+    NO_IDS
+  );
   const hiddenIds = useMemo(() => new Set(hiddenList), [hiddenList]);
   const [filters, setFilters] = useState<GraphFilters>(EMPTY_GRAPH_FILTERS);
 
@@ -88,35 +113,59 @@ export function useGraphExplore(datasetIds: string[]) {
         filters.direction,
         relTypesKey,
         filters.minWeight,
+        filters.rollUp,
+        filters.unrolledIds.join(","),
+        filters.includeEvents,
+        filters.showAutomated,
       ] as const,
       queryFn: () =>
         entitiesService.getGraph(id, {
           depth: 1,
           direction: filters.direction,
-          types: filters.relationshipTypes.length
-            ? filters.relationshipTypes
-            : undefined,
+          // every type ticked = no filter (the server also leaves out low-signal ones then)
+          types:
+            filters.relationshipTypes.length === LAYER_TYPES.length
+              ? undefined
+              : filters.relationshipTypes,
           minWeight: filters.minWeight || undefined,
           limit: HOP_LIMIT,
+          rollUp: filters.rollUp,
+          unrolledIds: filters.rollUp ? filters.unrolledIds : undefined,
+          includeEvents: filters.includeEvents,
+          hideRoleAddresses: !filters.showAutomated,
         }),
-      enabled: datasetIds.length > 0,
+      // nothing ticked: nothing to draw, so nothing to fetch
+      enabled: datasetIds.length > 0 && filters.relationshipTypes.length > 0,
       staleTime: 30_000,
+      
     })),
   });
 
   const isLoading = results.some((r) => r.isLoading);
+  /** any fetch in flight, first load or refresh */
+  const isFetching = results.some((r) => r.isFetching);
   // Remembered ids of entities that no longer exist (deleted, or a rebuilt database) drop off the canvas.
-  const missingKey = fetchIds.filter((_, i) => apiErrorCode(results[i]?.error) === "notFound").join(",");
+  const missingKey = fetchIds
+    .filter((_, i) => apiErrorCode(results[i]?.error) === "notFound")
+    .join(",");
   const seedIds = useMemo(
-    () => (missingKey ? storedSeedIds.filter((id) => !missingKey.split(",").includes(id)) : storedSeedIds),
+    () =>
+      missingKey
+        ? storedSeedIds.filter((id) => !missingKey.split(",").includes(id))
+        : storedSeedIds,
     [storedSeedIds, missingKey]
   );
   const expandedIds = useMemo(
-    () => (missingKey ? storedExpandedIds.filter((id) => !missingKey.split(",").includes(id)) : storedExpandedIds),
+    () =>
+      missingKey
+        ? storedExpandedIds.filter((id) => !missingKey.split(",").includes(id))
+        : storedExpandedIds,
     [storedExpandedIds, missingKey]
   );
   // any other failure: with nothing built the page shows the error rather than "No connections"
-  const isError = results.some((r) => r.isError && apiErrorCode(r.error) !== "notFound");
+  const isError = results.some(
+    (r) => r.isError && apiErrorCode(r.error) !== "notFound"
+  );
   // Stable-ish signature so the expensive merge + layout only re-runs on new data.
   const dataSig = results.map((r) => r.dataUpdatedAt ?? 0).join(",");
 
@@ -139,7 +188,7 @@ export function useGraphExplore(datasetIds: string[]) {
   const seedSet = useMemo(() => new Set(seedIds), [seedIds]);
   const expandedSet = useMemo(() => new Set(expandedIds), [expandedIds]);
 
-  const built = useMemo(() => {
+  const fresh = useMemo(() => {
     if (merged.nodes.length === 0) return null;
     return buildNetwork({
       nodes: merged.nodes,
@@ -152,10 +201,18 @@ export function useGraphExplore(datasetIds: string[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `pinned` read at build time but must not retrigger a rebuild on drag
   }, [merged, seedSet, expandedSet, layout, relayoutNonce]);
 
+  // While a changed setting refetches every node from scratch there is briefly nothing to
+  // draw; keep showing the last graph (dimmed, with a badge) instead of a blank canvas.
+  const [shown, setShown] = useState(fresh);
+  if (fresh && fresh !== shown) setShown(fresh);
+  const built = fresh ?? (isFetching ? shown : null);
+
   const addSeed = useCallback(
     (id: string) => {
       setSeedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-      setHiddenList((prev) => (prev.includes(id) ? prev.filter((h) => h !== id) : prev));
+      setHiddenList((prev) =>
+        prev.includes(id) ? prev.filter((h) => h !== id) : prev
+      );
     },
     [setSeedIds, setHiddenList]
   );
@@ -177,7 +234,8 @@ export function useGraphExplore(datasetIds: string[]) {
   );
 
   const expandMany = useCallback(
-    (ids: string[]) => setExpandedIds((prev) => [...new Set([...prev, ...ids])]),
+    (ids: string[]) =>
+      setExpandedIds((prev) => [...new Set([...prev, ...ids])]),
     [setExpandedIds]
   );
   const expand = useCallback((id: string) => expandMany([id]), [expandMany]);
@@ -200,7 +258,9 @@ export function useGraphExplore(datasetIds: string[]) {
   const isolateMany = useCallback(
     (ids: string[]) => {
       if (!built) return;
-      const keep = new Set(ids.flatMap((id) => [...neighbourhood(built.graph, id)]));
+      const keep = new Set(
+        ids.flatMap((id) => [...neighbourhood(built.graph, id)])
+      );
       setHiddenList(built.graph.filterNodes((n) => !keep.has(n)));
     },
     [built, setHiddenList]
@@ -298,10 +358,9 @@ export function useGraphExplore(datasetIds: string[]) {
     const shown = (id: string) =>
       !hiddenIds.has(id) &&
       !timeHiddenIds.has(id) &&
-      (!filters.entityTypes.length ||
-        filters.entityTypes.includes(
-          graph.getNodeAttribute(id, "entityType") as GraphNodeType
-        ));
+      filters.entityTypes.includes(
+        graph.getNodeAttribute(id, "entityType") as GraphNodeType
+      );
     return {
       nodes: graph.filterNodes(shown).length,
       edges: graph.filterEdges(
@@ -335,6 +394,7 @@ export function useGraphExplore(datasetIds: string[]) {
     setFilters,
     built,
     isLoading,
+    isFetching,
     isError,
     nodeCount: built?.nodeCount ?? 0,
     edgeCount: built?.edgeCount ?? 0,

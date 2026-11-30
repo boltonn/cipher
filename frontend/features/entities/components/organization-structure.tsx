@@ -1,5 +1,6 @@
 "use client";
 
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { Button } from "@/components/ui/button";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
@@ -19,14 +20,14 @@ const ADD: Record<
   AddKind,
   { label: string; pick: EntityType; relationshipType: RelationshipType; fromOrg: boolean; Icon: LucideIcon }
 > = {
-  child: { label: "sub-unit", pick: "organization", relationshipType: "partOf", fromOrg: false, Icon: GitBranchPlus },
+  child: { label: "sub-unit", pick: "organization", relationshipType: "subOrgOf", fromOrg: false, Icon: GitBranchPlus },
   location: { label: "location", pick: "location", relationshipType: "locatedIn", fromOrg: true, Icon: MapPinPlus },
   person: { label: "person", pick: "person", relationshipType: "employedBy", fromOrg: false, Icon: UserRoundPlus },
 };
 
 /**
  * An organization's hierarchy: its parent chain, sub-units (divisions, offices, branches),
- * locations and people -- all read from `partOf` / `locatedIn` / `employedBy` / `memberOf`
+ * locations and people -- all read from `subOrgOf` / `locatedIn` / `employedBy` / `memberOf`
  * edges. The parent itself is set in Edit (an organization has at most one).
  */
 export function OrganizationStructure({ entityId, entityName }: { entityId: string; entityName: string }) {
@@ -34,6 +35,7 @@ export function OrganizationStructure({ entityId, entityName }: { entityId: stri
   const [adding, setAdding] = useState<AddKind | null>(null);
   const qc = useQueryClient();
   const add = useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({ kind, otherId }: { kind: AddKind; otherId: string }) => {
       const { relationshipType, fromOrg } = ADD[kind];
       const [src, dst] = fromOrg ? [entityId, otherId] : [otherId, entityId];

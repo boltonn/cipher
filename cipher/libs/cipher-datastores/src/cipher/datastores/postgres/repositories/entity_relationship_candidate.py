@@ -4,6 +4,7 @@ from sqlalchemy import asc, delete, desc, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.relationship_candidate import RelationshipCandidateRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import (
@@ -21,7 +22,7 @@ from cipher.schemas.graph.entity_relationship import (
 from cipher.schemas.graph.ontology import RelationshipSource, RelationshipType
 
 
-class PostgresRelationshipCandidateRepository:
+class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
     """Postgres datastore for proposed edges awaiting review."""
 
     def __init__(self, session: AsyncSession):
@@ -85,7 +86,7 @@ class PostgresRelationshipCandidateRepository:
         stmt = (
             select(EntityRelationshipCandidateTable)
             .where(*where)
-            .order_by(order)
+            .order_by(order, EntityRelationshipCandidateTable.id)
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
         )
@@ -127,7 +128,7 @@ class PostgresRelationshipCandidateRepository:
 
         # read before anything below commits (the parent setter does), which would expire `row`
         candidate = RelationshipCandidate.model_validate(row)
-        if review.status == RelationshipCandidateStatus.CONFIRMED and row.relationship_type == RelationshipType.PART_OF:
+        if review.status == RelationshipCandidateStatus.CONFIRMED and row.relationship_type == RelationshipType.SUB_ORG_OF:
             # an organization has one parent: route through the detail row that owns it (cycle-checked)
             from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 

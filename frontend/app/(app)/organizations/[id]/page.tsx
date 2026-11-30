@@ -1,5 +1,6 @@
 "use client";
 
+import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
 import type {
   DataTableFilters,
   DataTableSortOrder,
@@ -281,6 +282,7 @@ export default function OrganizationPage({
               {entity.notes}
             </p>
           )}
+          <EntityDatasets entityId={entity.id} datasetIds={entity.datasetIds} />
           <div className="grid max-w-5xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4">
             {stats.map((s) => (
               <Link
@@ -442,7 +444,7 @@ export default function OrganizationPage({
                 size="sm"
                 className="h-7 gap-1.5 text-xs font-medium text-primary hover:text-primary"
               >
-                <Link href={`/entities/${id}/graph`}>
+                <Link href={`/graph?seed=${id}`}>
                   <Network size={13} /> Full graph
                 </Link>
               </Button>

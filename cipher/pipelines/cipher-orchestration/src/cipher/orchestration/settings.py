@@ -4,7 +4,9 @@ from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 
 from cipher.datastores.elasticsearch.config import ElasticsearchConfig
+from cipher.datastores.neo4j.config import Neo4jConfig
 from cipher.datastores.postgres.config import PostgresConfig
+from cipher.datastores.registry import DatastoreConfig
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE
 from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.settings import BaseServiceSettings
@@ -22,9 +24,13 @@ class Settings(BaseServiceSettings):
     postgres: PostgresConfig | None = Field(None, description="Postgres configuration object")
     elasticsearch: ElasticsearchConfig | None = Field(None, description="Elasticsearch configuration object")
     retrieval: RetrievalConfig = Field(
-        default_factory=RetrievalConfig, description="Chunk-search backend (RETRIEVAL__*)"
+        default_factory=RetrievalConfig, description="Chunk-search tuning (RETRIEVAL__*)"
     )
     search: SearchConfig = Field(default_factory=SearchConfig, description="Global search (SEARCH__*)")
+    neo4j: Neo4jConfig | None = Field(None, description="Neo4j connection, for `sync-graph` (NEO4J__*)")
+    datastore: DatastoreConfig = Field(
+        default_factory=DatastoreConfig, description="Backend serving each repository's reads (DATASTORE__*)"
+    )
 
     text_embedding_model_dir: Path | None = Field(default=None, alias="TEXT_EMBEDDING_MODEL_DIR")
     text_embedding_model_device: ModelDevice = Field(default=ModelDevice.CPU, alias="TEXT_EMBEDDING_MODEL_DEVICE")

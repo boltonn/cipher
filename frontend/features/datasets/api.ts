@@ -7,6 +7,7 @@ import type {
   DatasetStatsResponse,
   DatasetSummary,
   DatasetUpdate,
+  DeckCreate,
   EnrichmentProgress,
   SweepRun,
 } from "@/features/datasets/types";
@@ -74,6 +75,10 @@ const datasetService = {
     const { data } = await apiClient.get<DatasetProfile>("/datasets/profile", {
       params: { datasetIds },
     });
+    return data;
+  },
+  createDeck: async (payload: DeckCreate): Promise<Dataset> => {
+    const { data } = await apiClient.post<Dataset>("/datasets/decks", payload);
     return data;
   },
   getUsers: async (id: string): Promise<User[]> => {
@@ -297,5 +302,18 @@ export function useDatasetProfile(datasetIds: string[]) {
     queryKey: ["datasets", "profile", datasetIds],
     queryFn: () => datasetService.getProfile(datasetIds),
     staleTime: 5 * 60_000,
+  });
+}
+
+/** Create a deck; you become its first member. */
+export function useCreateDeck(onSuccess?: (deck: Dataset) => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: DeckCreate) => datasetService.createDeck(payload),
+    onSuccess: (deck) => {
+      queryClient.invalidateQueries({ queryKey: ["datasets"] });
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      onSuccess?.(deck);
+    },
   });
 }

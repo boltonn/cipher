@@ -28,19 +28,21 @@ from cipher.api.agent import (
     resolve_llm_settings,
 )
 from cipher.api.deps.access import DatasetAccessDep
-from cipher.api.deps.elasticsearch import TextChunkDatastoreDep
+from cipher.api.deps.datastores import (
+    ChunkRetrievalRepositoryDep,
+    EntityRepositoryDep,
+    EventRepositoryDep,
+    ExtractedTextRepositoryDep,
+    FileRepositoryDep,
+    GraphRepositoryDep,
+    ImageRepositoryDep,
+    MentionRepositoryDep,
+    PersonRepositoryDep,
+)
 from cipher.api.deps.postgres import (
     DatasetDatastoreDep,
     DatasetProfileDatastoreDep,
-    EntityDatastoreDep,
     EntityMatchDatastoreDep,
-    EventDatastoreDep,
-    ExtractedTextDatastoreDep,
-    FileDatastoreDep,
-    GraphDatastoreDep,
-    ImageDatastoreDep,
-    MentionDatastoreDep,
-    PersonDatastoreDep,
 )
 from cipher.api.settings import Settings
 from cipher.schemas.interaction.chat import ChatAutonomy, RelevanceJudgments
@@ -121,20 +123,20 @@ class _TracebackVercelAIAdapter(VercelAIAdapter[ChatDeps, str]):
 async def chat(
     request: Request,
     access: DatasetAccessDep,
-    chunks: TextChunkDatastoreDep,
+    chunks: ChunkRetrievalRepositoryDep,
     embedding_model: TextEmbeddingModelDep,
     image_model: ImageEmbeddingModelDep,
-    persons: PersonDatastoreDep,
+    persons: PersonRepositoryDep,
     datasets: DatasetDatastoreDep,
     dataset_profiles: DatasetProfileDatastoreDep,
-    images: ImageDatastoreDep,
-    events: EventDatastoreDep,
-    entities: EntityDatastoreDep,
+    images: ImageRepositoryDep,
+    events: EventRepositoryDep,
+    entities: EntityRepositoryDep,
     entity_matches: EntityMatchDatastoreDep,
-    mentions: MentionDatastoreDep,
-    graph: GraphDatastoreDep,
-    extracted_text: ExtractedTextDatastoreDep,
-    files: FileDatastoreDep,
+    mentions: MentionRepositoryDep,
+    graph: GraphRepositoryDep,
+    extracted_text: ExtractedTextRepositoryDep,
+    files: FileRepositoryDep,
     x_api_key: str | None = Header(default=None),
 ) -> Response:
     """Stream a chat response, letting the agent call its tools to ground and cite its answer.
@@ -152,6 +154,7 @@ async def chat(
     body = json.loads(raw_body)
     selected = body.get("datasetIds") or ([body["datasetId"]] if body.get("datasetId") else None)
     chat_access = access.narrow(selected)
+    chat_access.restrict()  # the agent's knowledge reads (entities, graph, events) see only this scope too
 
     llm_settings = resolve_llm_settings(settings.llm, body.get("model"))
     if x_api_key and x_api_key.strip():

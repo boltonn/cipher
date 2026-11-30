@@ -21,7 +21,6 @@ from cipher.datastores.postgres.repositories.enrichment_run import (
 )
 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.repositories.entity_match import PostgresEntityMatchRepository
-from cipher.datastores.postgres.repositories.entity_relationship import PostgresGraphRepository
 from cipher.datastores.postgres.repositories.entity_relationship_candidate import (
     PostgresRelationshipCandidateRepository,
 )
@@ -30,6 +29,9 @@ from cipher.datastores.postgres.repositories.extracted_text import PostgresExtra
 from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
 from cipher.datastores.postgres.repositories.face_match import PostgresFaceMatchRepository
 from cipher.datastores.postgres.repositories.file import PostgresFileRepository
+from cipher.datastores.postgres.repositories.graph import PostgresGraphRepository
+from cipher.datastores.postgres.repositories.graph_analytics import PostgresGraphAnalyticsRepository
+from cipher.datastores.postgres.repositories.group import PostgresGroupRepository
 from cipher.datastores.postgres.repositories.image import PostgresImageRepository
 from cipher.datastores.postgres.repositories.location import PostgresLocationRepository
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
@@ -80,7 +82,9 @@ async def get_session():
     trigger a lazy-load on attribute access post-commit, which fails outside
     an awaited context (MissingGreenlet).
     """
-    async with AsyncSession(get_async_engine_from_settings(), expire_on_commit=False) as session:
+    from cipher.api.deps.datastores import projected_session
+
+    async with projected_session(get_async_engine_from_settings()) as session:
         yield session
 
 
@@ -239,9 +243,26 @@ async def get_location_repository() -> AsyncGenerator[PostgresLocationRepository
 
 
 async def get_graph_repository() -> AsyncGenerator[PostgresGraphRepository, None]:
-    """Dependency injector for PostgresGraphRepository."""
+    """The graph repository for writes: Postgres, or Neo4j traversal over Postgres (it inherits the writes)."""
+    from cipher.api.deps.datastores import graph_repository
+
     async with get_session() as session:
-        yield PostgresGraphRepository(session=session)
+        repository = graph_repository(session)
+        yield (
+            repository if isinstance(repository, PostgresGraphRepository) else PostgresGraphRepository(session=session)
+        )
+
+
+async def get_graph_analytics_repository() -> AsyncGenerator[PostgresGraphAnalyticsRepository, None]:
+    """Dependency injector for PostgresGraphAnalyticsRepository."""
+    async with get_session() as session:
+        yield PostgresGraphAnalyticsRepository(session=session)
+
+
+async def get_group_repository() -> AsyncGenerator[PostgresGroupRepository, None]:
+    """Dependency injector for PostgresGroupRepository."""
+    async with get_session() as session:
+        yield PostgresGroupRepository(session=session)
 
 
 async def get_relationship_candidate_repository() -> AsyncGenerator[PostgresRelationshipCandidateRepository, None]:
@@ -304,6 +325,8 @@ EntityDatastoreDep = Annotated[PostgresEntityRepository, Depends(get_entity_repo
 MentionDatastoreDep = Annotated[PostgresMentionRepository, Depends(get_mention_repository)]
 LocationDatastoreDep = Annotated[PostgresLocationRepository, Depends(get_location_repository)]
 GraphDatastoreDep = Annotated[PostgresGraphRepository, Depends(get_graph_repository)]
+GraphAnalyticsDatastoreDep = Annotated[PostgresGraphAnalyticsRepository, Depends(get_graph_analytics_repository)]
+GroupDatastoreDep = Annotated[PostgresGroupRepository, Depends(get_group_repository)]
 RelationshipCandidateDatastoreDep = Annotated[
     PostgresRelationshipCandidateRepository, Depends(get_relationship_candidate_repository)
 ]
@@ -442,6 +465,7 @@ __all__ = [
     "MentionDatastoreDep",
     "LocationDatastoreDep",
     "GraphDatastoreDep",
+    "GraphAnalyticsDatastoreDep",
     "RelationshipCandidateDatastoreDep",
     "MentionRelationshipDatastoreDep",
     "NameSuggestionDatastoreDep",

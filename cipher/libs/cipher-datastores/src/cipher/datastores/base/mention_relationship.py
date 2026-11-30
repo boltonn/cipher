@@ -1,0 +1,177 @@
+"""Mention-relationship reads the API serves, independent of the backend that stores them.
+
+The relationships drawn between two mentions (email signatures, memberships, an analyst's own), the
+evidence behind an entity edge, and the email-signature review list. Drawing, editing and reviewing
+relationships stays on the Postgres class. The helpers here turn fetched rows into the response
+models, so every backend shapes them identically. See docs/elasticsearch-read-model.md.
+"""
+
+from abc import ABC, abstractmethod
+from typing import Protocol
+
+from cipher.schemas.graph.mention import MANUAL_EXTRACTOR, Mention
+from cipher.schemas.graph.mention_relationship import (
+    EmailSignature,
+    EmailSignatureSearchParameters,
+    EvidenceSpan,
+    MentionRelationshipView,
+    PaginatedEmailSignaturesResponse,
+    RelationshipEvidence,
+)
+from cipher.schemas.graph.ontology import RelationshipType
+
+SIGNATURE_EXTRACTOR = "signature"
+SIGNATURE_REVIEW_EXTRACTORS = (SIGNATURE_EXTRACTOR, MANUAL_EXTRACTOR)
+"""The email-signature review: what the reader proposed plus what analysts drew beside it."""
+SNIPPET_PAD = 160
+
+
+class _Span(Protocol):
+    id: str
+    surface_text: str
+    start_offset: int | None
+    end_offset: int | None
+    context: str | None
+    file_id: str | None
+
+
+class _Relation(Protocol):
+    id: str
+    dataset_id: str
+    file_id: str | None
+    extractor: str
+    confidence: float
+    attributes: dict | None
+    context: str | None
+
+
+def email_fields(metadata: dict | None) -> dict:
+    """Subject / sender / date of an email's extracted-text metadata (all None for non-email sources)."""
+    metadata = metadata or {}
+    sender = metadata.get("sent_from") or metadata.get("from") or metadata.get("sender") or {}
+    label = " ".join(p for p in (sender.get("name"), f"<{sender['value']}>" if sender.get("value") else None) if p)
+    return {"subject": metadata.get("title"), "sender": label or None, "date_sent": metadata.get("date_sent")}
+
+
+def _span(mention: _Span) -> EvidenceSpan:
+    return EvidenceSpan(
+        mention_id=mention.id,
+        surface_text=mention.surface_text,
+        start_offset=mention.start_offset,
+        end_offset=mention.end_offset,
+    )
+
+
+def relationship_evidence(
+    relation: _Relation, src: _Span, dst: _Span, content: str | None, metadata: dict | None
+) -> RelationshipEvidence:
+    """A relation's evidence row: both spans plus the text around them (or the stored context)."""
+    offsets = [o for o in (src.start_offset, src.end_offset, dst.start_offset, dst.end_offset) if o is not None]
+    if content and offsets:
+        start = max(0, min(offsets) - SNIPPET_PAD)
+        snippet, snippet_offset = content[start : max(offsets) + SNIPPET_PAD], start
+    else:
+        snippet, snippet_offset = relation.context or src.context or "", 0
+    return RelationshipEvidence(
+        mention_relationship_id=relation.id,
+        dataset_id=relation.dataset_id,
+        file_id=relation.file_id or src.file_id,
+        extractor=relation.extractor,
+        confidence=relation.confidence,
+        attributes=relation.attributes or {},
+        src=_span(src),
+        dst=_span(dst),
+        snippet=snippet,
+        snippet_offset=snippet_offset,
+        **email_fields(metadata),
+    )
+
+
+def email_evidence(*, dataset_id: str, file_id: str, content: str, metadata: dict | None) -> RelationshipEvidence:
+    """A whole email as evidence: the opening of its body."""
+    return RelationshipEvidence(
+        dataset_id=dataset_id,
+        file_id=file_id,
+        extractor="email header",
+        confidence=1.0,
+        snippet=content[: SNIPPET_PAD * 3],
+        **email_fields(metadata),
+    )
+
+
+def twin_entities(pending: list[Mention], resolved: list[Mention]) -> dict[str, str]:
+    """Entity of a resolved twin -- same text, same name key, overlapping span -- per unresolved mention id.
+
+    `resolved` must be in preference order: an analyst's resolution first, then by mention id.
+    """
+    twins: dict[str, str] = {}
+    for mention in pending:
+        for other in resolved:
+            overlaps = other.start_offset is not None and other.start_offset < mention.end_offset
+            overlaps = overlaps and mention.start_offset < other.end_offset
+            same = other.mentioned_id == mention.mentioned_id and other.normalized_value == mention.normalized_value
+            if same and overlaps:
+                twins[mention.id] = other.entity_id
+                break
+    return twins
+
+
+def twin_preference(mention: Mention) -> tuple[bool, str]:
+    """Sort key for resolved twins: an analyst's resolution wins, then the lowest id."""
+    return mention.extractor != MANUAL_EXTRACTOR, mention.id
+
+
+def needs_twin(mention: Mention) -> bool:
+    """An unresolved mention with a span and a name key, which a resolved twin may stand in for."""
+    return mention.entity_id is None and mention.start_offset is not None and bool(mention.normalized_value)
+
+
+def with_twin(mention: Mention, twins: dict[str, str]) -> Mention:
+    """The mention, resolved through a resolved twin when it isn't itself."""
+    return mention if mention.entity_id is not None else mention.model_copy(update={"entity_id": twins.get(mention.id)})
+
+
+def signature_bounds(content: str, *, start: int, end: int) -> tuple[int, int]:
+    """The whole lines covering `start`..`end`."""
+    line_start = content.rfind("\n", 0, start) + 1
+    line_end = content.find("\n", end)
+    return line_start, len(content) if line_end < 0 else line_end
+
+
+class MentionRelationshipRepository(ABC):
+    """Relationships between mentions, and the evidence they give entity edges."""
+
+    @abstractmethod
+    async def evidence_for(
+        self,
+        *,
+        src_entity_id: str | None = None,
+        dst_entity_id: str | None = None,
+        relationship_type: RelationshipType | None = None,
+        mention_relationship_ids: list[str] | None = None,
+        dataset_ids: list[str] | None = None,
+        limit: int = 25,
+    ) -> list[RelationshipEvidence]:
+        """The mention relations behind an edge (either direction) or these relations, with a snippet each."""
+
+    @abstractmethod
+    async def emails_from(
+        self, addresses: list[str], *, dataset_ids: list[str] | None = None, limit: int = 25
+    ) -> list[RelationshipEvidence]:
+        """Emails sent from `addresses`, newest first, as whole-email evidence."""
+
+    @abstractmethod
+    async def list_for_file(self, file_id: str) -> list[MentionRelationshipView]:
+        """Every relationship drawn between two mentions of a file, with both mentions."""
+
+    @abstractmethod
+    async def get_view(self, relation_id: str) -> MentionRelationshipView | None:
+        """One relationship with both of its mentions."""
+
+    @abstractmethod
+    async def list_email_signatures(self, params: EmailSignatureSearchParameters) -> PaginatedEmailSignaturesResponse:
+        """Emails whose email signature was read, newest first, with how many relationships await review."""
+
+    @abstractmethod
+    async def get_email_signature(self, file_id: str) -> EmailSignature | None:
+        """Where the email signature sits in a file's text: the lines its mentions cover."""

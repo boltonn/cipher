@@ -9,6 +9,8 @@ export type ApiErrorCode =
   | "conflict"
   | "invalid"
   | "unavailable"
+  | "notImplemented"
+  | "notSupported"
   | "serverError"
   | "error"
   | "network";
@@ -22,6 +24,7 @@ const CODE_BY_STATUS: Record<number, ApiErrorCode> = {
   404: "notFound",
   409: "conflict",
   422: "invalid",
+  501: "notImplemented",
   503: "unavailable",
 };
 

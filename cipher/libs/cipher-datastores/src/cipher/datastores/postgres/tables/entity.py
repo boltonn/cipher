@@ -2,19 +2,15 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, ColumnElement, DateTime, Enum, ForeignKey, Index, String, or_
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Boolean, ColumnElement, DateTime, Enum, ForeignKey, Index, String, Text, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cipher.datastores.postgres.tables.base import Base
-from cipher.schemas.content.message import TEXT_EMBEDDING_DIMENSION
 from cipher.schemas.graph.ontology import EntitySource, EntityType
 
 if TYPE_CHECKING:
     from cipher.datastores.postgres.tables.person import PersonTable
-
-ENTITY_NAME_EMBEDDING_DIMENSION = TEXT_EMBEDDING_DIMENSION
 
 
 class EntityTable(Base):
@@ -32,6 +28,8 @@ class EntityTable(Base):
     dataset_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    dataset_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list, server_default="{}")
+    """Every dataset or deck this belongs to; a member of any one can see it (row-level security)."""
     entity_type: Mapped[EntityType] = mapped_column(Enum(EntityType, native_enum=False), nullable=False)
 
     display_name: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
@@ -45,7 +43,8 @@ class EntityTable(Base):
     )
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
 
-    name_embedding: Mapped[list[float] | None] = mapped_column(Vector(ENTITY_NAME_EMBEDDING_DIMENSION), nullable=True)
+    graph_metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    """`graph-analytics` results per `<projection>:<dataset_id>` (`NodeMetrics`), replaced on each run."""
 
     person_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("person.id", ondelete="SET NULL"), nullable=True, unique=True
@@ -62,6 +61,7 @@ class EntityTable(Base):
         nullable=False,
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
+        index=True,
     )
 
     person: Mapped["PersonTable | None"] = relationship(back_populates="entity", lazy="select")
@@ -73,15 +73,10 @@ class EntityTable(Base):
             postgresql_using="gin",
             postgresql_ops={"display_name_normalized": "gin_trgm_ops"},
         ),
-        Index(
-            "hnsw_index_entity_name_embedding",
-            "name_embedding",
-            postgresql_using="hnsw",
-            postgresql_with={"m": 16, "ef_construction": 64},
-            postgresql_ops={"name_embedding": "vector_cosine_ops"},
-        ),
         Index("ix_entity_dataset_type", "dataset_id", "entity_type"),
+        Index("ix_entity_dataset_ids", "dataset_ids", postgresql_using="gin"),
         Index("ix_entity_tags_gin", "tags", postgresql_using="gin"),
+        Index("ix_entity_graph_metrics_gin", "graph_metrics", postgresql_using="gin"),
     )
 
 
@@ -96,4 +91,19 @@ def is_canonical_entity(entity=EntityTable) -> ColumnElement[bool]:
         entity.person_id.is_not(None),
         entity.location_id.is_not(None),
         entity.source == EntitySource.MANUAL,
+    )
+
+
+def resolvable_in(dataset_id: str, entity=EntityTable) -> ColumnElement[bool]:
+    """Entities a mention in this dataset may resolve to: ones in the dataset, or in an open deck (the gazetteer).
+
+    Anything else would carry knowledge across datasets without a person who can see both deciding
+    it (docs/access-control.md §2). Takes the table or an alias's ``.c``.
+    """
+    from cipher.datastores.postgres.tables.dataset import DatasetTable
+
+    open_ids = select(func.array_agg(DatasetTable.id)).where(DatasetTable.is_open).scalar_subquery()
+    return or_(
+        entity.dataset_ids.contains(cast([dataset_id], ARRAY(Text))),
+        entity.dataset_ids.overlap(cast(func.coalesce(open_ids, cast([], ARRAY(Text))), ARRAY(Text))),
     )

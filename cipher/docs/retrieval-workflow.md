@@ -6,7 +6,7 @@ map for reasoning about or changing the pipeline. Design rationale is in
 
 **One-line version:** a file's text is extracted once, split into `chunk`s, each
 chunk is embedded and stored (Postgres or Elasticsearch — one setting,
-`RETRIEVAL__BACKEND`); entity/identifier `mention`s found in that text are
+`chunk_retrieval` in `DATASTORE__OVERRIDES`); entity/identifier `mention`s found in that text are
 tagged with which chunk they fall in; a search composes keyword + semantic +
 entity/graph filtering in one call either way.
 
@@ -192,4 +192,4 @@ The ParadeDB dev image ships `pg_search`, so the default is silent there.
 | keyword engine (BM25 / bigram / tsvector) | `RETRIEVAL__TEXT_RANKER` + the ranker-specific index in the P1b migration |
 | language detection | extract-time detector / a `lingua` enrichment → `chunk.language` (optional) |
 | entity/graph filter semantics | `RetrievalQuery` + the `EXISTS` clauses in `search` |
-| which store backs search | `settings.retrieval.backend` + the `TextChunkDatastoreDep` factory |
+| which store backs search | `settings.datastore.backend_for("chunk_retrieval")` + the `ChunkRetrievalRepositoryDep` factory |

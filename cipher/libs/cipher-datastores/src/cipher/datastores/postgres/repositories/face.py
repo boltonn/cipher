@@ -5,15 +5,19 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
+from cipher.datastores.base.face import FaceRepository, face_public
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.person import PersonTable
+from cipher.datastores.postgres.vectors import candidates, nearest
+from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import SortOrder, UriResponse
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.identity.face import (
     DEFAULT_FACE_SIMILARITY,
+    FACE_EMBEDDING_DIMENSION,
     BaseFaceSearchParameters,
     Face,
     FaceAssignment,
@@ -25,7 +29,6 @@ from cipher.schemas.identity.face import (
     FaceSimilarityResult,
     FaceSimilaritySearchRequest,
     FaceSortField,
-    FaceStatus,
     PaginatedFaceSimilarityResponse,
     PaginatedFacesResponse,
 )
@@ -35,7 +38,7 @@ MAX_REPRESENTATIVE_FACES_PER_PERSON = 10
 MAX_AUTO_REJECT_NEIGHBOURS = 1000
 
 
-class PostgresFaceRepository:
+class PostgresFaceRepository(FaceRepository):
     """Postgres datastore implementation for faces using SQLAlchemy."""
 
     def __init__(self, session: AsyncSession):
@@ -46,17 +49,6 @@ class PostgresFaceRepository:
         async with self.session.bind.begin() as conn:
             await conn.run_sync(FaceTable.metadata.create_all)
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-
-    async def create_vector_index(self, m: int = 16, ef_construction: int = 64):
-        """Manually create the HNSW index for face embedding search."""
-        sql = text(f"""
-            CREATE INDEX CONCURRENTLY IF NOT EXISTS hnsw_idx_face_embedding
-            ON face USING hnsw (embedding vector_ip_ops)
-            WITH (m = {m}, ef_construction = {ef_construction});
-        """)
-        async with self.session.bind.begin() as conn:
-            await conn.execute(sql)
-            await conn.commit()
 
     async def get_count(self) -> int:
         """Get total count of faces."""
@@ -83,12 +75,6 @@ class PostgresFaceRepository:
         result = await self.session.execute(select(FaceTable).where(FaceTable.id == face_id))
         face_table = result.scalar_one_or_none()
         return Face.model_validate(face_table) if face_table else None
-
-    async def get_faces_by_image(self, image_id: str) -> list[FacePublic]:
-        """Retrieve all faces detected in an image (excludes embeddings)."""
-        stmt = self._joined_for_public(select(FaceTable)).options(defer(FaceTable.embedding))
-        result = await self.session.execute(stmt.where(FaceTable.image_id == image_id))
-        return [self._to_face_public(*row) for row in result.all()]
 
     async def image_has_faces(self, image_id: str) -> bool:
         """Whether any face row already exists for this image (content hash).
@@ -121,6 +107,7 @@ class PostgresFaceRepository:
             .join(ImageTable, FaceTable.image_id == ImageTable.id)
             .join(FileTable, ImageTable.id == FileTable.sha256)
             .where(FaceTable.id == face_id)
+            .order_by(FileTable.id)
             .limit(1)
         )
         result = await self.session.execute(stmt)
@@ -223,7 +210,7 @@ class PostgresFaceRepository:
             self._joined_for_public(select(FaceTable))
             .options(defer(FaceTable.embedding))
             .where(FaceTable.person_id == person_id, FaceTable.is_representative.is_(True))
-            .order_by(desc(FaceTable.is_primary))
+            .order_by(desc(FaceTable.is_primary), FaceTable.id)
         )
         result = await self.session.execute(stmt)
         return [self._to_face_public(*row) for row in result.all()]
@@ -391,9 +378,19 @@ class PostgresFaceRepository:
         else:
             await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
             distance = FaceTable.embedding.max_inner_product(exemplars.c.embedding)
+            nearby = aliased(FaceTable)
+            shortlist = candidates(
+                id_column=nearby.id,
+                embedding=nearby.embedding,
+                query=exemplars.c.embedding,
+                dims=FACE_EMBEDDING_DIMENSION,
+                oversample=vector_search().face_oversample,
+                where=[nearby.person_id.is_(None), nearby.date_rejected.is_(None)],
+                limit=MAX_AUTO_REJECT_NEIGHBOURS,
+            )
             neighbours = (
                 select(FaceTable.id.label("id"), (-distance).label("sim"))
-                .where(*candidate_filters, distance <= -min_similarity)
+                .where(*candidate_filters, distance <= -min_similarity, FaceTable.id.in_(shortlist))
                 .order_by(asc(distance))
                 .limit(MAX_AUTO_REJECT_NEIGHBOURS)
                 .lateral("nn")
@@ -442,26 +439,13 @@ class PostgresFaceRepository:
         candidate_person_name: str | None,
     ) -> FacePublic:
         """Build a FacePublic from a Face row plus its joined file uri and status inputs."""
-        if face.date_rejected:
-            status = FaceStatus.REJECTED
-        elif face.person_id and is_verified:
-            status = FaceStatus.VERIFIED
-        elif face.person_id or candidate_person_id:
-            status = FaceStatus.MATCHED
-        else:
-            status = FaceStatus.UNMATCHED
-        return FacePublic.model_validate(
-            {
-                **face.__dict__,
-                "uri": uri,
-                "status": status,
-                # assigned person's name, denormalized so a grid of cards needn't
-                # fetch it per card
-                "person_name": person_name if face.person_id else None,
-                # the candidate is only meaningful when not already assigned
-                "candidate_person_id": candidate_person_id if not face.person_id else None,
-                "candidate_person_name": candidate_person_name if not face.person_id else None,
-            }
+        return face_public(
+            Face.model_validate({k: v for k, v in face.__dict__.items() if not k.startswith("_")}),
+            uri=uri,
+            is_verified=is_verified,
+            person_name=person_name,
+            candidate_person_id=candidate_person_id,
+            candidate_person_name=candidate_person_name,
         )
 
     def _joined_for_public(self, stmt):
@@ -487,7 +471,7 @@ class PostgresFaceRepository:
         top_match = (
             select(FaceMatchTable.face_id.label("face_id"), FaceMatchTable.person_id.label("person_id"))
             .where(FaceMatchTable.status == FaceMatchStatus.PENDING)
-            .order_by(FaceMatchTable.face_id, desc(FaceMatchTable.similarity_score))
+            .order_by(FaceMatchTable.face_id, desc(FaceMatchTable.similarity_score), FaceMatchTable.id)
             .distinct(FaceMatchTable.face_id)
             .subquery()
         )
@@ -559,7 +543,9 @@ class PostgresFaceRepository:
 
     async def get_image_ids(self, face_ids: list[str]) -> list[str]:
         """Distinct source images (sha256) of these faces."""
-        result = await self.session.execute(select(FaceTable.image_id).where(FaceTable.id.in_(face_ids)).distinct())
+        result = await self.session.execute(
+            select(FaceTable.image_id).where(FaceTable.id.in_(face_ids)).distinct().order_by(FaceTable.image_id)
+        )
         return list(result.scalars().all())
 
     async def search_faces(self, request: BaseFaceSearchParameters) -> PaginatedFacesResponse:
@@ -623,6 +609,20 @@ class PostgresFaceRepository:
         filters = self._filters(request)
         if exclude_face_id:
             filters.append(FaceTable.id != exclude_face_id)
+        settings = vector_search()
+        await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        window = nearest(
+            id_column=FaceTable.id,
+            embedding=FaceTable.embedding,
+            distance=distance_expr,
+            query=embedding,
+            dims=FACE_EMBEDDING_DIMENSION,
+            where=filters,
+            limit=max(settings.window, request.page * request.limit),
+            oversample=settings.face_oversample,
+            joins=[(ImageTable, FaceTable.image_id == ImageTable.id)],
+        )
+        filters = [FaceTable.id.in_(window)]
         if request.min_similarity is not None:
             filters.append(distance_expr <= -request.min_similarity)
 
@@ -638,7 +638,7 @@ class PostgresFaceRepository:
             self._joined_for_public(select(FaceTable, (-distance_expr).label("similarity_score")))
             .options(defer(FaceTable.embedding))
             .where(*filters)
-            .order_by(asc(distance_expr))
+            .order_by(asc(distance_expr), FaceTable.id)
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
         )
@@ -721,7 +721,22 @@ class PostgresFaceRepository:
                     )
                 )
             )
-        stmt = select(FaceTable.id, -distance_expr).where(*where).order_by(asc(distance_expr)).limit(limit)
+        shortlist = candidates(
+            id_column=FaceTable.id,
+            embedding=FaceTable.embedding,
+            query=embedding,
+            dims=FACE_EMBEDDING_DIMENSION,
+            oversample=vector_search().face_oversample,
+            where=where[:3] + where[4:],
+            limit=limit,
+        )
+        await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        stmt = (
+            select(FaceTable.id, -distance_expr)
+            .where(*where, FaceTable.id.in_(shortlist))
+            .order_by(asc(distance_expr), FaceTable.id)
+            .limit(limit)
+        )
         rows = (await self.session.execute(stmt)).all()
         return [(face_id_, max(0.0, min(1.0, score))) for face_id_, score in rows]
 
@@ -779,7 +794,20 @@ class PostgresFaceRepository:
         )
         if dataset_id:
             neighbour_q = neighbour_q.where(_in_dataset(neighbour))
-        neighbour_q = neighbour_q.order_by(asc(distance)).limit(k).lateral("nn")
+        nearby = aliased(FaceTable)
+        nearby_where = [nearby.person_id.is_(None), nearby.date_rejected.is_(None)]
+        if dataset_id:
+            nearby_where.append(_in_dataset(nearby))
+        shortlist = candidates(
+            id_column=nearby.id,
+            embedding=nearby.embedding,
+            query=anchor_q.c.embedding,
+            dims=FACE_EMBEDDING_DIMENSION,
+            oversample=vector_search().face_oversample,
+            where=nearby_where,
+            limit=k + 1,
+        )
+        neighbour_q = neighbour_q.where(neighbour.id.in_(shortlist)).order_by(asc(distance)).limit(k).lateral("nn")
 
         stmt = (
             select(anchor_q.c.id, neighbour_q.c.id, neighbour_q.c.sim)
@@ -824,7 +852,7 @@ class PostgresFaceRepository:
             .where(FaceTable.id.in_(face_ids), FaceTable.embedding.is_not(None))
             .subquery("a")
         )
-        assigned = aliased(FaceTable)
+        assigned, nearby = aliased(FaceTable), aliased(FaceTable)
         distance = assigned.embedding.max_inner_product(anchors.c.embedding)
         nearest = (
             select(
@@ -835,7 +863,21 @@ class PostgresFaceRepository:
             )
             .select_from(assigned)
             .join(PersonTable, PersonTable.id == assigned.person_id)
-            .where(assigned.person_id.is_not(None), assigned.embedding.is_not(None))
+            .where(
+                assigned.person_id.is_not(None),
+                assigned.embedding.is_not(None),
+                assigned.id.in_(
+                    candidates(
+                        id_column=nearby.id,
+                        embedding=nearby.embedding,
+                        query=anchors.c.embedding,
+                        dims=FACE_EMBEDDING_DIMENSION,
+                        oversample=vector_search().face_oversample,
+                        where=[nearby.person_id.is_not(None)],
+                        limit=1,
+                    )
+                ),
+            )
             .order_by(asc(distance))
             .limit(1)
             .lateral("nn")

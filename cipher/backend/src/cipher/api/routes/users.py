@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.datastores import UserRepositoryDep
 from cipher.api.deps.postgres import UserDatastoreDep
 from cipher.schemas.ingestion.user import SelectedDatasetsUpdate, User
 
@@ -14,13 +15,13 @@ async def get_my_profile(current_user: CurrentUserDep) -> User:
 
 
 @router.get("/me/datasets", summary="IDs of the datasets the current user is a member of", response_model=list[str])
-async def get_my_datasets(current_user: CurrentUserDep, datastore: UserDatastoreDep) -> list[str]:
+async def get_my_datasets(current_user: CurrentUserDep, datastore: UserRepositoryDep) -> list[str]:
     """Explicit memberships only -- an admin sees every dataset regardless."""
     return await datastore.get_dataset_ids(user_id=current_user.id)
 
 
 @router.get("/me/selected-datasets", summary="The datasets the current user is working in", response_model=list[str])
-async def get_my_selected_datasets(current_user: CurrentUserDep, datastore: UserDatastoreDep) -> list[str]:
+async def get_my_selected_datasets(current_user: CurrentUserDep, datastore: UserRepositoryDep) -> list[str]:
     """Only datasets that still exist and that the user can access -- never a stale id."""
     return await datastore.get_selected_dataset_ids(user=current_user)
 

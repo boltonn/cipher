@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     String,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -27,6 +28,11 @@ class MentionRelationshipTable(Base):
     """
 
     __tablename__ = "mention_relationship"
+
+    date_updated: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=False
+    )
+    """When the row last changed (set by the `cipher_touch` trigger); read models sync from it."""
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
 

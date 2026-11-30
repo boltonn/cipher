@@ -74,7 +74,7 @@ and blocks signed by a brand or team -- and, if true, copies out (never translat
 ```
 
 Organizations are **broadest first** (company → division → department); each level becomes
-its own organization, linked `part_of` the one above.
+its own organization, linked `sub_org_of` the one above.
 
 **Repeats are free:** once Jonas's signature is known, any later email of his whose tail
 contains it reuses this answer without a call.
@@ -99,7 +99,7 @@ Each value becomes a **mention** (with offsets, so it highlights in the email) a
 become **mention relations**:
 
 - Jonas `employed_by` Geschäftsbereich Kontraktlogistik (`role` = "Leiter Disposition")
-- Geschäftsbereich Kontraktlogistik `part_of` Nordhafen Logistik GmbH
+- Geschäftsbereich Kontraktlogistik `sub_org_of` Nordhafen Logistik GmbH
 - Nordhafen Logistik GmbH `located_in` "Am Kai 4, 20457 Hamburg"
 - the phone (and, when the signer is confirmed as the sender, the sending address) sit next
   to Jonas's name, so resolution links them to him (`has_selector`).

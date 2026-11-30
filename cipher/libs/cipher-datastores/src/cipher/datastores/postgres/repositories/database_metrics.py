@@ -111,6 +111,13 @@ class PostgresDatabaseMetricsRepository:
             database_size_bytes=size, tables=tables, datasets=await self._dataset_usage(tables=tables, dataset_id=None)
         )
 
+    async def installed_extensions(self, names: list[str]) -> list[str]:
+        """Which of these Postgres extensions are installed, sorted."""
+        rows = await self.session.execute(
+            text("SELECT extname FROM pg_extension WHERE extname = ANY(:names)"), {"names": names}
+        )
+        return sorted(row[0] for row in rows)
+
     async def get_dataset_usage(self, dataset_id: str) -> DatasetDatabaseUsage | None:
         """One dataset's estimated share of each table; None if the dataset doesn't exist."""
         dataset = await self.session.get(DatasetTable, dataset_id)

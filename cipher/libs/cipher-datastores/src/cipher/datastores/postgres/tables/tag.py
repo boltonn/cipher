@@ -28,7 +28,7 @@ class TagTable(Base):
     source_type: Mapped[TagSourceType] = mapped_column(Enum(TagSourceType, native_enum=False), nullable=False)
     source_name: Mapped[str] = mapped_column(String, nullable=False)
     date_updated: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), index=True
     )
 
     __table_args__ = (

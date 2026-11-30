@@ -19,11 +19,24 @@ class DatasetSortField(StrEnum):
     FILETYPE_COUNT = "filetype_count"
 
 
+class DatasetKind(StrEnum):
+    """`files`: ingested files under triage. `deck`: curated knowledge (entities, relationships, events), no files."""
+
+    FILES = "files"
+    DECK = "deck"
+
+
 class DatasetBase(BaseModel):
     name: str = Field(max_length=255, description="Name of the dataset")
     description: str | None = Field(None, description="Description of the dataset")
+    kind: DatasetKind = Field(
+        default=DatasetKind.FILES, description="files (ingested data) or deck (curated knowledge)"
+    )
     is_discoverable: bool = Field(
         default=False, description="Listed (locked) for users who aren't members, so they know it exists"
+    )
+    is_open: bool = Field(
+        default=False, description="Readable by every signed-in user without membership (reference decks only)"
     )
 
 
@@ -46,10 +59,18 @@ class DatasetCreate(DatasetBase):
         return datetime.now(UTC)
 
 
+class DeckCreate(BaseModel):
+    """A new deck: a dataset of curated knowledge. Its creator becomes its first member."""
+
+    name: str = Field(max_length=255, description="Name of the deck")
+    description: str | None = Field(default=None, description="What the deck collects")
+
+
 class DatasetUpdate(BaseModel):
     name: str | None = Field(None, description="Name of the dataset")
     description: str | None = Field(None, description="Description of the dataset")
     is_discoverable: bool | None = Field(default=None, description="Listed (locked) for non-members")
+    is_open: bool | None = Field(default=None, description="Readable by every signed-in user")
 
     @computed_field
     @property
@@ -101,6 +122,7 @@ class DatasetSummary(DatasetPublic):
 
 class DatasetsRequest(BaseModel):
     query: str | None = Field(None, description="Optional search query to filter datasets")
+    kind: DatasetKind | None = Field(default=None, description="Only files datasets, or only decks")
     date_created_from: datetime | None = Field(None, description="Filter datasets created after this date")
     date_created_to: datetime | None = Field(None, description="Filter datasets created before this date")
     date_last_updated_from: datetime | None = Field(None, description="Filter datasets last updated after this date")

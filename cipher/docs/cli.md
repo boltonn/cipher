@@ -62,7 +62,9 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `extract-events` | Events from `.ics` files; `--llm` adds email bodies behind a GLiNER gate. | `--llm`, `--llm-only`, `--gate-threshold` |
 | `extract-contact-entities` | vCards → contacts → resolver-ready mentions. | |
 | `extract-signatures` | Each sender's **email signature**: person, organization → unit chain, role, address (with its city from the gazetteer), phones / emails / website, plus the relationships between them. Reviewed on the Entities page's *Email signatures* tab. | `--rebuild`, `--include-bulk`, `--limit`, `--concurrency` |
-| `extract-relationships` | Directed `emailed` edges between email address selectors. | `--rebuild` |
+| `extract-relationships` | Directed `emailed` edges between email address selectors, then mailing-list `group` entities (`has_selector` to the list address, `member_of` from posters; re-run after `resolve-entities` to add members), and distribution-list groups for `dl-…` addresses (members unknown). | `--rebuild` |
+| `graph-analytics` | Communities, PageRank, betweenness, layout and outlier scores for a dataset's graph, filed on `entity.graph_metrics`, plus owner suggestions for unowned addresses from shared contacts; shown on `/graph` → Whole dataset. Run after `extract-relationships` and `resolve-entities`. | `--projection`, `--resolution`, `--no-exclude-role-addresses`, `--copied-together-weight` (0 = direct email only), `--max-recipients` |
+| `sync-graph` | Copy entities and relationships into the optional Neo4j read model (needs `NEO4J__*`). | `--rebuild` |
 
 ### Tables
 
@@ -121,7 +123,25 @@ and writes nothing.
 | `stats` | File inventory and enrichment status for a dataset. |
 | `estimate` | Remaining wall time per enrichment, from measured rates on this machine. |
 | `rates` | Measured throughput (median seconds per unit) and recent runs. |
+| `sync-search` | Bring the Elasticsearch read-model indices up to date with Postgres (rows changed since the last sync). Deleted rows are found by count (reconciled automatically) and deleted child rows by triggers that mark their parent changed. `--index`, `--dataset-id`, `--rebuild`, `--reconcile/--no-reconcile` |
+| `datastores` | Which backend implements each repository the API reads (implemented / planned / unsupported), the one configured by `DATASTORE__*`, and methods not built yet. |
 | `prune-search-history` | Delete unsaved search records not run recently (saved searches kept). `--days` |
+
+### Users, membership and decks
+
+Who can see which datasets and decks (`docs/access-control.md` §4). Output is JSON; changes reach
+the API within `access_cache_seconds`.
+
+| Command | What it does | Key options |
+|---|---|---|
+| `access users` | Every user, whether they're an admin, and how many datasets they're a member of. | |
+| `access add-user` | Add a user (no-op if the email exists). | `--email`, `--name`, `--admin` |
+| `access grant` / `access revoke` | Make a user a member of datasets or decks, or take them out. | `--email`, `--dataset` (repeatable) |
+| `access show` | The datasets and decks a user can see, as a member or because they're open. | `--email` |
+| `access members` | Who is a member of a dataset or deck. | `--dataset` |
+| `access sync` | Make memberships match a CSV of `email,dataset` rows (e.g. an entitlement export); unlisted users are untouched. | `--file`, `--dry-run` |
+| `deck create` | Create a deck (curated knowledge, no files). | `--name`, `--description`, `--open` |
+| `deck attach` | Add entities to a deck so its members can see them. | `--deck`, `--entity-id` (repeatable) |
 
 ### Running plans
 

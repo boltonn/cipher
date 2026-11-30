@@ -16,8 +16,8 @@ traversal + trigram, scores Fellegi–Sunter, auto-resolves on the one safe rule
 files **group-level `entity_match`** rows, else provisional or leaves for review),
 and `GET /mentions/{id}/resolution` + the `explain_entity_resolution` agent tool
 make every decision inspectable. **R5** (Splink weight calibration) and **R6**
-(optional: `dedupe-entities`, message/contact producers, cross-dataset merges,
-`--use-embeddings`) below are the plan. A per-group concurrency pass is the noted
+(optional: `dedupe-entities`, message/contact producers, cross-dataset merges) below are the
+plan. A per-group concurrency pass is the noted
 scale-out for large mailboxes.
 
 ## 0. The resolution stage (as built, 2026-10-07)
@@ -129,7 +129,7 @@ Two distinct problems, same review queue:
 | problem | input | output |
 |---|---|---|
 | **Mention resolution** | an unresolved `mention` row (`entity_id IS NULL`) | `mention.entity_id` set, or an `entity_match` candidate, or a new provisional entity |
-| **Entity deduplication** | two `entity` rows of the same type | a `SAME_AS` edge and/or a merge of one into the other |
+| **Entity deduplication** | two `entity` rows of the same type | a merge of one into the other |
 
 Mention resolution is the hot path (runs on every ingest). Entity dedup is a
 periodic cleanup that mostly matters once provisional entities accumulate or when
@@ -160,12 +160,11 @@ Nothing needs to be invented for storage, review, or merge — only for
 | component | file | state |
 |---|---|---|
 | `entity_match` table + repo + `GET /entities/matches` + `POST /entities/matches/{id}/resolve` | `schemas/graph/entity_match.py`, `datastores/.../repositories/entity_match.py`, `routes/entities.py` | **exists; no writer** — nothing constructs `EntityMatchCreate` outside tests |
-| `EntityMatchMethod` enum: `selector_blocking \| name_fuzzy \| name_embedding \| llm \| manual` | `schemas/graph/entity_match.py` | exists |
-| `entity.name_embedding vector(1024)` + HNSW cosine index + `set_name_embedding()` | `datastores/.../tables/entity.py`, `repositories/entity.py` | **exists; no writer** — nothing computes an embedding |
+| `EntityMatchMethod` enum: `selector_blocking \| name_fuzzy \| llm \| manual` | `schemas/graph/entity_match.py` | exists |
 | `entity.display_name_normalized` + GIN `gin_trgm_ops` index; `search_by_name` (pg_trgm, floor 0.3); `find_by_normalized_name` (exact) | `repositories/entity.py` | exists |
 | `normalize_name()` — NFKD, strip combining marks, casefold, collapse whitespace. **Latin diacritics only; Cyrillic/Han left intact.** | `datastores/postgres/utils.py` | exists |
 | Selector blocking key: `(dataset_id, selector_type, normalized_value)` unique (+ a `dataset_id IS NULL` global partial-unique for analyst selectors) | `datastores/.../tables/selector.py` | exists |
-| `link_header_selectors(dataset_id)` — name mention + selector mention sharing `(file_id, field_path, dataset_id)` → `has_selector` edge | `repositories/entity_relationship.py` | exists |
+| `link_header_selectors(dataset_id)` — name mention + selector mention sharing `(file_id, field_path, dataset_id)` → `has_selector` edge | `repositories/graph.py` | exists |
 | `resolve_entities_workflow` — groups unresolved `name` mentions by `(entity_type, normalized_value)`, exact-matches to an existing entity, else creates a provisional entity for "trustworthy" groups, else leaves for review; then `link_header_selectors` + `promote_to_candidates` | `orchestration/resolve_entities.py` | exists |
 | `guess_actor_type(name)` — regex person-vs-org heuristic (`_ORG_WORD_RE`, `_PERSON_RE`) | `schemas/graph/ontology.py` | exists |
 | `repoint_entity_references()` — the robust shared merge (mentions, edges, candidates, matches, event participants, comments) | `repositories/_merge.py` | exists; used by person merge and `PostgresEntityRepository.merge_entities` |
@@ -215,7 +214,7 @@ candidate_entity)` pairs; scoring narrows them.
 | **Sorted-token key** | tokens sorted, joined → key | `Bolton Nick` ↔ `Nick Bolton`; header `Last, First` | trivial | **always on.** Handles name-order noise without full parsing. |
 | **Trigram similarity** | `similarity(display_name_normalized, q) ≥ 0.3` (GIN index) | fuzzy Latin/transliterated: partials, middle names, minor edits | GIN scan, tunable | **always on.** Current behaviour; the fuzzy backstop. |
 | **Surname / patronymic-stripped key** | culture-aware parse → key on `given + primary-surname` (drop patronymic, maternal surname, particles) | `Владимир Владимирович Путин` ↔ `Vladimir Putin`; `José García Hernández` ↔ `José García` | pure-Python parse | **on when a culture is inferred** (see §7). |
-| **Name-embedding kNN** | clir (Jina v5) vector of `display_name + aliases`, HNSW cosine top-k | semantic nicknames (`Bob`↔`Robert`), heavy word-order/format variance, cross-script *without* a transliteration table | GPU to embed every entity + query; 1024 floats/entity storage; index build; freshness tracking | **opt-in only** (`--use-embeddings`). See §4.1. |
+| **Name-embedding kNN** | clir (Jina v5) vector of `display_name + aliases`, HNSW cosine top-k | semantic nicknames (`Bob`↔`Robert`), heavy word-order/format variance, cross-script *without* a transliteration table | GPU to embed every entity + query; 1024 floats/entity storage; index build; freshness tracking | **not built**; the unused column was dropped (migration 0060). See §4.1. |
 | **Co-occurrence blocking** | entities sharing a file / email thread / conversation / existing edge with the mention's neighbours | disambiguation, not recall — narrows an already-large candidate set | join on `mention`/`entity_relationship` | **on as a scoring feature**, not a primary blocker. |
 
 **Recommended default blocker** = exact selector ∪ exact name ∪ transliterated ∪
@@ -251,10 +250,9 @@ The owner's instinct is right. Weighing it explicitly:
 - **Explainability tax**: "cosine 0.83" is not a reason a reviewer can act on;
   "shared phonetic key KFLTXK; trigram 0.71" is.
 
-**Verdict**: ship the CPU stack. Keep `name_embedding` / `NAME_EMBEDDING` /
-the HNSW index as the **opt-in escape hatch** (`resolve-entities --use-embeddings`)
-for a future dataset where evaluation shows the CPU blocker missing real matches.
-Do not wire an `embed-entities` enrichment into the default pipeline.
+**Verdict**: ship the CPU stack. The unused `entity.name_embedding` column, its HNSW index and
+`NAME_EMBEDDING` were dropped (migration 0060, 2026-11-22). If evaluation on a future dataset shows
+the CPU blocker missing real matches, add name embeddings back then, measured against that data.
 
 **Entity-level embeddings** (a vector of the whole dossier, not just the name)
 are further out of scope: even heavier, and the dossier is mostly selectors and
@@ -309,7 +307,6 @@ interpretable steps and the explanation writes itself.
 | `name_phonetic` | double-metaphone keys | equal | — | microseconds |
 | `name_trigram` | pg_trgm similarity, banded | ≥ 0.85 strong, ≥ 0.55 moderate, ≥ 0.35 weak | — | GIN |
 | `name_structure` | culture-aware `ParsedName` components (§7) | `given + primary surname` match; initial-vs-full given; dropped maternal surname; patronymic ignored | **different surname**; incompatible generational suffix | pure-Python |
-| `name_embedding` *(opt-in)* | cosine over `name_embedding` | ≥ 0.88 strong, ≥ 0.80 moderate | — | GPU/HNSW |
 | `attribute_agreement` | mention's employer (from an extractor `employed_by`/`member_of` edge) vs. the candidate's `employed_by`/`member_of` org; DOB / nationality when present | equal employer / DOB / nationality | **different DOB** | edge lookup (wired R3.1) |
 | `co_mention_prior` | resolved name entities in the same **file** as the mention's group vs. the candidate's `entity_relationship` neighbours (low-signal types excluded) | ≥ 2 shared → strong, 1 → moderate | — | one scoped self-join + one edge query (wired R3.1) |
 | `provenance_weight` | `mention.provenance` (`email_header` / `metadata` / `pattern` / `text` / `image`) | structured-field mention → higher prior trust | — | field read |
@@ -670,9 +667,7 @@ nodes are the dataset-agnostic exception. Cross-dataset mention resolution is
 - **`true`**: `get_resolution_candidates` also searches other datasets'
   entities and `dataset_id IS NULL` nodes. Cross-dataset matches are **never
   auto-resolved** — they always land in the review queue — and confirming one
-  writes a `SAME_AS` edge rather than merging rows. Actual row merges across
-  datasets are left to `dedupe-entities` (§10) with Splink, which is the right
-  tool for that batch problem.
+  merges the two entities, as within a dataset (there is no "same as" edge).
 
 This keeps the cheap common case cheap and defers the genuinely hard case to a
 batch job built for it.
@@ -695,7 +690,7 @@ batch job built for it.
 | 10 | **`scripts/calibrate_resolution.py`** — Splink (optional dep) over review history → `m`/`u` | `cipher-orchestration` `[calibration]` extra | §10.1 |
 | 11 | *(optional)* **`dedupe-entities`** sweep — Splink entity↔entity → `entity_match` (`match_method="splink"`) | `cipher-orchestration` | §10.2; also the cross-dataset merge path |
 | 12 | *(optional)* **message / contact mention producers** — `Contact` and `Message.sender/recipient` emit name + selector mentions sharing a synthetic `field_path` | `orchestration/extract_selectors.py` | makes "address → person" resolvable from a vCard with zero email headers |
-| 13 | *(opt-in, may never ship)* **`embed-entities`** + name-embedding blocking/feature | `cipher-orchestration` | gated by `use_embeddings`; only if evaluation shows the CPU blocker missing real matches |
+| 13 | ~~`embed-entities` + name-embedding blocking/feature~~ dropped 2026-11-22 (column removed, migration 0060) | | |
 
 ---
 
@@ -772,7 +767,7 @@ pace to the one that carries explanations.
 | **R3** ✅ | `resolve_entities` rewrite (block→score→decide→emit) + CLI config flags; group-level `entity_match` (migration 0018); `resolve_match` group-attach branch + shared-`_merge` fix; **first `entity_match` writer** | the review queue fills; auto-resolve on the one safe rule |
 | **R4** ✅ | `GET /mentions/{id}/resolution` (`MentionResolution`/`EntityMatchRef`, negative case included) + agent tool `explain_entity_resolution` + `ChatDeps.entity_matches`. *Polish deferred: `resolution` badge on mention rows, `match_reason` enrichment.* | analyst + agent can interrogate any decision |
 | **R5** | annotation surface ✅ (`GET /entities/matches/groups`, `POST …/resolve-batch`, `POST …/name-group/dismiss`, `entity_match.decision_source` — migration 0020) · then `scripts/calibrate_resolution.py` over the accumulated labels | fast bulk review → weights learned from real outcomes |
-| **R6** *(optional)* | ~~message/contact producers~~ ✅ (`extract-contact-entities`; `extract-message-selectors` removed 2026-09-29, messages paused) · `dedupe-entities` (Splink), cross-dataset flag, `--use-embeddings` | entity dedup, cross-dataset, embedding escape hatch |
+| **R6** *(optional)* | ~~message/contact producers~~ ✅ (`extract-contact-entities`; `extract-message-selectors` removed 2026-09-29, messages paused) · `dedupe-entities` (Splink), cross-dataset flag | entity dedup, cross-dataset |
 
 R0–R4 + R3.1 is a complete, inspectable pipeline with no GPU and no Splink at
 runtime: block → score → decide → emit, group-level review queue with per-feature

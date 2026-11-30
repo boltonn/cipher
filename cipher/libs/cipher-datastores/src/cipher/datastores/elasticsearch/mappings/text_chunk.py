@@ -60,6 +60,7 @@ def build_text_chunk_mapping(
                     "type": "dense_vector",
                     "dims": embedding_size,
                     "index": True,
+                    "index_options": {"type": "bbq_hnsw"},
                     "similarity": "dot_product",
                 },
                 "tags": {"type": "keyword"},

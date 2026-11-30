@@ -47,13 +47,12 @@ from cipher.schemas.ingestion.enrichment import (
     EnrichmentBatchItem,
     EnrichmentType,
 )
-from cipher.utils.retrieval import RetrievalBackend
 
 if TYPE_CHECKING:
     from clir.models.pytorch import TextEmbeddingPytorchModel
     from clir.utils.text_chunk import PlainTextChunker
 
-    from cipher.datastores.elasticsearch.repositories.text_chunk import ElasticsearchTextChunkRepository
+    from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 
 # Both document and email files land here once their respective extraction
 # workflow (extract_emails.py / extract_documents.py) has completed.
@@ -207,39 +206,21 @@ def _build_chunk(
     raise ValueError(f"No document/email metadata to embed for file_id={extracted.file_id!r}")
 
 
-def _chunk_store(
-    session: "AsyncSession", es_repo: "ElasticsearchTextChunkRepository | None", *, use_pg: bool, ranker: str
-):
-    """The chunk store the embed pipeline writes to, bound to `session`.
+def _chunk_store(session: "AsyncSession", *, ranker: str):
+    """The chunk store the embed pipeline writes to, bound to `session`: always Postgres.
 
-    `postgres` -> `PostgresChunkRetrievalRepository`. `elasticsearch` ->
-    `ElasticsearchChunkRetrievalRepository`, which indexes to ES *and* mirrors
-    chunk identity + spans (no embedding) into Postgres, since `mention.chunk_id`
-    needs `chunk` rows to bisect against regardless of retrieval backend. Both
-    expose the same `delete_by_file_id` / `bulk_index` / `attach_duplicate` /
-    `list_by_file_id` surface `_consumer` / `dedupe_pending_text_embeddings` call.
-    Must be rebuilt per session -- the producer and consumer each use their own
-    `AsyncSession`, so a single pre-bound repo would write on one session while
-    another commits. `es_repo` is only needed (and only opened by the CLI) for
-    the elasticsearch backend.
+    Chunks (text, spans and embeddings) are written to Postgres whichever backend serves search;
+    `cipher sync-search` projects them into Elasticsearch (`cipher-chunks`) when `chunk_retrieval` is
+    there. Rebuilt per session: the producer and consumer each use their own `AsyncSession`.
     """
-    if use_pg:
-        from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
+    from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 
-        return PostgresChunkRetrievalRepository(session=session, text_ranker=ranker)
-
-    from cipher.datastores.elasticsearch.repositories.chunk_retrieval import (
-        ElasticsearchChunkRetrievalRepository,
-    )
-
-    if es_repo is None:
-        raise ValueError("RETRIEVAL__BACKEND=elasticsearch needs an Elasticsearch text-chunk repository")
-    return ElasticsearchChunkRetrievalRepository(client=es_repo.client, session=session, index=es_repo.index)
+    return PostgresChunkRetrievalRepository(session=session, text_ranker=ranker)
 
 
 async def _find_embedded_duplicate(
     file_repo: PostgresFileRepository,
-    es_repo: "ElasticsearchTextChunkRepository",
+    es_repo: "PostgresChunkRetrievalRepository",
     file_id: str,
     sha256: str,
 ) -> list[TextChunk] | None:
@@ -255,7 +236,7 @@ async def _find_embedded_duplicate(
 
 async def dedupe_pending_text_embeddings(
     session: "AsyncSession",
-    es_repo: "ElasticsearchTextChunkRepository",
+    es_repo: "PostgresChunkRetrievalRepository",
     dataset_id: str | None = None,
     batch_size: int = 100,
     skip_email_states: frozenset[MessageState] = DEFAULT_SKIP_EMAIL_STATES,
@@ -473,7 +454,7 @@ async def _consumer(
     queue: "asyncio.Queue",
     session: "AsyncSession",
     model: "TextEmbeddingPytorchModel",
-    es_repo: "ElasticsearchTextChunkRepository",
+    es_repo: "PostgresChunkRetrievalRepository",
     commit_batch_size: int,
     stats: dict,
     pbar: tqdm,
@@ -569,7 +550,6 @@ async def embed_text_workflow(
     session: "AsyncSession",
     dataset_id: str,
     model: "TextEmbeddingPytorchModel",
-    es_repo: "ElasticsearchTextChunkRepository | None" = None,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     chunk_overlap: int = 0,
     min_chunk_tokens: int = 0,
@@ -580,7 +560,7 @@ async def embed_text_workflow(
     skip_email_states: frozenset[MessageState] = DEFAULT_SKIP_EMAIL_STATES,
     filetype_groups: Sequence[str] = _DEFAULT_GROUPS,
 ) -> int:
-    """Chunk (if needed) and embed a dataset's extracted text into the chunk store (`RETRIEVAL__BACKEND`).
+    """Chunk (if needed) and embed a dataset's extracted text into the chunk store (`chunk_retrieval` in `DATASTORE__*`).
 
     Runs documents and emails as separate producer/consumer pipelines (each
     with its own progress bar) so CPU tokenization and GPU embedding overlap
@@ -595,9 +575,8 @@ async def embed_text_workflow(
     from clir.utils.text_chunk import PlainTextChunker
 
     _cfg = settings.retrieval
-    _use_pg = _cfg.backend == RetrievalBackend.POSTGRES
     _ranker = _cfg.text_ranker.value
-    chunk_store = _chunk_store(session, es_repo, use_pg=_use_pg, ranker=_ranker)
+    chunk_store = _chunk_store(session, ranker=_ranker)
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     _rebuild_search_indexes = False
 
@@ -630,18 +609,17 @@ async def embed_text_workflow(
     # Drop HNSW / tsvector / BM25 before a real load (rebuilt after): per-batch
     # maintenance across thousands of small flushes is slow, and an interrupted
     # write can leave HNSW / pg_search structures corrupt. Only when there's work.
-    if _use_pg and hasattr(chunk_store, "drop_search_indexes"):
-        pending_total = 0
-        for g in filetype_groups:
-            pending_total += await enrichment_repo.count_pending(
-                enrichment_type=EnrichmentType.TEXT_EMBEDDING,
-                enrichable_type=EnrichableType.FILE,
-                dataset_id=dataset_id,
-                filetype_group_filter=g,
-            )
-        if pending_total:
-            await chunk_store.drop_search_indexes()
-            _rebuild_search_indexes = True
+    pending_total = 0
+    for g in filetype_groups:
+        pending_total += await enrichment_repo.count_pending(
+            enrichment_type=EnrichmentType.TEXT_EMBEDDING,
+            enrichable_type=EnrichableType.FILE,
+            dataset_id=dataset_id,
+            filetype_group_filter=g,
+        )
+    if pending_total:
+        await chunk_store.drop_search_indexes()
+        _rebuild_search_indexes = True
 
     # The chunker needs its own tokenizer instance: a fast (Rust) tokenizer is
     # a single mutably-borrowed object, and the consumer's model.encode()
@@ -698,7 +676,7 @@ async def embed_text_workflow(
                         session=consumer_session,
                         model=model,
                         # rebind to the consumer's own session (see _chunk_store)
-                        es_repo=_chunk_store(consumer_session, es_repo, use_pg=_use_pg, ranker=_ranker),
+                        es_repo=_chunk_store(consumer_session, ranker=_ranker),
                         commit_batch_size=commit_batch_size,
                         stats=stats,
                         pbar=pbar,
@@ -716,16 +694,15 @@ async def embed_text_workflow(
     logger.success(f"Embedded text for {total_count} files into {total_chunks} chunks ({total_failed} failed)")
     if _rebuild_search_indexes and hasattr(chunk_store, "ensure_schema"):
         await chunk_store.ensure_schema()  # rebuild HNSW / tsvector / BM25 now that the load is done
-    if _use_pg:
-        summaries = await embed_summary_chunks(session, chunk_store, dataset_id=dataset_id, model=model)
-        if summaries:
-            logger.success(f"Embedded {summaries} summary chunks")
-        # mentions extracted before these chunks existed (or whose chunk a re-embed replaced)
-        from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
+    summaries = await embed_summary_chunks(session, chunk_store, dataset_id=dataset_id, model=model)
+    if summaries:
+        logger.success(f"Embedded {summaries} summary chunks")
+    # mentions extracted before these chunks existed (or whose chunk a re-embed replaced)
+    from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
 
-        anchored = await PostgresMentionRepository(session=session).backfill_chunk_ids(dataset_id=dataset_id)
-        if anchored:
-            logger.success(f"Anchored {anchored} mentions to their chunks")
+    anchored = await PostgresMentionRepository(session=session).backfill_chunk_ids(dataset_id=dataset_id)
+    if anchored:
+        logger.success(f"Anchored {anchored} mentions to their chunks")
     return total_count
 
 

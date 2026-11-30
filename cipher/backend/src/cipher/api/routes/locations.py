@@ -10,6 +10,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
+from cipher.api.deps.datastores import LocationRepositoryDep
 from cipher.api.deps.postgres import LocationDatastoreDep
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.location import Location, LocationQuery, LocationUpdate
@@ -31,7 +32,7 @@ def _parse_bbox(raw: str | None) -> tuple[float, float, float, float] | None:
 
 @router.get("", summary="Query locations as GeoJSON")
 async def query_locations(
-    datastore: LocationDatastoreDep,
+    datastore: LocationRepositoryDep,
     bbox: Annotated[str | None, Query(description="west,south,east,north in degrees")] = None,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     sources: Annotated[list[LocationSource] | None, Query()] = None,
@@ -80,13 +81,13 @@ async def query_locations(
 
 
 @router.get("/categories", summary="Get the distinct categories present among locations", response_model=list[str])
-async def get_location_categories(datastore: LocationDatastoreDep) -> list[str]:
+async def get_location_categories(datastore: LocationRepositoryDep) -> list[str]:
     """Distinct location categories, most common first."""
     return await datastore.get_categories()
 
 
 @router.get("/{location_id}", summary="Get a location", response_model=Location)
-async def get_location(location_id: str, datastore: LocationDatastoreDep) -> Location:
+async def get_location(location_id: str, datastore: LocationRepositoryDep) -> Location:
     """Fetch a single location row."""
     location = await datastore.get_location(location_id)
     if location is None:

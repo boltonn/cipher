@@ -6,13 +6,15 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.user import UserRepository
 from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.datastores.postgres.tables.user import UserDatasetAccessTable, UserTable
+from cipher.datastores.postgres.utils import contains_pattern
 from cipher.schemas._base.exceptions import EntityAlreadyExistsError
 from cipher.schemas.ingestion.user import PaginatedUsersResponse, User, UserCreate, UsersRequest, UserUpdate
 
 
-class PostgresUserRepository:
+class PostgresUserRepository(UserRepository):
     """Postgres datastore for users and `user_dataset_access` membership."""
 
     def __init__(self, session: AsyncSession):
@@ -63,10 +65,15 @@ class PostgresUserRepository:
         """List users by name, optionally filtered by a name/email match."""
         where = []
         if request.query:
-            where.append(or_(UserTable.name.ilike(f"%{request.query}%"), UserTable.email.ilike(f"%{request.query}%")))
+            pattern = contains_pattern(request.query)
+            where.append(or_(UserTable.name.ilike(pattern), UserTable.email.ilike(pattern)))
         total = await self.session.scalar(select(func.count(UserTable.id)).where(*where))
         result = await self.session.execute(
-            select(UserTable).where(*where).order_by(UserTable.name).offset(request.offset).limit(request.limit)
+            select(UserTable)
+            .where(*where)
+            .order_by(UserTable.name.collate("C"), UserTable.id)
+            .offset(request.offset)
+            .limit(request.limit)
         )
         return PaginatedUsersResponse(
             total=total or 0,
@@ -110,7 +117,9 @@ class PostgresUserRepository:
     async def get_dataset_ids(self, user_id: str) -> list[str]:
         """IDs of the datasets a user is a member of (admins' implicit access not included)."""
         result = await self.session.execute(
-            select(UserDatasetAccessTable.dataset_id).where(UserDatasetAccessTable.user_id == user_id)
+            select(UserDatasetAccessTable.dataset_id)
+            .where(UserDatasetAccessTable.user_id == user_id)
+            .order_by(UserDatasetAccessTable.dataset_id)
         )
         return list(result.scalars().all())
 
@@ -120,7 +129,7 @@ class PostgresUserRepository:
             select(UserTable)
             .join(UserDatasetAccessTable, UserDatasetAccessTable.user_id == UserTable.id)
             .where(UserDatasetAccessTable.dataset_id == dataset_id)
-            .order_by(UserTable.name)
+            .order_by(UserTable.name.collate("C"), UserTable.id)
         )
         return [User.model_validate(u) for u in result.scalars().all()]
 

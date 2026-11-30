@@ -4,7 +4,10 @@ export interface TimeWindow {
   to: number | null;
 }
 
-export function toTimeWindow(dateFrom?: string, dateTo?: string): TimeWindow | null {
+export function toTimeWindow(
+  dateFrom?: string,
+  dateTo?: string
+): TimeWindow | null {
   if (!dateFrom && !dateTo) return null;
   return {
     from: dateFrom ? Date.parse(dateFrom) : null,

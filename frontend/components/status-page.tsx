@@ -5,11 +5,11 @@ import type { ApiErrorCode } from "@/lib/api-errors";
 import { NAV, type NavItem } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import type { IconComponent } from "@/types/common";
-import { ArrowLeft, ArrowRight, CloudOff, FileQuestion, House, LogIn, RotateCw, ShieldX, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ArrowRight, CloudOff, DatabaseZap, FileQuestion, House, LogIn, RotateCw, ShieldX, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 
-export type StatusKind = "notFound" | "forbidden" | "unauthorized" | "serverError" | "network";
+export type StatusKind = "notFound" | "forbidden" | "unauthorized" | "notAvailable" | "serverError" | "network";
 
 const STATUS: Record<StatusKind, { label: string; badge: string; icon: IconComponent; title: string; body: string; tone: string }> = {
   notFound: {
@@ -35,6 +35,14 @@ const STATUS: Record<StatusKind, { label: string; badge: string; icon: IconCompo
     title: "You’re signed out",
     body: "Your session has expired or you’re not signed in. Sign in again to keep going.",
     tone: "border-primary/30 bg-primary/10 text-primary",
+  },
+  notAvailable: {
+    label: "501",
+    badge: "Not available here",
+    icon: DatabaseZap,
+    title: "This view isn’t available on this setup",
+    body: "This deployment reads this data from a datastore that doesn’t support this view yet. An admin can check which with the cipher datastores command.",
+    tone: "border-border bg-muted/60 text-muted-foreground",
   },
   serverError: {
     label: "500",
@@ -65,6 +73,7 @@ const fadeUp = (delay: number) => ({
 /** The status page to show for an API error code. */
 export function statusKindFor(code: ApiErrorCode | undefined): StatusKind {
   if (code === "notFound" || code === "forbidden" || code === "unauthorized" || code === "network") return code;
+  if (code === "notImplemented" || code === "notSupported") return "notAvailable";
   return "serverError";
 }
 

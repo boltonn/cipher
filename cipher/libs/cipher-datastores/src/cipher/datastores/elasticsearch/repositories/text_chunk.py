@@ -13,7 +13,9 @@ from loguru import logger
 from tqdm import tqdm
 
 from cipher.datastores.elasticsearch.mappings import AnalyzerName, build_text_chunk_mapping
+from cipher.datastores.elasticsearch.read_model import distinct_count
 from cipher.datastores.elasticsearch.utils import PaginatedResponse, paginate
+from cipher.datastores.vector_search import vector_search
 from cipher.schemas.content.document import ScoredDocumentTextChunk
 from cipher.schemas.content.email import ScoredEmailTextChunk
 from cipher.schemas.content.results import FileSearchResult, ScoredTextChunk
@@ -132,7 +134,13 @@ def _knn_clause(
     into it, so a `k` sized to only one page's worth leaves nothing for `from`
     to slice into past page 1.
     """
-    knn: dict = {"field": "embedding", "query_vector": embedding, "k": k, "num_candidates": num_candidates}
+    knn: dict = {
+        "field": "embedding",
+        "query_vector": embedding,
+        "k": k,
+        "num_candidates": max(num_candidates, k),
+        "rescore_vector": {"oversample": vector_search().rescore_oversample},
+    }
     if filters:
         knn["filter"] = {"bool": {"filter": filters}}
     if min_similarity is not None:
@@ -160,7 +168,7 @@ def _from_hit(hit: dict) -> ScoredTextChunk:
     source = hit["_source"]
     model = _MODEL_BY_FILETYPE_GROUP[source["filetype_group"]]
     score = hit.get("_score") or hit.get("_knn_score") or 1.0
-    return model(id=hit["_id"], score=score, highlights=_matched_terms(hit), **source)
+    return model(**{**source, "id": hit["_id"], "score": score, "highlights": _matched_terms(hit)})
 
 
 # Distinct-file total for pagination, computed by the same query that
@@ -390,9 +398,8 @@ class ElasticsearchTextChunkRepository:
         (a cardinality agg over this same query) instead of a chunk count.
 
         `extra_filter` is an additional query-DSL clause ANDed into the filter
-        context -- used by `ElasticsearchChunkRetrievalRepository` to restrict to
-        a chunk-id set resolved from Postgres `mention` rows (entity/graph
-        filters), without denormalizing entity data onto the chunk doc.
+        context -- the filters `ElasticsearchChunkRetrievalRepository` applies itself
+        (entities, correspondence, dates, source tags).
         """
         clauses = _build_chunk_filters(request.filters)
         if extra_filter:
@@ -419,9 +426,11 @@ class ElasticsearchTextChunkRepository:
             body["sort"] = sort
 
         resp = await self.client.search(index=self.index, body=body)
+        # `cardinality` estimates; a text match or browse can reach tens of thousands of files.
+        total = await distinct_count(self.client, self.index, query=body["query"], field_name="file_id")
         return paginate(
             data=[_file_result_from_hit(hit) for hit in resp["hits"]["hits"]],
-            total=resp["aggregations"]["file_count"]["value"],
+            total=total,
             page=request.page,
             limit=request.limit,
         )

@@ -1,14 +1,16 @@
 import os
 from datetime import datetime
 
-from sqlalchemy import asc, case, desc, distinct, func, literal, or_, select, tuple_, update
+from sqlalchemy import case, desc, distinct, func, literal, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from cipher.datastores.base.file import FileRepository, file_browser_item, folder_browser_item
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.postgres.utils import contains_pattern
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import SourceFacets, SourceValueCount
 from cipher.schemas.ingestion.file import (
@@ -16,11 +18,12 @@ from cipher.schemas.ingestion.file import (
     FileBrowserItem,
     FileBrowserRequest,
     FileBrowserResponse,
-    FileBrowserType,
     FileCreate,
     FileInstanceSortField,
     FiletypeCoverage,
+    FolderListing,
     FolderSummary,
+    PaginatedFileResponse,
     SortOrder,
 )
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
@@ -39,21 +42,11 @@ def _is_file_at(dataset_id: str, path):  # noqa: ANN001, ANN202 -- SQL expressio
     return select(archive.id).where(archive.dataset_id == dataset_id, archive.path == path).exists()
 
 
-class PostgresFileRepository:
+class PostgresFileRepository(FileRepository):
     """Postgres datastore implementation using SQLAlchemy."""
 
     def __init__(self, session: AsyncSession):
         self.session = session
-
-    async def delete_tables(self):
-        """Drop file table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
-            await conn.run_sync(FileTable.metadata.drop_all)
-
-    async def create_tables(self):
-        """Create file table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
-            await conn.run_sync(FileTable.metadata.create_all)
 
     async def upsert_file(self, file_data: FileCreate) -> File:
         """Upsert a file.
@@ -124,7 +117,10 @@ class PostgresFileRepository:
     async def list_children(self, *, parent_id: str, limit: int = 500) -> list[File]:
         """Files found inside a file -- email attachments, archive members -- in path order."""
         result = await self.session.execute(
-            select(FileTable).where(FileTable.parent_id == parent_id).order_by(FileTable.path).limit(limit)
+            select(FileTable)
+            .where(FileTable.parent_id == parent_id)
+            .order_by(FileTable.path.collate("C"), FileTable.id)
+            .limit(limit)
         )
         return [File.model_validate(orm) for orm in result.scalars().all()]
 
@@ -201,12 +197,6 @@ class PostgresFileRepository:
         )
         return list(result.scalars().all())
 
-    async def get_file_by_sha256(self, sha256: str) -> File | None:
-        """Retrieve a file by its SHA256 hash."""
-        result = await self.session.execute(select(FileTable).where(FileTable.sha256 == sha256).limit(1))
-        file_orm = result.scalar_one_or_none()
-        return File.model_validate(file_orm) if file_orm else None
-
     async def find_duplicates(self, sha256: str, exclude_dataset_id: str | None = None) -> list[File]:
         """Find files with the same SHA256 hash (duplicates).
 
@@ -220,65 +210,7 @@ class PostgresFileRepository:
         result = await self.session.execute(stmt)
         return [File.model_validate(orm) for orm in result.scalars().all()]
 
-    async def delete_file(self, file_id: str) -> bool:
-        """Delete a file by its ID. Returns True if deleted, False if not found."""
-        result = await self.session.execute(select(FileTable).where(FileTable.id == file_id))
-        file_orm = result.scalar_one_or_none()
-
-        if file_orm:
-            await self.session.delete(file_orm)
-            await self.session.commit()
-            return True
-        return False
-
-    async def get_files_by_dataset(
-        self,
-        dataset_id: str,
-        *,
-        path: str | None = None,
-        query: str | None = None,
-        limit: int,
-        offset: int,
-        sort_by: FileInstanceSortField,
-        sort_order: SortOrder,
-    ) -> list[File]:
-        """List files in a dataset with optional path filtering and search."""
-        stmt = select(FileTable).where(FileTable.dataset_id == dataset_id)
-
-        # Directory-scoped listing
-        if path is not None:
-            prefix = "/" if path == "/" else path.rstrip("/") + "/"
-
-            # Calculate relative path from the prefix
-            relative = func.substring(
-                FileTable.path,
-                func.length(prefix) + 1,
-            )
-
-            # Only direct children (no slash in relative path)
-            is_direct_child = func.strpos(relative, "/") == 0
-
-            stmt = stmt.where(FileTable.path.startswith(prefix))
-            stmt = stmt.where(is_direct_child)
-
-        if query:
-            stmt = stmt.where(FileTable.filename.ilike(f"%{query}%"))
-
-        sort_column = {
-            FileInstanceSortField.FILENAME: FileTable.filename,
-            FileInstanceSortField.DATE_CREATED: FileTable.date_created,
-            FileInstanceSortField.DATE_LAST_UPDATED: FileTable.date_last_updated,
-            FileInstanceSortField.SIZE: FileTable.size,
-        }[sort_by]
-
-        stmt = stmt.order_by(desc(sort_column) if sort_order == SortOrder.DESC else asc(sort_column))
-
-        stmt = stmt.limit(limit).offset(offset)
-
-        result = await self.session.execute(stmt)
-        return [File.model_validate(orm) for orm in result.scalars().all()]
-
-    async def count_files_by_dataset(
+    async def _count_files_by_dataset(
         self,
         dataset_id: str,
         *,
@@ -296,11 +228,11 @@ class PostgresFileRepository:
             relative = func.substring(FileTable.path, func.length(prefix) + 1)
             is_direct_child = func.strpos(relative, "/") == 0
 
-            stmt = stmt.where(FileTable.path.startswith(prefix))
+            stmt = stmt.where(FileTable.path.startswith(prefix, autoescape=True))
             stmt = stmt.where(is_direct_child)
 
         if query:
-            stmt = stmt.where(FileTable.filename.ilike(f"%{query}%"))
+            stmt = stmt.where(FileTable.filename.ilike(contains_pattern(query)))
 
         if filetype:
             stmt = stmt.where(FileTable.filetype == filetype)
@@ -325,7 +257,7 @@ class PostgresFileRepository:
                     .exists()
                 )
                 .group_by(value.c.value)
-                .order_by(desc("file_count"))
+                .order_by(desc("file_count"), value.c.value.collate("C"))
             )
             if dataset_ids is not None:
                 stmt = stmt.where(FileTable.dataset_id.in_(dataset_ids))
@@ -335,7 +267,7 @@ class PostgresFileRepository:
 
     async def common_folder(self, *, dataset_ids: list[str] | None) -> str:
         """The deepest folder every file sits under -- where the collection was loaded from, not part of it."""
-        stmt = select(func.min(FileTable.path), func.max(FileTable.path))
+        stmt = select(func.min(FileTable.path.collate("C")), func.max(FileTable.path.collate("C")))
         if dataset_ids is not None:
             stmt = stmt.where(FileTable.dataset_id.in_(dataset_ids))
         first, last = (await self.session.execute(stmt)).one()
@@ -361,17 +293,14 @@ class PostgresFileRepository:
                 FiletypeCoverage(filetype_group=group or "unknown", file_count=files, searchable_count=searchable)
                 for group, files, searchable in rows
             ),
-            key=lambda coverage: -coverage.file_count,
+            key=lambda coverage: (-coverage.file_count, coverage.filetype_group),
         )
 
-    async def folder_summary(
-        self, *, dataset_ids: list[str] | None, path: str, limit: int = 30
-    ) -> tuple[list[FolderSummary], int, dict[str, int]]:
-        """Summarize the folder `path`.
+    async def folder_summary(self, *, dataset_ids: list[str] | None, path: str, limit: int = 30) -> FolderListing:
+        """Summarize the folder `path`: its direct subfolders, largest first, and the files directly in it.
 
-        Returns its direct subfolders (largest first, counting everything below each), how many
-        subfolders there are in all, and the files sitting directly in `path` by filetype group.
-        Dates are the files' own timestamps, not when an email was sent.
+        Subfolder counts include everything below each. Dates are the files' own timestamps, not when an
+        email was sent.
         """
         prefix = "/" if path == "/" else path.rstrip("/") + "/"
         relative = func.substring(FileTable.path, len(prefix) + 1)
@@ -401,8 +330,8 @@ class PostgresFileRepository:
             folder.filetype_group_counts[group] = count
             folder.date_first = min((d for d in (folder.date_first, first) if d), default=None)
             folder.date_last = max((d for d in (folder.date_last, last) if d), default=None)
-        ranked = sorted(folders.values(), key=lambda folder: -folder.file_count)
-        return ranked[:limit], len(folders), loose
+        ranked = sorted(folders.values(), key=lambda folder: (-folder.file_count, folder.path.encode()))
+        return FolderListing(folders=ranked[:limit], folder_count=len(folders), loose_files=loose)
 
     async def find_files(
         self,
@@ -415,13 +344,13 @@ class PostgresFileRepository:
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         limit: int = 20,
-    ) -> tuple[list[File], int]:
+    ) -> PaginatedFileResponse:
         """Files by metadata -- `name` anywhere in the filename or folder path -- newest first, with the total."""
         stmt = select(FileTable)
         if dataset_ids is not None:
             stmt = stmt.where(FileTable.dataset_id.in_(dataset_ids))
         if name:
-            pattern = "%" + name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            pattern = contains_pattern(name)
             stmt = stmt.where(or_(FileTable.filename.ilike(pattern), FileTable.path.ilike(pattern)))
         if path_prefix:
             stmt = stmt.where(FileTable.path.startswith(path_prefix, autoescape=True))
@@ -434,10 +363,14 @@ class PostgresFileRepository:
         if date_to:
             stmt = stmt.where(FileTable.date_created < date_to)
         total = (await self.session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
-        rows = await self.session.execute(stmt.order_by(FileTable.date_created.desc().nulls_last()).limit(limit))
-        return [File.model_validate(row) for row in rows.scalars()], total
+        rows = await self.session.execute(
+            stmt.order_by(FileTable.date_created.desc().nulls_last(), FileTable.id).limit(limit)
+        )
+        return PaginatedFileResponse(
+            total=total, page=1, limit=limit, data=[File.model_validate(row) for row in rows.scalars()]
+        )
 
-    async def count_folders(
+    async def _count_folders(
         self,
         dataset_id: str,
         path: str,
@@ -457,7 +390,7 @@ class PostgresFileRepository:
         stmt = (
             select(func.count(distinct(folder_name)))
             .where(FileTable.dataset_id == dataset_id)
-            .where(FileTable.path.startswith(prefix))
+            .where(FileTable.path.startswith(prefix, autoescape=True))
             .where(func.strpos(relative, "/") > 0)  # Only paths with subfolders
             .where(~_is_file_at(dataset_id, prefix + folder_name))  # an archive's members show under the archive
         )
@@ -465,7 +398,7 @@ class PostgresFileRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one()
 
-    async def list_folders_slice(
+    async def _list_folders_slice(
         self,
         dataset_id: str,
         path: str,
@@ -488,11 +421,11 @@ class PostgresFileRepository:
         stmt = (
             select(folder_name)
             .where(FileTable.dataset_id == dataset_id)
-            .where(FileTable.path.startswith(prefix))
+            .where(FileTable.path.startswith(prefix, autoescape=True))
             .where(func.strpos(relative, "/") > 0)  # Only paths with subfolders
             .where(~_is_file_at(dataset_id, prefix + folder_name))  # an archive's members show under the archive
-            .distinct()
-            .order_by(folder_name)
+            .group_by(folder_name)
+            .order_by(folder_name.collate("C"))
             .offset(offset)
             .limit(limit)
         )
@@ -500,7 +433,7 @@ class PostgresFileRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
-    async def list_files_slice(
+    async def _list_files_slice(
         self,
         dataset_id: str,
         *,
@@ -525,11 +458,11 @@ class PostgresFileRepository:
                 func.length(prefix) + 1,
             )
 
-            stmt = stmt.where(FileTable.path.startswith(prefix))
+            stmt = stmt.where(FileTable.path.startswith(prefix, autoescape=True))
             stmt = stmt.where(func.strpos(relative, "/") == 0)  # No subdirectories
 
         if query:
-            stmt = stmt.where(FileTable.filename.ilike(f"%{query}%"))
+            stmt = stmt.where(FileTable.filename.ilike(contains_pattern(query)))
 
         if filetype:
             stmt = stmt.where(FileTable.filetype == filetype)
@@ -537,13 +470,16 @@ class PostgresFileRepository:
             stmt = stmt.where(FileTable.filetype_group == filetype_group)
 
         sort_column = {
-            FileInstanceSortField.FILENAME: FileTable.filename,
+            FileInstanceSortField.FILENAME: FileTable.filename.collate("C"),
             FileInstanceSortField.DATE_CREATED: FileTable.date_created,
             FileInstanceSortField.DATE_LAST_UPDATED: FileTable.date_last_updated,
             FileInstanceSortField.SIZE: FileTable.size,
         }[sort_by]
 
-        stmt = stmt.order_by(sort_column.desc() if sort_order == SortOrder.DESC else sort_column.asc())
+        stmt = stmt.order_by(
+            sort_column.desc().nulls_last() if sort_order == SortOrder.DESC else sort_column.asc().nulls_last(),
+            FileTable.id,
+        )
 
         stmt = stmt.offset(offset).limit(limit)
 
@@ -573,7 +509,7 @@ class PostgresFileRepository:
 
         # Dataset-wide listing (no folders)
         if req.path is None:
-            files = await self.list_files_slice(
+            files = await self._list_files_slice(
                 dataset_id,
                 path=None,
                 query=req.query,
@@ -585,32 +521,10 @@ class PostgresFileRepository:
                 filetype_group=req.filetype_group,
             )
 
-            entries.extend(
-                FileBrowserItem(
-                    id=f.id,
-                    type=FileBrowserType.FILE,
-                    filename=f.filename,
-                    path=f.path,
-                    uri=f.uri,
-                    device=f.device,
-                    filetype_group=f.filetype_group,
-                    filetype=f.filetype,
-                    filetype_name=f.filetype_name,
-                    md5=f.md5,
-                    sha256=f.sha256,
-                    mime_type=f.mime_type,
-                    size=f.size,
-                    date_created=f.date_created,
-                    date_last_updated=f.date_last_updated,
-                    parent_id=f.parent_id,
-                    compression=f.compression,
-                    is_encrypted=f.is_encrypted,
-                )
-                for f in files
-            )
+            entries.extend(file_browser_item(f) for f in files)
 
             await self._fill_member_counts(entries)
-            total = await self.count_files_by_dataset(
+            total = await self._count_files_by_dataset(
                 dataset_id,
                 path=None,
                 query=req.query,
@@ -627,39 +541,20 @@ class PostgresFileRepository:
             )
 
         # Directory listing (folders + files)
-        folder_count = await self.count_folders(dataset_id, req.path)
+        folder_count = await self._count_folders(dataset_id, req.path)
 
         # 1️⃣ Folders
         if offset < folder_count:
             folder_limit = min(req.limit, folder_count - offset)
 
-            folders = await self.list_folders_slice(
+            folders = await self._list_folders_slice(
                 dataset_id,
                 req.path,
                 offset=offset,
                 limit=folder_limit,
             )
 
-            parent_path = req.path.rstrip("/")
-            entries.extend(
-                FileBrowserItem(
-                    type=FileBrowserType.DIRECTORY,
-                    filename=name,
-                    path=f"{parent_path}/{name}" if parent_path else f"/{name}",
-                    uri="",  # Folders don't have URIs
-                    device=None,
-                    filetype_group="",
-                    filetype="",
-                    filetype_name=None,
-                    md5="",
-                    sha256="",
-                    mime_type="",
-                    size=0,
-                    date_created=None,
-                    date_last_updated=None,
-                )
-                for name in folders
-            )
+            entries.extend(folder_browser_item(path=req.path, name=name) for name in folders)
         else:
             folder_limit = 0
 
@@ -668,7 +563,7 @@ class PostgresFileRepository:
         if remaining > 0:
             file_offset = max(0, offset - folder_count)
 
-            files = await self.list_files_slice(
+            files = await self._list_files_slice(
                 dataset_id,
                 path=req.path,
                 query=req.query,
@@ -680,34 +575,12 @@ class PostgresFileRepository:
                 filetype_group=req.filetype_group,
             )
 
-            entries.extend(
-                FileBrowserItem(
-                    id=f.id,
-                    type=FileBrowserType.FILE,
-                    filename=f.filename,
-                    path=f.path,
-                    uri=f.uri,
-                    device=f.device,
-                    filetype_group=f.filetype_group,
-                    filetype=f.filetype,
-                    filetype_name=f.filetype_name,
-                    md5=f.md5,
-                    sha256=f.sha256,
-                    mime_type=f.mime_type,
-                    size=f.size,
-                    date_created=f.date_created,
-                    date_last_updated=f.date_last_updated,
-                    parent_id=f.parent_id,
-                    compression=f.compression,
-                    is_encrypted=f.is_encrypted,
-                )
-                for f in files
-            )
+            entries.extend(file_browser_item(f) for f in files)
 
         await self._fill_member_counts(entries)
 
         # Calculate total (folders + files in this directory)
-        file_count = await self.count_files_by_dataset(
+        file_count = await self._count_files_by_dataset(
             dataset_id,
             path=req.path,
             query=req.query,
@@ -751,16 +624,3 @@ class PostgresFileRepository:
             inventory[group]["extensions"][row.filetype or "none"] = row.count
 
         return inventory
-
-    async def get_stratified_samples(self, dataset_id: str, limit_per_group: int = 5) -> list[FileTable]:
-        """Grab representative files from every group to see naming/path patterns."""
-        inner_stmt = (
-            select(
-                FileTable,
-                func.row_number().over(partition_by=FileTable.filetype_group, order_by=func.random()).label("row_num"),
-            ).where(FileTable.dataset_id == dataset_id)
-        ).subquery()
-
-        stmt = select(inner_stmt).where(inner_stmt.c.row_num <= limit_per_group)
-        result = await self.session.execute(stmt)
-        return list(result.mappings().all())

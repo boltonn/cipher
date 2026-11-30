@@ -5,6 +5,7 @@ from sqlalchemy import and_, asc, delete, desc, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.entity_match import EntityMatchRepository
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
@@ -25,7 +26,7 @@ from cipher.schemas.graph.entity_match import (
 )
 
 
-class PostgresEntityMatchRepository:
+class PostgresEntityMatchRepository(EntityMatchRepository):
     """Postgres datastore for candidate mention-to-entity resolutions."""
 
     def __init__(self, session: AsyncSession):
@@ -213,7 +214,7 @@ class PostgresEntityMatchRepository:
                 select(EntityMatchTable, canon.c.display_name, canon.c.entity_type, canon.c.person_id)
                 .join(canon, canon.c.id == EntityMatchTable.entity_id)
                 .where(EntityMatchTable.provisional_entity_id == provisional_entity_id)
-                .order_by(desc(EntityMatchTable.similarity_score))
+                .order_by(desc(EntityMatchTable.similarity_score), EntityMatchTable.id)
             )
         ).all()
         out = []
@@ -237,7 +238,7 @@ class PostgresEntityMatchRepository:
                 EntityMatchTable.normalized_value == normalized_value,
                 EntityMatchTable.mention_id.is_(None),
             )
-            .order_by(desc(EntityMatchTable.similarity_score))
+            .order_by(desc(EntityMatchTable.similarity_score), EntityMatchTable.id)
         )
         return [EntityMatch.model_validate(r) for r in rows.scalars().all()]
 
@@ -254,7 +255,7 @@ class PostgresEntityMatchRepository:
                 )
                 .join(EntityTable, EntityTable.id == EntityMatchTable.entity_id)
                 .where(*conditions, EntityMatchTable.normalized_value.in_(names))
-                .order_by(desc(EntityMatchTable.similarity_score))
+                .order_by(desc(EntityMatchTable.similarity_score), EntityMatchTable.id)
             )
         ).all()
         pending_merges = await self._pending_merge_counts(
@@ -345,7 +346,9 @@ class PostgresEntityMatchRepository:
         order = desc("mc") if request.sort_by == EntityMatchSortField.DATE_CREATED else desc("best")
         page_rows = (
             await self.session.execute(
-                name_q.order_by(order).offset((request.page - 1) * request.limit).limit(request.limit)
+                name_q.order_by(order, EntityMatchTable.dataset_id, EntityMatchTable.normalized_value.collate("C"))
+                .offset((request.page - 1) * request.limit)
+                .limit(request.limit)
             )
         ).all()
         names = [r.normalized_value for r in page_rows]
@@ -445,7 +448,7 @@ class PostgresEntityMatchRepository:
         stmt = (
             select(EntityMatchTable)
             .where(*where)
-            .order_by(order)
+            .order_by(order, EntityMatchTable.id)
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
         )

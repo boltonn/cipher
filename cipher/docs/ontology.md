@@ -38,7 +38,6 @@ sub-section.
 | `notes` | str \| None | analyst notes |
 | `source` | enum | `extraction` \| `manual` \| `import` \| `face_clustering` |
 | `is_verified` | bool | an analyst confirmed this is a distinct entity |
-| `name_embedding` | vector(1024) \| None | `clir` embedding of name + aliases, for fuzzy resolution |
 | `person_id` | str → `person` \| None | bridge to the legacy person table (unique) |
 | `date_created` / `date_updated` | datetime | |
 
@@ -70,16 +69,32 @@ e.g. a name in prose → `person.name`.
 
 ### 1.2 `organization`
 
-A company, agency, unit, or other named group. Sub-units (offices, subsidiaries)
-are themselves `organization` entities linked with `part_of` / `subsidiary_of`.
+A company, agency, or a unit of one. A division, branch, office or subsidiary is
+**its own `organization` entity**, with its own name, aliases, selectors and
+people. `category` says what kind it is; `parent_id` points at the organization
+directly above it and is mirrored as that unit's single `sub_org_of` edge.
 
 | attribute | type | notes |
 |---|---|---|
 | `legal_name` | str \| None | registered name if known |
 | `aliases` | list[str] | trade names, abbreviations |
-| `org_type` | str \| None | e.g. `company`, `agency`, `ngo`, `unit` |
+| `category` | str \| None | e.g. `company`, `agency`, `ngo`, `division`, `branch`, `office`, `subsidiary` |
+| `parent_id` | str \| None | the organization this one is a unit of; at most one, cycles rejected |
 | `country` | str \| None | |
-| `notes` | str \| None | |
+
+Example hierarchy -- every row is an entity, every arrow a `sub_org_of` edge:
+
+```
+Dell                            category=company
+├─ Dell Technical Division      category=division    sub_org_of → Dell
+│   └─ Dell Technical Austin    category=office      sub_org_of → Dell Technical Division
+└─ Dell Financial Services LLC  category=subsidiary  sub_org_of → Dell
+```
+
+People attach to a unit with `employed_by` / `member_of`. The organization page
+draws this tree (org chart); selecting a unit shows its people, and **Include
+sub-units** (on by default) rolls up everyone below it. The building an
+organization works from is a `location`, not an organization (see `located_in`).
 
 Allowed selector kinds: `phone`, `email`, `iban`, `handle`.
 **Mention-fillable attributes**: `name`, `alias`.
@@ -146,21 +161,35 @@ normalize the value, then create-or-attach on
 Directed unless marked otherwise. `symmetric` edges are stored once and treated
 as bidirectional.
 
-| type | direction (inverse) | source → dest | symmetric | description |
+| type | direction (inverse) | source → dest | description | example |
 |---|---|---|---|---|
-| `has_selector` | directed (`selector_of`) | `person` `organization` → `selector` | no | An actor uses this selector (phone/email/passport/…). |
-| `member_of` | directed (`has_member`) | `person` → `organization` | no | A person belongs to an organization. |
-| `employed_by` | directed (`employs`) | `person` → `organization` | no | A person is employed by an organization. |
-| `part_of` | directed (`has_part`) | `organization` → `organization` | no | A sub-unit (e.g. a regional office) is part of a parent org. |
-| `subsidiary_of` | directed (`parent_of`) | `organization` → `organization` | no | An organization is a subsidiary of another. |
-| `located_in` | directed (`contains`) | `person` `organization` `location` → `location` | no | An entity is located at / within a location. |
-| `emailed` | directed (`emailed_by`) | `person` `organization` `selector` → same | no | Sender emailed recipient (to/cc/bcc); `weight` = emails. Endpoints are people/orgs when resolved, else the bare email selector. Other channels get their own directed type (`called`, `messaged`) when their producers exist. |
-| `family_of` | undirected | `person` ↔ `person` | yes | Two people are family. |
-| `appears_in_photo_with` | undirected | `person` ↔ `person` | yes | Faces of both people appear in the same image; `weight` = shared photos. **Excluded from default graph traversal.** |
-| `co_mention_of` | undirected | any ↔ any | yes | Mentioned in the same chunk (source `co_mention`); `weight` = shared chunks. For co-occurrence-style knowledge graphs; no producer ships yet. **Excluded from default graph traversal.** |
-| `same_as` | undirected | any ↔ any | yes | Two nodes asserted to be the same real-world thing. |
-| `owns` | directed (`owned_by`) | `person` `organization` → any | no | An actor owns an asset, account, or other entity. |
-| `participant_in` | directed | `person` `organization` → `event` | no | The actor takes part in an event; `attributes.role` / `rsvp_status`, observed dates = the event's. **Derived at read time from resolved `event_participant` rows, never stored** in `entity_relationship`, so it is not offered in the add-connection UI. Event nodes appear in graph traversal (`kind` `event`), so person → event → person is two hops. |
+| `has_selector` | directed (`selector_of`) | `person` `organization` `group` → `selector` | An actor uses this email / phone / handle / IBAN; a group is reached at its list address. **Identity**: a shared selector is resolution evidence. | Nick Bolton → nbolton04@gmail.com |
+| `member_of` | directed (`has_member`) | `person` → `organization` `group` | Belongs to an organization or group (club, mailing list). | Nick Bolton → Acme Alumni list |
+| `employed_by` | directed (`employs`) | `person` → `organization` | Employed by an organization or one of its units; `attributes.role` = title. | Sara Karim → Dell Technical Division (engineer) |
+| `sub_org_of` | directed (`has_part`) | `organization` → `organization` | A unit sits under its parent; the unit's `category` says division / branch / office / subsidiary. Mirrors `organization.parent_id`. | Dell Technical Division → Dell |
+| `located_in` | directed (`location_of`) | `person` `organization` `location` → `location` | At or within a place. | Acme Finance Dubai → Acme HQ, Sheikh Zayed Rd → Dubai → UAE |
+| `owns` | directed (`owned_by`) | `person` `organization` → `organization` `location` | Owns a company or a property. A number or account someone *uses* is `has_selector`. | Acme Holdings → Acme HQ, Sheikh Zayed Rd |
+| `emailed` | directed (`emailed_by`) | `selector` → `selector` | One address emailed another (to/cc/bcc); `weight` = emails, a reply is its own edge back. | nbolton04@gmail.com → sara@dell.com (40) |
+| `called` | directed (`called_by`) | `selector` → `selector` | One number called another (call records); `weight` = calls. | +971 50… → +44 7700… (3) |
+| `messaged` | directed (`messaged_by`) | `selector` → `selector` | One number / handle messaged another (SMS, chat); `weight` = messages. | @nbolton → @skarim (120) |
+| `paid` | directed (`paid_by`) | `selector` → `selector` | One account paid another (transaction tables); `weight` = payments, dated first → last. | DE89…3000 → AE07…1234 (2, Mar–Apr 2024) |
+| `family_of` | symmetric | `person` ↔ `person` | Two people are family; `attributes.role` read from the source's side (parent, sibling, spouse, …). | Nick Bolton ↔ Cathi Bolton (sibling) |
+| `appears_in_photo_with` | symmetric | `person` ↔ `person` | Faces of both people in the same image; `weight` = shared photos. **Not walked by default.** | Nick Bolton ↔ Sara Karim (12) |
+| `co_mention_of` | symmetric | any ↔ any | Mentioned in the same chunk; `weight` = shared chunks. Reserved -- no step writes it yet. **Not walked by default.** | Acme ↔ Dubai (9) |
+| `participant_in` | directed | `person` `organization` → `event` | Takes part in an event; `attributes.role` / `rsvp_status`. **Derived at read time from `event_participant`, never stored**, so not offered in the add-connection UI. Person → event → person is two hops. | Nick Bolton → Board meeting 2024-05-01 (attendee) |
+
+**Communication is between selectors.** `emailed` / `called` / `messaged` / `paid`
+record what the data shows: one address, number or account reached another. A
+person's communication is the roll-up of their selectors' edges through
+`has_selector`, so the edges exist before anyone is resolved and never need
+rewriting when a resolution changes. A table row naming two people with no
+selectors stays a mention-level relationship (evidence) and does not become an
+entity edge.
+
+**Not edge types, on purpose:** two entities that are the same thing are
+*merged* (`fold_entity`), never linked; a subsidiary is `sub_org_of` with
+`category=subsidiary`; an address-book link (`contact_of`) waits for a source
+that states whose address book it is (a phone extraction, a mailbox export).
 
 Edge attributes (`entity_relationship` table): `directed`, `weight`, `source`
 (`manual` \| `extraction` \| `selector_inference` \| `co_mention` \| `import`),
@@ -242,8 +271,7 @@ location, address, phone number, email address, passport number, national id
 number, bank account number, social media handle.
 
 **Relation labels** (`default_relation_labels()`): has phone or email, member of,
-employed by, part of organization, subsidiary of, located in, communicates with,
-family of, associate of, owns.
+employed by, part of organization, located in, family of, owns.
 
 ---
 

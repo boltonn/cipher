@@ -2,7 +2,10 @@
 
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import { useEntity, useEntityProfile } from "@/features/entities/hooks/use-entities";
+import {
+  useEntity,
+  useEntityProfile,
+} from "@/features/entities/hooks/use-entities";
 import type {
   GraphNodeType,
   RelationshipType,
@@ -14,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import type Graph from "graphology";
 import {
   BadgeCheck,
+  Combine,
   EyeOff,
   ExternalLink,
   FileSearch,
@@ -23,15 +27,16 @@ import {
   Minimize2,
   PinOff,
   Sparkles,
+  Split,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { humanize } from "@/lib/utils";
 
-/** Shared shell: the inspectors float over the canvas' right edge so opening one never resizes the graph. */
+/** Shared shell: the inspectors dock to the right of the canvas, so they never cover nodes. */
 export const INSPECTOR_SHELL =
-  "absolute bottom-3 right-3 top-3 z-10 flex w-72 flex-col rounded-xl border border-border bg-card/95 shadow-xl backdrop-blur-sm";
+  "flex w-72 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card";
 
 const CONNECTIONS_PREVIEW = 6;
 
@@ -42,6 +47,11 @@ interface NodeInspectorProps {
   isExpanded: boolean;
   /** this node's fetch hit the per-node edge limit */
   isTruncated: boolean;
+  /** selectors consolidated into this node (0 = none, or consolidation is off) */
+  selectorCount: number;
+  /** its selectors are drawn as their own nodes */
+  isUnrolled: boolean;
+  onToggleSelectors: (id: string) => void;
   onClose: () => void;
   onSelect: (id: string) => void;
   onAddSeed: (id: string) => void;
@@ -58,6 +68,9 @@ export function NodeInspector({
   isSeed,
   isExpanded,
   isTruncated,
+  selectorCount,
+  isUnrolled,
+  onToggleSelectors,
   onClose,
   onSelect,
   onAddSeed,
@@ -82,7 +95,10 @@ export function NodeInspector({
             label: "Mentions",
             value:
               profile &&
-              Object.values(profile.mentionCounts).reduce((a, b) => a + (b ?? 0), 0),
+              Object.values(profile.mentionCounts).reduce(
+                (a, b) => a + (b ?? 0),
+                0
+              ),
           },
           { label: "Related", value: profile?.relatedTotal },
         ]
@@ -94,7 +110,9 @@ export function NodeInspector({
   ).filter((s) => s.value != null);
 
   const href =
-    entity?.personId != null ? `/persons/${entity.personId}` : `/entities/${entityId}`;
+    entity?.personId != null
+      ? `/persons/${entity.personId}`
+      : `/entities/${entityId}`;
 
   return (
     <aside className={INSPECTOR_SHELL}>
@@ -124,10 +142,19 @@ export function NodeInspector({
                 {entity.displayName}
               </h2>
               {entity.isVerified && (
-                <BadgeCheck size={14} className="mt-0.5 shrink-0 text-primary" />
+                <BadgeCheck
+                  size={14}
+                  className="mt-0.5 shrink-0 text-primary"
+                />
               )}
             </div>
             <EntityTypeBadge type={entity.entityType} detail={selectorType} />
+            {selectorCount > 0 && !isUnrolled && (
+              <p className="text-[11px] text-muted-foreground">
+                Drawn with its {selectorCount}{" "}
+                {selectorCount === 1 ? "selector" : "selectors"} folded in.
+              </p>
+            )}
             {isSeed && (
               <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-primary">
                 <Sparkles size={10} /> Seed
@@ -138,7 +165,10 @@ export function NodeInspector({
           {stats.length > 0 && (
             <div className="flex gap-px overflow-hidden rounded-lg border border-border bg-border">
               {stats.map((s) => (
-                <div key={s.label} className="flex-1 bg-card px-2 py-2 text-center">
+                <div
+                  key={s.label}
+                  className="flex-1 bg-card px-2 py-2 text-center"
+                >
                   <div className="text-sm font-semibold text-foreground">
                     {s.value?.toLocaleString()}
                   </div>
@@ -152,21 +182,43 @@ export function NodeInspector({
 
           <div className="flex flex-col gap-1.5">
             {isExpanded ? (
-              <InspectorAction icon={Minimize2} onClick={() => onCollapse(entityId)}>
+              <InspectorAction
+                icon={Minimize2}
+                onClick={() => onCollapse(entityId)}
+              >
                 Collapse neighbours
               </InspectorAction>
             ) : (
-              <InspectorAction icon={Maximize2} onClick={() => onExpand(entityId)}>
+              <InspectorAction
+                icon={Maximize2}
+                onClick={() => onExpand(entityId)}
+              >
                 Expand neighbours
               </InspectorAction>
             )}
             {isSeed ? (
-              <InspectorAction icon={PinOff} onClick={() => onRemoveSeed(entityId)}>
+              <InspectorAction
+                icon={PinOff}
+                onClick={() => onRemoveSeed(entityId)}
+              >
                 Remove seed
               </InspectorAction>
             ) : (
-              <InspectorAction icon={Sparkles} onClick={() => onAddSeed(entityId)}>
+              <InspectorAction
+                icon={Sparkles}
+                onClick={() => onAddSeed(entityId)}
+              >
                 Pin as seed
+              </InspectorAction>
+            )}
+            {(selectorCount > 0 || isUnrolled) && (
+              <InspectorAction
+                icon={isUnrolled ? Combine : Split}
+                onClick={() => onToggleSelectors(entityId)}
+              >
+                {isUnrolled
+                  ? "Consolidate selectors"
+                  : `Show ${selectorCount} ${selectorCount === 1 ? "selector" : "selectors"}`}
               </InspectorAction>
             )}
             <InspectorAction icon={Focus} onClick={() => onIsolate(entityId)}>
@@ -180,13 +232,17 @@ export function NodeInspector({
           {isTruncated && (
             <p className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
               Showing the {HOP_LIMIT} strongest of{" "}
-              {profile?.relatedTotal?.toLocaleString() ?? "many"} connections. Narrow
-              with relationship types or min edge weight in Filters.
+              {profile?.relatedTotal?.toLocaleString() ?? "many"} connections.
+              Narrow with Relationships or Narrow down in the Display panel.
             </p>
           )}
 
           {graph?.hasNode(entityId) && (
-            <Connections graph={graph} entityId={entityId} onSelect={onSelect} />
+            <Connections
+              graph={graph}
+              entityId={entityId}
+              onSelect={onSelect}
+            />
           )}
 
           <div className="mt-auto flex flex-col gap-1.5">
@@ -196,10 +252,7 @@ export function NodeInspector({
               size="sm"
               className="h-8 gap-1.5 border-border bg-muted/40 text-xs"
             >
-              <Link
-                href={`/search/text?entityId=${entityId}`}
-                target="_blank"
-              >
+              <Link href={`/search/text?entityId=${entityId}`} target="_blank">
                 Search text
                 <FileSearch size={12} />
               </Link>
@@ -226,8 +279,10 @@ interface Connection {
   id: string;
   label: string;
   entityType: GraphNodeType;
-  weight: number;
-  outgoing: boolean;
+  /** weight of edges from the inspected node to this one */
+  sent: number;
+  /** weight of edges from this one to the inspected node */
+  received: number;
 }
 
 /** The node's on-canvas neighbours grouped by relationship type, heaviest first; click one to jump to it. */
@@ -242,28 +297,40 @@ function Connections({
 }) {
   const [openGroup, setOpenGroup] = useState<RelationshipType | null>(null);
 
-  const groups = new Map<RelationshipType, Connection[]>();
+  // One row per neighbour and relationship: both directions of an email pair share it.
+  const byKey = new Map<string, Connection & { type: RelationshipType }>();
   graph.forEachEdge(entityId, (_edge, attrs, src, dst) => {
     const other = src === entityId ? dst : src;
     for (const rel of attrs.relationships as EdgeRelationship[]) {
-      groups.set(rel.relationshipType, [
-        ...(groups.get(rel.relationshipType) ?? []),
-        {
-          id: other,
-          label: String(graph.getNodeAttribute(other, "label") ?? other),
-          entityType: graph.getNodeAttribute(other, "entityType") as GraphNodeType,
-          weight: rel.weight,
-          outgoing: src === entityId,
-        },
-      ]);
+      const key = `${rel.relationshipType}|${other}`;
+      const row = byKey.get(key) ?? {
+        type: rel.relationshipType,
+        id: other,
+        label: String(graph.getNodeAttribute(other, "label") ?? other),
+        entityType: graph.getNodeAttribute(
+          other,
+          "entityType"
+        ) as GraphNodeType,
+        sent: 0,
+        received: 0,
+      };
+      if (src === entityId) row.sent += rel.weight;
+      else row.received += rel.weight;
+      byKey.set(key, row);
     }
   });
+  const groups = new Map<RelationshipType, Connection[]>();
+  for (const { type, ...row } of byKey.values()) {
+    groups.set(type, [...(groups.get(type) ?? []), row]);
+  }
   if (groups.size === 0) return null;
 
   return (
     <div className="space-y-3">
       {[...groups.entries()].map(([type, all]) => {
-        const sorted = all.toSorted((a, b) => b.weight - a.weight);
+        const sorted = all.toSorted(
+          (a, b) => b.sent + b.received - (a.sent + a.received)
+        );
         const open = openGroup === type;
         const shown = open ? sorted : sorted.slice(0, CONNECTIONS_PREVIEW);
         return (
@@ -274,19 +341,26 @@ function Connections({
             </div>
             {shown.map((c) => (
               <button
-                key={`${c.id}-${c.outgoing}`}
+                key={c.id}
                 type="button"
                 onClick={() => onSelect(c.id)}
                 className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-foreground transition-colors hover:bg-muted"
               >
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: GRAPH_NODE_TYPE_META[c.entityType].color }}
+                  style={{
+                    backgroundColor: GRAPH_NODE_TYPE_META[c.entityType].color,
+                  }}
                 />
                 <span className="flex-1 truncate">{c.label}</span>
-                {c.weight > 1 && (
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    {c.outgoing ? "→" : "←"} {c.weight.toLocaleString()}
+                {c.sent + c.received > 1 && (
+                  <span
+                    className="font-mono text-[11px] text-muted-foreground"
+                    title="Sent to them → / ← received from them"
+                  >
+                    {c.sent > 0 && `→ ${c.sent.toLocaleString()}`}
+                    {c.sent > 0 && c.received > 0 && "  "}
+                    {c.received > 0 && `← ${c.received.toLocaleString()}`}
                   </span>
                 )}
               </button>

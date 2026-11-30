@@ -18,7 +18,7 @@ const plural = (n: number, word: string) =>
 /** One sentence a reviewer can check: why this suggestion exists. */
 export function explainSuggestion(s: OrganizationSuggestion): string {
   const who = s.entity.displayName;
-  if (s.relationshipType === "partOf") {
+  if (s.relationshipType === "subOrgOf") {
     return `${who} appears as a unit of ${s.unit.displayName} in ${METHOD_LABEL[s.method]}s.`;
   }
   const e = s.explanation;

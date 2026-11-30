@@ -12,12 +12,14 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import text
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.vectors import quantized_index
 from cipher.schemas.identity.face import FACE_EMBEDDING_DIMENSION, FaceAssignmentMethod
 
 if TYPE_CHECKING:
@@ -30,6 +32,11 @@ class FaceTable(Base):
     """Detected face table for Postgres."""
 
     __tablename__ = "face"
+
+    date_updated: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=False
+    )
+    """When the row last changed (set by the `cipher_touch` trigger); read models sync from it."""
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
 
@@ -82,13 +89,7 @@ class FaceTable(Base):
     )
 
     __table_args__ = (
-        Index(
-            "hnsw_index_face_embedding",
-            "embedding",
-            postgresql_using="hnsw",
-            postgresql_with={"m": 16, "ef_construction": 64},
-            postgresql_ops={"embedding": "vector_ip_ops"},
-        ),
+        quantized_index("ix_face_embedding_bq", column="embedding", dims=FACE_EMBEDDING_DIMENSION),
         Index("ix_face_image_person", "image_id", "person_id"),
         Index(
             "ix_face_representative_lookup",

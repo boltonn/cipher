@@ -6,6 +6,8 @@ import type {
   Entity,
   EntityBreakdown,
   EntityCreatePayload,
+  GroupCreatePayload,
+  GroupCreated,
   EntityDetail,
   EntityMatch,
   EntityMatchBatchItem,
@@ -105,6 +107,24 @@ export const entitiesService = {
 
   create: (payload: EntityCreatePayload) =>
     apiClient.post<Entity>(entitiesBaseURL, payload).then((res) => res.data),
+
+  attach: (entityIds: string[], datasetId: string) =>
+    apiClient
+      .post<{ attached: number }>(`${entitiesBaseURL}/attach`, {
+        entityIds,
+        datasetId,
+      })
+      .then((res) => res.data),
+
+  detach: (entityId: string, datasetId: string) =>
+    apiClient
+      .delete(`${entitiesBaseURL}/${entityId}/datasets/${datasetId}`)
+      .then(() => undefined),
+
+  createGroup: (payload: GroupCreatePayload) =>
+    apiClient
+      .post<GroupCreated>(`${entitiesBaseURL}/groups`, payload)
+      .then((res) => res.data),
 
   update: (id: string, payload: EntityUpdatePayload) =>
     apiClient
@@ -320,6 +340,11 @@ export const entitiesService = {
       types?: RelationshipType[];
       limit?: number;
       minWeight?: number;
+      rollUp?: boolean;
+      /** with rollUp: owners whose selectors are still drawn separately */
+      unrolledIds?: string[];
+      includeEvents?: boolean;
+      hideRoleAddresses?: boolean;
     }
   ) =>
     apiClient
@@ -332,6 +357,12 @@ export const entitiesService = {
           types: params?.types?.length ? params.types.join(",") : undefined,
           limit: params?.limit ?? 500,
           minWeight: params?.minWeight ?? 0,
+          rollUp: params?.rollUp,
+          unrolledIds: params?.unrolledIds?.length
+            ? params.unrolledIds
+            : undefined,
+          includeEvents: params?.includeEvents,
+          hideRoleAddresses: params?.hideRoleAddresses,
         },
       })
       .then((res) => res.data),

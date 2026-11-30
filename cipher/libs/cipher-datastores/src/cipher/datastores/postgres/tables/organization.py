@@ -24,7 +24,7 @@ class OrganizationTable(Base):
     # Same free-text vocabulary style as `location.category` ('company', 'agency', 'office', ...).
     category: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     # The organization this one is a unit of (division, office, branch). Mirrored as a
-    # `part_of` edge so the hierarchy shows in the graph.
+    # `sub_org_of` edge so the hierarchy shows in the graph.
     parent_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("entity.id", ondelete="SET NULL"), nullable=True, index=True
     )

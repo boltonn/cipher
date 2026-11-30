@@ -11,6 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 
 from cipher.api.deps.access import DatasetAccessDep
+from cipher.api.deps.datastores import TableMappingRepositoryDep
 from cipher.api.deps.postgres import TableMappingDatastoreDep
 from cipher.datastores.postgres.repositories.table_mapping import PostgresTableMappingRepository
 from cipher.orchestration.extract_tables import requeue_mapping_files
@@ -77,18 +78,11 @@ async def list_verbs():
 @router.get("/mappings", summary="Table mappings in your datasets", response_model=list[TableMappingSummary])
 async def list_mappings(
     access: DatasetAccessDep,
-    datastore: TableMappingDatastoreDep,
+    datastore: TableMappingRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
 ):
     """One row per header layout: unverified first, with file / row counts and emit progress."""
-    scope = access.scope(dataset_ids)
-    if scope is None:
-        from sqlalchemy import select
-
-        from cipher.datastores.postgres.tables.dataset import DatasetTable
-
-        scope = list((await datastore.session.execute(select(DatasetTable.id))).scalars())
-    return await datastore.list_summaries(dataset_ids=scope)
+    return await datastore.list_summaries(dataset_ids=access.scope(dataset_ids))
 
 
 @router.get("/mappings/{id}", summary="One table mapping with its files and sample", response_model=TableMappingDetail)
@@ -142,17 +136,15 @@ async def verify_mapping(id: str, access: DatasetAccessDep, datastore: TableMapp
 async def get_table(
     sha256: str,
     access: DatasetAccessDep,
-    datastore: TableMappingDatastoreDep,
+    datastore: TableMappingRepositoryDep,
     dataset_id: Annotated[str | None, Query(alias="datasetId")] = None,
 ):
     """`mappings` is empty when the table hasn't been through `cipher map-tables` yet."""
     if dataset_id:
         access.require(dataset_id)
-    file, mappings = await datastore.for_table(
+    view = await datastore.for_table(
         sha256, dataset_ids=None if access.dataset_ids is None else sorted(access.dataset_ids), dataset_id=dataset_id
     )
-    if file is None:
+    if view is None:
         raise HTTPException(status_code=404, detail=f"Table not found: {sha256}")
-    return TableView(
-        sha256=sha256, file_id=file["id"], filename=file["filename"], dataset_id=file["dataset_id"], mappings=mappings
-    )
+    return view

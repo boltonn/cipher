@@ -1,10 +1,23 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import DateTime, and_, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from cipher.datastores.base.mention_relationship import (
+    SIGNATURE_EXTRACTOR,
+    SIGNATURE_REVIEW_EXTRACTORS,
+    MentionRelationshipRepository,
+    email_evidence,
+    email_fields,
+    needs_twin,
+    relationship_evidence,
+    signature_bounds,
+    twin_entities,
+    twin_preference,
+    with_twin,
+)
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import (
@@ -14,6 +27,7 @@ from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
+from cipher.datastores.postgres.utils import contains_pattern
 from cipher.schemas.graph.entity_relationship import (
     RelationshipCandidateCreate,
     RelationshipCandidateMethod,
@@ -23,7 +37,6 @@ from cipher.schemas.graph.mention_relationship import (
     EmailSignature,
     EmailSignatureSearchParameters,
     EmailSignatureSummary,
-    EvidenceSpan,
     MentionRelationship,
     MentionRelationshipCreate,
     MentionRelationshipDraft,
@@ -39,10 +52,6 @@ from cipher.schemas.graph.ontology import (
     validate_relationship,
 )
 
-_SIGNATURE_EXTRACTOR = "signature"
-# the email-signature review: what the reader proposed plus what analysts drew beside it
-_SIGNATURE_REVIEW_EXTRACTORS = (_SIGNATURE_EXTRACTOR, MANUAL_EXTRACTOR)
-
 _EMAIL_SIGNATURES = text(
     """
     WITH relations AS (
@@ -56,8 +65,9 @@ _EMAIL_SIGNATURES = text(
     ), rows AS (
         SELECT r.*, et.metadata AS metadata,
                (SELECT m.surface_text FROM mention m WHERE m.file_id = r.file_id AND m.extractor = :signature
-                  AND m.field_path = 'signature.person' AND m.entity_type = 'PERSON' LIMIT 1) AS person_name,
-               (SELECT array_agg(m.surface_text ORDER BY m.field_path) FROM mention m
+                  AND m.field_path = 'signature.person' AND m.entity_type = 'PERSON' ORDER BY m.id LIMIT 1)
+                 AS person_name,
+               (SELECT array_agg(m.surface_text ORDER BY m.field_path COLLATE "C", m.id) FROM mention m
                  WHERE m.file_id = r.file_id AND m.extractor = :signature AND m.field_path LIKE 'signature.unit.%'
                    AND m.entity_type = 'ORGANIZATION'
                ) AS organizations
@@ -70,14 +80,14 @@ _EMAIL_SIGNATURES = text(
     WHERE (CAST(:is_pending AS boolean) IS NULL OR (pending_count > 0) = CAST(:is_pending AS boolean))
       AND (CAST(:query AS text) IS NULL OR concat_ws(' ', person_name, array_to_string(organizations, ' '),
                metadata->>'title', metadata->'sent_from'->>'name', metadata->'sent_from'->>'value')
-               ILIKE '%' || CAST(:query AS text) || '%')
-    ORDER BY metadata->>'date_sent' DESC NULLS LAST, file_id
+               ILIKE CAST(:query AS text))
+    ORDER BY (metadata->>'date_sent')::timestamptz DESC NULLS LAST, file_id
     LIMIT :limit OFFSET :offset
     """
 )
 
 
-class PostgresMentionRelationshipRepository:
+class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
     """Datastore for extractor-asserted relations between mention spans."""
 
     def __init__(self, session: AsyncSession):
@@ -241,13 +251,13 @@ class PostgresMentionRelationshipRepository:
                     ),
                 )
             )
-            .order_by(relation.confidence.desc(), relation.date_created)
+            .order_by(relation.confidence.desc(), relation.date_created, relation.id)
             .limit(limit)
         )
         if dataset_ids is not None:
             stmt = stmt.where(relation.dataset_id.in_(dataset_ids))
         return [
-            _evidence(relation_row, src_row, dst_row, content, metadata)
+            relationship_evidence(relation_row, src_row, dst_row, content, metadata)
             for relation_row, src_row, dst_row, content, metadata in (await self.session.execute(stmt)).all()
         ]
 
@@ -260,20 +270,16 @@ class PostgresMentionRelationshipRepository:
             select(ExtractedTextTable, FileTable.dataset_id)
             .join(FileTable, FileTable.id == ExtractedTextTable.file_id)
             .where(sender.in_([a.lower() for a in addresses]))
-            .order_by(ExtractedTextTable.metadata_["date_sent"].astext.desc().nulls_last())
+            .order_by(
+                ExtractedTextTable.metadata_["date_sent"].astext.cast(DateTime(timezone=True)).desc().nulls_last(),
+                ExtractedTextTable.file_id,
+            )
             .limit(limit)
         )
         if dataset_ids is not None:
             stmt = stmt.where(FileTable.dataset_id.in_(dataset_ids))
         return [
-            RelationshipEvidence(
-                dataset_id=dataset_id,
-                file_id=row.file_id,
-                extractor="email header",
-                confidence=1.0,
-                snippet=row.content[: _SNIPPET_PAD * 3],
-                **_email_fields(row.metadata_),
-            )
+            email_evidence(dataset_id=dataset_id, file_id=row.file_id, content=row.content, metadata=row.metadata_)
             for row, dataset_id in (await self.session.execute(stmt)).all()
         ]
 
@@ -293,54 +299,38 @@ class PostgresMentionRelationshipRepository:
                 .join(_SRC, _SRC.id == MentionRelationshipTable.src_mention_id)
                 .join(_DST, _DST.id == MentionRelationshipTable.dst_mention_id)
                 .where(condition)
-                .order_by(MentionRelationshipTable.date_created)
+                .order_by(MentionRelationshipTable.date_created, MentionRelationshipTable.id)
             )
         ).all()
-        twins = await self._resolved_twins([m for _, src, dst in rows for m in (src, dst) if m.entity_id is None])
+        twins = await self._resolved_twins([Mention.model_validate(m) for _, src, dst in rows for m in (src, dst)])
         return [
             MentionRelationshipView(
                 **MentionRelationship.model_validate(relation).model_dump(),
-                src=_with_twin(src, twins),
-                dst=_with_twin(dst, twins),
+                src=with_twin(Mention.model_validate(src), twins),
+                dst=with_twin(Mention.model_validate(dst), twins),
             )
             for relation, src, dst in rows
         ]
 
-    async def _resolved_twins(self, mentions: list[MentionTable]) -> dict[str, str]:
+    async def _resolved_twins(self, mentions: list[Mention]) -> dict[str, str]:
         """Entity of a resolved twin -- same text, same name key, overlapping span -- for unresolved `mentions`.
 
         Two extractors often label one name (NER `AAA Club Alliance Inc`, the email-signature reader
         `AAA Club Alliance Inc.`); the relationship may hang off the unresolved copy while its twin
         is already resolved. Returns mention id -> entity id.
         """
-        pending = [m for m in mentions if m.start_offset is not None and m.normalized_value]
+        pending = [m for m in mentions if needs_twin(m)]
         if not pending:
             return {}
-        rows = (
-            await self.session.execute(
-                select(
-                    MentionTable.mentioned_id,
-                    MentionTable.normalized_value,
-                    MentionTable.start_offset,
-                    MentionTable.end_offset,
-                    MentionTable.entity_id,
-                )
-                .where(
-                    MentionTable.mentioned_id.in_({m.mentioned_id for m in pending}),
-                    MentionTable.normalized_value.in_({m.normalized_value for m in pending}),
-                    MentionTable.entity_id.is_not(None),
-                )
-                .order_by((MentionTable.extractor == MANUAL_EXTRACTOR).desc())  # an analyst's resolution wins
+        rows = await self.session.scalars(
+            select(MentionTable).where(
+                MentionTable.mentioned_id.in_({m.mentioned_id for m in pending}),
+                MentionTable.normalized_value.in_({m.normalized_value for m in pending}),
+                MentionTable.entity_id.is_not(None),
             )
-        ).all()
-        twins: dict[str, str] = {}
-        for m in pending:
-            for text_id, value, start, end, entity_id in rows:
-                overlaps = start is not None and start < m.end_offset and m.start_offset < end
-                if text_id == m.mentioned_id and value == m.normalized_value and overlaps:
-                    twins[m.id] = entity_id
-                    break
-        return twins
+        )
+        resolved = sorted((Mention.model_validate(row) for row in rows), key=twin_preference)
+        return twin_entities(pending, resolved)
 
     async def create_manual(self, draft: MentionRelationshipDraft) -> MentionRelationshipView:
         """Record an analyst-drawn relationship between two mentions of one text.
@@ -438,7 +428,7 @@ class PostgresMentionRelationshipRepository:
         if ordered is None:
             raise ValueError(f"{view.relationship_type.value} can't join these two entities")
         src_id, dst_id = ordered
-        if view.relationship_type == RelationshipType.PART_OF:
+        if view.relationship_type == RelationshipType.SUB_ORG_OF:
             await PostgresEntityRepository(session=self.session).set_organization_parent(src_id, dst_id)
         else:
             insert = pg_insert(EntityRelationshipTable).values(
@@ -470,7 +460,7 @@ class PostgresMentionRelationshipRepository:
         if view is None:
             return None
         if view.is_accepted and view.src.entity_id and view.dst.entity_id:
-            if view.relationship_type == RelationshipType.PART_OF:
+            if view.relationship_type == RelationshipType.SUB_ORG_OF:
                 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 
                 await PostgresEntityRepository(session=self.session).set_organization_parent(view.src.entity_id, None)
@@ -541,11 +531,11 @@ class PostgresMentionRelationshipRepository:
                 await self.session.execute(
                     _EMAIL_SIGNATURES,
                     {
-                        "extractors": list(_SIGNATURE_REVIEW_EXTRACTORS),
-                        "signature": _SIGNATURE_EXTRACTOR,
+                        "extractors": list(SIGNATURE_REVIEW_EXTRACTORS),
+                        "signature": SIGNATURE_EXTRACTOR,
                         "dataset_ids": params.dataset_ids,
                         "is_pending": params.is_pending,
-                        "query": (params.query or "").strip() or None,
+                        "query": contains_pattern(query) if (query := (params.query or "").strip()) else None,
                         "limit": params.limit,
                         "offset": (params.page - 1) * params.limit,
                     },
@@ -566,7 +556,7 @@ class PostgresMentionRelationshipRepository:
                     organizations=r["organizations"] or [],
                     relationship_count=r["relationship_count"],
                     pending_count=r["pending_count"],
-                    **_email_fields(r["metadata"]),
+                    **email_fields(r["metadata"]),
                 )
                 for r in rows
             ],
@@ -584,11 +574,12 @@ class PostgresMentionRelationshipRepository:
                 )
                 .where(
                     MentionTable.file_id == file_id,
-                    MentionTable.extractor == _SIGNATURE_EXTRACTOR,
+                    MentionTable.extractor == SIGNATURE_EXTRACTOR,
                     MentionTable.mentioned_type == MentionedType.EXTRACTED_TEXT,
                     MentionTable.start_offset.is_not(None),
                 )
                 .group_by(MentionTable.mentioned_id, MentionTable.dataset_id)
+                .order_by(MentionTable.mentioned_id)
                 .limit(1)
             )
         ).first()
@@ -596,16 +587,14 @@ class PostgresMentionRelationshipRepository:
             return None
         text_id, dataset_id, start, end = row
         extracted = await self.session.get(ExtractedTextTable, text_id)
-        content = extracted.content if extracted else ""
-        start = content.rfind("\n", 0, start) + 1
-        line_end = content.find("\n", end)
+        start, end = signature_bounds(extracted.content if extracted else "", start=start, end=end)
         return EmailSignature(
             file_id=file_id,
             dataset_id=dataset_id,
             extracted_text_id=text_id,
             start_offset=start,
-            end_offset=len(content) if line_end < 0 else line_end,
-            **_email_fields(extracted.metadata_ if extracted else None),
+            end_offset=end,
+            **email_fields(extracted.metadata_ if extracted else None),
         )
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
@@ -615,14 +604,6 @@ class PostgresMentionRelationshipRepository:
         )
         await self.session.commit()
         return result.rowcount or 0
-
-
-def _with_twin(mention: MentionTable, twins: dict[str, str]) -> Mention:
-    """The mention, resolved through a resolved twin when it isn't itself."""
-    out = Mention.model_validate(mention)
-    if out.entity_id is None:
-        out.entity_id = twins.get(mention.id)
-    return out
 
 
 _SRC = aliased(MentionTable, name="src_mention")
@@ -660,45 +641,4 @@ def _legal_endpoints(rel_type, src_eid, dst_eid, src_type, dst_type):
     return None
 
 
-_SNIPPET_PAD = 160
 _EXTRACTOR_METHOD = {"signature": RelationshipCandidateMethod.SIGNATURE}
-
-
-def _span(mention: MentionTable) -> EvidenceSpan:
-    return EvidenceSpan(
-        mention_id=mention.id,
-        surface_text=mention.surface_text,
-        start_offset=mention.start_offset,
-        end_offset=mention.end_offset,
-    )
-
-
-def _evidence(relation, src: MentionTable, dst: MentionTable, content: str | None, metadata: dict | None):
-    """A relation's evidence row: both spans plus the text around them (or the stored context)."""
-    offsets = [o for o in (src.start_offset, src.end_offset, dst.start_offset, dst.end_offset) if o is not None]
-    if content and offsets:
-        start = max(0, min(offsets) - _SNIPPET_PAD)
-        snippet, snippet_offset = content[start : max(offsets) + _SNIPPET_PAD], start
-    else:
-        snippet, snippet_offset = relation.context or src.context or "", 0
-    return RelationshipEvidence(
-        mention_relationship_id=relation.id,
-        dataset_id=relation.dataset_id,
-        file_id=relation.file_id or src.file_id,
-        extractor=relation.extractor,
-        confidence=relation.confidence,
-        attributes=relation.attributes or {},
-        src=_span(src),
-        dst=_span(dst),
-        snippet=snippet,
-        snippet_offset=snippet_offset,
-        **_email_fields(metadata),
-    )
-
-
-def _email_fields(metadata: dict | None) -> dict:
-    """Subject / sender / date of an email's extracted-text metadata (all None for non-email sources)."""
-    metadata = metadata or {}
-    sender = metadata.get("sent_from") or metadata.get("from") or metadata.get("sender") or {}
-    label = " ".join(p for p in (sender.get("name"), f"<{sender['value']}>" if sender.get("value") else None) if p)
-    return {"subject": metadata.get("title"), "sender": label or None, "date_sent": metadata.get("date_sent")}

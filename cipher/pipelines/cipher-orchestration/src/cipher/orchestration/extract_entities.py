@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from loguru import logger
 from pyselectors import extract_selectors
-from pyselectors.domains import web_host_containing
+from pyselectors.domains import email_containing, web_host_containing
 from sqlalchemy import select
 from tqdm import tqdm
 
@@ -229,6 +229,10 @@ def _to_mention(
     # `Udemy.com`, or `Towards` cut from `towardsdatascience.com`: a website is a `domain`
     # selector (the pattern pass records it), never a person/organization name
     if target.attribute == "name" and web_host_containing(content, start_offset, end_offset):
+        return None
+    # `Robert.Palmer@state.de.us` tagged as a person: an email address is a selector (the
+    # pattern pass records it), never a person/organization name
+    if target.attribute == "name" and email_containing(content, start_offset, end_offset):
         return None
 
     return MentionCreate(

@@ -188,9 +188,7 @@ async def benchmark_ingest(
     result: dict = {"directory": str(directory)}
 
     start = perf_counter()
-    file_count = await load_files(
-        session, str(directory), dataset_id=dataset.id, file_typer=file_typer, limit=limit
-    )
+    file_count = await load_files(session, str(directory), dataset_id=dataset.id, file_typer=file_typer, limit=limit)
     load_ms = (perf_counter() - start) * 1000
 
     inventory = await file_repo.get_dataset_inventory(dataset.id)

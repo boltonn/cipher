@@ -70,7 +70,7 @@ export function pathTo(index: OrgIndex, id: string): OrganizationTreeNode[] {
 }
 
 /**
- * Top-down org chart: every unit is a clickable card, connected to its `partOf` parent.
+ * Top-down org chart: every unit is a clickable card, connected to its `subOrgOf` parent.
  * Selecting a unit is the parent's state -- it drives the people table underneath.
  */
 export function OrgChart({

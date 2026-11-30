@@ -1,3 +1,4 @@
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { emailSignaturesService } from "@/features/email-signatures/api";
 import type {
   EmailSignatureSearchParameters,
@@ -58,6 +59,7 @@ const onError = (error: unknown) =>
 export function useCreateRelationship(onSuccess?: () => void) {
   const invalidate = useRelationshipInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (draft: MentionRelationshipDraft) =>
       emailSignaturesService.createRelationship(draft),
     onSuccess: () => {
@@ -71,6 +73,7 @@ export function useCreateRelationship(onSuccess?: () => void) {
 export function useUpdateRelationship(onSuccess?: () => void) {
   const invalidate = useRelationshipInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       id,
       patch,
@@ -89,6 +92,7 @@ export function useUpdateRelationship(onSuccess?: () => void) {
 export function useReviewRelationship() {
   const invalidate = useRelationshipInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       id,
       action,
@@ -104,6 +108,7 @@ export function useReviewRelationship() {
 export function useDeleteRelationship() {
   const invalidate = useRelationshipInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (id: string) => emailSignaturesService.deleteRelationship(id),
     onSuccess: invalidate,
     onError,

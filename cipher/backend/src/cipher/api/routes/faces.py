@@ -8,6 +8,7 @@ from pydantic import Field
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, require_content_access
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.datastores import FaceMatchRepositoryDep, FaceRepositoryDep, FileRepositoryDep
 from cipher.api.deps.postgres import (
     FaceDatastoreDep,
     FaceMatchDatastoreDep,
@@ -16,8 +17,8 @@ from cipher.api.deps.postgres import (
     GraphDatastoreDep,
 )
 from cipher.api.utils import download_uri
+from cipher.datastores.base.file import FileRepository
 from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
-from cipher.datastores.postgres.repositories.file import PostgresFileRepository
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.identity.face import (
@@ -93,7 +94,7 @@ async def _require_faces(
     face_ids: list[str],
     access: DatasetAccess,
     datastore: PostgresFaceRepository,
-    file_datastore: PostgresFileRepository,
+    file_datastore: FileRepository,
 ) -> None:
     """403 unless every face's source image is in a dataset the user can see."""
     if access.dataset_ids is not None:
@@ -120,9 +121,9 @@ FaceAccess = Depends(require_face)
 async def get_face_matches(
     params: Annotated[FaceMatchSearchParameters, Depends()],
     access: DatasetAccessDep,
-    datastore: FaceMatchDatastoreDep,
+    datastore: FaceMatchRepositoryDep,
     face_datastore: FaceDatastoreDep,
-    file_datastore: FileDatastoreDep,
+    file_datastore: FileRepositoryDep,
 ):
     """List candidate matches, e.g. a face's pending 'potential matches' for review.
 
@@ -219,7 +220,7 @@ async def unreject_faces(
 
 
 @router.get("/{id}", summary="Get face by ID", response_model=Face, dependencies=[FaceAccess])
-async def get_face_by_id(id: str, datastore: FaceDatastoreDep):
+async def get_face_by_id(id: str, datastore: FaceRepositoryDep):
     """Get a single face by its ID."""
     face = await datastore.get_face_by_id(face_id=id)
     if face is None:
@@ -228,7 +229,7 @@ async def get_face_by_id(id: str, datastore: FaceDatastoreDep):
 
 
 @router.get("/{id}/view", summary="Download the source image a face was detected in", dependencies=[FaceAccess])
-async def download_face_source_image(id: str, datastore: FaceDatastoreDep):
+async def download_face_source_image(id: str, datastore: FaceRepositoryDep):
     """Download the source image a face was detected in."""
     uri_info = await datastore.get_face_uri(face_id=id)
     if uri_info is None:
@@ -238,7 +239,7 @@ async def download_face_source_image(id: str, datastore: FaceDatastoreDep):
 
 
 @router.get("/{id}/thumbnail", summary="Small JPEG crop of just the face", dependencies=[FaceAccess])
-async def get_face_thumbnail(id: str, datastore: FaceDatastoreDep):
+async def get_face_thumbnail(id: str, datastore: FaceRepositoryDep):
     """Padded, downscaled crop of the face region.
 
     Cropped on demand (no server-side cache) and returned with an immutable
@@ -268,7 +269,7 @@ async def get_face_thumbnail(id: str, datastore: FaceDatastoreDep):
     response_model=PaginatedFacesResponse,
     response_model_by_alias=True,
 )
-async def get_faces(params: BaseFaceSearchParameters, access: DatasetAccessDep, datastore: FaceDatastoreDep):
+async def get_faces(params: BaseFaceSearchParameters, access: DatasetAccessDep, datastore: FaceRepositoryDep):
     """Get all faces, optionally filtered by image/person/quality, with pagination."""
     params.datasets = access.scope(params.datasets)
     return await datastore.search_faces(request=params)
@@ -287,7 +288,7 @@ async def similarity_search_faces_by_id(
     # repeated query params -- Depends() silently drops them.
     params: Annotated[FaceSimilaritySearchParameters, Query()],
     access: DatasetAccessDep,
-    datastore: FaceDatastoreDep,
+    datastore: FaceRepositoryDep,
 ):
     """Find faces similar to an existing face, e.g. to propose identity clusters."""
     params.datasets = access.scope(params.datasets)
@@ -333,7 +334,7 @@ async def detect_faces_in_upload(file: UploadFile, model: FaceModelDep):
     response_model_by_alias=True,
 )
 async def similarity_search_faces_by_embedding(
-    request: FaceSimilaritySearchRequest, access: DatasetAccessDep, datastore: FaceDatastoreDep
+    request: FaceSimilaritySearchRequest, access: DatasetAccessDep, datastore: FaceRepositoryDep
 ):
     """Find faces similar to an embedding, e.g. one chosen from /faces/detect."""
     request.datasets = access.scope(request.datasets)
@@ -350,7 +351,7 @@ async def similarity_search_faces_by_upload(
     file: UploadFile,
     params: FaceSimilaritySearchFormParametersDep,
     access: DatasetAccessDep,
-    datastore: FaceDatastoreDep,
+    datastore: FaceRepositoryDep,
     model: FaceModelDep,
 ):
     """Detect the most prominent face in an uploaded photo and find similar faces."""

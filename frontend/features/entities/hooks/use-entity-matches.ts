@@ -1,5 +1,6 @@
 "use client";
 
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { entitiesService } from "@/features/entities/api";
 import type {
   EntityMatchBatchItem,
@@ -89,6 +90,7 @@ export function useEntityMergeCandidates(entityId: string | undefined) {
 export function useResolveMatch(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (vars: {
       matchId: string;
       status: EntityMatchStatus;
@@ -108,6 +110,7 @@ export function useResolveMatch(onSuccess?: () => void) {
 export function useResolveMatchesBatch(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (vars: { decisions: EntityMatchBatchItem[] }) =>
       entitiesService.resolveMatchesBatch(vars),
     onSuccess: () => {
@@ -120,6 +123,7 @@ export function useResolveMatchesBatch(onSuccess?: () => void) {
 export function useDismissMatchNameGroup(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (vars: {
       datasetId: string;
       normalizedValue: string;
@@ -136,6 +140,7 @@ export function useDismissMatchNameGroup(onSuccess?: () => void) {
 export function usePromoteEntity(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (entityId: string) => entitiesService.promote(entityId),
     onSuccess: () => {
       invalidate();
@@ -147,6 +152,7 @@ export function usePromoteEntity(onSuccess?: () => void) {
 export function usePromoteEntities(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (entityIds: string[]) =>
       entitiesService.promoteBatch(entityIds),
     onSuccess: () => {
@@ -159,6 +165,7 @@ export function usePromoteEntities(onSuccess?: () => void) {
 export function useMergeEntities(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       targetId,
       sourceIds,
@@ -180,6 +187,7 @@ export function useMergeEntities(onSuccess?: () => void) {
 export function usePickEntityType(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: async ({
       targetId,
       source,
@@ -201,6 +209,7 @@ export function usePickEntityType(onSuccess?: () => void) {
 export function useUnresolveName(entityId: string) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (normalizedValue: string) =>
       entitiesService.unresolveName(entityId, normalizedValue),
     onSuccess: invalidate,
@@ -210,6 +219,7 @@ export function useUnresolveName(entityId: string) {
 export function useRetypeEntities(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       entityIds,
       entityType,

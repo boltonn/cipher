@@ -13,9 +13,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-analytics-cpu = [ "clir", "face", "filetyper[zstd,lz4,pdf]", "pyarchive[zstd,lz4,pdf]", "nerd", "pygliner", "pyprompt", "pyocr", "pyvllm", "pyparse[all]", "pyselectors", "pytabular", "pyxberg", "setfitcv" ]
-analytics-cuda = [ "clir[cuda,tables]", "face[cuda]", "filetyper[zstd,lz4,pdf]", "pyarchive[zstd,lz4,pdf]", "nerd[cuda]", "pygliner[cuda]", "pyprompt", "pyocr", "pyvllm", "pyparse[all]", "pyselectors", "pytabular", "pyxberg", "setfitcv[cuda]" ]
+analytics-cpu = [ "clir", "face", "filetyper[zstd,lz4,pdf]", "pyarchive[zstd,lz4,pdf]", "nerd", "pygliner", "pyprompt", "pyocr", "pyvllm", "pyparse[all]", "pyselectors", "pytabular", "pygraph", "pyxberg", "setfitcv" ]
+analytics-cuda = [ "clir[cuda,tables]", "face[cuda]", "filetyper[zstd,lz4,pdf]", "pyarchive[zstd,lz4,pdf]", "nerd[cuda]", "pygliner[cuda]", "pyprompt", "pyocr", "pyvllm", "pyparse[all]", "pyselectors", "pytabular", "pygraph", "pyxberg", "setfitcv[cuda]" ]
 elasticsearch = [ "cipher-datastores[elasticsearch]" ]
+neo4j = [ "cipher-datastores[neo4j]" ]
 postgres = [ "cipher-datastores[postgres]" ]
 backend = [ "cipher-backend" ]
 orchestration = [ "cipher-orchestration[cli]" ]
@@ -45,6 +46,7 @@ pyocr = { workspace = true }
 pyvllm = { workspace = true }
 pyselectors = { workspace = true }
 pytabular = { workspace = true }
+pygraph = { workspace = true }
 pygliner = { workspace = true }
 pyprompt = { workspace = true }
 nerd = { workspace = true }
@@ -69,6 +71,7 @@ members = [
     "analytics/pyprompt",
     "analytics/pyselectors",
     "analytics/pytabular",
+    "analytics/pygraph",
     "analytics/setfitcv",
     "analytics/pyparse",
     "analytics/pyxberg",

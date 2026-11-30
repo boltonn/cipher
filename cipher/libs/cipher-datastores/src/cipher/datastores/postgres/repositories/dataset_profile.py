@@ -1,15 +1,13 @@
 """Compute and read `dataset_profile` rows -- the empty-query search briefing (docs/global-search.md §6)."""
 
-from collections import Counter
 from datetime import UTC, datetime
-from itertools import zip_longest
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.dataset_profile import IMAGE_SAMPLE_SIZE, TOP_N, DatasetProfileRepository, merge_profiles
 from cipher.datastores.postgres.tables.dataset_profile import DatasetProfileTable
-from cipher.schemas.content.results import MonthCount
 from cipher.schemas.ingestion.dataset_profile import (
     DEFAULT_BULK_MESSAGE_STATES,
     DEFAULT_BULK_SOURCE_TAGS,
@@ -19,8 +17,6 @@ from cipher.schemas.ingestion.dataset_profile import (
     ProfileEntity,
 )
 
-TOP_N = 200
-IMAGE_SAMPLE_SIZE = 24
 _IMAGE_POOL = 2_000
 BULK_SENDER_SHARE = 0.9
 _ENTITY_LISTS = {"PERSON": "top_people_orgs", "ORGANIZATION": "top_people_orgs", "SELECTOR": "top_selectors"}
@@ -80,7 +76,7 @@ LIMIT 100
 """
 
 
-class PostgresDatasetProfileRepository:
+class PostgresDatasetProfileRepository(DatasetProfileRepository):
     """Compute one dataset's profile (batch-time), and read one or several merged (request-time)."""
 
     def __init__(self, session: AsyncSession):
@@ -155,37 +151,12 @@ class PostgresDatasetProfileRepository:
         existing = text("SELECT id FROM dataset" + ("" if dataset_ids is None else " WHERE id = ANY(:ids)"))
         dataset_ids = list((await self.session.execute(existing, {"ids": dataset_ids or []})).scalars())
         rows = (
-            (
-                await self.session.execute(
-                    select(DatasetProfileTable).where(DatasetProfileTable.dataset_id.in_(dataset_ids))
-                )
+            await self.session.execute(
+                select(DatasetProfileTable).where(DatasetProfileTable.dataset_id.in_(dataset_ids))
             )
-            .scalars()
-            .all()
-        )
-        profiled = {row.dataset_id for row in rows}
-        months: Counter[str] = Counter()
-        groups: Counter[str] = Counter()
-        languages: Counter[str] = Counter()
-        for row in rows:
-            groups.update(row.filetype_group_counts)
-            languages.update(row.language_counts)
-            months.update({bucket["month"]: bucket["files"] for bucket in row.date_histogram})
-        return DatasetProfile(
-            dataset_ids=sorted(profiled),
-            file_count=sum(row.file_count for row in rows),
-            chunk_count=sum(row.chunk_count for row in rows),
-            filetype_group_counts=dict(groups.most_common()),
-            language_counts=dict(languages.most_common()),
-            date_histogram=[MonthCount(month=month, files=files) for month, files in sorted(months.items())],
-            top_people_orgs=_merge_entities(row.top_people_orgs for row in rows),
-            top_selectors=_merge_entities(row.top_selectors for row in rows),
-            top_places=_merge_entities(row.top_places for row in rows),
-            top_correspondents=_merge_correspondents(row.top_correspondents for row in rows),
-            image_sample_ids=_round_robin([row.image_sample_ids for row in rows])[:IMAGE_SAMPLE_SIZE],
-            unprofiled_dataset_ids=sorted(set(dataset_ids) - profiled),
-            date_computed=min((row.date_computed for row in rows), default=None),
-        )
+        ).scalars()
+        profiles = [{c.name: getattr(row, c.name) for c in row.__table__.columns} for row in rows]
+        return merge_profiles(profiles=profiles, dataset_ids=dataset_ids)
 
     async def get_brief(self, dataset_id: str) -> dict | None:
         """The saved AI brief; kept across profile recomputes until someone regenerates it."""
@@ -231,35 +202,3 @@ class PostgresDatasetProfileRepository:
             chosen.append(farthest)
         await self.session.execute(text("DROP TABLE profile_image_pool"))
         return chosen
-
-
-def _round_robin(lists: list[list[str]]) -> list[str]:
-    """One from each dataset in turn, so a merged sample shows every dataset, not just the first."""
-    return [item for group in zip_longest(*lists) for item in group if item is not None]
-
-
-def _merge_entities(lists) -> list[ProfileEntity]:
-    files: Counter[str] = Counter()
-    first_seen: dict[str, dict] = {}
-    for entities in lists:
-        for entity in entities:
-            files[entity["entity_id"]] += entity["files"]
-            first_seen.setdefault(entity["entity_id"], entity)
-    return [
-        ProfileEntity.model_validate({**first_seen[entity_id], "files": count})
-        for entity_id, count in files.most_common(TOP_N)
-    ]
-
-
-def _merge_correspondents(lists) -> list[ProfileCorrespondent]:
-    emails: Counter[tuple[str, str]] = Counter()
-    first_seen: dict[tuple[str, str], dict] = {}
-    for edges in lists:
-        for edge in edges:
-            key = (edge["src_entity_id"], edge["dst_entity_id"])
-            emails[key] += edge["emails"]
-            first_seen.setdefault(key, edge)
-    return [
-        ProfileCorrespondent.model_validate({**first_seen[key], "emails": count})
-        for key, count in emails.most_common(100)
-    ]

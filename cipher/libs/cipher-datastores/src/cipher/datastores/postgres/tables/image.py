@@ -2,11 +2,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, Index, String
+from sqlalchemy import DateTime, Index, String, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.vectors import quantized_index
 
 if TYPE_CHECKING:
     from cipher.datastores.postgres.tables.face import FaceTable
@@ -24,6 +25,11 @@ class ImageTable(Base):
     """
 
     __tablename__ = "image"
+
+    date_updated: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=False
+    )
+    """When the row last changed (set by the `cipher_touch` trigger); read models sync from it."""
 
     id: Mapped[str] = mapped_column(String, primary_key=True, doc="sha256 of the image content")
 
@@ -56,13 +62,7 @@ class ImageTable(Base):
     faces: Mapped[list["FaceTable"]] = relationship(back_populates="image", cascade="all, delete-orphan", lazy="select")
 
     __table_args__ = (
-        Index(
-            "hnsw_index_image_embedding",
-            "embedding",
-            postgresql_using="hnsw",
-            postgresql_with={"m": 16, "ef_construction": 64},
-            postgresql_ops={"embedding": "vector_ip_ops"},
-        ),
+        quantized_index("ix_image_embedding_bq", column="embedding", dims=IMAGE_EMBEDDING_DIMENSION),
         Index("ix_image_tags_gin", "tags", postgresql_using="gin"),
         Index("ix_image_negative_tags_gin", "negative_tags", postgresql_using="gin"),
     )

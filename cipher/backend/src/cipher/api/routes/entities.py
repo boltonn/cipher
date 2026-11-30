@@ -9,21 +9,32 @@ from pyselectors.normalize import normalize_selector
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.datastores import (
+    EntityMatchRepositoryDep,
+    EntityRepositoryDep,
+    MentionRelationshipRepositoryDep,
+    MentionRepositoryDep,
+    NameSuggestionRepositoryDep,
+    RelationshipCandidateRepositoryDep,
+)
 from cipher.api.deps.postgres import (
     CommentDatastoreDep,
     EntityDatastoreDep,
     EntityMatchDatastoreDep,
     GraphDatastoreDep,
+    GroupDatastoreDep,
     MentionDatastoreDep,
-    MentionRelationshipDatastoreDep,
     NameSuggestionDatastoreDep,
     RelationshipCandidateDatastoreDep,
 )
+from cipher.datastores.base.entity import EntityRepository
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.schemas._base.base import camelize_keys
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.entity import (
     Entity,
+    EntityAttachRequest,
+    EntityAttachResult,
     EntityBatchRequest,
     EntityBreakdown,
     EntityCreate,
@@ -64,6 +75,7 @@ from cipher.schemas.graph.entity_relationship import (
     TopConnectionsResponse,
     TraversalDirection,
 )
+from cipher.schemas.graph.group import GroupCreate, GroupCreated
 from cipher.schemas.graph.location import LocationUpdate
 from cipher.schemas.graph.mention import (
     MentionedType,
@@ -118,14 +130,47 @@ def _normalize_selector_value(
 
 
 @router.post("", summary="Create an entity node", response_model=Entity, **_BY_ALIAS)
-async def create_entity(entity: EntityCreate, user: CurrentUserDep, datastore: EntityDatastoreDep) -> Entity:
-    """Manually create an entity node (detail rows are attached separately); its tags are yours."""
+async def create_entity(
+    entity: EntityCreate, user: CurrentUserDep, access: DatasetAccessDep, datastore: EntityDatastoreDep
+) -> Entity:
+    """Manually create an entity node in a dataset or deck you're a member of; its tags are yours."""
+    access.require(entity.dataset_id)
     return await datastore.create_entity(entity, source=TagSource.user(user.id))
+
+
+@router.post("/attach", summary="Add entities to a dataset or deck", response_model=EntityAttachResult, **_BY_ALIAS)
+async def attach_entities(
+    request: EntityAttachRequest, access: DatasetAccessDep, datastore: EntityDatastoreDep
+) -> EntityAttachResult:
+    """Add these entities to a dataset or deck you're a member of: its members can then see them."""
+    access.require(request.dataset_id)
+    attached = await datastore.attach_to_dataset(entity_ids=request.entity_ids, dataset_id=request.dataset_id)
+    return EntityAttachResult(attached=attached)
+
+
+@router.delete("/{entity_id}/datasets/{dataset_id}", summary="Take an entity off a dataset or deck", status_code=204)
+async def detach_entity(
+    entity_id: str, dataset_id: str, access: DatasetAccessDep, datastore: EntityDatastoreDep
+) -> None:
+    """Remove a dataset or deck you're a member of from an entity, unless it has mentions there."""
+    access.require(dataset_id)
+    if not await datastore.detach_from_dataset(entity_id, dataset_id=dataset_id):
+        raise HTTPException(
+            status_code=409, detail="It has mentions in that dataset. Unresolve them first, then remove it."
+        )
+
+
+@router.post("/groups", summary="Save a set of people as a group", response_model=GroupCreated, **_BY_ALIAS)
+async def create_group(request: GroupCreate, access: DatasetAccessDep, groups: GroupDatastoreDep) -> GroupCreated:
+    """A `group` entity (default kind `analyst_set`) whose members are the people among `memberIds`."""
+    access.require(request.dataset_id)
+    entity, member_count = await groups.create_group(request)
+    return GroupCreated(entity=entity, member_count=member_count)
 
 
 @router.get("", summary="List/filter entities", response_model=PaginatedEntitiesResponse, **_BY_ALIAS)
 async def list_entities(
-    params: Annotated[EntitySearchParameters, Query()], datastore: EntityDatastoreDep
+    params: Annotated[EntitySearchParameters, Query()], datastore: EntityRepositoryDep
 ) -> PaginatedEntitiesResponse:
     """List entity nodes with fuzzy name match, type/tag/selector filters, and pagination."""
     return await datastore.list_entities(params)
@@ -138,7 +183,7 @@ async def list_entities(
     **_BY_ALIAS,
 )
 async def search_entities(
-    datastore: EntityDatastoreDep,
+    datastore: EntityRepositoryDep,
     dataset_ids: Annotated[list[str], Query(alias="datasetIds", min_length=1, description="Datasets to search within")],
     q: Annotated[str | None, Query(description="Name/alias to fuzzy-match")] = None,
     selector: Annotated[str | None, Query(description="Normalized selector value for exact match")] = None,
@@ -181,7 +226,7 @@ async def get_ontology() -> Ontology:
     **_BY_ALIAS,
 )
 async def get_entity_breakdown(
-    datastore: EntityDatastoreDep,
+    datastore: EntityRepositoryDep,
     dataset_ids: Annotated[
         list[str] | None, Query(alias="datasetIds", description="Scope to these datasets; omit for all")
     ] = None,
@@ -215,7 +260,7 @@ async def list_selector_regions() -> list[SelectorRegion]:
     "/matches", summary="Entity resolution review queue", response_model=PaginatedEntityMatchesResponse, **_BY_ALIAS
 )
 async def list_entity_matches(
-    params: Annotated[EntityMatchSearchParameters, Query()], datastore: EntityMatchDatastoreDep
+    params: Annotated[EntityMatchSearchParameters, Query()], datastore: EntityMatchRepositoryDep
 ) -> PaginatedEntityMatchesResponse:
     """List candidate mention-to-entity resolutions awaiting review."""
     return await datastore.list_matches(params)
@@ -228,7 +273,7 @@ async def list_entity_matches(
     **_BY_ALIAS,
 )
 async def list_entity_match_groups(
-    params: Annotated[EntityMatchSearchParameters, Query()], datastore: EntityMatchDatastoreDep
+    params: Annotated[EntityMatchSearchParameters, Query()], datastore: EntityMatchRepositoryDep
 ) -> PaginatedEntityMatchGroupsResponse:
     """One card per name group -- top candidate + alternatives -- for fast bulk triage."""
     return await datastore.list_match_groups(params)
@@ -275,7 +320,7 @@ async def dismiss_entity_match_name_group(
 )
 async def list_relationship_candidates(
     params: Annotated[RelationshipCandidateSearchParameters, Query()],
-    datastore: RelationshipCandidateDatastoreDep,
+    datastore: RelationshipCandidateRepositoryDep,
 ) -> PaginatedRelationshipCandidatesResponse:
     """List proposed edges awaiting review."""
     return await datastore.list_candidates(params)
@@ -290,8 +335,8 @@ async def list_relationship_candidates(
 async def list_relationship_candidate_evidence(
     candidate_id: str,
     access: DatasetAccessDep,
-    datastore: RelationshipCandidateDatastoreDep,
-    relations: MentionRelationshipDatastoreDep,
+    datastore: RelationshipCandidateRepositoryDep,
+    relations: MentionRelationshipRepositoryDep,
 ) -> list[RelationshipEvidence]:
     """Each extractor sighting of the two entities together (e.g. every signature), with a text snippet."""
     candidate = await datastore.get_by_id(candidate_id)
@@ -315,7 +360,7 @@ async def list_relationship_candidate_evidence(
     **_BY_ALIAS,
 )
 async def list_unplaced_name_suggestions(
-    access: DatasetAccessDep, names: NameSuggestionDatastoreDep
+    access: DatasetAccessDep, names: NameSuggestionRepositoryDep
 ) -> list[NameSuggestion]:
     """People whose signatures name an organization with no entity and no resolver guess."""
     return await names.list_suggestions(dataset_ids=access.scope(None))
@@ -328,7 +373,7 @@ async def list_unplaced_name_suggestions(
     **_BY_ALIAS,
 )
 async def list_name_suggestion_evidence(
-    ids: Annotated[list[str], Query(alias="ids")], access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
+    ids: Annotated[list[str], Query(alias="ids")], access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
 ) -> list[RelationshipEvidence]:
     """Each signature behind it, both names marked."""
     return await relations.evidence_for(mention_relationship_ids=ids, dataset_ids=access.scope(None))
@@ -375,7 +420,7 @@ async def resolve_relationship_candidate(
 
 
 @router.get("/{entity_id}", summary="Get an entity", response_model=Entity, **_BY_ALIAS)
-async def get_entity(entity_id: str, datastore: EntityDatastoreDep) -> Entity:
+async def get_entity(entity_id: str, datastore: EntityRepositoryDep) -> Entity:
     """Fetch a single entity node."""
     entity = await datastore.get_entity(entity_id)
     if entity is None:
@@ -437,8 +482,8 @@ async def update_entity_detail(entity_id: str, body: dict, datastore: EntityData
     response_model=OrganizationStructure,
     **_BY_ALIAS,
 )
-async def get_organization_structure(entity_id: str, datastore: EntityDatastoreDep) -> OrganizationStructure:
-    """Parent chain (`part_of` upward), sub-units, `located_in` locations and `employed_by`/`member_of` people."""
+async def get_organization_structure(entity_id: str, datastore: EntityRepositoryDep) -> OrganizationStructure:
+    """Parent chain (`sub_org_of` upward), sub-units, `located_in` locations and `employed_by`/`member_of` people."""
     entity = await datastore.get_entity(entity_id)
     if entity is None:
         raise EntityNotFoundError("Entity", entity_id)
@@ -453,7 +498,7 @@ async def get_organization_structure(entity_id: str, datastore: EntityDatastoreD
     response_model=list[OrganizationSuggestion],
     **_BY_ALIAS,
 )
-async def list_organization_suggestions(entity_id: str, datastore: EntityDatastoreDep) -> list[OrganizationSuggestion]:
+async def list_organization_suggestions(entity_id: str, datastore: EntityRepositoryDep) -> list[OrganizationSuggestion]:
     """Person<->unit candidates awaiting review on this unit or below; resolve via /relationship-candidates."""
     await _require_organization(entity_id, datastore)
     return await datastore.organization_suggestions(entity_id)
@@ -466,7 +511,7 @@ async def list_organization_suggestions(entity_id: str, datastore: EntityDatasto
     **_BY_ALIAS,
 )
 async def list_organization_name_suggestions(
-    entity_id: str, access: DatasetAccessDep, datastore: EntityDatastoreDep, names: NameSuggestionDatastoreDep
+    entity_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep, names: NameSuggestionRepositoryDep
 ) -> list[NameSuggestion]:
     """Per name pair: what each name resolved to, the resolver's guess, or who owns the sending address."""
     await _require_organization(entity_id, datastore)
@@ -474,7 +519,7 @@ async def list_organization_name_suggestions(
     return await names.list_suggestions(unit_ids={n.entity.id for n in tree.nodes}, dataset_ids=access.scope(None))
 
 
-async def _require_organization(entity_id: str, datastore: EntityDatastoreDep) -> None:
+async def _require_organization(entity_id: str, datastore: EntityRepository) -> None:
     entity = await datastore.get_entity(entity_id)
     if entity is None:
         raise EntityNotFoundError("Entity", entity_id)
@@ -488,8 +533,8 @@ async def _require_organization(entity_id: str, datastore: EntityDatastoreDep) -
     response_model=OrganizationTree,
     **_BY_ALIAS,
 )
-async def get_organization_tree(entity_id: str, datastore: EntityDatastoreDep) -> OrganizationTree:
-    """Every unit from the top-most `part_of` ancestor down, parent-linked, with per-unit people counts."""
+async def get_organization_tree(entity_id: str, datastore: EntityRepositoryDep) -> OrganizationTree:
+    """Every unit from the top-most `sub_org_of` ancestor down, parent-linked, with per-unit people counts."""
     await _require_organization(entity_id, datastore)
     return await datastore.organization_tree(entity_id)
 
@@ -501,7 +546,7 @@ async def get_organization_tree(entity_id: str, datastore: EntityDatastoreDep) -
     **_BY_ALIAS,
 )
 async def list_organization_people(
-    entity_id: str, params: Annotated[OrganizationPeopleParameters, Query()], datastore: EntityDatastoreDep
+    entity_id: str, params: Annotated[OrganizationPeopleParameters, Query()], datastore: EntityRepositoryDep
 ) -> PaginatedOrganizationPeople:
     """One row per person<->unit edge; members are `employed_by`/`member_of`, anything else is connected."""
     await _require_organization(entity_id, datastore)
@@ -538,7 +583,7 @@ async def delete_entity(
 
 
 @router.get("/{entity_id}/profile", summary="Entity dossier", response_model=EntityProfile, **_BY_ALIAS)
-async def get_entity_profile(entity_id: str, access: DatasetAccessDep, datastore: EntityDatastoreDep) -> EntityProfile:
+async def get_entity_profile(entity_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep) -> EntityProfile:
     """Aggregate view: attributes, selectors, mention counts, related entities, linked faces.
 
     The entity graph is open to everyone; the sample mentions quote file text, so only
@@ -644,7 +689,7 @@ async def unresolve_entity_name(entity_id: str, body: UnresolveNameRequest, data
     response_model=list[EntityMatch],
     **_BY_ALIAS,
 )
-async def get_entity_merge_candidates(entity_id: str, datastore: EntityMatchDatastoreDep) -> list[EntityMatch]:
+async def get_entity_merge_candidates(entity_id: str, datastore: EntityMatchRepositoryDep) -> list[EntityMatch]:
     """Merge proposals filed against this entity by `dedupe-entities` (empty unless it's a stub)."""
     return await datastore.list_for_provisional(provisional_entity_id=entity_id)
 
@@ -657,7 +702,7 @@ async def get_entity_merge_candidates(entity_id: str, datastore: EntityMatchData
 )
 async def list_related_entities(
     entity_id: str,
-    datastore: EntityDatastoreDep,
+    datastore: EntityRepositoryDep,
     direction: Annotated[TraversalDirection, Query()] = TraversalDirection.BOTH,
     relationship_type: Annotated[RelationshipType | None, Query()] = None,
     entity_type: Annotated[
@@ -747,7 +792,7 @@ async def attach_selector(
     **_BY_ALIAS,
 )
 async def entity_names(
-    entity_id: str, datastore: EntityDatastoreDep, mentions: MentionDatastoreDep
+    entity_id: str, datastore: EntityRepositoryDep, mentions: MentionRepositoryDep
 ) -> list[ResolvedName]:
     """Resolved name groups, most mentions first, each flagged if it is one of the entity's curated aliases."""
     entity = await datastore.get_entity(entity_id)
@@ -755,8 +800,8 @@ async def entity_names(
         raise EntityNotFoundError("Entity", entity_id)
     aliases = {normalize_name(a) for a in (entity.aliases or [])} | {normalize_name(entity.display_name)}
     return [
-        ResolvedName(**row, is_alias=row["normalized_value"] in aliases)
-        for row in await mentions.names_for_entity(entity_id)
+        name.model_copy(update={"is_alias": name.normalized_value in aliases})
+        for name in await mentions.names_for_entity(entity_id)
     ]
 
 
@@ -767,7 +812,7 @@ async def entity_names(
     **_BY_ALIAS,
 )
 async def selector_evidence(
-    entity_id: str, mentions: MentionDatastoreDep, ids: Annotated[list[str], Query()]
+    entity_id: str, mentions: MentionRepositoryDep, ids: Annotated[list[str], Query()]
 ) -> list[SelectorEvidence]:
     """The evidence behind a proposed link: how often each address is used, under which names, and who owns it."""
     return await mentions.selector_evidence(ids)
@@ -833,7 +878,7 @@ async def detach_selector(entity_id: str, selector_id: str, graph: GraphDatastor
 async def list_entity_mentions(
     entity_id: str,
     access: DatasetAccessDep,
-    datastore: MentionDatastoreDep,
+    datastore: MentionRepositoryDep,
     mentioned_type: Annotated[MentionedType | None, Query()] = None,
     provenance: Annotated[MentionProvenance | None, Query()] = None,
     file_id: Annotated[str | None, Query()] = None,
@@ -901,6 +946,17 @@ async def traverse_entity_graph(
     min_weight: Annotated[
         float, Query(alias="minWeight", ge=0, description="Drop weighted edges below this (keeps unweighted)")
     ] = 0,
+    roll_up: Annotated[
+        bool, Query(alias="rollUp", description="Consolidate selectors: draw each with a sole owner as that owner")
+    ] = False,
+    unrolled_ids: Annotated[
+        list[str] | None,
+        Query(alias="unrolledIds", description="With rollUp: owners whose selectors are still drawn separately"),
+    ] = None,
+    include_events: Annotated[bool, Query(alias="includeEvents", description="Include event participation")] = True,
+    hide_role_addresses: Annotated[
+        bool, Query(alias="hideRoleAddresses", description="Drop unowned noreply@ / info@ style addresses")
+    ] = False,
 ) -> GraphResponse:
     """Return the subgraph reachable from an entity within `depth` hops."""
     relationship_types = None
@@ -909,14 +965,21 @@ async def traverse_entity_graph(
             relationship_types = [RelationshipType(t.strip()) for t in types.split(",") if t.strip()]
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return await datastore.traverse(
+    graph = await datastore.traverse(
         start_entity_id=entity_id,
         max_depth=depth,
         relationship_types=relationship_types,
         direction=direction,
         limit=limit,
         min_weight=min_weight,
+        roll_up=roll_up,
+        unrolled_ids=unrolled_ids,
+        include_events=include_events,
+        hide_role_addresses=hide_role_addresses,
     )
+    if not graph.nodes:  # the start itself is always a node, unless it doesn't exist
+        raise EntityNotFoundError("Entity", entity_id)
+    return graph
 
 
 @router.post(
@@ -959,7 +1022,7 @@ async def create_entity_relationship(
             valid = ", ".join(r.value for r in role_enum)
             raise HTTPException(status_code=422, detail=f"role must be one of: {valid}") from exc
 
-    if relationship.relationship_type == RelationshipType.PART_OF:
+    if relationship.relationship_type == RelationshipType.SUB_ORG_OF:
         try:
             await entities.set_organization_parent(entity_id, relationship.dst_entity_id)
         except ValueError as exc:
@@ -971,7 +1034,7 @@ async def create_entity_relationship(
                     RelationshipSearchParameters(
                         entity_id=entity_id,
                         direction=TraversalDirection.OUT,
-                        relationship_type=RelationshipType.PART_OF,
+                        relationship_type=RelationshipType.SUB_ORG_OF,
                     )
                 )
             ).data

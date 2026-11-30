@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Literal, Self, TypedDict
 
@@ -217,6 +219,93 @@ class QuotedBlock(BaseModel):
     )
 
 
+_ANGLE_RE = re.compile(r"<([^>]+)>")
+_MAILING_LIST_RE = re.compile(r"list\s+([^\s;]+@[^\s;]+)", re.IGNORECASE)
+_GOOGLE_GROUPS = ".googlegroups.com"
+_REPLY_TOKEN_RE = re.compile(r"^(no-?)?reply[+-]", re.IGNORECASE)
+
+
+_VIA_RE = re.compile(r"^(?P<poster>.+?)\s+via\s+(?P<service>.+)$", re.IGNORECASE)
+_PAREN_SUFFIX_RE = re.compile(r"^(?P<poster>.+?)\s*\((?P<service>[^()]+)\)$")
+
+
+RELAYED_SUFFIX = ".relayed"
+"""Appended to a header field path (`header.from.relayed`) on the poster's name mention of a relayed sender."""
+
+
+def _names_domain(service: str, *, address: str) -> bool:
+    word = re.sub(r"[^a-z0-9]", "", service.lower())
+    labels = address.rpartition("@")[2].lower().split(".")
+    return bool(word) and word in labels
+
+
+def split_relayed_name(name: str, *, address: str) -> tuple[str, str] | None:
+    """`(poster, service)` when a display name says someone else's message was relayed.
+
+    Services that send on a person's behalf put the person in the display name and their own
+    address in the header: `"Alex Haag via FXA Sports" <mailer@leagueapps.com>`,
+    `"Martin Goodson (Meetup)" <list@email.meetup.com>`. A parenthetical counts only when it
+    is a label of the sending domain, so `"Ann Lee (Legal)" <ann@firm.com>` and
+    `"Amazon Web Services (AWS)" <aws@amazon.com>` stay plain names. The
+    address belongs to the service, never to the poster.
+    """
+    name = " ".join(name.split()).strip("'\" ")
+    match = _VIA_RE.match(name) or _PAREN_SUFFIX_RE.match(name)
+    if not match or (match.re is _PAREN_SUFFIX_RE and not _names_domain(match["service"], address=address)):
+        return None
+    return match["poster"].strip(), match["service"].strip()
+
+
+class MailingList(BaseModel):
+    """The discussion list an email went through, from its List-* / Mailing-List headers.
+
+    Only lists people can post to (a `List-Post: <mailto:...>` or Google Groups headers);
+    newsletters also send `List-Id` but have no post address, so they are left out.
+    """
+
+    list_id: str | None = Field(default=None, description="The id inside List-Id's <...>")
+    name: str | None = Field(default=None, description="List-Id's display text")
+    address: str | None = Field(default=None, description="Where members post (List-Post / Mailing-List)")
+
+    @property
+    def key(self) -> str:
+        """Stable identity of the list: its List-Id (`a@b` and `a.b` spellings folded), else its post address.
+
+        Not the address first: some lists (GitHub) give every thread its own reply address.
+        """
+        if self.list_id:
+            return self.list_id.lower().replace("@", ".")
+        return (self.address or "").lower()
+
+    @classmethod
+    def from_headers(cls, headers: Mapping[str, str]) -> MailingList | None:
+        """The list an email went through, from lower-cased, unfolded headers; None unless members can post to it."""
+        list_id_raw = headers.get("list-id", "")
+        match = _ANGLE_RE.search(list_id_raw)
+        list_id = (match.group(1) if match else list_id_raw).strip() or None
+        name = list_id_raw[: match.start()].strip().strip('"') if match else None
+        address = next(
+            (
+                url[len("mailto:") :].split("?")[0]
+                for url in _ANGLE_RE.findall(headers.get("list-post", ""))
+                if url.lower().startswith("mailto:")
+            ),
+            None,
+        )
+        if not address and (found := _MAILING_LIST_RE.search(headers.get("mailing-list", ""))):
+            address = found.group(1)
+        if not address and list_id and list_id.lower().endswith(_GOOGLE_GROUPS):
+            address = f"{list_id[: -len(_GOOGLE_GROUPS)]}@googlegroups.com"
+        found = cls(list_id=list_id, name=name or None, address=address.strip().lower()) if address else None
+        return found if found and found.is_posting_list else None
+
+    @property
+    def is_posting_list(self) -> bool:
+        """False for a per-message reply token (`reply+abc…@reply.github.com`): a notification feed, not a list."""
+        local = (self.address or "").partition("@")[0]
+        return bool(self.address) and not _REPLY_TOKEN_RE.match(local)
+
+
 class EmailMetadata(BaseModel):
     """Email-specific metadata, denormalized onto every chunk of that email."""
 
@@ -254,6 +343,7 @@ class EmailMetadata(BaseModel):
     categories: list[EmailCategory] = Field(
         default_factory=list, description="The mail client's inbox categories (promotions, social, ...)"
     )
+    mailing_list: MailingList | None = Field(default=None, description="The discussion list it went through")
 
     model_config = {"populate_by_name": True}
 
@@ -311,6 +401,13 @@ class ConversationEmail(BaseModel):
     from_address: str | None = None
     date_sent: datetime | None = None
     preview: str = Field(default="", description="Opening of the text this email adds, quoted history excluded")
+
+
+class ConversationEmailText(BaseModel):
+    """An email in a conversation with the opening of its text, for quote matching (not sent to clients)."""
+
+    email: ConversationEmail
+    text: str = ""
 
 
 class EmailConversation(BaseModel):

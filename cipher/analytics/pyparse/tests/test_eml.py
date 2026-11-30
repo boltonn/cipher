@@ -221,3 +221,23 @@ def test_inbox_and_sent_copies_share_a_meaningful_hash_without_message_id():
     assert sent_meta.meaningful_hash_source == "content"
     with_id = parse_eml(b"From: a@x.com\r\nMessage-ID: <abc@x>\r\n\r\nbody\r\n").metadata
     assert with_id.meaningful_hash_source == "message_id"
+
+
+def test_x_header_names_fill_exchange_exports():
+    from email import message_from_string
+
+    from pyparse.parsers.email.eml import extract_metadata, x_header_names
+
+    assert x_header_names("Rangel, Ina </O=ENRON/OU=NA/CN=RECIPIENTS/CN=Irangel>") == ["Ina Rangel"]
+    assert x_header_names("'Mark Whitt/DEN/ECT@ENRON' <IMCEANOTES-Mark@ENRON.com>") == ["Mark Whitt"]
+    assert x_header_names("'gthorse@keyad.com'") == [None]
+    msg = message_from_string(
+        "From: heather.dunton@enron.com\n"
+        "To: k..allen@enron.com, ray.alvarez@enron.com\n"
+        "X-From: Dunton, Heather </O=ENRON/OU=NA/CN=RECIPIENTS/CN=HDUNTON>\n"
+        "X-To: Allen, Phillip K. </O=ENRON/CN=Pallen>, Ray Alvarez <Ray Alvarez/NA/Enron@ENRON>\n"
+        "Subject: x\n\nbody"
+    )
+    meta = extract_metadata(msg, return_raw_header=False)
+    assert meta["from"]["name"] == "Heather Dunton"
+    assert [p["name"] for p in meta["to"]] == ["Phillip K. Allen", "Ray Alvarez"]

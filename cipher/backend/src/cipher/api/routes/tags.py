@@ -5,7 +5,11 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from cipher.api.deps.access import DatasetAccessDep, require_content_access
-from cipher.api.deps.postgres import FileDatastoreDep, TagDatastoreDep
+from cipher.api.deps.datastores import (
+    FileRepositoryDep,
+    TagRepositoryDep,
+)
+from cipher.api.deps.postgres import FileDatastoreDep
 from cipher.schemas.interaction.tag import TagLabelAuthorsRequest, TagPublic, TagStats, TagTargetType
 
 router = APIRouter(prefix="/tags", tags=["tags"])
@@ -21,8 +25,8 @@ async def list_tags(
     target_type: Annotated[TagTargetType, Query(alias="targetType")],
     target_id: Annotated[str, Query(alias="targetId", description="sha256 for content; entity / event id otherwise")],
     access: DatasetAccessDep,
-    file_datastore: FileDatastoreDep,
-    datastore: TagDatastoreDep,
+    file_datastore: FileRepositoryDep,
+    datastore: TagRepositoryDep,
 ) -> list[TagPublic]:
     """Every user's and model's decision on the target's tags, newest first (content needs dataset access)."""
     if target_type == TagTargetType.CONTENT:
@@ -33,7 +37,7 @@ async def list_tags(
 @router.get("/names", summary="Tag names in use, most used first", response_model=list[str])
 async def list_tag_names(
     target_type: Annotated[TagTargetType, Query(alias="targetType")],
-    datastore: TagDatastoreDep,
+    datastore: TagRepositoryDep,
     query: Annotated[str | None, Query(description="Substring to match")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[str]:
@@ -47,7 +51,7 @@ async def list_tag_names(
     response_model=list[TagStats],
     response_model_by_alias=True,
 )
-async def tag_stats(access: DatasetAccessDep, datastore: TagDatastoreDep) -> list[TagStats]:
+async def tag_stats(access: DatasetAccessDep, datastore: TagRepositoryDep) -> list[TagStats]:
     """Counts only, across every dataset (tag names are already shared vocabulary)."""
     return await datastore.stats(user_id=access.user.id)
 
@@ -61,7 +65,7 @@ async def list_label_authors(
     body: TagLabelAuthorsRequest,
     access: DatasetAccessDep,
     file_datastore: FileDatastoreDep,
-    datastore: TagDatastoreDep,
+    datastore: TagRepositoryDep,
 ) -> list[str]:
     """Display names of other users whose labels clearing `tag` would remove -- for a confirmation prompt."""
     if body.target_type == TagTargetType.CONTENT:

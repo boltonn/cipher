@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Response
 
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.datastores import EventRepositoryDep
 from cipher.api.deps.postgres import EventDatastoreDep
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.event import (
@@ -37,7 +38,7 @@ _BY_ALIAS = {"response_model_by_alias": True}
 
 @router.get("", summary="List events", response_model=PaginatedEventsResponse, **_BY_ALIAS)
 async def list_events(
-    params: Annotated[EventSearchParameters, Query()], datastore: EventDatastoreDep
+    params: Annotated[EventSearchParameters, Query()], datastore: EventRepositoryDep
 ) -> PaginatedEventsResponse:
     """List events, filtered by dataset, file, type, status, date range, participant, or place."""
     return await datastore.list_events(params)
@@ -45,7 +46,7 @@ async def list_events(
 
 @router.get("/calendar", summary="Events in a date window", response_model=list[Event], **_BY_ALIAS)
 async def calendar_events(
-    params: Annotated[EventSearchParameters, Query()], datastore: EventDatastoreDep
+    params: Annotated[EventSearchParameters, Query()], datastore: EventRepositoryDep
 ) -> list[Event]:
     """Every matching event whose `date_start` falls in [dateFrom, dateTo], ordered ascending (paging ignored)."""
     return await datastore.calendar_events(params)
@@ -53,7 +54,7 @@ async def calendar_events(
 
 @router.get("/months", summary="Event counts per month", response_model=list[EventMonthCount], **_BY_ALIAS)
 async def event_months(
-    datastore: EventDatastoreDep,
+    datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
 ) -> list[EventMonthCount]:
     """How many events start in each month, so the calendar can jump to months with data."""
@@ -62,7 +63,7 @@ async def event_months(
 
 @router.get("/categories", summary="Distinct source labels in use", response_model=list[str])
 async def category_values(
-    datastore: EventDatastoreDep,
+    datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     q: Annotated[str | None, Query(description="Substring filter")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -73,7 +74,7 @@ async def category_values(
 
 @router.get("/participants", summary="Participants on events", response_model=list[EventParticipantOption], **_BY_ALIAS)
 async def participant_options(
-    datastore: EventDatastoreDep,
+    datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     q: Annotated[str | None, Query(description="Substring filter")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -84,7 +85,7 @@ async def participant_options(
 
 @router.get("/places", summary="Places on events", response_model=list[EventPlaceOption], **_BY_ALIAS)
 async def place_options(
-    datastore: EventDatastoreDep,
+    datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     q: Annotated[str | None, Query(description="Substring filter")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -95,7 +96,7 @@ async def place_options(
 
 @router.get("/tags", summary="Distinct tags in use", response_model=list[str])
 async def tag_values(
-    datastore: EventDatastoreDep,
+    datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     q: Annotated[str | None, Query(description="Substring filter")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -118,7 +119,7 @@ async def mark_events_invalid(payload: EventIdsRequest, user: CurrentUserDep, da
 
 
 @router.get("/{event_id}", summary="Get an event", response_model=EventWithLinks, **_BY_ALIAS)
-async def get_event(event_id: str, datastore: EventDatastoreDep) -> EventWithLinks:
+async def get_event(event_id: str, datastore: EventRepositoryDep) -> EventWithLinks:
     """Fetch one event with its participants and places."""
     event = await datastore.get_event_with_links(event_id)
     if event is None:
@@ -149,7 +150,7 @@ async def delete_event(event_id: str, user: CurrentUserDep, datastore: EventData
     response_model=list[EventParticipant],
     **_BY_ALIAS,
 )
-async def list_participants(event_id: str, datastore: EventDatastoreDep) -> list[EventParticipant]:
+async def list_participants(event_id: str, datastore: EventRepositoryDep) -> list[EventParticipant]:
     """People and organisations attached to the event."""
     return await datastore.list_participants(event_id)
 
@@ -178,7 +179,7 @@ async def delete_participant(participant_id: str, datastore: EventDatastoreDep) 
 
 
 @router.get("/{event_id}/places", summary="List places", response_model=list[EventPlace], **_BY_ALIAS)
-async def list_places(event_id: str, datastore: EventDatastoreDep) -> list[EventPlace]:
+async def list_places(event_id: str, datastore: EventRepositoryDep) -> list[EventPlace]:
     """Places attached to the event (venue, origin, destination)."""
     return await datastore.list_places(event_id)
 

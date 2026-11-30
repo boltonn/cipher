@@ -1,34 +1,101 @@
-"""Abstract repositories base classes."""
+"""File reads the API serves, independent of the backend that stores them.
+
+Writes and processing (ingest upserts, tags, filetype corrections, dataset inventory) stay on the
+Postgres class. See docs/elasticsearch-read-model.md.
+"""
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 
-from cipher.schemas.ingestion.file import File, FileInstance, FilesRequest
+from cipher.schemas.content.search import SourceFacets
+from cipher.schemas.ingestion.file import (
+    File,
+    FileBrowserItem,
+    FileBrowserRequest,
+    FileBrowserResponse,
+    FileBrowserType,
+    FiletypeCoverage,
+    FolderListing,
+    PaginatedFileResponse,
+)
+
+
+def file_browser_item(file: File, *, member_count: int = 0) -> FileBrowserItem:
+    """A file as a row of the file browser."""
+    return FileBrowserItem(
+        **file.model_dump(include=set(FileBrowserItem.model_fields) - {"type", "member_count"}),
+        type=FileBrowserType.FILE,
+        member_count=member_count,
+    )
+
+
+def folder_browser_item(*, path: str, name: str) -> FileBrowserItem:
+    """The folder `name` inside `path` as a row of the file browser."""
+    parent = path.rstrip("/")
+    return FileBrowserItem(
+        type=FileBrowserType.DIRECTORY,
+        filename=name,
+        path=f"{parent}/{name}" if parent else f"/{name}",
+        uri="",
+        device=None,
+        filetype_group="",
+        filetype="",
+        filetype_name=None,
+        md5="",
+        sha256="",
+        mime_type="",
+        size=0,
+        date_created=None,
+        date_last_updated=None,
+    )
 
 
 class FileRepository(ABC):
-    """Abstract base class for datastores."""
+    """File lookups, folder browsing and metadata search."""
 
     @abstractmethod
-    async def add_file(self, file: File):
-        """Add a file to the datastore."""
-        pass
+    async def get_file_by_id(self, file_id: str) -> File | None:
+        """A file by id."""
 
     @abstractmethod
-    async def add_file_instance(self, instance: FileInstance):
-        """Add a file instance to the datastore."""
-        pass
+    async def list_children(self, *, parent_id: str, limit: int = 500) -> list[File]:
+        """Files found inside a file (email attachments, archive members), in path order."""
 
     @abstractmethod
-    async def get_file_instance_by_file_instance_id(self, file_instance_id: str):
-        """Retrieve a file instance by its ID."""
-        pass
+    async def sha256s_in_datasets(self, *, sha256s: list[str], dataset_ids: list[str]) -> set[str]:
+        """Which of these content hashes has a file in any of these datasets."""
 
     @abstractmethod
-    async def get_file_instances(self, request: FilesRequest):
-        """Retrieve file instances based on a request."""
-        pass
+    async def source_facets(self, *, dataset_ids: list[str] | None) -> SourceFacets:
+        """Counts of each `source_tags` / `message_states` value over files with searchable text."""
 
     @abstractmethod
-    async def delete_file_instance(self, file_instance_id: str):
-        """Delete a file instance by its ID."""
-        pass
+    async def common_folder(self, *, dataset_ids: list[str] | None) -> str:
+        """The deepest folder every file sits under: where the collection was loaded from."""
+
+    @abstractmethod
+    async def searchable_coverage(self, *, dataset_ids: list[str] | None) -> list[FiletypeCoverage]:
+        """Files per filetype group, and how many of them text search can reach."""
+
+    @abstractmethod
+    async def folder_summary(self, *, dataset_ids: list[str] | None, path: str, limit: int = 30) -> FolderListing:
+        """The folder `path`: its direct subfolders, largest first, and the files directly in it."""
+
+    @abstractmethod
+    async def find_files(
+        self,
+        *,
+        dataset_ids: list[str] | None,
+        name: str | None = None,
+        path_prefix: str | None = None,
+        filetype_groups: list[str] | None = None,
+        filetypes: list[str] | None = None,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        limit: int = 20,
+    ) -> PaginatedFileResponse:
+        """Files by metadata (`name` anywhere in the filename or folder path), newest first, with the total."""
+
+    @abstractmethod
+    async def browse_directory(self, dataset_id: str, req: FileBrowserRequest) -> FileBrowserResponse:
+        """One directory's folders and files, or every file in a dataset."""

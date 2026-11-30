@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.datastores import MentionRelationshipRepositoryDep
 from cipher.api.deps.postgres import MentionDatastoreDep, MentionRelationshipDatastoreDep
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.mention_relationship import (
@@ -28,7 +29,7 @@ _BY_ALIAS = {"response_model_by_alias": True}
 
 
 async def _view(
-    relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
+    relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
 ) -> MentionRelationshipView:
     view = await relations.get_view(relation_id)
     if view is None:
@@ -50,7 +51,7 @@ def _unprocessable(exc: ValueError) -> HTTPException:
 async def list_email_signatures(
     params: Annotated[EmailSignatureSearchParameters, Query()],
     access: DatasetAccessDep,
-    relations: MentionRelationshipDatastoreDep,
+    relations: MentionRelationshipRepositoryDep,
 ) -> PaginatedEmailSignaturesResponse:
     """Emails whose sender's email signature was read, newest first, with relationships left to review."""
     params.dataset_ids = access.narrow(params.dataset_ids).scope(None)
@@ -64,7 +65,7 @@ async def list_email_signatures(
     **_BY_ALIAS,
 )
 async def get_email_signature(
-    file_id: str, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
+    file_id: str, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
 ) -> EmailSignature:
     """The span of the email's text its email signature covers."""
     signature = await relations.get_email_signature(file_id)
@@ -83,7 +84,7 @@ async def get_email_signature(
 async def list_mention_relationships(
     file_id: Annotated[str, Query(alias="fileId")],
     access: DatasetAccessDep,
-    relations: MentionRelationshipDatastoreDep,
+    relations: MentionRelationshipRepositoryDep,
 ) -> list[MentionRelationshipView]:
     """Every relationship proposed or drawn between two mentions of the file, with both mentions."""
     return [view for view in await relations.list_for_file(file_id) if access.allows(view.dataset_id)]

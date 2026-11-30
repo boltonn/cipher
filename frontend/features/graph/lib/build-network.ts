@@ -97,6 +97,7 @@ export function buildNetwork({
       isSeed: seedIds.has(node.id),
       isExpanded: expandedIds.has(node.id),
       isVerified: node.isVerified,
+      selectorCount: node.selectorCount ?? 0,
     });
   });
 
@@ -108,10 +109,14 @@ export function buildNetwork({
   const MAX_EXTRA = 4;
   const maxWeight = Math.max(1, ...edges.map((e) => e.weight ?? 1));
   const weightSpan = Math.sqrt(Math.max(1, maxWeight - 1));
-  const bySrcDst = new Map<string, { src: string; dst: string; rels: EdgeRelationship[] }>();
+  const bySrcDst = new Map<
+    string,
+    { src: string; dst: string; rels: EdgeRelationship[] }
+  >();
   edges.forEach((edge) => {
     if (LOW_SIGNAL_RELATIONSHIPS.includes(edge.relationshipType)) return;
-    if (!graph.hasNode(edge.srcEntityId) || !graph.hasNode(edge.dstEntityId)) return;
+    if (!graph.hasNode(edge.srcEntityId) || !graph.hasNode(edge.dstEntityId))
+      return;
     const key = `${edge.srcEntityId} ${edge.dstEntityId}`;
     const group = bySrcDst.get(key) ?? {
       src: edge.srcEntityId,
@@ -124,7 +129,9 @@ export function buildNetwork({
       weight: edge.weight ?? 1,
       source: edge.source,
       attributes: edge.attributes,
-      dateStart: edge.dateObservedStart ? Date.parse(edge.dateObservedStart) : null,
+      dateStart: edge.dateObservedStart
+        ? Date.parse(edge.dateObservedStart)
+        : null,
       dateEnd: edge.dateObservedEnd ? Date.parse(edge.dateObservedEnd) : null,
     });
     bySrcDst.set(key, group);
@@ -138,9 +145,13 @@ export function buildNetwork({
       label: relationships.map(relationshipLabel).join(" + "),
       relationships,
       relationshipType: relationships[0].relationshipType,
-      dateStart: dated ? Math.min(...relationships.map((r) => r.dateStart as number)) : null,
+      dateStart: dated
+        ? Math.min(...relationships.map((r) => r.dateStart as number))
+        : null,
       dateEnd: dated
-        ? Math.max(...relationships.map((r) => r.dateEnd ?? (r.dateStart as number)))
+        ? Math.max(
+            ...relationships.map((r) => r.dateEnd ?? (r.dateStart as number))
+          )
         : null,
       srcName: graph.getNodeAttribute(src, "label"),
       dstName: graph.getNodeAttribute(dst, "label"),
@@ -160,7 +171,9 @@ export function buildNetwork({
     const byImportance = attrs.isSeed
       ? SEED_SIZE
       : NODE_MIN +
-        Math.sqrt(analytics.maxPagerank > 0 ? rank / analytics.maxPagerank : 0) *
+        Math.sqrt(
+          analytics.maxPagerank > 0 ? rank / analytics.maxPagerank : 0
+        ) *
           (NODE_MAX - NODE_MIN);
     graph.mergeNodeAttributes(id, {
       size: byDegree,

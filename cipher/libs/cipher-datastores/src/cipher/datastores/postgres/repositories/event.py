@@ -1,6 +1,7 @@
 from sqlalchemy import asc, delete, desc, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.event import EventRepository, ranked_options
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
 from cipher.datastores.postgres.tables.event import EventTable
@@ -8,7 +9,7 @@ from cipher.datastores.postgres.tables.event_participant import EventParticipant
 from cipher.datastores.postgres.tables.event_place import EventPlaceTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.location import LocationTable
-from cipher.datastores.postgres.utils import strip_null_bytes
+from cipher.datastores.postgres.utils import contains_pattern, strip_null_bytes
 from cipher.schemas._base.common import ModelTagType, SortOrder
 from cipher.schemas.graph.event import (
     EVENT_FILE_TAG,
@@ -31,13 +32,13 @@ _SORT_COLUMN = {
     EventSortField.DATE_START: EventTable.date_start,
     EventSortField.DATE_CREATED: EventTable.date_created,
     EventSortField.DATE_UPDATED: EventTable.date_updated,
-    EventSortField.TITLE: func.lower(EventTable.title),
-    EventSortField.EVENT_TYPE: EventTable.event_type,
-    EventSortField.STATUS: EventTable.status,
+    EventSortField.TITLE: func.lower(EventTable.title).collate("C"),
+    EventSortField.EVENT_TYPE: EventTable.event_type.collate("C"),
+    EventSortField.STATUS: EventTable.status.collate("C"),
 }
 
 
-class PostgresEventRepository:
+class PostgresEventRepository(EventRepository):
     """Postgres datastore for extracted events and their participant/place links."""
 
     def __init__(self, session: AsyncSession):
@@ -122,9 +123,9 @@ class PostgresEventRepository:
             inner = inner.where(EventTable.dataset_id.in_(dataset_ids))
         sub = inner.subquery()
 
-        stmt = select(sub.c.value).distinct().order_by(sub.c.value).limit(limit)
+        stmt = select(sub.c.value).group_by(sub.c.value).order_by(sub.c.value.collate("C")).limit(limit)
         if q:
-            stmt = stmt.where(sub.c.value.ilike(f"%{q}%"))
+            stmt = stmt.where(sub.c.value.ilike(contains_pattern(q)))
         return list((await self.session.execute(stmt)).scalars().all())
 
     async def list_tag_values(
@@ -143,8 +144,8 @@ class PostgresEventRepository:
 
         stmt = select(sub.c.value).group_by(sub.c.value)
         if q:
-            stmt = stmt.where(sub.c.value.ilike(f"%{q}%"))
-        stmt = stmt.order_by(func.count().desc(), sub.c.value.asc()).limit(limit)
+            stmt = stmt.where(sub.c.value.ilike(contains_pattern(q)))
+        stmt = stmt.order_by(func.count().desc(), sub.c.value.collate("C").asc()).limit(limit)
         return list((await self.session.execute(stmt)).scalars().all())
 
     async def list_participant_options(
@@ -171,21 +172,21 @@ class PostgresEventRepository:
             .join(EntityTable, EntityTable.id == EventParticipantTable.entity_id)
             .where(*scope)
             .group_by(EntityTable.id)
-            .order_by(event_count.desc())
+            .order_by(event_count.desc(), EntityTable.id)
             .limit(limit)
         )
         raw_name = func.coalesce(EventParticipantTable.raw_name, EventParticipantTable.raw_email)
         unresolved = (
-            select(func.mode().within_group(raw_name), event_count)
+            select(func.mode().within_group(raw_name.collate("C")), event_count)
             .join(EventTable, EventTable.id == EventParticipantTable.event_id)
             .where(*scope, EventParticipantTable.entity_id.is_(None), raw_name.is_not(None))
             .group_by(func.lower(func.trim(raw_name)))
-            .order_by(event_count.desc())
+            .order_by(event_count.desc(), func.lower(func.trim(raw_name)).collate("C"))
             .limit(limit)
         )
         if q:
-            linked = linked.where(EntityTable.display_name.ilike(f"%{q}%"))
-            unresolved = unresolved.where(raw_name.ilike(f"%{q}%"))
+            linked = linked.where(EntityTable.display_name.ilike(contains_pattern(q)))
+            unresolved = unresolved.where(raw_name.ilike(contains_pattern(q)))
 
         options = [
             EventParticipantOption(
@@ -201,7 +202,7 @@ class PostgresEventRepository:
             EventParticipantOption(name=name, event_count=count)
             for name, count in (await self.session.execute(unresolved)).all()
         ]
-        return sorted(options, key=lambda o: (-o.event_count, o.name.lower()))[:limit]
+        return ranked_options(options, limit)
 
     async def list_place_options(
         self, *, dataset_ids: list[str] | None = None, q: str | None = None, limit: int = 50
@@ -218,20 +219,20 @@ class PostgresEventRepository:
             .join(LocationTable, LocationTable.id == EventPlaceTable.location_id)
             .where(*scope, location_name.is_not(None))
             .group_by(LocationTable.id)
-            .order_by(event_count.desc())
+            .order_by(event_count.desc(), LocationTable.id)
             .limit(limit)
         )
         unresolved = (
-            select(func.mode().within_group(EventPlaceTable.raw_text), event_count)
+            select(func.mode().within_group(EventPlaceTable.raw_text.collate("C")), event_count)
             .join(EventTable, EventTable.id == EventPlaceTable.event_id)
             .where(*scope, EventPlaceTable.location_id.is_(None), EventPlaceTable.raw_text.is_not(None))
             .group_by(func.lower(func.trim(EventPlaceTable.raw_text)))
-            .order_by(event_count.desc())
+            .order_by(event_count.desc(), func.lower(func.trim(EventPlaceTable.raw_text)).collate("C"))
             .limit(limit)
         )
         if q:
-            linked = linked.where(location_name.ilike(f"%{q}%"))
-            unresolved = unresolved.where(EventPlaceTable.raw_text.ilike(f"%{q}%"))
+            linked = linked.where(location_name.ilike(contains_pattern(q)))
+            unresolved = unresolved.where(EventPlaceTable.raw_text.ilike(contains_pattern(q)))
 
         options = [
             EventPlaceOption(location_id=location_id, name=name, event_count=count)
@@ -240,11 +241,16 @@ class PostgresEventRepository:
             EventPlaceOption(name=name, event_count=count)
             for name, count in (await self.session.execute(unresolved)).all()
         ]
-        return sorted(options, key=lambda o: (-o.event_count, o.name.lower()))[:limit]
+        return ranked_options(options, limit)
 
     async def calendar_events(self, params: EventSearchParameters) -> list[Event]:
         """Every matching event in the `date_from`..`date_to` window, ascending (no paging, capped)."""
-        stmt = select(EventTable).where(*self._filters(params)).order_by(EventTable.date_start.asc()).limit(2000)
+        stmt = (
+            select(EventTable)
+            .where(*self._filters(params))
+            .order_by(EventTable.date_start.asc(), EventTable.id)
+            .limit(2000)
+        )
         rows = (await self.session.execute(stmt)).scalars().all()
         return [Event.model_validate(r) for r in rows]
 
@@ -336,7 +342,7 @@ class PostgresEventRepository:
                 await self.session.execute(
                     select(EventParticipantTable)
                     .where(EventParticipantTable.event_id == event_id)
-                    .order_by(EventParticipantTable.date_created.asc())
+                    .order_by(EventParticipantTable.date_created.asc(), EventParticipantTable.id)
                 )
             )
             .scalars()
@@ -413,7 +419,7 @@ class PostgresEventRepository:
                 await self.session.execute(
                     select(EventPlaceTable)
                     .where(EventPlaceTable.event_id == event_id)
-                    .order_by(EventPlaceTable.date_created.asc())
+                    .order_by(EventPlaceTable.date_created.asc(), EventPlaceTable.id)
                 )
             )
             .scalars()
@@ -436,7 +442,7 @@ class PostgresEventRepository:
         if params.file_id:
             where.append(EventTable.file_id == params.file_id)
         if params.query:
-            where.append(EventTable.title.ilike(f"%{params.query}%"))
+            where.append(EventTable.title.ilike(contains_pattern(params.query)))
         if params.event_type:
             where.append(EventTable.event_type == params.event_type)
         if params.category:
@@ -457,9 +463,9 @@ class PostgresEventRepository:
             entity_name = select(EntityTable.display_name).where(EntityTable.id == EventParticipantTable.entity_id)
             matches = [EventParticipantTable.entity_id.in_(params.participant_entity_ids or [])] + [
                 or_(
-                    EventParticipantTable.raw_name.ilike(f"%{name}%"),
-                    EventParticipantTable.raw_email.ilike(f"%{name}%"),
-                    entity_name.scalar_subquery().ilike(f"%{name}%"),
+                    EventParticipantTable.raw_name.ilike(contains_pattern(name)),
+                    EventParticipantTable.raw_email.ilike(contains_pattern(name)),
+                    entity_name.scalar_subquery().ilike(contains_pattern(name)),
                 )
                 for name in params.participant_names or []
             ]
@@ -467,7 +473,10 @@ class PostgresEventRepository:
         if params.location_ids or params.place_names:
             location_name = select(LocationTable.name).where(LocationTable.id == EventPlaceTable.location_id)
             matches = [EventPlaceTable.location_id.in_(params.location_ids or [])] + [
-                or_(EventPlaceTable.raw_text.ilike(f"%{name}%"), location_name.scalar_subquery().ilike(f"%{name}%"))
+                or_(
+                    EventPlaceTable.raw_text.ilike(contains_pattern(name)),
+                    location_name.scalar_subquery().ilike(contains_pattern(name)),
+                )
                 for name in params.place_names or []
             ]
             where.append(exists().where(EventPlaceTable.event_id == EventTable.id, or_(*matches)))

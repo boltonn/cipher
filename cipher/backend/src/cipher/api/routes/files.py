@@ -12,22 +12,26 @@ from pyparse.parsers.email.subjects import subject_key
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep
 from cipher.api.deps.authentication import AdminOnly, CurrentUserDep
-from cipher.api.deps.elasticsearch import TextChunkDatastoreDep
+from cipher.api.deps.datastores import (
+    ChunkRetrievalRepositoryDep,
+    ExtractedTextRepositoryDep,
+    FileRepositoryDep,
+    ImageRepositoryDep,
+)
 from cipher.api.deps.postgres import (
     EnrichmentDatastoreDep,
     ExtractedTextDatastoreDep,
     FileDatastoreDep,
-    ImageDatastoreDep,
 )
 from cipher.api.utils import download_uri
-from cipher.datastores.postgres.repositories.file import PostgresFileRepository
-from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.base.file import FileRepository
 from cipher.orchestration.quoted_copies import QuotingEmail, linked_by_quotes, quoting_email
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.common import ModelTagType, TagRequest, TagsUpdate
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import (
     ConversationEmail,
+    ConversationEmailText,
     ConversationSource,
     EmailBase,
     EmailConversation,
@@ -46,7 +50,7 @@ router = APIRouter(
 )
 
 
-async def get_accessible_file(*, file_id: str, datastore: PostgresFileRepository, access: DatasetAccess) -> File:
+async def get_accessible_file(*, file_id: str, datastore: FileRepository, access: DatasetAccess) -> File:
     """The file, if it exists (404) and is in a dataset the user can see (403)."""
     file = await datastore.get_file_by_id(file_id=file_id)
     if file is None:
@@ -66,7 +70,7 @@ async def tag_files(body: FilesTagRequest, access: DatasetAccessDep, datastore: 
 
 
 @router.get("/{id}", summary="Get file by ID", response_model=File)
-async def get_file(id: str, access: DatasetAccessDep, datastore: FileDatastoreDep):
+async def get_file(id: str, access: DatasetAccessDep, datastore: FileRepositoryDep):
     """Get a single file by its ID."""
     return await get_accessible_file(file_id=id, datastore=datastore, access=access)
 
@@ -75,7 +79,7 @@ async def get_file(id: str, access: DatasetAccessDep, datastore: FileDatastoreDe
 async def get_file_children(
     id: str,
     access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    datastore: FileRepositoryDep,
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
 ):
     """An email's attachments or an archive's members, in path order."""
@@ -128,13 +132,12 @@ def _summary(chunk) -> FileSummary:
 
 
 @router.get("/{id}/summary", summary="A file's cached AI summary", response_model=FileSummary)
-async def get_file_summary(id: str, access: DatasetAccessDep, datastore: FileDatastoreDep):
+async def get_file_summary(
+    id: str, access: DatasetAccessDep, datastore: FileRepositoryDep, chunks: ChunkRetrievalRepositoryDep
+):
     """404 until the file (or a content-identical one in the dataset) has been summarized."""
-    from cipher.orchestration.summarize import existing_summary
-
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    file = await datastore.session.get(FileTable, id)
-    chunk = await existing_summary(datastore.session, file)
+    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    chunk = await chunks.summary_for(dataset_id=file.dataset_id, sha256=file.sha256)
     if chunk is None:
         raise HTTPException(status_code=404, detail="Not summarized yet")
     return _summary(chunk)
@@ -206,7 +209,7 @@ async def set_file_filetype(
 
 
 @router.get("/{id}/view", summary="Download file by ID")
-async def download_file_by_id(id: str, access: DatasetAccessDep, datastore: FileDatastoreDep):
+async def download_file_by_id(id: str, access: DatasetAccessDep, datastore: FileRepositoryDep):
     """Download a single file's raw bytes by its ID."""
     file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
@@ -223,7 +226,7 @@ async def download_file_by_id(id: str, access: DatasetAccessDep, datastore: File
 async def preview_image_file(
     id: str,
     access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    datastore: FileRepositoryDep,
     max_dim: int = Query(default=1600, ge=64, le=4096, alias="max"),
 ):
     """Return a resized inline JPEG for an image file (HEIC/HEIF included, via pillow-heif).
@@ -278,8 +281,8 @@ class EmailView(EmailBase):
 async def get_file_email(
     id: str,
     access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
+    datastore: FileRepositoryDep,
+    extracted_text_datastore: ExtractedTextRepositoryDep,
 ):
     """Parse a stored email file on demand and return its structured representation for display."""
     file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
@@ -313,7 +316,7 @@ def _quoting(email: ConversationEmail, content: str) -> tuple[QuotingEmail, str]
 
 
 def link_conversation(
-    members: list[tuple[ConversationEmail, str]], candidates: list[tuple[ConversationEmail, str]], title: str | None
+    members: list[ConversationEmailText], candidates: list[ConversationEmailText], title: str | None
 ) -> tuple[list[ConversationEmail], bool]:
     """The conversation's emails in date order, plus whether quoted text linked any beyond `members`.
 
@@ -321,11 +324,11 @@ def link_conversation(
     quoted by, an email already in the conversation (followed through the chain).
     """
     key = subject_key(title)
-    member_ids = {email.file_id for email, _ in members}
+    member_ids = {member.email.file_id for member in members}
     prepared = {
-        email.file_id: (email, *_quoting(email, content))
-        for email, content in [*members, *candidates]
-        if email.file_id in member_ids or subject_key(email.title) == key
+        member.email.file_id: (member.email, *_quoting(member.email, member.text))
+        for member in [*members, *candidates]
+        if member.email.file_id in member_ids or subject_key(member.email.title) == key
     }
     linked = linked_by_quotes(
         members=[quoting for file_id, (_, quoting, _) in prepared.items() if file_id in member_ids],
@@ -349,8 +352,8 @@ def link_conversation(
 async def get_file_conversation(
     id: str,
     access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
+    datastore: FileRepositoryDep,
+    extracted_text_datastore: ExtractedTextRepositoryDep,
 ):
     """The emails sharing this email's `conversation_id`, plus same-subject emails within 30 days linked by quoted text."""
     file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
@@ -365,9 +368,12 @@ async def get_file_conversation(
         if metadata.conversation_id
         else []
     )
-    if not any(email.file_id == id for email, _ in members):
+    if not any(member.email.file_id == id for member in members):
         members.append(
-            (ConversationEmail(file_id=id, title=metadata.title, date_sent=metadata.date_sent), extracted.content)
+            ConversationEmailText(
+                email=ConversationEmail(file_id=id, title=metadata.title, date_sent=metadata.date_sent),
+                text=extracted.content,
+            )
         )
     key = subject_key(metadata.title)
     candidates = (
@@ -395,7 +401,7 @@ async def get_file_conversation(
     response_model=ImagePublic,
 )
 async def get_file_image(
-    id: str, access: DatasetAccessDep, datastore: FileDatastoreDep, image_datastore: ImageDatastoreDep
+    id: str, access: DatasetAccessDep, datastore: FileRepositoryDep, image_datastore: ImageRepositoryDep
 ):
     """Look up the Image entity (EXIF metadata, embedding-backed similarity) for a file."""
     await get_accessible_file(file_id=id, datastore=datastore, access=access)
@@ -427,9 +433,9 @@ class FileText(BaseModel):
 async def get_file_text(
     id: str,
     access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
-    chunk_datastore: TextChunkDatastoreDep,
+    datastore: FileRepositoryDep,
+    extracted_text_datastore: ExtractedTextRepositoryDep,
+    chunk_datastore: ChunkRetrievalRepositoryDep,
 ):
     """Return the stored extractor output verbatim.
 
@@ -471,7 +477,7 @@ async def correct_file_text(
     user: CurrentUserDep,
     datastore: FileDatastoreDep,
     extracted_text_datastore: ExtractedTextDatastoreDep,
-    chunk_datastore: TextChunkDatastoreDep,
+    chunk_datastore: ChunkRetrievalRepositoryDep,
     model: TextEmbeddingModelDep,
 ):
     """Admin: replace an OCR'd text on every copy of the file's content, moving its mentions and chunks along.
@@ -540,7 +546,10 @@ class FileTables(BaseModel):
     response_model=FileTables,
 )
 async def get_file_table(
-    id: str, access: DatasetAccessDep, datastore: FileDatastoreDep, extracted_text_datastore: ExtractedTextDatastoreDep
+    id: str,
+    access: DatasetAccessDep,
+    datastore: FileRepositoryDep,
+    extracted_text_datastore: ExtractedTextRepositoryDep,
 ):
     """Return structured tables extracted from a file (csv/tsv/json/jsonl/xlsx/...), if any.
 

@@ -14,10 +14,16 @@ const DatasetSortField = {
 export type DatasetSortFieldType =
   (typeof DatasetSortField)[keyof typeof DatasetSortField];
 
+/** `files`: ingested files under triage. `deck`: curated knowledge (entities, relationships, events), no files. */
+export type DatasetKind = "files" | "deck";
+
 export interface Dataset {
   id: string;
   name: string;
   description: string;
+  kind: DatasetKind;
+  /** Readable by every signed-in user without membership (reference decks such as the gazetteer). */
+  isOpen: boolean;
   dateCreated: string;
   dateLastUpdated: string;
   /** Listed (locked) for users who aren't members. */
@@ -44,6 +50,13 @@ export const DatasetCreateSchema = z.object({
 
 export type DatasetCreate = z.infer<typeof DatasetCreateSchema>;
 
+export const DeckCreateSchema = z.object({
+  name: z.string().min(1, "Name is required"),
+  description: z.string().optional(),
+});
+
+export type DeckCreate = z.infer<typeof DeckCreateSchema>;
+
 export const DatasetUpdateSchema = z.object({
   name: z.string().min(1, "Name is required").optional(),
   description: z.string().optional(),
@@ -54,6 +67,7 @@ export type DatasetUpdate = z.infer<typeof DatasetUpdateSchema>;
 
 export interface DatasetRequest {
   query?: string;
+  kind?: DatasetKind;
   dateCreatedFrom?: string;
   dateCreatedTo?: string;
   dateLastUpdatedFrom?: string;

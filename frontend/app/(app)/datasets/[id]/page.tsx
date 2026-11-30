@@ -18,6 +18,7 @@ import {
   useDeleteDataset,
 } from "@/features/datasets/api";
 import { DatasetFileBrowser } from "@/features/datasets/components/dataset-file-browser";
+import { DeckWorkspace } from "@/features/datasets/components/deck-workspace";
 import { DatasetDatabaseUsagePanel } from "@/features/database/components/dataset-database-usage";
 import { DatasetMembers } from "@/features/datasets/components/dataset-members";
 import { LOCKED_DATASET_HINT } from "@/features/datasets/components/dataset-lock";
@@ -82,7 +83,7 @@ export default function DatasetDetailPage({
   if (!dataset?.hasAccess) {
     return <DatasetUnavailable dataset={dataset} />;
   }
-  return <DatasetWorkspace dataset={dataset} />;
+  return dataset.kind === "deck" ? <DeckWorkspace deck={dataset} /> : <DatasetWorkspace dataset={dataset} />;
 }
 
 /** A dataset you can't open: discoverable but locked, or hidden from you entirely. */

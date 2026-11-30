@@ -7,7 +7,11 @@ from setfitcv.train import TrainingConfig
 
 from cipher.api.deps.access import invalidate_access
 from cipher.api.deps.authentication import AdminOnly, AdminUserDep
-from cipher.api.deps.postgres import DatabaseMetricsDatastoreDep, TagDatastoreDep, UserDatastoreDep
+from cipher.api.deps.datastores import (
+    TagRepositoryDep,
+    UserRepositoryDep,
+)
+from cipher.api.deps.postgres import DatabaseMetricsDatastoreDep, UserDatastoreDep
 from cipher.schemas.ingestion.database_metrics import DatabaseMetrics, DatasetDatabaseUsage
 from cipher.schemas.ingestion.user import (
     PaginatedUsersResponse,
@@ -22,7 +26,7 @@ from cipher.schemas.interaction.tag import TagTargetType, TagTrainingReadiness
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[AdminOnly])
 
 
-async def _existing_user(id: str, datastore: UserDatastoreDep) -> str:
+async def _existing_user(id: str, datastore: UserRepositoryDep) -> str:
     if await datastore.get_by_id(user_id=id) is None:
         raise HTTPException(status_code=404, detail=f"User not found: {id}")
     return id
@@ -32,7 +36,7 @@ ExistingUserIdDep = Annotated[str, Depends(_existing_user)]
 
 
 @router.get("/users", summary="List users", response_model=PaginatedUsersResponse)
-async def list_users(params: Annotated[UsersRequest, Depends()], datastore: UserDatastoreDep):
+async def list_users(params: Annotated[UsersRequest, Depends()], datastore: UserRepositoryDep):
     """Page through users, optionally matching name or email."""
     return await datastore.list_users(request=params)
 
@@ -44,7 +48,7 @@ async def create_user(data: UserCreate, datastore: UserDatastoreDep) -> User:
 
 
 @router.get("/users/{id}", summary="Get user by ID", response_model=User)
-async def get_user_by_id(id: ExistingUserIdDep, datastore: UserDatastoreDep) -> User | None:
+async def get_user_by_id(id: ExistingUserIdDep, datastore: UserRepositoryDep) -> User | None:
     """Any user's profile."""
     return await datastore.get_by_id(user_id=id)
 
@@ -69,7 +73,7 @@ async def delete_user(id: ExistingUserIdDep, admin: AdminUserDep, datastore: Use
 
 
 @router.get("/users/{id}/datasets", summary="IDs of the datasets a user is a member of", response_model=list[str])
-async def get_user_datasets(id: ExistingUserIdDep, datastore: UserDatastoreDep) -> list[str]:
+async def get_user_datasets(id: ExistingUserIdDep, datastore: UserRepositoryDep) -> list[str]:
     """A user's dataset memberships."""
     return await datastore.get_dataset_ids(user_id=id)
 
@@ -120,7 +124,7 @@ async def get_dataset_database_usage(dataset_id: str, datastore: DatabaseMetrics
     response_model=list[TagTrainingReadiness],
     response_model_by_alias=True,
 )
-async def tag_training_readiness(admin: AdminUserDep, datastore: TagDatastoreDep) -> list[TagTrainingReadiness]:
+async def tag_training_readiness(admin: AdminUserDep, datastore: TagRepositoryDep) -> list[TagTrainingReadiness]:
     """Image (content) tags only -- the ones `cipher train-image-heads` learns; readiest first."""
     min_positives = TrainingConfig().min_positives
     rows = [

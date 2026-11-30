@@ -1,4 +1,4 @@
-"""Shared chunk-retrieval backend configuration (`RETRIEVAL__*`).
+"""Shared chunk-retrieval tuning (`RETRIEVAL__*`); which backend serves it is `DATASTORE__*`.
 
 Lives here (not in the backend package) so orchestration workflows can read the
 same config without depending on the API. See docs/retrieval-architecture.md.
@@ -6,12 +6,7 @@ same config without depending on the API. See docs/retrieval-architecture.md.
 
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
-
-
-class RetrievalBackend(StrEnum):
-    POSTGRES = "postgres"
-    ELASTICSEARCH = "elasticsearch"
+from pydantic import BaseModel, Field, model_validator
 
 
 class TextRanker(StrEnum):
@@ -30,12 +25,8 @@ class TextRanker(StrEnum):
 
 
 class RetrievalConfig(BaseModel):
-    """Which store backs chunk search, and how. A `retrieval` field on a settings class, so ``RETRIEVAL__*``."""
+    """How chunk search ranks and expands. A `retrieval` field on a settings class, so ``RETRIEVAL__*``."""
 
-    backend: RetrievalBackend = Field(
-        RetrievalBackend.POSTGRES,
-        description="Store that answers keyword/semantic/entity/graph chunk search",
-    )
     text_ranker: TextRanker = Field(
         TextRanker.PG_SEARCH,
         description="Keyword ranker for the postgres backend; ignored for elasticsearch. "
@@ -44,3 +35,13 @@ class RetrievalConfig(BaseModel):
     graph_expand_entity_cap: int = Field(
         10_000, description="Max entities a graph_expand may fan out to before the filter is truncated"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _backend_moved(cls, data: object) -> object:
+        if isinstance(data, dict) and "backend" in data:
+            raise ValueError(
+                'RETRIEVAL__BACKEND moved: set DATASTORE__OVERRIDES=\'{"chunk_retrieval": "elasticsearch"}\' '
+                "(or DATASTORE__BACKEND for every repository). See docs/elasticsearch-read-model.md."
+            )
+        return data

@@ -41,6 +41,7 @@ members = [
     "nerd",
     "pyarchive",
     "pygliner",
+    "pygraph",
     "pyocr",
     "pyparse",
     "pyprompt",
@@ -576,6 +577,7 @@ all-cuda = [
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
     { name = "pygliner" },
     { name = "pygliner", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "pygraph" },
     { name = "pyocr" },
     { name = "pyparse", extra = ["all"] },
     { name = "pyprompt" },
@@ -593,6 +595,7 @@ analytics-cpu = [
     { name = "nerd" },
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
     { name = "pygliner" },
+    { name = "pygraph" },
     { name = "pyocr" },
     { name = "pyparse", extra = ["all"] },
     { name = "pyprompt" },
@@ -613,6 +616,7 @@ analytics-cuda = [
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
     { name = "pygliner" },
     { name = "pygliner", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "pygraph" },
     { name = "pyocr" },
     { name = "pyparse", extra = ["all"] },
     { name = "pyprompt" },
@@ -628,6 +632,9 @@ backend = [
 ]
 elasticsearch = [
     { name = "cipher-datastores", extra = ["elasticsearch"] },
+]
+neo4j = [
+    { name = "cipher-datastores", extra = ["neo4j"] },
 ]
 orchestration = [
     { name = "cipher-orchestration", extra = ["cli"] },
@@ -662,6 +669,7 @@ requires-dist = [
     { name = "cipher", extras = ["postgres"], marker = "extra == 'all-cuda'" },
     { name = "cipher-backend", marker = "extra == 'backend'", editable = "backend" },
     { name = "cipher-datastores", extras = ["elasticsearch"], marker = "extra == 'elasticsearch'", editable = "libs/cipher-datastores" },
+    { name = "cipher-datastores", extras = ["neo4j"], marker = "extra == 'neo4j'", editable = "libs/cipher-datastores" },
     { name = "cipher-datastores", extras = ["postgres"], marker = "extra == 'postgres'", editable = "libs/cipher-datastores" },
     { name = "cipher-names", editable = "libs/cipher-names" },
     { name = "cipher-orchestration", extras = ["cli"], marker = "extra == 'orchestration'", editable = "pipelines/cipher-orchestration" },
@@ -680,6 +688,8 @@ requires-dist = [
     { name = "pyarchive", extras = ["zstd", "lz4", "pdf"], marker = "extra == 'analytics-cuda'", editable = "analytics/pyarchive" },
     { name = "pygliner", marker = "extra == 'analytics-cpu'", editable = "analytics/pygliner" },
     { name = "pygliner", extras = ["cuda"], marker = "extra == 'analytics-cuda'", editable = "analytics/pygliner" },
+    { name = "pygraph", marker = "extra == 'analytics-cpu'", editable = "analytics/pygraph" },
+    { name = "pygraph", marker = "extra == 'analytics-cuda'", editable = "analytics/pygraph" },
     { name = "pyocr", marker = "extra == 'analytics-cpu'", editable = "analytics/pyocr" },
     { name = "pyocr", marker = "extra == 'analytics-cuda'", editable = "analytics/pyocr" },
     { name = "pyparse", extras = ["all"], marker = "extra == 'analytics-cpu'", editable = "analytics/pyparse" },
@@ -697,7 +707,7 @@ requires-dist = [
     { name = "setfitcv", marker = "extra == 'analytics-cpu'", editable = "analytics/setfitcv" },
     { name = "setfitcv", extras = ["cuda"], marker = "extra == 'analytics-cuda'", editable = "analytics/setfitcv" },
 ]
-provides-extras = ["analytics-cpu", "analytics-cuda", "elasticsearch", "postgres", "backend", "orchestration", "all-cuda"]
+provides-extras = ["analytics-cpu", "analytics-cuda", "elasticsearch", "neo4j", "postgres", "backend", "orchestration", "all-cuda"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -736,8 +746,14 @@ dependencies = [
     { name = "setfitcv" },
 ]
 
+[package.optional-dependencies]
+neo4j = [
+    { name = "cipher-datastores", extra = ["neo4j"] },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "cipher-datastores", extras = ["neo4j"], marker = "extra == 'neo4j'", editable = "libs/cipher-datastores" },
     { name = "cipher-datastores", extras = ["postgres", "elasticsearch"], editable = "libs/cipher-datastores" },
     { name = "cipher-orchestration", editable = "pipelines/cipher-orchestration" },
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
@@ -752,6 +768,7 @@ requires-dist = [
     { name = "pytabular", editable = "analytics/pytabular" },
     { name = "setfitcv", editable = "analytics/setfitcv" },
 ]
+provides-extras = ["neo4j"]
 
 [[package]]
 name = "cipher-datastores"
@@ -766,6 +783,9 @@ dependencies = [
 [package.optional-dependencies]
 elasticsearch = [
     { name = "elasticsearch" },
+]
+neo4j = [
+    { name = "neo4j" },
 ]
 postgres = [
     { name = "asyncpg" },
@@ -784,6 +804,7 @@ requires-dist = [
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
     { name = "elasticsearch", marker = "extra == 'elasticsearch'", specifier = "==8.16" },
     { name = "geoalchemy2", marker = "extra == 'postgres'" },
+    { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=5.20" },
     { name = "pgvector", marker = "extra == 'postgres'" },
     { name = "psycopg2-binary", marker = "extra == 'postgres'" },
     { name = "pydantic-settings" },
@@ -791,7 +812,7 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'postgres'" },
     { name = "sqlmodel", marker = "extra == 'postgres'" },
 ]
-provides-extras = ["elasticsearch", "postgres"]
+provides-extras = ["elasticsearch", "neo4j", "postgres"]
 
 [[package]]
 name = "cipher-names"
@@ -863,6 +884,12 @@ face-detection = [
 gliner = [
     { name = "pygliner" },
 ]
+graph-analytics = [
+    { name = "pygraph" },
+]
+graph-store = [
+    { name = "cipher-datastores", extra = ["neo4j"] },
+]
 image-embedding = [
     { name = "setfitcv" },
 ]
@@ -898,6 +925,7 @@ text-extraction = [
 [package.metadata]
 requires-dist = [
     { name = "anyio" },
+    { name = "cipher-datastores", extras = ["neo4j"], marker = "extra == 'graph-store'", editable = "libs/cipher-datastores" },
     { name = "cipher-datastores", extras = ["postgres", "elasticsearch"], editable = "libs/cipher-datastores" },
     { name = "cipher-orchestration", extras = ["gliner", "nerd"], marker = "extra == 'ner'", editable = "pipelines/cipher-orchestration" },
     { name = "cipher-orchestration", extras = ["staging", "archive-extraction", "text-extraction", "ocr", "text-embedding", "image-embedding", "face-detection", "contact-extraction", "event-extraction"], marker = "extra == 'cli'", editable = "pipelines/cipher-orchestration" },
@@ -911,6 +939,7 @@ requires-dist = [
     { name = "nerd", marker = "extra == 'nerd'", editable = "analytics/nerd" },
     { name = "pyarchive", extras = ["zstd", "lz4", "pdf"], marker = "extra == 'archive-extraction'", editable = "analytics/pyarchive" },
     { name = "pygliner", marker = "extra == 'gliner'", editable = "analytics/pygliner" },
+    { name = "pygraph", marker = "extra == 'graph-analytics'", editable = "analytics/pygraph" },
     { name = "pyocr", extras = ["indra"], marker = "extra == 'ocr'", editable = "analytics/pyocr" },
     { name = "pyparse", marker = "extra == 'event-extraction'", editable = "analytics/pyparse" },
     { name = "pyparse", extras = ["contacts"], marker = "extra == 'contact-extraction'", editable = "analytics/pyparse" },
@@ -927,7 +956,7 @@ requires-dist = [
     { name = "tqdm" },
     { name = "typer" },
 ]
-provides-extras = ["staging", "archive-extraction", "text-extraction", "ocr", "text-embedding", "image-embedding", "image-heads", "exif-location", "face-detection", "contact-extraction", "event-extraction", "gliner", "nerd", "table-mapping", "cli", "ner"]
+provides-extras = ["staging", "archive-extraction", "text-extraction", "ocr", "text-embedding", "image-embedding", "image-heads", "exif-location", "face-detection", "contact-extraction", "event-extraction", "gliner", "nerd", "table-mapping", "graph-analytics", "graph-store", "cli", "ner"]
 
 [[package]]
 name = "cipher-places"
@@ -2005,6 +2034,21 @@ wheels = [
 ]
 
 [[package]]
+name = "igraph"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "texttable" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/be/56bef1919005b4caf1f71522b300d359f7faeb7ae93a3b0baa9b4f146a87/igraph-1.0.0.tar.gz", hash = "sha256:2414d0be2e4d77ee5357807d100974b40f6082bb1bb71988ec46cfb6728651ee", size = 5077105, upload-time = "2025-10-23T12:22:50.127Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/38/3cd6428a4ed4c09a56df05998438e7774fd1d799ee4fb8fc481674f5f7fc/igraph-1.0.0-cp39-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:a55dc3a2a4e3fc3eba42479910c1511bfc3ecb33cdf5f0406891fd85f14b5aee", size = 5314141, upload-time = "2025-10-23T12:22:31.023Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/da/dd2867c25adbb41563720f14b5fc895c98bf88be682a3faff4f7b3118d2a/igraph-1.0.0-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:2d04c2c76f686fb1f554ee35dfd3085f5e73b7965ba6b4cf06d53e66b1955522", size = 5683134, upload-time = "2025-10-23T12:22:32.423Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/40/243c118d34ab80382d7009c4dcb99b887384c3d2ce84d29eeac19e2a007a/igraph-1.0.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:f2b52dc1757fff0fed29a9f7a276d971a11db4211569ed78b9eab36288dfcc9d", size = 6211583, upload-time = "2025-10-23T12:22:34.238Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/b7/88f433819c54b496cb0315fce28e658970cb20ff5dbd52a5a605ce2888de/igraph-1.0.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:05c79a2a8fca695b2f217a6fa7f2549f896f757d4db41be32a055400cb19cc30", size = 6594509, upload-time = "2025-10-23T12:22:35.831Z" },
+]
+
+[[package]]
 name = "imageio"
 version = "2.37.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2373,6 +2417,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/49/ac/21a1f8aa3777f5658576777ea76bfb124b702c520bbe90edf4ae9915eafa/lazy_loader-0.5.tar.gz", hash = "sha256:717f9179a0dbed357012ddad50a5ad3d5e4d9a0b8712680d4e687f5e6e6ed9b3", size = 15294, upload-time = "2026-03-06T15:45:09.054Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8a/a1/8d812e53a5da1687abb10445275d41a8b13adb781bbf7196ddbcf8d88505/lazy_loader-0.5-py3-none-any.whl", hash = "sha256:ab0ea149e9c554d4ffeeb21105ac60bed7f3b4fd69b1d2360a4add51b170b005", size = 8044, upload-time = "2026-03-06T15:45:07.668Z" },
+]
+
+[[package]]
+name = "leidenalg"
+version = "0.12.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "igraph" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/82/b7/45bae25ab59321a14902bec2f47e32b92e76f8b4b3887a13ee69a0b32c60/leidenalg-0.12.0.tar.gz", hash = "sha256:c81a45a2fb874fe71e903d43a869d0efeb7f907af70476c03f6945ef0e8f44c5", size = 453641, upload-time = "2026-05-24T10:17:53.556Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cf/36/7480eef0473bd87f69826e0dfb6bb1c1ee0915fa6d31be445d0bfcbd3a1a/leidenalg-0.12.0-cp38-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5f6a97f698f13a588e1ae7344908cddee9f87d33acc226fc5c5b99752ebd71f8", size = 2546580, upload-time = "2026-05-24T10:17:35.133Z" },
+    { url = "https://files.pythonhosted.org/packages/5f/45/cf5eb36b4517bb85397760a6033628695e8b0723b45f10f487b07cec84df/leidenalg-0.12.0-cp38-abi3-manylinux_2_26_i686.manylinux_2_28_i686.whl", hash = "sha256:78df2e463f3ffffffda590e9b0d790107e59f722f095731b78a58803d1ca92e5", size = 2845846, upload-time = "2026-05-24T10:17:37.115Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/be/dba31e662c2ee028e20dd0308c1bc6e398dd7a1786fdd0821722537b4124/leidenalg-0.12.0-cp38-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fcbd89655243cc739d28ba23fe894587d8d7235124a9248ba375819585e70090", size = 2739255, upload-time = "2026-05-24T10:17:38.376Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/02/22597cf6d7ee093523ad5885a31499d698812db5744d98086383c3da08b5/leidenalg-0.12.0-cp38-abi3-musllinux_1_2_i686.whl", hash = "sha256:c6a6231d3db490ee3cc4004f214b0bb947dc3fabde75bd61d878bc3fb9685d06", size = 4072277, upload-time = "2026-05-24T10:17:39.881Z" },
+    { url = "https://files.pythonhosted.org/packages/05/e5/2f3322376fddd6b85790eaddcd314c9402bf81e984b35870acb4cfcbd0e1/leidenalg-0.12.0-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:63b49f5716c7cb155f3a3e25505bcc33f3c8c62105734fc152bc07518e63e9ab", size = 3799963, upload-time = "2026-05-24T10:17:41.035Z" },
 ]
 
 [[package]]
@@ -2783,6 +2843,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/62/3c/c4ef2164a71c1a63d7f1ae411c4082c5fa872405106db60a4b7114989ad7/narwhals-2.22.1.tar.gz", hash = "sha256:d62920805a0a43b7ff8b54b0c0d3142d796f8a9301836ada37e573d6a33cbcd9", size = 647493, upload-time = "2026-06-05T12:34:34.051Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/48/ca/36339329c4604adbcc99c899b7eb1ce1a555c499b6a6860757dc9bfed36d/narwhals-2.22.1-py3-none-any.whl", hash = "sha256:60567d774edf77db53906f89d9fbd164e66e56d66d388e1e6990f17ac33cfb53", size = 454815, upload-time = "2026-06-05T12:34:32.289Z" },
+]
+
+[[package]]
+name = "neo4j"
+version = "6.4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytz" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d1/d1/bc40a291c60b06738ce92d5f0259d348eee1f07ba10d569a881c848c8afe/neo4j-6.4.1.tar.gz", hash = "sha256:fac99b7cb9679b93ef97dc23f22a3f0e7c3feb2db223eddfd2521f27005cfeaf", size = 287897, upload-time = "2026-10-15T10:47:26.666Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/69/3036bdcacfba561c6ef4b00fe72529e0a1b6241a6b2de82572a0940a276b/neo4j-6.4.1-py3-none-any.whl", hash = "sha256:f56a281c74355522fc2642df8919bec450115431531b8f3f6fe1cc17acb57a27", size = 390684, upload-time = "2026-10-15T10:47:25.236Z" },
 ]
 
 [[package]]
@@ -4017,6 +4089,38 @@ wheels = [
 ]
 
 [[package]]
+name = "pygraph"
+version = "0.0.1"
+source = { editable = "analytics/pygraph" }
+dependencies = [
+    { name = "cipher-schemas" },
+    { name = "igraph" },
+    { name = "leidenalg" },
+    { name = "loguru" },
+    { name = "numpy" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+]
+
+[package.optional-dependencies]
+fastapi = [
+    { name = "cipher-utils", extra = ["fastapi"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cipher-schemas", editable = "libs/cipher-schemas" },
+    { name = "cipher-utils", extras = ["fastapi"], marker = "extra == 'fastapi'", editable = "libs/cipher-utils" },
+    { name = "igraph" },
+    { name = "leidenalg" },
+    { name = "loguru" },
+    { name = "numpy" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+]
+provides-extras = ["fastapi"]
+
+[[package]]
 name = "pyicu"
 version = "2.16.2"
 source = { registry = "https://pypi.org/simple" }
@@ -5198,6 +5302,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/47/c6/ee486fd809e357697ee8a44d3d69222b344920433d3b6666ccd9b374630c/tenacity-9.1.4.tar.gz", hash = "sha256:adb31d4c263f2bd041081ab33b498309a57c77f9acf2db65aadf0898179cf93a", size = 49413, upload-time = "2026-02-07T10:45:33.841Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d7/c1/eb8f9debc45d3b7918a32ab756658a0904732f75e555402972246b0b8e71/tenacity-9.1.4-py3-none-any.whl", hash = "sha256:6095a360c919085f28c6527de529e76a06ad89b23659fa881ae0649b867a9d55", size = 28926, upload-time = "2026-02-07T10:45:32.24Z" },
+]
+
+[[package]]
+name = "texttable"
+version = "1.7.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/92/f2/2d43e9505895dc66929a26a46d89c7e96835aff72a28ec5ef54d6e96ee24/texttable-1.7.3.tar.gz", hash = "sha256:ff99aa7562c6cbcd0982cb6fae9145126b19878182496cdc46b8d6816721c5da", size = 15694, upload-time = "2026-11-12T18:52:51.531Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9e/16/428cc7df8670f407c7810882cf736dbc04163ec60589f3bd8ebb6a2c263a/texttable-1.7.3-py2.py3-none-any.whl", hash = "sha256:b8eaebd6d32565ce85b79b17e2aa52815889249b37bb6dd0894d3eca67c329f8", size = 10876, upload-time = "2026-11-12T18:52:50.483Z" },
 ]
 
 [[package]]

@@ -90,6 +90,24 @@ class SelectorOwner(BaseModel):
     source: str = Field(description="How the link was made, e.g. 'manual' or 'selector_inference'")
 
 
+class OwnedSelector(BaseModel):
+    """A selector linked to an entity by `has_selector`."""
+
+    owner_id: str = Field(description="The entity that owns the selector")
+    selector_id: str = Field(description="The selector entity, e.g. an email address node")
+    display_name: str
+
+
+class HeaderAddress(BaseModel):
+    """An email address seen in headers under a display name, and who owns it."""
+
+    entity_id: str = Field(description="The address selector entity")
+    address: str
+    names: list[str] = Field(default_factory=list, description="Display names seen next to it in headers")
+    email_count: int = Field(default=0, description="Emails with this address in a header under the name")
+    linked_to: str | None = Field(default=None, description="Owning entities' names; null when unlinked")
+
+
 class SelectorEvidence(BaseModel):
     """What the data says about who uses a selector -- the basis for linking it to someone."""
 

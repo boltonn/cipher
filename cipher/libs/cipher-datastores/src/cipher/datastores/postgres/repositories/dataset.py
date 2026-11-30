@@ -5,9 +5,11 @@ from loguru import logger
 from sqlalchemy import asc, delete, desc, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.dataset import DatasetRepository
 from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.user import UserDatasetAccessTable, UserTable
+from cipher.datastores.postgres.utils import contains_pattern
 from cipher.schemas.ingestion.dataset import (
     Dataset,
     DatasetCreate,
@@ -26,7 +28,7 @@ from cipher.schemas.ingestion.dataset import (
 )
 
 
-class PostgresDatasetRepository:
+class PostgresDatasetRepository(DatasetRepository):
     """Postgres datastore implementation using SQLAlchemy."""
 
     def __init__(self, session: AsyncSession):
@@ -134,7 +136,7 @@ class PostgresDatasetRepository:
         total_size_expr = func.coalesce(file_stats.c.total_size_bytes, 0)
         filetype_count_expr = func.coalesce(file_stats.c.filetype_count, 0)
 
-        where_clause = []
+        where_clause = [DatasetTable.kind == request.kind] if request.kind else []
         has_access_expr = literal(True)
         if accessible_ids is not None:
             has_access_expr = DatasetTable.id.in_(list(accessible_ids))
@@ -142,8 +144,8 @@ class PostgresDatasetRepository:
         if request.query:
             where_clause.append(
                 or_(
-                    DatasetTable.name.ilike(f"%{request.query}%"),
-                    DatasetTable.description.ilike(f"%{request.query}%"),
+                    DatasetTable.name.ilike(contains_pattern(request.query)),
+                    DatasetTable.description.ilike(contains_pattern(request.query)),
                 )
             )
         if request.date_created_from:
@@ -168,14 +170,16 @@ class PostgresDatasetRepository:
             data_stmt = data_stmt.where(*where_clause)
 
         sort_column = {
-            DatasetSortField.NAME: DatasetTable.name,
+            DatasetSortField.NAME: DatasetTable.name.collate("C"),
             DatasetSortField.DATE_CREATED: DatasetTable.date_created,
             DatasetSortField.DATE_LAST_UPDATED: DatasetTable.date_last_updated,
             DatasetSortField.FILE_COUNT: file_count_expr,
             DatasetSortField.TOTAL_SIZE_BYTES: total_size_expr,
             DatasetSortField.FILETYPE_COUNT: filetype_count_expr,
         }[DatasetSortField(request.sort_by)]
-        data_stmt = data_stmt.order_by(desc(sort_column) if request.sort_order == SortOrder.DESC else asc(sort_column))
+        data_stmt = data_stmt.order_by(
+            desc(sort_column) if request.sort_order == SortOrder.DESC else asc(sort_column), DatasetTable.id
+        )
 
         data_stmt = data_stmt.offset((request.page - 1) * request.limit).limit(request.limit)
 
@@ -232,7 +236,7 @@ class PostgresDatasetRepository:
             select(FileTable.filetype, func.count(FileTable.id))
             .where(*where_clause)
             .group_by(FileTable.filetype)
-            .order_by(desc(func.count(FileTable.id)))
+            .order_by(desc(func.count(FileTable.id)), FileTable.filetype.collate("C"))
         )
         by_filetype = [FiletypeBreakdownItem(filetype=filetype, count=count) for filetype, count in filetype_rows.all()]
 
@@ -240,7 +244,7 @@ class PostgresDatasetRepository:
             select(FileTable.filetype_group, func.count(FileTable.id))
             .where(*where_clause)
             .group_by(FileTable.filetype_group)
-            .order_by(desc(func.count(FileTable.id)))
+            .order_by(desc(func.count(FileTable.id)), FileTable.filetype_group.collate("C"))
         )
         by_filetype_group = [
             FiletypeBreakdownItem(filetype=filetype_group, count=count)
@@ -294,7 +298,7 @@ class PostgresDatasetRepository:
                 )
                 .where(FileTable.dataset_id == dataset_id)
                 .group_by(FileTable.filetype_group)
-                .order_by(desc(func.count(FileTable.id)))
+                .order_by(desc(func.count(FileTable.id)), FileTable.filetype_group.collate("C"))
             )
         ).all()
 

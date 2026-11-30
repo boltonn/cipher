@@ -6,12 +6,18 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { isPageInterrupt } from "@/lib/api-errors";
+import { invalidateKnowledge } from "@/lib/query-invalidation";
 
 function makeQueryClient() {
   const queryClient: QueryClient = new QueryClient({
     // Any write may change a tag (and who set it); refresh the open "who tagged this" views.
+    // A write tagged KNOWLEDGE_MUTATION (merge, resolve, new edge, group...) refreshes every
+    // view built from entities and their edges, the graph included.
     mutationCache: new MutationCache({
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tags"] }),
+      onSuccess: (_data, _variables, _context, mutation) => {
+        queryClient.invalidateQueries({ queryKey: ["tags"] });
+        if (mutation.meta?.invalidates === "knowledge") invalidateKnowledge(queryClient);
+      },
     }),
     defaultOptions: {
       queries: {

@@ -5,13 +5,15 @@ from pydantic import BaseModel, Field
 from pydantic_settings import SettingsConfigDict
 
 from cipher.datastores.elasticsearch.config import ElasticsearchConfig
+from cipher.datastores.neo4j.config import Neo4jConfig
 from cipher.datastores.postgres.config import PostgresConfig
+from cipher.datastores.registry import DatastoreConfig
 from cipher.schemas.interaction.llm import LLMSettings
 from cipher.utils.fastapi.settings import BaseServiceSettings
-from cipher.utils.retrieval import RetrievalBackend, RetrievalConfig, TextRanker
+from cipher.utils.retrieval import RetrievalConfig, TextRanker
 from cipher.utils.search import SearchConfig
 
-__all__ = ["Settings", "DevelopmentMode", "RetrievalBackend", "RetrievalConfig", "TextRanker"]
+__all__ = ["Settings", "DevelopmentMode", "RetrievalConfig", "TextRanker"]
 
 
 class DevelopmentMode(StrEnum):
@@ -47,7 +49,13 @@ class Settings(BaseServiceSettings):
 
     elasticsearch: ElasticsearchConfig | None = Field(None, description="Elasticsearch configuration object")
     postgres: PostgresConfig | None = Field(None, description="Postgres configuration object")
-    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig, description="Chunk-search backend selection")
+    neo4j: Neo4jConfig | None = Field(None, description="Neo4j connection, for repositories DATASTORE__* puts on neo4j")
+    datastore: DatastoreConfig = Field(
+        default_factory=DatastoreConfig, description="Backend serving each repository's reads (DATASTORE__*)"
+    )
+    retrieval: RetrievalConfig = Field(
+        default_factory=RetrievalConfig, description="Chunk-search tuning (RETRIEVAL__*)"
+    )
     search: SearchConfig = Field(default_factory=SearchConfig, description="Global search (SEARCH__* env vars)")
     mode: DevelopmentMode = Field(DevelopmentMode.DEV, description="Development mode")
     access_cache_seconds: float = Field(

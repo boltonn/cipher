@@ -12,6 +12,7 @@ from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import array, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.tag import TagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -76,7 +77,7 @@ _MIRROR_COLUMNS: dict[type, list[str]] = {
 }
 
 
-class PostgresTagRepository:
+class PostgresTagRepository(TagRepository):
     """Records tag decisions with their source and keeps the denormalized tag columns in sync."""
 
     def __init__(self, session: AsyncSession):
@@ -235,7 +236,7 @@ class PostgresTagRepository:
                 ),
             )
             .where(TagTable.target_type == target_type, TagTable.target_id == target_id)
-            .order_by(TagTable.date_updated.desc())
+            .order_by(TagTable.date_updated.desc(), TagTable.id)
         )
         return [
             TagPublic.model_validate({**row.__dict__, "source_display_name": user_name or row.source_name})
@@ -257,8 +258,8 @@ class PostgresTagRepository:
                 TagTable.source_type == TagSourceType.USER,
                 TagTable.source_name != exclude_user_id,
             )
-            .distinct()
-            .order_by(UserTable.name)
+            .group_by(UserTable.name)
+            .order_by(UserTable.name.collate("C"))
         )
         return list(result.scalars().all())
 
@@ -268,7 +269,7 @@ class PostgresTagRepository:
         if query:
             stmt = stmt.where(TagTable.tag.icontains(query, autoescape=True))
         result = await self.session.execute(
-            stmt.group_by(TagTable.tag).order_by(func.count().desc(), TagTable.tag).limit(limit)
+            stmt.group_by(TagTable.tag).order_by(func.count().desc(), TagTable.tag.collate("C")).limit(limit)
         )
         return list(result.scalars().all())
 
@@ -287,7 +288,7 @@ class PostgresTagRepository:
                 func.max(TagTable.date_updated).label("date_last_used"),
             )
             .group_by(TagTable.tag, TagTable.target_type)
-            .order_by(func.count().desc(), TagTable.tag)
+            .order_by(func.count().desc(), TagTable.tag.collate("C"), TagTable.target_type.collate("C"))
             .limit(limit)
         )
         return [TagStats.model_validate(row, from_attributes=True) for row in rows]

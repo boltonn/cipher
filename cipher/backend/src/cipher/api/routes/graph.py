@@ -1,0 +1,123 @@
+"""Whole-dataset graph: stored `cipher graph-analytics` results (docs/graph-analytics.md)."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
+
+from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, DatasetIdQueryDep
+from cipher.api.deps.postgres import (
+    EnrichmentRunDatastoreDep,
+    EntityDatastoreDep,
+    GraphAnalyticsDatastoreDep,
+    GraphDatastoreDep,
+)
+from cipher.schemas._base.exceptions import EntityNotFoundError
+from cipher.schemas.graph.analytics import (
+    GRAPH_ANALYTICS_RUN,
+    GraphOverview,
+    GraphOverviewParameters,
+    GraphProjection,
+)
+from cipher.schemas.graph.entity_relationship import (
+    EntityRelationship,
+    PaginatedRelationshipRows,
+    RelationshipTableSearch,
+    RelationshipUpdate,
+)
+from cipher.schemas.graph.ontology import validate_relationship
+
+router = APIRouter(prefix="/graph", tags=["graph"])
+
+
+@router.get(
+    "/overview",
+    summary="Communities, positions and metrics of a dataset's whole graph",
+    response_model=GraphOverview,
+    response_model_by_alias=True,
+)
+async def graph_overview(
+    dataset_id: DatasetIdQueryDep,
+    datastore: GraphAnalyticsDatastoreDep,
+    run_datastore: EnrichmentRunDatastoreDep,
+    projection: GraphProjection = GraphProjection.COMMUNICATION,
+    community: int | None = None,
+    include_peripheral: Annotated[bool, Query(alias="includePeripheral")] = False,
+    min_weight: Annotated[float, Query(alias="minWeight")] = 1.0,
+) -> GraphOverview:
+    """Empty `nodes` with no `dateComputed` means `cipher graph-analytics` hasn't run on this dataset yet."""
+    overview = await datastore.overview(
+        GraphOverviewParameters(
+            dataset_id=dataset_id,
+            projection=projection,
+            community=community,
+            include_peripheral=include_peripheral,
+            min_weight=min_weight,
+        )
+    )
+    run = await run_datastore.latest_run(dataset_id=dataset_id, enrichment_type=GRAPH_ANALYTICS_RUN, status="completed")
+    overview.date_computed = run.date_completed if run else None
+    if overview.date_computed:
+        overview.changes_since = await datastore.changes_since(dataset_id=dataset_id, since=overview.date_computed)
+    pending = await run_datastore.pending_run(dataset_id=dataset_id, enrichment_type=GRAPH_ANALYTICS_RUN)
+    overview.pending_run_status = pending.status if pending else None
+    return overview
+
+
+@router.post(
+    "/relationships/search",
+    summary="Stored relationships as table rows (dataset-wide or touching some entities)",
+    response_model=PaginatedRelationshipRows,
+    response_model_by_alias=True,
+)
+async def search_relationships(
+    request: RelationshipTableSearch, access: DatasetAccessDep, graph: GraphDatastoreDep
+) -> PaginatedRelationshipRows:
+    """Both ends named, sortable by weight / most recent / type, filterable by type and either end's name."""
+    access.require(request.dataset_id)
+    return await graph.search_relationship_rows(request)
+
+
+async def _editable_relationship(relationship_id: str, access: DatasetAccess, graph) -> EntityRelationship:  # noqa: ANN001
+    relationship = await graph.get_relationship(relationship_id)
+    if relationship is None:
+        raise EntityNotFoundError("Relationship", relationship_id)
+    access.require(relationship.dataset_id)
+    return relationship
+
+
+@router.patch(
+    "/relationships/{relationship_id}",
+    summary="Change a relationship's type or weight",
+    response_model=EntityRelationship,
+    response_model_by_alias=True,
+)
+async def update_relationship(
+    relationship_id: str,
+    update: RelationshipUpdate,
+    access: DatasetAccessDep,
+    graph: GraphDatastoreDep,
+    entities: EntityDatastoreDep,
+) -> EntityRelationship:
+    """A new type must be allowed between the two ends (ontology); the edge becomes the analyst's."""
+    relationship = await _editable_relationship(relationship_id, access, graph)
+    if update.relationship_type and update.relationship_type != relationship.relationship_type:
+        src = await entities.get_entity(relationship.src_entity_id)
+        dst = await entities.get_entity(relationship.dst_entity_id)
+        try:
+            validate_relationship(
+                relationship_type=update.relationship_type, src_type=src.entity_type, dst_type=dst.entity_type
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        return await graph.update_relationship(relationship_id, update)
+    except IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="These two already have a relationship of that type") from exc
+
+
+@router.delete("/relationships/{relationship_id}", summary="Delete a relationship", status_code=204)
+async def delete_relationship(relationship_id: str, access: DatasetAccessDep, graph: GraphDatastoreDep) -> None:
+    """Removes the stored edge; extraction may add it again if the evidence is still there."""
+    await _editable_relationship(relationship_id, access, graph)
+    await graph.delete_relationship_by_id(relationship_id)

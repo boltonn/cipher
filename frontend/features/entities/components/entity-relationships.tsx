@@ -201,13 +201,21 @@ function Seg<T extends string>({
 function suggestionPhrase(s: RelationshipSuggestion, entityId: string) {
   const outgoing = s.srcEntityId === entityId;
   const role = s.attributes?.role;
-  const relation =
+  if (s.relationshipType === "hasSelector") {
+    return {
+      relation: outgoing ? "may use" : "may belong to",
+      otherId: outgoing ? s.dstEntityId : s.srcEntityId,
+      otherName: (outgoing ? s.dstName : s.srcName) ?? "unknown",
+    };
+  }
+  const relation = `${
     s.relationshipType === "familyOf" && role
       ? (outgoing ? role : (FAMILY_ROLE_INVERSE[role] ?? role)).replace(
           "_",
           " / "
         )
-      : humanize(s.relationshipType).toLowerCase();
+      : humanize(s.relationshipType).toLowerCase()
+  } of`;
   return {
     relation,
     otherId: outgoing ? s.dstEntityId : s.srcEntityId,
@@ -238,7 +246,7 @@ export function RelationshipSuggestions({ entityId }: { entityId: string }) {
               key={s.id}
               className="flex flex-wrap items-center gap-2 text-xs"
             >
-              <span className="text-muted-foreground">{relation} of</span>
+              <span className="text-muted-foreground">{relation}</span>
               <Link
                 href={`/entities/${otherId}`}
                 className="font-medium text-foreground hover:underline"

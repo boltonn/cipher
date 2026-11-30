@@ -1,5 +1,6 @@
 "use client";
 
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { mentionsService } from "@/features/entities/api";
 import type {
   MentionCreatePayload,
@@ -101,6 +102,7 @@ export function useUnresolvedNameGroups(params: {
 export function useResolveNameGroup(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: ResolveNameGroupPayload) =>
       mentionsService.resolveNameGroup(payload),
     onSuccess: () => {
@@ -113,6 +115,7 @@ export function useResolveNameGroup(onSuccess?: () => void) {
 export function useDismissNameGroup(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (vars: { datasetId: string; normalizedValue: string }) =>
       mentionsService.dismissNameGroup(vars),
     onSuccess: () => {
@@ -125,6 +128,7 @@ export function useDismissNameGroup(onSuccess?: () => void) {
 export function useResolveNameGroups() {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: ResolveNameGroupsPayload) =>
       mentionsService.resolveNameGroups(payload),
     onSuccess: invalidate,
@@ -134,6 +138,7 @@ export function useResolveNameGroups() {
 export function useDismissNameGroups() {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (groups: NameGroupKey[]) =>
       mentionsService.dismissNameGroups(groups),
     onSuccess: invalidate,
@@ -160,6 +165,7 @@ function useMentionInvalidation() {
 export function useCreateMention(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: MentionCreatePayload) =>
       mentionsService.create(payload),
     onSuccess: () => {
@@ -172,6 +178,7 @@ export function useCreateMention(onSuccess?: () => void) {
 export function useUpdateMention(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       id,
       payload,
@@ -189,6 +196,7 @@ export function useUpdateMention(onSuccess?: () => void) {
 export function useResolveMention(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       id,
       payload,
@@ -206,6 +214,7 @@ export function useResolveMention(onSuccess?: () => void) {
 export function useDeleteMention(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (id: string) => mentionsService.delete(id),
     onSuccess: () => {
       invalidate();
