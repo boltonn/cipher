@@ -3,6 +3,7 @@ import type {
   EntitySummary,
   EntityType,
   RelationshipType,
+  SelectorType,
 } from "@/features/entities/types";
 
 /** Mirrors `cipher.schemas.graph.analytics` (docs/graph-analytics.md). */
@@ -31,6 +32,8 @@ export interface OverviewNode {
   id: string;
   entityType: EntityType;
   displayName: string;
+  /** only for selector nodes */
+  selectorType?: SelectorType | null;
   isVerified: boolean;
   metrics: NodeMetrics;
 }

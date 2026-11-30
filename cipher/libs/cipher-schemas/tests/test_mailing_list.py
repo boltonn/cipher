@@ -70,3 +70,4 @@ def test_distribution_list_addresses():
     assert is_distribution_list_address("DL_Portland@corp.com")
     assert not is_distribution_list_address("dlee@corp.com")
     assert not is_distribution_list_address("handle-dl@corp.com")
+    assert not is_distribution_list_address("dl.landis@att.net")  # a person: Darl Landis

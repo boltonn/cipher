@@ -5,7 +5,7 @@ from datetime import datetime
 from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
-from cipher.schemas.graph.ontology import GraphNodeType
+from cipher.schemas.graph.ontology import GraphNodeType, SelectorType
 
 GRAPH_ANALYTICS_RUN = "graph_analytics"
 
@@ -68,6 +68,7 @@ class OverviewNode(BaseModel):
     entity_type: GraphNodeType
     display_name: str
     is_verified: bool = False
+    selector_type: SelectorType | None = Field(default=None, description="Only for selector nodes")
     metrics: NodeMetrics
 
 

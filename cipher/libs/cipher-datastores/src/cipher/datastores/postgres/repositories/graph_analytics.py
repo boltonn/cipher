@@ -11,6 +11,8 @@ from sqlalchemy.types import String
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.group import GroupTable
+from cipher.datastores.postgres.tables.selector import SelectorTable
+from cipher.datastores.postgres.utils import any_of
 from cipher.names import is_role_address
 from cipher.schemas.graph.analytics import (
     CommunityEdge,
@@ -168,7 +170,7 @@ class PostgresGraphAnalyticsRepository:
     async def _role_selector_ids(self, entity_ids: set[str]) -> set[str]:
         rows = await self.session.execute(
             select(EntityTable.id, EntityTable.display_name).where(
-                EntityTable.id.in_(list(entity_ids)), EntityTable.entity_type == EntityType.SELECTOR
+                any_of(EntityTable.id, entity_ids), EntityTable.entity_type == EntityType.SELECTOR
             )
         )
         return {entity_id for entity_id, name in rows.all() if "@" in name and is_role_address(name)}
@@ -215,6 +217,10 @@ class PostgresGraphAnalyticsRepository:
                 EntityTable.entity_type,
                 EntityTable.display_name,
                 EntityTable.is_verified,
+                select(SelectorTable.selector_type)
+                .where(SelectorTable.entity_id == EntityTable.id)
+                .limit(1)
+                .scalar_subquery(),
                 EntityTable.graph_metrics[key.key],
             ).where(EntityTable.graph_metrics.has_key(key.key))
         )
@@ -224,9 +230,10 @@ class PostgresGraphAnalyticsRepository:
                 entity_type=entity_type.value,
                 display_name=name,
                 is_verified=verified,
+                selector_type=selector_type,
                 metrics=NodeMetrics.model_validate(metrics),
             )
-            for entity_id, entity_type, name, verified, metrics in rows.all()
+            for entity_id, entity_type, name, verified, selector_type, metrics in rows.all()
         ]
         community_of = {n.id: n.metrics.community for n in all_nodes}
         edges = [

@@ -12,7 +12,7 @@ from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams, PaginatedResponse
 from cipher.schemas._base.review import ReviewableMixin, ReviewDecision, ReviewStatus
 from cipher.schemas.graph.entity import EntitySummary
-from cipher.schemas.graph.ontology import GraphNodeType, RelationshipSource, RelationshipType
+from cipher.schemas.graph.ontology import GraphNodeType, RelationshipSource, RelationshipType, SelectorType
 
 # Back-compat alias -- prefer `ReviewStatus` from `cipher.schemas._base.review`.
 RelationshipCandidateStatus = ReviewStatus
@@ -154,6 +154,7 @@ class GraphNode(EntitySummary):
     selector_count: int | None = Field(
         default=None, description="Selectors only this actor owns: what consolidation folds into it"
     )
+    selector_type: SelectorType | None = Field(default=None, description="Only for selector nodes")
 
 
 class GraphResponse(BaseModel):

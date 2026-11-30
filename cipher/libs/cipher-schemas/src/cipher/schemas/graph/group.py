@@ -19,7 +19,7 @@ class GroupKind(StrEnum):
     ANALYST_SET = "analyst_set"
 
 
-_DISTRIBUTION_LIST_RE = re.compile(r"^dl[-_.]", re.IGNORECASE)
+_DISTRIBUTION_LIST_RE = re.compile(r"^dl[-_]", re.IGNORECASE)
 
 
 def is_distribution_list_address(address: str) -> bool:

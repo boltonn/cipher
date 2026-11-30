@@ -16,6 +16,7 @@ import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type
 import {
   GRAPH_NODE_TYPES,
   type GraphNodeType,
+  type SelectorType,
 } from "@/features/entities/types";
 import {
   COLOR_OPTIONS,
@@ -93,7 +94,9 @@ import {
   X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
+import { SelectorTypeRows } from "@/features/graph/components/selector-type-rows";
+import { guessSelectorType } from "@/features/graph/lib/node-glyphs";
 
 const NetworkCanvas = dynamic(
   () =>
@@ -127,6 +130,8 @@ interface ViewOptions {
   labelsMode: LabelsMode;
   /** the kinds of node drawn (empty = none) */
   visibleTypes: GraphNodeType[];
+  /** selector types hidden on the canvas (email, phone, ...) */
+  hiddenSelectorTypes: SelectorType[];
 }
 
 function DatasetName({ id }: { id: string }) {
@@ -386,6 +391,14 @@ function OverviewDisplay({
   for (const n of overview.nodes)
     counts.set(n.entityType, (counts.get(n.entityType) ?? 0) + 1);
   const present = GRAPH_NODE_TYPES.filter((t) => counts.has(t));
+  const selectorCounts = new Map<SelectorType, number>();
+  for (const n of overview.nodes) {
+    const type =
+      n.entityType === "selector"
+        ? (n.selectorType ?? guessSelectorType(n.displayName))
+        : null;
+    if (type) selectorCounts.set(type, (selectorCounts.get(type) ?? 0) + 1);
+  }
   const shown = (t: GraphNodeType) => options.visibleTypes.includes(t);
   const toggle = (t: GraphNodeType) =>
     set(
@@ -414,25 +427,40 @@ function OverviewDisplay({
       >
         <SelectAll
           label="All kinds"
-          allOn={present.every(shown)}
+          allOn={
+            present.every(shown) && options.hiddenSelectorTypes.length === 0
+          }
           noneOn={!present.some(shown)}
           onChange={(on) =>
-            set("visibleTypes", on ? [...GRAPH_NODE_TYPES] : [])
+            onChange({
+              ...options,
+              visibleTypes: on ? [...GRAPH_NODE_TYPES] : [],
+              hiddenSelectorTypes: on ? [] : options.hiddenSelectorTypes,
+            })
           }
         />
         <div className="space-y-2">
           {present.map((type) => {
             const meta = GRAPH_NODE_TYPE_META[type];
             return (
-              <ToggleRow
-                key={type}
-                checked={shown(type)}
-                onCheckedChange={() => toggle(type)}
-                icon={meta.Icon}
-                iconColor={meta.color}
-                label={`${meta.label}s`}
-                count={counts.get(type)}
-              />
+              <Fragment key={type}>
+                <ToggleRow
+                  checked={shown(type)}
+                  onCheckedChange={() => toggle(type)}
+                  icon={meta.Icon}
+                  iconColor={meta.color}
+                  label={`${meta.label}s`}
+                  count={counts.get(type)}
+                />
+                {type === "selector" && (
+                  <SelectorTypeRows
+                    counts={selectorCounts}
+                    hidden={options.hiddenSelectorTypes}
+                    disabled={!shown(type)}
+                    onChange={(hidden) => set("hiddenSelectorTypes", hidden)}
+                  />
+                )}
+              </Fragment>
             );
           })}
         </div>
@@ -523,6 +551,7 @@ export function GraphOverviewView({
     sizeMode: "importance",
     labelsMode: "all",
     visibleTypes: [...GRAPH_NODE_TYPES],
+    hiddenSelectorTypes: [],
   });
   const [focus, setFocus] = useState<Focus>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -720,6 +749,7 @@ export function GraphOverviewView({
                     timeWindow={null}
                     multiIds={EMPTY}
                     visibleTypes={options.visibleTypes}
+                    hiddenSelectorTypes={options.hiddenSelectorTypes}
                     visibleRelTypes={[]}
                     labelsMode={options.labelsMode}
                     labelDensity={1}

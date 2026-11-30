@@ -24,6 +24,7 @@ from cipher.datastores.postgres.repositories.entity_relationship_candidate impor
 )
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
+from cipher.datastores.postgres.utils import any_of
 from cipher.names import is_role_address
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.graph.entity_relationship import RelationshipCandidateCreate, RelationshipCandidateMethod
@@ -147,7 +148,7 @@ async def propose_selector_owners(
     names = dict(
         (
             await session.execute(
-                select(EntityTable.id, EntityTable.display_name).where(EntityTable.id.in_(list(contacts)))
+                select(EntityTable.id, EntityTable.display_name).where(any_of(EntityTable.id, contacts))
             )
         ).all()
     )
@@ -180,7 +181,7 @@ async def propose_selector_owners(
     for person_id, display_name, aliases in (
         await session.execute(
             select(EntityTable.id, EntityTable.display_name, EntityTable.aliases).where(
-                EntityTable.id.in_(list(person_contacts))
+                any_of(EntityTable.id, person_contacts)
             )
         )
     ).all():

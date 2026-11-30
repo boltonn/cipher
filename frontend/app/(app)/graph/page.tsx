@@ -255,7 +255,8 @@ function GraphPageInner() {
         (id, attrs) =>
           !explore.hiddenIds.has(id) &&
           !explore.timeHiddenIds.has(id) &&
-          explore.filters.entityTypes.includes(attrs.entityType)
+          explore.filters.entityTypes.includes(attrs.entityType) &&
+          !explore.filters.hiddenSelectorTypes.includes(attrs.selectorType)
       )
     );
   };
@@ -526,6 +527,7 @@ function GraphPageInner() {
                   timeWindow={explore.timeWindow}
                   multiIds={multiSet}
                   visibleTypes={explore.filters.entityTypes}
+                  hiddenSelectorTypes={explore.filters.hiddenSelectorTypes}
                   visibleRelTypes={explore.filters.relationshipTypes}
                   labelsMode={labelsMode}
                   labelDensity={labelDensity}
