@@ -5,6 +5,7 @@ import { PageError, PageLoading } from "@/components/page-loading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CommentSection } from "@/features/comments/components/comment-section";
+import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
 import { EditEntityDialog } from "@/features/entities/components/edit-entity-dialog";
 import { EntityGraph } from "@/features/entities/components/entity-graph";
 import { EntityMergePanel } from "@/features/entities/components/entity-merge-list";
@@ -16,6 +17,7 @@ import { EntityNamesPanel } from "@/features/entities/components/entity-names-pa
 import { EntitySelectorProposals } from "@/features/entities/components/entity-selector-proposals";
 import { EntitySelectorsPanel } from "@/features/entities/components/entity-selectors-panel";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
+import { GroupMembers } from "@/features/entities/components/group-members";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { Section } from "@/features/entities/components/section";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
@@ -32,6 +34,7 @@ import {
   Pencil,
   Search,
   Tags,
+  UsersRound,
   Waypoints,
 } from "lucide-react";
 import { apiErrorCode } from "@/lib/api-errors";
@@ -208,6 +211,8 @@ export default function EntityDetailPage({
           </div>
         )}
 
+        <EntityDatasets entityId={id} datasetIds={entity.datasetIds} />
+
         <DetailPanel
           entityType={entity.entityType}
           detail={detail}
@@ -247,6 +252,16 @@ export default function EntityDetailPage({
         <EntityMergePanel entity={entity} />
         {!isSelector && <EntitySelectorProposals entityId={id} entityName={entity.displayName} />}
 
+        {entity.entityType === "group" && (
+          <Section
+            id="members"
+            title="Members"
+            icon={<UsersRound size={14} className="text-primary" />}
+          >
+            <GroupMembers entityId={id} />
+          </Section>
+        )}
+
         {!isSelector && (
           <Section id="names" title="Names in the evidence" icon={<Tags size={14} className="text-primary" />}>
             <EntityNamesPanel entity={entity} />
@@ -264,7 +279,7 @@ export default function EntityDetailPage({
               size="sm"
               className="h-7 gap-1.5 text-xs font-medium text-primary hover:text-primary"
             >
-              <Link href={`/entities/${id}/graph`}>
+              <Link href={`/graph?seed=${id}`}>
                 <Network size={13} /> Full graph
               </Link>
             </Button>
@@ -363,6 +378,19 @@ function DetailPanel({
             }
           />
         )}
+      </div>
+    );
+  }
+  if (entityType === "group") {
+    return (
+      <div className="rounded-lg border border-border/60 bg-background/40 p-3">
+        <DetailRow
+          label="Kind"
+          value={humanize((g("kind") as string | undefined) ?? "")}
+        />
+        <DetailRow label="Platform" value={humanize((g("platform") as string | undefined) ?? "")} />
+        <DetailRow label="Identifier" value={g("key") as string} />
+        <DetailRow label="Description" value={g("description") as string} />
       </div>
     );
   }

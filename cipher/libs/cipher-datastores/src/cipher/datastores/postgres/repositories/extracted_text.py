@@ -5,10 +5,11 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.extracted_text import ExtractedTextRepository
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import strip_null_bytes
-from cipher.schemas.content.email import ConversationEmail
+from cipher.schemas.content.email import ConversationEmail, ConversationEmailText
 from cipher.schemas.content.extraction import ExtractedText, ExtractedTextCreate
 
 _MAX_CONVERSATION_TEXT_CHARS: Final[int] = 20_000
@@ -26,16 +27,11 @@ def _to_schema(row: ExtractedTextTable) -> ExtractedText:
     return ExtractedText.model_validate({**row.__dict__, "metadata": row.metadata_})
 
 
-class PostgresExtractedTextRepository:
+class PostgresExtractedTextRepository(ExtractedTextRepository):
     """Postgres datastore implementation using SQLAlchemy."""
 
     def __init__(self, session: AsyncSession):
         self.session = session
-
-    async def create_table(self):
-        """Create the extracted_text table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
-            await conn.run_sync(ExtractedTextTable.metadata.create_all)
 
     async def get_by_file_id(self, file_id: str) -> ExtractedText | None:
         """Retrieve the extracted text for a file, if it's been extracted."""
@@ -70,7 +66,7 @@ class PostgresExtractedTextRepository:
 
     async def get_conversation_emails(
         self, conversation_id: str, file_id: str, dataset_ids: frozenset[str] | None
-    ) -> list[tuple[ConversationEmail, str]]:
+    ) -> list[ConversationEmailText]:
         """The emails sharing `conversation_id` in `dataset_ids` (None: all), each with its text.
 
         One per message: copies (same meaningful hash or Message-ID) are listed once, preferring `file_id`.
@@ -83,7 +79,7 @@ class PostgresExtractedTextRepository:
 
     async def get_subject_candidates(
         self, subject_key: str, file_id: str, date_from: datetime, date_to: datetime, dataset_id: str
-    ) -> list[tuple[ConversationEmail, str]]:
+    ) -> list[ConversationEmailText]:
         """Emails in `dataset_id` sent between the dates whose subject contains `subject_key`, each with its text.
 
         A loose pre-filter: callers compare the full subject key and check the quotes.
@@ -97,18 +93,18 @@ class PostgresExtractedTextRepository:
 
     async def _conversation_rows(
         self, condition: str, params: dict, dataset_ids: frozenset[str] | None
-    ) -> list[tuple[ConversationEmail, str]]:
+    ) -> list[ConversationEmailText]:
         scope = "" if dataset_ids is None else "AND f.dataset_id = ANY(:dataset_ids)"
         message_key = "coalesce(t.metadata->>'meaningful_hash', t.metadata->>'message_id', t.file_id)"
         query = text(
             f"""
-            SELECT DISTINCT ON ({message_key})
+            SELECT DISTINCT ON ({message_key} COLLATE "C")
                 t.file_id, t.metadata->>'title' AS title,
                 t.metadata->'sent_from'->>'name' AS from_name, t.metadata->'sent_from'->>'value' AS from_address,
                 (t.metadata->>'date_sent')::timestamptz AS date_sent, left(t.content, :max_chars) AS content
             FROM extracted_text t JOIN file f ON f.id = t.file_id
             WHERE {condition} {scope}
-            ORDER BY {message_key}, t.file_id = :file_id DESC, t.file_id
+            ORDER BY {message_key} COLLATE "C", t.file_id = :file_id DESC, t.file_id
             LIMIT :limit
             """
         )
@@ -117,19 +113,21 @@ class PostgresExtractedTextRepository:
             bound["dataset_ids"] = list(dataset_ids)
         rows = (await self.session.execute(query, bound)).mappings().all()
         emails = [
-            (
-                ConversationEmail(
+            ConversationEmailText(
+                email=ConversationEmail(
                     file_id=row["file_id"],
                     title=row["title"],
                     from_name=row["from_name"],
                     from_address=row["from_address"],
                     date_sent=row["date_sent"],
                 ),
-                row["content"] or "",
+                text=row["content"] or "",
             )
             for row in rows
         ]
-        return sorted(emails, key=lambda pair: (pair[0].date_sent is None, pair[0].date_sent or datetime.min))
+        return sorted(
+            emails, key=lambda member: (member.email.date_sent is None, member.email.date_sent or datetime.min)
+        )
 
     async def get_file_ids_with_text(self, file_ids: list[str]) -> set[str]:
         """The subset of `file_ids` that already have an extraction row."""

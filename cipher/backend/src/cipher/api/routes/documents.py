@@ -4,7 +4,7 @@ from clir.api.deps import TextEmbeddingModelDep
 from fastapi import APIRouter, HTTPException
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep
-from cipher.api.deps.elasticsearch import TextChunkDatastoreDep
+from cipher.api.deps.datastores import ChunkRetrievalRepositoryDep
 from cipher.schemas.content.document import ScoredDocumentTextChunk
 from cipher.schemas.content.search import (
     ChunkFilters,
@@ -30,7 +30,7 @@ def _scoped_to_documents(filters: ChunkFilters, access: DatasetAccess) -> ChunkF
     summary="Get a document chunk by its ID",
     response_model=ScoredDocumentTextChunk,
 )
-async def get_chunk_by_id(id: str, access: DatasetAccessDep, datastore: TextChunkDatastoreDep):
+async def get_chunk_by_id(id: str, access: DatasetAccessDep, datastore: ChunkRetrievalRepositoryDep):
     """Get a single document chunk by its Elasticsearch document ID."""
     chunk = await datastore.get_by_id(id)
     if chunk is None or chunk.filetype_group != "document" or not access.allows(chunk.dataset_id):
@@ -43,7 +43,7 @@ async def get_chunk_by_id(id: str, access: DatasetAccessDep, datastore: TextChun
     summary="BM25 full-text search over document content",
     response_model_by_alias=True,
 )
-async def search_text(params: ChunkTextSearchRequest, access: DatasetAccessDep, datastore: TextChunkDatastoreDep):
+async def search_text(params: ChunkTextSearchRequest, access: DatasetAccessDep, datastore: ChunkRetrievalRepositoryDep):
     """Search document chunks by keyword."""
     params.filters = _scoped_to_documents(params.filters, access)
     return await datastore.search_text(request=params)
@@ -57,7 +57,7 @@ async def search_text(params: ChunkTextSearchRequest, access: DatasetAccessDep, 
 async def search_semantic(
     params: ChunkTextSearchRequest,
     access: DatasetAccessDep,
-    datastore: TextChunkDatastoreDep,
+    datastore: ChunkRetrievalRepositoryDep,
     model: TextEmbeddingModelDep,
 ):
     """Embed a query string and perform kNN search over document chunks -- no pre-computed embedding needed."""
@@ -80,7 +80,7 @@ async def search_semantic(
 async def search_hybrid(
     params: ChunkTextSearchRequest,
     access: DatasetAccessDep,
-    datastore: TextChunkDatastoreDep,
+    datastore: ChunkRetrievalRepositoryDep,
     model: TextEmbeddingModelDep,
 ):
     """Embed a query string and run hybrid RRF search over document chunks -- no pre-computed embedding needed."""
@@ -98,7 +98,7 @@ async def search_hybrid(
     summary="Delete a document chunk",
     response_model=bool,
 )
-async def delete_chunk(id: str, access: DatasetAccessDep, datastore: TextChunkDatastoreDep):
+async def delete_chunk(id: str, access: DatasetAccessDep, datastore: ChunkRetrievalRepositoryDep):
     """Delete a document chunk by its Elasticsearch document ID."""
     chunk = await datastore.get_by_id(id)
     if chunk is not None:

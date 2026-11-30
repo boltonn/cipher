@@ -35,6 +35,8 @@ event-extraction = ["pyparse"]
 gliner = ["pygliner"]
 nerd = ["nerd"]
 table-mapping = ["pytabular"]
+graph-analytics = ["pygraph"]
+graph-store = ["cipher-datastores[neo4j]"]
 # Everything at once (a full dev / all-in-one box).
 cli = ["cipher-orchestration[staging,archive-extraction,text-extraction,ocr,text-embedding,image-embedding,face-detection,contact-extraction,event-extraction]"]
 ner = ["cipher-orchestration[gliner,nerd]"]
@@ -57,6 +59,7 @@ pyarchive = { workspace = true }
 pyparse = { workspace = true }
 pyselectors = { workspace = true }
 pytabular = { workspace = true }
+pygraph = { workspace = true }
 pyprompt = { workspace = true }
 pyocr = { workspace = true }
 pyvllm = { workspace = true }

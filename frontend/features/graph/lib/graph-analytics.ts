@@ -88,7 +88,11 @@ export function shortestPath(
   }
   if (!cameFrom.has(target)) return null;
   const path: string[] = [];
-  for (let at: string | null = target; at != null; at = cameFrom.get(at) ?? null) {
+  for (
+    let at: string | null = target;
+    at != null;
+    at = cameFrom.get(at) ?? null
+  ) {
     path.unshift(at);
   }
   return path;

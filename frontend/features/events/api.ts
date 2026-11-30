@@ -1,3 +1,4 @@
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import type {
   CipherEvent,
   EventParticipant,
@@ -231,6 +232,7 @@ export function useEvent(eventId: string | undefined) {
 export function useUpdateEvent(eventId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: EventUpdatePayload) =>
       eventsService.update(eventId, payload),
     onSuccess: () => {
@@ -247,6 +249,7 @@ function useEventLinkMutation<TArgs>(
 ) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: fn,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["events"] });
@@ -283,6 +286,7 @@ export function useRemovePlace(eventId: string) {
 export function useDeleteEvent(onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (eventId: string) => eventsService.remove(eventId),
     onSuccess: (_, eventId) => {
       // Drop the open detail query first so the invalidation doesn't refetch a deleted event.
@@ -297,6 +301,7 @@ export function useDeleteEvent(onSuccess?: () => void) {
 export function useMarkEventsInvalid(onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (eventIds: string[]) => eventsService.markInvalid(eventIds),
     onSuccess: (_, eventIds) => {
       for (const eventId of eventIds) {

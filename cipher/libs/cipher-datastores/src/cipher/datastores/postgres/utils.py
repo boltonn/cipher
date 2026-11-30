@@ -1,6 +1,10 @@
 import re
 import unicodedata
+from collections.abc import Iterable
 from typing import Any
+
+from sqlalchemy import ColumnElement, String, any_, literal
+from sqlalchemy.dialects.postgresql import ARRAY
 
 _WS_RE = re.compile(r"\s+")
 _QUOTES = "'\"`\u2018\u2019\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a"
@@ -123,3 +127,13 @@ def strip_null_bytes(value: Any) -> Any:
     if isinstance(value, list):
         return [strip_null_bytes(item) for item in value]
     return value
+
+
+def contains_pattern(value: str) -> str:
+    """An ILIKE pattern matching `value` anywhere, its wildcards and escape character taken literally."""
+    return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def any_of(column: ColumnElement, values: Iterable[str]) -> ColumnElement[bool]:
+    """`column = ANY(:values)` with one array parameter -- `in_()` binds one per value and asyncpg caps a query at 32767."""
+    return column == any_(literal(list(values), type_=ARRAY(String)))

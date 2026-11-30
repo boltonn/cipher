@@ -5,16 +5,16 @@ from fastapi import APIRouter, Depends, Query
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdsQueryDep, MentionDep, require_mention
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.datastores import EntityMatchRepositoryDep, MentionRepositoryDep
 from cipher.api.deps.postgres import (
     EntityDatastoreDep,
-    EntityMatchDatastoreDep,
     GraphDatastoreDep,
     MentionDatastoreDep,
 )
 from cipher.orchestration.correct_text import normalized_value_for
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.entity import EntityCreate
-from cipher.schemas.graph.entity_match import PaginatedResolveQueueResponse
+from cipher.schemas.graph.entity_match import NameGroupInQueue, PaginatedResolveQueueResponse
 from cipher.schemas.graph.entity_resolution import EntityMatchRef, MentionResolution
 from cipher.schemas.graph.location import LocationCreate
 from cipher.schemas.graph.mention import (
@@ -59,7 +59,7 @@ def _trimmed_span(*, surface_text: str, start_offset: int | None, end_offset: in
 
 @router.get("", summary="List mentions", response_model=PaginatedMentionsResponse, **_BY_ALIAS)
 async def list_mentions(
-    params: Annotated[MentionSearchParameters, Query()], access: DatasetAccessDep, datastore: MentionDatastoreDep
+    params: Annotated[MentionSearchParameters, Query()], access: DatasetAccessDep, datastore: MentionRepositoryDep
 ) -> PaginatedMentionsResponse:
     """List mentions in your datasets, filtered by file, dataset, resolution state, or evidence type."""
     return await datastore.list_mentions(access.scoped(params))
@@ -96,9 +96,9 @@ async def create_mention(mention: MentionCreate, access: DatasetAccessDep, datas
     **_BY_ALIAS,
 )
 async def list_unresolved_names(
-    datastore: MentionDatastoreDep,
+    datastore: MentionRepositoryDep,
     dataset_ids: DatasetIdsQueryDep,
-    matches: EntityMatchDatastoreDep,
+    matches: EntityMatchRepositoryDep,
     q: Annotated[str | None, Query(description="Filter by name substring")] = None,
     has_resolution: Annotated[
         bool | None,
@@ -131,16 +131,25 @@ async def list_unresolved_names(
         page=page,
     )
     names_by_dataset: dict[str, list[str]] = defaultdict(list)
-    for row in result["data"]:
-        names_by_dataset[row["dataset_id"]].append(row["normalized_value"])
+    for group in result.data:
+        names_by_dataset[group.dataset_id].append(group.normalized_value)
     resolutions = {
         dataset_id: await matches.pending_resolutions(dataset_id=dataset_id, names=names)
         for dataset_id, names in names_by_dataset.items()
     }
-    for row in result["data"]:
-        row["suggested_type"] = guess_actor_type(row["surface"])
-        row["resolutions"] = resolutions[row["dataset_id"]].get(row["normalized_value"], [])[:3]
-    return PaginatedResolveQueueResponse.model_validate(result)
+    return PaginatedResolveQueueResponse(
+        total=result.total,
+        page=result.page,
+        limit=result.limit,
+        data=[
+            NameGroupInQueue(
+                **group.model_dump(exclude={"suggested_type"}),
+                suggested_type=guess_actor_type(group.surface),
+                resolutions=resolutions[group.dataset_id].get(group.normalized_value, [])[:3],
+            )
+            for group in result.data
+        ],
+    )
 
 
 @router.post(
@@ -256,7 +265,7 @@ async def get_mention(mention: MentionDep) -> Mention:
     **_BY_ALIAS,
 )
 async def get_mention_resolution(
-    mention_id: str, mention: MentionDep, matches: EntityMatchDatastoreDep
+    mention_id: str, mention: MentionDep, matches: EntityMatchRepositoryDep
 ) -> MentionResolution:
     """The scored candidates + per-feature explanation for a mention's name group.
 

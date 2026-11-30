@@ -15,24 +15,30 @@ from clir.api.deps import TextEmbeddingModelDep
 from fastapi import APIRouter, HTTPException, Query
 from loguru import logger
 from setfitcv.api.deps import ImageEmbeddingModelDep
-from sqlalchemy import text as sa_text
 
 from cipher.api.deps.access import DatasetAccessDep
-from cipher.api.deps.elasticsearch import TextChunkDatastoreDep
+from cipher.api.deps.datastores import (
+    ChunkRetrievalRepositoryDep,
+    EntityRepositoryDep,
+    FaceRepositoryDep,
+    FileRepositoryDep,
+    GlobalSearchRepositoryDep,
+    ImageRepositoryDep,
+    MentionRepositoryDep,
+    SearchRecordRepositoryDep,
+    backend_for,
+)
 from cipher.api.deps.postgres import (
-    EntityDatastoreDep,
-    FileDatastoreDep,
-    ImageDatastoreDep,
-    MentionDatastoreDep,
+    DatabaseMetricsDatastoreDep,
     SearchRecordDatastoreDep,
     end_transactions,
-    get_session,
 )
 from cipher.api.services.global_search import run_overview, run_text_search
 from cipher.api.services.search import search_chunks
 from cipher.api.services.search_assist import PASSAGES, assist
-from cipher.api.settings import RetrievalBackend, Settings
+from cipher.api.settings import Settings
 from cipher.datastores.postgres.repositories.chunk_retrieval import effective_text_ranker
+from cipher.datastores.registry import Backend
 from cipher.schemas.content.search import (
     ChunkSemanticSearchRequest,
     ChunkTextSearchRequest,
@@ -64,7 +70,7 @@ _FTS_EXTENSIONS = ("unaccent", "pg_trgm", "pg_bigm", "pgroonga", "pg_search")
     summary="Which store and keyword ranker back chunk search right now",
     response_model_by_alias=True,
 )
-async def search_config() -> RetrievalConfigInfo:
+async def search_config(database: DatabaseMetricsDatastoreDep) -> RetrievalConfigInfo:
     """Report the active retrieval backend and full-text ranker.
 
     Returns the configured vs. effective keyword ranker and which full-text
@@ -72,18 +78,14 @@ async def search_config() -> RetrievalConfigInfo:
     See docs/retrieval-workflow.md and docs/postgres-extensions.md.
     """
     r = settings.retrieval
-    async with get_session() as session:
-        rows = await session.execute(
-            sa_text("SELECT extname FROM pg_extension WHERE extname = ANY(:names)"),
-            {"names": list(_FTS_EXTENSIONS)},
-        )
-        installed = sorted(row[0] for row in rows)
+    backend = backend_for("chunk_retrieval")
+    installed = await database.installed_extensions(list(_FTS_EXTENSIONS))
     return RetrievalConfigInfo(
-        backend=r.backend.value,
+        backend=backend.value,
         text_ranker=r.text_ranker.value,
         text_ranker_effective=(
             effective_text_ranker(r.text_ranker.value, installed=set(installed))
-            if r.backend == RetrievalBackend.POSTGRES
+            if backend == Backend.POSTGRES
             else "n/a"
         ),
         installed_extensions=installed,
@@ -99,7 +101,7 @@ async def search_config() -> RetrievalConfigInfo:
 )
 async def source_facets(
     access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    datastore: FileRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
 ) -> SourceFacets:
     """Values for the "from the data" search filters (e.g. Gmail's `promotions`, `spam`), over searchable files."""
@@ -111,7 +113,7 @@ async def source_facets(
     summary="BM25 full-text search across documents and emails",
     response_model_by_alias=True,
 )
-async def search_text(params: ChunkTextSearchRequest, access: DatasetAccessDep, datastore: TextChunkDatastoreDep):
+async def search_text(params: ChunkTextSearchRequest, access: DatasetAccessDep, datastore: ChunkRetrievalRepositoryDep):
     """Search chunk text/title by keyword.
 
     BM25 only ever matches chunks containing a query term, so `has_more`
@@ -130,7 +132,7 @@ async def search_text(params: ChunkTextSearchRequest, access: DatasetAccessDep, 
 async def search_semantic(
     params: ChunkTextSearchRequest,
     access: DatasetAccessDep,
-    datastore: TextChunkDatastoreDep,
+    datastore: ChunkRetrievalRepositoryDep,
     model: TextEmbeddingModelDep,
 ):
     """Embed a query string and perform kNN search -- no pre-computed embedding needed.
@@ -161,7 +163,7 @@ async def search_semantic(
 async def search_hybrid(
     params: ChunkTextSearchRequest,
     access: DatasetAccessDep,
-    datastore: TextChunkDatastoreDep,
+    datastore: ChunkRetrievalRepositoryDep,
     model: TextEmbeddingModelDep,
 ):
     """Embed a query string and run hybrid RRF search -- no pre-computed embedding needed."""
@@ -183,8 +185,11 @@ async def search_hybrid(
 async def search_overview(
     request: SearchRequest,
     access: DatasetAccessDep,
-    chunks: TextChunkDatastoreDep,
-    images: ImageDatastoreDep,
+    chunks: ChunkRetrievalRepositoryDep,
+    images: ImageRepositoryDep,
+    lookups: GlobalSearchRepositoryDep,
+    entities: EntityRepositoryDep,
+    faces: FaceRepositoryDep,
     records: SearchRecordDatastoreDep,
     text_model: TextEmbeddingModelDep,
     image_model: ImageEmbeddingModelDep,
@@ -197,7 +202,17 @@ async def search_overview(
     """
     started = time.perf_counter()
     record = await records.record(user_id=access.user.id, request=request)
-    return await _overview(record.id, request, started, access, chunks, images, text_model, image_model, records)
+    return await _overview(
+        record.id,
+        request,
+        started,
+        access,
+        chunks,
+        (images, lookups, entities, faces),
+        text_model,
+        image_model,
+        records,
+    )
 
 
 @router.post(
@@ -209,8 +224,11 @@ async def search_overview(
 async def rerun_search(
     search_id: str,
     access: DatasetAccessDep,
-    chunks: TextChunkDatastoreDep,
-    images: ImageDatastoreDep,
+    chunks: ChunkRetrievalRepositoryDep,
+    images: ImageRepositoryDep,
+    lookups: GlobalSearchRepositoryDep,
+    entities: EntityRepositoryDep,
+    faces: FaceRepositoryDep,
     records: SearchRecordDatastoreDep,
     text_model: TextEmbeddingModelDep,
     image_model: ImageEmbeddingModelDep,
@@ -218,7 +236,9 @@ async def rerun_search(
     """Same as `/search/overview` for a stored search; datasets are re-checked against current access."""
     started = time.perf_counter()
     record = await _readable(search_id, access, records)
-    return await _overview(record.id, record, started, access, chunks, images, text_model, image_model, records)
+    return await _overview(
+        record.id, record, started, access, chunks, (images, lookups, entities, faces), text_model, image_model, records
+    )
 
 
 async def _readable(search_id: str, access, records) -> SearchRecord:
@@ -230,14 +250,26 @@ async def _readable(search_id: str, access, records) -> SearchRecord:
 
 
 async def _overview(
-    search_id: str, request: SearchRequest, started: float, access, chunks, images, text_model, image_model, records
+    search_id: str,
+    request: SearchRequest,
+    started: float,
+    access,
+    chunks,
+    repositories,
+    text_model,
+    image_model,
+    records,
 ) -> OverviewResponse:
+    images, lookups, entities, faces = repositories
     trail = await records.trail(search_id)
     layout, lanes = await run_overview(
         request=request,
         dataset_ids=access.scope(request.dataset_ids),
         chunks=chunks,
         images=images,
+        lookups=lookups,
+        entities=entities,
+        faces=faces,
         text_model=text_model,
         image_model=image_model,
         budget_ms=settings.search.lane_budget_ms,
@@ -260,7 +292,7 @@ async def _overview(
 )
 async def search_history(
     access: DatasetAccessDep,
-    records: SearchRecordDatastoreDep,
+    records: SearchRecordRepositoryDep,
     saved: Annotated[bool | None, Query(description="Only saved (true) or unsaved (false) searches")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -323,9 +355,9 @@ async def search_assist(
     search_id: str,
     access: DatasetAccessDep,
     records: SearchRecordDatastoreDep,
-    chunks: TextChunkDatastoreDep,
-    entities: EntityDatastoreDep,
-    mentions: MentionDatastoreDep,
+    chunks: ChunkRetrievalRepositoryDep,
+    entities: EntityRepositoryDep,
+    mentions: MentionRepositoryDep,
     text_model: TextEmbeddingModelDep,
 ) -> SearchAssist:
     """Grounded only in this search's own top passages; cached on the record, so Back never re-asks.

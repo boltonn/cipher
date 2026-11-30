@@ -4,10 +4,13 @@ from sqlalchemy.dialects.postgresql import array, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from cipher.datastores.base.image import ImageRepository
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION, ImageTable
 from cipher.datastores.postgres.tables.tag import TagTable
+from cipher.datastores.postgres.vectors import nearest
+from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import ModelTagType, SortOrder, UriResponse
 from cipher.schemas.content.image import (
     BaseImageSearchParameters,
@@ -22,7 +25,7 @@ from cipher.schemas.content.image import (
     PaginatedImageSimilarityResponse,
     PaginatedImagesResponse,
 )
-from cipher.schemas.content.results import MonthCount
+from cipher.schemas.content.results import CaptureMonths, MonthCount
 from cipher.schemas.ingestion.file import File
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
 
@@ -107,7 +110,7 @@ def _search_filters(request: BaseImageSearchParameters) -> list:
     return filters
 
 
-class PostgresImageRepository:
+class PostgresImageRepository(ImageRepository):
     """Postgres datastore implementation using SQLAlchemy.
 
     Image content is keyed by sha256 (`ImageTable.id`) and stored once no matter how many
@@ -125,17 +128,6 @@ class PostgresImageRepository:
             await conn.run_sync(ImageTable.metadata.create_all)
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
 
-    async def create_vector_index(self, m: int = 16, ef_construction: int = 64):
-        """Manually create the HNSW index for vector similarity search."""
-        sql = text(f"""
-            CREATE INDEX CONCURRENTLY IF NOT EXISTS hnsw_idx_embedding
-            ON image USING hnsw (embedding vector_ip_ops)
-            WITH (m = {m}, ef_construction = {ef_construction});
-        """)
-        async with self.session.bind.begin() as conn:
-            await conn.execute(sql)
-            await conn.commit()
-
     async def get_count(self) -> int:
         """Get total count of images."""
         result = await self.session.execute(select(func.count(ImageTable.id)))
@@ -150,7 +142,7 @@ class PostgresImageRepository:
         stmt = select(FileTable.filetype).join(ImageTable, ImageTable.id == FileTable.sha256)
         if datasets:
             stmt = stmt.where(FileTable.dataset_id.in_(datasets))
-        result = await self.session.execute(stmt.distinct().order_by(FileTable.filetype))
+        result = await self.session.execute(stmt.group_by(FileTable.filetype).order_by(FileTable.filetype.collate("C")))
         return list(result.scalars().all())
 
     async def delete_image(self, image_id: str) -> bool:
@@ -188,6 +180,7 @@ class PostgresImageRepository:
             select(ImageTable, FileTable.id)
             .join(FileTable, FileTable.sha256 == ImageTable.id)
             .where(ImageTable.id == image_id)
+            .order_by(FileTable.id)
             .limit(1)
         )
         row = result.one_or_none()
@@ -262,6 +255,7 @@ class PostgresImageRepository:
             select(FileTable.uri, FileTable.mime_type)
             .join(ImageTable, ImageTable.id == FileTable.sha256)
             .where(ImageTable.id == image_id)
+            .order_by(FileTable.id)
             .limit(1)
         )
         row = result.one_or_none()
@@ -281,7 +275,7 @@ class PostgresImageRepository:
             return None
         return Image.model_validate({**image_table.__dict__, "file_id": file_id})
 
-    async def capture_months(self, *, datasets: list[str] | None) -> tuple[list[MonthCount], int]:
+    async def capture_months(self, *, datasets: list[str] | None) -> CaptureMonths:
         """Distinct images per month they were taken (EXIF), oldest first, and how many have no capture date."""
         month = func.to_char(ImageTable.date_taken, "YYYY-MM")
         scoped = _file_scoped_expr(datasets, None)
@@ -294,7 +288,9 @@ class PostgresImageRepository:
         undated = await self.session.execute(
             select(func.count()).select_from(ImageTable).where(scoped, ImageTable.date_taken.is_(None))
         )
-        return [MonthCount(month=m, files=n) for m, n in rows.tuples()], undated.scalar_one()
+        return CaptureMonths(
+            months=[MonthCount(month=m, files=n) for m, n in rows.tuples()], undated=undated.scalar_one()
+        )
 
     async def get_files_for_image(self, image_id: str) -> list[File]:
         """List every file whose content is this image (matched on sha256)."""
@@ -490,11 +486,26 @@ class PostgresImageRepository:
         Results are keyed by sha256 (`ImageTable.id`) only -- the embedding lives
         on the image, so file occurrences are irrelevant to ranking. File-level
         filters go through an EXISTS against `file` (no join, no fan-out), which
-        also keeps pgvector's index usable for the similarity `ORDER BY`.
+        also keeps pgvector's index usable. The search ranks the `DATASTORE__VECTORS__WINDOW` nearest
+        images (binary-quantized shortlist, re-ranked exactly; `postgres/vectors.py`), then applies
+        `min_similarity` and the sort; the total counts matches within that window.
         """
+        settings = vector_search()
         distance_expr = ImageTable.embedding.max_inner_product(request.embedding)
-
-        filters = _search_filters(request)
+        # Without this, HNSW stops after `ef_search` candidates and a selective
+        # dataset/tag filter silently returns fewer rows than exist.
+        await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        window = nearest(
+            id_column=ImageTable.id,
+            embedding=ImageTable.embedding,
+            distance=distance_expr,
+            query=request.embedding,
+            dims=IMAGE_EMBEDDING_DIMENSION,
+            where=_search_filters(request),
+            limit=max(settings.window, request.page * request.limit),
+            oversample=settings.image_oversample,
+        )
+        filters = [ImageTable.id.in_(window)]
         if request.min_similarity is not None:
             filters.append(distance_expr <= -request.min_similarity)
 
@@ -502,15 +513,11 @@ class PostgresImageRepository:
         total_count = (await self.session.execute(count_query)).scalar_one()
 
         base_query = select(ImageTable, (-distance_expr).label("similarity_score")).where(*filters)
-
         if request.sort_by == ImageSortField.SIMILARITY:
-            # Without this, HNSW stops after `ef_search` candidates and a selective
-            # dataset/tag filter silently returns fewer rows than exist.
-            await self.session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
             primary_sort = asc(distance_expr)
         else:
             sort_col = ImageTable.date_taken
-            primary_sort = desc(sort_col) if request.sort_order == SortOrder.DESC else asc(sort_col)
+            primary_sort = (desc(sort_col) if request.sort_order == SortOrder.DESC else asc(sort_col)).nulls_last()
         # ImageTable.id is unique -- append it so offset pagination is
         # deterministic when the primary sort key has ties.
         paginated_query = (

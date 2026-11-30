@@ -13,6 +13,7 @@ dependencies = [
 
 [project.optional-dependencies]
 elasticsearch = [ "elasticsearch==8.16" ]
+neo4j = [ "neo4j>=5.20" ]
 postgres = [
   "asyncpg",
   "geoalchemy2",

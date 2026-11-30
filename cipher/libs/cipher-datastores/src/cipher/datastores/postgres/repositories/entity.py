@@ -1,7 +1,23 @@
-from sqlalchemy import and_, asc, case, delete, desc, distinct, func, literal, or_, select, union_all, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import (
+    Text,
+    and_,
+    asc,
+    case,
+    cast,
+    delete,
+    desc,
+    distinct,
+    func,
+    literal,
+    or_,
+    select,
+    union_all,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.entity import EntityRepository
 from cipher.datastores.postgres.geo import geojson_to_geom, geom_to_geojson, point_to_geom
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.entity_name_key import (
@@ -10,20 +26,22 @@ from cipher.datastores.postgres.repositories.entity_name_key import (
 )
 from cipher.datastores.postgres.repositories.mention import provenance_case
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
-from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
+from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.file import outside_source_tags
+from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.location import LocationTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.organization import OrganizationTable
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
-from cipher.datastores.postgres.utils import normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import contains_pattern, normalize_name, strip_null_bytes
 from cipher.names import entity_keys
 from cipher.schemas._base.common import SortOrder
+from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.entity import (
     BreakdownItem,
     Entity,
@@ -74,7 +92,7 @@ from cipher.schemas.graph.organization import (
     OrganizationUpdate,
     PaginatedOrganizationPeople,
 )
-from cipher.schemas.graph.selector import Selector, SelectorCreate, SelectorUpdate
+from cipher.schemas.graph.selector import OwnedSelector, SelectorCreate, SelectorUpdate
 from cipher.schemas.identity.person import Person, PersonSource
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
 
@@ -82,6 +100,7 @@ _DETAIL_TABLE = {
     EntityType.ORGANIZATION: OrganizationTable,
     EntityType.LOCATION: LocationTable,
     EntityType.SELECTOR: SelectorTable,
+    EntityType.GROUP: GroupTable,
 }
 
 
@@ -114,37 +133,15 @@ def _entity_with_selector(row) -> Entity:
 
 
 def _in_datasets(dataset_ids: list[str]):
-    """An entity belongs to any of these datasets: scoped to one, or dataset-agnostic and mentioned in one.
-
-    Dataset-agnostic nodes are person bridges and every location (shared PostGIS rows) --
-    without the second branch they vanish from a dataset's lists and counts.
-    """
-    return or_(
-        EntityTable.dataset_id.in_(dataset_ids),
-        and_(
-            EntityTable.dataset_id.is_(None),
-            select(MentionTable.id)
-            .where(MentionTable.dataset_id.in_(dataset_ids), MentionTable.entity_id == EntityTable.id)
-            .exists(),
-        ),
-    )
+    """An entity belongs to any of these datasets or decks (`dataset_ids`, GIN-indexed)."""
+    return EntityTable.dataset_ids.overlap(cast(dataset_ids, ARRAY(Text)))
 
 
-class PostgresEntityRepository:
+class PostgresEntityRepository(EntityRepository):
     """Postgres datastore for entity nodes and their 1:1 detail rows."""
 
     def __init__(self, session: AsyncSession):
         self.session = session
-
-    async def create_table(self):
-        """Create the entity-layer tables using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
-            await conn.run_sync(EntityTable.metadata.create_all)
-
-    async def get_count(self) -> int:
-        """Get total count of entities."""
-        result = await self.session.execute(select(func.count(EntityTable.id)))
-        return result.scalar_one()
 
     async def create_entity(
         self,
@@ -159,6 +156,7 @@ class PostgresEntityRepository:
         """
         values = strip_null_bytes(entity.model_dump(by_alias=False, exclude={"tags"}))
         values["display_name_normalized"] = normalize_name(entity.display_name)
+        values["dataset_ids"] = [entity.dataset_id] if entity.dataset_id else []
         tags = list(entity.tags or [])
 
         row = EntityTable(**values)
@@ -298,13 +296,6 @@ class PostgresEntityRepository:
         await self.session.commit()
         return entity
 
-    async def set_name_embedding(self, entity_id: str, embedding: list[float]) -> None:
-        """Store the display-name embedding used for fuzzy resolution."""
-        await self.session.execute(
-            update(EntityTable).where(EntityTable.id == entity_id).values(name_embedding=embedding)
-        )
-        await self.session.commit()
-
     async def delete_entity(self, entity_id: str) -> bool:
         """Delete an entity node (detail rows, mentions, and edges cascade or null out) and its tags."""
         result = await self.session.execute(delete(EntityTable).where(EntityTable.id == entity_id))
@@ -313,6 +304,38 @@ class PostgresEntityRepository:
         )
         await self.session.commit()
         return bool(result.rowcount)
+
+    async def attach_to_dataset(self, *, entity_ids: list[str], dataset_id: str) -> int:
+        """Add a dataset or deck to these entities (the ones the caller can see). Returns how many were added."""
+        result = await self.session.execute(
+            update(EntityTable)
+            .where(EntityTable.id.in_(entity_ids), ~EntityTable.dataset_ids.contains([dataset_id]))
+            .values(dataset_ids=EntityTable.dataset_ids + [dataset_id])
+        )
+        await self.session.commit()
+        return result.rowcount
+
+    async def detach_from_dataset(self, entity_id: str, *, dataset_id: str) -> bool:
+        """Take a dataset or deck off an entity; False when it has mentions there (unresolve those first).
+
+        Raises:
+            EntityNotFoundError: if the entity doesn't exist or the caller can't see it.
+        """
+        entity = await self.session.get(EntityTable, entity_id)
+        if entity is None:
+            raise EntityNotFoundError("Entity", entity_id)
+        mentioned = select(MentionTable.id).where(
+            MentionTable.entity_id == entity_id, MentionTable.dataset_id == dataset_id
+        )
+        if await self.session.scalar(mentioned.exists().select()):
+            return False
+        await self.session.execute(
+            update(EntityTable)
+            .where(EntityTable.id == entity_id)
+            .values(dataset_ids=func.array_remove(EntityTable.dataset_ids, dataset_id))
+        )
+        await self.session.commit()
+        return True
 
     async def delete_empty_provisional(self, dataset_id: str) -> int:
         """Drop a dataset's auto-created entities left with no mentions and no edges (e.g. after a re-extraction).
@@ -421,10 +444,6 @@ class PostgresEntityRepository:
         """List/filter entity nodes with pagination and sorting."""
         where = []
         if request.dataset_ids:
-            # Dataset-scoped rows, plus dataset-agnostic bridge nodes (person
-            # entities have dataset_id NULL) that are actually mentioned in these
-            # datasets -- otherwise a person who appears all over `rag` is
-            # invisible on `rag`'s entity list.
             where.append(_in_datasets(request.dataset_ids))
         if request.entity_type:
             where.append(EntityTable.entity_type == request.entity_type)
@@ -541,7 +560,7 @@ class PostgresEntityRepository:
                     direction(func.coalesce(evidence.c.is_correspondent, False)),
                     direction(func.coalesce(evidence.c.file_count, 0)),
                     direction(func.coalesce(evidence.c.mention_count, 0)),
-                    EntityTable.display_name_normalized,
+                    EntityTable.display_name_normalized.collate("C"),
                 )
                 .offset((request.page - 1) * request.limit)
                 .limit(request.limit)
@@ -565,14 +584,14 @@ class PostgresEntityRepository:
             return await self._list_page(request=request, total=total, rows=result.all(), mention_where=mention_where)
         else:
             sort_column = {
-                EntitySortField.DISPLAY_NAME: EntityTable.display_name_normalized,
+                EntitySortField.DISPLAY_NAME: EntityTable.display_name_normalized.collate("C"),
                 EntitySortField.DATE_CREATED: EntityTable.date_created,
                 EntitySortField.DATE_UPDATED: EntityTable.date_updated,
             }[request.sort_by]
         order = desc(sort_column) if request.sort_order == SortOrder.DESC else asc(sort_column)
 
         result = await self.session.execute(
-            stmt.order_by(order, EntityTable.display_name_normalized)
+            stmt.order_by(order, EntityTable.display_name_normalized.collate("C"), EntityTable.id)
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
         )
@@ -645,7 +664,7 @@ class PostgresEntityRepository:
                 select(EntityTable.entity_type, func.count(EntityTable.id))
                 .where(*ent_where)
                 .group_by(EntityTable.entity_type)
-                .order_by(func.count(EntityTable.id).desc())
+                .order_by(func.count(EntityTable.id).desc(), EntityTable.entity_type)
             )
         ).all()
         by_sel_type = (
@@ -653,7 +672,7 @@ class PostgresEntityRepository:
                 select(SelectorTable.selector_type, func.count(SelectorTable.id))
                 .where(*sel_where)
                 .group_by(SelectorTable.selector_type)
-                .order_by(func.count(SelectorTable.id).desc())
+                .order_by(func.count(SelectorTable.id).desc(), SelectorTable.selector_type)
             )
         ).all()
         by_sel_subtype = (
@@ -661,7 +680,7 @@ class PostgresEntityRepository:
                 select(SelectorTable.selector_subtype, func.count(SelectorTable.id))
                 .where(*sel_where, SelectorTable.selector_subtype.is_not(None))
                 .group_by(SelectorTable.selector_subtype)
-                .order_by(func.count(SelectorTable.id).desc())
+                .order_by(func.count(SelectorTable.id).desc(), SelectorTable.selector_subtype)
             )
         ).all()
 
@@ -677,14 +696,12 @@ class PostgresEntityRepository:
     ) -> Entity | None:
         """Exact match on `display_name_normalized` -- the resolution blocking key for names.
 
-        Person lookups also match dataset-agnostic bridge nodes (`dataset_id IS
-        NULL`) and prefer them, so a name resolves to the real cross-dataset
-        person when one exists.
+        Matches entities in the dataset or an open deck (`resolvable_in`). Person lookups prefer
+        bridge nodes (`dataset_id IS NULL`: face clusters, analyst-made people attached here).
         """
-        scope = EntityTable.dataset_id == dataset_id
+        scope = resolvable_in(dataset_id)
         prefer_global = EntityTable.id  # stable fallback ordering
         if entity_type == EntityType.PERSON:
-            scope = or_(scope, EntityTable.dataset_id.is_(None))
             prefer_global = EntityTable.dataset_id.is_(None).desc()
         stmt = (
             select(EntityTable)
@@ -719,20 +736,7 @@ class PostgresEntityRepository:
         name_match = or_(substring, score >= _NAME_TRGM_FLOOR) if len(normalized) >= 2 else score >= _NAME_TRGM_FLOOR
         where = [name_match]
         if dataset_id is not None:
-            where.append(
-                or_(
-                    EntityTable.dataset_id == dataset_id,
-                    and_(
-                        EntityTable.dataset_id.is_(None),
-                        # Correlated EXISTS, not `id IN (SELECT ... FROM mention)`: the IN form
-                        # makes the planner cost a ~1.5M-row materialize, which trips JIT
-                        # compilation (~120 ms) on every call -- 190 ms -> 0.5 ms.
-                        select(MentionTable.id)
-                        .where(MentionTable.entity_id == EntityTable.id, MentionTable.dataset_id == dataset_id)
-                        .exists(),
-                    ),
-                )
-            )
+            where.append(resolvable_in(dataset_id))
         if entity_type:
             where.append(EntityTable.entity_type == entity_type)
 
@@ -801,7 +805,7 @@ class PostgresEntityRepository:
             )
             if not cross_dataset:
                 actor_q = actor_q.join(EntityTable, EntityTable.id == EntityRelationshipTable.src_entity_id).where(
-                    or_(EntityTable.dataset_id == dataset_id, EntityTable.dataset_id.is_(None))
+                    resolvable_in(dataset_id)
                 )
             for (eid,) in (await self.session.execute(actor_q)).all():
                 _mark(eid, "selector")
@@ -817,7 +821,7 @@ class PostgresEntityRepository:
             if entity_type is not None:
                 exact_q = exact_q.where(EntityTable.entity_type == entity_type)
             if not cross_dataset:
-                exact_q = exact_q.where(or_(EntityTable.dataset_id == dataset_id, EntityTable.dataset_id.is_(None)))
+                exact_q = exact_q.where(resolvable_in(dataset_id))
             for (eid,) in (await self.session.execute(exact_q.limit(limit))).all():
                 _mark(eid, "name_exact")
 
@@ -875,8 +879,8 @@ class PostgresEntityRepository:
         ]
         return candidates[:limit]
 
-    async def owned_selectors(self, entity_ids: list[str]) -> list[tuple[str, str, str]]:
-        """`(owner_id, selector_id, selector display name)` for each `has_selector` edge out of `entity_ids`."""
+    async def owned_selectors(self, entity_ids: list[str]) -> list[OwnedSelector]:
+        """Every selector linked by `has_selector` out of `entity_ids`."""
         if not entity_ids:
             return []
         rows = await self.session.execute(
@@ -888,7 +892,10 @@ class PostgresEntityRepository:
             )
             .order_by(EntityTable.display_name)
         )
-        return [tuple(row) for row in rows.all()]
+        return [
+            OwnedSelector(owner_id=owner_id, selector_id=selector_id, display_name=display_name)
+            for owner_id, selector_id, display_name in rows.all()
+        ]
 
     async def search_by_selector(
         self, *, dataset_id: str | None, normalized_value: str, selector_type: SelectorType | None = None
@@ -904,15 +911,14 @@ class PostgresEntityRepository:
         if selector_type:
             where.append(SelectorTable.selector_type == selector_type)
         stmt = (
-            select(EntityTable)
+            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
             .join(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(*where)
             .order_by(SelectorTable.dataset_id.is_(None))  # prefer a dataset-scoped hit
             .limit(1)
         )
-        result = await self.session.execute(stmt)
-        row = result.scalar_one_or_none()
-        return Entity.model_validate(row) if row else None
+        row = (await self.session.execute(stmt)).first()
+        return _entity_with_selector(row) if row else None
 
     async def get_or_create_selector(
         self,
@@ -1122,7 +1128,7 @@ class PostgresEntityRepository:
                 else insert_stmt.on_conflict_do_nothing(index_elements=["entity_id"])
             )
             if "parent_id" in patch:
-                await self._sync_part_of(entity_id, patch["parent_id"])
+                await self._sync_sub_org_of(entity_id, patch["parent_id"])
             await self.session.commit()
         elif patch:
             await self.session.execute(
@@ -1153,12 +1159,12 @@ class PostgresEntityRepository:
                 select(OrganizationTable.parent_id).where(OrganizationTable.entity_id == current)
             )
 
-    async def _sync_part_of(self, entity_id: str, parent_id: str | None) -> None:
-        """Mirror `organization.parent_id` as the org's single `part_of` edge."""
+    async def _sync_sub_org_of(self, entity_id: str, parent_id: str | None) -> None:
+        """Mirror `organization.parent_id` as the org's single `sub_org_of` edge."""
         await self.session.execute(
             delete(EntityRelationshipTable).where(
                 EntityRelationshipTable.src_entity_id == entity_id,
-                EntityRelationshipTable.relationship_type == RelationshipType.PART_OF,
+                EntityRelationshipTable.relationship_type == RelationshipType.SUB_ORG_OF,
             )
         )
         if parent_id is not None:
@@ -1166,7 +1172,7 @@ class PostgresEntityRepository:
                 EntityRelationshipTable(
                     src_entity_id=entity_id,
                     dst_entity_id=parent_id,
-                    relationship_type=RelationshipType.PART_OF,
+                    relationship_type=RelationshipType.SUB_ORG_OF,
                     directed=True,
                     source=RelationshipSource.MANUAL,
                     attributes={},
@@ -1183,8 +1189,9 @@ class PostgresEntityRepository:
                 .join(EntityRelationshipTable, EntityRelationshipTable.dst_entity_id == EntityTable.id)
                 .where(
                     EntityRelationshipTable.src_entity_id == current,
-                    EntityRelationshipTable.relationship_type == RelationshipType.PART_OF,
+                    EntityRelationshipTable.relationship_type == RelationshipType.SUB_ORG_OF,
                 )
+                .order_by(EntityTable.id)
                 .limit(1)
             )
             if parent is None or parent.id in seen:
@@ -1203,12 +1210,12 @@ class PostgresEntityRepository:
                 select(EntityTable, EntityRelationshipTable.relationship_type, EntityRelationshipTable.attributes)
                 .join(EntityRelationshipTable, far == EntityTable.id)
                 .where(near == entity_id, EntityRelationshipTable.relationship_type.in_(types))
-                .order_by(EntityTable.display_name)
+                .order_by(EntityTable.display_name.collate("C"), EntityTable.id, EntityRelationshipTable.id)
                 .limit(limit)
             )
             return rows.all()
 
-        children = await linked(outgoing=False, types=[RelationshipType.PART_OF])
+        children = await linked(outgoing=False, types=[RelationshipType.SUB_ORG_OF])
         locations = await linked(outgoing=True, types=[RelationshipType.LOCATED_IN])
         members = await linked(outgoing=False, types=[RelationshipType.EMPLOYED_BY, RelationshipType.MEMBER_OF])
         return OrganizationStructure(
@@ -1224,15 +1231,16 @@ class PostgresEntityRepository:
         )
 
     async def _top_organization(self, entity_id: str) -> str:
-        """Walk `part_of` up to the top-most ancestor (cycle-safe)."""
+        """Walk `sub_org_of` up to the top-most ancestor (cycle-safe)."""
         seen, current = {entity_id}, entity_id
         while True:
             parent_id = await self.session.scalar(
                 select(EntityRelationshipTable.dst_entity_id)
                 .where(
                     EntityRelationshipTable.src_entity_id == current,
-                    EntityRelationshipTable.relationship_type == RelationshipType.PART_OF,
+                    EntityRelationshipTable.relationship_type == RelationshipType.SUB_ORG_OF,
                 )
+                .order_by(EntityRelationshipTable.dst_entity_id)
                 .limit(1)
             )
             if parent_id is None or parent_id in seen:
@@ -1241,21 +1249,21 @@ class PostgresEntityRepository:
             current = parent_id
 
     def _organization_subtree(self, root_id: str, *, include_suggested: bool = False):
-        """Recursive CTE of `(id, parent_id, suggestion_id)`: `root_id` and every unit `part_of` it, transitively.
+        """Recursive CTE of `(id, parent_id, suggestion_id)`: `root_id` and every unit `sub_org_of` it, transitively.
 
-        With `include_suggested`, pending `part_of` suggestions count as links too (`suggestion_id` set),
+        With `include_suggested`, pending `sub_org_of` suggestions count as links too (`suggestion_id` set),
         so a proposed division and the department proposed under it both appear.
         """
         rel, candidate = EntityRelationshipTable, EntityRelationshipCandidateTable
         no_suggestion = literal(None, type_=EntityTable.id.type)
         links = select(
             rel.src_entity_id.label("child"), rel.dst_entity_id.label("parent"), no_suggestion.label("suggestion_id")
-        ).where(rel.relationship_type == RelationshipType.PART_OF)
+        ).where(rel.relationship_type == RelationshipType.SUB_ORG_OF)
         if include_suggested:
             links = union_all(
                 links,
                 select(candidate.src_entity_id, candidate.dst_entity_id, candidate.id).where(
-                    candidate.relationship_type == RelationshipType.PART_OF,
+                    candidate.relationship_type == RelationshipType.SUB_ORG_OF,
                     candidate.status == RelationshipCandidateStatus.PENDING,
                 ),
             )
@@ -1290,7 +1298,13 @@ class PostgresEntityRepository:
                 .join(tree, tree.c.id == EntityTable.id)
                 .outerjoin(OrganizationTable, OrganizationTable.entity_id == EntityTable.id)
                 # a confirmed parent wins over a suggested one
-                .order_by(tree.c.suggestion_id.is_not(None), EntityTable.display_name_normalized)
+                .order_by(
+                    tree.c.suggestion_id.is_not(None),
+                    EntityTable.display_name_normalized.collate("C"),
+                    EntityTable.id,
+                    tree.c.parent_id.collate("C").nulls_first(),
+                    tree.c.suggestion_id.collate("C").nulls_first(),
+                )
             )
         ).all()
         edges = self._person_org_edges(select(tree.c.id))
@@ -1361,11 +1375,11 @@ class PostgresEntityRepository:
         if request.sources:
             where.append(rel.source.in_(request.sources))
         if request.query:
-            where.append(person.c.display_name.ilike(f"%{request.query}%"))
+            where.append(person.c.display_name.ilike(contains_pattern(request.query)))
         if request.role:
-            where.append(role.ilike(f"%{request.role}%"))
+            where.append(role.ilike(contains_pattern(request.role)))
         if request.unit:
-            where.append(unit.c.display_name.ilike(f"%{request.unit}%"))
+            where.append(unit.c.display_name.ilike(contains_pattern(request.unit)))
         if request.is_verified is not None:
             where.append(person.c.is_verified == request.is_verified)
 
@@ -1384,11 +1398,11 @@ class PostgresEntityRepository:
         )
         total = await self.session.scalar(select(func.count()).select_from(base.subquery()))
         sort_column = {
-            OrganizationPeopleSortField.DISPLAY_NAME: person.c.display_name_normalized,
-            OrganizationPeopleSortField.ROLE: role,
-            OrganizationPeopleSortField.UNIT: unit.c.display_name_normalized,
-            OrganizationPeopleSortField.RELATIONSHIP_TYPE: rel.relationship_type,
-            OrganizationPeopleSortField.SOURCE: rel.source,
+            OrganizationPeopleSortField.DISPLAY_NAME: person.c.display_name_normalized.collate("C"),
+            OrganizationPeopleSortField.ROLE: role.collate("C"),
+            OrganizationPeopleSortField.UNIT: unit.c.display_name_normalized.collate("C"),
+            OrganizationPeopleSortField.RELATIONSHIP_TYPE: rel.relationship_type.collate("C"),
+            OrganizationPeopleSortField.SOURCE: rel.source.collate("C"),
             OrganizationPeopleSortField.MENTION_COUNT: mention_count,
             OrganizationPeopleSortField.FILE_COUNT: file_count,
             OrganizationPeopleSortField.DATE_OBSERVED_END: rel.date_observed_end,
@@ -1398,7 +1412,7 @@ class PostgresEntityRepository:
         )
         rows = (
             await self.session.execute(
-                base.order_by(order, person.c.display_name_normalized, rel.id)
+                base.order_by(order, person.c.display_name_normalized.collate("C"), rel.id)
                 .offset(request.offset)
                 .limit(request.limit)
             )
@@ -1428,7 +1442,7 @@ class PostgresEntityRepository:
     async def organization_suggestions(self, entity_id: str, *, limit: int = 100) -> list[OrganizationSuggestion]:
         """Pending suggestions on this unit or anything below it (suggested units included), most confident first.
 
-        People proposed as `employed_by` / `member_of` a unit, and units proposed as `part_of` one.
+        People proposed as `employed_by` / `member_of` a unit, and units proposed as `sub_org_of` one.
         """
         candidate = EntityRelationshipCandidateTable
         member = EntityTable.__table__.alias("member")
@@ -1451,10 +1465,10 @@ class PostgresEntityRepository:
                             candidate.relationship_type.in_(MEMBERSHIP_RELATIONSHIPS),
                             member.c.entity_type == EntityType.PERSON,
                         ),
-                        candidate.relationship_type == RelationshipType.PART_OF,
+                        candidate.relationship_type == RelationshipType.SUB_ORG_OF,
                     ),
                 )
-                .order_by(desc(candidate.confidence), member.c.display_name_normalized)
+                .order_by(desc(candidate.confidence), member.c.display_name_normalized.collate("C"), candidate.id)
                 .limit(limit)
             )
         ).all()
@@ -1471,44 +1485,6 @@ class PostgresEntityRepository:
             )
             for row in rows
         ]
-
-    async def get_selector_detail(self, entity_id: str) -> Selector | None:
-        """Fetch the selector detail row for a selector entity."""
-        result = await self.session.execute(select(SelectorTable).where(SelectorTable.entity_id == entity_id))
-        row = result.scalar_one_or_none()
-        return Selector.model_validate(row) if row else None
-
-    async def list_selectors(self, *, dataset_id: str | None = None) -> list[Selector]:
-        """Every selector detail row, optionally scoped to one dataset (for backfill jobs)."""
-        stmt = select(SelectorTable)
-        if dataset_id:
-            stmt = stmt.where(SelectorTable.dataset_id == dataset_id)
-        rows = (await self.session.execute(stmt)).scalars().all()
-        return [Selector.model_validate(r) for r in rows]
-
-    async def refresh_selector(
-        self,
-        entity_id: str,
-        *,
-        attributes: dict[str, str] | None = None,
-        region_hint: str | None = None,
-        normalized_value: str | None = None,
-    ) -> None:
-        """Overwrite the recomputable fields of one selector row (backfill).
-
-        ``normalized_value`` is only changed when explicitly passed -- it is the
-        blocking key, so a caller that changes it must own the collision risk.
-        """
-        values: dict = {}
-        if attributes is not None:
-            values["attributes"] = attributes
-        if region_hint is not None:
-            values["region_hint"] = region_hint
-        if normalized_value is not None:
-            values["normalized_value"] = normalized_value
-        if not values:
-            return
-        await self.session.execute(update(SelectorTable).where(SelectorTable.entity_id == entity_id).values(**values))
 
     async def get_profile(self, entity_id: str) -> EntityProfile | None:
         """Assemble the aggregate dossier for one entity."""
@@ -1542,7 +1518,7 @@ class PostgresEntityRepository:
         top_mentions_result = await self.session.execute(
             select(MentionTable)
             .where(MentionTable.entity_id == entity_id)
-            .order_by(desc(MentionTable.date_created))
+            .order_by(desc(MentionTable.date_created), MentionTable.id)
             .limit(5)
         )
         from cipher.schemas.graph.mention import Mention
@@ -1565,7 +1541,7 @@ class PostgresEntityRepository:
         face_ids: list[str] = []
         if entity.person_id:
             faces_result = await self.session.execute(
-                select(FaceTable.id).where(FaceTable.person_id == entity.person_id)
+                select(FaceTable.id).where(FaceTable.person_id == entity.person_id).order_by(FaceTable.id)
             )
             face_ids = list(faces_result.scalars().all())
 
@@ -1597,6 +1573,8 @@ class PostgresEntityRepository:
                 ).where(SelectorTable.entity_id.in_([s.id for s in selectors]))
             )
         ).all()
+        order = {s.id: index for index, s in enumerate(selectors)}
+        rows = sorted(rows, key=lambda row: order[row.entity_id])
         values = [r.normalized_value for r in rows if r.normalized_value]
         by_value: dict[str, dict] = {}
         if values:
@@ -1648,73 +1626,27 @@ class PostgresEntityRepository:
         ]
 
     async def _detail_dict(self, entity: Entity) -> dict | None:
-        if entity.entity_type == EntityType.PERSON and entity.person_id:
-            result = await self.session.execute(select(PersonTable).where(PersonTable.id == entity.person_id))
-            row = result.scalar_one_or_none()
-        else:
-            detail_table = _DETAIL_TABLE.get(entity.entity_type)
-            if detail_table is None:
-                return None
-            result = await self.session.execute(
-                select(detail_table).where(_detail_key(entity.entity_type) == entity.id)
-            )
-            row = result.scalar_one_or_none()
-        if row is None:
-            return None
-        detail = {c.name: getattr(row, c.name) for c in row.__table__.columns}
-        if entity.entity_type == EntityType.LOCATION:
-            geom = detail.pop("geom", None)
-            detail["geo_json"] = geom_to_geojson(geom).model_dump(mode="json") if geom is not None else None
-        return detail
+        return (await self.detail_dicts([entity])).get(entity.id)
 
-    async def _related_entities(self, entity_id: str) -> list[RelatedEntity]:
-        out_stmt = (
-            select(
-                EntityRelationshipTable.relationship_type,
-                EntityRelationshipTable.attributes,
-                EntityTable,
-            )
-            .join(EntityTable, EntityTable.id == EntityRelationshipTable.dst_entity_id)
-            .where(
-                EntityRelationshipTable.src_entity_id == entity_id,
-                EntityRelationshipTable.relationship_type.notin_([t.value for t in LOW_SIGNAL_RELATIONSHIPS]),
-            )
-            .limit(50)
-        )
-        in_stmt = (
-            select(
-                EntityRelationshipTable.relationship_type,
-                EntityRelationshipTable.attributes,
-                EntityTable,
-            )
-            .join(EntityTable, EntityTable.id == EntityRelationshipTable.src_entity_id)
-            .where(
-                EntityRelationshipTable.dst_entity_id == entity_id,
-                EntityRelationshipTable.relationship_type.notin_([t.value for t in LOW_SIGNAL_RELATIONSHIPS]),
-            )
-            .limit(50)
-        )
-        out_rows = (await self.session.execute(out_stmt)).all()
-        in_rows = (await self.session.execute(in_stmt)).all()
-        related = [
-            RelatedEntity(
-                relationship_type=rt,
-                direction="out",
-                attributes=attrs or {},
-                entity=EntitySummary.model_validate(e),
-            )
-            for rt, attrs, e in out_rows
-        ]
-        related += [
-            RelatedEntity(
-                relationship_type=rt,
-                direction="in",
-                attributes=attrs or {},
-                entity=EntitySummary.model_validate(e),
-            )
-            for rt, attrs, e in in_rows
-        ]
-        return related
+    async def detail_dicts(self, entities: list[Entity]) -> dict[str, dict]:
+        """Each entity's detail row (person, organization, location, selector, group) as a dict, by entity id."""
+        details: dict[str, dict] = {}
+        persons = {e.person_id: e.id for e in entities if e.entity_type == EntityType.PERSON and e.person_id}
+        if persons:
+            for row in (await self.session.execute(select(PersonTable).where(PersonTable.id.in_(persons)))).scalars():
+                details[persons[row.id]] = {c.name: getattr(row, c.name) for c in row.__table__.columns}
+        for entity_type, table in _DETAIL_TABLE.items():
+            ids = [e.id for e in entities if e.entity_type == entity_type]
+            if not ids:
+                continue
+            key = _detail_key(entity_type)
+            for row in (await self.session.execute(select(table).where(key.in_(ids)))).scalars():
+                detail = {c.name: getattr(row, c.name) for c in row.__table__.columns}
+                if entity_type == EntityType.LOCATION:
+                    geom = detail.pop("geom", None)
+                    detail["geo_json"] = geom_to_geojson(geom).model_dump(mode="json") if geom is not None else None
+                details[detail[key.name]] = detail
+        return details
 
     async def list_related(
         self, entity_id: str, params: RelatedEntitySearchParameters
@@ -1764,11 +1696,12 @@ class PostgresEntityRepository:
         total = (await self.session.execute(select(func.count()).select_from(joined.subquery()))).scalar_one()
 
         if params.sort == RelatedEntitySort.WEIGHT:
-            joined = joined.order_by(desc(func.coalesce(edges.c.weight, 0.0)), asc(EntityTable.display_name_normalized))
+            primary = [desc(func.coalesce(edges.c.weight, 0.0)), asc(EntityTable.display_name_normalized.collate("C"))]
         elif params.sort == RelatedEntitySort.RECENT:
-            joined = joined.order_by(desc(edges.c.date_created))
+            primary = [desc(edges.c.date_created)]
         else:
-            joined = joined.order_by(asc(EntityTable.display_name_normalized))
+            primary = [asc(EntityTable.display_name_normalized.collate("C"))]
+        joined = joined.order_by(*primary, EntityTable.id, edges.c.direction, edges.c.relationship_type)
         joined = joined.offset((params.page - 1) * params.limit).limit(params.limit)
 
         rows = (await self.session.execute(joined)).all()

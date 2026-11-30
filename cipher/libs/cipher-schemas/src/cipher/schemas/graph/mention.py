@@ -314,6 +314,23 @@ class DismissNameGroupsRequest(BaseModel):
     groups: list[NameGroupKey] = Field(min_length=1, max_length=200)
 
 
+class NameGroupCandidate(BaseModel):
+    """An entity the resolver proposed for a name group, awaiting review."""
+
+    name: str
+    score: float
+
+
+class NameGroupSummary(BaseModel):
+    """How a name is written across the data, resolved or not."""
+
+    value: str = Field(description="Folded name, to search by")
+    mentions: int
+    files: int
+    unresolved_mentions: int
+    pending_candidates: list[NameGroupCandidate] = Field(default_factory=list)
+
+
 class ResolvedName(BaseModel):
     """One name the evidence uses for an entity (a resolved name group), and whether it's a curated alias.
 

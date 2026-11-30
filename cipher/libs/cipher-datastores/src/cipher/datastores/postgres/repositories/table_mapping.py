@@ -10,21 +10,21 @@ from sqlalchemy import and_, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.table_mapping import TableMappingRepository, mapping_summary
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.table_mapping import TableMappingTable
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, ProcessingStatus
 from cipher.schemas.ingestion.table_mapping import (
-    OTHER_FIELD,
     TableMapping,
     TableMappingDetail,
     TableMappingFile,
     TableMappingFileStatus,
     TableMappingRecord,
-    TableMappingStatus,
     TableMappingSummary,
     TableSample,
     TableSheetLayout,
+    TableView,
 )
 
 _FILE_STATUS = {
@@ -52,7 +52,7 @@ def _uses_fingerprint(fingerprint):  # noqa: ANN001, ANN202 -- a SQL expression 
     return FileTable.table_sheets.op("@>")(func.jsonb_build_array(func.jsonb_build_object("fingerprint", fingerprint)))
 
 
-class PostgresTableMappingRepository:
+class PostgresTableMappingRepository(TableMappingRepository):
     def __init__(self, session: AsyncSession):
         self.session = session
 
@@ -159,7 +159,7 @@ class PostgresTableMappingRepository:
                 ),
             )
             .where(FileTable.dataset_id == record.dataset_id, _uses_fingerprint(record.fingerprint))
-            .order_by(FileTable.filename)
+            .order_by(FileTable.filename.collate("C"), FileTable.id)
         )
         out = []
         for file_id, sha256, filename, sheets, status in (await self.session.execute(stmt)).all():
@@ -190,7 +190,7 @@ class PostgresTableMappingRepository:
 
     async def for_table(
         self, sha256: str, *, dataset_ids: list[str] | None, dataset_id: str | None = None
-    ) -> tuple[dict | None, list[TableMappingDetail]]:
+    ) -> TableView | None:
         """A table by content hash: one of its files (in `dataset_id` if given) and the mapping of each of its sheets.
 
         Content-identical files share a hash; the mapping comes from the dataset of the file picked.
@@ -201,64 +201,44 @@ class PostgresTableMappingRepository:
         )
         if dataset_ids is not None:
             stmt = stmt.where(FileTable.dataset_id.in_(dataset_ids))
-        rows = (await self.session.execute(stmt.order_by(FileTable.table_sheets.is_(None), FileTable.filename))).all()
+        rows = (
+            await self.session.execute(
+                stmt.order_by(FileTable.table_sheets.is_(None), FileTable.filename.collate("C"), FileTable.id)
+            )
+        ).all()
         row = next((r for r in rows if r.dataset_id == dataset_id), rows[0] if rows else None)
         if row is None:
-            return None, []
-        file = {"id": row.id, "filename": row.filename, "dataset_id": row.dataset_id}
+            return None
         out = []
         for sheet in row.table_sheets or []:
             record = await self.get_by_fingerprint(dataset_id=row.dataset_id, fingerprint=sheet["fingerprint"])
             if record is not None:
                 out.append(TableMappingDetail(**record.model_dump(), files=await self.files(record)))
-        return file, out
+        return TableView(sha256=sha256, file_id=row.id, filename=row.filename, dataset_id=row.dataset_id, mappings=out)
 
-    async def list_summaries(self, *, dataset_ids: list[str]) -> list[TableMappingSummary]:
-        """Every mapping in the datasets, unverified first, with file and row counts."""
-        rows = (
-            (
-                await self.session.execute(
-                    select(TableMappingTable)
-                    .where(TableMappingTable.dataset_id.in_(dataset_ids))
-                    .order_by(TableMappingTable.is_verified, TableMappingTable.date_updated.desc())
-                )
-            )
-            .scalars()
-            .all()
+    async def list_summaries(self, *, dataset_ids: list[str] | None) -> list[TableMappingSummary]:
+        """Every mapping in the datasets (None: all), unverified first, with file and row counts."""
+        stmt = select(TableMappingTable).order_by(
+            TableMappingTable.is_verified, TableMappingTable.date_updated.desc(), TableMappingTable.id
         )
+        if dataset_ids is not None:
+            stmt = stmt.where(TableMappingTable.dataset_id.in_(dataset_ids))
+        rows = (await self.session.execute(stmt)).scalars().all()
         counts = await self._file_counts(dataset_ids=dataset_ids)
         out = []
         for row in rows:
-            mapping = TableMapping.model_validate(row.mapping)
             files, row_total, emitted = counts.get((row.dataset_id, row.fingerprint), (0, 0, 0))
             out.append(
-                TableMappingSummary(
-                    id=row.id,
-                    dataset_id=row.dataset_id,
-                    fingerprint=row.fingerprint,
-                    sheet=mapping.sheet,
-                    format=mapping.format,
-                    headers=[c.header for c in mapping.columns],
-                    column_count=len(mapping.columns),
-                    typed_column_count=sum(1 for c in mapping.columns if c.field_type != OTHER_FIELD),
-                    slot_count=len(mapping.slots),
-                    edge_count=sum(1 for e in mapping.edges if e.is_enabled),
-                    file_count=files,
-                    rows_estimate=row_total,
-                    emitted_file_count=emitted,
-                    status=TableMappingStatus.VERIFIED if row.is_verified else TableMappingStatus.NEEDS_REVIEW,
-                    verified_by=row.verified_by,
-                    date_verified=row.date_verified,
-                    date_updated=row.date_updated,
-                )
+                mapping_summary(_record(row), file_count=files, rows_estimate=row_total, emitted_file_count=emitted)
             )
         return out
 
-    async def _file_counts(self, *, dataset_ids: list[str]) -> dict[tuple[str, str], tuple[int, int, int]]:
+    async def _file_counts(self, *, dataset_ids: list[str] | None) -> dict[tuple[str, str], tuple[int, int, int]]:
         """(dataset, fingerprint) -> (files, summed row estimate, files emitted)."""
+        scope = "" if dataset_ids is None else "f.dataset_id = ANY(:dataset_ids) AND"
         result = await self.session.execute(
             text(
-                """
+                f"""
                 SELECT f.dataset_id, s->>'fingerprint' AS fingerprint,
                        count(DISTINCT f.id) AS files,
                        coalesce(sum((s->>'rows_estimate')::bigint), 0) AS rows_estimate,
@@ -267,10 +247,10 @@ class PostgresTableMappingRepository:
                 CROSS JOIN LATERAL jsonb_array_elements(f.table_sheets) s
                 LEFT JOIN enrichment e
                   ON e.enrichable_id = f.id AND e.enrichable_type = 'FILE' AND e.enrichment_type = 'TABLE_EXTRACTION'
-                WHERE f.dataset_id = ANY(:dataset_ids) AND f.table_sheets IS NOT NULL
+                WHERE {scope} f.table_sheets IS NOT NULL
                 GROUP BY 1, 2
                 """
             ),
-            {"dataset_ids": dataset_ids},
+            {} if dataset_ids is None else {"dataset_ids": dataset_ids},
         )
         return {(r.dataset_id, r.fingerprint): (r.files, int(r.rows_estimate), r.emitted) for r in result}

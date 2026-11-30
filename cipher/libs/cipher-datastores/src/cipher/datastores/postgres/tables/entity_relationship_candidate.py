@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import text
@@ -15,6 +15,11 @@ class EntityRelationshipCandidateTable(Base):
     """A proposed typed edge awaiting (or having received) analyst review."""
 
     __tablename__ = "entity_relationship_candidate"
+
+    date_updated: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=False
+    )
+    """When the row last changed (set by the `cipher_touch` trigger); read models sync from it."""
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
 

@@ -73,7 +73,7 @@ SELECT extname, extversion FROM pg_extension ORDER BY extname;
 ```
 
 The backend also logs one line at startup:
-`retrieval backend: postgres (text_ranker=bigm)`.
+`chunk search text_ranker=bigm (postgres only)`, after one `datastore <backend>: ...` line per backend.
 
 ## Installing `pg_bigm` offline (Rocky 9, containerised Postgres)
 
@@ -148,7 +148,7 @@ insufficient for a specific corpus.
 
 | Var | Values | Default | Meaning |
 |---|---|---|---|
-| `RETRIEVAL__BACKEND` | `postgres`, `elasticsearch` | `postgres` | which store answers chunk search |
+| `DATASTORE__OVERRIDES` | e.g. `{"chunk_retrieval": "elasticsearch"}` | `{}` (all on `DATASTORE__BACKEND`, default `postgres`) | which store answers chunk search (`RETRIEVAL__BACKEND` was removed) |
 | `RETRIEVAL__TEXT_RANKER` | `core`, `bigm`, `pgroonga`, `pg_search` | `pg_search` | keyword ranker (postgres backend only) |
 | `RETRIEVAL__GRAPH_EXPAND_ENTITY_CAP` | int | `10000` | graph-RAG fan-out ceiling |
 

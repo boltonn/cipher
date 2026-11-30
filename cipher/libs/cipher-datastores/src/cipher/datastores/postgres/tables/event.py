@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
@@ -24,6 +24,8 @@ class EventTable(Base):
     dataset_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    dataset_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list, server_default="{}")
+    """Every dataset or deck this belongs to; a member of any one can see it (row-level security)."""
     file_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("file.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -76,6 +78,7 @@ class EventTable(Base):
 
     __table_args__ = (
         Index("ix_event_dataset_start", "dataset_id", "date_start"),
+        Index("ix_event_dataset_ids", "dataset_ids", postgresql_using="gin"),
         Index("ix_event_dataset_type", "dataset_id", "event_type"),
         Index("ix_event_title_trgm", "title", postgresql_using="gin", postgresql_ops={"title": "gin_trgm_ops"}),
     )

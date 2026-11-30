@@ -1,4 +1,5 @@
 "use client";
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { facesService } from "@/features/faces/api";
 import { FaceMatchStatusType } from "@/features/faces/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ export function useResolveFaceMatch(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({ id, status, reviewNote }: { id: string; status: FaceMatchStatusType; reviewNote?: string }) =>
       facesService.resolveMatch(id, status, reviewNote),
     onSuccess: () => {

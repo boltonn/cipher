@@ -73,3 +73,23 @@ def web_host_containing(content: str, start: int, end: int) -> str | None:
     host_from = scheme + 3 if scheme >= 0 else 0
     host_end = next((i for i in range(host_from, len(token)) if token[i] in "/?#:"), len(token))
     return registrable_domain(token) if start < lo + host_end else None
+
+
+def email_containing(content: str, start: int, end: int) -> str | None:
+    """The email address ``content[start:end]`` overlaps, else None.
+
+    `Robert.Palmer` (or all of `Robert.Palmer@state.de.us`) inside `Robert.Palmer@state.de.us`
+    -> that address: a name recognizer's span over an address is a selector, never a name.
+    """
+    from cipher.schemas.graph.ontology import SelectorType
+    from pyselectors.extract import extract_selectors
+
+    lo, hi = start, end
+    while lo > 0 and not content[lo - 1].isspace():
+        lo -= 1
+    while hi < len(content) and not content[hi].isspace():
+        hi += 1
+    for found in extract_selectors(content[lo:hi], types={SelectorType.EMAIL}):
+        if lo + found.start_offset < end and start < lo + found.end_offset:
+            return found.normalized_value
+    return None

@@ -36,7 +36,7 @@ type Pick =
 const plural = (n: number, word: string) =>
   `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const verb = (s: NameSuggestion) =>
-  ({ part_of: "is part of", member_of: "is a member of" })[
+  ({ sub_org_of: "is part of", member_of: "is a member of" })[
     s.relationshipType as string
   ] ?? "works at";
 const SOURCE_LABEL = {
@@ -316,7 +316,7 @@ function Effects({
     Boolean
   );
   const edge =
-    s.relationshipType === "partOf"
+    s.relationshipType === "subOrgOf"
       ? `make ${target.label} the parent of ${source.label}`
       : `add ${source.label} employed by ${target.label}${s.role ? ` (${s.role})` : ""}`;
 

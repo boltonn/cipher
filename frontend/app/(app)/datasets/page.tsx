@@ -13,6 +13,7 @@ import {
 import { useDatasetsList } from "@/features/datasets/api";
 import { NewDatasetButton } from "@/features/datasets/components/dataset-admin-actions";
 import { DatasetRequestForm } from "@/features/datasets/components/dataset-create-form";
+import { NewDeckButton } from "@/features/datasets/components/new-deck-button";
 import {
   DatasetsContainer,
   type DatasetsViewMode,
@@ -113,6 +114,7 @@ export default function DatasetSearchPage() {
             </ButtonGroup>
 
             <NewDatasetButton />
+            <NewDeckButton />
 
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
               <DialogTrigger asChild>

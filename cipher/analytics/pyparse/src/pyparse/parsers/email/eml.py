@@ -37,7 +37,14 @@ from loguru import logger
 from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel
-from cipher.schemas.content.email import EmailBase, EmailCategory, EmailClient, MessageState, NamedParticipantDict
+from cipher.schemas.content.email import (
+    EmailBase,
+    EmailCategory,
+    EmailClient,
+    MailingList,
+    MessageState,
+    NamedParticipantDict,
+)
 from cipher.schemas.ingestion.file import FileBase
 from pyparse.children import ChildSink, describe_only
 from pyparse.parsers.email.inline import ContentIdParts, content_id_key, resolve_inline_images
@@ -354,6 +361,43 @@ def _winmail_attachments(winmail: WinmailContent, *, sink: ChildSink) -> list[Fi
     return files
 
 
+_X_ENTRY_RE = re.compile(r"\s*(.*?)\s*<[^>]*>\s*(?:,|$)")
+
+
+def _x_display_name(entry: str) -> str | None:
+    """`Dunton, Heather` -> `Heather Dunton`; `Mark Whitt/DEN/ECT@ENRON` -> `Mark Whitt`; a bare address -> None."""
+    entry = entry.strip().strip("'\"").strip()
+    if "/" in entry and "@" in entry:
+        entry = entry.split("/", 1)[0].strip()
+    if not entry or "@" in entry:
+        return None
+    last, sep, first = entry.partition(",")
+    if sep and first.strip() and "," not in first:
+        return f"{first.strip()} {last.strip()}"
+    return entry
+
+
+def x_header_names(value: str) -> list[str | None]:
+    """Display names from an Exchange / PST export `X-From` / `X-To` / `X-cc` header, in order."""
+    value = " ".join(value.split())
+    if not value:
+        return []
+    entries = _X_ENTRY_RE.findall(value) if "<" in value else value.split(",")
+    return [_x_display_name(entry) for entry in entries]
+
+
+def _fill_missing_names(participants: list[NamedParticipantDict], x_value: str | None) -> None:
+    """Name address-only participants from the matching X- header, only when the two lists line up."""
+    if not x_value or all(p.get("name") for p in participants):
+        return
+    names = x_header_names(x_value)
+    if len(names) != len(participants):
+        return
+    for participant, name in zip(participants, names, strict=True):
+        if name and not participant.get("name"):
+            participant["name"] = name
+
+
 def extract_metadata(msg: Message, *, return_raw_header: bool) -> dict[str, Any]:
     """Header fields (subject, addresses, dates, ids, thread keys, client, state) as `EmailMetadata` input."""
     headers = _decode_all_headers(msg)
@@ -367,6 +411,10 @@ def extract_metadata(msg: Message, *, return_raw_header: bool) -> dict[str, Any]
     out["to"] = _get_addresses(msg, "to")
     out["cc"] = _get_addresses(msg, "cc")
     out["bcc"] = _get_addresses(msg, "bcc")
+    # Exchange / PST exports (Enron) keep the names only in X-From / X-To / X-cc.
+    _fill_missing_names(from_addrs[:1], headers.get("x-from"))
+    for field in ("to", "cc", "bcc"):
+        _fill_missing_names(out[field], headers.get(f"x-{field}"))
 
     if date_str := headers.pop("date", None):
         out["date_sent"] = _parse_date(date_str)
@@ -389,6 +437,8 @@ def extract_metadata(msg: Message, *, return_raw_header: bool) -> dict[str, Any]
         None,
     )
     out["labels"] = [v.strip() for v in headers.get("x-gmail-labels", "").split(",") if v.strip()]
+    mailing_list = MailingList.from_headers(headers)
+    out["mailing_list"] = mailing_list.model_dump() if mailing_list else None
 
     client = EmailClient.detect(headers)
     out["email_client"] = client

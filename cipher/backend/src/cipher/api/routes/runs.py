@@ -7,12 +7,14 @@ only admins queue, cancel or re-run. Users ask for work through GitHub issues
 
 import shlex
 from itertools import groupby
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import AdminUserDep
-from cipher.api.deps.postgres import DatasetDatastoreDep, EnrichmentRunDatastoreDep, UserDatastoreDep
+from cipher.api.deps.datastores import DatasetRepositoryDep, UserRepositoryDep
+from cipher.api.deps.postgres import EnrichmentRunDatastoreDep, UserDatastoreDep
 from cipher.schemas.ingestion.run_plan import (
     CodeVersion,
     PlanRun,
@@ -81,7 +83,7 @@ def _to_run(row) -> PlanRun:
     )
 
 
-async def _to_plans(rows, *, users: UserDatastoreDep) -> list[RunPlan]:
+async def _to_plans(rows, *, users: UserRepositoryDep) -> list[RunPlan]:
     names: dict[str, str | None] = {}
     plans = []
     for plan_id, group in groupby(rows, key=lambda row: row.plan_id):
@@ -112,7 +114,7 @@ async def create_plan(
     plan: RunPlanCreate,
     admin: AdminUserDep,
     runs: EnrichmentRunDatastoreDep,
-    datasets: DatasetDatastoreDep,
+    datasets: DatasetRepositoryDep,
     users: UserDatastoreDep,
 ) -> RunPlan:
     """Queue the steps for the workers, in pipeline order, each waiting for the planned steps it needs."""
@@ -133,9 +135,9 @@ async def list_plans(
     access: DatasetAccessDep,
     runs: EnrichmentRunDatastoreDep,
     users: UserDatastoreDep,
-    dataset_id: str = Query(alias="datasetId"),
-    plan_status_filter: list[RunStatus] | None = Query(default=None, alias="status"),
-    limit: int = Query(default=20, ge=1, le=200),
+    dataset_id: Annotated[str, Query(alias="datasetId")],
+    plan_status_filter: Annotated[list[RunStatus] | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> list[RunPlan]:
     """Newest first: what is queued, running, or recently finished on the dataset."""
     access.require(dataset_id)
@@ -152,6 +154,7 @@ async def cancel_plan(plan_id: str, admin: AdminUserDep, runs: EnrichmentRunData
 
 @router.post("/{run_id}/cancel", summary="Admin: cancel or stop one step", status_code=204)
 async def cancel_run(run_id: str, admin: AdminUserDep, runs: EnrichmentRunDatastoreDep) -> None:
+    """A queued step ends `cancelled`; a running one is stopped by its worker (files done so far are kept)."""
     if not await runs.cancel(run_id=run_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That step isn't queued or running")
 

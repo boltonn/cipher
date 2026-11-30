@@ -48,3 +48,22 @@ class ConfigurationError(CipherError):
     """Raised when configuration is invalid."""
 
     pass
+
+
+class BackendNotImplementedError(CipherError):
+    """A repository, or one of its methods, is not implemented on the configured backend.
+
+    `support` is `planned` (will exist, not built yet) or `unsupported` (deliberately never).
+    """
+
+    def __init__(
+        self, *, repository: str, backend: str, support: str, method: str | None = None, reason: str | None = None
+    ):
+        self.repository = repository
+        self.backend = backend
+        self.method = method
+        self.support = support
+        self.reason = reason
+        target = f"{repository}.{method}" if method else repository
+        self.message = f"{target} is {support} on {backend}, not implemented" + (f": {reason}" if reason else "")
+        super().__init__(self.message)

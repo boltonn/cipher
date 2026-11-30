@@ -15,6 +15,12 @@ export const userService = {
     return data;
   },
 
+  /** Datasets and decks the signed-in user is a member of (admins see every dataset regardless). */
+  getMyDatasetIds: async (): Promise<string[]> => {
+    const { data } = await apiClient.get<string[]>("/users/me/datasets");
+    return data;
+  },
+
   // --- admin only (/admin) ---
   list: async (
     request: UsersRequest,

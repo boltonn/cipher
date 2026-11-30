@@ -6,7 +6,7 @@ batch projection ([[project-entity-text-search]]).
 **Decision.** Chunk search sits behind one `ChunkRetrievalRepository` ABC with
 **two fully-maintained adapters** — Postgres (`chunk` table: text + embedding +
 full-text vector) and Elasticsearch (the existing `text_chunks` index, BM25/kNN,
-its multilingual analyzers). `RETRIEVAL__BACKEND` picks which one answers traffic;
+its multilingual analyzers). `chunk_retrieval` in `DATASTORE__*` picks which one answers traffic;
 neither is a fallback. Entity/selector/multi-hop-graph filtering composes with
 keyword/semantic search **in the same query either way** — for Postgres that's one
 SQL statement (`mention` joined in); for Elasticsearch it's the entity/graph
@@ -284,66 +284,40 @@ RRF (reciprocal rank fusion) of the keyword ordering and the semantic ordering �
 rank-only, so the two score scales don't need calibrating. Two ordered CTEs +
 a join on `chunk.id`, `score = Σ 1/(k + rank_i)`.
 
-## 6. Elasticsearch adapter — built, first-class
+## 6. Elasticsearch adapter — a read model of `chunk`
 
-`ElasticsearchChunkRetrievalRepository` (`elasticsearch/repositories/chunk_retrieval.py`)
-wraps the existing `text_chunks` index (BM25, kNN, RRF hybrid, the multilingual
-analyzers in `mappings/analyzers.py` — unchanged) and satisfies the same ABC as
-the Postgres adapter, including the same `search_text`/`search_semantic`/
-`search_hybrid` shims, so `/search` and the chat agent don't know or care which
-backend answers them.
+`ElasticsearchChunkRetrievalRepository` (`elasticsearch/repositories/chunk_retrieval.py`) searches
+`cipher-chunks` (BM25 over multilingual analyzers, kNN on BBQ-quantized embeddings, RRF hybrid) and
+satisfies the same read interface as the Postgres adapter, including the `search_text` /
+`search_semantic` / `search_hybrid` shims, so `/search` and the chat agent don't know which backend
+answers them.
 
-**Entity / selector / `graph_expand` filtering is resolved live, never
-denormalized onto the chunk doc.** This retires the old `sync-chunk-entities`
-design (an O(files) batch job that didn't scale) without reintroducing it under
-a new name:
+**Chunks are written once, to Postgres.** `embed-text` always writes `chunk` rows (text, spans,
+embedding); `cipher sync-search` projects them into `cipher-chunks` like every other read-model index
+(docs/elasticsearch-read-model.md §6). There is no second write path and no Postgres span mirror.
 
-1. `graph_expand`, if set, resolves via the injected `GraphRepository.traverse()`
-   → a seed-entity-plus-neighbourhood id set (as the Postgres adapter already
-   does for its own `graph_expand`).
-2. Any of `entity_ids` / `entity_types` / `selector_types` / `selector_subtypes` /
-   that graph set gets resolved by `PostgresMentionRepository.chunk_ids_for_filter`
-   — one query against `mention`, driven by an index on `entity_id` /
-   `selector_type` / `chunk_id`, bounded by *how many chunks mention the filter*,
-   not by corpus size — into a concrete chunk-id list.
-3. That list becomes one `{"terms": {"_id": [...]}}` clause, ANDed into the
-   *same* ES query alongside the BM25/kNN/filter clauses (`extra_filter` param
-   added to `search_text`/`search_semantic`/`search_hybrid`) — still one round
-   trip to ES, no second query to merge client-side.
+**Every filter is a term filter on the chunk document.** The projection puts on each chunk what the
+filters read: its mentions' `entity_ids` / `entity_types` / `selector_types` / `selector_subtypes`,
+its file's current `tags` / `source_tags` / `message_states`, its email's `sender_ids` /
+`recipient_ids` / `participant_ids` and its `date_content`. Changes reach the chunk through its change
+time: a mention added, moved or deleted (trigger), a file relabelled, a header changed. Graph
+expansion, entity groups and `mention_values` are file-level (most of a person's mentions are email
+headers, which have no chunk), resolved from `cipher-mentions` into a file-id filter. Semantics match
+the Postgres adapter: every listed entity and every listed type must be mentioned in the chunk.
 
-No ES mapping changes were needed; the old denormalized `entity_ids`/`entity_types`/
-`selector_types`/`selector_subtypes` fields in the mapping are vestigial (a stale
-per-doc filter on them is explicitly stripped before building the ES query, so
-they can't silently reintroduce the staleness bug).
+The old `text_chunks` index (written directly by `embed-text` before the read model) is unused.
 
-**Shared `chunk` substrate, regardless of backend.** `mention.chunk_id` needs
-`chunk` rows to bisect against no matter which store answers search, so this
-adapter also mirrors chunk **identity + spans + text** (never `embedding`) into
-Postgres on every write — `upsert_chunk_spans` (`PostgresChunkRetrievalRepository`,
-`include_embedding=False`). This is the one deliberate write that touches both
-stores, and it's cheap: an id/offsets/text row, not a second copy of the vector
-(the expensive part). `embed_text.py`'s `_chunk_store()` builds this wrapped
-adapter automatically for `backend=elasticsearch`; `upsert_chunks` on either
-adapter always keeps the `chunk` mirror current.
-
-**Bounded filter size.** `chunk_ids_for_filter` caps at `graph_expand_entity_cap`
-(default 10,000). Fine for a specific entity or a graph expansion; a very broad
-category filter (e.g. every `selector_type=email` chunk in a huge dataset) can
-hit the cap and under-filter. The documented upgrade path, if that proves to
-matter at real scale, is denormalizing *only* the broad categorical fields
-(`entity_types`/`selector_types`/`selector_subtypes` — small, bounded value
-spaces) back onto the ES doc via an incremental dirty-chunk-set writer — never
-`entity_ids` (unbounded cardinality, which is exactly what made the old design
-not scale). Not built; no evidence yet that it's needed.
 
 ## 7. Configuration — and staying transparent
 
-`Settings.retrieval` (`RETRIEVAL__*` env vars), **landed**:
+The backend is picked like every other repository's, through the datastore registry
+(`DATASTORE__OVERRIDES='{"chunk_retrieval": "elasticsearch"}'`, docs/elasticsearch-read-model.md §3);
+the old `RETRIEVAL__BACKEND` now fails at startup with that replacement. `Settings.retrieval`
+(`RETRIEVAL__*`) keeps the tuning:
 
 ```python
 class RetrievalConfig(BaseModel):
-    backend: RetrievalBackend = "postgres"  # postgres | elasticsearch
-    text_ranker: TextRanker = "pg_search"  # pg_search | pgroonga | bigm | core
+    text_ranker: TextRanker = "pg_search"  # pg_search | pgroonga | bigm | core (postgres only)
     graph_expand_entity_cap: int = 10_000
 ```
 
@@ -352,13 +326,13 @@ plain PGDG image with nothing added, set `bigm` (one RPM) or `core` (nothing).
 
 Two ways to see what's actually running — the backend should never be a guess:
 
-- **Startup log:** `retrieval backend: postgres (text_ranker=pg_search)`.
+- **Startup log:** `datastore postgres: chunk_retrieval, entity, ...` per backend, then `chunk search text_ranker=pg_search`. `cipher datastores` prints the same.
 - **`GET /api/search/config`** → `RetrievalConfigInfo`: `backend`, configured
   `textRanker`, `textRankerEffective` (downgraded if the extension is absent),
   `installedExtensions`, `graphExpandEntityCap`.
 
-`TextChunkDatastoreDep` (`deps/elasticsearch.py::get_text_chunk_repository`) is a
-factory reading `retrieval.backend`; it opens a Postgres session either way
+`ChunkRetrievalRepositoryDep` (`deps/datastores.py::get_chunk_retrieval_repository`) is a
+factory reading the registry; it opens a Postgres session either way
 (both adapters need one -- entity/graph data always lives there) and yields
 `PostgresChunkRetrievalRepository` or `ElasticsearchChunkRetrievalRepository`,
 both typed as `ChunkRetrievalRepository`. Routes and agent deps depend on the ABC
@@ -381,13 +355,13 @@ configured ranker whose extension is missing downgrades silently, visible at
 |---|---|
 | **P0** | `chunk` table, `mention.chunk_id`, `chunk_id_for` wired into `TextChunk.id`, migration `0019`. |
 | **P1a** | `RetrievalConfig` (`RETRIEVAL__*`), startup log, `GET /search/config`, extension bootstrap. |
-| **P1b** | `chunk.embedding`/`text_tsv` + HNSW/GIN/BM25 indexes (migration `0023`); `RetrievalQuery`/`GraphExpand` schema; `ChunkRetrievalRepository` ABC; `PostgresChunkRetrievalRepository`; embed pipeline writes `chunk` rows; `TextChunkDatastoreDep` factory. |
+| **P1b** | `chunk.embedding`/`text_tsv` + HNSW/GIN/BM25 indexes (migration `0023`); `RetrievalQuery`/`GraphExpand` schema; `ChunkRetrievalRepository` ABC; `PostgresChunkRetrievalRepository`; embed pipeline writes `chunk` rows; chunk-store dependency factory (now `ChunkRetrievalRepositoryDep`). |
 | **P2** | `mention.chunk_id` set inline at extraction time (`_assign_chunk_ids`, works for either backend); `embed-text` re-anchors any mention without one when it finishes; `graph_expand` agent tool (now `search_passages(entity_id, connected_hops)`; correspondence filters + `count_emails` added 2026-09-29). |
 | **P3** | Re-embedded `rag` into Postgres end-to-end; found and fixed real bugs under real load (§10); `ElasticsearchChunkRetrievalRepository` built to the same ABC, live-resolved entity/graph filtering (§6), validated against a live ES cluster; both backends now switch with one setting. |
 
 Switching backends is a **re-embed**, not a migration: reset the `TEXT_EMBEDDING`
 enrichment for the dataset (clears its old chunks / the enrichment record, not
-`extracted_text`), flip `RETRIEVAL__BACKEND`, re-run `embed-text`. Both backends'
+`extracted_text`), move `chunk_retrieval` in `DATASTORE__OVERRIDES`, re-run `embed-text`. Both backends'
 `chunk`-table span mirror means `mention.chunk_id` doesn't need re-extraction —
 the end of `embed-text` (set-based) catches anything the inline assignment
 missed.
@@ -434,16 +408,11 @@ first (keyword/semantic/hybrid); **not** fine for browse, where nothing narrows
 first — measured 770–886 ms at 136k chunks, an approach that gets *linearly
 worse* as the dataset grows, the wrong shape for a 1M-file target.
 
-Fix: browse now resolves `entity_ids`/`entity_types`/`selector_types`/
-`selector_subtypes`/`graph_expand` via the **same** `PostgresMentionRepository
-.chunk_ids_for_filter` the Elasticsearch adapter uses (§6) — one index-driven
-scan of `mention` bounded by *how many chunks match the filter*, not by corpus
-size — into a concrete id list, then `c.id = ANY(...)` (PK-indexed) before the
-date-sort + limit. Result: 80–110 ms, same correctness (verified: identical
-255-file result set before and after). This is also why the id-list resolve
-uses `graph_expand_entity_cap` (10,000), not the small `pool` size, as its
-cap — capping at `pool` first would silently return an arbitrary, not
-most-recent, slice once an entity's mention count exceeds the pool.
+Fix: browse resolves `entity_ids` / `entity_types` / `selector_types` / `selector_subtypes` with one
+uncorrelated `c.id IN (SELECT chunk_id FROM mention ... GROUP BY chunk_id HAVING ...)` (the same
+must-match-every-filter rule as the search path's `EXISTS` clauses), driven by the mention indexes and
+bounded by how many mentions match, not by corpus size, before the date-sort + limit. Uncapped: an
+earlier version resolved to at most 10,000 chunk ids and undercounted broad filters.
 
 **Takeaway for future query paths:** a correlated per-row subquery against
 `mention` is only cheap once something upstream has already narrowed the
@@ -467,11 +436,6 @@ index-driven `mention` scan first instead, the same move both adapters now make.
 - **HNSW build time / `maintenance_work_mem`** at 3–5M rows — a one-time cost
   (minutes to low hours depending on memory), not yet measured end-to-end at
   that row count; `rag`'s ~137k-row build was well under a minute.
-- **`chunk_ids_for_filter`'s cap** (10,000, §6) — fine for a specific entity or
-  a bounded graph expansion; a very broad category filter (every chunk of a
-  common `selector_type` in a 1M-file corpus) can exceed it and under-filter.
-  Denormalizing just the broad categorical fields is the documented, not-yet-built
-  upgrade path if that turns out to matter (§6).
 - **Postgres write throughput at 1M-file embed scale** — `rag`'s ~146k-chunk
   document half took ~4.5 min wall time (dominated by GPU inference, not the DB
   writes); the email half (~128k chunks) similarly GPU-bound. Not yet measured

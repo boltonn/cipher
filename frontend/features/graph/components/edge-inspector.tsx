@@ -134,9 +134,14 @@ function RelationshipBlock({
         {rel.directed ? (
           <ArrowRight size={13} className="shrink-0 text-muted-foreground" />
         ) : (
-          <ArrowLeftRight size={13} className="shrink-0 text-muted-foreground" />
+          <ArrowLeftRight
+            size={13}
+            className="shrink-0 text-muted-foreground"
+          />
         )}
-        <span className="flex-1 truncate text-right font-semibold">{dstName}</span>
+        <span className="flex-1 truncate text-right font-semibold">
+          {dstName}
+        </span>
       </div>
 
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border">
@@ -148,7 +153,9 @@ function RelationshipBlock({
         {active && (
           <div className="flex justify-between gap-2">
             <dt className="text-muted-foreground">active</dt>
-            <dd className="truncate text-right font-medium text-foreground">{active}</dd>
+            <dd className="truncate text-right font-medium text-foreground">
+              {active}
+            </dd>
           </div>
         )}
         {attrEntries.map(([k, v]) => (
@@ -167,7 +174,9 @@ function RelationshipBlock({
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="bg-card px-2 py-2 text-center">
-      <div className="truncate text-sm font-semibold text-foreground">{value}</div>
+      <div className="truncate text-sm font-semibold text-foreground">
+        {value}
+      </div>
       <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
         {label}
       </div>

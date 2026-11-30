@@ -1,6 +1,14 @@
 "use client";
 
-import { EyeOff, Focus, Maximize2, Sparkles, X } from "lucide-react";
+import {
+  EyeOff,
+  Focus,
+  Maximize2,
+  Sparkles,
+  Spline,
+  UsersRound,
+  X,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 interface GraphSelectionBarProps {
@@ -9,6 +17,10 @@ interface GraphSelectionBarProps {
   onIsolate: () => void;
   onHide: () => void;
   onAddSeeds: () => void;
+  /** save the selected people as a group; absent when none are people */
+  onSaveGroup?: () => void;
+  /** with exactly two selected: add a relationship between them */
+  onConnect?: () => void;
   onClear: () => void;
 }
 
@@ -19,11 +31,15 @@ export function GraphSelectionBar({
   onIsolate,
   onHide,
   onAddSeeds,
+  onSaveGroup,
+  onConnect,
   onClear,
 }: GraphSelectionBarProps) {
   return (
     <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-border bg-card/95 p-1 text-xs shadow-xl backdrop-blur-sm">
-      <span className="px-2 font-semibold text-foreground">{count} selected</span>
+      <span className="px-2 font-semibold text-foreground">
+        {count} selected
+      </span>
       <Action icon={Maximize2} onClick={onExpand}>
         Expand
       </Action>
@@ -36,6 +52,16 @@ export function GraphSelectionBar({
       <Action icon={Sparkles} onClick={onAddSeeds}>
         Pin as seeds
       </Action>
+      {onConnect && count === 2 && (
+        <Action icon={Spline} onClick={onConnect}>
+          Add relationship
+        </Action>
+      )}
+      {onSaveGroup && (
+        <Action icon={UsersRound} onClick={onSaveGroup}>
+          Save as group
+        </Action>
+      )}
       <button
         type="button"
         onClick={onClear}

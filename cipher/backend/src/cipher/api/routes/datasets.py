@@ -4,9 +4,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
 
-from cipher.api.deps.access import DatasetAccessDep, DatasetIdDep
+from cipher.api.deps.access import DatasetAccessDep, DatasetIdDep, invalidate_access
 from cipher.api.deps.authentication import AdminOnly, CurrentUserDep
-from cipher.api.deps.elasticsearch import TextChunkDatastoreDep
+from cipher.api.deps.datastores import (
+    ChunkRetrievalRepositoryDep,
+    DatasetProfileRepositoryDep,
+    DatasetRepositoryDep,
+    FileRepositoryDep,
+    UserRepositoryDep,
+)
 from cipher.api.deps.github import GithubClientDep, OptionalGithubClientDep
 from cipher.api.deps.postgres import (
     CommentDatastoreDep,
@@ -20,16 +26,18 @@ from cipher.api.deps.postgres import (
 )
 from cipher.api.services.enrichment_estimator import build_dataset_estimates
 from cipher.api.services.search_assist import brief as write_brief
-from cipher.schemas._base.exceptions import EntityNotFoundError
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.ingestion.dataset import (
     Dataset,
     DatasetCreate,
+    DatasetKind,
     DatasetPublic,
     DatasetsRequest,
     DatasetStagingSummary,
     DatasetStatsRequest,
     DatasetStatsResponse,
     DatasetUpdate,
+    DeckCreate,
     PaginatedDatasetsResponse,
 )
 from cipher.schemas.ingestion.dataset_profile import DatasetProfile
@@ -71,6 +79,21 @@ router = APIRouter(
 async def create_dataset(dataset: DatasetCreate, datastore: DatasetDatastoreDep) -> Dataset:
     """Admin: create a new dataset (everyone else files a dataset request)."""
     return await datastore.add_dataset(dataset)
+
+
+@router.post("/decks", summary="Create a deck", response_model=Dataset, response_model_by_alias=True)
+async def create_deck(
+    deck: DeckCreate, user: CurrentUserDep, datastore: DatasetDatastoreDep, users: UserDatastoreDep
+) -> Dataset:
+    """Create a deck (a dataset of curated knowledge, no files); you become its first member."""
+    if await datastore.get_by_name(deck.name) is not None:
+        raise EntityAlreadyExistsError("Dataset", "name", deck.name)
+    created = await datastore.add_dataset(
+        DatasetCreate(name=deck.name, description=deck.description, kind=DatasetKind.DECK)
+    )
+    await users.grant_dataset_access(user_id=user.id, dataset_ids=[created.id])
+    invalidate_access(user_id=user.id)
+    return created
 
 
 # Briefs for multi-dataset selections (in memory, lost on restart); a single dataset's is saved on its profile row.
@@ -310,7 +333,7 @@ async def regenerate_dataset_brief(
 )
 async def get_dataset_profile(
     access: DatasetAccessDep,
-    datastore: DatasetProfileDatastoreDep,
+    datastore: DatasetProfileRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
 ) -> DatasetProfile:
     """Merged precomputed profiles; datasets never profiled are listed in `unprofiledDatasetIds`."""
@@ -323,10 +346,10 @@ async def get_dataset_profile(
     response_model=DatasetPublic,
     response_model_by_alias=True,
 )
-async def get_dataset_by_id(id: str, access: DatasetAccessDep, datastore: DatasetDatastoreDep) -> DatasetPublic:
+async def get_dataset_by_id(id: str, access: DatasetAccessDep, datastore: DatasetRepositoryDep) -> DatasetPublic:
     """A dataset you're a member of, or a discoverable one (with `hasAccess=false`, nothing else opens)."""
     dataset = await datastore.get_dataset_by_id(dataset_id=id)
-    has_access = access.allows(id)
+    has_access = access.can_read(id)
     if dataset is None or not (has_access or dataset.is_discoverable):
         access.require(id)
         raise EntityNotFoundError(entity_name="Dataset", identifier=id)
@@ -340,10 +363,11 @@ async def get_dataset_by_id(id: str, access: DatasetAccessDep, datastore: Datase
     response_model_by_alias=True,
 )
 async def get_datasets(
-    params: Annotated[DatasetsRequest, Depends()], access: DatasetAccessDep, datastore: DatasetDatastoreDep
+    params: Annotated[DatasetsRequest, Depends()], access: DatasetAccessDep, datastore: DatasetRepositoryDep
 ):
-    """Datasets you're a member of plus discoverable ones (`hasAccess` tells them apart), paginated."""
-    return await datastore.get_datasets(request=params, accessible_ids=access.dataset_ids)
+    """Datasets you're a member of, open ones and discoverable ones (`hasAccess` tells them apart), paginated."""
+    readable = None if access.dataset_ids is None else access.dataset_ids | access.open_ids
+    return await datastore.get_datasets(request=params, accessible_ids=readable)
 
 
 @router.get(
@@ -353,7 +377,7 @@ async def get_datasets(
     response_model_by_alias=True,
     dependencies=[AdminOnly],
 )
-async def get_dataset_users(id: DatasetIdDep, user_datastore: UserDatastoreDep) -> list[User]:
+async def get_dataset_users(id: DatasetIdDep, user_datastore: UserRepositoryDep) -> list[User]:
     """Admin: users with explicit membership in a dataset (admins can see it too, without being listed)."""
     return await user_datastore.get_dataset_users(dataset_id=id)
 
@@ -367,7 +391,7 @@ async def get_dataset_users(id: DatasetIdDep, user_datastore: UserDatastoreDep) 
 async def get_dataset_stats(
     id: DatasetIdDep,
     params: Annotated[DatasetStatsRequest, Depends()],
-    datastore: DatasetDatastoreDep,
+    datastore: DatasetRepositoryDep,
 ):
     """Get a dataset's file stats: totals, filetype breakdowns, and a load-time histogram."""
     if await datastore.get_dataset_by_id(dataset_id=id) is None:
@@ -381,7 +405,7 @@ async def get_dataset_stats(
     response_model=DatasetStagingSummary,
     response_model_by_alias=True,
 )
-async def get_dataset_staging(id: DatasetIdDep, datastore: DatasetDatastoreDep):
+async def get_dataset_staging(id: DatasetIdDep, datastore: DatasetRepositoryDep):
     """Staging status + per-`filetype_group` counts/sizes -- the basis for enrichment estimates."""
     if await datastore.get_dataset_by_id(dataset_id=id) is None:
         raise HTTPException(status_code=404, detail=f"Dataset not found: {id}")
@@ -397,7 +421,7 @@ async def get_dataset_staging(id: DatasetIdDep, datastore: DatasetDatastoreDep):
 async def get_dataset_enrichment_estimates(
     id: DatasetIdDep,
     dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileDatastoreDep,
+    file_datastore: FileRepositoryDep,
     enrichment_datastore: EnrichmentDatastoreDep,
     run_datastore: EnrichmentRunDatastoreDep,
     accelerator: RunDevice = RunDevice.CUDA,
@@ -427,8 +451,8 @@ async def get_dataset_enrichment_estimates(
 async def browse_dataset_files(
     id: DatasetIdDep,
     params: Annotated[FileBrowserRequest, Depends()],
-    dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileDatastoreDep,
+    dataset_datastore: DatasetRepositoryDep,
+    file_datastore: FileRepositoryDep,
 ):
     """Browse a dataset's files, optionally scoped to a folder path, paginated (max 100 entries per page)."""
     if await dataset_datastore.get_dataset_by_id(dataset_id=id) is None:
@@ -448,7 +472,7 @@ async def delete_dataset(
     datastore: DatasetDatastoreDep,
     enrichment_datastore: EnrichmentDatastoreDep,
     comment_datastore: CommentDatastoreDep,
-    text_chunk_datastore: TextChunkDatastoreDep,
+    text_chunk_datastore: ChunkRetrievalRepositoryDep,
 ) -> bool:
     """Admin: delete a dataset and everything scoped to it.
 

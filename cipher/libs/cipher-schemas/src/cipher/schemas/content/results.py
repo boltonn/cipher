@@ -21,6 +21,13 @@ class MonthCount(BaseModel):
     files: int
 
 
+class CaptureMonths(BaseModel):
+    """Photos per month they were taken (EXIF), oldest first, and how many have no capture date."""
+
+    months: list[MonthCount] = Field(default_factory=list)
+    undated: int = 0
+
+
 class ResultShape(BaseModel):
     """How a result set is spread: content-date histogram and `filetype_group` mix.
 

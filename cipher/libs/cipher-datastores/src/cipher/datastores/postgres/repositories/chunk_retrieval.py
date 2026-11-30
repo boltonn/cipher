@@ -25,7 +25,10 @@ from cipher.datastores.postgres.repositories.mention import (
     PostgresMentionRepository,
     correspondence_predicates,
 )
+from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
 from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.postgres.vectors import candidates_sql, quantized_index_sql
+from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.content.document import ScoredDocumentTextChunk
 from cipher.schemas.content.email import ScoredEmailTextChunk
@@ -41,7 +44,7 @@ from cipher.schemas.content.search import (
 )
 
 _BM25_INDEX = "ix_chunk_text_bm25"
-_HNSW_INDEX = "ix_chunk_embedding_hnsw"
+_HNSW_INDEX = "ix_chunk_embedding_bq"
 _TSV_INDEX = "ix_chunk_text_tsv"
 # Search indexes are dropped before a bulk embed and rebuilt after -- HNSW and
 # pg_search both maintain internal structures that don't survive a killed write
@@ -78,7 +81,7 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
 
-def _scored_chunk(row: dict, meta: dict, score: float, mention_spans: list[MentionSpan]):
+def scored_chunk(row: dict, meta: dict, score: float, mention_spans: list[MentionSpan]):
     """Rebuild a Scored{Document,Email}TextChunk from a `chunk` row + `extracted_text.metadata`."""
     common = dict(
         id=row["id"],
@@ -167,8 +170,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         if not await self._index_exists(_HNSW_INDEX):
             await self.session.execute(
                 sa_text(
-                    f"CREATE INDEX {_HNSW_INDEX} ON chunk USING hnsw (embedding vector_cosine_ops) "
-                    "WITH (m = 16, ef_construction = 64)"
+                    quantized_index_sql(_HNSW_INDEX, table="chunk", column="embedding", dims=CHUNK_EMBEDDING_DIMENSION)
                 )
             )
             await self.session.commit()
@@ -525,6 +527,40 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 )
         return out
 
+    @staticmethod
+    def _mentioned_chunks_sql(f, p: dict) -> str | None:  # noqa: ANN001 -- ChunkFilters
+        """Chunks mentioning every listed entity and an entity / selector type of each list (as `_mention_sql`).
+
+        Uncorrelated, for browse: one pass over the matching mentions instead of a per-chunk `EXISTS`.
+        """
+        lists = [
+            ("entity_type", f.entity_types),
+            ("selector_type", f.selector_types),
+            ("selector_subtype", f.selector_subtypes),
+        ]
+        if not f.entity_ids and not any(values for _, values in lists):
+            return None
+        wanted, having = [], []
+        if f.entity_ids:
+            p["browse_entity_ids"] = list(f.entity_ids)
+            p["browse_entity_n"] = len(set(f.entity_ids))
+            wanted.append("m.entity_id = ANY(cast(:browse_entity_ids as text[]))")
+            having.append(
+                "count(DISTINCT m.entity_id) FILTER (WHERE m.entity_id = ANY(cast(:browse_entity_ids as text[]))) "
+                "= :browse_entity_n"
+            )
+        for field, values in lists:
+            if values:
+                key = f"browse_{field}"
+                p[key] = [v.upper() for v in values]  # mention enum cols store member NAMES
+                wanted.append(f"m.{field} = ANY(cast(:{key} as text[]))")
+                having.append(f"bool_or(m.{field} = ANY(cast(:{key} as text[])))")
+        scope = " AND m.dataset_id = :dataset_id" if f.dataset_id else ""
+        return (
+            f"SELECT m.chunk_id FROM mention m WHERE m.chunk_id IS NOT NULL{scope} AND ({' OR '.join(wanted)}) "
+            f"GROUP BY m.chunk_id HAVING {' AND '.join(having)}"
+        )
+
     def _mention_sql(self, q: RetrievalQuery, p: dict) -> list[str]:
         f = q.filters
         out: list[str] = self._file_sql(q, p)
@@ -672,11 +708,22 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         pool = max(_MIN_POOL, (query.offset + query.limit) * 10)
         p["pool"] = pool
         scope = self._index_scope(query, p)
+        shortlist = ""
         if has_vec:
             # HNSW otherwise stops at `hnsw.ef_search` (40) rows, starving the pool
             # and any filter applied alongside it; iterative scan (pgvector 0.8+)
-            # keeps walking the graph until LIMIT is met.
+            # keeps walking the graph until LIMIT is met. The graph is over binary
+            # codes; the pool is re-ranked exactly from that shortlist (`postgres/vectors.py`).
             await self.session.execute(sa_text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+            p["candidates"] = pool * vector_search().chunk_oversample
+            shortlist = candidates_sql(
+                table="chunk",
+                alias="c",
+                column="embedding",
+                dims=CHUNK_EMBEDDING_DIMENSION,
+                scope=scope,
+                query_param="qvec",
+            )
 
         # Stage A -- candidates (id, score). Only index-safe scope filters here:
         # pg_search rejects a custom-scan query with correlated mention subqueries.
@@ -694,25 +741,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         browse = not has_text and not has_vec
         if browse:
             f = query.filters
-            browse_ids = None
-            if f.entity_ids or f.entity_types or f.selector_types or f.selector_subtypes:
-                # Not `pool`: this resolves the *whole* matching set (up to the
-                # cap) so the subsequent ORDER BY date DESC LIMIT pool picks the
-                # true most-recent matches -- capping at `pool` here first would
-                # silently return an arbitrary (not most-recent) slice for an
-                # entity with more mentions than the candidate pool size.
-                browse_ids = await self.mentions.chunk_ids_for_filter(
-                    dataset_id=f.dataset_id,
-                    entity_ids=f.entity_ids,
-                    entity_types=f.entity_types,
-                    selector_types=f.selector_types,
-                    selector_subtypes=f.selector_subtypes,
-                    limit=self.graph_expand_entity_cap,
-                )
             browse_where = " AND ".join([scope, *self._file_sql(query, p)])
-            if browse_ids is not None:
-                p["browse_ids"] = browse_ids
-                browse_where += " AND c.id = ANY(cast(:browse_ids as text[]))"
+            if mentioned := self._mentioned_chunks_sql(f, p):
+                browse_where += f" AND c.id IN ({mentioned})"
             # Newest content first (email date_sent / document authored date), not ingest time.
             cand = (
                 f"SELECT c.id, (:pool - row_number() OVER (ORDER BY c.date_content DESC NULLS LAST, "
@@ -727,13 +758,14 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         elif mode == RetrievalMode.SEMANTIC:
             cand = (
                 f"SELECT c.id, 1 - (c.embedding <=> CAST(:qvec AS vector)) AS score FROM chunk c "
-                f"WHERE {scope} AND c.embedding IS NOT NULL "
+                f"WHERE {scope} AND c.embedding IS NOT NULL AND c.id IN ({shortlist}) "
                 f"ORDER BY c.embedding <=> CAST(:qvec AS vector) LIMIT :pool"
             )
         else:  # hybrid RRF of the two candidate orderings
             sem = (
                 f"SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> CAST(:qvec AS vector)) AS r FROM chunk c "
-                f"WHERE {scope} AND c.embedding IS NOT NULL ORDER BY c.embedding <=> CAST(:qvec AS vector) LIMIT :pool"
+                f"WHERE {scope} AND c.embedding IS NOT NULL AND c.id IN ({shortlist}) "
+                f"ORDER BY c.embedding <=> CAST(:qvec AS vector) LIMIT :pool"
             )
             if has_text:
                 kw = (
@@ -749,7 +781,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             else:
                 cand = (
                     f"SELECT c.id, 1 - (c.embedding <=> CAST(:qvec AS vector)) AS score FROM chunk c "
-                    f"WHERE {scope} AND c.embedding IS NOT NULL "
+                    f"WHERE {scope} AND c.embedding IS NOT NULL AND c.id IN ({shortlist}) "
                     f"ORDER BY c.embedding <=> CAST(:qvec AS vector) LIMIT :pool"
                 )
 
@@ -847,7 +879,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             top = chunk_rows[0]
             capped = sorted(chunk_rows[:_MAX_CHUNKS_PER_FILE], key=lambda c: c["chunk_index"])
             scored = [
-                _scored_chunk(cr, meta_by_file.get(file_id, {}), cr["score"], mention_spans.get(cr["id"], []))
+                scored_chunk(cr, meta_by_file.get(file_id, {}), cr["score"], mention_spans.get(cr["id"], []))
                 for cr in capped
             ]
             results.append(

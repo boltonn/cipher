@@ -6,6 +6,7 @@ from loguru import logger
 from setfitcv.api.deps import ImageEmbeddingModelDep, model_lifespan
 
 from cipher.api.deps.access import DatasetAccessDep, require_content_access
+from cipher.api.deps.datastores import FileRepositoryDep, ImageRepositoryDep
 from cipher.api.deps.postgres import (
     FileDatastoreDep,
     ImageDatastoreDep,
@@ -42,14 +43,14 @@ router = APIRouter(
     summary="Get the distinct file types present among images",
     response_model=list[str],
 )
-async def get_image_filetypes(access: DatasetAccessDep, datastore: ImageDatastoreDep):
+async def get_image_filetypes(access: DatasetAccessDep, datastore: ImageRepositoryDep):
     """Get the distinct set of file types present among images in the user's datasets."""
     return await datastore.get_filetypes(datasets=access.scope(None))
 
 
 @router.get("/{id}", summary="Get image by ID", response_model=Image)
 async def get_image_by_id(
-    id: str, access: DatasetAccessDep, file_datastore: FileDatastoreDep, datastore: ImageDatastoreDep
+    id: str, access: DatasetAccessDep, file_datastore: FileRepositoryDep, datastore: ImageRepositoryDep
 ):
     """Get a single image by its ID."""
     await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
@@ -65,7 +66,7 @@ async def get_image_by_id(
     response_model=list[File],
     response_model_by_alias=True,
 )
-async def get_image_files(id: str, access: DatasetAccessDep, datastore: ImageDatastoreDep):
+async def get_image_files(id: str, access: DatasetAccessDep, datastore: ImageRepositoryDep):
     """List every file whose content is this image (matched on sha256), in datasets the user can see."""
     files = [f for f in await datastore.get_files_for_image(image_id=id) if access.allows(f.dataset_id)]
     if not files:
@@ -75,7 +76,7 @@ async def get_image_files(id: str, access: DatasetAccessDep, datastore: ImageDat
 
 @router.get("/{id}/view", summary="Download image by ID")
 async def download_image_by_id(
-    id: str, access: DatasetAccessDep, file_datastore: FileDatastoreDep, datastore: ImageDatastoreDep
+    id: str, access: DatasetAccessDep, file_datastore: FileRepositoryDep, datastore: ImageRepositoryDep
 ):
     """Download a single image by its ID."""
     await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
@@ -98,8 +99,8 @@ async def similarity_search_images_by_id(
     # parsed from repeated query params -- Depends() silently drops them.
     params: Annotated[ImageSimilaritySearchParameters, Query()],
     access: DatasetAccessDep,
-    file_datastore: FileDatastoreDep,
-    datastore: ImageDatastoreDep,
+    file_datastore: FileRepositoryDep,
+    datastore: ImageRepositoryDep,
 ):
     """Get all images, optionally filtered by a search query, with pagination."""
     await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
@@ -126,7 +127,7 @@ async def similarity_search_images_by_id(
 async def similarity_search_images_by_text(
     params: TextImageKnnSearchRequest,
     access: DatasetAccessDep,
-    datastore: ImageDatastoreDep,
+    datastore: ImageRepositoryDep,
     model: ImageEmbeddingModelDep,
 ):
     """Get all images, optionally filtered by a search query, with pagination."""
@@ -150,7 +151,7 @@ async def similarity_search_images_by_text(
 async def get_images(
     params: BaseImageSearchParameters,
     access: DatasetAccessDep,
-    datastore: ImageDatastoreDep,
+    datastore: ImageRepositoryDep,
 ):
     """Get all images, optionally filtered by a search query, with pagination."""
     params.datasets = access.scope(params.datasets)
@@ -167,7 +168,7 @@ async def similarity_search_images_by_upload(
     file: UploadFile,
     params: ImageSimilaritySearchFormParametersDep,
     access: DatasetAccessDep,
-    datastore: ImageDatastoreDep,
+    datastore: ImageRepositoryDep,
     model: ImageEmbeddingModelDep,
 ):
     """Get all images, optionally filtered by a search query, with pagination."""
@@ -258,7 +259,7 @@ async def delete_image(
 async def test_similarity_search_images_by_upload(
     file: UploadFile,
     access: DatasetAccessDep,
-    image_datastore: ImageDatastoreDep,
+    image_datastore: ImageRepositoryDep,
     model: ImageEmbeddingModelDep,
 ):
     """Get all images, optionally filtered by a search query, with pagination."""

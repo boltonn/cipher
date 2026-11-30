@@ -214,7 +214,7 @@ function EditEntityForm({
                 />
               </FieldRow>
             </div>
-            <FieldRow label="Part of (parent organization)">
+            <FieldRow label="Parent organization">
               <div className="flex items-center gap-2">
                 <EntityPicker
                   value={parent?.id}

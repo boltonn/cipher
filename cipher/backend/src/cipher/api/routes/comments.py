@@ -3,9 +3,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, require_content_access
+from cipher.api.deps.datastores import (
+    CommentRepositoryDep,
+    EntityRepositoryDep,
+    FileRepositoryDep,
+)
 from cipher.api.deps.postgres import CommentDatastoreDep, EntityDatastoreDep, FileDatastoreDep
-from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
-from cipher.datastores.postgres.repositories.file import PostgresFileRepository
+from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.file import FileRepository
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.interaction.comment import (
     Comment,
@@ -33,8 +38,8 @@ async def _require_commentable(
     commentable_type: CommentableType,
     commentable_id: str,
     access: DatasetAccess,
-    file_datastore: PostgresFileRepository,
-    entity_datastore: PostgresEntityRepository,
+    file_datastore: FileRepository,
+    entity_datastore: EntityRepository,
 ) -> None:
     """The thing being commented on must exist; dataset content (a dataset, file or image) must be accessible.
 
@@ -54,7 +59,7 @@ async def _require_commentable(
         await require_content_access(sha256s=[commentable_id], access=access, file_datastore=file_datastore)
 
 
-async def _own_comment(id: str, access: DatasetAccessDep, datastore: CommentDatastoreDep) -> Comment:
+async def _own_comment(id: str, access: DatasetAccessDep, datastore: CommentRepositoryDep) -> Comment:
     """Guard for `{id}`: only the author (or an admin) may change a comment."""
     comment = await datastore.get_comment_by_id(comment_id=id)
     if comment is None:
@@ -93,9 +98,9 @@ async def create_comment(
 async def get_comments(
     params: Annotated[CommentQueryParams, Depends()],
     access: DatasetAccessDep,
-    datastore: CommentDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
+    datastore: CommentRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    entity_datastore: EntityRepositoryDep,
 ):
     """Get all comments on a resource, oldest first."""
     await _require_commentable(

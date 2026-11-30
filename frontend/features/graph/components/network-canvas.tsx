@@ -4,7 +4,10 @@ import type {
   GraphNodeType,
   RelationshipType,
 } from "@/features/entities/types";
-import type { ColorMode, SizeMode } from "@/features/graph/hooks/use-graph-explore";
+import type {
+  ColorMode,
+  SizeMode,
+} from "@/features/graph/hooks/use-graph-explore";
 import type {
   BuiltNetwork,
   EdgeRelationship,
@@ -18,10 +21,18 @@ import {
 import { pathEdgeKeys } from "@/features/graph/lib/graph-analytics";
 import { createLiveLayout } from "@/features/graph/lib/graph-layouts";
 import { makeGraphPrograms } from "@/features/graph/lib/graph-programs";
-import { edgeInWindow, type TimeWindow } from "@/features/graph/lib/time-window";
+import {
+  edgeInWindow,
+  type TimeWindow,
+} from "@/features/graph/lib/time-window";
 import { useTheme } from "@/providers/theme-provider";
 import { downloadAsPNG } from "@sigma/export-image";
-import { Minus, Plus, Scan } from "lucide-react";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Keyboard, Minus, Plus, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Sigma from "sigma";
 
@@ -41,15 +52,15 @@ const DRAG_THRESHOLD = 4;
 const FORCE_LABEL_NEIGHBOURS = 40;
 /** Fit never zooms in past this, so one visible node doesn't fill the canvas. */
 const MIN_FIT_RATIO = 0.35;
-/** Fit margins (px). Labels sit to the right of their node; the legend and hint sit along the bottom. */
-const FIT_PADDING = { left: 70, right: 230, top: 60, bottom: 140 };
-/** Width the page's inspector overlays on the right edge of the canvas. */
-const INSPECTOR_WIDTH = 300;
+/** Fit margins (px). Labels sit to the right of their node; the controls button sits bottom left. */
+const FIT_PADDING = { left: 50, right: 150, top: 50, bottom: 60 };
 /** Sigma's edge picking is exact-pixel on ~1px lines; probe a small ring around the pointer instead. */
 const EDGE_PICK_OFFSETS = [0, 2, 4].flatMap((r) =>
   r === 0
     ? [[0, 0]]
-    : [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => [dx * r, dy * r])).filter(([dx, dy]) => dx || dy)
+    : [-1, 0, 1]
+        .flatMap((dx) => [-1, 0, 1].map((dy) => [dx * r, dy * r]))
+        .filter(([dx, dy]) => dx || dy)
 );
 
 export type LabelsMode = "all" | "hover" | "off";
@@ -72,7 +83,7 @@ export interface NetworkCanvasProps {
   timeWindow: TimeWindow | null;
   /** ctrl/cmd/shift-click selection for bulk actions */
   multiIds: ReadonlySet<string>;
-  /** empty = all types visible */
+  /** the kinds of node drawn (empty = none) */
   visibleTypes: GraphNodeType[];
   /** empty = all relationship types visible */
   visibleRelTypes: RelationshipType[];
@@ -97,6 +108,8 @@ export interface NetworkCanvasProps {
   onDragEnd: (id: string, pos: { x: number; y: number }) => void;
   /** double-click a node to pull its neighbours */
   onExpand: (id: string) => void;
+  /** which view's mouse and keyboard controls to list (default: seeds) */
+  controls?: "seeds" | "communities";
 }
 
 interface CanvasState {
@@ -118,9 +131,13 @@ interface CanvasState {
   pathEdges: ReadonlySet<string>;
 }
 
-function isNodeVisible(s: CanvasState, node: string, attrs: Record<string, unknown>) {
+function isNodeVisible(
+  s: CanvasState,
+  node: string,
+  attrs: Record<string, unknown>
+) {
   if (s.hiddenIds.has(node) || s.timeHiddenIds.has(node)) return false;
-  return !s.visibleTypes.length || s.visibleTypes.includes(attrs.entityType as GraphNodeType);
+  return s.visibleTypes.includes(attrs.entityType as GraphNodeType);
 }
 
 /** Frame the visible nodes. Positions come from graph attributes, not sigma's
@@ -133,7 +150,10 @@ function fitVisible(sigma: Sigma, s: CanvasState, animate = true) {
   let maxY = -Infinity;
   sigma.getGraph().forEachNode((node, attrs) => {
     if (!isNodeVisible(s, node, attrs)) return;
-    const p = sigma.graphToViewport({ x: attrs.x as number, y: attrs.y as number });
+    const p = sigma.graphToViewport({
+      x: attrs.x as number,
+      y: attrs.y as number,
+    });
     minX = Math.min(minX, p.x);
     minY = Math.min(minY, p.y);
     maxX = Math.max(maxX, p.x);
@@ -170,7 +190,7 @@ function revealNode(sigma: Sigma, node: string) {
   const margin = 40;
   if (
     p.x >= margin &&
-    p.x <= width - INSPECTOR_WIDTH - margin &&
+    p.x <= width - margin &&
     p.y >= margin &&
     p.y <= height - margin
   )
@@ -203,6 +223,7 @@ export function NetworkCanvas({
   onNodeContextMenu,
   onDragEnd,
   onExpand,
+  controls = "seeds",
 }: NetworkCanvasProps) {
   const { resolvedTheme } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -210,14 +231,22 @@ export function NetworkCanvas({
   const [sigmaInstance, setSigmaInstance] = useState<Sigma | null>(null);
   const hoveredRef = useRef<string | null>(null);
   const hoveredEdgeRef = useRef<string | null>(null);
-  const dragRef = useRef<{ node: string; x: number; y: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{
+    node: string;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
   const justDraggedRef = useRef(false);
   const clickedOnCanvasRef = useRef(false);
   // Where the last fit left the camera: if it is still there on a resize, the
   // user hasn't panned or zoomed, so the view is refitted to the new size.
-  const lastFitRef = useRef<{ x: number; y: number; ratio: number } | null>(null);
+  const lastFitRef = useRef<{ x: number; y: number; ratio: number } | null>(
+    null
+  );
   const fit = (sigma: Sigma, animate = true) => {
-    lastFitRef.current = fitVisible(sigma, stateRef.current, animate) ?? lastFitRef.current;
+    lastFitRef.current =
+      fitVisible(sigma, stateRef.current, animate) ?? lastFitRef.current;
   };
 
   const stateRef = useRef<CanvasState>({
@@ -327,7 +356,11 @@ export function NetworkCanvas({
     const edgeColor = blendColor(mutedColor, background, 0.65);
     const dimColor = blendColor(mutedColor, background, 0.22);
     // flattened to rgb(): sigma can't parse the oklch() the token resolves to and paints black
-    const pathColor = blendColor(resolveColor("--primary", "#7c9cff"), background, 1);
+    const pathColor = blendColor(
+      resolveColor("--primary", "#7c9cff"),
+      background,
+      1
+    );
     const { nodeProgramClasses, edgeProgramClasses } = makeGraphPrograms();
 
     const nodeVisible = (node: string, attrs: Record<string, unknown>) =>
@@ -358,6 +391,8 @@ export function NetworkCanvas({
       edgeLabelColor: { color: mutedColor },
       defaultNodeType: "entity",
       defaultEdgeType: "straight",
+      // docked side panels can leave the container 0px wide for a frame; the ResizeObserver refreshes it
+      allowInvalidContainer: true,
       defaultEdgeColor: edgeColor,
       minEdgeThickness: 1,
       enableEdgeEvents: true,
@@ -482,7 +517,11 @@ export function NetworkCanvas({
         if (!focus || !graph.hasNode(focus)) return { ...data, label: "" };
         if (graph.hasExtremity(edge, focus)) {
           const crowded = graph.degree(focus) > FORCE_LABEL_NEIGHBOURS;
-          return { ...data, forceLabel: !crowded, label: crowded ? "" : data.label };
+          return {
+            ...data,
+            forceLabel: !crowded,
+            label: crowded ? "" : data.label,
+          };
         }
         // dimmed, not hidden: the rest of the graph stays visible and clickable
         return { ...data, color: dimColor, label: "", zIndex: 0 };
@@ -498,7 +537,8 @@ export function NetworkCanvas({
     const container = containerRef.current;
     const rerender = () => renderer.refresh({ skipIndexation: true });
     const setCursor = () => {
-      container.style.cursor = hoveredRef.current || hoveredEdgeRef.current ? "pointer" : "";
+      container.style.cursor =
+        hoveredRef.current || hoveredEdgeRef.current ? "pointer" : "";
     };
     const pick = renderer as unknown as {
       getEdgeAtPoint: (x: number, y: number) => string | null;
@@ -542,7 +582,10 @@ export function NetworkCanvas({
         return;
       }
       const orig = event.original;
-      if ("ctrlKey" in orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey)) {
+      if (
+        "ctrlKey" in orig &&
+        (orig.ctrlKey || orig.metaKey || orig.shiftKey)
+      ) {
         cbRef.current.onToggleMulti(node);
         return;
       }
@@ -596,7 +639,9 @@ export function NetworkCanvas({
         if (hoverTimer) return;
         hoverTimer = window.setTimeout(() => {
           hoverTimer = 0;
-          const edge = hoveredRef.current ? null : edgeNear(pointer.x, pointer.y);
+          const edge = hoveredRef.current
+            ? null
+            : edgeNear(pointer.x, pointer.y);
           if (edge === hoveredEdgeRef.current) return;
           hoveredEdgeRef.current = edge;
           setCursor();
@@ -614,11 +659,13 @@ export function NetworkCanvas({
       event.original.preventDefault();
       event.original.stopPropagation();
       if (!drag.moved) {
-        if (Math.hypot(event.x - drag.x, event.y - drag.y) < DRAG_THRESHOLD) return;
+        if (Math.hypot(event.x - drag.x, event.y - drag.y) < DRAG_THRESHOLD)
+          return;
         drag.moved = true;
         graph.setNodeAttribute(drag.node, "highlighted", true);
         graph.setNodeAttribute(drag.node, "fixed", true);
-        if (!renderer.getCustomBBox()) renderer.setCustomBBox(renderer.getBBox());
+        if (!renderer.getCustomBBox())
+          renderer.setCustomBBox(renderer.getBBox());
       }
       const pos = renderer.viewportToGraph(event);
       graph.setNodeAttribute(drag.node, "x", pos.x);
@@ -640,7 +687,8 @@ export function NetworkCanvas({
     // A release outside the canvas (or one a popup swallowed) must still end the drag.
     window.addEventListener("mouseup", drop);
     const clearHover = () => {
-      if (dragRef.current || (!hoveredRef.current && !hoveredEdgeRef.current)) return;
+      if (dragRef.current || (!hoveredRef.current && !hoveredEdgeRef.current))
+        return;
       hoveredRef.current = null;
       hoveredEdgeRef.current = null;
       setCursor();
@@ -748,13 +796,62 @@ export function NetworkCanvas({
         </CanvasButton>
       </div>
 
-      <p className="pointer-events-none absolute bottom-3 left-3 text-[11px] text-muted-foreground/70">
-        Drag to reposition · click to inspect · ctrl-click to multi-select ·
-        double-click to expand · right-click for actions
-      </p>
+      <div className="absolute bottom-3 left-3">
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label="Mouse and keyboard controls"
+              title="Mouse and keyboard controls"
+              className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-card/80 px-2 text-[11px] text-muted-foreground backdrop-blur-sm transition-colors hover:text-foreground"
+            >
+              <Keyboard size={13} /> Controls
+            </button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="start" className="w-80 p-3">
+            <p className="mb-2 text-xs font-semibold text-foreground">
+              Mouse and keyboard
+            </p>
+            <dl className="space-y-1.5 text-xs">
+              {CONTROLS[controls].map(([keys, action]) => (
+                <div key={keys} className="flex items-baseline gap-3">
+                  <dt className="w-32 shrink-0">
+                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                      {keys}
+                    </kbd>
+                  </dt>
+                  <dd className="text-muted-foreground">{action}</dd>
+                </div>
+              ))}
+            </dl>
+          </PopoverContent>
+        </Popover>
+      </div>
     </div>
   );
 }
+
+/** What the mouse and keyboard do on each view's canvas. */
+const CONTROLS: Record<"seeds" | "communities", [string, string][]> = {
+  seeds: [
+    ["Click", "Inspect a node or a line"],
+    ["Double-click", "Expand: pull in the node's connections"],
+    ["Right-click", "More actions (seed, hide, show selectors…)"],
+    ["Ctrl/⌘ + click", "Add a node to the selection"],
+    ["Ctrl/⌘ + A", "Select every visible node"],
+    ["Esc", "Clear the selection"],
+    ["Drag a node", "Move it; it stays where you drop it"],
+    ["Drag the background", "Pan"],
+    ["Scroll / pinch", "Zoom"],
+  ],
+  communities: [
+    ["Click", "Inspect a node or a line"],
+    ["Double-click", "Use the node as a seed"],
+    ["Drag a node", "Move it"],
+    ["Drag the background", "Pan"],
+    ["Scroll / pinch", "Zoom"],
+  ],
+};
 
 function CanvasButton({
   label,

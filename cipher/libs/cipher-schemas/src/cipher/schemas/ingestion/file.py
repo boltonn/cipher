@@ -202,6 +202,16 @@ class FolderSummary(BaseModel):
     date_last: datetime | None = Field(default=None, description="Latest file date below it")
 
 
+class FolderListing(BaseModel):
+    """One folder's direct subfolders (largest first) and the files sitting directly in it."""
+
+    folders: list[FolderSummary] = Field(default_factory=list, description="Largest subfolders first, up to the limit")
+    folder_count: int = Field(default=0, description="Direct subfolders in all")
+    loose_files: dict[str, int] = Field(
+        default_factory=dict, description="Files directly in the folder, by filetype group"
+    )
+
+
 class FiletypeCoverage(BaseModel):
     """How much of one filetype group is reachable by text search."""
 

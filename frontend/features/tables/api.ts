@@ -1,3 +1,4 @@
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import type {
   FieldTypeOption,
   RelationshipVerbOption,
@@ -53,6 +54,7 @@ function replaceIn(table: TableView | undefined, detail: TableMappingDetail): Ta
 export function useUpdateTableMapping(sha256: string, mappingId: string) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (mapping: TableMapping) => tablesService.updateMapping(mappingId, mapping),
     onSuccess: (detail) => qc.setQueryData(tableKey(sha256), (old: TableView | undefined) => replaceIn(old, detail)),
     onError: () => toast.error("Couldn't save the change"),
@@ -62,6 +64,7 @@ export function useUpdateTableMapping(sha256: string, mappingId: string) {
 export function useVerifyTableMapping(sha256: string, mappingId: string) {
   const qc = useQueryClient();
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: () => tablesService.verifyMapping(mappingId),
     onSuccess: (detail) => {
       qc.setQueryData(tableKey(sha256), (old: TableView | undefined) => replaceIn(old, detail));

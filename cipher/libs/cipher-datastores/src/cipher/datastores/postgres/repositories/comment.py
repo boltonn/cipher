@@ -2,6 +2,7 @@ from sqlalchemy import asc, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from cipher.datastores.base.comment import CommentRepository
 from cipher.datastores.postgres.tables.comment import CommentTable
 from cipher.schemas.interaction.comment import (
     Comment,
@@ -12,7 +13,7 @@ from cipher.schemas.interaction.comment import (
 )
 
 
-class PostgresCommentRepository:
+class PostgresCommentRepository(CommentRepository):
     """Postgres datastore implementation for comments using SQLAlchemy."""
 
     def __init__(self, session: AsyncSession):
@@ -40,7 +41,7 @@ class PostgresCommentRepository:
                 CommentTable.commentable_type == commentable_type,
                 CommentTable.commentable_id == commentable_id,
             )
-            .order_by(asc(CommentTable.date_created))
+            .order_by(asc(CommentTable.date_created), CommentTable.id)
         )
         result = await self.session.execute(stmt)
         comments = result.scalars().all()

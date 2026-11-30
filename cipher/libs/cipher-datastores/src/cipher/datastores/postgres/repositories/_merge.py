@@ -209,7 +209,7 @@ async def _repoint_entity_matches(session: AsyncSession, *, source_id: str, targ
 
 
 async def fold_entity(session: AsyncSession, *, source_id: str, target_id: str) -> dict[str, int]:
-    """Fold entity ``source_id`` into ``target_id``: repoint, keep its names as aliases, delete it.
+    """Fold entity ``source_id`` into ``target_id``: repoint, keep its names and datasets, delete it.
 
     The source's display name and aliases join the target's aliases (and its
     person's, for a person bridge -- `upsert_person_entity` mirrors those), and
@@ -232,7 +232,10 @@ async def fold_entity(session: AsyncSession, *, source_id: str, target_id: str) 
     await session.execute(delete(EntityTable).where(EntityTable.id == source_id))
 
     aliases = _merged_aliases(target.display_name, [*(target.aliases or []), *source_names])
-    await session.execute(update(EntityTable).where(EntityTable.id == target_id).values(aliases=aliases))
+    dataset_ids = list(dict.fromkeys([*target.dataset_ids, *source.dataset_ids]))
+    await session.execute(
+        update(EntityTable).where(EntityTable.id == target_id).values(aliases=aliases, dataset_ids=dataset_ids)
+    )
     if target.person_id:
         person = await session.get(PersonTable, target.person_id)
         if person is not None:

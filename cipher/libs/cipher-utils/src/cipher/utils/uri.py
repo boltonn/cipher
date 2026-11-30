@@ -84,9 +84,11 @@ def local_copy(uri: "str | Path | UPath", *, suffix: str = "") -> Iterator[Path]
     if is_local(found):
         yield Path(found.path)
         return
-    with NamedTemporaryFile(suffix=suffix or "".join(Path(found.name).suffixes), delete=False) as tmp:
-        with found.open("rb") as source:
-            shutil.copyfileobj(source, tmp, 1 << 20)
+    with (
+        NamedTemporaryFile(suffix=suffix or "".join(Path(found.name).suffixes), delete=False) as tmp,
+        found.open("rb") as source,
+    ):
+        shutil.copyfileobj(source, tmp, 1 << 20)
     try:
         yield Path(tmp.name)
     finally:
@@ -129,7 +131,10 @@ async def list_files(
                     continue
                 stat = path.stat()
                 yield FoundFile(
-                    uri=str(path), relative_path=relative, size=stat.st_size, date_modified=_from_timestamp(stat.st_mtime)
+                    uri=str(path),
+                    relative_path=relative,
+                    size=stat.st_size,
+                    date_modified=_from_timestamp(stat.st_mtime),
                 )
         return
 

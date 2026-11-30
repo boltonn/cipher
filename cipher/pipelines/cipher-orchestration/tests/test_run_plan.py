@@ -31,7 +31,9 @@ def test_staging_params_match_load_files():
         assert name in signature.parameters
         if name != "uri":
             cli_default = signature.parameters[name].default
-            assert field.get_default(call_default_factory=True) == (cli_default or ([] if field.annotation == list[str] else None))
+            assert field.get_default(call_default_factory=True) == (
+                cli_default or ([] if field.annotation == list[str] else None)
+            )
 
 
 def test_staging_command():
@@ -60,7 +62,9 @@ def test_dependencies_within_plan():
 
 
 def test_plan_step_validates_parameters():
-    assert PlanStep(step_type="entity_extraction", parameters={"extractor": "gliner"}).parameters["extractor"] == "gliner"
+    assert (
+        PlanStep(step_type="entity_extraction", parameters={"extractor": "gliner"}).parameters["extractor"] == "gliner"
+    )
     with pytest.raises(ValueError):
         PlanStep(step_type="entity_extraction", parameters={"nope": 1})
     with pytest.raises(ValueError):

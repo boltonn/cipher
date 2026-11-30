@@ -1,0 +1,133 @@
+"""Locations on Elasticsearch: the map's points, with their shape as a `geo_shape` for box queries.
+
+Each document is the `Location` Postgres returns (GeoJSON included), plus `search`: the same shape
+indexed for intersection, and whether it is an observed point rather than a gazetteer place.
+"""
+
+from typing import override
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from cipher.datastores.base.location import LocationRepository
+from cipher.datastores.elasticsearch.read_model import (
+    NOT_INDEXED,
+    IndexSpec,
+    bool_query,
+    document,
+    from_source,
+    get_source,
+    search_page,
+    terms,
+)
+from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.postgres.repositories.location import location_from_row
+from cipher.datastores.postgres.tables.location import LocationTable
+from cipher.schemas.graph.location import Location, LocationQuery
+from cipher.schemas.graph.ontology import LocationSource
+from elasticsearch import AsyncElasticsearch
+
+LOCATIONS = IndexSpec(
+    name="locations",
+    properties={
+        "geo_json": NOT_INDEXED,
+        "attributes": NOT_INDEXED,
+        "search": {
+            "properties": {
+                "shape": {"type": "geo_shape", "ignore_malformed": True},
+                "is_observed": {"type": "boolean"},
+            }
+        },
+    },
+)
+
+
+async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
+    rows = (await session.execute(select(LocationTable).where(LocationTable.id.in_(ids)))).scalars().all()
+    docs = []
+    for row in rows:
+        location = location_from_row(row)
+        is_observed = location.source != LocationSource.NAME_MENTION or location.file_id is not None
+        docs.append(
+            (
+                location.id,
+                document(location, shape=location.model_dump(mode="json")["geo_json"], is_observed=is_observed),
+            )
+        )
+    return docs
+
+
+LOCATION_PROJECTION = Projection(
+    spec=LOCATIONS,
+    repository="location",
+    build=_build,
+    all_ids_sql="SELECT id FROM location",
+    dataset_ids_sql="SELECT id FROM location WHERE dataset_id = :dataset_id",
+    changed_sql=("SELECT id FROM location WHERE date_updated > :since",),
+    tables=frozenset({"location"}),
+)
+
+
+class ElasticsearchLocationRepository(LocationRepository):
+    """Location reads over the `cipher-locations` index (and `cipher-files` / `cipher-images` for image links)."""
+
+    def __init__(self, *, client: AsyncElasticsearch):
+        self.client = client
+        self.index = LOCATIONS.alias
+
+    @override
+    async def get_location(self, location_id: str) -> Location | None:
+        source = await get_source(self.client, self.index, location_id)
+        return from_source(source, Location) if source else None
+
+    @override
+    async def query_locations(self, query: LocationQuery) -> list[Location]:
+        filters = [{"term": {"search.is_observed": True}}, *terms("dataset_id", query.dataset_ids or None)]
+        filters += terms("source", [source.value for source in query.sources] or None)
+        filters += terms("category", query.categories or None)
+        if query.bbox is not None:
+            west, south, east, north = query.bbox
+            box = {"type": "envelope", "coordinates": [[west, north], [east, south]]}
+            filters.append({"geo_shape": {"search.shape": {"shape": box, "relation": "intersects"}}})
+        if query.date_from is not None or query.date_to is not None:
+            bounds = {"gte": query.date_from, "lte": query.date_to}
+            filters.append({"range": {"date_recorded": {k: v.isoformat() for k, v in bounds.items() if v is not None}}})
+        found = await search_page(
+            self.client,
+            self.index,
+            query=bool_query(filters=filters),
+            sort=[{"date_recorded": {"order": "desc", "missing": "_last"}}, {"id": "asc"}],
+            page=query.page,
+            limit=query.limit,
+        )
+        return [from_source(source, Location) for source in found.sources]
+
+    @override
+    async def get_categories(self) -> list[str]:
+        response = await self.client.search(
+            index=self.index,
+            query={"term": {"search.is_observed": True}},
+            size=0,
+            aggs={
+                "categories": {
+                    "terms": {"field": "category", "size": 65_536, "order": [{"_count": "desc"}, {"_key": "asc"}]}
+                }
+            },
+        )
+        return [b["key"] for b in response["aggregations"]["categories"]["buckets"]]
+
+    @override
+    async def image_ids_for_files(self, file_ids: list[str]) -> dict[str, str]:
+        from cipher.datastores.elasticsearch.repositories.file import FILES
+        from cipher.datastores.elasticsearch.repositories.image import IMAGES
+
+        wanted = sorted({file_id for file_id in file_ids if file_id})
+        if not wanted:
+            return {}
+        files = await self.client.mget(index=FILES.alias, ids=wanted, source_includes=["sha256"])
+        hashes = {doc["_id"]: doc["_source"]["sha256"] for doc in files["docs"] if doc.get("found")}
+        if not hashes:
+            return {}
+        images = await self.client.mget(index=IMAGES.alias, ids=sorted(set(hashes.values())), source=False)
+        found = {doc["_id"] for doc in images["docs"] if doc.get("found")}
+        return {file_id: sha256 for file_id, sha256 in hashes.items() if sha256 in found}

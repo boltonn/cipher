@@ -4,6 +4,7 @@ from sqlalchemy import asc, delete, desc, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.face_match import FaceMatchRepository
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -21,7 +22,7 @@ from cipher.schemas.identity.face_match import (
 )
 
 
-class PostgresFaceMatchRepository:
+class PostgresFaceMatchRepository(FaceMatchRepository):
     """Postgres datastore implementation for candidate face-to-person matches."""
 
     def __init__(self, session: AsyncSession):
@@ -101,7 +102,9 @@ class PostgresFaceMatchRepository:
         data_stmt = (
             select(FaceMatchTable)
             .where(*filters)
-            .order_by(desc(sort_column) if request.sort_order == SortOrder.DESC else asc(sort_column))
+            .order_by(
+                desc(sort_column) if request.sort_order == SortOrder.DESC else asc(sort_column), FaceMatchTable.id
+            )
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
         )

@@ -19,7 +19,7 @@ walks through one email end to end):
    other than the sender (header name or address, `signer_agreement`); a brand signing as
    itself and a bare website given as "company" are dropped. Each value becomes a mention
    with offsets into the email, plus mention relations: person `employed_by` the most
-   specific unit (`attributes.role`), each unit `part_of` the one above it, the company
+   specific unit (`attributes.role`), each unit `sub_org_of` the one above it, the company
    `located_in` each address, each address `located_in` the city (or state / country) the
    gazetteer finds in it -- left out when the name is ambiguous. Phones are kept as written:
    a country only when the number states it, never guessed. Phones / emails sit in the person's `field_path`, websites
@@ -510,7 +510,7 @@ class _Emitter:
                 MentionRelationshipCreate(
                     src_mention_id=child.id,
                     dst_mention_id=parent.id,
-                    relationship_type=RelationshipType.PART_OF,
+                    relationship_type=RelationshipType.SUB_ORG_OF,
                     **relation,
                 )
                 for parent, child in zip(units, units[1:], strict=False)

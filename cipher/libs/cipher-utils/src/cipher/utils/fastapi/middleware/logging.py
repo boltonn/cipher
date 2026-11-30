@@ -64,7 +64,9 @@ def _log_request(
     exception: Exception | None,
 ) -> None:
     """Log request with appropriate level and format."""
+    user_id = getattr(request.state, "user_id", None)
     log_data = {
+        "user_id": user_id,
         "method": request.method,
         "url": str(request.url),
         "status": response.status_code,
@@ -88,5 +90,8 @@ def _log_request(
     if settings.log.to_json:
         log_level(message, **log_data, exc_info=exception)
     else:
-        log_msg = f"{message}: {request.method} {request.url} - {response.status_code} ({log_data['elapsed_ms']}ms)"
+        log_msg = (
+            f"{message}: {request.method} {request.url} - {response.status_code} "
+            f"({log_data['elapsed_ms']}ms) user={user_id or '-'}"
+        )
         log_level(log_msg, exc_info=exception) if exception else log_level(log_msg)

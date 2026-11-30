@@ -17,6 +17,7 @@ import {
   Smartphone,
   Wifi,
   User,
+  UsersRound,
 } from "lucide";
 
 /**
@@ -27,7 +28,10 @@ import {
  * free.
  */
 
-type LucideNode = readonly (readonly [string, Record<string, string | number>])[];
+type LucideNode = readonly (readonly [
+  string,
+  Record<string, string | number>,
+])[];
 
 const ENTITY_ICON: Record<GraphNodeType, LucideNode> = {
   event: CalendarDays as LucideNode,
@@ -35,6 +39,7 @@ const ENTITY_ICON: Record<GraphNodeType, LucideNode> = {
   organization: Building2 as LucideNode,
   location: MapPin as LucideNode,
   selector: Fingerprint as LucideNode,
+  group: UsersRound as LucideNode,
 };
 
 const SELECTOR_ICON: Record<SelectorType, LucideNode> = {
@@ -97,12 +102,20 @@ export function guessSelectorType(displayName: string): SelectorType | null {
   if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return "email";
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) return "ip";
   if (/^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,7}$/i.test(v)) return "ip";
-  if (/^(0x[a-fA-F0-9]{40}|bc1[a-z0-9]{20,80}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|4[0-9AB][0-9A-Za-z]{93})$/.test(v))
+  if (
+    /^(0x[a-fA-F0-9]{40}|bc1[a-z0-9]{20,80}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|4[0-9AB][0-9A-Za-z]{93})$/.test(
+      v
+    )
+  )
     return "cryptoAddress";
   if (/^[A-Z]{2}\d{2}[A-Z0-9]{8,30}$/i.test(v)) return "iban";
   if (/^\d{15}$/.test(v)) return "imei";
   const digits = v.replace(/[\s().+-]/g, "");
-  if (/^\+?[\d\s().-]{6,18}$/.test(v) && digits.length >= 7 && digits.length <= 15)
+  if (
+    /^\+?[\d\s().-]{6,18}$/.test(v) &&
+    digits.length >= 7 &&
+    digits.length <= 15
+  )
     return "phone";
   return null;
 }

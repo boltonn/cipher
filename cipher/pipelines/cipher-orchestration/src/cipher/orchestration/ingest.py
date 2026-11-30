@@ -117,9 +117,7 @@ async def load_files(
         The number of files staged by this run.
     """
     file_repo = PostgresFileRepository(session=session)
-    staged_paths = set(
-        (await session.scalars(select(FileTable.path).where(FileTable.dataset_id == dataset_id))).all()
-    )
+    staged_paths = set((await session.scalars(select(FileTable.path).where(FileTable.dataset_id == dataset_id))).all())
     limiter = anyio.CapacityLimiter(concurrency)
     progress = {"found": 0, "staged": 0, "already_staged": 0, "is_listing_done": False}
 

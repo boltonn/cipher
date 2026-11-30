@@ -11,7 +11,6 @@ import asyncio
 import json
 import os
 from collections import Counter
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -24,6 +23,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresFaceRepository,
     PostgresGraphRepository,
 )
+from cipher.orchestration import access
 from cipher.orchestration.benchmark import benchmark_ingest, benchmark_storage
 from cipher.orchestration.cluster_faces import cluster_faces_workflow, reset_face_clusters
 from cipher.orchestration.embed_images import embed_images_workflow, get_embedding_stats
@@ -96,6 +96,7 @@ if TYPE_CHECKING:
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.content.email import EmailCategory, MessageState
 from cipher.schemas.content.extraction import OcrEngine
+from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN, GraphMetricsKey, GraphProjection
 from cipher.schemas.graph.entity_resolution import EntityResolutionConfig
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType
@@ -106,23 +107,6 @@ from cipher.schemas.ingestion.run_plan import STAGING_RUN, StepPool
 OUTPUT_URI_HELP = "Directory or s3://bucket/prefix for files this step creates (default <OUTPUT_URI>/<dataset id>)"
 
 app = typer.Typer(help="Test-drive ingestion, embedding, and face detection against a local dataset.")
-
-
-@asynccontextmanager
-async def _text_chunk_es_repo():
-    """The ES `text_chunks` repo when `RETRIEVAL__BACKEND=elasticsearch`, else None (ES never opened)."""
-    from cipher.utils.retrieval import RetrievalBackend
-
-    if settings.retrieval.backend == RetrievalBackend.POSTGRES:
-        yield None
-        return
-    from cipher.datastores.elasticsearch.repositories.text_chunk import ElasticsearchTextChunkRepository
-    from cipher.schemas.content.message import TEXT_EMBEDDING_DIMENSION
-
-    async with get_elasticsearch_client_context() as client:
-        es_repo = ElasticsearchTextChunkRepository(client=client)
-        await es_repo.create_index(embedding_size=TEXT_EMBEDDING_DIMENSION)
-        yield es_repo
 
 
 async def _resolve_dataset_id(session, dataset_id: str | None, dataset_name: str | None) -> str:
@@ -903,11 +887,11 @@ def embed_text_cmd(
         ),
     ] = None,
 ):
-    """Chunk (if needed) and embed a dataset's extracted text into the chunk store (`RETRIEVAL__BACKEND`).
+    """Chunk (if needed) and embed a dataset's extracted text into the chunk store (`chunk_retrieval`).
 
     Run `extract-text` first -- this reads persisted `ExtractedText` rows,
     it doesn't parse files itself. Elasticsearch is only opened when
-    `RETRIEVAL__BACKEND=elasticsearch`.
+    `DATASTORE__*` puts `chunk_retrieval` on elasticsearch.
     """
     model_dir = _required(model_dir, option="--model-dir", env="TEXT_EMBEDDING_MODEL_DIR")
     ensure_stage_env("text-embedding")
@@ -917,7 +901,7 @@ def embed_text_cmd(
 
     async def _run():
         model = TextEmbeddingPytorchModel(model_dir=model_dir, device=device.value)
-        async with _text_chunk_es_repo() as es_repo, get_session_context() as session:
+        async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
             async with record_run(
                 enrichment_type=EnrichmentType.TEXT_EMBEDDING,
@@ -931,7 +915,6 @@ def embed_text_cmd(
                     session=session,
                     dataset_id=resolved_id,
                     model=model,
-                    es_repo=es_repo,
                     chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap,
                     min_chunk_tokens=min_chunk_tokens,
@@ -1018,6 +1001,94 @@ def extract_relationships_cmd(
                     session=session, dataset_id=resolved_id, rebuild=rebuild
                 )
             logger.success(f"Extracted relationships for {run.units} emails")
+
+    asyncio.run(_run())
+
+
+@app.command("graph-analytics")
+def graph_analytics_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    projection: Annotated[GraphProjection, typer.Option(help="Which derived graph to analyse")] = (
+        GraphProjection.COMMUNICATION
+    ),
+    resolution: Annotated[float, typer.Option(help="Leiden resolution: higher = smaller communities")] = 1.0,
+    exclude_role_addresses: Annotated[
+        bool, typer.Option(help="Leave out unowned info@ / noreply@ style addresses")
+    ] = True,
+    copied_together_weight: Annotated[
+        float,
+        typer.Option(help="How much being copied on the same emails counts next to direct email (0 = ignore)"),
+    ] = 1.0,
+    max_recipients: Annotated[
+        int, typer.Option(help="Emails with more To/Cc recipients than this don't count as copied together")
+    ] = 50,
+):
+    """Communities, centrality, layout and outlier scores for a dataset's graph (docs/graph-analytics.md).
+
+    Re-derived from scratch each run and filed on `entity.graph_metrics` under
+    `<projection>:<dataset_id>`, replacing the previous run's. Run after
+    `extract-relationships` and `resolve-entities` (resolution rolls addresses up to people).
+    """
+    ensure_stage_env("graph-analytics")
+    from cipher.orchestration.graph_analytics import graph_analytics_workflow
+
+    async def _run():
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            key = GraphMetricsKey(projection=projection, dataset_id=resolved_id)
+            async with record_run(
+                enrichment_type=GRAPH_ANALYTICS_RUN,
+                dataset_id=resolved_id,
+                unit="node",
+                params={
+                    **key.model_dump(),
+                    "resolution": resolution,
+                    "copied_together_weight": copied_together_weight,
+                    "max_recipients": max_recipients,
+                },
+            ) as run:
+                counts = await graph_analytics_workflow(
+                    session=session,
+                    key=key,
+                    resolution=resolution,
+                    exclude_role_addresses=exclude_role_addresses,
+                    copied_together_weight=copied_together_weight,
+                    max_recipients=max_recipients,
+                )
+                run.units = int(counts["nodes"])
+            typer.echo(json.dumps(counts, indent=2))
+
+    asyncio.run(_run())
+
+
+@app.command("sync-graph")
+def sync_graph_cmd(
+    rebuild: Annotated[bool, typer.Option(help="Empty Neo4j and reload everything")] = False,
+):
+    """Copy entities and relationships into the optional Neo4j read model (docs/graph-analytics.md §6).
+
+    Incremental since the last sync, then removes whatever Postgres no longer has (merged or
+    deleted entities, dropped edges). Needs `NEO4J__PASSWORD` (+ URI/USERNAME if not the
+    defaults). Run after the pipeline, after review sessions, and after `graph-analytics`.
+    """
+    ensure_stage_env("graph-store")
+    from cipher.datastores.neo4j.config import neo4j_driver
+    from cipher.datastores.neo4j.sync import sync_graph
+
+    config = settings.neo4j
+    if config is None:
+        raise typer.BadParameter("Set NEO4J__PASSWORD (and NEO4J__URI if not bolt://localhost:7687)")
+
+    async def _run():
+        driver = neo4j_driver(config)
+        try:
+            await driver.verify_connectivity()
+            async with get_session_context() as session:
+                counts = await sync_graph(session=session, driver=driver, database=config.database, rebuild=rebuild)
+            typer.echo(json.dumps(counts, indent=2))
+        finally:
+            await driver.close()
 
     asyncio.run(_run())
 
@@ -1621,7 +1692,7 @@ def extract_signatures_cmd(
 
     A language-agnostic gate finds the sender's signature block (their name line, or the lines after a
     sign-off); the local LLM reads it verbatim, once per distinct signature. Emits mentions + relations (employed_by with role,
-    part_of between units, located_in, and selectors next to the name). Run `resolve-entities` next:
+    sub_org_of between units, located_in, and selectors next to the name). Run `resolve-entities` next:
     the results appear as suggestions on the organization page. Enrichment-gated (`signature_extraction`):
     each email is read once; failed model calls retry on the next run.
     """
@@ -1799,24 +1870,13 @@ def reset_text_cmd(
     instead of skipping ones already marked complete under the old config.
     """
     from cipher.schemas.ingestion.enrichment import EnrichmentType
-    from cipher.utils.retrieval import RetrievalBackend
 
     async def _run():
         cfg = settings.retrieval
-        async with _text_chunk_es_repo() as es_repo, get_session_context() as session:
-            if cfg.backend == RetrievalBackend.POSTGRES:
-                from cipher.datastores.postgres.repositories.chunk_retrieval import (
-                    PostgresChunkRetrievalRepository,
-                )
+        async with get_session_context() as session:
+            from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 
-                chunk_store = PostgresChunkRetrievalRepository(session=session, text_ranker=cfg.text_ranker.value)
-            else:
-                from cipher.datastores.elasticsearch.repositories.chunk_retrieval import (
-                    ElasticsearchChunkRetrievalRepository,
-                )
-
-                chunk_store = ElasticsearchChunkRetrievalRepository(client=es_repo.client, session=session)
-
+            chunk_store = PostgresChunkRetrievalRepository(session=session, text_ranker=cfg.text_ranker.value)
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
             deleted_chunks = await chunk_store.delete_by_dataset_id(resolved_id)
 
@@ -1999,6 +2059,71 @@ def rates_cmd(limit: Annotated[int, typer.Option(help="Recent runs to list")] = 
                 )
 
     asyncio.run(_run())
+
+
+@app.command("sync-search")
+def sync_search_cmd(
+    index: Annotated[list[str] | None, typer.Option(help="Only these read-model indices (default: all)")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Re-project only this dataset's documents")] = None,
+    rebuild: Annotated[bool, typer.Option(help="Fill a new index from every row, then swap it in")] = False,
+    reconcile: Annotated[
+        bool | None,
+        typer.Option(
+            "--reconcile/--no-reconcile",
+            help="Delete documents whose rows are gone (default: only when an index has more documents than rows)",
+        ),
+    ] = None,
+):
+    """Bring the Elasticsearch read-model indices up to date with Postgres (rows changed since the last sync)."""
+    from cipher.datastores.elasticsearch.projections import PROJECTIONS
+    from cipher.datastores.elasticsearch.sync import sync
+
+    unknown = sorted(set(index or []) - set(PROJECTIONS))
+    if unknown:
+        raise typer.BadParameter(f"unknown indices {unknown}; known: {sorted(PROJECTIONS)}")
+
+    async def _run():
+        async with get_elasticsearch_client_context() as client, get_session_context() as session:
+            for name in index or PROJECTIONS:
+                result = await sync(
+                    session, client, PROJECTIONS[name], rebuild=rebuild, dataset_id=dataset_id, reconcile=reconcile
+                )
+                typer.echo(f"{result.index}: {result.written} written, {result.deleted} deleted")
+
+    asyncio.run(_run())
+
+
+@app.command("datastores")
+def datastores_cmd():
+    """Show which backend implements each repository the API reads, the configured one (*), and unbuilt methods."""
+    from cipher.datastores.registry import REPOSITORIES, Backend, Support, method_support, support
+
+    width = max(len(name) for name in REPOSITORIES) + 2
+    typer.echo("repository".ljust(width) + "".join(backend.value.ljust(16) for backend in Backend))
+    gaps = []
+    for name in REPOSITORIES:
+        configured = settings.datastore.backend_for(name)
+        cells = []
+        for backend in Backend:
+            level = support(name, backend)
+            cells.append((level.value + ("*" if backend == configured else "")).ljust(16))
+            if level == Support.IMPLEMENTED:
+                try:
+                    unbuilt = [m for m in method_support(name, backend) if m.support != Support.IMPLEMENTED]
+                except ImportError as exc:
+                    gaps.append(f"  {name} on {backend}: {exc}")
+                    continue
+                gaps += [
+                    f"  {name}.{m.method} on {backend}: {m.support}" + (f" ({m.reason})" if m.reason else "")
+                    for m in unbuilt
+                ]
+        typer.echo(name.ljust(width) + "".join(cells))
+    typer.echo("\n* configured (DATASTORE__BACKEND / DATASTORE__OVERRIDES)")
+    typer.echo(
+        "Methods not built on an implemented backend:" if gaps else "Every implemented backend has all its methods."
+    )
+    for line in gaps:
+        typer.echo(line)
 
 
 @app.command("benchmark-storage")
@@ -2401,6 +2526,112 @@ def eval_table_typing_cmd(
     }
     results = evaluate(tables, combo_map, config=ProfileConfig(cascade=cascade))
     typer.echo(report(results, mistakes=mistakes))
+
+
+access_app = typer.Typer(help="Users and dataset membership (who can see which datasets and decks).")
+deck_app = typer.Typer(help="Decks: datasets of curated knowledge (entities, relationships, events), no files.")
+app.add_typer(access_app, name="access")
+app.add_typer(deck_app, name="deck")
+
+
+def _run_access(work) -> None:  # noqa: ANN001
+    """Run one access command in a session and print its result as JSON."""
+
+    async def _run():
+        async with get_session_context() as session:
+            try:
+                result = await work(session)
+            except ValueError as error:
+                raise typer.BadParameter(str(error)) from error
+            typer.echo(json.dumps(result, indent=2, default=str))
+
+    asyncio.run(_run())
+
+
+@access_app.command("users")
+def access_users_cmd():
+    """List users, whether each is an admin, and how many datasets they're a member of."""
+    _run_access(access.list_users)
+
+
+@access_app.command("add-user")
+def access_add_user_cmd(
+    email: Annotated[str, typer.Option(help="Their sign-in email")],
+    name: Annotated[str, typer.Option(help="Display name")],
+    admin: Annotated[bool, typer.Option("--admin", help="Sees every dataset and manages users")] = False,
+):
+    """Add a user (no-op if the email exists)."""
+
+    async def work(session):  # noqa: ANN001, ANN202
+        user = await access.add_user(session, email=email, name=name, is_admin=admin)
+        return {"id": user.id, "email": user.email, "is_admin": user.is_admin}
+
+    _run_access(work)
+
+
+@access_app.command("grant")
+def access_grant_cmd(
+    email: Annotated[str, typer.Option(help="The user's email")],
+    dataset: Annotated[list[str], typer.Option(help="Dataset or deck name (repeat for several)")],
+):
+    """Make a user a member of datasets or decks."""
+    _run_access(lambda session: access.grant(session, email=email, dataset_names=dataset))
+
+
+@access_app.command("revoke")
+def access_revoke_cmd(
+    email: Annotated[str, typer.Option(help="The user's email")],
+    dataset: Annotated[list[str], typer.Option(help="Dataset or deck name (repeat for several)")],
+):
+    """Take a user out of datasets or decks."""
+    _run_access(lambda session: access.revoke(session, email=email, dataset_names=dataset))
+
+
+@access_app.command("show")
+def access_show_cmd(email: Annotated[str, typer.Option(help="The user's email")]):
+    """The datasets and decks a user can see (as a member, or because they're open)."""
+    _run_access(lambda session: access.show(session, email=email))
+
+
+@access_app.command("members")
+def access_members_cmd(dataset: Annotated[str, typer.Option(help="Dataset or deck name")]):
+    """Who is a member of a dataset or deck."""
+    _run_access(lambda session: access.members(session, dataset_name=dataset))
+
+
+@access_app.command("sync")
+def access_sync_cmd(
+    file: Annotated[Path, typer.Option(exists=True, dir_okay=False, help="CSV with email,dataset columns")],
+    dry_run: Annotated[bool, typer.Option(help="Show what would change; write nothing")] = False,
+):
+    """Make memberships match a CSV (e.g. exported from an entitlement system); unlisted users are untouched."""
+    _run_access(lambda session: access.sync(session, path=file, dry_run=dry_run))
+
+
+@deck_app.command("create")
+def deck_create_cmd(
+    name: Annotated[str, typer.Option(help="Deck name")],
+    description: Annotated[str | None, typer.Option(help="What it collects")] = None,
+    open_: Annotated[
+        bool, typer.Option("--open", help="Readable by every signed-in user (reference knowledge)")
+    ] = False,
+):
+    """Create a deck. Grant members with `cipher access grant --dataset <deck>`."""
+
+    async def work(session):  # noqa: ANN001, ANN202
+        deck = await access.create_deck(session, name=name, description=description, is_open=open_)
+        return {"id": deck.id, "name": deck.name, "is_open": open_}
+
+    _run_access(work)
+
+
+@deck_app.command("attach")
+def deck_attach_cmd(
+    deck: Annotated[str, typer.Option(help="Deck (or dataset) name")],
+    entity_id: Annotated[list[str], typer.Option(help="Entity id (repeat for several)")],
+):
+    """Add entities to a deck so its members can see them."""
+    _run_access(lambda session: access.attach(session, deck_name=deck, entity_ids=entity_id))
 
 
 if __name__ == "__main__":

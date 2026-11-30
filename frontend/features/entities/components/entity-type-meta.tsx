@@ -22,6 +22,7 @@ import {
   Smartphone,
   Wifi,
   User,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -80,6 +81,15 @@ export const ENTITY_TYPE_META: Record<EntityType, EntityTypeMeta> = {
     bgClass: "bg-pink-500/10",
     borderClass: "border-pink-500/30",
     markClass: "bg-pink-400/25 decoration-pink-400/60",
+  },
+  group: {
+    label: "Group",
+    Icon: UsersRound,
+    color: "#f87171",
+    textClass: "text-red-300",
+    bgClass: "bg-red-500/10",
+    borderClass: "border-red-500/30",
+    markClass: "bg-red-400/25 decoration-red-400/60",
   },
 };
 

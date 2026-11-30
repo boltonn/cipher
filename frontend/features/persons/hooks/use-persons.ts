@@ -1,4 +1,5 @@
 "use client";
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { personsService } from "@/features/persons/api";
 import type { PersonCreate, PersonSearchParameters, PersonUpdate } from "@/features/persons/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,6 +25,7 @@ export function useCreatePerson(onSuccess?: (personId: string) => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: PersonCreate) => personsService.create(payload),
     onSuccess: (person) => {
       queryClient.invalidateQueries({ queryKey: ["persons"] });
@@ -36,6 +38,7 @@ export function useCreatePersonFromImage(onSuccess?: (personId: string) => void)
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({ file, payload }: { file: File; payload: PersonCreate & { faceIndex?: number } }) =>
       personsService.createFromImage(file, payload),
     onSuccess: (person) => {
@@ -60,6 +63,7 @@ export function useCreatePersonFromFace(onSuccess?: (personId: string) => void) 
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({ faceId, payload }: { faceId: string; payload: PersonCreate }) =>
       personsService.createFromFace(faceId, payload),
     onSuccess: (person) => {
@@ -77,6 +81,7 @@ export function useUpdatePerson(personId: string, onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (payload: PersonUpdate) => personsService.update(personId, payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["persons"] });
@@ -94,6 +99,7 @@ export function useMergePerson(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({ targetId, sourceId }: { targetId: string; sourceId: string }) =>
       personsService.merge(targetId, sourceId),
     onSuccess: (_result, { sourceId }) => {
@@ -124,6 +130,7 @@ export function useDeletePerson(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (personId: string) => personsService.delete(personId),
     onSuccess: (_result, personId) => {
       // The page viewing this person is still mounted until the route change
@@ -166,6 +173,7 @@ export function useAddPersonExample(personId: string, onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({ file, faceIndex }: { file: File; faceIndex: number }) =>
       personsService.addExample(personId, file, faceIndex),
     onSuccess: () => {

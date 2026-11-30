@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
@@ -21,6 +21,8 @@ class EntityRelationshipTable(Base):
     dataset_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    dataset_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list, server_default="{}")
+    """Every dataset or deck this belongs to; a member of any one can see it (row-level security)."""
     src_entity_id: Mapped[str] = mapped_column(
         String, ForeignKey("entity.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -54,4 +56,5 @@ class EntityRelationshipTable(Base):
         UniqueConstraint("src_entity_id", "dst_entity_id", "relationship_type", name="uq_entity_relationship_triple"),
         Index("ix_entity_relationship_src", "src_entity_id", "relationship_type"),
         Index("ix_entity_relationship_dst", "dst_entity_id", "relationship_type"),
+        Index("ix_entity_relationship_dataset_ids", "dataset_ids", postgresql_using="gin"),
     )

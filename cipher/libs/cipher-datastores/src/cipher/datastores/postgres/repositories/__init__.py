@@ -15,9 +15,6 @@ from cipher.datastores.postgres.repositories.entity_name_key import (
     PostgresEntityNameKeyRepository,
     refresh_entity_name_keys,
 )
-from cipher.datastores.postgres.repositories.entity_relationship import (
-    PostgresGraphRepository,
-)
 from cipher.datastores.postgres.repositories.entity_relationship_candidate import (
     PostgresRelationshipCandidateRepository,
 )
@@ -30,6 +27,11 @@ from cipher.datastores.postgres.repositories.face_match import (
     PostgresFaceMatchRepository,
 )
 from cipher.datastores.postgres.repositories.file import PostgresFileRepository
+from cipher.datastores.postgres.repositories.graph import (
+    PostgresGraphRepository,
+)
+from cipher.datastores.postgres.repositories.graph_analytics import PostgresGraphAnalyticsRepository
+from cipher.datastores.postgres.repositories.group import PostgresGroupRepository
 from cipher.datastores.postgres.repositories.image import PostgresImageRepository
 from cipher.datastores.postgres.repositories.location import PostgresLocationRepository
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
@@ -51,6 +53,8 @@ __all__ = [
     "PostgresEntityNameKeyRepository",
     "refresh_entity_name_keys",
     "PostgresGraphRepository",
+    "PostgresGraphAnalyticsRepository",
+    "PostgresGroupRepository",
     "PostgresRelationshipCandidateRepository",
     "PostgresEventRepository",
     "PostgresExtractedTextRepository",

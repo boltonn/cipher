@@ -14,7 +14,7 @@ _ROW_VERBS = (
     RelationshipType.HAS_SELECTOR,
     RelationshipType.MEMBER_OF,
     RelationshipType.EMPLOYED_BY,
-    RelationshipType.PART_OF,
+    RelationshipType.SUB_ORG_OF,
     RelationshipType.LOCATED_IN,
     RelationshipType.EMAILED,
     RelationshipType.CALLED,

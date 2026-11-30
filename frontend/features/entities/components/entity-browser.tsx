@@ -1,0 +1,304 @@
+"use client";
+
+import { EmptyState } from "@/components/empty-state";
+import { PageError, PageLoading } from "@/components/page-loading";
+import { Pagination } from "@/components/pagination";
+import { SearchBarShell } from "@/components/search-bar-shell";
+import { SearchInput } from "@/components/search-input";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { EntitiesTable } from "@/features/entities/components/entities-table";
+import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import {
+  EMPTY_ENTITY_FILTERS,
+  EntitySearchFilters,
+  entityRefinementsActive,
+  type EntityFilters,
+} from "@/features/entities/components/entity-search-filters";
+import {
+  useEntityBreakdown,
+  useEntityList,
+} from "@/features/entities/hooks/use-entities";
+import {
+  ENTITY_TYPES,
+  type EntityListItem,
+  type EntitySortKey,
+  type EntityType,
+} from "@/features/entities/types";
+import { cn } from "@/lib/utils";
+import { Search, Shapes } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+const ALL_TYPES = "__all__";
+
+interface EntityBrowserProps {
+  datasetIds: string[];
+  initialQuery?: string;
+  initialFilters?: EntityFilters;
+  pageSize?: number;
+  /** shown between the type counts and the table, e.g. what is picked */
+  header?: ReactNode;
+  selectedIds?: ReadonlySet<string>;
+  onSelectionChange?: (ids: Set<string>) => void;
+  selectOnRowClick?: boolean;
+  onOpenResolve?: (entity: EntityListItem) => void;
+}
+
+/**
+ * Find entities: type, name search, type-specific filters, counts by type, a sortable
+ * paged table. The Entities tab and the graph's "Browse entities" share it.
+ */
+export function EntityBrowser({
+  datasetIds,
+  initialQuery = "",
+  initialFilters = {},
+  pageSize = 15,
+  header,
+  selectedIds,
+  onSelectionChange,
+  selectOnRowClick,
+  onOpenResolve,
+}: EntityBrowserProps) {
+  const LIMIT = pageSize;
+  const [query, setQuery] = useState(initialQuery);
+  const [filters, setFilters] = useState<EntityFilters>(initialFilters);
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<{
+    by: EntitySortKey;
+    order: "asc" | "desc";
+  }>({ by: "mentionCount", order: "desc" });
+
+  const listQuery = useEntityList({
+    datasetIds,
+    query: query || undefined,
+    entityType: filters.entityType,
+    selectorType: filters.selectorType,
+    selectorSubtype: filters.selectorSubtype,
+    country: filters.country,
+    category: filters.category,
+    dateOfBirthFrom: filters.dobFrom?.slice(0, 10),
+    dateOfBirthTo: filters.dobTo?.slice(0, 10),
+    sortBy: sort.by,
+    sortOrder: sort.order,
+    limit: LIMIT,
+    page,
+  });
+  const breakdown = useEntityBreakdown(datasetIds);
+  const entities = listQuery.data?.data ?? [];
+  const total = listQuery.data?.total ?? 0;
+  const resetPage = () => setPage(1);
+
+  const changeSort = (by: EntitySortKey) => {
+    setSort((prev) =>
+      prev.by === by
+        ? { by, order: prev.order === "asc" ? "desc" : "asc" }
+        : { by, order: by === "displayName" ? "asc" : "desc" }
+    );
+    setPage(1);
+  };
+  const clearAll = () => {
+    setQuery("");
+    setFilters({ ...EMPTY_ENTITY_FILTERS });
+    resetPage();
+  };
+  const changeType = (raw: string) => {
+    const entityType = raw === ALL_TYPES ? undefined : (raw as EntityType);
+    setFilters({
+      ...filters,
+      entityType,
+      selectorType: undefined,
+      selectorSubtype: undefined,
+      country: undefined,
+      category: undefined,
+      dobFrom: undefined,
+      dobTo: undefined,
+    });
+    resetPage();
+  };
+  const typeMeta = filters.entityType
+    ? ENTITY_TYPE_META[filters.entityType]
+    : null;
+  const filtered = entityRefinementsActive(filters) || !!query;
+
+  return (
+    <div className="space-y-4">
+      <SearchBarShell
+        isActive={listQuery.isFetching}
+        icon={<Search size={18} strokeWidth={1.5} />}
+      >
+        <div className="flex shrink-0 items-center border-r border-border/50 pr-1">
+          <Select
+            value={filters.entityType ?? ALL_TYPES}
+            onValueChange={changeType}
+          >
+            <SelectTrigger
+              aria-label="Entity type"
+              className="h-7 w-auto gap-1.5 border-0 bg-transparent px-1.5 text-xs font-semibold shadow-none hover:bg-muted/50 focus-visible:ring-0 [&_svg]:opacity-100"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_TYPES} className="text-xs">
+                <span className="flex items-center gap-2">
+                  <Shapes size={12} className="text-muted-foreground" />
+                  All types
+                </span>
+              </SelectItem>
+              <SelectSeparator />
+              {ENTITY_TYPES.map((t) => {
+                const meta = ENTITY_TYPE_META[t];
+                return (
+                  <SelectItem key={t} value={t} className="text-xs">
+                    <span className="flex items-center gap-2">
+                      <meta.Icon size={12} className={meta.textClass} />
+                      {meta.label}
+                    </span>
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <SearchInput
+          value={query}
+          onSearch={(q) => {
+            setQuery(q);
+            resetPage();
+          }}
+          ariaLabel="Search entities"
+          placeholder={
+            typeMeta
+              ? `Search ${typeMeta.label.toLowerCase()} names…`
+              : "Search by name…"
+          }
+        />
+      </SearchBarShell>
+
+      <EntitySearchFilters
+        value={filters}
+        onChange={(next) => {
+          setFilters(next);
+          resetPage();
+        }}
+        queryActive={!!query}
+        onClear={clearAll}
+      />
+
+      {listQuery.isError ? (
+        <PageError
+          title="Couldn’t load entities"
+          body="The request for this dataset’s entities failed. This is usually temporary."
+          onRetry={() => listQuery.refetch()}
+        />
+      ) : listQuery.isPending ? (
+        <PageLoading
+          className="py-24"
+          label="Loading entities…"
+          onRetry={() => listQuery.refetch()}
+        />
+      ) : entities.length === 0 ? (
+        <EmptyState
+          icon={Shapes}
+          title={filtered ? "No matches" : "No entities yet"}
+          body={
+            filtered
+              ? "Nothing in this dataset matches the current search and filters."
+              : "This dataset has no entities. Run entity extraction to pull names, selectors, and relationships out of its files."
+          }
+          action={
+            filtered ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={clearAll}
+              >
+                Clear filters
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <>
+          <TypeSummary
+            items={breakdown.data?.byEntityType ?? []}
+            active={filters.entityType}
+            onPick={(t) =>
+              changeType(t === filters.entityType ? ALL_TYPES : t)
+            }
+          />
+          {header}
+          <EntitiesTable
+            entities={entities}
+            selectedIds={selectedIds}
+            onSelectionChange={onSelectionChange}
+            selectOnRowClick={selectOnRowClick}
+            sortBy={sort.by}
+            sortOrder={sort.order}
+            onSortChange={changeSort}
+            onOpenResolve={onOpenResolve}
+          />
+          <Pagination
+            currentPage={page}
+            totalItems={total}
+            itemsPerPage={LIMIT}
+            onPageChange={setPage}
+            isLoading={listQuery.isFetching}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+function TypeSummary({
+  items,
+  active,
+  onPick,
+}: {
+  items: { key: string; count: number }[];
+  active?: EntityType;
+  onPick: (type: EntityType) => void;
+}) {
+  const known = items.filter((i): i is { key: EntityType; count: number } =>
+    (ENTITY_TYPES as readonly string[]).includes(i.key)
+  );
+  if (known.length === 0) return null;
+  return (
+    <div className="mb-3 flex flex-wrap gap-2">
+      {known.map(({ key, count }) => {
+        const meta = ENTITY_TYPE_META[key];
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={active === key}
+            onClick={() => onPick(key)}
+            className={cn(
+              "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-left transition-colors",
+              active === key
+                ? "border-primary/50 bg-primary/5"
+                : "border-border hover:bg-muted/40"
+            )}
+          >
+            <meta.Icon size={13} className={meta.textClass} />
+            <span className="text-sm font-semibold tabular-nums text-foreground">
+              {count.toLocaleString()}
+            </span>
+            <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
+              {meta.label}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}

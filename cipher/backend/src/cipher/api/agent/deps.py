@@ -8,18 +8,18 @@ from setfitcv.api.deps import AsyncImageEmbeddingModel
 
 from cipher.api.deps.access import DatasetAccess
 from cipher.api.deps.postgres import end_transactions
+from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.event import EventRepository
+from cipher.datastores.base.extracted_text import ExtractedTextRepository
+from cipher.datastores.base.file import FileRepository
+from cipher.datastores.base.graph import GraphRepository
+from cipher.datastores.base.image import ImageRepository
+from cipher.datastores.base.mention import MentionRepository
+from cipher.datastores.base.person import PersonRepository
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
 from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
-from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.repositories.entity_match import PostgresEntityMatchRepository
-from cipher.datastores.postgres.repositories.entity_relationship import PostgresGraphRepository
-from cipher.datastores.postgres.repositories.event import PostgresEventRepository
-from cipher.datastores.postgres.repositories.extracted_text import PostgresExtractedTextRepository
-from cipher.datastores.postgres.repositories.file import PostgresFileRepository
-from cipher.datastores.postgres.repositories.image import PostgresImageRepository
-from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
-from cipher.datastores.postgres.repositories.person import PostgresPersonRepository
 from cipher.schemas.graph.event import EventSearchParameters
 from cipher.schemas.ingestion.file import FiletypeCoverage
 from cipher.schemas.interaction.chat import ChatAutonomy, RelevanceJudgments
@@ -40,17 +40,17 @@ class ChatDeps:
     chunks: ChunkRetrievalRepository
     embedding_model: AsyncTextEmbeddingModel
     image_model: AsyncImageEmbeddingModel
-    persons: PostgresPersonRepository
+    persons: PersonRepository
     datasets: PostgresDatasetRepository
     dataset_profiles: PostgresDatasetProfileRepository
-    files: PostgresFileRepository
-    images: PostgresImageRepository
-    events: PostgresEventRepository
-    entities: PostgresEntityRepository
+    files: FileRepository
+    images: ImageRepository
+    events: EventRepository
+    entities: EntityRepository
     entity_matches: PostgresEntityMatchRepository
-    mentions: PostgresMentionRepository
-    graph: PostgresGraphRepository
-    extracted_text: PostgresExtractedTextRepository
+    mentions: MentionRepository
+    graph: GraphRepository
+    extracted_text: ExtractedTextRepository
     autonomy: ChatAutonomy = ChatAutonomy.GUIDED
     relevance: RelevanceJudgments | None = None
     _contents: tuple[list[FiletypeCoverage], int] | None = field(default=None, init=False, repr=False)

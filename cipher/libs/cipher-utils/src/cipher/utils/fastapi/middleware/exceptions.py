@@ -5,7 +5,7 @@ from enum import StrEnum
 from loguru import logger
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
+from cipher.schemas._base.exceptions import BackendNotImplementedError, EntityAlreadyExistsError, EntityNotFoundError
 from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -20,6 +20,8 @@ class ErrorCode(StrEnum):
     CONFLICT = "conflict"
     INVALID = "invalid"
     UNAVAILABLE = "unavailable"
+    NOT_IMPLEMENTED = "notImplemented"
+    NOT_SUPPORTED = "notSupported"
     SERVER_ERROR = "serverError"
     ERROR = "error"
 
@@ -76,6 +78,20 @@ async def entity_not_found_handler(request: Request, exc: EntityNotFoundError):
             "detail": str(exc),
             "entityName": exc.entity_name,
             "identifier": exc.identifier,
+        },
+    )
+
+
+async def backend_not_implemented_handler(request: Request, exc: BackendNotImplementedError):
+    """A repository or method the configured backend has not built (`notImplemented`) or never will (`notSupported`)."""
+    return JSONResponse(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        content={
+            "code": ErrorCode.NOT_SUPPORTED if exc.support == "unsupported" else ErrorCode.NOT_IMPLEMENTED,
+            "detail": str(exc),
+            "repository": exc.repository,
+            "backend": exc.backend,
+            "method": exc.method,
         },
     )
 

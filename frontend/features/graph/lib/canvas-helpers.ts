@@ -49,7 +49,8 @@ function drawChipLabel(
   if (ring) {
     context.beginPath();
     context.arc(data.x, data.y, data.size + 2, 0, Math.PI * 2);
-    context.strokeStyle = (data as { ringColor?: string }).ringColor ?? data.color;
+    context.strokeStyle =
+      (data as { ringColor?: string }).ringColor ?? data.color;
     context.lineWidth = 2;
     context.stroke();
   }
@@ -96,7 +97,9 @@ export function makeLabelRenderer(colors: ChipColors) {
  * built-in hover, which paints a hard-coded white box that's unreadable in
  * dark mode.
  */
-export function makeHoverRenderer(colors: ChipColors): NodeHoverDrawingFunction {
+export function makeHoverRenderer(
+  colors: ChipColors
+): NodeHoverDrawingFunction {
   return (context, data, settings) => {
     drawChipLabel(context, data, settings, colors, { ring: true });
   };

@@ -1,10 +1,9 @@
-"""Abstract interface for chunk retrieval (keyword + semantic + entity + graph).
+"""Chunk retrieval reads (keyword + semantic + entity + graph), independent of the backend.
 
-`PostgresChunkRetrievalRepository` implements this over the `chunk` table joined
-to `mention`; an `ElasticsearchChunkRetrievalRepository` could implement the same
-contract over the `text_chunks` index. Callers (the `/search` router, the chat
-agent) depend on this, not a concrete class -- `RETRIEVAL__BACKEND` selects the
-implementation. See docs/retrieval-architecture.md.
+`PostgresChunkRetrievalRepository` implements this over the `chunk` table joined to `mention`;
+`ElasticsearchChunkRetrievalRepository` over the `cipher-chunks` read model, projected from that table.
+Chunks are written only to Postgres (the Postgres class's `upsert_chunks` and friends, called by
+`embed-text`). `DATASTORE__*` selects the backend. See docs/retrieval-architecture.md.
 """
 
 from abc import ABC, abstractmethod
@@ -25,7 +24,7 @@ class ChunkSpan:
 
 
 class ChunkRetrievalRepository(ABC):
-    """Storage-agnostic chunk retrieval and lifecycle."""
+    """Ranked chunk search, a file's chunk spans and summaries."""
 
     @abstractmethod
     async def search(self, query: RetrievalQuery) -> PaginatedResponse:
@@ -37,26 +36,6 @@ class ChunkRetrievalRepository(ABC):
         """
 
     @abstractmethod
-    async def upsert_chunks(self, chunks: list[TextChunk]) -> tuple[int, int]:
-        """Insert or replace chunk rows/docs (keyed by `TextChunk.id`). Returns (written, failed)."""
-
-    @abstractmethod
-    async def delete_by_file_id(self, file_id: str) -> int:
-        """Delete the chunks a file owns as representative. Returns rows removed."""
-
-    @abstractmethod
-    async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete every chunk in a dataset. Returns rows removed."""
-
-    @abstractmethod
-    async def attach_duplicate(self, *, dataset_id: str, sha256: str, file_id: str) -> bool:
-        """Add `file_id` to the `duplicate_file_ids` of this content's chunks (same dataset).
-
-        Returns whether any row matched -- i.e. whether this file's content is
-        already stored and it can skip its own chunk/embedding work.
-        """
-
-    @abstractmethod
     async def spans_for_file(self, file_id: str) -> list[ChunkSpan]:
         """Every chunk's id + span for a file, ordered by `start_offset`.
 
@@ -64,6 +43,10 @@ class ChunkRetrievalRepository(ABC):
         through `duplicate_file_ids`, so a content-duplicate file returns the
         shared rows.
         """
+
+    @abstractmethod
+    async def summary_for(self, *, dataset_id: str, sha256: str) -> TextChunk | None:
+        """The dataset's summary chunk for this content, if one was written."""
 
     @abstractmethod
     async def ensure_schema(self) -> None:

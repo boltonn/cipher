@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import text
 
@@ -18,6 +18,11 @@ class FaceMatchTable(Base):
     """Candidate face-to-person match awaiting (or having received) review."""
 
     __tablename__ = "face_match"
+
+    date_updated: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=False
+    )
+    """When the row last changed (set by the `cipher_touch` trigger); read models sync from it."""
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
 

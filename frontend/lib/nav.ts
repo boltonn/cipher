@@ -39,9 +39,8 @@ export interface NavItem {
  *  - `find`       — ways to ask: Search (one box; its children are the per-type
  *                   searches it hands off to) and Chat.
  *  - `knowledge`  — the record types built from the data: people, organizations,
- *                   places, events.
+ *                   places, events, and the graph of how they connect.
  *  - `manage`     — what you own and keep: datasets.
- *  - `graph`      — no sidebar entry; opened from Entities, an entity, or quick search.
  *  - `admin`      — admin-only pages (`adminPages`), nested under the sidebar's Admin entry.
  */
 export const NAV = {
@@ -118,6 +117,12 @@ export const NAV = {
       icon: CalendarDays,
       blurb: "Travel, meetings, and gatherings on a calendar, pulled from files.",
     },
+    {
+      title: "Graph",
+      url: "/graph",
+      icon: Share2,
+      blurb: "Who is connected to whom: communities across the whole dataset, or expand outward from seeds you pick.",
+    },
   ] as NavItem[],
 
   manage: [
@@ -128,13 +133,6 @@ export const NAV = {
       blurb: "Create and manage the raw ingests everything else is triaged from.",
     },
   ] as NavItem[],
-
-  graph: {
-    title: "Graph",
-    url: "/graph",
-    icon: Share2,
-    blurb: "Entities as a network — seed it, expand outward, follow links.",
-  } as NavItem,
 
   admin: {
     title: "Admin",

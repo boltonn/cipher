@@ -4,6 +4,7 @@ from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.location import LocationRepository
 from cipher.datastores.postgres.geo import geojson_to_geom, geom_to_geojson, point_to_geom
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
@@ -48,14 +49,15 @@ def _row_values(payload: LocationCreate) -> dict[str, Any]:
     return values
 
 
-def _to_schema(row: LocationTable) -> Location:
+def location_from_row(row: LocationTable) -> Location:
+    """A location row as the schema, its geometry as GeoJSON."""
     data = {c.name: getattr(row, c.name) for c in row.__table__.columns}
     geom = data.pop("geom", None)
     data["geo_json"] = geom_to_geojson(geom).model_dump(mode="json") if geom is not None else None
     return Location.model_validate(data)
 
 
-class PostgresLocationRepository:
+class PostgresLocationRepository(LocationRepository):
     """Postgres datastore for geolocated points."""
 
     def __init__(self, session: AsyncSession):
@@ -77,7 +79,7 @@ class PostgresLocationRepository:
         self.session.add(row)
         await self.session.commit()
         await self.session.refresh(row)
-        return _to_schema(row)
+        return location_from_row(row)
 
     async def replace_file_locations(self, *, file_id: str, source: str, rows: list[LocationCreate]) -> int:
         """Delete a file's points for one `source` and re-insert `rows` (many points per file).
@@ -136,12 +138,12 @@ class PostgresLocationRepository:
         stmt = (
             select(LocationTable)
             .where(*where)
-            .order_by(LocationTable.date_recorded.desc().nullslast())
+            .order_by(LocationTable.date_recorded.desc().nullslast(), LocationTable.id)
             .offset((query.page - 1) * query.limit)
             .limit(query.limit)
         )
         rows = (await self.session.execute(stmt)).scalars().all()
-        return [_to_schema(row) for row in rows]
+        return [location_from_row(row) for row in rows]
 
     async def get_categories(self) -> list[str]:
         """Distinct categories present among observed points, most common first."""
@@ -149,7 +151,7 @@ class PostgresLocationRepository:
             select(LocationTable.category)
             .where(LocationTable.category.is_not(None), _IS_OBSERVED_POINT)
             .group_by(LocationTable.category)
-            .order_by(func.count().desc(), LocationTable.category)
+            .order_by(func.count().desc(), LocationTable.category.collate("C"))
         )
         return list((await self.session.execute(stmt)).scalars().all())
 
@@ -176,7 +178,7 @@ class PostgresLocationRepository:
         row = (
             await self.session.execute(select(LocationTable).where(LocationTable.id == location_id))
         ).scalar_one_or_none()
-        return _to_schema(row) if row else None
+        return location_from_row(row) if row else None
 
     async def update_location(self, location_id: str, data: LocationUpdate) -> Location | None:
         """Patch a location row."""
@@ -211,4 +213,4 @@ class PostgresLocationRepository:
                 select(LocationTable).where(*where).order_by(LocationTable.dataset_id.is_(None).desc()).limit(1)
             )
         ).scalar_one_or_none()
-        return _to_schema(row) if row else None
+        return location_from_row(row) if row else None

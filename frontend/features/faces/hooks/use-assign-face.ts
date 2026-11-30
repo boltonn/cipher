@@ -1,4 +1,5 @@
 "use client";
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { facesService } from "@/features/faces/api";
 import type { FaceAssignment } from "@/features/faces/types";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -8,6 +9,7 @@ export function useAssignFace(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       id,
       assignment,
@@ -27,6 +29,7 @@ export function useAssignFaces(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: ({
       faceIds,
       personId,
@@ -64,6 +67,7 @@ export function useUnassignFaces(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    meta: KNOWLEDGE_MUTATION,
     mutationFn: (faceIds: string[]) =>
       facesService.assignMany(faceIds, { personId: null }),
     onSuccess: (updated) => {

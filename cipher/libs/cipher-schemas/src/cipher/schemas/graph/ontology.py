@@ -25,6 +25,9 @@ class EntityType(StrEnum):
     ORGANIZATION = "organization"
     LOCATION = "location"
     SELECTOR = "selector"
+    GROUP = "group"
+    """A set of participants with somewhere to send to: a mailing list, chat group, channel, shared
+    mailbox, or a set an analyst saved. An organization is a kind of group, stored separately."""
 
 
 class EntitySource(StrEnum):
@@ -162,8 +165,7 @@ class RelationshipType(StrEnum):
     HAS_SELECTOR = "has_selector"
     MEMBER_OF = "member_of"
     EMPLOYED_BY = "employed_by"
-    PART_OF = "part_of"
-    SUBSIDIARY_OF = "subsidiary_of"
+    SUB_ORG_OF = "sub_org_of"
     LOCATED_IN = "located_in"
     EMAILED = "emailed"
     CALLED = "called"
@@ -172,7 +174,6 @@ class RelationshipType(StrEnum):
     FAMILY_OF = "family_of"
     APPEARS_IN_PHOTO_WITH = "appears_in_photo_with"
     CO_MENTION_OF = "co_mention_of"
-    SAME_AS = "same_as"
     OWNS = "owns"
     PARTICIPANT_IN = "participant_in"
 
@@ -184,6 +185,7 @@ class GraphNodeType(StrEnum):
     ORGANIZATION = "organization"
     LOCATION = "location"
     SELECTOR = "selector"
+    GROUP = "group"
     EVENT = "event"
 
 
@@ -291,9 +293,11 @@ class RelationshipSpec:
 
 
 _ACTOR_TYPES = frozenset({EntityType.PERSON, EntityType.ORGANIZATION})
-# A communication endpoint is an actor, or -- when the actor is unknown -- the
-# bare selector it was sent from/to (an email address, a phone number).
-_COMMS_ENDPOINT_TYPES = _ACTOR_TYPES | {EntityType.SELECTOR}
+# Communication is observed between selectors (address -> address, number -> number);
+# the person view is a roll-up through `has_selector`, never a stored person -> person edge.
+_COMMS_ENDPOINT_TYPES = frozenset({EntityType.SELECTOR})
+_GROUP_TYPES = frozenset({EntityType.GROUP, EntityType.ORGANIZATION})
+"""Things a person can be a member of: an organization is a kind of group."""
 _ALL_TYPES = frozenset(EntityType)
 
 
@@ -321,7 +325,10 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.ORGANIZATION,
         label_singular="organization",
         label_plural="organizations",
-        description="A company, agency, unit, or other named group; may contain sub-units.",
+        description=(
+            "A company, agency, or a unit of one. A division, branch, office or subsidiary is its own organization: "
+            "`category` says which, `parent_id` points at the organization above it."
+        ),
         allowed_selector_types=frozenset(
             {
                 SelectorType.PHONE,
@@ -350,6 +357,15 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         # `selector_type` is the `.type` (phone/email/...); `normalized_value` is the `.value`.
         mention_attributes=frozenset({"value"}),
     ),
+    EntityType.GROUP: TypeSpec(
+        entity_type=EntityType.GROUP,
+        label_singular="group",
+        label_plural="groups",
+        description="A set of participants with somewhere to send to: mailing list, chat group, channel, "
+        "shared mailbox, or a set an analyst saved. Not an organization.",
+        allowed_selector_types=frozenset({SelectorType.EMAIL, SelectorType.PHONE, SelectorType.SOCIAL_HANDLE}),
+        mention_attributes=frozenset({"name"}),
+    ),
 }
 
 
@@ -364,19 +380,19 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         relationship_type=RelationshipType.HAS_SELECTOR,
         directed=True,
         symmetric=False,
-        allowed_src=_ACTOR_TYPES,
+        allowed_src=_ACTOR_TYPES | {EntityType.GROUP},
         allowed_dst=frozenset({EntityType.SELECTOR}),
         inverse_label="selector_of",
-        description="An actor uses this selector (phone/email/passport/...).",
+        description="An actor uses this selector (phone/email/passport/...); a group is reached at it (a list address).",
     ),
     RelationshipType.MEMBER_OF: RelationshipSpec(
         relationship_type=RelationshipType.MEMBER_OF,
         directed=True,
         symmetric=False,
         allowed_src=frozenset({EntityType.PERSON}),
-        allowed_dst=frozenset({EntityType.ORGANIZATION}),
+        allowed_dst=_GROUP_TYPES,
         inverse_label="has_member",
-        description="A person belongs to an organization.",
+        description="A person belongs to an organization or a group (mailing list, chat group, channel).",
     ),
     RelationshipType.EMPLOYED_BY: RelationshipSpec(
         relationship_type=RelationshipType.EMPLOYED_BY,
@@ -385,25 +401,19 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=frozenset({EntityType.PERSON}),
         allowed_dst=frozenset({EntityType.ORGANIZATION}),
         inverse_label="employs",
-        description="A person is employed by an organization.",
+        description="A person is employed by an organization or one of its units; `attributes.role` is the title.",
     ),
-    RelationshipType.PART_OF: RelationshipSpec(
-        relationship_type=RelationshipType.PART_OF,
+    RelationshipType.SUB_ORG_OF: RelationshipSpec(
+        relationship_type=RelationshipType.SUB_ORG_OF,
         directed=True,
         symmetric=False,
         allowed_src=frozenset({EntityType.ORGANIZATION}),
         allowed_dst=frozenset({EntityType.ORGANIZATION}),
-        inverse_label="has_part",
-        description="An organization sub-unit (e.g. a regional office) is part of a parent org.",
-    ),
-    RelationshipType.SUBSIDIARY_OF: RelationshipSpec(
-        relationship_type=RelationshipType.SUBSIDIARY_OF,
-        directed=True,
-        symmetric=False,
-        allowed_src=frozenset({EntityType.ORGANIZATION}),
-        allowed_dst=frozenset({EntityType.ORGANIZATION}),
-        inverse_label="parent_of",
-        description="An organization is a subsidiary of another.",
+        inverse_label="has_sub_org",
+        description=(
+            "A sub-organization (a division, branch, office or subsidiary -- its `category`) sits under its parent "
+            "organization. Mirrors `organization.parent_id`, so each has at most one parent."
+        ),
     ),
     RelationshipType.LOCATED_IN: RelationshipSpec(
         relationship_type=RelationshipType.LOCATED_IN,
@@ -411,8 +421,11 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         symmetric=False,
         allowed_src=frozenset({EntityType.PERSON, EntityType.ORGANIZATION, EntityType.LOCATION}),
         allowed_dst=frozenset({EntityType.LOCATION}),
-        inverse_label="contains",
-        description="An entity is located at / within a location.",
+        inverse_label="location_of",
+        description=(
+            "An entity is at or within a location: an org at its office building, a building in a city, a city "
+            "in a country."
+        ),
     ),
     RelationshipType.EMAILED: RelationshipSpec(
         relationship_type=RelationshipType.EMAILED,
@@ -422,8 +435,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="emailed_by",
         description=(
-            "The source sent the destination email (to/cc/bcc); a reply is its own edge back. Endpoints are "
-            "people/orgs when resolved, otherwise the bare email selector."
+            "One email address sent another email (to/cc/bcc); a reply is its own edge back. People are reached "
+            "through `has_selector`."
         ),
         weight="emails sent source -> destination",
     ),
@@ -434,7 +447,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_COMMS_ENDPOINT_TYPES,
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="called_by",
-        description="The source phoned the destination (call records). Endpoints may be bare phone selectors.",
+        description="One phone number called another (call records).",
         weight="calls placed source -> destination",
     ),
     RelationshipType.MESSAGED: RelationshipSpec(
@@ -444,7 +457,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_COMMS_ENDPOINT_TYPES,
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="messaged_by",
-        description="The source sent the destination a message (SMS, chat). Endpoints may be bare selectors.",
+        description="One phone number or handle messaged another (SMS, chat).",
         weight="messages sent source -> destination",
     ),
     RelationshipType.PAID: RelationshipSpec(
@@ -454,7 +467,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_COMMS_ENDPOINT_TYPES,
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="paid_by",
-        description="The source transferred money to the destination. Endpoints may be bare account selectors.",
+        description="One account (IBAN, card, crypto address) paid another (transaction records).",
         weight="payments source -> destination",
     ),
     RelationshipType.FAMILY_OF: RelationshipSpec(
@@ -463,7 +476,10 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         symmetric=True,
         allowed_src=frozenset({EntityType.PERSON}),
         allowed_dst=frozenset({EntityType.PERSON}),
-        description="Two people are family.",
+        description=(
+            "Two people are family. `attributes.role` reads from the source's side (parent, sibling, spouse, ...); "
+            "the other side's role is its inverse."
+        ),
     ),
     RelationshipType.APPEARS_IN_PHOTO_WITH: RelationshipSpec(
         relationship_type=RelationshipType.APPEARS_IN_PHOTO_WITH,
@@ -489,22 +505,17 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         ),
         weight="shared chunks",
     ),
-    RelationshipType.SAME_AS: RelationshipSpec(
-        relationship_type=RelationshipType.SAME_AS,
-        directed=False,
-        symmetric=True,
-        allowed_src=_ALL_TYPES,
-        allowed_dst=_ALL_TYPES,
-        description="Two entity nodes are asserted to be the same real-world thing.",
-    ),
     RelationshipType.OWNS: RelationshipSpec(
         relationship_type=RelationshipType.OWNS,
         directed=True,
         symmetric=False,
         allowed_src=_ACTOR_TYPES,
-        allowed_dst=_ALL_TYPES,
+        allowed_dst=frozenset({EntityType.ORGANIZATION, EntityType.LOCATION}),
         inverse_label="owned_by",
-        description="An actor owns an asset, account, or other entity.",
+        description=(
+            "A person or organization owns a company or a property. An account or number someone uses is "
+            "`has_selector`."
+        ),
     ),
 }
 
@@ -515,6 +526,54 @@ PARTICIPANT_IN_DESCRIPTION = (
     "traveler, host or guest, `attributes.rsvp_status` the invite response, and the observed dates are the event's. "
     "Walk two hops (person -> event -> person) for who met whom."
 )
+
+# Worked examples for the docs page and docs/ontology.md: (source, source type, destination, destination type, note).
+_P, _O, _L, _S, _G, _E = (
+    GraphNodeType.PERSON,
+    GraphNodeType.ORGANIZATION,
+    GraphNodeType.LOCATION,
+    GraphNodeType.SELECTOR,
+    GraphNodeType.GROUP,
+    GraphNodeType.EVENT,
+)
+RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, str, GraphNodeType, str | None], ...]] = {
+    RelationshipType.HAS_SELECTOR: (
+        ("Nick Bolton", _P, "nbolton04@gmail.com", _S, None),
+        ("Acme Alumni", _G, "alumni@lists.acme.com", _S, "a mailing list is reached at its list address"),
+    ),
+    RelationshipType.MEMBER_OF: (("Nick Bolton", _P, "Acme Alumni", _G, "posts to the list"),),
+    RelationshipType.EMPLOYED_BY: (("Sara Karim", _P, "Dell Technical Division", _O, "role: engineer"),),
+    RelationshipType.SUB_ORG_OF: (
+        ("Dell Technical Division", _O, "Dell", _O, "category: division"),
+        ("Dell Financial Services LLC", _O, "Dell", _O, "category: subsidiary"),
+    ),
+    RelationshipType.LOCATED_IN: (
+        ("Acme Finance Dubai", _O, "Acme HQ, Sheikh Zayed Rd", _L, "the branch works from this building"),
+        ("Acme HQ, Sheikh Zayed Rd", _L, "Dubai", _L, None),
+    ),
+    RelationshipType.OWNS: (
+        ("Acme Holdings", _O, "Acme HQ, Sheikh Zayed Rd", _L, "owns the building"),
+        ("Nick Bolton", _P, "Bolton Consulting LLC", _O, "owns the company"),
+    ),
+    RelationshipType.EMAILED: (("nbolton04@gmail.com", _S, "sara@dell.com", _S, "40 emails"),),
+    RelationshipType.CALLED: (("+971 50 123 4567", _S, "+44 7700 900123", _S, "3 calls"),),
+    RelationshipType.MESSAGED: (("@nbolton", _S, "@skarim", _S, "120 messages"),),
+    RelationshipType.PAID: (
+        ("DE89 3704 0044 0532 0130 00", _S, "AE07 0331 2345 6789 0123 456", _S, "2 payments, Mar–Apr 2024"),
+    ),
+    RelationshipType.FAMILY_OF: (("Nick Bolton", _P, "Cathi Bolton", _P, "role: sibling"),),
+    RelationshipType.APPEARS_IN_PHOTO_WITH: (("Nick Bolton", _P, "Sara Karim", _P, "12 shared photos"),),
+    RelationshipType.CO_MENTION_OF: (("Acme", _O, "Dubai", _L, "mentioned together in 9 chunks"),),
+    RelationshipType.PARTICIPANT_IN: (("Nick Bolton", _P, "Board meeting, 1 May 2024", _E, "role: attendee"),),
+}
+
+ENTITY_EXAMPLES: dict[EntityType, tuple[str, ...]] = {
+    EntityType.PERSON: ("Nick Bolton", "Sara Karim"),
+    EntityType.ORGANIZATION: ("Dell", "Dell Technical Division", "Dell Financial Services LLC"),
+    EntityType.LOCATION: ("Acme HQ, Sheikh Zayed Rd", "Dubai", "25.197, 55.274"),
+    EntityType.SELECTOR: ("nbolton04@gmail.com", "+971 50 123 4567", "DE89 3704 0044 0532 0130 00"),
+    EntityType.GROUP: ("Acme Alumni mailing list", "Family WhatsApp group"),
+}
 
 # Co-occurrence edges that should not be walked by default relationship traversal,
 # because they make the graph dense and low-signal for multi-hop questions.
@@ -778,8 +837,7 @@ RELATION_LABEL_TO_TYPE: dict[str, RelationshipType] = {
     "has phone or email": RelationshipType.HAS_SELECTOR,
     "member of": RelationshipType.MEMBER_OF,
     "employed by": RelationshipType.EMPLOYED_BY,
-    "part of organization": RelationshipType.PART_OF,
-    "subsidiary of": RelationshipType.SUBSIDIARY_OF,
+    "part of organization": RelationshipType.SUB_ORG_OF,  # the recognizer's prompt label; keep its wording
     "located in": RelationshipType.LOCATED_IN,
     "family of": RelationshipType.FAMILY_OF,
     "owns": RelationshipType.OWNS,
@@ -810,8 +868,7 @@ RELATIONSHIP_LABELS: dict[RelationshipType, str] = {
     RelationshipType.HAS_SELECTOR: "Has selector",
     RelationshipType.MEMBER_OF: "Member of",
     RelationshipType.EMPLOYED_BY: "Employed by",
-    RelationshipType.PART_OF: "Part of",
-    RelationshipType.SUBSIDIARY_OF: "Subsidiary of",
+    RelationshipType.SUB_ORG_OF: "Sub-organization of",
     RelationshipType.LOCATED_IN: "Located in",
     RelationshipType.EMAILED: "Emailed",
     RelationshipType.CALLED: "Called",
@@ -820,7 +877,6 @@ RELATIONSHIP_LABELS: dict[RelationshipType, str] = {
     RelationshipType.FAMILY_OF: "Family",
     RelationshipType.APPEARS_IN_PHOTO_WITH: "Appears in photo with",
     RelationshipType.CO_MENTION_OF: "Co-mentioned with",
-    RelationshipType.SAME_AS: "Same as",
     RelationshipType.OWNS: "Owns",
     RelationshipType.PARTICIPANT_IN: "Participant in",
 }
@@ -829,6 +885,28 @@ RELATIONSHIP_LABELS: dict[RelationshipType, str] = {
 def relationship_label(relationship_type: RelationshipType) -> str:
     """Human label for a relationship type."""
     return RELATIONSHIP_LABELS.get(relationship_type, relationship_type.value.replace("_", " ").capitalize())
+
+
+class RelationshipExample(BaseModel):
+    """One worked example of an edge, for the docs."""
+
+    src: str
+    src_type: GraphNodeType
+    dst: str
+    dst_type: GraphNodeType
+    note: str | None = Field(default=None)
+
+
+class OntologyEntityType(BaseModel):
+    """Wire form of a ``TypeSpec``."""
+
+    entity_type: EntityType
+    label: str
+    label_plural: str
+    description: str
+    selector_types: list[SelectorType] = Field(default_factory=list)
+    mention_attributes: list[str] = Field(default_factory=list)
+    examples: list[str] = Field(default_factory=list)
 
 
 class OntologyRelationship(BaseModel):
@@ -843,15 +921,29 @@ class OntologyRelationship(BaseModel):
     inverse_label: str | None = None
     description: str
     roles: list[str] = Field(default_factory=list, description="Valid attributes['role'] values, if any")
+    weight: str | None = Field(default=None, description="What the edge's weight counts; None = unweighted")
+    is_low_signal: bool = Field(default=False, description="Not walked by default graph traversal")
+    examples: list[RelationshipExample] = Field(default_factory=list)
 
 
 class Ontology(BaseModel):
     """The full entity-layer registry, served so the frontend never hard-codes it."""
 
     entity_types: list[EntityType]
+    entities: list[OntologyEntityType] = Field(default_factory=list)
     selector_types: list[SelectorType]
     selector_subtypes: dict[SelectorType, list[SelectorSubtype]]
     relationships: list[OntologyRelationship]
+    derived_relationships: list[OntologyRelationship] = Field(
+        default_factory=list, description="Edges computed at read time, never stored or added by hand"
+    )
+
+
+def _examples(relationship_type: RelationshipType) -> list[RelationshipExample]:
+    return [
+        RelationshipExample(src=src, src_type=src_type, dst=dst, dst_type=dst_type, note=note)
+        for src, src_type, dst, dst_type, note in RELATIONSHIP_EXAMPLES.get(relationship_type, ())
+    ]
 
 
 def build_ontology() -> Ontology:
@@ -867,15 +959,42 @@ def build_ontology() -> Ontology:
             inverse_label=spec.inverse_label,
             description=spec.description,
             roles=[r.value for r in RELATIONSHIP_ROLE_ENUM[rt]] if rt in RELATIONSHIP_ROLE_ENUM else [],
+            weight=spec.weight,
+            is_low_signal=rt in LOW_SIGNAL_RELATIONSHIPS,
+            examples=_examples(rt),
         )
         for rt, spec in RELATIONSHIPS.items()
+    ]
+    participant_in = OntologyRelationship(
+        relationship_type=RelationshipType.PARTICIPANT_IN,
+        label=relationship_label(RelationshipType.PARTICIPANT_IN),
+        directed=True,
+        symmetric=False,
+        allowed_src=sorted(_ACTOR_TYPES),
+        allowed_dst=[],
+        description=PARTICIPANT_IN_DESCRIPTION,
+        examples=_examples(RelationshipType.PARTICIPANT_IN),
+    )
+    entities = [
+        OntologyEntityType(
+            entity_type=et,
+            label=spec.label_singular,
+            label_plural=spec.label_plural,
+            description=spec.description,
+            selector_types=sorted(spec.allowed_selector_types),
+            mention_attributes=sorted(spec.mention_attributes),
+            examples=list(ENTITY_EXAMPLES.get(et, ())),
+        )
+        for et, spec in ONTOLOGY.items()
     ]
     subtypes: dict[SelectorType, list[SelectorSubtype]] = {typ: sorted(subs) for typ, subs in SELECTOR_SUBTYPES.items()}
     return Ontology(
         entity_types=list(EntityType),
+        entities=entities,
         selector_types=list(SelectorType),
         selector_subtypes=subtypes,
         relationships=relationships,
+        derived_relationships=[participant_in],
     )
 
 

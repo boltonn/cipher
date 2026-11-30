@@ -36,7 +36,6 @@ class EntityMatchMethod(StrEnum):
     NAME_PHONETIC = "name_phonetic"
     NAME_STRUCTURE = "name_structure"
     NAME_FUZZY = "name_fuzzy"
-    NAME_EMBEDDING = "name_embedding"
     LLM = "llm"
     SPLINK = "splink"
     MANUAL = "manual"

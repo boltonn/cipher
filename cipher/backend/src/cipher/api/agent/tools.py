@@ -37,6 +37,7 @@ from cipher.names import AddressAgreement, address_name_agreement, is_role_addre
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.content.email import EmailCategory, EmailCountGroupBy, EmailCountRequest, MessageState
+from cipher.schemas.content.results import CaptureMonths
 from cipher.schemas.content.search import ChunkFilters, ChunkSortField, GraphExpand, RetrievalMode, RetrievalQuery
 from cipher.schemas.graph.entity import Entity
 from cipher.schemas.graph.entity_match import EntityMatchCreate, EntityMatchMethod
@@ -434,21 +435,21 @@ async def find_entity(
     other_addresses = [
         row
         for row in other_addresses
-        if not is_role_address(row["address"])
-        and address_name_agreement(row["address"], [name, *(e.display_name for e in unique[:1])])
+        if not is_role_address(row.address)
+        and address_name_agreement(row.address, [name, *(e.display_name for e in unique[:1])])
         != AddressAgreement.CONFLICT
     ]
     name_group = await ctx.deps.mentions.name_group(name=name, dataset_id=dataset_id) if name else None
     out: dict = {
         "citations": [entity_citation(entity) for entity in unique],
-        "nameGroup": name_group,
-        "otherAddresses": other_addresses,
+        "nameGroup": to_jsonable_python(name_group, by_alias=True),
+        "otherAddresses": to_jsonable_python(other_addresses, by_alias=True),
     }
     # Small models follow an in-result hint far more reliably than the system prompt.
     notes = []
-    if name_group and name_group["unresolvedMentions"]:
+    if name_group and name_group.unresolved_mentions:
         notes.append(
-            f"{name_group['unresolvedMentions']} mentions of {name_group['value']!r} aren't resolved to one entity "
+            f"{name_group.unresolved_mentions} mentions of {name_group.value!r} aren't resolved to one entity "
             "yet. Don't wait on that: search with names=[nameGroup.value] (plus the best entity and any addresses "
             "that are clearly theirs). Mention afterwards that the name group is pending review."
         )
@@ -731,10 +732,10 @@ async def describe_data(ctx: RunContext[ChatDeps]) -> dict:
     """
     profile = await ctx.deps.dataset_profiles.get_merged(dataset_ids=ctx.deps.dataset_ids)
     coverage, event_count = await ctx.deps.contents()
-    photo_months, undated_photos = (
+    photos = (
         await ctx.deps.images.capture_months(datasets=ctx.deps.dataset_ids)
         if await ctx.deps.file_count("image")
-        else ([], 0)
+        else CaptureMonths()
     )
     months = sorted(profile.date_histogram, key=lambda bucket: -bucket.files)
     out: dict = {
@@ -754,11 +755,11 @@ async def describe_data(ctx: RunContext[ChatDeps]) -> dict:
         "busiestMonths": [f"{bucket.month}: {bucket.files} files" for bucket in months[:6]],
         "events": event_count,
         "photosTaken": {
-            "span": _span(photo_months[0].month, photo_months[-1].month),
-            "busiestMonths": [f"{m.month}: {m.files}" for m in sorted(photo_months, key=lambda m: -m.files)[:6]],
-            "withoutCaptureDate": undated_photos,
+            "span": _span(photos.months[0].month, photos.months[-1].month),
+            "busiestMonths": [f"{m.month}: {m.files}" for m in sorted(photos.months, key=lambda m: -m.files)[:6]],
+            "withoutCaptureDate": photos.undated,
         }
-        if photo_months
+        if photos.months
         else None,
         "topMailFlows": [f"{c.src_name} -> {c.dst_name}: {c.emails} emails" for c in profile.top_correspondents[:10]],
         "topPlaces": [f"{p.display_name} ({p.files} files)" for p in profile.top_places[:8]],
@@ -786,9 +787,8 @@ async def browse_folders(ctx: RunContext[ChatDeps], path: str | None = None) -> 
     """
     current = await ctx.deps.absolute(path or "/")
     for _ in range(16):
-        folders, folder_count, loose = await ctx.deps.files.folder_summary(
-            dataset_ids=ctx.deps.dataset_ids, path=current
-        )
+        listing = await ctx.deps.files.folder_summary(dataset_ids=ctx.deps.dataset_ids, path=current)
+        folders, folder_count, loose = listing.folders, listing.folder_count, listing.loose_files
         if path or folder_count != 1 or loose:
             break
         current = folders[0].path  # one lone subfolder: skip to where the collection actually branches
@@ -833,7 +833,7 @@ async def find_files(
     when the file has text). To search what files say, use `search_passages`.
     """
     start, end = _day_range(date_from, date_to)
-    files, total = await ctx.deps.files.find_files(
+    found = await ctx.deps.files.find_files(
         dataset_ids=ctx.deps.dataset_ids,
         name=name.strip() if name else None,
         path_prefix=await ctx.deps.absolute(folder) if folder else None,
@@ -844,10 +844,10 @@ async def find_files(
         limit=max(1, min(limit, 30)),
     )
     out: dict = {
-        "total": total,
-        "citations": [file_citation(file, path=await ctx.deps.relative(file.path)) for file in files],
+        "total": found.total,
+        "citations": [file_citation(file, path=await ctx.deps.relative(file.path)) for file in found.data],
     }
-    if not files:
+    if not found.data:
         out["note"] = "No files matched. Try a shorter name, another spelling, or drop a filter."
     return out
 

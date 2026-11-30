@@ -21,6 +21,7 @@ from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.location import LocationTable
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_name_key import EntityNameKeyTable
+from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.organization import OrganizationTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.tables.mention import MentionTable
@@ -56,6 +57,7 @@ __all__ = [
     "FaceMatchTable",
     "EntityTable",
     "EntityNameKeyTable",
+    "GroupTable",
     "OrganizationTable",
     "LocationTable",
     "SelectorTable",

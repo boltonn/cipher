@@ -11,7 +11,6 @@ from pydantic import Field, SerializationInfo, computed_field, field_serializer,
 
 from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum, camelize_keys
 from cipher.schemas._base.common import PageParams, PaginatedResponse, SortOrder
-from cipher.schemas.content.message import TEXT_EMBEDDING_DIMENSION
 from cipher.schemas.graph.mention import Mention
 from cipher.schemas.graph.ontology import EntitySource, EntityType, RelationshipType, SelectorSubtype, SelectorType
 
@@ -33,7 +32,7 @@ class EntityBase(BaseModel):
 
     dataset_id: str | None = Field(
         default=None,
-        description="Dataset this entity is locked to; None means it spans datasets (e.g. person bridge nodes)",
+        description="Dataset it was found in (None for analyst-made, reference and face-cluster entities)",
     )
     entity_type: EntityType
     display_name: str = Field(max_length=512, description="Primary human-readable label")
@@ -46,13 +45,6 @@ class EntityBase(BaseModel):
 
 class EntityCreate(EntityBase):
     """Entity creation schema. The `entity` row id and normalized name are set by the datastore."""
-
-    name_embedding: list[float] | None = Field(
-        default=None,
-        min_length=TEXT_EMBEDDING_DIMENSION,
-        max_length=TEXT_EMBEDDING_DIMENSION,
-        description="Embedding of display_name + aliases, for fuzzy resolution",
-    )
 
     @field_validator("display_name")
     @classmethod
@@ -82,6 +74,18 @@ class EntityBatchRequest(BaseModel):
     entity_ids: list[str] = Field(min_length=1, max_length=500)
 
 
+class EntityAttachRequest(EntityBatchRequest):
+    """Entities to add to a dataset or deck the caller is a member of."""
+
+    dataset_id: str = Field(description="The dataset or deck to add them to")
+
+
+class EntityAttachResult(BaseModel):
+    """How many of the entities were added (the rest were already there or not visible)."""
+
+    attached: int
+
+
 class EntityRetypeRequest(EntityBatchRequest):
     """Auto-created entities to change to another type (person / organization / location)."""
 
@@ -104,6 +108,9 @@ class Entity(EntityBase):
     """Entity model for API responses."""
 
     id: str
+    dataset_ids: list[str] = Field(
+        default_factory=list, description="Every dataset or deck it belongs to; a member of any one can see it"
+    )
     display_name_normalized: str = Field(description="Case/diacritic-folded display_name for fuzzy match")
     person_id: str | None = Field(default=None, description="Bridge to the legacy person table, if any")
     location_id: str | None = Field(default=None, description="Bridge to the location table, if any")

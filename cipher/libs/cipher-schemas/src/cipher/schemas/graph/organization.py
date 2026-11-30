@@ -24,7 +24,7 @@ class OrganizationBase(BaseModel):
         default=None, description="What kind of organization, e.g. company, agency, ngo, division, office, branch"
     )
     parent_id: str | None = Field(
-        default=None, description="Entity id of the organization this one is a unit of (mirrored as a part_of edge)"
+        default=None, description="Entity id of the organization this one is a unit of (mirrored as a sub_org_of edge)"
     )
     country: str | None = Field(default=None)
 
@@ -67,18 +67,18 @@ class OrganizationStructure(BaseModel):
     """An organization's place in the hierarchy plus what hangs off it (all read from edges)."""
 
     ancestors: list[EntitySummary] = Field(default_factory=list, description="Parent first, then its parent, ...")
-    children: list[EntitySummary] = Field(default_factory=list, description="Sub-units (`part_of` this one)")
+    children: list[EntitySummary] = Field(default_factory=list, description="Sub-units (`sub_org_of` this one)")
     locations: list[EntitySummary] = Field(default_factory=list, description="`located_in` targets")
     members: list[OrganizationMember] = Field(default_factory=list, description="People employed by / members of it")
 
 
 class OrganizationTreeNode(BaseModel):
-    """One organization in a hierarchy, pointing at its parent (`part_of`)."""
+    """One organization in a hierarchy, pointing at its parent (`sub_org_of`)."""
 
     entity: EntitySummary
     parent_id: str | None = Field(default=None, description="Entity id of the parent unit; None for the root")
     suggestion_id: str | None = Field(
-        default=None, description="Pending `part_of` suggestion that would attach this unit; None once confirmed"
+        default=None, description="Pending `sub_org_of` suggestion that would attach this unit; None once confirmed"
     )
     category: str | None = Field(default=None)
     member_count: int = Field(default=0, description="People employed by / members of this unit directly")
@@ -145,7 +145,7 @@ class OrganizationPerson(BaseModel):
 class OrganizationSuggestion(BaseModel):
     """A pending suggestion on an organization unit, awaiting review.
 
-    `entity` is a person (`employed_by` / `member_of` the unit) or a sub-unit (`part_of` it).
+    `entity` is a person (`employed_by` / `member_of` the unit) or a sub-unit (`sub_org_of` it).
     """
 
     candidate_id: str

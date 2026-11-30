@@ -4,7 +4,7 @@ import { DatasetAdminActions } from "@/features/datasets/components/dataset-admi
 import { DatasetLock } from "@/features/datasets/components/dataset-lock";
 import { cn, formatBytes, formatCompactNumber } from "@/lib/utils";
 import type { DatasetSummary } from "@/features/datasets/types";
-import { Database, Files, HardDrive, Tags } from "lucide-react";
+import { Database, Files, Globe, HardDrive, Layers, Tags } from "lucide-react";
 import Link from "next/link";
 
 interface DatasetCardProps {
@@ -34,11 +34,13 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
 }
 
 function DatasetCardBody({ dataset }: DatasetCardProps) {
+  const isDeck = dataset.kind === "deck";
+  const Icon = isDeck ? Layers : Database;
   return (
     <>
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-2 min-w-0">
-          <Database size={14} className="text-primary shrink-0" />
+          <Icon size={14} className="text-primary shrink-0" />
           <h3
             title={dataset.name}
             className="font-mono text-sm text-foreground truncate group-hover:text-primary transition-colors"
@@ -53,11 +55,22 @@ function DatasetCardBody({ dataset }: DatasetCardProps) {
         {dataset.description || "No description"}
       </p>
 
-      <div className="flex justify-between gap-3 pt-3 border-t border-border/50">
-        <Stat icon={<Files size={11} />} label="Files" value={formatCompactNumber(dataset.fileCount)} />
-        <Stat icon={<HardDrive size={11} />} label="Size" value={formatBytes(dataset.totalSizeBytes)} />
-        <Stat icon={<Tags size={11} />} label="Types" value={formatCompactNumber(dataset.filetypeCount)} />
-      </div>
+      {isDeck ? (
+        <div className="flex items-center gap-2 pt-3 border-t border-border/50 text-xs text-muted-foreground">
+          <Layers size={11} /> Deck of curated knowledge
+          {dataset.isOpen && (
+            <span className="inline-flex items-center gap-1">
+              · <Globe size={11} /> open to everyone
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="flex justify-between gap-3 pt-3 border-t border-border/50">
+          <Stat icon={<Files size={11} />} label="Files" value={formatCompactNumber(dataset.fileCount)} />
+          <Stat icon={<HardDrive size={11} />} label="Size" value={formatBytes(dataset.totalSizeBytes)} />
+          <Stat icon={<Tags size={11} />} label="Types" value={formatCompactNumber(dataset.filetypeCount)} />
+        </div>
+      )}
 
       <div className="mt-auto flex h-7 items-center pt-3 pr-20 text-[11px] font-bold uppercase tracking-wide text-muted-foreground box-content">
         Updated {new Date(dataset.dateLastUpdated).toLocaleDateString()}

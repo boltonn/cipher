@@ -1,5 +1,6 @@
 "use client";
 
+import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
@@ -269,6 +270,10 @@ export default function PersonDetailPage({
                 <p className="text-sm leading-relaxed text-foreground">
                   {person.notes}
                 </p>
+              )}
+
+              {profile && (
+                <EntityDatasets entityId={profile.entity.id} datasetIds={profile.entity.datasetIds} />
               )}
 
               {person.tags.length > 0 && (

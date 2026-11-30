@@ -51,7 +51,7 @@ the extras in `pipelines/cipher-orchestration/pyproject.toml`.
 | Needed by | Service / asset | How |
 |---|---|---|
 | everything | Postgres (ParadeDB image: pgvector + pg_search + PostGIS) | `.env` `POSTGRES__*`; `cipher create-tables` on a fresh DB |
-| `embed-text`/`reset-text` only if `RETRIEVAL__BACKEND=elasticsearch` | Elasticsearch | `.env` `ELASTICSEARCH__*`. The default postgres backend never opens ES. |
+| `embed-text`/`reset-text` only if `chunk_retrieval` is on elasticsearch (`DATASTORE__*`) | Elasticsearch | `.env` `ELASTICSEARCH__*`. The default postgres backend never opens ES. |
 | `ocr` (default `--engine jina`) | pyvllm's `ocr` model (jina-ocr-v1 on vLLM), local, GPU 0 | Nothing to start: `cipher ocr` launches it (`make install` + `make download` in `analytics/pyvllm` once) and stops it afterwards. To keep it up: `pyvllm up ocr`; more GPUs: one server each + repeat `--service-url` |
 | `ocr --engine indra` | Indra OCR weights (~76 MB, CPU) | No server: runs inside `cipher ocr`. `make download-indra` in `analytics/pyvllm` once (or `$INDRA_OCR_MODEL_DIR` for an offline copy). See [Choosing an OCR engine](#choosing-an-ocr-engine) |
 | chat, `extract-llm`, `extract-entities --extractor llm`, `extract-events --llm` | LLM endpoint | Local: pyvllm's `llm` model (Qwen3.8-27B on GPU 1, :8008) -- `pyvllm up llm` in `analytics/pyvllm`, kept running. `.env` `LLM__PROVIDER=local`, `LLM__MODEL=Qwen/Qwen3.8-27B`, `LLM__API_KEY` = `VLLM_API_KEY`. Hosted providers work the same way via `LLM__*`. |

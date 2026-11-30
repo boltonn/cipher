@@ -1,5 +1,6 @@
 from cipher.utils.fastapi.middleware.exceptions import (
     ErrorCode,
+    backend_not_implemented_handler,
     entity_exists_handler,
     entity_not_found_handler,
     error_code_for,
@@ -20,5 +21,6 @@ __all__ = [
     "entity_not_found_handler",
     "http_exception_handler",
     "ErrorCode",
+    "backend_not_implemented_handler",
     "error_code_for",
 ]

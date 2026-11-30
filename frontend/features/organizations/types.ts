@@ -5,11 +5,11 @@ import type {
 } from "@/features/entities/types";
 import type { PaginatedResponse, SortOrderType } from "@/types/common";
 
-/** One unit of a hierarchy, pointing at its `partOf` parent (cipher.schemas.graph.organization). */
+/** One unit of a hierarchy, pointing at its `subOrgOf` parent (cipher.schemas.graph.organization). */
 export interface OrganizationTreeNode {
   entity: EntitySummary;
   parentId: string | null;
-  /** Pending `partOf` suggestion that would attach this unit; null once confirmed. */
+  /** Pending `subOrgOf` suggestion that would attach this unit; null once confirmed. */
   suggestionId: string | null;
   category: string | null;
   /** People employed by / members of this unit directly. */
@@ -98,7 +98,7 @@ export interface EmailDomainExplanation {
 
 /**
  * A pending suggestion on a unit: a person `employedBy` / `memberOf` it,
- * or a sub-unit `partOf` it.
+ * or a sub-unit `subOrgOf` it.
  */
 export interface OrganizationSuggestion {
   candidateId: string;

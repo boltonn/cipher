@@ -1,8 +1,9 @@
 from datetime import datetime
 
-from sqlalchemy import and_, asc, delete, desc, func, or_, select, text
+from sqlalchemy import and_, asc, delete, desc, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from cipher.datastores.base.graph import GraphRepository
 from cipher.datastores.postgres.repositories.selector_links import HeaderEvidence, decide_header_links
@@ -13,6 +14,9 @@ from cipher.datastores.postgres.tables.event_participant import EventParticipant
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
+from cipher.datastores.postgres.utils import any_of
+from cipher.names import is_role_address
+from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.graph.entity import EntitySummary
 from cipher.schemas.graph.entity_relationship import (
@@ -20,8 +24,13 @@ from cipher.schemas.graph.entity_relationship import (
     EntityRelationshipCreate,
     GraphNode,
     GraphResponse,
+    PaginatedRelationshipRows,
     PaginatedRelationshipsResponse,
+    RelationshipRow,
     RelationshipSearchParameters,
+    RelationshipTableSearch,
+    RelationshipTableSort,
+    RelationshipUpdate,
     TopConnection,
     TopConnectionsRequest,
     TopConnectionsResponse,
@@ -139,13 +148,73 @@ class PostgresGraphRepository(GraphRepository):
         stmt = (
             select(EntityRelationshipTable)
             .where(*where)
-            .order_by(desc(EntityRelationshipTable.date_created))
+            .order_by(desc(EntityRelationshipTable.date_created), EntityRelationshipTable.id)
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
         )
         result = await self.session.execute(stmt)
         data = [EntityRelationship.model_validate(r) for r in result.scalars().all()]
         return PaginatedRelationshipsResponse(total=total, page=request.page, limit=request.limit, data=data)
+
+    async def search_relationship_rows(self, request: RelationshipTableSearch) -> PaginatedRelationshipRows:
+        """Stored relationships with both ends named: dataset-wide, or touching some entities."""
+        src, dst = aliased(EntityTable), aliased(EntityTable)
+        rel = EntityRelationshipTable
+        where = [rel.dataset_id == request.dataset_id]
+        if request.entity_ids:
+            # a person's email is stored on their addresses: include the selectors they own
+            ids = list(set(request.entity_ids) | await self._owned_selectors(set(request.entity_ids)))
+            where.append(or_(rel.src_entity_id.in_(ids), rel.dst_entity_id.in_(ids)))
+        if request.relationship_types:
+            where.append(rel.relationship_type.in_(request.relationship_types))
+        if request.query:
+            pattern = f"%{request.query.strip()}%"
+            where.append(or_(src.display_name.ilike(pattern), dst.display_name.ilike(pattern)))
+        base = select(rel, src, dst).join(src, src.id == rel.src_entity_id).join(dst, dst.id == rel.dst_entity_id)
+        total = (
+            await self.session.execute(select(func.count()).select_from(base.where(*where).subquery()))
+        ).scalar_one()
+        order = {
+            RelationshipTableSort.WEIGHT: [desc(func.coalesce(rel.weight, 0.0)), rel.id],
+            RelationshipTableSort.RECENT: [desc(func.coalesce(rel.date_observed_end, rel.date_created)), rel.id],
+            RelationshipTableSort.TYPE: [rel.relationship_type, desc(func.coalesce(rel.weight, 0.0)), rel.id],
+        }[request.sort]
+        rows = await self.session.execute(
+            base.where(*where).order_by(*order).offset((request.page - 1) * request.limit).limit(request.limit)
+        )
+        data = [
+            RelationshipRow(
+                **EntityRelationship.model_validate(edge).model_dump(),
+                src=EntitySummary.model_validate(a),
+                dst=EntitySummary.model_validate(b),
+            )
+            for edge, a, b in rows.all()
+        ]
+        return PaginatedRelationshipRows(total=total, page=request.page, limit=request.limit, data=data)
+
+    async def get_relationship(self, relationship_id: str) -> EntityRelationship | None:
+        """One stored relationship by id."""
+        row = await self.session.get(EntityRelationshipTable, relationship_id)
+        return EntityRelationship.model_validate(row) if row else None
+
+    async def update_relationship(self, relationship_id: str, update: RelationshipUpdate) -> EntityRelationship:
+        """Change a stored relationship's type or weight; it becomes an analyst's (`manual`)."""
+        row = await self.session.get(EntityRelationshipTable, relationship_id)
+        if row is None:
+            raise EntityNotFoundError("Relationship", relationship_id)
+        for field, value in update.model_dump(exclude_none=True).items():
+            setattr(row, field, value)
+        row.source = RelationshipSource.MANUAL
+        await self.session.commit()
+        return EntityRelationship.model_validate(row)
+
+    async def delete_relationship_by_id(self, relationship_id: str) -> bool:
+        """Delete one stored relationship. Returns whether it existed."""
+        result = await self.session.execute(
+            delete(EntityRelationshipTable).where(EntityRelationshipTable.id == relationship_id)
+        )
+        await self.session.commit()
+        return bool(result.rowcount)
 
     async def neighbors(
         self,
@@ -174,12 +243,27 @@ class PostgresGraphRepository(GraphRepository):
         direction: TraversalDirection = TraversalDirection.BOTH,
         limit: int = 100,
         min_weight: float = 0,
+        roll_up: bool = False,
+        unrolled_ids: list[str] | None = None,
+        include_events: bool = True,
+        hide_role_addresses: bool = False,
     ) -> GraphResponse:
-        """Return the bounded subgraph reachable from a starting node."""
+        """Return the bounded subgraph reachable from a starting node.
+
+        `hide_role_addresses` drops unowned `noreply@` / `info@` style addresses. `roll_up` walks each actor's own selectors too and draws every selector with a sole
+        owner as that owner, so a person's correspondents appear one hop away (edges merged,
+        `attributes.via` = the selector ids they came through), except the selectors owned by
+        `unrolled_ids`, which stay their own nodes joined to the owner by `has_selector`. Each
+        actor node carries `selector_count` (selectors only it owns). `include_events=False`
+        leaves out event participation.
+        """
+        unrolled = frozenset(unrolled_ids or ())
         depth = max(1, min(max_depth, _MAX_DEPTH))
         # With no explicit type filter, co-mention style edges are excluded so
         # traversal stays useful; an explicit filter is taken at face value.
         excluded = LOW_SIGNAL_RELATIONSHIPS if relationship_types is None else frozenset()
+        if not include_events:
+            excluded = excluded | {RelationshipType.PARTICIPANT_IN}
 
         visited: set[str] = {start_entity_id}
         frontier: set[str] = {start_entity_id}
@@ -189,14 +273,20 @@ class PostgresGraphRepository(GraphRepository):
         for _ in range(depth):
             if not frontier or len(all_edges) >= limit:
                 break
+            query_frontier = frontier | await self._owned_selectors(frontier) if roll_up else frontier
             edges = await self._edges_from(
-                frontier=frontier,
+                frontier=query_frontier,
                 relationship_types=relationship_types,
                 direction=direction,
                 limit=limit - len(all_edges),
                 excluded=excluded,
                 min_weight=min_weight,
             )
+            if roll_up:
+                edges = await self._rolled_up(edges, unrolled=unrolled)
+            if hide_role_addresses:
+                role_ids = await self._role_address_ids({n for e in edges for n in (e.src_entity_id, e.dst_entity_id)})
+                edges = [e for e in edges if e.src_entity_id not in role_ids and e.dst_entity_id not in role_ids]
             next_frontier: set[str] = set()
             for e in edges:
                 if e.id in seen_edge_ids:
@@ -209,7 +299,85 @@ class PostgresGraphRepository(GraphRepository):
                         next_frontier.add(nid)
             frontier = next_frontier
 
-        return GraphResponse(nodes=await self._graph_nodes(visited), edges=all_edges, truncated=len(all_edges) >= limit)
+        nodes = await self._graph_nodes(visited)
+        counts = await self._sole_selector_counts({n.id for n in nodes})
+        for node in nodes:
+            node.selector_count = counts.get(node.id)
+        return GraphResponse(nodes=nodes, edges=all_edges, truncated=len(all_edges) >= limit)
+
+    async def _sole_selector_counts(self, entity_ids: set[str]) -> dict[str, int]:
+        """Actor -> how many selectors only it owns (what consolidation folds into it)."""
+        if not entity_ids:
+            return {}
+        others = aliased(EntityRelationshipTable)
+        rows = await self.session.execute(
+            select(EntityRelationshipTable.src_entity_id, func.count())
+            .where(
+                EntityRelationshipTable.src_entity_id.in_(list(entity_ids)),
+                EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
+                ~exists().where(
+                    others.dst_entity_id == EntityRelationshipTable.dst_entity_id,
+                    others.relationship_type == RelationshipType.HAS_SELECTOR,
+                    others.src_entity_id != EntityRelationshipTable.src_entity_id,
+                ),
+            )
+            .group_by(EntityRelationshipTable.src_entity_id)
+        )
+        return dict(rows.all())
+
+    async def _role_address_ids(self, entity_ids: set[str]) -> set[str]:
+        rows = await self.session.execute(
+            select(EntityTable.id, EntityTable.display_name).where(
+                EntityTable.id.in_(list(entity_ids)), EntityTable.entity_type == EntityType.SELECTOR
+            )
+        )
+        return {entity_id for entity_id, name in rows.all() if "@" in name and is_role_address(name)}
+
+    async def _rolled_up(
+        self, edges: list[EntityRelationship], *, unrolled: frozenset[str] = frozenset()
+    ) -> list[EntityRelationship]:
+        """Redraw sole-owned selectors as their owner; merge the parallel edges that creates.
+
+        Selectors of an owner in `unrolled` stay as they are, plus their `has_selector` edge so
+        they hang off the owner even when the owner was not on the frontier.
+        """
+        all_owners = await self._sole_owners({n for e in edges for n in (e.src_entity_id, e.dst_entity_id)})
+        owners = {sel: owner for sel, owner in all_owners.items() if owner not in unrolled}
+        exposed = {sel for sel, owner in all_owners.items() if owner in unrolled}
+        if exposed:
+            present = {e.id for e in edges}
+            edges = edges + [e for e in await self._has_selector_edges(exposed) if e.id not in present]
+        merged: dict[tuple[str, str, RelationshipType], EntityRelationship] = {}
+        for edge in edges:
+            src = owners.get(edge.src_entity_id, edge.src_entity_id)
+            dst = owners.get(edge.dst_entity_id, edge.dst_entity_id)
+            if src == dst:
+                continue  # an actor's own has_selector, or mail to their own other address
+            if (src, dst) == (edge.src_entity_id, edge.dst_entity_id):
+                merged.setdefault((src, dst, edge.relationship_type), edge)
+                continue
+            key = (src, dst, edge.relationship_type)
+            via = [n for n in (edge.src_entity_id, edge.dst_entity_id) if n in owners]
+            if key not in merged:
+                merged[key] = edge.model_copy(
+                    update={
+                        "id": f"{edge.relationship_type}:{src}:{dst}",
+                        "src_entity_id": src,
+                        "dst_entity_id": dst,
+                        "attributes": {**edge.attributes, "via": via},
+                    }
+                )
+                continue
+            target = merged[key]
+            target.weight = (target.weight or 0) + (edge.weight or 0) or None
+            target.attributes = {**target.attributes, "via": sorted({*target.attributes.get("via", []), *via})}
+            target.date_observed_start = min(
+                filter(None, [target.date_observed_start, edge.date_observed_start]), default=None
+            )
+            target.date_observed_end = max(
+                filter(None, [target.date_observed_end, edge.date_observed_end]), default=None
+            )
+        return sorted(merged.values(), key=_edge_sort_key)
 
     async def top_connections(self, request: TopConnectionsRequest) -> TopConnectionsResponse:
         """Rank the seeds' neighbours by summed edge weight (see `TopConnectionsRequest`)."""
@@ -223,12 +391,7 @@ class PostgresGraphRepository(GraphRepository):
         else:
             where.append(EntityRelationshipTable.relationship_type.in_(WEIGHTED_RELATIONSHIPS))
         if request.dataset_id:
-            where.append(
-                or_(
-                    EntityRelationshipTable.dataset_id == request.dataset_id,
-                    EntityRelationshipTable.dataset_id.is_(None),
-                )
-            )
+            where.append(EntityRelationshipTable.dataset_ids.contains([request.dataset_id]))
         edges = (await self.session.execute(select(EntityRelationshipTable).where(*where))).scalars().all()
 
         by_neighbour: dict[str, TopConnection] = {}
@@ -299,6 +462,15 @@ class PostgresGraphRepository(GraphRepository):
         )
         return set(rows.scalars())
 
+    async def _has_selector_edges(self, selector_ids: set[str]) -> list[EntityRelationship]:
+        rows = await self.session.execute(
+            select(EntityRelationshipTable).where(
+                EntityRelationshipTable.dst_entity_id.in_(list(selector_ids)),
+                EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
+            )
+        )
+        return [EntityRelationship.model_validate(r) for r in rows.scalars().all()]
+
     async def _sole_owners(self, selector_ids: set[str]) -> dict[str, str]:
         """Selector -> its owner, only where exactly one actor owns it (a shared mailbox stays a selector)."""
         rows = await self.session.execute(
@@ -322,6 +494,36 @@ class PostgresGraphRepository(GraphRepository):
         excluded: frozenset[RelationshipType] = frozenset(),
         min_weight: float = 0,
     ) -> list[EntityRelationship]:
+        wants_events = (
+            not relationship_types or RelationshipType.PARTICIPANT_IN in relationship_types
+        ) and RelationshipType.PARTICIPANT_IN not in excluded
+        # Events get up to half the budget: unweighted, they would otherwise sort below every email.
+        events = (
+            await self._participant_edges(frontier=frontier, direction=direction, limit=max(limit // 2, 1))
+            if wants_events
+            else []
+        )
+        edges = await self._stored_edges(
+            frontier=frontier,
+            relationship_types=relationship_types,
+            direction=direction,
+            limit=limit - len(events),
+            excluded=excluded,
+            min_weight=min_weight,
+        )
+        return sorted(edges + events, key=_edge_sort_key) if events else edges
+
+    async def _stored_edges(
+        self,
+        *,
+        frontier: set[str],
+        relationship_types: list[RelationshipType] | None,
+        direction: TraversalDirection,
+        limit: int,
+        excluded: frozenset[RelationshipType],
+        min_weight: float,
+    ) -> list[EntityRelationship]:
+        """Stored edges touching the frontier, heaviest first (the part a graph store can serve)."""
         ids = list(frontier)
         where = []
         if direction == TraversalDirection.OUT:
@@ -357,14 +559,7 @@ class PostgresGraphRepository(GraphRepository):
             .limit(max(limit, 0))
         )
         result = await self.session.execute(stmt)
-        edges = [EntityRelationship.model_validate(r) for r in result.scalars().all()]
-        wants_events = (
-            not relationship_types or RelationshipType.PARTICIPANT_IN in relationship_types
-        ) and RelationshipType.PARTICIPANT_IN not in excluded
-        if wants_events:
-            edges += await self._participant_edges(frontier=frontier, direction=direction, limit=limit)
-            edges = sorted(edges, key=_edge_sort_key)[: max(limit, 0)]
-        return edges
+        return [EntityRelationship.model_validate(r) for r in result.scalars().all()]
 
     async def _participant_edges(
         self, *, frontier: set[str], direction: TraversalDirection, limit: int
@@ -481,7 +676,7 @@ class PostgresGraphRepository(GraphRepository):
         actors = (
             await self.session.execute(
                 select(EntityTable.id, EntityTable.display_name).where(
-                    EntityTable.id.in_(resolved_ids), EntityTable.entity_type.in_(_ACTOR_TYPES)
+                    any_of(EntityTable.id, resolved_ids), EntityTable.entity_type.in_(_ACTOR_TYPES)
                 )
             )
         ).all()
@@ -496,7 +691,7 @@ class PostgresGraphRepository(GraphRepository):
                     select(EntityRelationshipTable.dst_entity_id).where(
                         EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
                         EntityRelationshipTable.source == RelationshipSource.MANUAL,
-                        EntityRelationshipTable.dst_entity_id.in_(addresses),
+                        any_of(EntityRelationshipTable.dst_entity_id, addresses),
                     )
                 )
             ).scalars()
@@ -508,7 +703,7 @@ class PostgresGraphRepository(GraphRepository):
                     EntityRelationshipTable.dataset_id == dataset_id,
                     EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
                     EntityRelationshipTable.source == RelationshipSource.SELECTOR_INFERENCE,
-                    EntityRelationshipTable.dst_entity_id.in_(addresses),
+                    any_of(EntityRelationshipTable.dst_entity_id, addresses),
                 )
             )
         ).all()

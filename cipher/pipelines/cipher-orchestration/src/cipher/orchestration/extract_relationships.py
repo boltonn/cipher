@@ -11,6 +11,9 @@ relationship_type)` unique constraint and carry `weight` = emails sent src -> ds
 plus the `date_observed_start` / `_end` span of those emails. `source =
 selector_inference`.
 
+Then mailing lists become `group` entities owning their list address, with `member_of` from
+the people who post to them (`mailing_lists.py`); that part re-runs every time.
+
 Person/org `has_selector` edges (an address -> the human who uses it) are NOT
 built here: they need a resolved person entity, which waits on
 `resolve-entities`.
@@ -36,6 +39,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
+from cipher.orchestration.mailing_lists import link_distribution_lists, link_mailing_lists
 from cipher.schemas.content.email import EmailMetadata
 from cipher.schemas.graph.ontology import RelationshipSource, RelationshipType, SelectorType
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
@@ -265,6 +269,10 @@ async def extract_relationships_workflow(
         f"Built {len(seen_pairs)} emailed edges from {count} emails "
         f"({failed_count} failed, {unmapped_count} addresses with no selector entity)"
     )
+    lists = await link_mailing_lists(session, dataset_id=dataset_id, selector_index=selector_index)
+    logger.success(f"Mailing-list groups: {lists}")
+    distribution = await link_distribution_lists(session, dataset_id=dataset_id, selector_index=selector_index)
+    logger.success(f"Distribution-list groups: {distribution}")
     return count
 
 

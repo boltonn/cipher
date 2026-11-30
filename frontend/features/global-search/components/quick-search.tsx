@@ -17,7 +17,7 @@ import { useEffect, useState } from "react";
 import { useRunSearch, useSearchHistory } from "../api";
 import { EMPTY_FILTERS } from "../hooks/use-search-actions";
 
-const PAGES = [NAV.home, ...NAV.find, ...NAV.knowledge, ...NAV.manage, NAV.graph, ...NAV.help].flatMap((item) => [
+const PAGES = [NAV.home, ...NAV.find, ...NAV.knowledge, ...NAV.manage, ...NAV.help].flatMap((item) => [
   item,
   ...(item.children ?? []),
 ]);

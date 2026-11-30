@@ -1,8 +1,11 @@
 """Dataset access: which datasets the current user may see, and guards that enforce it.
 
-Only dataset *content* is guarded -- files, extracted text, chunks, images/faces, mentions
-(they quote the text) and email counts. The entity graph (entities, relationships, events,
-persons, locations) is shared across datasets and open to every user.
+Dataset *content* -- files, extracted text, chunks, images/faces, mentions and email counts -- is
+guarded here, route by route. Knowledge (entities, relationships, events and their details)
+belongs to one or more datasets and is guarded by Postgres row-level security instead: this
+dependency scopes every transaction of the request to the user's datasets
+(`cipher.datastores.postgres.scope`), so a row outside them is simply not there. Every router
+depends on it (`main.py`), so no route can forget. See docs/access-control.md.
 
 Route usage:
     id: DatasetIdDep                 -- `{id}` path param, must be a dataset the user can access
@@ -11,18 +14,23 @@ Route usage:
     mention: MentionDep              -- `{mention_id}` path param, the mention's dataset must be accessible
     access: DatasetAccessDep         -- for bodies/filters: `access.require(...)`, `access.scoped(model)`
 
-Admins can access every dataset. Everyone else needs membership (`user_dataset_access`), which
-is cached briefly per process and dropped immediately when changed through the API.
+Admins can access every dataset. Everyone else needs membership (`user_dataset_access`); open
+datasets (`dataset.is_open`, reference decks) are readable by everyone. Both are cached briefly
+per process and dropped immediately when changed through the API.
 """
 
 from dataclasses import dataclass
 from typing import Annotated, Protocol, Self
 
 from fastapi import Depends, HTTPException, Query, status
+from sqlalchemy import select
 
 from cipher.api.deps.authentication import CurrentUserDep, forget_users, settings
-from cipher.api.deps.postgres import MentionDatastoreDep, UserDatastoreDep
-from cipher.datastores.postgres.repositories.file import PostgresFileRepository
+from cipher.api.deps.datastores import MentionRepositoryDep, UserRepositoryDep
+from cipher.api.deps.postgres import get_session
+from cipher.datastores.base.file import FileRepository
+from cipher.datastores.postgres.scope import Scope, restrict_to
+from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.mention import Mention
 from cipher.schemas.ingestion.user import User
@@ -45,12 +53,14 @@ class DatasetScopedModel(Protocol):
 
 
 _memberships: TTLCache[str, frozenset[str]] = TTLCache(ttl_seconds=settings.access_cache_seconds)
+_open_datasets: TTLCache[str, frozenset[str]] = TTLCache(ttl_seconds=settings.access_cache_seconds)
 
 
 def invalidate_access(user_id: str | None = None) -> None:
     """Make a membership or user change apply on the next request (one user, or everyone)."""
     if user_id is None:
         _memberships.clear()
+        _open_datasets.clear()
     else:
         _memberships.pop(user_id)
     forget_users()
@@ -62,14 +72,27 @@ def _forbidden() -> HTTPException:
 
 @dataclass(frozen=True)
 class DatasetAccess:
-    """Which datasets the current user may see; `dataset_ids=None` means every dataset (admin)."""
+    """Which datasets the current user may see; `dataset_ids=None` means every dataset (admin).
+
+    `dataset_ids` are memberships (read and write); `open_ids` are open datasets, readable only.
+    """
 
     user: User
     dataset_ids: frozenset[str] | None
+    open_ids: frozenset[str] = frozenset()
 
     def allows(self, dataset_id: str | None) -> bool:
-        """Whether the user can access this dataset."""
+        """Whether the user is a member of this dataset (or an admin)."""
         return self.dataset_ids is None or dataset_id in self.dataset_ids
+
+    def can_read(self, dataset_id: str | None) -> bool:
+        """Whether the user can read this dataset: a member, or it's open."""
+        return self.allows(dataset_id) or dataset_id in self.open_ids
+
+    def require_read(self, *dataset_ids: str | None) -> None:
+        """Raise 403 unless the user can read at least one of these datasets."""
+        if not any(self.can_read(dataset_id) for dataset_id in dataset_ids):
+            raise _forbidden()
 
     def require(self, *dataset_ids: str | None) -> None:
         """Raise 403 unless the user can access at least one of these datasets (content can live in several)."""
@@ -89,19 +112,31 @@ class DatasetAccess:
         """
         if requested:
             for dataset_id in requested:
-                self.require(dataset_id)
+                self.require_read(dataset_id)
             return requested
         if self.dataset_ids is None:
             return None
-        return sorted(self.dataset_ids) or [NO_DATASET]
+        return sorted(self.dataset_ids | self.open_ids) or [NO_DATASET]
 
     def narrow(self, dataset_ids: list[str] | None) -> "DatasetAccess":
         """This access limited to some of its datasets (each must be accessible); none keeps it whole."""
         if not dataset_ids:
             return self
         for dataset_id in dataset_ids:
-            self.require(dataset_id)
-        return DatasetAccess(user=self.user, dataset_ids=frozenset(dataset_ids))
+            self.require_read(dataset_id)
+        narrowed = frozenset(dataset_ids)
+        return DatasetAccess(
+            user=self.user,
+            dataset_ids=narrowed if self.dataset_ids is None else narrowed & self.dataset_ids,
+            open_ids=narrowed & self.open_ids,
+        )
+
+    def restrict(self) -> None:
+        """Limit the request's later Postgres transactions to these datasets (no-op for an admin)."""
+        if self.dataset_ids is None:
+            restrict_to(None)
+        else:
+            restrict_to(Scope(readable=self.dataset_ids | self.open_ids, writable=self.dataset_ids))
 
     def scoped[M: DatasetScopedModel](self, model: M) -> M:
         """A copy of a request/filter model limited to what the user can access.
@@ -115,14 +150,26 @@ class DatasetAccess:
         return model.model_copy(update={"dataset_ids": self.scope(model.dataset_ids)})
 
 
-async def get_dataset_access(user: CurrentUserDep, datastore: UserDatastoreDep) -> DatasetAccess:
-    """The current user's dataset access, from the membership cache when warm."""
+async def _get_open_dataset_ids() -> frozenset[str]:
+    cached = _open_datasets.get("open")
+    if cached is not None:
+        return cached
+    async with get_session() as session:
+        rows = await session.execute(select(DatasetTable.id).where(DatasetTable.is_open))
+        return _open_datasets.set("open", frozenset(rows.scalars()))
+
+
+async def get_dataset_access(user: CurrentUserDep, users: UserRepositoryDep) -> DatasetAccess:
+    """The current user's dataset access (from the caches when warm), applied to the request's transactions."""
     if user.is_admin:
-        return DatasetAccess(user=user, dataset_ids=None)
-    dataset_ids = _memberships.get(user.id)
-    if dataset_ids is None:
-        dataset_ids = _memberships.set(user.id, frozenset(await datastore.get_dataset_ids(user_id=user.id)))
-    return DatasetAccess(user=user, dataset_ids=dataset_ids)
+        access = DatasetAccess(user=user, dataset_ids=None)
+    else:
+        dataset_ids = _memberships.get(user.id)
+        if dataset_ids is None:
+            dataset_ids = _memberships.set(user.id, frozenset(await users.get_dataset_ids(user_id=user.id)))
+        access = DatasetAccess(user=user, dataset_ids=dataset_ids, open_ids=await _get_open_dataset_ids())
+    access.restrict()
+    return access
 
 
 DatasetAccessDep = Annotated[DatasetAccess, Depends(get_dataset_access)]
@@ -153,7 +200,7 @@ DatasetIdQueryDep = Annotated[str, Depends(require_dataset_query)]
 DatasetIdsQueryDep = Annotated[list[str], Depends(require_datasets_query)]
 
 
-async def require_mention(mention_id: str, access: DatasetAccessDep, datastore: MentionDatastoreDep) -> Mention:
+async def require_mention(mention_id: str, access: DatasetAccessDep, datastore: MentionRepositoryDep) -> Mention:
     """Guard for a `{mention_id}` path param: mentions quote file content, so their dataset must be accessible."""
     mention = await datastore.get_mention(mention_id)
     if mention is None:
@@ -165,9 +212,7 @@ async def require_mention(mention_id: str, access: DatasetAccessDep, datastore: 
 MentionDep = Annotated[Mention, Depends(require_mention)]
 
 
-async def require_content_access(
-    *, sha256s: list[str], access: DatasetAccess, file_datastore: PostgresFileRepository
-) -> None:
+async def require_content_access(*, sha256s: list[str], access: DatasetAccess, file_datastore: FileRepository) -> None:
     """403 unless every piece of content (an image, or a face's source image, by sha256) is in the user's datasets."""
     if access.dataset_ids is None or not sha256s:
         return

@@ -62,6 +62,7 @@ def build_messages_mapping(
                     "type": "dense_vector",
                     "dims": embedding_size,
                     "index": True,
+                    "index_options": {"type": "bbq_hnsw"},
                     "similarity": "dot_product",
                 },
                 "title": {  # also subject for emails

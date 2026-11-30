@@ -15,3 +15,12 @@ export function useMe() {
 export function useIsAdmin() {
   return useMe().data?.isAdmin ?? false;
 }
+
+/** Ids of the datasets and decks you're a member of: the ones you can add knowledge to. */
+export function useMyDatasetIds() {
+  return useQuery({
+    queryKey: [...userKeys.me(), "datasets"],
+    queryFn: userService.getMyDatasetIds,
+    staleTime: 60 * 1000,
+  });
+}

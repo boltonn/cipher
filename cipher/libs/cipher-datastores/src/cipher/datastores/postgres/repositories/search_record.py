@@ -6,11 +6,12 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.search_record import SearchRecordRepository
 from cipher.datastores.postgres.tables.search import SearchTable, new_search_id
 from cipher.schemas.interaction.search_record import PaginatedSearchHistory, SearchRecord, SearchRequest
 
 
-class PostgresSearchRecordRepository:
+class PostgresSearchRecordRepository(SearchRecordRepository):
     """Upsert a user's searches by fingerprint; read one or their history; prune old unsaved ones."""
 
     def __init__(self, session: AsyncSession):
@@ -86,7 +87,7 @@ class PostgresSearchRecordRepository:
             await self.session.execute(
                 select(SearchTable)
                 .where(*conditions)
-                .order_by(SearchTable.date_last_run.desc())
+                .order_by(SearchTable.date_last_run.desc(), SearchTable.id)
                 .offset((page - 1) * limit)
                 .limit(limit)
             )

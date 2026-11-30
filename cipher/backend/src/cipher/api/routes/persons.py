@@ -9,6 +9,7 @@ from loguru import logger
 from PIL import Image as PILImage
 
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.datastores import FaceRepositoryDep, PersonRepositoryDep
 from cipher.api.deps.postgres import (
     CommentDatastoreDep,
     DatasetDatastoreDep,
@@ -103,7 +104,7 @@ async def create_person(
 
 
 @router.get("/{id}", summary="Get person by ID", response_model=Person, response_model_by_alias=True)
-async def get_person_by_id(id: str, datastore: PersonDatastoreDep):
+async def get_person_by_id(id: str, datastore: PersonRepositoryDep):
     """Get a single person by their ID."""
     person = await datastore.get_person_by_id(person_id=id)
     if person is None:
@@ -117,7 +118,7 @@ async def get_person_by_id(id: str, datastore: PersonDatastoreDep):
     response_model=PaginatedPersonsResponse,
     response_model_by_alias=True,
 )
-async def get_persons(params: Annotated[PersonSearchParameters, Depends()], datastore: PersonDatastoreDep):
+async def get_persons(params: Annotated[PersonSearchParameters, Depends()], datastore: PersonRepositoryDep):
     """Get all persons, optionally filtered by name/tags/verification, with pagination."""
     return await datastore.search_persons(request=params)
 
@@ -359,7 +360,7 @@ async def create_person_from_image(
 async def add_person_example(
     id: str,
     file: UploadFile,
-    person_datastore: PersonDatastoreDep,
+    person_datastore: PersonRepositoryDep,
     face_datastore: FaceDatastoreDep,
     face_match_datastore: FaceMatchDatastoreDep,
     dataset_datastore: DatasetDatastoreDep,
@@ -411,7 +412,7 @@ async def add_person_example(
     response_model=list[FacePublic],
     response_model_by_alias=True,
 )
-async def get_person_representative_faces(id: str, datastore: FaceDatastoreDep):
+async def get_person_representative_faces(id: str, datastore: FaceRepositoryDep):
     """Get a person's representative (reference) faces, primary face first."""
     return await datastore.get_representative_faces(person_id=id)
 
@@ -424,7 +425,7 @@ async def get_person_representative_faces(id: str, datastore: FaceDatastoreDep):
 )
 async def get_merge_candidates(
     id: str,
-    datastore: PersonDatastoreDep,
+    datastore: PersonRepositoryDep,
     min_similarity: Annotated[float, Query(alias="minSimilarity")] = 0.5,
     limit: int = 8,
 ) -> list[PersonMergeSuggestion]:

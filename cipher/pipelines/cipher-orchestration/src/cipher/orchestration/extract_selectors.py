@@ -38,7 +38,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.schemas.content.document import DocumentMetadata
-from cipher.schemas.content.email import EmailAddress, EmailMetadata
+from cipher.schemas.content.email import RELAYED_SUFFIX, EmailAddress, EmailMetadata, split_relayed_name
 from cipher.schemas.content.text_correction import correction_filter
 from cipher.schemas.graph.location import LocationCreate
 from cipher.schemas.graph.mention import MentionCreate, MentionedType
@@ -229,6 +229,15 @@ async def _extract_email_selectors(
             # Leave entity_type null so it lands in Review as an untyped name for
             # an analyst (or a later NER pass) to call person vs organization,
             # rather than silently minting a wrong `person`.
+            # A relayed sender ("Alex Haag via FXA Sports") names the poster, but the
+            # address is the service's: keep the poster's name, drop the address.
+            # Its own field path keeps it from pairing with the address (pairing is by field path).
+            address: str | None = participant.value
+            name_field_path = field_path
+            if relayed := split_relayed_name(name, address=participant.value):
+                name, address, name_field_path = relayed[0], None, f"{field_path}{RELAYED_SUFFIX}"
+                if "@" in name:
+                    continue
             mentions.append(
                 MentionCreate(
                     dataset_id=dataset_id,
@@ -240,8 +249,8 @@ async def _extract_email_selectors(
                     entity_type=None,
                     entity_attribute="name",
                     normalized_value=normalize_name(name),
-                    field_path=field_path,
-                    context=participant.value,
+                    field_path=name_field_path,
+                    context=address,
                     extractor=_HEADER_EXTRACTOR,
                     extraction_confidence=1.0,
                 )

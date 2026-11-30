@@ -5,6 +5,7 @@ from sqlalchemy import asc, case, delete, desc, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.mention import MentionRepository
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import outside_source_tags
@@ -23,10 +24,15 @@ from cipher.schemas.graph.mention import (
     MentionProvenance,
     MentionSearchParameters,
     MentionUpdate,
+    NameGroupCandidate,
+    NameGroupSummary,
     PaginatedMentionsResponse,
+    PaginatedUnresolvedNamesResponse,
+    ResolvedName,
+    UnresolvedNameGroup,
 )
 from cipher.schemas.graph.ontology import EntityType
-from cipher.schemas.graph.selector import SelectorEvidence, SelectorOwner
+from cipher.schemas.graph.selector import HeaderAddress, SelectorEvidence, SelectorOwner
 
 # Changing any of these is a relabel: the mention becomes analyst-authored.
 _LABEL_FIELDS = ("start_offset", "end_offset", "surface_text", "entity_type", "selector_type", "selector_subtype")
@@ -59,7 +65,7 @@ _PROVENANCE_SQL = (
 CONTENT_DATE_SQL = "coalesce(et.metadata->>'date_sent', et.metadata->>'date_content_created')"
 
 _ROLE_PATHS = {
-    "sender": "m.field_path IN ('header.from', 'header.sender')",
+    "sender": r"m.field_path ~ '^header\.(from|sender)'",
     "recipient": r"m.field_path ~ '^header\.(to|cc|bcc)\['",
     "participant": "m.field_path LIKE 'header.%'",
 }
@@ -130,21 +136,11 @@ def correspondence_predicates(
     return predicates
 
 
-class PostgresMentionRepository:
+class PostgresMentionRepository(MentionRepository):
     """Postgres datastore for named-entity mentions."""
 
     def __init__(self, session: AsyncSession):
         self.session = session
-
-    async def create_table(self):
-        """Create the mention table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
-            await conn.run_sync(MentionTable.metadata.create_all)
-
-    async def get_count(self) -> int:
-        """Get total count of mentions."""
-        result = await self.session.execute(select(func.count(MentionTable.id)))
-        return result.scalar_one()
 
     async def add_mention(self, mention: MentionCreate, *, reviewed_by: str | None = None) -> Mention:
         """Insert a single analyst-drawn mention, replacing any mentions its span overlaps."""
@@ -267,71 +263,6 @@ class PostgresMentionRepository:
         await self.session.commit()
         return (own.rowcount or 0) + (shared.rowcount or 0)
 
-    async def chunk_ids_for_filter(
-        self,
-        *,
-        dataset_id: str | None,
-        entity_ids: list[str] | None = None,
-        entity_types: list[str] | None = None,
-        selector_types: list[str] | None = None,
-        selector_subtypes: list[str] | None = None,
-        graph_entity_ids: list[str] | None = None,
-        limit: int = 10_000,
-    ) -> list[str] | None:
-        """Chunk ids whose mentions satisfy an entity/selector/graph filter.
-
-        For a retrieval backend (elasticsearch) that needs a materialized id list
-        to filter on, rather than the postgres adapter's live `EXISTS` join.
-        `entity_ids` is AND (every listed entity must be mentioned in the chunk);
-        `entity_types` / `selector_types` / `selector_subtypes` / `graph_entity_ids`
-        are OR'd together. Returns `None` when no filter was requested (caller
-        should not filter); an empty list is a real "nothing matches".
-
-        Bounded by `limit` -- fine for a specific entity or a graph expansion
-        (typically tens to low-thousands of chunks); a broad category filter
-        (e.g. every `selector_type=email` chunk in a large dataset) can hit the
-        cap and under-filter. Denormalizing broad categories onto the chunk doc
-        is the documented upgrade path if that proves to matter in practice.
-        """
-        if not any([entity_ids, entity_types, selector_types, selector_subtypes, graph_entity_ids]):
-            return None
-
-        where = ["chunk_id IS NOT NULL"]
-        params: dict = {"limit": limit}
-        if dataset_id:
-            where.append("dataset_id = :ds")
-            params["ds"] = dataset_id
-
-        or_parts = []
-        if entity_types:
-            params["entity_types"] = [t.upper() for t in entity_types]
-            or_parts.append("entity_type = ANY(:entity_types)")
-        if selector_types:
-            params["selector_types"] = [t.upper() for t in selector_types]
-            or_parts.append("selector_type = ANY(:selector_types)")
-        if selector_subtypes:
-            params["selector_subtypes"] = [t.upper() for t in selector_subtypes]
-            or_parts.append("selector_subtype = ANY(:selector_subtypes)")
-        if graph_entity_ids:
-            params["graph_ids"] = graph_entity_ids
-            or_parts.append("entity_id = ANY(:graph_ids)")
-        if or_parts:
-            where.append("(" + " OR ".join(or_parts) + ")")
-
-        if entity_ids:
-            params["entity_ids"] = entity_ids
-            params["entity_ids_len"] = len(entity_ids)
-            sql = (
-                "SELECT chunk_id FROM mention WHERE "
-                + " AND ".join([*where, "entity_id = ANY(:entity_ids)"])
-                + " GROUP BY chunk_id HAVING count(DISTINCT entity_id) = :entity_ids_len LIMIT :limit"
-            )
-        else:
-            sql = "SELECT DISTINCT chunk_id FROM mention WHERE " + " AND ".join(where) + " LIMIT :limit"
-
-        rows = (await self.session.execute(text(sql), params)).all()
-        return [r[0] for r in rows]
-
     async def file_ids_for_values(
         self, *, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None = None
     ) -> list[str]:
@@ -433,25 +364,13 @@ class PostgresMentionRepository:
         stmt = (
             select(MentionTable)
             .where(*where)
-            .order_by(order)
+            .order_by(order, MentionTable.id)
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
         )
         result = await self.session.execute(stmt)
         data = [Mention.model_validate(m) for m in result.scalars().all()]
         return PaginatedMentionsResponse(total=total, page=request.page, limit=request.limit, data=data)
-
-    async def get_unresolved_batch(self, *, dataset_id: str, limit: int = 200) -> list[Mention]:
-        """Claim a batch of unresolved mentions for the resolution sweep."""
-        stmt = (
-            select(MentionTable)
-            .where(MentionTable.dataset_id == dataset_id, MentionTable.entity_id.is_(None))
-            .order_by(asc(MentionTable.date_created))
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
-        result = await self.session.execute(stmt)
-        return [Mention.model_validate(m) for m in result.scalars().all()]
 
     async def attach_to_entity(self, mention_id: str, entity_id: str) -> None:
         """Resolve a mention to a canonical entity."""
@@ -521,7 +440,7 @@ class PostgresMentionRepository:
         exclude_source_tags: list[str] | None = None,
         limit: int = 25,
         page: int = 1,
-    ) -> dict:
+    ) -> PaginatedUnresolvedNamesResponse:
         """Paginated distinct-name view of the review queue.
 
         One row per dataset and `normalized_value` of an unresolved `name` mention, with the
@@ -529,7 +448,7 @@ class PostgresMentionRepository:
         context snippet. Strongest evidence first: correspondents (named in an email
         header), then most files, then most mentions. `exclude_source_tags`
         counts only mentions in files carrying none of them, so a name seen only in, say,
-        `promotions` mail drops out. Returns `{total, page, limit, data}`.
+        `promotions` mail drops out.
         """
         where = [
             MentionTable.dataset_id.in_(dataset_ids),
@@ -576,11 +495,11 @@ class PostgresMentionRepository:
                 func.count(MentionTable.id).label("mention_count"),
                 func.count(func.distinct(MentionTable.file_id)).label("file_count"),
                 func.coalesce(func.bool_or(MentionTable.field_path.like("header.%")), False).label("is_correspondent"),
-                func.min(MentionTable.context).label("sample_context"),
+                func.min(MentionTable.context.collate("C")).label("sample_context"),
                 # the surface of that same snippet's mention, so it can be highlighted in it
-                array_agg(aggregate_order_by(MentionTable.surface_text, MentionTable.context, MentionTable.id))[
-                    1
-                ].label("sample_surface"),
+                array_agg(
+                    aggregate_order_by(MentionTable.surface_text, MentionTable.context.collate("C"), MentionTable.id)
+                )[1].label("sample_surface"),
             )
             .where(*where)
             .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
@@ -591,30 +510,21 @@ class PostgresMentionRepository:
         rows = (
             await self.session.execute(
                 grouped.order_by(
-                    desc("is_correspondent"), desc("file_count"), desc("mention_count"), asc("normalized_value")
+                    desc("is_correspondent"),
+                    desc("file_count"),
+                    desc("mention_count"),
+                    asc(text('normalized_value COLLATE "C"')),
                 )
                 .offset((page - 1) * limit)
                 .limit(limit)
             )
         ).all()
-        return {
-            "total": total,
-            "page": page,
-            "limit": limit,
-            "data": [
-                {
-                    "dataset_id": r.dataset_id,
-                    "normalized_value": r.normalized_value,
-                    "surface": r.surface,
-                    "mention_count": r.mention_count,
-                    "file_count": r.file_count,
-                    "is_correspondent": bool(r.is_correspondent),
-                    "sample_context": r.sample_context,
-                    "sample_surface": r.sample_surface,
-                }
-                for r in rows
-            ],
-        }
+        return PaginatedUnresolvedNamesResponse(
+            total=total,
+            page=page,
+            limit=limit,
+            data=[UnresolvedNameGroup.model_validate(dict(r._mapping)) for r in rows],
+        )
 
     async def attach_names(self, *, dataset_id: str, normalized_value: str, entity_id: str) -> int:
         """Resolve every unresolved `name` mention of one normalized value to an entity."""
@@ -755,15 +665,6 @@ class PostgresMentionRepository:
         await self.session.commit()
         return True
 
-    async def count_unresolved(self, dataset_id: str) -> int:
-        """Count mentions still awaiting resolution in a dataset."""
-        result = await self.session.execute(
-            select(func.count(MentionTable.id)).where(
-                MentionTable.dataset_id == dataset_id, MentionTable.entity_id.is_(None)
-            )
-        )
-        return result.scalar_one()
-
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
         """Delete all mentions for a dataset (used by reset-entities)."""
         result = await self.session.execute(delete(MentionTable).where(MentionTable.dataset_id == dataset_id))
@@ -836,15 +737,16 @@ class PostgresMentionRepository:
             "  GROUP BY m.file_id, m.field_path), "
             "keyed AS (SELECT s.file_id, s.address_id, coalesce(s.named_id, owner.src_entity_id, s.address_id) AS key "
             "  FROM slots s LEFT JOIN LATERAL (SELECT r.src_entity_id FROM entity_relationship r "
-            "    WHERE r.dst_entity_id = s.address_id AND r.relationship_type = 'HAS_SELECTOR' LIMIT 1) owner ON true) "
+            "    WHERE r.dst_entity_id = s.address_id AND r.relationship_type = 'HAS_SELECTOR' ORDER BY r.src_entity_id LIMIT 1) "
+            "  owner ON true) "
             "SELECT k.key, ent.display_name AS label, lower(ent.entity_type) AS entity_type, "
             "  count(DISTINCT e.message_key) AS email_count, min(e.date_sent) AS date_first, "
             "  max(e.date_sent) AS date_last, "
-            "  coalesce(array_agg(DISTINCT addr.display_name) FILTER (WHERE addr.id IS NOT NULL), '{}') AS addresses "
+            "  coalesce(array_agg(DISTINCT addr.display_name COLLATE \"C\") FILTER (WHERE addr.id IS NOT NULL), '{}') AS addresses "
             "FROM keyed k JOIN emails e ON e.file_id = k.file_id JOIN entity ent ON ent.id = k.key "
             "LEFT JOIN entity addr ON addr.id = k.address_id "
             f"WHERE k.key NOT IN ({seeds}) AND (k.address_id IS NULL OR k.address_id NOT IN ({seeds})) "
-            "GROUP BY 1, 2, 3 ORDER BY email_count DESC, label LIMIT :limit"
+            'GROUP BY 1, 2, 3 ORDER BY email_count DESC, ent.display_name COLLATE "C", k.key LIMIT :limit'
         )
         rows = (await self.session.execute(text(sql), params)).mappings().all()
         return [EmailCountBucket(**r) for r in rows]
@@ -859,7 +761,7 @@ class PostgresMentionRepository:
                     "SELECT a.id, a.display_name, "
                     "(SELECT count(DISTINCT m.file_id) FROM mention m "
                     " WHERE m.entity_id = a.id AND m.field_path LIKE 'header.%') AS email_count, "
-                    "(SELECT coalesce((array_agg(n.surface_text ORDER BY n.cnt DESC))[1:4], '{}') FROM ("
+                    "(SELECT coalesce((array_agg(n.surface_text ORDER BY n.cnt DESC, n.surface_text COLLATE \"C\"))[1:4], '{}') FROM ("
                     "   SELECT n.surface_text, count(*) AS cnt FROM mention m JOIN mention n "
                     "   ON n.file_id = m.file_id AND n.field_path = m.field_path AND n.selector_type IS NULL "
                     "   WHERE m.entity_id = a.id AND m.field_path LIKE 'header.%' GROUP BY n.surface_text) n) AS names "
@@ -883,6 +785,8 @@ class PostgresMentionRepository:
             by_selector.setdefault(selector_id, []).append(
                 SelectorOwner(entity_id=owner_id, display_name=owner_name, source=source)
             )
+        for linked in by_selector.values():
+            linked.sort(key=lambda owner: (owner.display_name.encode(), owner.entity_id, owner.source))
         order = {selector_id: index for index, selector_id in enumerate(selector_ids)}
         return sorted(
             (
@@ -908,14 +812,12 @@ class PostgresMentionRepository:
 
     async def header_addresses_for_name(
         self, *, name: str, dataset_id: str | None, exclude_owner: str | None = None, limit: int = 6
-    ) -> list[dict]:
+    ) -> list[HeaderAddress]:
         """Email addresses seen in headers under a display name like `name`, with who owns each.
 
         The review surface for an identity that isn't (fully) resolved: e.g. "Nick Bolton" as the
         display name on addresses no entity owns, or that are linked to a different entity.
-        Addresses owned by `exclude_owner` (the entity already matched) are left out. Each row:
-        `entityId` (the address selector), `address`, `names` (display names seen), `emailCount`,
-        `linkedTo` (the owning entity's name, or null when unlinked).
+        Addresses owned by `exclude_owner` (the entity already matched) are left out.
         """
         params: dict = {"name": normalize_name(name), "limit": limit, "owner": exclude_owner or ""}
         dataset_filter = ""
@@ -923,12 +825,13 @@ class PostgresMentionRepository:
             params["dataset_id"] = dataset_id
             dataset_filter = "AND n.dataset_id = :dataset_id"
         sql = f"""
-            SELECT a.id AS "entityId", a.display_name AS address,
-                   (array_agg(DISTINCT n.surface_text))[1:3] AS names,
-                   count(DISTINCT n.file_id) AS "emailCount",
-                   (SELECT string_agg(DISTINCT o.display_name, ', ') FROM entity_relationship r
-                    JOIN entity o ON o.id = r.src_entity_id
-                    WHERE r.dst_entity_id = a.id AND r.relationship_type = 'HAS_SELECTOR') AS "linkedTo"
+            SELECT a.id AS entity_id, a.display_name AS address,
+                   (array_agg(DISTINCT n.surface_text COLLATE "C"))[1:3] AS names,
+                   count(DISTINCT n.file_id) AS email_count,
+                   (SELECT string_agg(owner_name, ', ' ORDER BY owner_name COLLATE "C") FROM (
+                      SELECT DISTINCT o.display_name AS owner_name FROM entity_relationship r
+                      JOIN entity o ON o.id = r.src_entity_id
+                      WHERE r.dst_entity_id = a.id AND r.relationship_type = 'HAS_SELECTOR') owners) AS linked_to
             FROM mention n
             JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path AND m.selector_type = 'EMAIL'
             JOIN entity a ON a.id = m.entity_id
@@ -938,16 +841,18 @@ class PostgresMentionRepository:
               AND a.id NOT IN (SELECT r.dst_entity_id FROM entity_relationship r
                                WHERE r.src_entity_id = :owner AND r.relationship_type = 'HAS_SELECTOR')
             GROUP BY a.id, a.display_name
-            ORDER BY "emailCount" DESC
+            ORDER BY email_count DESC, a.id
             LIMIT :limit
         """
-        return [dict(r) for r in (await self.session.execute(text(sql), params)).mappings().all()]
+        rows = (await self.session.execute(text(sql), params)).mappings().all()
+        return [HeaderAddress.model_validate(dict(r)) for r in rows]
 
-    async def name_group(self, *, name: str, dataset_id: str | None, candidate_limit: int = 5) -> dict | None:
+    async def name_group(
+        self, *, name: str, dataset_id: str | None, candidate_limit: int = 5
+    ) -> NameGroupSummary | None:
         """How a name is written across the data, resolved or not: the lead for an identity still under review.
 
-        `value` (to search by), `mentions`, `files`, `unresolvedMentions`, and `pendingCandidates` -- the
-        entities the resolver proposed for the group (name + score), awaiting review. None when unseen.
+        None when the name is not in the data.
         """
         params: dict = {"raw": name.strip().lower(), "folded": normalize_name(name), "limit": candidate_limit}
         dataset_filter = ""
@@ -972,20 +877,20 @@ class PostgresMentionRepository:
                 "FROM entity_match em JOIN entity e ON e.id = em.entity_id "
                 "WHERE em.normalized_value IN (:raw, :folded) AND em.mention_id IS NULL AND em.status = 'PENDING' "
                 f"{dataset_filter.replace('dataset_id', 'em.dataset_id', 1)} "
-                "GROUP BY e.display_name ORDER BY score DESC LIMIT :limit"
+                'GROUP BY e.display_name ORDER BY score DESC, e.display_name COLLATE "C" LIMIT :limit'
             ),
             params,
         )
-        return {
-            "value": params["folded"],
-            "mentions": counts.mentions,
-            "files": counts.files,
-            "unresolvedMentions": counts.unresolved,
-            "pendingCandidates": [dict(r) for r in candidates.mappings().all()],
-        }
+        return NameGroupSummary(
+            value=params["folded"],
+            mentions=counts.mentions,
+            files=counts.files,
+            unresolved_mentions=counts.unresolved,
+            pending_candidates=[NameGroupCandidate.model_validate(dict(r)) for r in candidates.mappings().all()],
+        )
 
-    async def names_for_entity(self, entity_id: str, *, limit: int = 50) -> list[dict]:
-        """Name groups resolved to an entity, most mentions first: `normalized_value`, `surface`, `mention_count`."""
+    async def names_for_entity(self, entity_id: str, *, limit: int = 50) -> list[ResolvedName]:
+        """Name groups resolved to an entity, most mentions first (`is_alias` left for the caller)."""
         rows = await self.session.execute(
             select(
                 MentionTable.normalized_value,
@@ -1001,4 +906,4 @@ class PostgresMentionRepository:
             .order_by(desc("mention_count"))
             .limit(limit)
         )
-        return [dict(row._mapping) for row in rows]
+        return [ResolvedName.model_validate(dict(row._mapping)) for row in rows]

@@ -20,6 +20,9 @@ dependencies = [
     "pydantic-ai>=2.35.3",
 ]
 
+[project.optional-dependencies]
+neo4j = ["cipher-datastores[neo4j]"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

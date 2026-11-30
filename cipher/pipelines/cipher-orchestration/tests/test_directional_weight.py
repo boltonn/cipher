@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from cipher.datastores.postgres.repositories.entity_relationship import _directional_weight
+from cipher.datastores.postgres.repositories.graph import _directional_weight
 from cipher.schemas.graph.entity_relationship import TraversalDirection
 
 OUT, IN, BOTH = TraversalDirection.OUT, TraversalDirection.IN, TraversalDirection.BOTH

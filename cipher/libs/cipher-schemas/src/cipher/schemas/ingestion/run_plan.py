@@ -15,6 +15,7 @@ from pydantic import Field, model_validator
 
 from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum
 from cipher.schemas.content.extraction import OcrEngine
+from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN
 from cipher.schemas.ingestion.dataset_request import (
     ANALYTIC_COMMANDS,
     ANALYTIC_PARAM_MODELS,
@@ -28,8 +29,13 @@ STAGING_RUN = "staging"
 FACE_COOCCURRENCE_RUN = "face_cooccurrence"
 DATASET_PROFILE_RUN = "dataset_profile"
 
-FOLLOW_UP_STEPS: tuple[str, ...] = (RESOLUTION_RUN, FACE_COOCCURRENCE_RUN, DATASET_PROFILE_RUN)
-"""Proposed after a plan finishes, never queued on their own."""
+FOLLOW_UP_STEPS: tuple[str, ...] = (
+    RESOLUTION_RUN,
+    FACE_COOCCURRENCE_RUN,
+    DATASET_PROFILE_RUN,
+    GRAPH_ANALYTICS_RUN,
+)
+"""Proposed after a plan finishes. Graph analytics is also queued on its own from the graph page."""
 
 STEP_COMMANDS: dict[str, str] = {
     STAGING_RUN: "load-files",
@@ -37,6 +43,7 @@ STEP_COMMANDS: dict[str, str] = {
     RESOLUTION_RUN: "resolve-entities",
     FACE_COOCCURRENCE_RUN: "link-face-cooccurrence",
     DATASET_PROFILE_RUN: "profile-dataset",
+    GRAPH_ANALYTICS_RUN: "graph-analytics",
 }
 """The `cipher` command behind every plannable step."""
 

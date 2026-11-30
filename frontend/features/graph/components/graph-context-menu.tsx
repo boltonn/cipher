@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Combine,
   EyeOff,
   Focus,
   Maximize2,
@@ -8,6 +9,8 @@ import {
   PinOff,
   Route,
   ScanSearch,
+  Spline,
+  Split,
   Sparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -23,6 +26,10 @@ interface GraphContextMenuProps {
   isSeed: boolean;
   isExpanded: boolean;
   pathMode: boolean;
+  /** selectors folded into this node; 0 = nothing to show */
+  selectorCount: number;
+  /** its selectors are drawn separately */
+  isUnrolled: boolean;
   onClose: () => void;
   onInspect: (id: string) => void;
   onExpand: (id: string) => void;
@@ -32,6 +39,8 @@ interface GraphContextMenuProps {
   onIsolate: (id: string) => void;
   onHide: (id: string) => void;
   onPathAnchor: (id: string) => void;
+  onToggleSelectors: (id: string) => void;
+  onAddRelationship: (id: string) => void;
 }
 
 /** Right-click actions for a node. Positioned at the pointer; a transparent
@@ -41,6 +50,8 @@ export function GraphContextMenu({
   isSeed,
   isExpanded,
   pathMode,
+  selectorCount,
+  isUnrolled,
   onClose,
   onInspect,
   onExpand,
@@ -50,6 +61,8 @@ export function GraphContextMenu({
   onIsolate,
   onHide,
   onPathAnchor,
+  onToggleSelectors,
+  onAddRelationship,
 }: GraphContextMenuProps) {
   const { id } = target;
   const run = (fn: () => void) => () => {
@@ -88,6 +101,16 @@ export function GraphContextMenu({
             Expand neighbours
           </Item>
         )}
+        {(selectorCount > 0 || isUnrolled) && (
+          <Item
+            icon={isUnrolled ? Combine : Split}
+            onClick={run(() => onToggleSelectors(id))}
+          >
+            {isUnrolled
+              ? "Consolidate selectors"
+              : `Show ${selectorCount} ${selectorCount === 1 ? "selector" : "selectors"}`}
+          </Item>
+        )}
         {isSeed ? (
           <Item icon={PinOff} onClick={run(() => onRemoveSeed(id))}>
             Remove seed
@@ -97,6 +120,9 @@ export function GraphContextMenu({
             Pin as seed
           </Item>
         )}
+        <Item icon={Spline} onClick={run(() => onAddRelationship(id))}>
+          Add relationship…
+        </Item>
         <Item icon={Focus} onClick={run(() => onIsolate(id))}>
           Isolate
         </Item>
@@ -134,4 +160,3 @@ function Item({
     </button>
   );
 }
-

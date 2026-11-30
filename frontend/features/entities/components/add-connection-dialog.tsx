@@ -26,11 +26,12 @@ import {
 import type { OntologyRelationship } from "@/features/entities/types";
 import { PersonPicker } from "@/features/persons/components/person-picker";
 import { Loader2 } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { humanize } from "@/lib/utils";
 
 /** Edge types that aren't "connections" you add here. */
-const EXCLUDED = new Set(["hasSelector", "sameAs", "appearsInPhotoWith"]);
+const EXCLUDED = new Set(["hasSelector", "appearsInPhotoWith", "coMentionOf"]);
 
 const titleCase = (s: string) =>
   humanize(s)
@@ -148,6 +149,20 @@ function AddConnectionForm({
               ))}
             </SelectContent>
           </Select>
+          {spec && (
+            <p className="text-xs text-muted-foreground">
+              {spec.examples[0]
+                ? `e.g. ${spec.examples[0].src} → ${spec.examples[0].dst}. `
+                : ""}
+              <Link
+                href={`/docs/ontology#${spec.relationshipType}`}
+                target="_blank"
+                className="text-primary hover:underline"
+              >
+                What this means
+              </Link>
+            </p>
+          )}
         </Field>
 
         <Field>

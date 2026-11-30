@@ -72,7 +72,7 @@ function EntityRow({
         <Filter className="size-3.5" /> Files mentioning
       </Button>
       <Button asChild variant="ghost" size="sm" className="h-7 gap-1 text-xs">
-        <Link href={`/entities/${entity.id}/graph`}>
+        <Link href={`/graph?seed=${entity.id}`}>
           <Share2 className="size-3.5" /> Graph
         </Link>
       </Button>

@@ -35,7 +35,7 @@ Every entity is a row in **`entity`** (the graph node) plus a 1:1 row in a
 ```
 entity(id, dataset_id, entity_type, display_name, display_name_normalized,
        aliases[], tags[], notes, source, is_verified,
-       name_embedding vector(1024), person_id → person.id,
+       person_id → person.id,
        location_id → location.id, date_*)
 
   ├─ person        (the EXISTING person table; entity.person_id bridges to it)
@@ -173,14 +173,13 @@ allowed source/destination entity types:
 |---|---|---|
 | `has_selector` | person\|org → selector | an actor uses this identifier |
 | `member_of`, `employed_by` | person → org | |
-| `part_of`, `subsidiary_of` | org → org | **org sub‑units** (a regional office is itself an `organization` that is `part_of` the parent). An org has **one** parent: `organization.parent_id` is the source of truth and is mirrored as its single manual `part_of` edge (set in Edit, or by asserting `part_of`; cycles are rejected). `GET /entities/{id}/structure` returns the parent chain, sub-units, `located_in` locations and `employed_by`/`member_of` people — the organization page's **Structure** section |
-| `located_in` | person\|org\|location → location | |
-| `emailed` | person\|org\|selector → same | directed sender → recipient, `weight` = emails. Built by `extract-relationships`. Future channels get their own type (`called`, `messaged`) |
+| `sub_org_of` | org → org | **org sub‑units** (a division, branch, office or subsidiary is itself an `organization` that is `sub_org_of` the parent; its `category` says which). An org has **one** parent: `organization.parent_id` is the source of truth and is mirrored as its single manual `sub_org_of` edge (set in Edit, or by asserting `sub_org_of`; cycles are rejected). `GET /entities/{id}/structure` returns the parent chain, sub-units, `located_in` locations and `employed_by`/`member_of` people — the organization page's **Structure** section |
+| `located_in` | person\|org\|location → location | an org at its building, a building in a city |
+| `emailed`, `called`, `messaged`, `paid` | selector → selector | directed sender → recipient, `weight` = emails / calls / messages / payments; people see them through `has_selector`. `emailed` built by `extract-relationships`, the rest by `emit-tables` |
 | `family_of` | person ↔ person | symmetric |
 | `appears_in_photo_with` | person ↔ person | symmetric; two people whose faces are in the same image (either face may still be a *pending* match). `weight` = shared photos, `attributes.evidence` lists them (`verified`/`potential`). Two already-identified people are linked only once they share ≥ `--min-verified-photos` (default 2); a pair with a pending-match lead is linked from the first photo. Built by `link-face-cooccurrence`; excluded from default traversal |
 | `co_mention_of` | any ↔ any | symmetric; mentioned in the same chunk, `weight` = shared chunks, source `co_mention`. Available for co-occurrence knowledge graphs; no producer ships yet. Excluded from default traversal |
-| `same_as` | any ↔ any | asserted identity |
-| `owns` | actor → any | |
+| `owns` | person\|org → org\|location | owns a company or property; a used account/number is `has_selector` |
 
 **Traversal** (`PostgresGraphRepository`, implements the
 `cipher.datastores.base.graph.GraphRepository` interface): breadth‑first with an
@@ -266,9 +265,8 @@ their faces.
 global view for blocking). For each batch of unresolved mentions:
 
 1. **Block** — selectors: exact `(dataset_id, selector_kind, normalized_value)`
-   lookup. People/orgs: trigram candidates on `display_name_normalized` +
-   (Phase 2) `name_embedding` kNN.
-2. **Score** — blended: trigram + name‑embedding cosine + selector overlap +
+   lookup. People/orgs: trigram candidates on `display_name_normalized`.
+2. **Score** — blended: trigram + selector overlap +
    attribute agreement (dob/sex) + co‑mention prior.
 3. **Decide** —
    - `≥ auto_threshold` → attach the mention to the entity (create the `entity`
@@ -280,7 +278,7 @@ global view for blocking). For each batch of unresolved mentions:
 
 **`entity_match`** is "FaceMatch for text": `mention_id`,
 `provisional_entity_id`, `entity_id` (canonical target), `similarity_score`,
-`match_method ∈ selector_blocking|name_fuzzy|name_embedding|llm|manual`,
+`match_method ∈ selector_blocking|name_fuzzy|llm|manual`,
 `status`. Confirming attaches the mention and, if `provisional_entity_id` is set,
 merges that provisional entity into the canonical one via
 `PostgresEntityRepository.merge_entities`, which shares its repointing logic

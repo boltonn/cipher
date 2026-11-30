@@ -36,6 +36,7 @@ class RelationshipCandidateMethod(StrEnum):
     SIGNATURE = "signature"  # an email signature names the sender's employer / unit
     EMAIL_DOMAIN = "email_domain"  # the sender's address domain is one colleagues sign for
     PATRONYMIC = "patronymic"  # a patronymic names the father (Ivan Petrovich -> Pyotr), or a shared one a sibling
+    SHARED_CONTACTS = "shared_contacts"  # an unowned address talks to the same people as one person's addresses
 
 
 class EntityRelationshipBase(BaseModel):
@@ -150,6 +151,9 @@ class GraphNode(EntitySummary):
     """A traversal node: an entity, or an event reached through a `participant_in` edge."""
 
     entity_type: GraphNodeType
+    selector_count: int | None = Field(
+        default=None, description="Selectors only this actor owns: what consolidation folds into it"
+    )
 
 
 class GraphResponse(BaseModel):
@@ -200,3 +204,41 @@ class TopConnectionsResponse(BaseModel):
     edges_without_direction: int = Field(
         default=0, description="Undirected edges skipped because `direction` was out/in"
     )
+
+
+class RelationshipTableSort(StrEnum):
+    WEIGHT = "weight"
+    RECENT = "recent"
+    TYPE = "type"
+
+
+class RelationshipTableSearch(PageParams):
+    """Stored relationships of a dataset as table rows, optionally only those touching some entities."""
+
+    dataset_id: str
+    entity_ids: list[str] = Field(
+        default_factory=list,
+        description="Either end is one of these or a selector one of them owns (empty = all)",
+    )
+    relationship_types: list[RelationshipType] = Field(default_factory=list, description="Empty = all")
+    query: str | None = Field(default=None, description="Either end's name contains this")
+    sort: RelationshipTableSort = Field(default=RelationshipTableSort.WEIGHT)
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+class RelationshipRow(EntityRelationship):
+    """A stored relationship with both ends named, for tables."""
+
+    src: EntitySummary
+    dst: EntitySummary
+
+
+class PaginatedRelationshipRows(PaginatedResponse):
+    data: list[RelationshipRow]
+
+
+class RelationshipUpdate(BaseModel):
+    """What an analyst may change on a stored relationship."""
+
+    relationship_type: RelationshipType | None = Field(default=None)
+    weight: float | None = Field(default=None, ge=0)

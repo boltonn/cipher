@@ -1,6 +1,7 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -47,6 +48,11 @@ interface EntitiesTableProps {
   onSortChange?: (key: EntitySortKey) => void;
   /** open the Resolve tab narrowed to name groups that may be this entity */
   onOpenResolve?: (entity: EntityListItem) => void;
+  /** with a checkbox column: the picked rows */
+  selectedIds?: ReadonlySet<string>;
+  onSelectionChange?: (ids: Set<string>) => void;
+  /** clicking a row picks it instead of opening the entity */
+  selectOnRowClick?: boolean;
 }
 
 function SortHead({
@@ -96,6 +102,9 @@ export function EntitiesTable({
   sortOrder,
   onSortChange,
   onOpenResolve,
+  selectedIds,
+  onSelectionChange,
+  selectOnRowClick,
 }: EntitiesTableProps) {
   const router = useRouter();
   const [invalidating, setInvalidating] = useState<EntityListItem | null>(
@@ -111,6 +120,23 @@ export function EntitiesTable({
   }
 
   const sortProps = { sortBy, sortOrder, onSortChange };
+  const selectable = !!selectedIds && !!onSelectionChange;
+  const pageIds = entities.map((e) => e.id);
+  const pickedOnPage = pageIds.filter((id) => selectedIds?.has(id)).length;
+  const toggle = (id: string) => {
+    const next = new Set(selectedIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onSelectionChange?.(next);
+  };
+  const togglePage = (on: boolean) => {
+    const next = new Set(selectedIds);
+    for (const id of pageIds) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
+    onSelectionChange?.(next);
+  };
   const maxMentions = Math.max(1, ...entities.map((e) => e.mentionCount));
 
   return (
@@ -119,6 +145,21 @@ export function EntitiesTable({
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
+              {selectable && (
+                <TableHead className="w-10">
+                  <Checkbox
+                    aria-label="Pick every entity on this page"
+                    checked={
+                      pickedOnPage === 0
+                        ? false
+                        : pickedOnPage === pageIds.length
+                          ? true
+                          : "indeterminate"
+                    }
+                    onCheckedChange={(v) => togglePage(v === true)}
+                  />
+                </TableHead>
+              )}
               <SortHead label="Name" sortKey="displayName" {...sortProps} />
               <TableHead>Type</TableHead>
               <SortHead
@@ -141,9 +182,26 @@ export function EntitiesTable({
               return (
                 <TableRow
                   key={e.id}
-                  className={cn("group cursor-pointer", orphan && "opacity-60")}
-                  onClick={() => router.push(`/entities/${e.id}`)}
+                  className={cn(
+                    "group cursor-pointer",
+                    orphan && "opacity-60",
+                    selectedIds?.has(e.id) && "bg-primary/5"
+                  )}
+                  onClick={() =>
+                    selectable && selectOnRowClick
+                      ? toggle(e.id)
+                      : router.push(`/entities/${e.id}`)
+                  }
                 >
+                  {selectable && (
+                    <TableCell onClick={(ev) => ev.stopPropagation()}>
+                      <Checkbox
+                        aria-label={`Pick ${e.displayName}`}
+                        checked={selectedIds.has(e.id)}
+                        onCheckedChange={() => toggle(e.id)}
+                      />
+                    </TableCell>
+                  )}
                   <TableCell className="max-w-72">
                     <Link
                       href={`/entities/${e.id}`}

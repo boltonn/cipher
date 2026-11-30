@@ -283,10 +283,9 @@ const NavAction = ({
         {icon}
       </button>
     </TooltipTrigger>
-    {/* Explicitly no TooltipArrow component used here to keep it clean */}
     <TooltipContent
       sideOffset={12}
-      className="bg-popover border-border text-[11px] font-bold uppercase tracking-wide text-primary px-2 py-1 rounded-md shadow-2xl border [&_svg]:hidden!"
+      className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-primary"
     >
       {disabled ? disabledLabel : label}
     </TooltipContent>
@@ -313,7 +312,7 @@ const TagPopoverAction = ({ image }: { image: ImagePublic }) => {
         </TooltipTrigger>
         <TooltipContent
           sideOffset={12}
-          className="bg-popover border-border text-[11px] font-bold uppercase tracking-wide text-primary px-2 py-1 rounded-md shadow-2xl border [&_svg]:hidden!"
+          className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-primary"
         >
           Tags
         </TooltipContent>

@@ -274,3 +274,15 @@ def test_phone_label_and_spaced_plus_keep_the_country():
 
     assert normalize_phone("T + 1 646 452 2372", region=None) == "+16464522372"
     assert normalize_phone("Tel: 215.895.2372", region=None) == "2158952372"
+
+
+def test_email_containing_name_spans():
+    from pyselectors.domains import email_containing
+
+    text = 'Write to Robert.Palmer@state.de.us or "Central"<dcentral@drexel.edu> today, Robert.'
+    start = text.index("Robert.Palmer")
+    assert email_containing(text, start, start + len("Robert.Palmer")) == "robert.palmer@state.de.us"
+    start = text.index('Central"')
+    assert email_containing(text, start, text.index(">")) == "dcentral@drexel.edu"
+    start = text.rindex("Robert")
+    assert email_containing(text, start, start + 6) is None
