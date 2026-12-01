@@ -1,4 +1,4 @@
-"""Global search configuration (`SEARCH__*`), shared by the API and the orchestration CLI. See docs/global-search.md."""
+"""Global search configuration (`SEARCH__*`), shared by the API and the orchestration CLI. See docs/search.md."""
 
 from pydantic import BaseModel, Field
 

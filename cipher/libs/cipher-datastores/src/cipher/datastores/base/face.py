@@ -1,7 +1,7 @@
 """Face reads the API serves, independent of the backend that stores them.
 
 Writes and processing (detection, assignment, rejection, clustering) stay on the Postgres class.
-See docs/elasticsearch-read-model.md.
+See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

@@ -1,7 +1,7 @@
 """Tag reads the API serves (who labelled what, tag names, tag statistics), independent of the backend.
 
 Labelling and scoring stay on the Postgres class, the one write path for tags. See
-docs/elasticsearch-read-model.md.
+docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

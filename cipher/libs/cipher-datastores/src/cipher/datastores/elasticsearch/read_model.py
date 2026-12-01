@@ -4,7 +4,7 @@ A document is the same `cipher-schemas` model the Postgres repository returns (`
 `search` object for derived fields (multilingual name forms, counts, vectors, dataset ids). A
 repository reads a hit back with `from_source(hit, Model)`, so both backends return identical
 schemas. Each index is `cipher-{name}-{stamp}` behind the alias `cipher-{name}`; a rebuild fills a
-new index and swaps the alias. See docs/elasticsearch-read-model.md §5.
+new index and swaps the alias. See docs/datastores.md §2.
 """
 
 import re

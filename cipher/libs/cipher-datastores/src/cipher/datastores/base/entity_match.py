@@ -1,7 +1,7 @@
 """Entity-match reads the API serves (the Verify / Resolve queues), independent of the backend.
 
 Writes (resolve, reopen, dismiss, merge proposals) stay on the Postgres class. See
-docs/elasticsearch-read-model.md.
+docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

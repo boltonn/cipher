@@ -1,4 +1,4 @@
-"""Repositories the API reads through, each on the backend `DATASTORE__*` picks (docs/elasticsearch-read-model.md).
+"""Repositories the API reads through, each on the backend `DATASTORE__*` picks (docs/datastores.md).
 
 `*RepositoryDep` types are the read interfaces (`cipher.datastores.base`), resolved through the
 registry; write routes keep the Postgres classes (`*DatastoreDep` in `deps/postgres.py`).

@@ -16,7 +16,7 @@ class EnrichmentRunTable(Base):
     plain audit log of what was run against a dataset and when. Written by the
     orchestration run recorder, never by the queue-level `enrichment` rows.
 
-    A row with a `plan_id` is also a step of a run plan (docs/pipeline-runner.md):
+    A row with a `plan_id` is also a step of a run plan (docs/pipeline.md):
     created `requested` / `queued`, claimed by a `cipher worker`, and kept alive by
     `date_heartbeat` while it runs.
     """

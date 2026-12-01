@@ -20,9 +20,16 @@ Prompts live in the repo under `src/pyprompt/prompts/<task>/vN.md` — a small
 Jinja2 templates. Registered in `prompts/registry.py` against the Pydantic model
 the model must return. Shipped inside the wheel.
 
-Current packs: **`entities`** (NER + directed relations) and **`events`**
-(calendar events with participants, places, a typed `details` blob, and a
-`confidence`; pass `reference_date` to anchor relative dates).
+Current packs:
+
+| Pack | Used by | Returns |
+|---|---|---|
+| `entities` | `extract-entities --extractor llm` | NER + directed relations |
+| `events` | `extract-events --llm` | events with participants, places, typed `details`, `confidence` (pass `reference_date` to anchor relative dates) |
+| `extract` | `extract-llm` | entities and events in one call per email |
+| `signature` | `extract-signatures` | the email signature, verbatim: person, organizations broadest first, role, contact details ([docs/entities.md](../../docs/entities.md) §7) |
+| `columns` | pytabular's `llm` detector | per-column field types, roles and row relationships |
+| `summarize` | `cipher summarize` | a file summary chunk |
 
 Every request can also carry a `prompt` field that overrides the pack's
 template while keeping the typed output contract; `POST /run` drops the pack
@@ -39,10 +46,10 @@ LLM__PROVIDER=openai
 LLM__MODEL=gpt-4o-mini
 LLM__API_KEY=...                # falls back to OPENAI_API_KEY
 
-# the repo's local vLLM Gemma server (~/llm, `make start` there)
+# pyvllm's local `llm` server (`pyvllm up llm` in analytics/pyvllm)
 LLM__PROVIDER=local
-LLM__MODEL=gemma-3n-E2B-it
-# LLM__BASE_URL defaults to http://localhost:8002/v1; key is not needed
+LLM__MODEL=Qwen/Qwen3.8-27B
+# LLM__BASE_URL defaults to http://localhost:8008/v1; LLM__API_KEY only if VLLM_API_KEY is set
 
 PROMPT_TEMPERATURE=0.0
 PROMPT_MAX_RETRIES=2

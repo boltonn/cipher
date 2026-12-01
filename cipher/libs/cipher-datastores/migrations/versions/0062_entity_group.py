@@ -1,7 +1,7 @@
 """`entity_group`: detail table for the new `group` entity type (mailing lists, chat groups, channels, analyst sets).
 
 `entity.entity_type` is a non-native enum (plain VARCHAR), so `GROUP` needs no type change.
-See docs/graph-analytics.md §7.
+See docs/entities.md §4.
 
 Revision ID: 0062_entity_group
 Revises: 0061_change_columns

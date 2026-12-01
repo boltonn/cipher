@@ -14,10 +14,10 @@ class LLMProvider(StrEnum):
     LOCAL = "local"
 
 
-# The repo's local vLLM OpenAI-compatible server (`~/llm`, `make start` there);
-# the default `LLM__BASE_URL` when `LLM__PROVIDER=local`. Shared so the chat
-# backend and the analytics prompt-runner resolve `local` identically.
-LOCAL_LLM_BASE_URL = "http://localhost:8002/v1"
+# pyvllm's `llm` server (`analytics/pyvllm`, `pyvllm up llm`); the default
+# `LLM__BASE_URL` when `LLM__PROVIDER=local`. Shared so the chat backend and the
+# analytics prompt-runner resolve `local` identically.
+LOCAL_LLM_BASE_URL = "http://localhost:8008/v1"
 
 
 class LLMSettings(BaseModel):

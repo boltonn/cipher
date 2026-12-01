@@ -145,7 +145,7 @@ def _render_issue_body(*, request: DatasetRequest, requester: str) -> str:
 
     Analytics are a wishlist for whoever ingests the dataset, not a run
     trigger -- there's no file inventory yet to size a time estimate against,
-    so none is attempted here (see `docs/enrichments.md`).
+    so none is attempted here (see `docs/pipeline.md`).
     """
     lines = [
         "### Dataset request",

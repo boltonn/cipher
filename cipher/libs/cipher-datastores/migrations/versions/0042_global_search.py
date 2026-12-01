@@ -4,7 +4,7 @@
 backs `/search/[searchId]` navigation and later saved searches/alerts.
 `dataset_profile` is the precomputed briefing for an empty query. The trigram
 indexes turn the overview's filename / event title / place name / person name
-lanes from sequential scans into index scans. See docs/global-search.md.
+lanes from sequential scans into index scans. See docs/search.md.
 
 Revision ID: 0042_global_search
 Revises: 0041_relation_reviewed

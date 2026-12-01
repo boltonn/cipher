@@ -1,6 +1,6 @@
 """Dataset profile: the precomputed "what's in here" summary behind the empty-query search briefing.
 
-See docs/global-search.md §6.
+See docs/search.md §7.
 """
 
 from datetime import datetime

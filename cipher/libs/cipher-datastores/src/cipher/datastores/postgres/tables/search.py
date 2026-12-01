@@ -21,7 +21,7 @@ class SearchTable(Base):
     Opening a search re-runs it. Upserted on `fingerprint` so re-asking the same
     question bumps `run_count` instead of growing the table. Private to `user_id`
     (admins can read any). Unsaved rows are pruned after a short retention
-    window; a saved search has `date_saved`. See docs/global-search.md §7.
+    window; a saved search has `date_saved`. See docs/search.md §8.
     """
 
     __tablename__ = "search"

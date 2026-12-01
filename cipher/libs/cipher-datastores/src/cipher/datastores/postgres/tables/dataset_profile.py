@@ -12,7 +12,7 @@ class DatasetProfileTable(Base):
 
     Full recompute by `cipher profile-dataset` after enrichment, so the briefing
     costs one row read at any corpus size. Dataset content: access-gated like
-    chunks. See docs/global-search.md §6.
+    chunks. See docs/search.md §7.
     """
 
     __tablename__ = "dataset_profile"

@@ -1,6 +1,6 @@
 """Relationship-candidate reads the API serves (the relationship review queue), independent of the backend.
 
-Proposing and resolving candidates stays on the Postgres class. See docs/elasticsearch-read-model.md.
+Proposing and resolving candidates stays on the Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

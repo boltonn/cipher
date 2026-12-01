@@ -34,7 +34,7 @@ class EnrichmentType(StrEnum):
 # on demand -- `exif_location`, `face_detection`, `image_embedding` -- need nothing per file.
 # `archive_extraction` is dataset-level: it creates the files inside archives (and decodes
 # compressed ones), so every analytic that reads files directly runs after it.
-# This map is the single source of truth: `docs/enrichments.md` and
+# This map is the single source of truth: `docs/pipeline.md` and
 # `GET /enrichments/config` are derived from it. Types absent from the dict have
 # no prerequisites.
 ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {

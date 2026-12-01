@@ -1,4 +1,4 @@
-"""Run plans: steps an admin queues for `cipher worker` (docs/pipeline-runner.md).
+"""Run plans: steps an admin queues for `cipher worker` (docs/pipeline.md).
 
 Anyone with access to a dataset sees its plans (the pipeline shows queued / running / done);
 only admins queue, cancel or re-run. Users ask for work through GitHub issues

@@ -1,6 +1,6 @@
 """`cipher worker`: claim approved plan steps from Postgres and run each as a `cipher` subprocess.
 
-One worker per host and pool (docs/pipeline-runner.md). A `cpu` worker runs up to `slots`
+One worker per host and pool (docs/pipeline.md). A `cpu` worker runs up to `slots`
 steps at once; a `gpu` worker one step per GPU it is given, with `CUDA_VISIBLE_DEVICES`
 (and `CIPHER_GPU`, for steps that start a model server) set to that GPU.
 

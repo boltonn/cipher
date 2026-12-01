@@ -1,6 +1,6 @@
 """Global search overview: every lane in parallel under a time budget, laid out by rules (no LLM).
 
-See docs/global-search.md §4–5.
+See docs/search.md §5–5.
 """
 
 import asyncio

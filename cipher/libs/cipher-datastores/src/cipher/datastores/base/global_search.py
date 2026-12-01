@@ -1,7 +1,7 @@
 """Global-search name lookups (files, events, places lanes), independent of the backend.
 
 Totals are capped: counting stops past `COUNT_CAP`, so a common word never pays for an exact count.
-See docs/global-search.md.
+See docs/search.md.
 """
 
 from abc import ABC, abstractmethod

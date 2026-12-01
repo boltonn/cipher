@@ -2,7 +2,7 @@
 
 An image is content keyed by sha256, shared by every file with those bytes. Writes and processing
 (upserts, tags, embedding batches for training) stay on the Postgres class. See
-docs/elasticsearch-read-model.md.
+docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

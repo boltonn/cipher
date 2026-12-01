@@ -2,7 +2,7 @@
 
 Multilingual personal-name toolkit for CIPHER entity resolution. Pure-CPU,
 microsecond-scale, no model, no network. See
-[`../../docs/entity-resolution.md`](../../docs/entity-resolution.md) §7 for the
+[`../../docs/entity-resolution.md`](../../docs/entity-resolution.md) §4 for the
 design.
 
 ## Modules

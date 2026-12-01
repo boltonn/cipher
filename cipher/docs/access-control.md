@@ -205,6 +205,6 @@ GET    /admin/users/{id}/datasets
   Splitting aliases or notes by dataset would only matter if a merge's names shouldn't travel.
 - **A relationship found again in a second dataset** keeps only its first dataset: the pipelines'
   `ON CONFLICT DO NOTHING` inserts don't add the new one.
-- **Elasticsearch read model**: entity documents use `dataset_ids`; relationship and event
-  documents still use the single `dataset_id`. Postgres-backed reads (the default) are complete.
+- **Elasticsearch read model** ([datastores.md](datastores.md)): entity documents use `dataset_ids`;
+  relationship and event documents still use the single `dataset_id`. Postgres-backed reads (the default) are complete.
 - **Admin listing of entities in no dataset** (visible to admins only, but not gathered anywhere).

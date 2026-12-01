@@ -1,7 +1,7 @@
 """Add the `chunk` table and `mention.chunk_id`.
 
 The stable identity + span anchor for embedded text slices, and the materialized
-`chunk <-> mention` range-join (docs/retrieval-architecture.md, P0). `chunk.id`
+`chunk <-> mention` range-join (docs/search.md, P0). `chunk.id`
 equals the retrieval store's document id (see
 `cipher.schemas.content.search.chunk_id_for`). `mention.chunk_id` is nullable and
 its indexes partial until a later step populates it at extraction time. Purely

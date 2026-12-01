@@ -115,7 +115,7 @@ export function ModelConfigPopover() {
 
         {draftProvider === "local" ? (
           <p className="text-xs text-muted-foreground">
-            Runs against the vLLM server on your machine (localhost:8002) — no
+            Runs against the vLLM server on your machine (localhost:8008) — no
             API key needed.
           </p>
         ) : (

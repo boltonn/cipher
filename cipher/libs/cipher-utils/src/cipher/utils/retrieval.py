@@ -1,7 +1,7 @@
 """Shared chunk-retrieval tuning (`RETRIEVAL__*`); which backend serves it is `DATASTORE__*`.
 
 Lives here (not in the backend package) so orchestration workflows can read the
-same config without depending on the API. See docs/retrieval-architecture.md.
+same config without depending on the API. See docs/search.md.
 """
 
 from enum import StrEnum
@@ -15,7 +15,7 @@ class TextRanker(StrEnum):
     `core` = built-in `tsvector` (+ `unaccent`), always available. `bigm` adds a
     `pg_bigm` bigram index for CJK/Farsi. `pgroonga` / `pg_search` are heavier
     extensions with near-BM25 multilingual ranking. A missing extension downgrades
-    one rung -- see `GET /search/config`. `docs/postgres-extensions.md`.
+    one rung -- see `GET /search/config`. `docs/search.md`.
     """
 
     CORE = "core"
@@ -42,6 +42,6 @@ class RetrievalConfig(BaseModel):
         if isinstance(data, dict) and "backend" in data:
             raise ValueError(
                 'RETRIEVAL__BACKEND moved: set DATASTORE__OVERRIDES=\'{"chunk_retrieval": "elasticsearch"}\' '
-                "(or DATASTORE__BACKEND for every repository). See docs/elasticsearch-read-model.md."
+                "(or DATASTORE__BACKEND for every repository). See docs/datastores.md."
             )
         return data

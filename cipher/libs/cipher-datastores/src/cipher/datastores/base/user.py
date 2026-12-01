@@ -2,7 +2,7 @@
 
 Creating users and changing memberships stay on the Postgres class; API writes reach Elasticsearch
 before the response returns. A membership changed outside the API (an entitlement sync) applies once
-`cipher sync-search` runs. See docs/elasticsearch-read-model.md.
+`cipher sync-search` runs. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

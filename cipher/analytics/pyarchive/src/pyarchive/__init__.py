@@ -1,4 +1,4 @@
-"""Safe, streaming archive extraction into a content-addressed output store (see docs/archive-extraction.md)."""
+"""Safe, streaming archive extraction into a content-addressed output store (see analytics/pyarchive/README.md)."""
 
 from pyarchive.backends.sevenzip import find_sevenzip
 from pyarchive.backends.stdlib import decode_to_store

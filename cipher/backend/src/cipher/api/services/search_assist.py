@@ -4,7 +4,7 @@
   search read out of the wording (dates, file types, names) -- offered, never applied.
 - `brief`: a few sentences on a dataset profile plus starting searches.
 
-See docs/global-search.md §5.2 and §8.
+See docs/search.md §6 and §8.
 """
 
 import re

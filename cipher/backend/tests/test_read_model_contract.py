@@ -3,7 +3,7 @@
 Needs live Postgres and Elasticsearch: `CIPHER_READ_MODEL_CONTRACT=1 uv run pytest backend/tests/test_read_model_contract.py`.
 Syncs the read-model indices first, then compares every exact-result method on the largest dataset.
 Name search is compared by overlap only: Elasticsearch ranks across scripts, Postgres by trigram.
-See docs/elasticsearch-read-model.md.
+See docs/datastores.md.
 """
 
 import os

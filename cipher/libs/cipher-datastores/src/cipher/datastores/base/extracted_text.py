@@ -1,7 +1,7 @@
 """Extracted-text reads the API serves, independent of the backend that stores them.
 
 Writes and processing (upserts, batch lookups for extraction steps) stay on the Postgres class.
-See docs/elasticsearch-read-model.md.
+See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

@@ -11,7 +11,7 @@ its BBQ-indexed embedding, and what the filters need, so every filter is a plain
 
 Filters follow the Postgres semantics: every listed entity, entity type and selector type / subtype
 must be mentioned in the chunk; a graph expansion and each entity group match files mentioning any of
-their entities. See docs/retrieval-architecture.md.
+their entities. See docs/search.md.
 """
 
 from datetime import UTC, datetime, time, timedelta

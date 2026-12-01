@@ -2,7 +2,7 @@
 
 Read models (`cipher sync-search`) re-project rows changed since their last sync, so every table they
 read needs a change time that no write path can forget: ORM flushes, Core `update()`, raw SQL and
-upserts all go through the `cipher_touch` trigger. See docs/elasticsearch-read-model.md §6.
+upserts all go through the `cipher_touch` trigger. See docs/datastores.md §2.
 """
 
 from dataclasses import dataclass

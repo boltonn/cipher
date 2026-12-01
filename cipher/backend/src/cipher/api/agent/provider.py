@@ -9,8 +9,7 @@ from pydantic_ai.settings import ModelSettings
 
 from cipher.schemas.interaction.llm import LOCAL_LLM_BASE_URL, LLMProvider, LLMSettings, ModelOption
 
-# `LOCAL_LLM_BASE_URL` (the vLLM OpenAI-compatible server in ~/llm, `make start`
-# there) is shared from cipher-schemas so chat and the analytics prompt-runner
+# `LOCAL_LLM_BASE_URL` (pyvllm's `llm` server) is shared from cipher-schemas so chat and the analytics prompt-runner
 # resolve `LLM__PROVIDER=local` to the same endpoint. vLLM ignores the key.
 __all__ = ["LOCAL_LLM_BASE_URL", "AVAILABLE_MODELS", "resolve_llm_settings", "build_model", "can_build"]
 

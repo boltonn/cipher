@@ -1,6 +1,6 @@
 """Location reads the API serves (the map), independent of the backend that stores them.
 
-Recording, correcting and deleting points stay on the Postgres class. See docs/elasticsearch-read-model.md.
+Recording, correcting and deleting points stay on the Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

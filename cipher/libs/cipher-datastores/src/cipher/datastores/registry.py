@@ -4,7 +4,7 @@ Every repository the API reads from is listed here per backend as an implementat
 imported only when selected), `planned` or `unsupported`. Asking for a combination that does not
 exist raises `BackendNotImplementedError`, never a silent fallback. Methods an implementation has not
 built yet are declared with `@planned` / `@unsupported`, so the gap is visible in code and in
-`cipher datastores`. See docs/elasticsearch-read-model.md.
+`cipher datastores`. See docs/datastores.md.
 """
 
 import inspect

@@ -1,6 +1,6 @@
 """Add `chunk.embedding` + `chunk.text_tsv` and their indexes.
 
-The Postgres retrieval backend's search columns (docs/retrieval-architecture.md,
+The Postgres retrieval backend's search columns (docs/search.md,
 P1b): a 1024-d vector for semantic search (HNSW, cosine) and a per-language
 `tsvector` for the `core` keyword ranker (GIN). Both nullable and populated by
 the embed pipeline. The ranker-specific keyword index on `chunk.text` (BM25 for

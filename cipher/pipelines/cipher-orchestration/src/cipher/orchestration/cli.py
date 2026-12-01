@@ -239,7 +239,7 @@ def worker_cmd(
 ):
     """Run approved plan steps from the database on this host until stopped (Ctrl-C drains, twice interrupts).
 
-    See docs/pipeline-runner.md. Needs only outbound access to Postgres (and S3 / the LLM service).
+    See docs/pipeline.md. Needs only outbound access to Postgres (and S3 / the LLM service).
     """
     from cipher.orchestration.worker import Worker
 
@@ -1024,7 +1024,7 @@ def graph_analytics_cmd(
         int, typer.Option(help="Emails with more To/Cc recipients than this don't count as copied together")
     ] = 50,
 ):
-    """Communities, centrality, layout and outlier scores for a dataset's graph (docs/graph-analytics.md).
+    """Communities, centrality, layout and outlier scores for a dataset's graph (docs/entities.md §4).
 
     Re-derived from scratch each run and filed on `entity.graph_metrics` under
     `<projection>:<dataset_id>`, replacing the previous run's. Run after
@@ -1066,7 +1066,7 @@ def graph_analytics_cmd(
 def sync_graph_cmd(
     rebuild: Annotated[bool, typer.Option(help="Empty Neo4j and reload everything")] = False,
 ):
-    """Copy entities and relationships into the optional Neo4j read model (docs/graph-analytics.md §6).
+    """Copy entities and relationships into the optional Neo4j read model (docs/datastores.md §4).
 
     Incremental since the last sync, then removes whatever Postgres no longer has (merged or
     deleted entities, dropped edges). Needs `NEO4J__PASSWORD` (+ URI/USERNAME if not the
@@ -2204,7 +2204,7 @@ def profile_dataset_cmd(
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID")] = None,
     all_datasets: Annotated[bool, typer.Option("--all", help="Profile every dataset")] = False,
 ):
-    """Recompute the dataset profile behind the empty-query search briefing (docs/global-search.md §6).
+    """Recompute the dataset profile behind the empty-query search briefing (docs/search.md §7).
 
     Composition, content-date histogram, the people/orgs, selectors and places mentioned in
     the most non-bulk files, top email correspondents, and a spread sample of images. A full
@@ -2238,7 +2238,7 @@ def prune_search_history_cmd(
         typer.Option(help="Keep unsaved searches run within this many days"),
     ] = settings.search.history_retention_days,
 ):
-    """Delete unsaved search records not run recently; saved searches are kept (docs/global-search.md §7.3)."""
+    """Delete unsaved search records not run recently; saved searches are kept (docs/search.md §8)."""
     from cipher.datastores.postgres.repositories.search_record import PostgresSearchRecordRepository
 
     async def _run():

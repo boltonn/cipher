@@ -2,7 +2,7 @@
 
 Pure-CPU name normalization, transliteration, phonetic keys, culture-aware
 parsing, comparison, and blocking-key generation. See
-``docs/entity-resolution.md`` §7.
+``docs/entity-resolution.md`` §4.
 """
 
 from cipher.names.address import AddressAgreement, address_name_agreement, is_role_address

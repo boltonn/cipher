@@ -16,7 +16,7 @@ type, plus the person/organization entities whose display name has it. Steps
    against other entities: merge suggestions for the review band, on the smaller side.
 
 Re-runnable: reads only `entity_id IS NULL` mentions and upserts suggestions without touching
-analyst decisions. `reset-entities` clears it all. Design: `docs/entity-resolution.md` §0.
+analyst decisions. `reset-entities` clears it all. Design: `docs/entity-resolution.md` §1.
 """
 
 import asyncio

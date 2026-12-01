@@ -5,7 +5,7 @@ each commit, `project_changes` re-projects the indices built from those tables (
 watermark, `refresh=wait_for`) and deletes documents for rows the ORM deleted. Bulk Core deletes are
 captured by selecting their ids just before the statement runs; parents of deleted child rows are
 marked changed by triggers (`PARENT_TOUCHES`); documents of rows removed by `ON DELETE CASCADE` go on
-the next `cipher sync-search`, which reconciles whenever an index holds more documents than rows. See docs/elasticsearch-read-model.md §6.
+the next `cipher sync-search`, which reconciles whenever an index holds more documents than rows. See docs/datastores.md §2.
 """
 
 from collections.abc import Sequence

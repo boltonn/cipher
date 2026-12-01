@@ -1,8 +1,8 @@
 # `cipher` CLI reference
 
 Every `cipher` command, what it's for, and when you'd reach for it. The **order** to run
-the pipeline in is in `docs/running-analytics.md` (the runbook); why each enrichment
-exists is in `docs/enrichments.md`; vocabulary is in `docs/glossary.md`.
+the pipeline in is [running-analytics.md](running-analytics.md) (the runbook); how the pipeline works is
+[pipeline.md](pipeline.md); vocabulary is [glossary.md](glossary.md).
 
 Almost every command takes `--dataset-name` or `--dataset-id`; that's left out of
 the tables below. `cipher <command> --help` lists every option. Commands are re-runnable:
@@ -129,7 +129,7 @@ and writes nothing.
 
 ### Users, membership and decks
 
-Who can see which datasets and decks (`docs/access-control.md` §4). Output is JSON; changes reach
+Who can see which datasets and decks ([access-control.md](access-control.md) §4). Output is JSON; changes reach
 the API within `access_cache_seconds`.
 
 | Command | What it does | Key options |
@@ -147,7 +147,7 @@ the API within `access_cache_seconds`.
 
 | Command | What it does | Key options |
 |---|---|---|
-| `worker` | Run approved plan steps from the database on this host (`docs/pipeline-runner.md`): claims the next step its pool can run, runs the `cipher` command, heartbeats, stops a step when it's cancelled. One per host and pool; Ctrl-C drains, twice interrupts. | `--pool cpu\|gpu`, `--slots`, `--gpu` (repeatable), `--llm-cap`, `--max-hosts-per-step`, `--strict-version`, `--log-dir` |
+| `worker` | Run approved plan steps from the database on this host ([pipeline.md](pipeline.md) §4): claims the next step its pool can run, runs the `cipher` command, heartbeats, stops a step when it's cancelled. One per host and pool; Ctrl-C drains, twice interrupts. | `--pool cpu\|gpu`, `--slots`, `--gpu` (repeatable), `--llm-cap`, `--max-hosts-per-step`, `--strict-version`, `--log-dir` |
 | `runs` | What is queued or running right now, across hosts: each step's host, worker pid, step pid, log file and last heartbeat, or what a queued step waits for. On a host: `tail -f <log>`, `ps -g <pid>`. | `--here` (this host only) |
 
 ---
@@ -183,5 +183,5 @@ its own). Don't bring them back as commands; write a migration or a throwaway sc
 | `score-faces` | `detect-faces` scores quality as it detects |
 | `backfill-exif-locations` | `extract-locations` |
 | `reclassify-domains` | `extract-entities` drops website spans; `extract-selectors` links websites to organizations |
-| `sync-chunk-entities` | Elasticsearch entity filters resolve live from `mention.chunk_id` |
+| `sync-chunk-entities` | `sync-search` projects chunks with their mentions into `cipher-chunks` |
 | `scripts/backfill_person_entities.py` | person entities are created with the person |
