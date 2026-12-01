@@ -1,4 +1,4 @@
-"""Type-specific detail for an `entity` of type group (1:1 with `entity`), docs/graph-analytics.md §7."""
+"""Type-specific detail for an `entity` of type group (1:1 with `entity`), docs/entities.md §4."""
 
 import re
 

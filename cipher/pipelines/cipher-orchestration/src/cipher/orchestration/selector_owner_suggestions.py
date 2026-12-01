@@ -1,4 +1,4 @@
-"""Suggest who owns an unowned address from who it talks to (docs/graph-analytics.md §7).
+"""Suggest who owns an unowned address from who it talks to (docs/entities.md §4).
 
 An address nobody owns yet that emails (and is copied with) mostly the same people as one
 person's known addresses is probably theirs. For every unowned email selector with enough

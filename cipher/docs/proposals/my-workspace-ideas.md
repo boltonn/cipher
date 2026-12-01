@@ -1,12 +1,13 @@
 # My workspace — ideas backlog
 
-`/me` is the user's own corner of the app. Today it shows saved searches, recent
+**Not built.** `/me` is the user's own corner of the app (hidden from the navigation until it has more to
+offer). Today it shows saved searches, recent
 searches, the datasets you can open, tag metrics, and a link to Settings. This file
 collects knowledge-management features that **don't exist yet**, so they can be
 picked up one at a time. Nothing here is designed in detail.
 
-Notes on cost: "new table" marks ideas that need one (the house preference is a
-flag or column on an existing table where possible — see `docs/glossary.md`).
+Notes on cost: "new table" marks ideas that need one (prefer a flag or column on an
+existing table where possible).
 
 ## Searches
 

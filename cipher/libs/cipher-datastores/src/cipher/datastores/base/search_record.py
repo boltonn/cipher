@@ -1,6 +1,6 @@
 """Search-record reads the API serves (a stored search, its trail, history), independent of the backend.
 
-Recording, saving and pruning searches stay on the Postgres class. See docs/global-search.md §7.
+Recording, saving and pruning searches stay on the Postgres class. See docs/search.md §8.
 """
 
 from abc import ABC, abstractmethod

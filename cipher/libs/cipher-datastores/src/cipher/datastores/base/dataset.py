@@ -1,6 +1,6 @@
 """Dataset reads the API serves (the datasets list, a dataset's stats and staging), independent of the backend.
 
-Creating, updating and deleting datasets stay on the Postgres class. See docs/elasticsearch-read-model.md.
+Creating, updating and deleting datasets stay on the Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

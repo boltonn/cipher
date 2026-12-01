@@ -2,7 +2,7 @@
 
 Adds `date_updated` where it was missing, indexes it on the large tables, and installs the
 `cipher_touch` trigger on every table in `CHANGE_COLUMNS`, so ORM writes, Core updates, raw SQL and
-upserts all move the change time (docs/elasticsearch-read-model.md §6).
+upserts all move the change time (docs/datastores.md §2).
 
 Revision ID: 0061_change_columns
 Revises: 0060_drop_entity_name_embedding

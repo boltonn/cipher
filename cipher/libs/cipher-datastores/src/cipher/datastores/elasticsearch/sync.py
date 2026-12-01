@@ -3,7 +3,7 @@
 Each index has one `Projection`: how to build documents for a set of ids, which SQL finds the ids
 changed since a time (its own rows plus cascades, e.g. an entity when its mentions change), and the
 SQL listing every id (for rebuilds and for removing documents whose rows are gone). Change times come
-from the `cipher_touch` trigger (`postgres/tables/changes.py`). See docs/elasticsearch-read-model.md §6.
+from the `cipher_touch` trigger (`postgres/tables/changes.py`). See docs/datastores.md §2.
 """
 
 from collections.abc import Awaitable, Callable, Sequence

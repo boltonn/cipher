@@ -118,7 +118,7 @@ async def init_db_from_settings():
     keyword ranker (`RETRIEVAL__TEXT_RANKER`) is *attempted*: if its package
     isn't installed the retrieval layer downgrades one rung
     (`_effective_ranker`), so it's logged, not fatal. `core` needs nothing extra
-    and is always silent. See docs/postgres-extensions.md.
+    and is always silent. See docs/search.md.
     """
     ranker_ext = _RANKER_EXTENSION.get(settings.retrieval.text_ranker)
     async with get_async_engine_from_settings().begin() as conn:
@@ -135,7 +135,7 @@ async def init_db_from_settings():
                 logger.warning(
                     f"Keyword ranker {settings.retrieval.text_ranker.value!r} needs Postgres extension "
                     f"{ranker_ext!r}, which is unavailable ({exc.__class__.__name__}); retrieval will "
-                    f"downgrade one rung. See docs/postgres-extensions.md."
+                    f"downgrade one rung. See docs/search.md."
                 )
         await conn.run_sync(Base.metadata.create_all)
 

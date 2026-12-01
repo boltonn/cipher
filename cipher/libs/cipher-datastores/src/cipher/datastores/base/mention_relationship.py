@@ -3,7 +3,7 @@
 The relationships drawn between two mentions (email signatures, memberships, an analyst's own), the
 evidence behind an entity edge, and the email-signature review list. Drawing, editing and reviewing
 relationships stays on the Postgres class. The helpers here turn fetched rows into the response
-models, so every backend shapes them identically. See docs/elasticsearch-read-model.md.
+models, so every backend shapes them identically. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 EXTENSIONS = ["vector", "pg_trgm", "postgis", "unaccent"]
-# Optional (ParadeDB): without it keyword search downgrades to core full-text. docs/postgres-extensions.md
+# Optional (ParadeDB): without it keyword search downgrades to core full-text. docs/search.md
 BM25 = [
     "CREATE EXTENSION IF NOT EXISTS pg_search",
     """CREATE INDEX IF NOT EXISTS ix_chunk_text_bm25 ON chunk

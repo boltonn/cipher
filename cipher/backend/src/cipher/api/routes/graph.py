@@ -1,4 +1,4 @@
-"""Whole-dataset graph: stored `cipher graph-analytics` results (docs/graph-analytics.md)."""
+"""Whole-dataset graph: stored `cipher graph-analytics` results (docs/entities.md §4)."""
 
 from typing import Annotated
 

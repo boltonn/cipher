@@ -13,15 +13,15 @@ A query across all datasets fans out to at most 32 per-bucket index searches
 and merges them. One dataset that outgrows its bucket gets that bucket
 sub-partitioned by `hash(file_id)` (§3.3).
 
-Terminology follows `docs/glossary.md`. Related: `docs/retrieval-architecture.md`
-(chunk search), `docs/global-search.md` §10.3 (the benchmark this builds on).
+Terminology follows [glossary.md](../glossary.md). Related: [search.md](../search.md)
+(chunk search), [search.md](../search.md) §6 (the benchmark this builds on).
 
 ---
 
 ## 1. Why, and when
 
 Measured 2026-10-03 at 875k chunks / 351k files / 6.5M mentions / 55 datasets
-(`docs/global-search.md` §10.3): every search lane is fine, with the page at
+([search.md](../search.md) §6): every search lane is fine, with the page at
 p95 ≤ 444 ms. Partitioning is **not needed at that size**. What grows:
 
 - **`mention` is the big table.** About 18 rows per file (`rag`: 71% named-entity
@@ -204,7 +204,7 @@ The dev DB can take downtime, so: build alongside, copy, swap.
    test (an `IN (subquery)` bigger than `work_mem` turns quadratic).
 4. **Build indexes** on the parents, single-threaded with a large
    `maintenance_work_mem`, or parallel if `/dev/shm` is raised to match
-   (see `project_postgres_shm`).
+   (the container default of 64 MB breaks parallel HNSW builds).
 5. **Swap:** rename old tables to `*_old`, new to the real names; recreate the
    composite FKs from §4 (`NOT VALID`, then `VALIDATE CONSTRAINT`, so
    validation doesn't hold a long lock).
@@ -240,7 +240,7 @@ Before *and* after, with `scripts/make_scale_bench.py --copies 100` (~3M files,
 
 If all-datasets keyword search regresses and the per-bucket `UNION ALL`
 doesn't recover it, the fallback is the Elasticsearch adapter for chunk search
-(`retrieval-architecture.md` §6, already built). ES shards by design, and the
+([search.md](../search.md) §2, already built). ES shards by design, and the
 Postgres tables could then stay unpartitioned longer.
 
 ## 9. Implementation checklist
@@ -254,7 +254,7 @@ Postgres tables could then stay unpartitioned longer.
 - [ ] `chunk_retrieval.py`: per-bucket ranking if TopN is lost; index helpers loop partitions
 - [ ] Hot-path lookups pass `dataset_id`
 - [ ] `cipher delete-dataset` batched
-- [ ] Benchmark again; record results here, as `global-search.md` §10.3 does
+- [ ] Benchmark again; record results here
 
 ## 10. Open questions
 

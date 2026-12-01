@@ -1,7 +1,7 @@
 """Event reads the API serves (the calendar, event list and filter options), independent of the backend.
 
 Extraction, editing and linking participants and places stay on the Postgres class.
-See docs/elasticsearch-read-model.md.
+See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

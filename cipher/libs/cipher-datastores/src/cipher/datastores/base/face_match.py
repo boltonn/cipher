@@ -1,6 +1,6 @@
 """Face-match reads the API serves (the face review queue), independent of the backend that stores them.
 
-Creating and resolving matches stays on the Postgres class. See docs/elasticsearch-read-model.md.
+Creating and resolving matches stays on the Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

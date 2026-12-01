@@ -1,7 +1,7 @@
 """Table-mapping reads the API serves, independent of the backend that stores them.
 
 Proposing, editing and verifying mappings stay on the Postgres class. See docs/tabular-mapping.md and
-docs/elasticsearch-read-model.md.
+docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

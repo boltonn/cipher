@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 
 /**
- * Relationship types grouped by what they mean (docs/graph-analytics.md §7): interaction is
+ * Relationship types grouped by what they mean (docs/viewers.md §5): interaction is
  * weighted and dated, affiliation is membership, identity is the selectors an actor uses, co-occurrence is statistical.
  */
 export interface RelationshipLayer {

@@ -2,7 +2,7 @@
 
 Name matching is the CPU stack (exact, transliterated, phonetic, trigram, name structure); an
 embedding of the name added no signal it didn't. Embeddings of an entity's connections live in
-graph analytics (docs/graph-analytics.md), not here.
+graph analytics (docs/entities.md §4), not here.
 
 Revision ID: 0060_drop_entity_name_embedding
 Revises: 0059_entity_graph_metrics

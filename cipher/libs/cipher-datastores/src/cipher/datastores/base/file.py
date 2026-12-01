@@ -1,7 +1,7 @@
 """File reads the API serves, independent of the backend that stores them.
 
 Writes and processing (ingest upserts, tags, filetype corrections, dataset inventory) stay on the
-Postgres class. See docs/elasticsearch-read-model.md.
+Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

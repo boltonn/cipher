@@ -1,8 +1,7 @@
 """Signature affiliations: who the sender works for, in which unit, and how to reach them.
 
 People put their employer, department, title and work contact details in their email
-signature. This reads the sender's own signature in three steps (`docs/signatures.md`
-walks through one email end to end):
+signature. This reads the sender's own signature in three steps (`docs/entities.md` §7):
 
 1. **First pass (rules).** Skip Gmail bulk mail (promotions / updates / social / forums),
    cut the body at the first reply/forward marker, take the last `_TAIL_LINES` lines the

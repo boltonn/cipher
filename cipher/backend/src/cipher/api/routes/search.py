@@ -75,7 +75,7 @@ async def search_config(database: DatabaseMetricsDatastoreDep) -> RetrievalConfi
 
     Returns the configured vs. effective keyword ranker and which full-text
     extensions are installed -- so the running configuration is never a guess.
-    See docs/retrieval-workflow.md and docs/postgres-extensions.md.
+    See docs/search.md and docs/search.md.
     """
     r = settings.retrieval
     backend = backend_for("chunk_retrieval")
@@ -198,7 +198,7 @@ async def search_overview(
 
     A lane that misses its budget comes back `timeout` instead of holding the page. The search is
     recorded (or its existing record bumped) for the user; its id is what `/search/[searchId]` uses.
-    See docs/global-search.md.
+    See docs/search.md.
     """
     started = time.perf_counter()
     record = await records.record(user_id=access.user.id, request=request)

@@ -4,7 +4,7 @@ A signature says "Toby Jordan-Smith works at Lambda Labs Inc." long before eithe
 to an entity. The relationship is offered per *name pair*, with what each name might be: the entity
 it resolved to, the resolver's best guess, or the person who owns the sending address. Each backend
 fetches the rows; `assemble_suggestions` turns them into suggestions, so both shape them identically.
-Accepting and dismissing stay on the Postgres class. See docs/elasticsearch-read-model.md.
+Accepting and dismissing stay on the Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

@@ -315,7 +315,7 @@ const ANALYTICS: {
     name: "email signatures",
     role: "AI/ML",
     description:
-      "Who each sender works for, in which unit, and how to reach them. First pass (rules): bulk mail is skipped, and the last lines the sender wrote are only sent on when someone may be signing off (a farewell phrase, the sender's name, an NER person) and there is something to learn (an organization, phone, website or other email address) -- about 5% of a mailbox. The multilingual word lists are one file (signature_cues.py). The LLM then decides whether it's really an email signature and copies out company → division → department, title, phone, email, website and address; code checks every value is verbatim, the signer is the sender, and it isn't a brand. Each address's city comes from the gazetteer (never guessed), and phones keep a country only when the number states one. A sender's known email signature is reused without another call. Review on the Entities page's Email signatures tab: fix labels in the text and accept, correct, reject or add relationships. Full walkthrough: docs/signatures.md.",
+      "Who each sender works for, in which unit, and how to reach them. First pass (rules): bulk mail is skipped, and the last lines the sender wrote are only sent on when someone may be signing off (a farewell phrase, the sender's name, an NER person) and there is something to learn (an organization, phone, website or other email address) -- about 5% of a mailbox. The multilingual word lists are one file (signature_cues.py). The LLM then decides whether it's really an email signature and copies out company → division → department, title, phone, email, website and address; code checks every value is verbatim, the signer is the sender, and it isn't a brand. Each address's city comes from the gazetteer (never guessed), and phones keep a country only when the number states one. A sender's known email signature is reused without another call. Review on the Entities page's Email signatures tab: fix labels in the text and accept, correct, reject or add relationships. Details: docs/entities.md §7.",
     tech: "Gate + pyprompt signature pack (local LLM)",
     commands: ["extract-signatures", "resolve-entities"],
     links: { code: "#" },
@@ -1015,7 +1015,7 @@ export default function DocsPage() {
                       Unsure? Run Indra OCR on a sample dataset and read a few
                       OCR&apos;d files; if text is garbled or tables are
                       scrambled, use jina-ocr-v1 for that data. Details:
-                      docs/running-analytics.md, “Choosing an OCR engine”.
+                      docs/running-analytics.md, “OCR”.
                     </p>
                   </div>
                 )}

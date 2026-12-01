@@ -1,4 +1,4 @@
-"""The entity-resolution stage, one call: match -> decide -> derive (`docs/entity-resolution.md` §0).
+"""The entity-resolution stage, one call: match -> decide -> derive (`docs/entity-resolution.md` §1).
 
 1. **Match + decide** (`resolve_entities_workflow`), per unit -- one name key: same names settle
    first (fold same-type auto-created duplicates, attach names to their auto-created entity), then

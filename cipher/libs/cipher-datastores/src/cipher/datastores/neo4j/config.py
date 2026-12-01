@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 
 
 class Neo4jConfig(BaseModel):
-    """Neo4j connection (`NEO4J__*`), used when `DATASTORE__*` puts a repository on neo4j (docs/graph-analytics.md §6)."""
+    """Neo4j connection (`NEO4J__*`), used when `DATASTORE__*` puts a repository on neo4j (docs/datastores.md §4)."""
 
     uri: str = Field(default="bolt://localhost:7687", description="bolt:// or neo4j:// URI")
     username: str = Field(default="neo4j")

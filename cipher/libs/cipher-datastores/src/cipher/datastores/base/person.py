@@ -1,6 +1,6 @@
 """Person reads the API serves, independent of the backend that stores them.
 
-Creating, updating and merging persons stays on the Postgres class. See docs/elasticsearch-read-model.md.
+Creating, updating and merging persons stays on the Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

@@ -147,7 +147,7 @@ class RetrievalConfigInfo(BaseModel):
 
     `text_ranker_effective` is what will actually run given which Postgres
     extensions are installed; it may be a downgrade from the configured
-    `text_ranker` (see docs/postgres-extensions.md).
+    `text_ranker` (see docs/search.md).
     """
 
     backend: str = Field(description="'postgres' | 'elasticsearch'")
@@ -354,7 +354,7 @@ class RetrievalQuery(BaseChunkSearchParameters):
     """One query for the unified `ChunkRetrievalRepository.search()`.
 
     Composes keyword / semantic / entity / graph filtering in a single call
-    (docs/retrieval-architecture.md). Entity restrictions live on `filters`
+    (docs/search.md). Entity restrictions live on `filters`
     (`entity_ids`, `entity_types`, `selector_types`, `selector_subtypes`). `text`
     may be empty when an entity or `graph_expand` filter is set -- that's a
     browse, ranked by recency. The legacy `Chunk{Text,Semantic,Hybrid}SearchRequest`

@@ -1,4 +1,4 @@
-"""Whole-graph analytics: projections, per-node results and the overview the UI draws (docs/graph-analytics.md)."""
+"""Whole-graph analytics: projections, per-node results and the overview the UI draws (docs/entities.md §4)."""
 
 from datetime import datetime
 

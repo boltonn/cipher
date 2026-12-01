@@ -1,4 +1,4 @@
-"""Run plans on `enrichment_run` + which run claimed each `enrichment` row (docs/pipeline-runner.md).
+"""Run plans on `enrichment_run` + which run claimed each `enrichment` row (docs/pipeline.md).
 
 A plan step is an `enrichment_run` row created `requested` / `queued` with a `plan_id`; a
 `cipher worker` claims it and keeps `date_heartbeat` fresh while it runs. `enrichment.run_id`

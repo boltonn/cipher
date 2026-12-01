@@ -1,4 +1,4 @@
-"""Run plans: the steps an admin queues for a dataset, run by `cipher worker` (docs/pipeline-runner.md).
+"""Run plans: the steps an admin queues for a dataset, run by `cipher worker` (docs/pipeline.md).
 
 Users ask for datasets and analytics through GitHub issues (`dataset_request`); running is an
 admin's job.

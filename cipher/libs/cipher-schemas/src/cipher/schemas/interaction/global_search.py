@@ -1,6 +1,6 @@
 """`POST /search/overview`: every lane at once, plus the layout the rules router picked.
 
-See docs/global-search.md §3–5.
+See docs/search.md §6–5.
 """
 
 from datetime import datetime

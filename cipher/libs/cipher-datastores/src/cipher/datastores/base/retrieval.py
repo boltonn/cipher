@@ -3,7 +3,7 @@
 `PostgresChunkRetrievalRepository` implements this over the `chunk` table joined to `mention`;
 `ElasticsearchChunkRetrievalRepository` over the `cipher-chunks` read model, projected from that table.
 Chunks are written only to Postgres (the Postgres class's `upsert_chunks` and friends, called by
-`embed-text`). `DATASTORE__*` selects the backend. See docs/retrieval-architecture.md.
+`embed-text`). `DATASTORE__*` selects the backend. See docs/search.md.
 """
 
 from abc import ABC, abstractmethod

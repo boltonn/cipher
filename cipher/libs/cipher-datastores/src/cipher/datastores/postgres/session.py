@@ -12,7 +12,7 @@ from cipher.datastores.postgres.tables.base import Base
 # that upgrade multilingual full-text ranking. The keyword-ranker extension
 # (`pg_bigm` / `pgroonga` / `pg_search`) is created by the backend from
 # `RETRIEVAL__TEXT_RANKER`, not here -- table creation needs none of it.
-# See docs/postgres-extensions.md.
+# See docs/search.md.
 _REQUIRED_EXTENSIONS = ("vector", "pg_trgm", "unaccent")
 _OPTIONAL_EXTENSIONS: tuple[str, ...] = ()
 
@@ -36,7 +36,7 @@ async def init_db(config: PostgresConfig):
     """Initialize the database by creating all tables and required extensions.
 
     Required extensions raise if absent. Optional ones (`pg_bigm`, which needs a
-    separately-installed package -- see docs/postgres-extensions.md) are attempted
+    separately-installed package -- see docs/search.md) are attempted
     and logged; their absence only degrades non-Latin full-text ranking.
     """
     async with get_async_engine(config).begin() as conn:
@@ -52,7 +52,7 @@ async def init_db(config: PostgresConfig):
                 logger.warning(
                     f"Optional Postgres extension {ext!r} not available "
                     f"({exc.__class__.__name__}); multilingual full-text ranking will "
-                    f"fall back to core tsvector. See docs/postgres-extensions.md."
+                    f"fall back to core tsvector. See docs/search.md."
                 )
         await conn.run_sync(Base.metadata.create_all)
 

@@ -1,4 +1,4 @@
-"""Read/write `search` records -- stored questions, never results (docs/global-search.md §7)."""
+"""Read/write `search` records -- stored questions, never results (docs/search.md §8)."""
 
 from datetime import UTC, datetime, timedelta
 

@@ -1,7 +1,7 @@
 """Mention reads the API serves, independent of the backend that stores them.
 
 Writes and processing (extraction batches, attach, chunk assignment) stay on the Postgres class.
-See docs/elasticsearch-read-model.md.
+See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

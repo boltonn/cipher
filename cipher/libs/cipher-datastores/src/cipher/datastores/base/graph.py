@@ -2,7 +2,7 @@
 
 `PostgresGraphRepository` implements this over `entity_relationship` rows with recursive CTEs;
 `Neo4jGraphRepository` runs traversal in Cypher. Writes (`upsert_relationship`,
-`delete_relationship`) stay on the Postgres class. See docs/elasticsearch-read-model.md.
+`delete_relationship`) stay on the Postgres class. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod

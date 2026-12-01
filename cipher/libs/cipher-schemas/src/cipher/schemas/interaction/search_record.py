@@ -1,6 +1,6 @@
 """Search records: a stored question (query, datasets, filters), never its results.
 
-Private to the user who ran it (admins can read any). See docs/global-search.md §7.
+Private to the user who ran it (admins can read any). See docs/search.md §8.
 """
 
 import hashlib

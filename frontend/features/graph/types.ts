@@ -6,7 +6,7 @@ import type {
   SelectorType,
 } from "@/features/entities/types";
 
-/** Mirrors `cipher.schemas.graph.analytics` (docs/graph-analytics.md). */
+/** Mirrors `cipher.schemas.graph.analytics` (docs/entities.md §4). */
 export type GraphProjection = "communication";
 
 export interface NodeMetrics {

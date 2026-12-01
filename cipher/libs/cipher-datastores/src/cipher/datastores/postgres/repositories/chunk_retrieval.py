@@ -2,8 +2,8 @@
 
 One `chunk` table (text + embedding + optional `text_tsv`) joined to `mention`
 for entity/graph filtering, so keyword + semantic + entity + multi-hop graph is a
-single SQL query grouped by file. See docs/retrieval-architecture.md /
-docs/retrieval-workflow.md.
+single SQL query grouped by file. See docs/search.md /
+docs/search.md.
 
 Keyword ranking is `RETRIEVAL__TEXT_RANKER`:
   - `pg_search`  -> ParadeDB BM25 (`|||`) with an ICU tokenizer  [default]

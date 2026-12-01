@@ -1,4 +1,4 @@
-"""Mailing lists -> `group` entities (docs/graph-analytics.md §7). Part of `extract-relationships`.
+"""Mailing lists -> `group` entities (docs/entities.md §4). Part of `extract-relationships`.
 
 For every email that went through a list people post to (`EmailMetadata.mailing_list`):
 - one `group` entity (kind `mailing_list`) per list that at least two people posted to (a
