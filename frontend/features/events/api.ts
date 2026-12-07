@@ -37,6 +37,7 @@ const names = (picks: EventLinkPick[] = []) => {
 function toQuery(params: EventSearchParams) {
   return {
     datasetIds: params.datasetIds,
+    fileId: params.fileId,
     participantEntityIds: ids(params.participants, params.participantEntityIds),
     participantNames: names(params.participants),
     locationIds: ids(params.places, params.locationIds),

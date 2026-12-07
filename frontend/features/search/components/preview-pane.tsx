@@ -10,7 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
 import { filesService, useFile } from "@/features/files/api";
-import { FileMetadataPanel } from "@/features/files/components/file-metadata-panel";
+import { FileSidePanel } from "@/features/files/components/file-side-panel";
 import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
 import type { FileBrowserItem } from "@/features/files/types";
 import { cn } from "@/lib/utils";
@@ -52,7 +52,7 @@ type FileViewMode = "rendered" | "text" | "english";
  * the selected chunk's whole region in the text view and marks no words --
  * the natural-language query isn't a literal string worth marking; `hybrid`
  * does both. The text view's chunk-region highlight can still be toggled off.
- * A Details toggle swaps the content for the file's metadata in either mode.
+ * A Details toggle swaps the content for the file page's side panel (summary, events, metadata, tags, comments).
  */
 export function PreviewPane({
   fileId,
@@ -112,7 +112,7 @@ export function PreviewPane({
           </li>
           <li className="flex items-center gap-2">
             <Info className="h-3 w-3 shrink-0 text-primary/60" />
-            “Details” shows the file’s metadata.
+            “Details” shows the file’s summary, events, metadata, tags and comments.
           </li>
         </ul>
       </div>
@@ -310,7 +310,7 @@ function MetadataView({ file }: { file: FileBrowserItem }) {
             <CopyableId id={file.id} />
           </div>
         )}
-        <FileMetadataPanel file={file} />
+        <FileSidePanel file={file} showText={false} />
       </div>
     </div>
   );

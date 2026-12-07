@@ -164,6 +164,8 @@ export const EMPTY_EVENT_FILTERS: EventFilters = {};
 
 export interface EventSearchParams extends EventFilters {
   datasetIds?: string[];
+  /** Events found in this file. */
+  fileId?: string;
   query?: string;
   participantEntityIds?: string[];
   locationIds?: string[];

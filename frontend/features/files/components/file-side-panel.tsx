@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CommentSection } from "@/features/comments/components/comment-section";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
+import { FileEventsSection } from "@/features/events/components/file-events-section";
 import { cn } from "@/lib/utils";
 import {
   HardDrive,
@@ -20,7 +21,7 @@ import { FileMetadataPanel } from "./file-metadata-panel";
 import { FileSummary } from "./file-summary";
 import { FileTagsEditor } from "./file-tags-editor";
 
-/** A file's Details (summary, metadata, where it was found, tags), extracted Text and Comments --
+/** A file's Details (summary, events found in it, metadata, where it was found, tags), extracted Text and Comments --
  * the right-hand panel of the file viewer dialog and the file page. */
 export function FileSidePanel({
   file,
@@ -66,6 +67,7 @@ export function FileSidePanel({
         <div className="space-y-4">
           {file.id && <FileSummary fileId={file.id} />}
           {imageDetails}
+          {file.id && <FileEventsSection fileId={file.id} />}
           <FileMetadataPanel file={file} />
           {file.id && <FileTagsEditor fileId={file.id} />}
         </div>
