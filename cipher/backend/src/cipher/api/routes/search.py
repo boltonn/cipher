@@ -44,6 +44,7 @@ from cipher.schemas.content.search import (
     ChunkTextSearchRequest,
     RetrievalConfigInfo,
     SourceFacets,
+    SourceValueCount,
 )
 from cipher.schemas.interaction.global_search import OverviewResponse, SearchAssist
 from cipher.schemas.interaction.search_record import (
@@ -106,6 +107,21 @@ async def source_facets(
 ) -> SourceFacets:
     """Values for the "from the data" search filters (e.g. Gmail's `promotions`, `spam`), over searchable files."""
     return await datastore.source_facets(dataset_ids=access.scope(dataset_ids))
+
+
+@router.get(
+    "/language-facets",
+    summary="Detected passage languages, with file counts",
+    response_model=list[SourceValueCount],
+    response_model_by_alias=True,
+)
+async def language_facets(
+    access: DatasetAccessDep,
+    datastore: ChunkRetrievalRepositoryDep,
+    dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
+) -> list[SourceValueCount]:
+    """Values for the search language filter (`cipher detect-language` fills them)."""
+    return await datastore.language_facets(dataset_ids=access.scope(dataset_ids))
 
 
 @router.post(

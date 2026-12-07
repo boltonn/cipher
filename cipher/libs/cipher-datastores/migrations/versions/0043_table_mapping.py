@@ -3,7 +3,7 @@
 A mapping is shared by every file in a dataset with the same header layout
 (`fingerprint`), so one review covers a whole export. `file.table_sheets` records
 where each of a file's sheets keeps its header and data, and which layout it has.
-See docs/tabular-mapping.md.
+See analytics/pytabular/README.md.
 
 Revision ID: 0043_table_mapping
 Revises: 0042_global_search

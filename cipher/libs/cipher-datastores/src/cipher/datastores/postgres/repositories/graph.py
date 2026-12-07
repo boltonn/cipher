@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import and_, asc, delete, desc, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from cipher.datastores.base.graph import GraphRepository
+from cipher.datastores.postgres.repositories.relationship_evidence import relationship_evidence
 from cipher.datastores.postgres.repositories.selector_links import HeaderEvidence, decide_header_links
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
@@ -25,8 +26,10 @@ from cipher.schemas.graph.entity_relationship import (
     EntityRelationshipCreate,
     GraphNode,
     GraphResponse,
+    PaginatedRelationshipEvidence,
     PaginatedRelationshipRows,
     PaginatedRelationshipsResponse,
+    RelationshipEvidenceParameters,
     RelationshipRow,
     RelationshipSearchParameters,
     RelationshipTableSearch,
@@ -90,9 +93,17 @@ class PostgresGraphRepository(GraphRepository):
         async with self.session.bind.begin() as conn:
             await conn.run_sync(EntityRelationshipTable.metadata.create_all)
 
-    async def upsert_relationship(self, relationship: EntityRelationshipCreate) -> EntityRelationship:
-        """Create or update a confirmed edge, keyed by (src, dst, relationship_type)."""
+    async def upsert_relationship(
+        self, relationship: EntityRelationshipCreate, *, reviewed_by: str | None = None
+    ) -> EntityRelationship:
+        """Create or update a confirmed edge, keyed by (src, dst, relationship_type).
+
+        `reviewed_by` is the analyst adding it (from the session); a pipeline passes none and
+        leaves an earlier analyst's name in place.
+        """
         values = relationship.model_dump(by_alias=False)
+        if reviewed_by:
+            values |= {"reviewed_by": reviewed_by, "date_reviewed": datetime.now(UTC)}
         insert_stmt = pg_insert(EntityRelationshipTable).values(**values)
         stmt = insert_stmt.on_conflict_do_update(
             constraint="uq_entity_relationship_triple",
@@ -102,6 +113,11 @@ class PostgresGraphRepository(GraphRepository):
                 "attributes": insert_stmt.excluded.attributes,
                 "date_observed_start": insert_stmt.excluded.date_observed_start,
                 "date_observed_end": insert_stmt.excluded.date_observed_end,
+                **(
+                    {"reviewed_by": reviewed_by, "date_reviewed": insert_stmt.excluded.date_reviewed}
+                    if reviewed_by
+                    else {}
+                ),
             },
         ).returning(EntityRelationshipTable)
         result = await self.session.execute(stmt)
@@ -194,19 +210,26 @@ class PostgresGraphRepository(GraphRepository):
         ]
         return PaginatedRelationshipRows(total=total, page=request.page, limit=request.limit, data=data)
 
+    async def relationship_evidence(self, request: RelationshipEvidenceParameters) -> PaginatedRelationshipEvidence:
+        """The files, photos and decisions behind one relationship (see `relationship_evidence`)."""
+        return await relationship_evidence(self.session, request)
+
     async def get_relationship(self, relationship_id: str) -> EntityRelationship | None:
         """One stored relationship by id."""
         row = await self.session.get(EntityRelationshipTable, relationship_id)
         return EntityRelationship.model_validate(row) if row else None
 
-    async def update_relationship(self, relationship_id: str, update: RelationshipUpdate) -> EntityRelationship:
-        """Change a stored relationship's type or weight; it becomes an analyst's (`manual`)."""
+    async def update_relationship(
+        self, relationship_id: str, update: RelationshipUpdate, *, reviewed_by: str | None
+    ) -> EntityRelationship:
+        """Change a stored relationship's type or weight; it becomes the analyst's (`manual`)."""
         row = await self.session.get(EntityRelationshipTable, relationship_id)
         if row is None:
             raise EntityNotFoundError("Relationship", relationship_id)
         for field, value in update.model_dump(exclude_none=True).items():
             setattr(row, field, value)
         row.source = RelationshipSource.MANUAL
+        row.reviewed_by, row.date_reviewed = reviewed_by, datetime.now(UTC)
         await self.session.commit()
         return EntityRelationship.model_validate(row)
 

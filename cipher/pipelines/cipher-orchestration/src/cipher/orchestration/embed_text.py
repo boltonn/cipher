@@ -221,16 +221,24 @@ def _chunk_store(session: "AsyncSession", *, ranker: str):
 async def _find_embedded_duplicate(
     file_repo: PostgresFileRepository,
     es_repo: "PostgresChunkRetrievalRepository",
-    file_id: str,
+    extracted_text_repo: PostgresExtractedTextRepository,
+    extracted: ExtractedText,
     sha256: str,
-) -> list[TextChunk] | None:
-    """Find another file's already-embedded chunks sharing this content hash."""
+) -> tuple[str, list[TextChunk]] | None:
+    """Another file with this content hash, the same extracted text, and chunks: (its dataset, its chunks).
+
+    Same bytes are not enough: OCR or an analyst's correction can change one copy's text, and a file being
+    re-embedded must not find its own old chunks.
+    """
     for duplicate_file in await file_repo.find_duplicates(sha256=sha256):
-        if duplicate_file.id == file_id:
+        if duplicate_file.id == extracted.file_id:
+            continue
+        other = await extracted_text_repo.get_by_file_id(duplicate_file.id)
+        if other is None or other.content != extracted.content:
             continue
         chunks = await es_repo.list_by_file_id(duplicate_file.id)
         if chunks:
-            return chunks
+            return duplicate_file.dataset_id, chunks
     return None
 
 
@@ -276,22 +284,27 @@ async def dedupe_pending_text_embeddings(
             resolved = []
             for item in batch:
                 file_id, sha256 = item.resource["id"], item.resource["sha256"]
-
-                attached = await es_repo.attach_duplicate(
-                    dataset_id=item.resource["dataset_id"], sha256=sha256, file_id=file_id
+                extracted = await extracted_text_repo.get_by_file_id(file_id)
+                if extracted is None:
+                    continue
+                duplicate = await _find_embedded_duplicate(
+                    file_repo=file_repo,
+                    es_repo=es_repo,
+                    extracted_text_repo=extracted_text_repo,
+                    extracted=extracted,
+                    sha256=sha256,
                 )
-                if attached:
+                if duplicate is None:
+                    continue
+                duplicate_dataset_id, duplicate_chunks = duplicate
+
+                if duplicate_dataset_id == item.resource["dataset_id"]:
+                    await es_repo.delete_by_file_id(file_id)
+                    await es_repo.attach_duplicate(dataset_id=duplicate_dataset_id, sha256=sha256, file_id=file_id)
                     resolved.append(item.enrichment.id)
                     continue
 
-                duplicate_chunks = await _find_embedded_duplicate(
-                    file_repo=file_repo, es_repo=es_repo, file_id=file_id, sha256=sha256
-                )
-                if duplicate_chunks is None:
-                    continue
-
-                extracted = await extracted_text_repo.get_by_file_id(file_id)
-                if extracted is None or _skip_email_state(extracted, skip_email_states):
+                if _skip_email_state(extracted, skip_email_states):
                     # Skipped states are left pending for the producer, which
                     # marks them completed without indexing any chunks.
                     continue

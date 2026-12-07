@@ -1,20 +1,31 @@
+"""Persons: an `entity` row plus its `person` row, sharing one id.
+
+The entity holds name, aliases, notes, tags, review state and source; the person row holds date of
+birth and sex, and faces point at it. docs/proposals/entity-tables.md.
+"""
+
+from uuid import uuid4
+
 from sqlalchemy import asc, delete, desc, exists, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.person import PersonRepository
-from cipher.datastores.postgres.repositories._merge import repoint_entity_references
+from cipher.datastores.postgres.repositories._merge import fold_entity
+from cipher.datastores.postgres.repositories.entity_name_key import refresh_entity_name_keys
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.person import PersonTable
-from cipher.datastores.postgres.utils import contains_pattern
+from cipher.datastores.postgres.utils import contains_pattern, normalize_name, strip_null_bytes
 from cipher.datastores.postgres.vectors import nearest
 from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import SortOrder
+from cipher.schemas.graph.ontology import EntitySource, EntityType
 from cipher.schemas.identity.face import FACE_EMBEDDING_DIMENSION
 from cipher.schemas.identity.face_match import FaceMatchStatus
 from cipher.schemas.identity.person import (
+    UNNAMED_PERSON,
     PaginatedPersonsResponse,
     Person,
     PersonCreate,
@@ -26,6 +37,30 @@ from cipher.schemas.identity.person import (
     PersonUpdate,
 )
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
+
+_ENTITY_FIELDS = ("aliases", "notes", "is_verified")
+_PERSON_FIELDS = ("date_of_birth", "sex")
+
+
+def person_from_rows(entity: EntityTable, person: PersonTable) -> Person:
+    """The API's person: the entity's shared fields plus the person row's own."""
+    return Person(
+        id=entity.id,
+        name=None if entity.display_name == UNNAMED_PERSON else entity.display_name,
+        aliases=list(entity.aliases or []),
+        notes=entity.notes,
+        tags=list(entity.tags or []),
+        date_of_birth=person.date_of_birth,
+        sex=person.sex,
+        is_verified=entity.is_verified,
+        source=PersonSource.FACE_CLUSTERING if entity.source == EntitySource.FACE_CLUSTERING else PersonSource.MANUAL,
+        date_created=entity.date_created,
+        date_updated=max(entity.date_updated, person.date_updated),
+    )
+
+
+def _people():
+    return select(EntityTable, PersonTable).join(PersonTable, PersonTable.id == EntityTable.id)
 
 
 class PostgresPersonRepository(PersonRepository):
@@ -41,59 +76,103 @@ class PostgresPersonRepository(PersonRepository):
 
     async def get_count(self) -> int:
         """Get total count of persons."""
-        result = await self.session.execute(select(func.count(PersonTable.id)))
-        return result.scalar_one()
+        return (await self.session.execute(select(func.count(PersonTable.id)))).scalar_one()
 
     async def add_person(self, person: PersonCreate, *, source: TagSource | None = None) -> Person:
-        """Create a new person; its `tags` are recorded as `source`'s on the person's entity (same id).
+        """Create a person: its entity and person rows together (same id), keyed for resolution.
 
-        `person.tags` mirrors the entity's tags once `upsert_person_entity` creates the bridge.
+        Its `tags` are recorded as `source`'s decision on the entity.
         """
-        person_table = PersonTable(**person.model_dump(exclude={"tags"}))
-        self.session.add(person_table)
-        await self.session.commit()
-        await self.session.refresh(person_table)
-        created = Person.model_validate(person_table)
-        if person.tags:
-            if source is None:
-                raise ValueError("Person tags need a source (who or what tagged them)")
-            await PostgresTagRepository(self.session).set_tags(
-                target_type=TagTargetType.ENTITY, target_id=created.id, tags=person.tags, source=source
+        if person.tags and source is None:
+            raise ValueError("Person tags need a source (who or what tagged them)")
+        person_id = str(uuid4())
+        display_name = person.name or UNNAMED_PERSON
+        entity = EntityTable(
+            **strip_null_bytes(
+                {
+                    "id": person_id,
+                    "entity_type": EntityType.PERSON,
+                    "display_name": display_name,
+                    "display_name_normalized": normalize_name(display_name),
+                    "aliases": person.aliases,
+                    "notes": person.notes,
+                    "is_verified": person.is_verified,
+                    "source": EntitySource.FACE_CLUSTERING
+                    if person.source == PersonSource.FACE_CLUSTERING
+                    else EntitySource.MANUAL,
+                    "dataset_ids": [],
+                }
             )
-        return created
+        )
+        self.session.add(entity)
+        await self.session.flush()
+        self.session.add(PersonTable(id=person_id, date_of_birth=person.date_of_birth, sex=person.sex))
+        await self.session.flush()
+        entity.person_id = person_id
+        await refresh_entity_name_keys(
+            self.session,
+            entity_id=person_id,
+            entity_type=EntityType.PERSON,
+            display_name=display_name,
+            aliases=person.aliases,
+        )
+        await self.session.commit()
+        if person.tags:
+            await PostgresTagRepository(self.session).set_tags(
+                target_type=TagTargetType.ENTITY, target_id=person_id, tags=person.tags, source=source
+            )
+        return await self.get_person_by_id(person_id)
 
     async def get_person_by_id(self, person_id: str) -> Person | None:
         """Retrieve a person by ID."""
-        result = await self.session.execute(select(PersonTable).where(PersonTable.id == person_id))
-        person_table = result.scalar_one_or_none()
-        return Person.model_validate(person_table) if person_table else None
+        row = (await self.session.execute(_people().where(EntityTable.id == person_id))).one_or_none()
+        return person_from_rows(*row) if row else None
 
     async def update_person(self, person_id: str, data: PersonUpdate, *, user_id: str) -> Person | None:
         """Update a person by ID; a `tags` list is recorded as `user_id`'s edit on the person's entity."""
+        if await self.session.get(PersonTable, person_id) is None:
+            return None
         if data.tags is not None:
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.ENTITY, target_id=person_id, tags=data.tags, source=TagSource.user(user_id)
             )
-        update_dict = data.model_dump(exclude_unset=True, exclude={"tags"}, by_alias=False)
-        stmt = update(PersonTable).where(PersonTable.id == person_id).values(**update_dict).returning(PersonTable)
-        result = await self.session.execute(stmt)
-        person_table = result.scalar_one_or_none()
-        # Validate to the Pydantic model before commit() expires
-        # person_table's attributes -- reading them afterward would trigger
-        # a lazy load, which fails outside an awaited context (MissingGreenlet).
-        person = Person.model_validate(person_table) if person_table else None
+        changes = data.model_dump(exclude_unset=True, exclude={"tags", "date_updated"}, by_alias=False)
+        entity_values = {k: v for k, v in changes.items() if k in _ENTITY_FIELDS}
+        if "name" in changes:
+            display_name = changes["name"] or UNNAMED_PERSON
+            entity_values |= {"display_name": display_name, "display_name_normalized": normalize_name(display_name)}
+        if entity_values:
+            await self.session.execute(
+                update(EntityTable).where(EntityTable.id == person_id).values(**strip_null_bytes(entity_values))
+            )
+        person_values = {k: v for k, v in changes.items() if k in _PERSON_FIELDS}
+        await self.session.execute(
+            update(PersonTable).where(PersonTable.id == person_id).values(**person_values, date_updated=func.now())
+        )
+        if "name" in changes or "aliases" in changes:
+            entity = await self.session.get(EntityTable, person_id)
+            await self.session.refresh(entity)
+            await refresh_entity_name_keys(
+                self.session,
+                entity_id=person_id,
+                entity_type=EntityType.PERSON,
+                display_name=entity.display_name,
+                aliases=entity.aliases or [],
+            )
         await self.session.commit()
-        return person
+        return await self.get_person_by_id(person_id)
 
     async def delete_person(self, person_id: str) -> bool:
-        """Delete a person by ID.
+        """Delete a person (its entity; the person row goes with it).
 
         Assigned faces are kept, just unlinked. Reviewed `face_match` decisions
         (confirmed / rejected) are kept too -- the person's id still groups the
         faces they were made about; only its pending matches go.
         """
         await self._release_faces([person_id])
-        result = await self.session.execute(delete(PersonTable).where(PersonTable.id == person_id))
+        result = await self.session.execute(
+            delete(EntityTable).where(EntityTable.id == person_id, EntityTable.entity_type == EntityType.PERSON)
+        )
         await self.session.commit()
         return bool(result.rowcount)
 
@@ -117,98 +196,27 @@ class PostgresPersonRepository(PersonRepository):
         )
         return faces.rowcount or 0
 
-    async def merge_persons(self, *, target_id: str, source_id: str) -> PersonMergeResult:
-        """Fold ``source_id`` into ``target_id`` and delete the source, atomically.
+    async def merge_persons(
+        self, *, target_id: str, source_id: str, choices: dict[str, object] | None = None
+    ) -> PersonMergeResult:
+        """Fold ``source_id`` into ``target_id`` through the one merge (`fold_entity`) and commit.
 
-        Everything that points at the source person -- by its own id or by its
-        shared-id `entity` bridge node -- is repointed onto the target:
-        assigned `face` rows, pending `face_match` rows, `event_participant`
-        links, `comment` threads (person and entity), name `mention` rows,
-        `entity_relationship` edges (selectors, family, communication,
-        co-occurrence...), and the `entity_relationship_candidate` /
-        `entity_match` review queues. Colliding rows and self-referential
-        edges are dropped rather than repointed. Moved faces lose their
-        representative / primary flags (that curation was specific to the
-        source record, and keeping it risks blowing the per-person cap or
-        leaving two primaries). Scalar fields are unioned: the target keeps
-        its own name / DOB / sex, only borrowing the source's where its own is
-        empty, and the source's name and aliases are folded into the target's
-        alias list.
-
-        Both persons must exist and differ; raises ``ValueError`` otherwise.
+        Raises:
+            ValueError: same id, a missing person, or not both persons.
+            MergeConflictError: date of birth or sex differ and `choices` doesn't settle them.
         """
-        if target_id == source_id:
-            raise ValueError("cannot merge a person into itself")
-
-        rows = await self.session.execute(select(PersonTable).where(PersonTable.id.in_([target_id, source_id])))
-        by_id = {row.id: row for row in rows.scalars().all()}
-        target, source = by_id.get(target_id), by_id.get(source_id)
-        if target is None:
-            raise ValueError(f"target person not found: {target_id}")
-        if source is None:
-            raise ValueError(f"source person not found: {source_id}")
-
-        faces_moved = (
-            await self.session.execute(
-                update(FaceTable)
-                .where(FaceTable.person_id == source_id)
-                .values(person_id=target_id, is_representative=False, is_primary=False)
-            )
-        ).rowcount or 0
-
-        # face_match: (face_id, person_id) is unique -- drop source rows that
-        # would collide with an existing target row, then repoint the rest.
-        await self.session.execute(
-            delete(FaceMatchTable).where(
-                FaceMatchTable.person_id == source_id,
-                FaceMatchTable.face_id.in_(select(FaceMatchTable.face_id).where(FaceMatchTable.person_id == target_id)),
-            )
-        )
-        matches_moved = (
-            await self.session.execute(
-                update(FaceMatchTable).where(FaceMatchTable.person_id == source_id).values(person_id=target_id)
-            )
-        ).rowcount or 0
-
-        # Everything keyed on the source's id / shared-id entity bridge:
-        # mentions, relationship edges + candidates, entity-match review rows,
-        # event participations, comment threads.
-        refs = await repoint_entity_references(self.session, source_id=source_id, target_id=target_id)
-
-        merged_aliases = list(
-            dict.fromkeys([*target.aliases, *source.aliases, *([source.name] if source.name else [])])
-        )
-        if target.name:
-            merged_aliases = [a for a in merged_aliases if a != target.name]
-        merged_notes = "\n\n".join(n for n in [target.notes, source.notes] if n) or None
-
-        await self.session.execute(
-            update(PersonTable)
-            .where(PersonTable.id == target_id)
-            .values(
-                name=target.name or source.name,
-                aliases=merged_aliases,
-                notes=merged_notes,
-                date_of_birth=target.date_of_birth or source.date_of_birth,
-                sex=target.sex or source.sex,
-            )
-        )
-
-        # Drop the source's shared-id entity bridge node, then the person.
-        await self.session.execute(delete(EntityTable).where(EntityTable.id == source_id))
-        await self.session.execute(delete(PersonTable).where(PersonTable.id == source_id))
+        moved = await fold_entity(self.session, source_id=source_id, target_id=target_id, choices=choices)
         await self.session.commit()
-
         return PersonMergeResult(
             person_id=target_id,
-            faces_moved=faces_moved,
-            matches_moved=matches_moved,
-            event_participants_moved=refs["event_participants"],
-            comments_moved=refs["comments"],
-            mentions_moved=refs["mentions"],
-            relationships_moved=refs["relationships"],
-            relationship_candidates_moved=refs["relationship_candidates"],
-            entity_matches_moved=refs["entity_matches"],
+            faces_moved=moved.get("faces", 0),
+            matches_moved=moved.get("face_matches", 0),
+            event_participants_moved=moved["event_participants"],
+            comments_moved=moved["comments"],
+            mentions_moved=moved["mentions"],
+            relationships_moved=moved["relationships"],
+            relationship_candidates_moved=moved["relationship_candidates"],
+            entity_matches_moved=moved["entity_matches"],
         )
 
     async def purge_face_clustering(self, *, only_unverified: bool = True) -> dict[str, int]:
@@ -219,87 +227,79 @@ class PostgresPersonRepository(PersonRepository):
         representative/primary flags and assignment on their faces, null the
         link, then delete the person. Returns `{persons, faces}` counts.
         """
-        where = [PersonTable.source == PersonSource.FACE_CLUSTERING]
+        where = [EntityTable.entity_type == EntityType.PERSON, EntityTable.source == EntitySource.FACE_CLUSTERING]
         if only_unverified:
-            where.append(PersonTable.is_verified.is_(False))
-
-        person_ids = list((await self.session.execute(select(PersonTable.id).where(*where))).scalars().all())
+            where.append(EntityTable.is_verified.is_(False))
+        person_ids = list((await self.session.execute(select(EntityTable.id).where(*where))).scalars().all())
         if not person_ids:
             return {"persons": 0, "faces": 0}
-
         faces_unlinked = await self._release_faces(person_ids)
-        # Drop the shared-id entity bridge nodes too (entity.id == person.id).
         await self.session.execute(delete(EntityTable).where(EntityTable.id.in_(person_ids)))
-        await self.session.execute(delete(PersonTable).where(PersonTable.id.in_(person_ids)))
         await self.session.commit()
         return {"persons": len(person_ids), "faces": faces_unlinked}
 
     async def search_persons(self, request: PersonSearchParameters) -> PaginatedPersonsResponse:
         """Query persons with filtering, pagination, and sorting."""
-        where_clause = []
+        is_named = EntityTable.display_name != UNNAMED_PERSON
+        where_clause = [EntityTable.entity_type == EntityType.PERSON]
+        if not request.include_provisional:
+            where_clause.append(EntityTable.is_provisional.is_(False))
         if request.query:
             pattern = contains_pattern(request.query)
-            tag_matches = func.jsonb_array_elements_text(PersonTable.tags).table_valued("value")
+            tag_matches = func.jsonb_array_elements_text(EntityTable.tags).table_valued("value")
             where_clause.append(
                 or_(
-                    PersonTable.name.ilike(pattern),
+                    EntityTable.display_name_normalized.ilike(contains_pattern(normalize_name(request.query))),
+                    EntityTable.display_name.ilike(pattern),
                     exists(select(literal(1)).select_from(tag_matches).where(tag_matches.c.value.ilike(pattern))),
                 )
             )
         if request.tags:
-            where_clause.append(PersonTable.tags.overlap(request.tags))
+            where_clause.append(EntityTable.tags.overlap(request.tags))
         if request.is_verified is not None:
-            where_clause.append(PersonTable.is_verified == request.is_verified)
+            where_clause.append(EntityTable.is_verified == request.is_verified)
         if request.source is not None:
-            where_clause.append(PersonTable.source == request.source)
+            face_clusters = EntityTable.source == EntitySource.FACE_CLUSTERING
+            where_clause.append(face_clusters if request.source == PersonSource.FACE_CLUSTERING else ~face_clusters)
         if request.unnamed is True:
-            where_clause.append(or_(PersonTable.name.is_(None), PersonTable.name == ""))
+            where_clause.append(~is_named)
         elif request.unnamed is False:
-            where_clause.append(PersonTable.name.is_not(None))
+            where_clause.append(is_named)
 
-        count_stmt = select(func.count(PersonTable.id))
-        if where_clause:
-            count_stmt = count_stmt.where(*where_clause)
-        count_result = await self.session.execute(count_stmt)
-        total_count = count_result.scalar_one()
+        total_count = (
+            await self.session.execute(select(func.count()).select_from(EntityTable).where(*where_clause))
+        ).scalar_one()
 
-        is_named = func.coalesce(PersonTable.name, "") != ""
+        name = EntityTable.display_name.collate("C")
         if request.sort_by == PersonSortField.RELEVANCE:
             face_count = (
                 select(func.count(FaceTable.id))
-                .where(FaceTable.person_id == PersonTable.id, FaceTable.date_rejected.is_(None))
+                .where(FaceTable.person_id == EntityTable.id, FaceTable.date_rejected.is_(None))
                 .scalar_subquery()
             )
-            order = [
-                desc(PersonTable.is_verified),
-                desc(is_named),
-                desc(face_count),
-                asc(PersonTable.name.collate("C")),
-            ]
+            order = [desc(EntityTable.is_verified), desc(is_named), desc(face_count), asc(name)]
         else:
             sort_column = {
-                PersonSortField.NAME: PersonTable.name.collate("C"),
-                PersonSortField.DATE_CREATED: PersonTable.date_created,
-                PersonSortField.DATE_UPDATED: PersonTable.date_updated,
+                PersonSortField.NAME: name,
+                PersonSortField.DATE_CREATED: EntityTable.date_created,
+                PersonSortField.DATE_UPDATED: EntityTable.date_updated,
             }[request.sort_by]
             direction = desc if request.sort_order == SortOrder.DESC else asc
             # Unnamed face clusters sort after every named person, whichever way names run.
             order = [desc(is_named), direction(sort_column).nulls_last()]
 
-        data_stmt = select(PersonTable)
-        if where_clause:
-            data_stmt = data_stmt.where(*where_clause)
-        data_stmt = data_stmt.order_by(*order, PersonTable.id)
-        data_stmt = data_stmt.offset((request.page - 1) * request.limit).limit(request.limit)
-
-        result = await self.session.execute(data_stmt)
-        persons = [Person.model_validate(p) for p in result.scalars().all()]
-
+        rows = await self.session.execute(
+            _people()
+            .where(*where_clause)
+            .order_by(*order, EntityTable.id)
+            .offset((request.page - 1) * request.limit)
+            .limit(request.limit)
+        )
         return PaginatedPersonsResponse(
             total=total_count,
             page=request.page,
             limit=request.limit,
-            data=persons,
+            data=[person_from_rows(*row) for row in rows.all()],
         )
 
     async def suggest_merge_candidates(
@@ -348,14 +348,14 @@ class PostgresPersonRepository(PersonRepository):
                 best[other_id] = max(best.get(other_id, similarity), similarity)
         ranked = sorted(best.items(), key=lambda pair: (-pair[1], pair[0]))[:limit]
         persons = {
-            row.id: row
-            for row in (
-                await self.session.execute(select(PersonTable).where(PersonTable.id.in_([p for p, _ in ranked])))
-            ).scalars()
+            entity.id: person_from_rows(entity, person)
+            for entity, person in (
+                await self.session.execute(_people().where(EntityTable.id.in_([p for p, _ in ranked])))
+            ).all()
         }
         return [
             PersonMergeSuggestion(
-                **Person.model_validate(persons[other_id]).model_dump(),
+                **persons[other_id].model_dump(),
                 similarity_score=max(0.0, min(1.0, float(similarity))),
             )
             for other_id, similarity in ranked

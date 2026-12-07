@@ -39,6 +39,7 @@ from cipher.schemas.content.search import (
     MentionSpan,
     RetrievalMode,
     RetrievalQuery,
+    SourceValueCount,
     TextChunk,
     chunk_id_for,
 )
@@ -96,6 +97,7 @@ def scored_chunk(row: dict, meta: dict, score: float, mention_spans: list[Mentio
         text=row["text"],
         is_summary=bool(row.get("is_summary")),
         generated_by=row.get("generated_by"),
+        language=row.get("language"),
         date_created=row["date_created"],
         score=score,
         mention_spans=mention_spans,
@@ -236,7 +238,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 "text": c.text,
                 "is_summary": c.is_summary,
                 "generated_by": c.generated_by,
-                "language": getattr(c, "detected_language", None),
+                "language": c.language,
                 "embedding": (str(list(c.embedding)) if c.embedding else None) if include_embedding else None,
                 "title": getattr(c, "title", None) or getattr(c, "subject", None),
                 "date_content": _as_utc(getattr(c, "date_sent", None) or getattr(c, "date_content_created", None)),
@@ -252,7 +254,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 ":chunk_index,:start_offset,:end_offset,:text,:is_summary,:generated_by,:language,:embedding,"
                 f":date_content,{self._tsv_sql(text_param='text')}) "
                 "ON CONFLICT (id) DO UPDATE SET "
-                f"text=EXCLUDED.text, text_tsv=EXCLUDED.text_tsv, {embedding_set_clause}language=EXCLUDED.language, "
+                f"text=EXCLUDED.text, text_tsv=EXCLUDED.text_tsv, {embedding_set_clause}"
+                # a re-embed keeps the detected language unless the text itself changed
+                "language=CASE WHEN chunk.text = EXCLUDED.text THEN COALESCE(EXCLUDED.language, chunk.language) "
+                "ELSE EXCLUDED.language END, "
                 "generated_by=EXCLUDED.generated_by, "
                 "date_content=EXCLUDED.date_content, "
                 "end_offset=EXCLUDED.end_offset, "
@@ -410,6 +415,58 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             {"e": str(list(embedding)), "i": chunk_id},
         )
 
+    async def texts_for_files(
+        self, file_ids: list[str], *, missing_language: bool = True
+    ) -> list[tuple[str, str, str]]:
+        """(file id, chunk id, text) of these files' chunks, summaries excluded; only undetected ones by default."""
+        rows = await self.session.execute(
+            sa_text(
+                "SELECT file_id, id, text FROM chunk WHERE file_id = ANY(:f) AND NOT is_summary"
+                + (" AND language IS NULL" if missing_language else "")
+                + " ORDER BY file_id, chunk_index"
+            ),
+            {"f": file_ids},
+        )
+        return [(r.file_id, r.id, r.text) for r in rows]
+
+    async def set_languages(self, languages: dict[str, str | None]) -> None:
+        """Set `chunk.language` (ISO 639-1, `None` = unknown) by chunk id. Caller commits."""
+        if languages:
+            await self.session.execute(
+                sa_text(
+                    "UPDATE chunk SET language = v.language FROM "
+                    "(SELECT unnest(CAST(:ids AS text[])) AS id, unnest(CAST(:languages AS text[])) AS language) v "
+                    "WHERE chunk.id = v.id"
+                ),
+                {"ids": list(languages), "languages": list(languages.values())},
+            )
+
+    async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:
+        """Each detected passage language with the number of files that have text in it, most first."""
+        rows = await self.session.execute(
+            sa_text(
+                "SELECT language, count(DISTINCT file_id) AS file_count FROM chunk "
+                "WHERE language IS NOT NULL AND NOT is_summary"
+                + (" AND dataset_id = ANY(cast(:d AS text[]))" if dataset_ids is not None else "")
+                + " GROUP BY language ORDER BY file_count DESC, language"
+            ),
+            {"d": dataset_ids} if dataset_ids is not None else {},
+        )
+        return [SourceValueCount(value=r.language, file_count=r.file_count) for r in rows]
+
+    async def languages_for_file(self, file_id: str) -> dict[str, int]:
+        """A file's languages (ISO 639-1) by characters of text in each, largest first; unknown text is left out."""
+        rows = await self.session.execute(
+            sa_text(
+                "SELECT language, sum(length(text)) AS chars FROM chunk "
+                "WHERE NOT is_summary AND language IS NOT NULL "
+                "AND (file_id = :f OR duplicate_file_ids @> to_jsonb(cast(:f as text))) "
+                "GROUP BY language ORDER BY chars DESC"
+            ),
+            {"f": file_id},
+        )
+        return {r.language: r.chars for r in rows}
+
     async def spans_for_file(self, file_id: str) -> list[ChunkSpan]:
         """Every chunk id + span for a file (through `duplicate_file_ids`), by offset."""
         rows = (
@@ -479,6 +536,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         if f.filetype_group:
             parts.append("c.filetype_group = :ftg")
             p["ftg"] = f.filetype_group
+        if f.languages:
+            parts.append("c.language = ANY(cast(:languages AS text[]))")
+            p["languages"] = list(f.languages)
         if f.file_id:
             parts.append("(c.file_id = :fid OR c.duplicate_file_ids @> to_jsonb(cast(:fid as text)))")
             p["fid"] = f.file_id
@@ -584,7 +644,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
     def _keyword_predicate(self, p: dict, *, exact: bool) -> str:
         """Words matched as typed: any of them (BM25-ranked), or all of them in order when `exact`."""
         if self.text_ranker == "pg_search":
-            return "c.text ### :kw" if exact else "c.text ||| :kw"
+            if exact:
+                return "c.text ### :kw"
+            p["kw_any"] = " ".join([p["kw"], *(p[key] for key in self._variant_keys)])
+            return "c.text ||| :kw_any"
         p["kw_tsq"] = p["kw"]
         return f"c.text_tsv @@ {self._tsquery(exact=exact)}"
 
@@ -593,11 +656,15 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             return "paradedb.score(c.id)"
         return f"ts_rank_cd(c.text_tsv, {self._tsquery(exact=exact)})"
 
-    @staticmethod
-    def _tsquery(*, exact: bool) -> str:
-        return (
+    def _tsquery(self, *, exact: bool) -> str:
+        """The query (and its translations, ORed) as a tsquery; variants use the `simple` config."""
+        query = (
             f"{'phraseto' if exact else 'plainto'}_tsquery(coalesce(:kw_lang,'simple')::regconfig, unaccent(:kw_tsq))"
         )
+        variants = [] if exact else self._variant_keys
+        if not variants:
+            return query
+        return "(" + " || ".join([query, *(f"plainto_tsquery('simple', unaccent(:{key}))" for key in variants)]) + ")"
 
     async def _resolve_expand(self, q: RetrievalQuery) -> None:
         """Walk the graph from the seeds, then resolve to the files that involve the expansion.
@@ -703,6 +770,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         if has_text:
             p["kw"] = query.text.strip()
             p["kw_lang"] = query.query_language
+            variants = [] if query.exact_match else [v.strip() for v in query.text_variants if v.strip()]
+            for index, variant in enumerate(variants):
+                p[f"kw_v{index}"] = variant
+        self._variant_keys = sorted(key for key in p if key.startswith("kw_v"))
         if has_vec:
             p["qvec"] = str(list(query.embedding))  # pgvector accepts '[...]'::vector via asyncpg
         pool = max(_MIN_POOL, (query.offset + query.limit) * 10)
@@ -795,7 +866,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             f"WITH cand AS ({cand}), "
             f"refined AS (SELECT cand.id, cand.score FROM cand JOIN chunk c ON c.id = cand.id{refine_where}) "
             "SELECT c.id, c.dataset_id, c.file_id, c.sha256, c.duplicate_file_ids, c.filetype_group, "
-            "c.chunk_index, c.start_offset, c.end_offset, c.text, c.is_summary, c.generated_by, "
+            "c.chunk_index, c.start_offset, c.end_offset, c.text, c.is_summary, c.generated_by, c.language, "
             "c.date_created, c.date_content, refined.score AS score "
             "FROM refined JOIN chunk c ON c.id = refined.id "
             "ORDER BY refined.score DESC"
@@ -916,6 +987,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.KEYWORD,
                 text=request.query,
+                text_variants=request.query_variants,
                 exact_match=request.exact_match,
                 filters=request.filters,
                 graph_expand=request.graph_expand,
@@ -946,6 +1018,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.HYBRID,
                 text=request.query,
+                text_variants=request.query_variants,
                 embedding=list(request.embedding),
                 filters=request.filters,
                 graph_expand=request.graph_expand,

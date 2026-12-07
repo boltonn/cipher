@@ -73,7 +73,7 @@ class EntityMatchTable(Base):
             "ix_entity_match_pending",
             "dataset_id",
             "status",
-            postgresql_where=text("status = 'pending'"),
+            postgresql_where=text("status = 'PENDING'"),
         ),
         Index(
             "uq_entity_match_name_group",

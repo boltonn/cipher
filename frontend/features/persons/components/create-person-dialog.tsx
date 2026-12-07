@@ -26,7 +26,11 @@ import { facesService } from "@/features/faces/api";
 import { FaceImageWithOverlay } from "@/features/faces/components/face-image-overlay";
 import { FacePickerContent } from "@/features/faces/components/face-picker";
 import { useAssignFaces } from "@/features/faces/hooks/use-assign-face";
-import { DetectedFace, FacePublic, FaceSimilarityResult } from "@/features/faces/types";
+import {
+  DetectedFace,
+  FacePublic,
+  FaceSimilarityResult,
+} from "@/features/faces/types";
 import {
   useCreatePerson,
   useCreatePersonFromFace,
@@ -61,7 +65,9 @@ export function CreatePersonDialog({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDetecting, setIsDetecting] = useState(false);
   const [detectedFaces, setDetectedFaces] = useState<DetectedFace[]>([]);
-  const [selectedFaceIndex, setSelectedFaceIndex] = useState<number | null>(null);
+  const [selectedFaceIndex, setSelectedFaceIndex] = useState<number | null>(
+    null
+  );
 
   const [name, setName] = useState("");
   const [sex, setSex] = useState<SexType | undefined>(undefined);
@@ -90,13 +96,26 @@ export function CreatePersonDialog({
   const createPersonFromImage = useCreatePersonFromImage(onCreated);
   const createPersonFromFace = useCreatePersonFromFace((personId) => {
     if (extraFaceIds?.length)
-      assignFaces.mutate({ faceIds: extraFaceIds, personId, personName: name.trim() || undefined });
+      assignFaces.mutate({
+        faceIds: extraFaceIds,
+        personId,
+        personName: name.trim() || undefined,
+      });
     onCreated();
   });
   const createPerson = useCreatePerson(onCreated);
-  const isPending = createPersonFromImage.isPending || createPersonFromFace.isPending || createPerson.isPending;
-  const isError = createPersonFromImage.isError || createPersonFromFace.isError || createPerson.isError;
-  const error = createPersonFromImage.error || createPersonFromFace.error || createPerson.error;
+  const isPending =
+    createPersonFromImage.isPending ||
+    createPersonFromFace.isPending ||
+    createPerson.isPending;
+  const isError =
+    createPersonFromImage.isError ||
+    createPersonFromFace.isError ||
+    createPerson.isError;
+  const error =
+    createPersonFromImage.error ||
+    createPersonFromFace.error ||
+    createPerson.error;
 
   const handleFile = async (selected: File | undefined) => {
     if (!selected) return;
@@ -140,7 +159,10 @@ export function CreatePersonDialog({
 
   const handleSubmit = () => {
     if (sourceFace) {
-      createPersonFromFace.mutate({ faceId: sourceFace.id, payload: buildPayload() });
+      createPersonFromFace.mutate({
+        faceId: sourceFace.id,
+        payload: buildPayload(),
+      });
     } else if (file) {
       if (selectedFaceIndex === null) return; // still needs a face picked
       createPersonFromImage.mutate({ file, payload: buildPayload() });
@@ -150,11 +172,21 @@ export function CreatePersonDialog({
   };
 
   // needs a face picked before the rest of the form is usable
-  const needsFacePick = !sourceFace && !!file && detectedFaces.length > 1 && selectedFaceIndex === null;
-  const canSubmit = !isDetecting && (!!sourceFace || !file || selectedFaceIndex !== null) && !isPending;
+  const needsFacePick =
+    !sourceFace &&
+    !!file &&
+    detectedFaces.length > 1 &&
+    selectedFaceIndex === null;
+  const canSubmit =
+    !isDetecting &&
+    (!!sourceFace || !file || selectedFaceIndex !== null) &&
+    !isPending;
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => (open ? onOpenChange(open) : handleClose())}>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => (open ? onOpenChange(open) : handleClose())}
+    >
       <DialogContent className="bg-card border-border sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">
@@ -183,7 +215,7 @@ export function CreatePersonDialog({
             {sourceFace ? (
               <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-annotation/40">
                 <FaceImageWithOverlay
-                  src={facesService.getFaceViewUrl(sourceFace.id)}
+                  src={facesService.getFaceViewUrl(sourceFace.id, 1600)}
                   alt="Selected face"
                   boxes={[{ bbox: sourceFace.boundingBox, isSelected: true }]}
                 />
@@ -206,7 +238,9 @@ export function CreatePersonDialog({
                 disabled={isDetecting}
                 className={cn(
                   "w-full aspect-video rounded-xl border border-dashed flex items-center justify-center overflow-hidden transition-colors relative",
-                  previewUrl ? "border-annotation/40" : "border-border hover:border-white/20 bg-muted/40"
+                  previewUrl
+                    ? "border-annotation/40"
+                    : "border-border hover:border-white/20 bg-muted/40"
                 )}
               >
                 {isDetecting ? (
@@ -298,7 +332,11 @@ export function CreatePersonDialog({
 
             <Field>
               <FieldLabel className={FIELD_LABEL}>Tags</FieldLabel>
-              <TagsInput value={tags} onChange={setTags} placeholder="person-of-interest, witness..." />
+              <TagsInput
+                value={tags}
+                onChange={setTags}
+                placeholder="person-of-interest, witness..."
+              />
             </Field>
 
             <div className="flex items-center gap-1.5 text-[11px] text-primary/80">
@@ -318,7 +356,11 @@ export function CreatePersonDialog({
 
         {!needsFacePick && (
           <DialogFooter>
-            <Button variant="ghost" onClick={handleClose} className="text-muted-foreground">
+            <Button
+              variant="ghost"
+              onClick={handleClose}
+              className="text-muted-foreground"
+            >
               Cancel
             </Button>
             <Button

@@ -2,7 +2,7 @@
 
 Every decision is a `tag` row (who or what, label and/or score, when). After each
 write the affected targets' read copies (`tags` / `negative_tags` / `tag_scores` on image, file,
-entity, event, and the person / location mirrors of an entity) are rebuilt from those rows:
+entity, event, and the location mirror of an entity) are rebuilt from those rows:
 the most recent label for a tag wins, and the most recent model score per tag is kept.
 """
 
@@ -18,7 +18,6 @@ from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.location import LocationTable
-from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.tag import TagTable
 from cipher.datastores.postgres.tables.user import UserTable
 from cipher.schemas._base.common import ModelTagType
@@ -58,7 +57,6 @@ PROJECTION_UPDATES: dict[TagTargetType, list[str]] = {
     ],
     TagTargetType.ENTITY: [
         "UPDATE entity t SET tags = p.tags FROM proj p WHERE t.id = p.id",
-        "UPDATE person t SET tags = p.tags FROM proj p JOIN entity e ON e.id = p.id WHERE t.id = e.person_id",
         "UPDATE location t SET tags = p.tags FROM proj p JOIN entity e ON e.id = p.id WHERE t.id = e.location_id",
     ],
     TagTargetType.EVENT: ["UPDATE event t SET tags = p.tags FROM proj p WHERE t.id = p.id"],
@@ -71,7 +69,6 @@ _MIRROR_COLUMNS: dict[type, list[str]] = {
     ImageTable: ["tags", "negative_tags", "tag_scores"],
     FileTable: ["tags", "negative_tags", "tag_scores"],
     EntityTable: ["tags"],
-    PersonTable: ["tags"],
     LocationTable: ["tags"],
     EventTable: ["tags"],
 }

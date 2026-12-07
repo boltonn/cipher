@@ -29,6 +29,7 @@ EVENTS = "events"
 EXTRACT = "extract"
 SIGNATURE = "signature"
 SUMMARIZE = "summarize"
+TRANSLATE = "translate"
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +38,9 @@ class PromptPack:
 
     task: str
     relative_path: str
-    output_model: type[BaseModel]
+    output_model: type[BaseModel] | None
+    llm: str | None = None
+    """Handle in `Settings.pack_llms` of the model this pack runs on; None: the default `llm`."""
 
     def load(self) -> PromptTemplate:
         """Load the pack's template from package resources."""
@@ -52,6 +55,7 @@ REGISTRY: dict[str, PromptPack] = {
     EXTRACT: PromptPack(task=EXTRACT, relative_path="extract/v1.md", output_model=LlmCombinedOutput),
     SIGNATURE: PromptPack(task=SIGNATURE, relative_path="signature/v1.md", output_model=LlmSignatureOutput),
     SUMMARIZE: PromptPack(task=SUMMARIZE, relative_path="summarize/v1.md", output_model=LlmFileSummary),
+    TRANSLATE: PromptPack(task=TRANSLATE, relative_path="translate/v1.md", output_model=None, llm="translate"),
 }
 
 

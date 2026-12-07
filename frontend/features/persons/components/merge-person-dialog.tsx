@@ -24,6 +24,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { facesService } from "@/features/faces/api";
+import {
+  MergeConflictChoices,
+  choicesComplete,
+  type MergeChoices,
+} from "@/features/persons/components/merge-conflict-choices";
 import { PersonAvatar } from "@/features/persons/components/person-avatar";
 import { PersonPicker } from "@/features/persons/components/person-picker";
 import {
@@ -187,6 +192,7 @@ function MergePersonForm({
   const [sourceId, setSourceId] = useState<string | undefined>();
   const [isKeepingOther, setIsKeepingOther] = useState(false);
   const [idInput, setIdInput] = useState("");
+  const [choices, setChoices] = useState<MergeChoices>({});
   const { data: source, isError: sourceNotFound } = usePerson(sourceId);
   const { data: candidates = [] } = usePersonMergeCandidates(person.id);
 
@@ -196,7 +202,9 @@ function MergePersonForm({
   const sourcePreview = source ?? candidates.find((c) => c.id === sourceId);
 
   const samePerson = sourceId === person.id;
-  const canMerge = !!sourceId && !samePerson && !sourceNotFound;
+  const merging = sourcePreview ? [person, sourcePreview] : [person];
+  const hasSource = !!sourceId && !samePerson && !sourceNotFound;
+  const canMerge = hasSource && choicesComplete(merging, choices);
 
   const other = {
     id: sourceId ?? "",
@@ -211,7 +219,7 @@ function MergePersonForm({
   const runMerge = () => {
     if (!sourceId) return;
     merge.mutate(
-      { targetId: kept.id, sourceId: removed.id },
+      { targetId: kept.id, sourceId: removed.id, choices },
       {
         onSuccess: (result) => {
           // the deleted person is gone now -- stop the previews / usePerson from
@@ -303,7 +311,7 @@ function MergePersonForm({
         )}
 
         <div className="flex items-center gap-2">
-          {canMerge ? (
+          {hasSource ? (
             <PersonPreview person={removed} tone="remove" />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border p-3 text-center text-[11px] text-muted-foreground min-h-[168px]">
@@ -317,7 +325,7 @@ function MergePersonForm({
               type="button"
               variant="outline"
               size="sm"
-              disabled={!canMerge}
+              disabled={!hasSource}
               onClick={() => setIsKeepingOther((v) => !v)}
               title="Swap which person is kept"
               className="h-7 gap-1 px-2 text-[11px]"
@@ -326,8 +334,16 @@ function MergePersonForm({
               Swap
             </Button>
           </div>
-          <PersonPreview person={canMerge ? kept : person} tone="keep" />
+          <PersonPreview person={hasSource ? kept : person} tone="keep" />
         </div>
+
+        {hasSource && (
+          <MergeConflictChoices
+            people={merging}
+            choices={choices}
+            onChange={setChoices}
+          />
+        )}
 
         <Alert className="border-annotation/30 bg-annotation/5">
           <AlertTriangle size={14} className="text-annotation" />

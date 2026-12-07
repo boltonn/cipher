@@ -7,7 +7,7 @@ birth, addresses, coordinates, ...), selectors (phones, emails, IBANs, ...), edg
 (`sender` = person[name, phone]) and proposes **edges** between them. The output is a
 `TableMapping` (`cipher.schemas.ingestion.table_mapping`).
 
-How a mapping is stored, reviewed and written to the graph: [docs/tabular-mapping.md](../../docs/tabular-mapping.md).
+How Cipher stores a mapping, has an analyst verify it, and writes it to the graph: [In Cipher](#in-cipher).
 
 ```
 open → sniff encoding/delimiter → sample (head + spread) → find header → profile columns →
@@ -117,6 +117,59 @@ latitude/longitude/pair/grid), selectors, time, edge attributes, keys and other.
 - The date column becomes `date_observed`. Role/occupation columns go only onto employment edges;
   amount, duration, direction, count and category go onto the other edges.
 
+## In Cipher
+
+```bash
+cipher map-tables --dataset-name <name>      # propose a mapping per layout
+#   ... review + verify on /tables/{sha256} ...
+cipher emit-tables --dataset-name <name>     # write verified layouts
+cipher resolve-entities --dataset-name <name>
+```
+
+Nothing reaches the graph until an analyst verifies the mapping.
+
+**Storage and lifecycle**
+
+- **One mapping per layout.** One `table_mapping` row per (dataset, header fingerprint), with the
+  mapping, a 300-row sample, `is_verified` and `verified_by`. One verify covers every file exported by
+  the same system. Each file's sheet layouts (header rows, data start, encoding, fingerprint) live on
+  `file.table_sheets`.
+- **Lifecycle.** proposed → edited → **verified** (`is_verified` + `verified_by`, from the session) →
+  emitted. Any edit clears verified. A model re-run never touches verified mappings;
+  `map-tables --repropose` re-runs the detectors on unverified ones and keeps user-set parts.
+- **`table` is a filetype group**, like `image`: csv, tsv, xlsx, xls, xlsb, ods and parquet. json/jsonl
+  stay `document`. Text analytics leave `table` out by default (the mapping already covers what NER and
+  selectors would find); add it with `--filetype-group table` to make spreadsheets text-searchable.
+
+**Emit** (`cipher emit-tables`, `cipher.orchestration.extract_tables`)
+
+- **Queue.** `EnrichmentType.TABLE_EXTRACTION`, keyed on the table filetypes. Files whose layout isn't
+  verified yet stay queued.
+- **Mentions.** Rows stream in batches. Identical slot records within a file collapse into one set of
+  `structured_field` mentions: `field_path = table.<sheet>.<slot>` (so `resolve-entities` links names
+  to their selectors), `extractor = "tabular"`, `context` "row N (+k more)". Names are composed from
+  their parts; DOB is ISO, nationality an ISO country code.
+- **Selectors** are validated by `resolve_cell`; failing cells are counted, never emitted. Selector
+  entities are bulk get-or-created.
+- **Coordinates** also become `location` points (`coordinate_mention`): one per dated row
+  (`date_recorded`, `duration_seconds` from a duration column), so a call log or GPS export is a
+  timeline; undated coordinates collapse into one point per distinct record.
+- **Edges.** Comms verbs between selector endpoints (`called` / `messaged` / `paid` / `emailed`) go
+  straight onto `entity_relationship`: `weight` = rows plus the observed date span, each file's share in
+  `attributes.by_file`. Every other edge is one `mention_relationship` per distinct pair (rows,
+  first/last date, amount total, role history), promoted to a candidate by resolution.
+- **Re-emit is idempotent.** It first removes what the file's sheet wrote before (mentions, points, its
+  `by_file` share of each edge), so weights never double. Entities that resolution created are left
+  alone.
+- **Resolution.** DOB and nationality from a name's own records feed `attribute_agreement` on both
+  sides. A different DOB vetoes an automatic merge; a matching one counts as strong but still goes to
+  review (the only automatic rule is an exact selector match).
+
+**Review and API.** The review page is `/tables/{sha256}` ([docs/viewers.md](../../docs/viewers.md)
+§3). API: `GET /tables/{sha256}`, `PUT /tables/mappings/{id}`, `POST /tables/mappings/{id}/verify`,
+`GET /tables/field-types`, `GET /tables/verbs`, `GET /tables/mappings`. `PUT` re-evaluates on the
+stored sample with header + validators only, so no model runs in the request path.
+
 ## Numbers
 
 Synthetic tables, held-out seed (easier than real ones; add real files to `labels.yaml` before tuning):
@@ -136,5 +189,6 @@ and the only detector that reads roles on headerless or sender/receiver tables. 
 calls almost everything `person.full_name`, so it stays out of the default.
 
 **Not built:** a char-level (Sherlock/Sato-style) column classifier, worth training once `labels.yaml`
-holds enough real columns. pyselectors' `grouped` phone pattern accepts decimals like `37.2001`
+holds enough real columns; cross-table joins on key columns; one sampled summary chunk per table so a
+table is findable by search without indexing every row; country-specific passport/plate parsing. pyselectors' `grouped` phone pattern accepts decimals like `37.2001`
 (validation usually rejects them; pytabular guards decimals).

@@ -8,6 +8,9 @@ import type { GroupedFileResult, SearchMode } from "../types";
 import { MentionMarkedText } from "./mention-marked-text";
 import { SOURCE_ORIGIN, sourceLabel } from "./source-filter";
 import { textOffsets } from "@/lib/text-offsets";
+import { MachineTranslationLabel } from "@/features/translation/components/machine-translation-label";
+import type { ChunkTranslation } from "@/features/translation/types";
+import { languageName } from "@/lib/languages";
 
 interface FileResultGroupProps {
   group: GroupedFileResult;
@@ -15,6 +18,8 @@ interface FileResultGroupProps {
   onSelect: (chunkId: string) => void;
   searchMode: SearchMode;
   query: string | null;
+  /** English for the top hit, when the results are shown in English and it isn't English. */
+  translation?: ChunkTranslation;
 }
 
 /** One row per file: its best-matching snippet, plus (semantic/hybrid only) a
@@ -22,7 +27,7 @@ interface FileResultGroupProps {
  * navigator. BM25 text search (and browsing) skips the count: every chunk
  * of a file that mentions the term "matches" in some literal sense, so the
  * number doesn't carry the same signal a fuzzy semantic/hybrid match count does. */
-export function FileResultGroup({ group, isSelected, onSelect, searchMode, query }: FileResultGroupProps) {
+export function FileResultGroup({ group, isSelected, onSelect, searchMode, query, translation }: FileResultGroupProps) {
   const Icon = group.filetypeGroup === "email" ? Mail : FileText;
   const topChunk = group.chunks.find((c) => c.id === group.topChunkId) ?? group.chunks[0];
   const showMatchSignals = searchMode === "semantic" || searchMode === "hybrid";
@@ -39,12 +44,15 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
     dateLabel,
   ].filter(Boolean);
   const terms = matchTerms(topChunk, query, searchMode);
-  const spans = topChunk.mentionSpans;
+  // Translated text has no mention offsets; query terms are still marked (an English query finds English words).
+  const text = translation?.textTranslated ?? topChunk.text;
+  const spans = translation ? [] : topChunk.mentionSpans;
   const snippet = snippetRange(
-    topChunk.text,
+    text,
     terms,
-    spans.length ? textOffsets(topChunk.text).toUtf16(spans[0].startOffset - topChunk.startOffset) : undefined
+    spans.length ? textOffsets(text).toUtf16(spans[0].startOffset - topChunk.startOffset) : undefined
   );
+  const isForeign = !!topChunk.language && topChunk.language !== "en";
 
   return (
     <button
@@ -81,14 +89,23 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
       >
         {snippet.start > 0 && "…"}
         <MentionMarkedText
-          text={topChunk.text.slice(snippet.start, snippet.end)}
+          text={text.slice(snippet.start, snippet.end)}
           offset={topChunk.startOffset + snippet.start}
           spans={spans}
           terms={terms}
         />
-        {snippet.end < topChunk.text.length && "…"}
+        {snippet.end < text.length && "…"}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
+        {translation ? (
+          <MachineTranslationLabel from={languageName(topChunk.language!)} />
+        ) : (
+          isForeign && (
+            <span className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              {languageName(topChunk.language!)}
+            </span>
+          )
+        )}
         {topChunk.isSummary && (
           <span className="flex items-center gap-1 rounded border border-annotation/20 bg-annotation/10 px-1.5 py-0.5 text-[11px] font-bold text-annotation">
             <Sparkles className="h-2.5 w-2.5" /> AI summary

@@ -2,7 +2,21 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import Boolean, ColumnElement, DateTime, Enum, ForeignKey, Index, String, Text, cast, func, or_, select
+from sqlalchemy import (
+    Boolean,
+    ColumnElement,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    cast,
+    func,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -16,9 +30,10 @@ if TYPE_CHECKING:
 class EntityTable(Base):
     """The thin supertype node of the knowledge graph.
 
-    Type-specific detail lives in a 1:1 row in `organization` / `location` /
-    `selector` / the legacy `person` table, reached via `entity_id`. Mentions
-    and relationships reference `entity.id`.
+    Holds what every type shares (name, aliases, tags, notes, source, review state, datasets).
+    Person, organization, selector and group entities each have exactly one detail row with their
+    own fields; location and event rows are data that an entity may point at. Mentions and
+    relationships reference `entity.id`. See docs/proposals/entity-tables.md.
     """
 
     __tablename__ = "entity"
@@ -42,6 +57,8 @@ class EntityTable(Base):
         Enum(EntitySource, native_enum=False), nullable=False, default=EntitySource.EXTRACTION
     )
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    is_provisional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    """Auto-created by the resolver, not yet merged into another entity or promoted."""
 
     graph_metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     """`graph-analytics` results per `<projection>:<dataset_id>` (`NodeMetrics`), replaced on each run."""
@@ -64,7 +81,9 @@ class EntityTable(Base):
         index=True,
     )
 
-    person: Mapped["PersonTable | None"] = relationship(back_populates="entity", lazy="select")
+    person: Mapped["PersonTable | None"] = relationship(
+        back_populates="entity", lazy="select", foreign_keys=[person_id]
+    )
 
     __table_args__ = (
         Index(
@@ -77,21 +96,16 @@ class EntityTable(Base):
         Index("ix_entity_dataset_ids", "dataset_ids", postgresql_using="gin"),
         Index("ix_entity_tags_gin", "tags", postgresql_using="gin"),
         Index("ix_entity_graph_metrics_gin", "graph_metrics", postgresql_using="gin"),
+        Index("ix_entity_provisional", "entity_type", postgresql_where=text("is_provisional")),
     )
 
 
 def is_canonical_entity(entity=EntityTable) -> ColumnElement[bool]:
-    """SQL test for a canonical entity -- bridged to a person / location, or analyst-made.
+    """SQL test for a canonical entity: not `is_provisional` (merged into, promoted, analyst-made or a place).
 
-    Everything else is *provisional*: minted by `resolve-entities` for a name group
-    with no match, awaiting a merge into a canonical entity or promotion. Takes the
-    table or an alias's ``.c``.
+    Takes the table or an alias's ``.c``.
     """
-    return or_(
-        entity.person_id.is_not(None),
-        entity.location_id.is_not(None),
-        entity.source == EntitySource.MANUAL,
-    )
+    return entity.is_provisional.is_(False)
 
 
 def resolvable_in(dataset_id: str, entity=EntityTable) -> ColumnElement[bool]:

@@ -1,6 +1,8 @@
 "use client";
 
 import { FilterChip } from "@/components/active-filters";
+import { useLanguageFacets } from "@/features/search/hooks/use-language-facets";
+import { QueryTranslationsRow } from "@/features/translation/components/query-translations-row";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { PageHeader } from "@/components/page-header";
 import { PaginationModeToggle } from "@/components/pagination-mode-toggle";
@@ -39,7 +41,11 @@ function SearchPageInner() {
     setFilters,
     datasetIds,
     graphExpandLabel,
+    translateQuery,
+    queryTranslations,
   } = useSearchController(paginationMode);
+  const { data: languageFacets } = useLanguageFacets(datasetIds);
+  const hasOtherLanguages = !!languageFacets?.some((facet) => facet.value !== "en");
 
   // The selected file's group carries both the selected chunk itself and
   // every match for that file, in reading order -- lets the preview pane
@@ -116,7 +122,16 @@ function SearchPageInner() {
           query={query}
           onSearch={handleSearch}
           onSearchModeChange={handleSearchModeChange}
+          translateQuery={translateQuery}
+          onTranslateQueryChange={hasOtherLanguages ? actions.setTranslateQuery : undefined}
         />
+        {queryTranslations && (
+          <QueryTranslationsRow
+            data={queryTranslations.data}
+            isPending={queryTranslations.isPending}
+            error={queryTranslations.error}
+          />
+        )}
         <SearchFiltersBar datasetIds={datasetIds} filters={filters} onFiltersChange={handleFiltersChange} />
         {graphExpandLabel && (
           <FilterChip

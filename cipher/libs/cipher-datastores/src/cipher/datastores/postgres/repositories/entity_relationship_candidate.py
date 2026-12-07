@@ -128,7 +128,10 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
 
         # read before anything below commits (the parent setter does), which would expire `row`
         candidate = RelationshipCandidate.model_validate(row)
-        if review.status == RelationshipCandidateStatus.CONFIRMED and row.relationship_type == RelationshipType.SUB_ORG_OF:
+        if (
+            review.status == RelationshipCandidateStatus.CONFIRMED
+            and row.relationship_type == RelationshipType.SUB_ORG_OF
+        ):
             # an organization has one parent: route through the detail row that owns it (cycle-checked)
             from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 
@@ -145,7 +148,9 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
                 weight=row.confidence,
                 attributes=row.attributes or {},
             )
-            insert_stmt = pg_insert(EntityRelationshipTable).values(**edge.model_dump(by_alias=False))
+            insert_stmt = pg_insert(EntityRelationshipTable).values(
+                **edge.model_dump(by_alias=False), reviewed_by=review.reviewed_by, date_reviewed=datetime.now(UTC)
+            )
             await self.session.execute(
                 insert_stmt.on_conflict_do_update(
                     constraint="uq_entity_relationship_triple",
@@ -153,6 +158,8 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
                         "weight": insert_stmt.excluded.weight,
                         "source": insert_stmt.excluded.source,
                         "attributes": EntityRelationshipTable.attributes.op("||")(insert_stmt.excluded.attributes),
+                        "reviewed_by": insert_stmt.excluded.reviewed_by,
+                        "date_reviewed": insert_stmt.excluded.date_reviewed,
                     },
                 )
             )

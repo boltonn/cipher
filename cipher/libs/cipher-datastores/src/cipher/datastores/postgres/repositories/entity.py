@@ -38,11 +38,13 @@ from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.organization import OrganizationTable
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
+from cipher.datastores.postgres.tables.vehicle import VehicleTable
 from cipher.datastores.postgres.utils import contains_pattern, normalize_name, strip_null_bytes
 from cipher.names import entity_keys
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.entity import (
+    NAME_ENTITY_TYPES,
     BreakdownItem,
     Entity,
     EntityBreakdown,
@@ -93,7 +95,7 @@ from cipher.schemas.graph.organization import (
     PaginatedOrganizationPeople,
 )
 from cipher.schemas.graph.selector import OwnedSelector, SelectorCreate, SelectorUpdate
-from cipher.schemas.identity.person import Person, PersonSource
+from cipher.schemas.graph.vehicle import VehicleUpdate
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
 
 _DETAIL_TABLE = {
@@ -101,6 +103,7 @@ _DETAIL_TABLE = {
     EntityType.LOCATION: LocationTable,
     EntityType.SELECTOR: SelectorTable,
     EntityType.GROUP: GroupTable,
+    EntityType.VEHICLE: VehicleTable,
 }
 
 
@@ -157,6 +160,12 @@ class PostgresEntityRepository(EntityRepository):
         values = strip_null_bytes(entity.model_dump(by_alias=False, exclude={"tags"}))
         values["display_name_normalized"] = normalize_name(entity.display_name)
         values["dataset_ids"] = [entity.dataset_id] if entity.dataset_id else []
+        # The resolver's names start provisional; an analyst's entity or a gazetteer place doesn't.
+        values["is_provisional"] = (
+            entity.entity_type in NAME_ENTITY_TYPES
+            and entity.source != EntitySource.MANUAL
+            and not (entity.entity_type == EntityType.LOCATION and detail is not None)
+        )
         tags = list(entity.tags or [])
 
         row = EntityTable(**values)
@@ -193,6 +202,14 @@ class PostgresEntityRepository(EntityRepository):
             if entity.entity_type == EntityType.LOCATION:
                 await self.session.flush()  # the location row must exist before the FK points at it
                 row.location_id = row.id
+        elif entity.entity_type == EntityType.ORGANIZATION:
+            self.session.add(OrganizationTable(entity_id=row.id))
+        elif entity.entity_type == EntityType.VEHICLE:
+            self.session.add(VehicleTable(entity_id=row.id))
+        if entity.entity_type == EntityType.PERSON:
+            self.session.add(PersonTable(id=row.id))
+            await self.session.flush()
+            row.person_id = row.id
 
         result = Entity.model_validate(row)
         await self.session.commit()
@@ -204,61 +221,6 @@ class PostgresEntityRepository(EntityRepository):
             )
             return await self.get_entity(result.id)
         return result
-
-    async def upsert_person_entity(self, person: Person, *, source: EntitySource = EntitySource.MANUAL) -> Entity:
-        """Create or refresh the knowledge-graph node that mirrors a person.
-
-        The bridge node shares the person's id (``entity.id == person.id``) and
-        is dataset-agnostic, so a person resolves to the same entity across every
-        dataset they appear in. Idempotent -- safe to call on every person write.
-        `source` marks how the node arose (`face_clustering` for an unnamed
-        cluster, `manual` for an analyst-created identity).
-        """
-        display_name = person.name or "Unnamed Person"
-        values = strip_null_bytes(
-            {
-                "id": person.id,
-                "person_id": person.id,
-                "entity_type": EntityType.PERSON,
-                "dataset_id": None,
-                "source": source,
-                "display_name": display_name,
-                "display_name_normalized": normalize_name(display_name),
-                "aliases": person.aliases,
-                "is_verified": person.is_verified,
-            }
-        )
-        stmt = (
-            pg_insert(EntityTable)
-            .values(**values)
-            .on_conflict_do_update(
-                index_elements=[EntityTable.id],
-                set_={
-                    "display_name": values["display_name"],
-                    "display_name_normalized": values["display_name_normalized"],
-                    "aliases": values["aliases"],
-                    "is_verified": values["is_verified"],
-                    "person_id": person.id,
-                },
-            )
-            .returning(EntityTable)
-        )
-        row = (await self.session.execute(stmt)).scalar_one()
-        await refresh_entity_name_keys(
-            self.session,
-            entity_id=row.id,
-            entity_type=EntityType.PERSON,
-            display_name=row.display_name,
-            aliases=row.aliases or [],
-        )
-        # The bridge carries the person's tag assignments (recorded against the shared id).
-        await PostgresTagRepository(self.session).refresh(target_type=TagTargetType.ENTITY, target_ids=[row.id])
-        await self.session.commit()
-        return await self.get_entity(row.id)
-
-    async def delete_person_entity(self, person_id: str) -> bool:
-        """Drop the bridge node for a person (mentions/edges null out per their FKs) and its tags."""
-        return await self.delete_entity(person_id)
 
     async def get_entity(self, entity_id: str) -> Entity | None:
         """Retrieve an entity node by ID (with its selector type/subtype, when it is a selector)."""
@@ -614,9 +576,7 @@ class PostgresEntityRepository(EntityRepository):
         if not entity_ids:
             return {}
         target = EntityTable.__table__.alias("target")
-        canonical = or_(
-            target.c.person_id.is_not(None), target.c.location_id.is_not(None), target.c.source == EntitySource.MANUAL
-        )
+        canonical = is_canonical_entity(target.c)
         rows = await self.session.execute(
             select(EntityMatchTable, target.c.display_name, target.c.entity_type, canonical.label("canonical"))
             .join(target, target.c.id == EntityMatchTable.entity_id)
@@ -920,6 +880,38 @@ class PostgresEntityRepository(EntityRepository):
         row = (await self.session.execute(stmt)).first()
         return _entity_with_selector(row) if row else None
 
+    async def same_phone(self, entity_id: str, *, min_digits: int = 7) -> list[Entity]:
+        """Other phone selectors that are this number written differently: with or without its country code.
+
+        `normalize_phone` keeps a number's national digits when the text doesn't state its country
+        (`2158952372`), so the same phone can also exist as `+12158952372`. Matches either way round on
+        the trailing digits (at least `min_digits`); never guesses a country.
+        """
+        value = await self.session.scalar(
+            select(SelectorTable.normalized_value).where(
+                SelectorTable.entity_id == entity_id, SelectorTable.selector_type == SelectorType.PHONE
+            )
+        )
+        if not value:
+            return []
+        digits = value.lstrip("+")
+        suffixes = [digits[i:] for i in range(1, len(digits) - min_digits + 1)]
+        reversed_value = func.reverse(SelectorTable.normalized_value)
+        ends_with_mine = reversed_value.like(func.reverse(literal(digits)).concat("%"))
+        rows = await self.session.execute(
+            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
+            .join(SelectorTable, SelectorTable.entity_id == EntityTable.id)
+            .where(
+                SelectorTable.selector_type == SelectorType.PHONE,
+                SelectorTable.entity_id != entity_id,
+                SelectorTable.normalized_value != value,
+                or_(ends_with_mine, SelectorTable.normalized_value.in_([*suffixes, *("+" + x for x in suffixes)])),
+            )
+            .order_by(EntityTable.display_name)
+            .limit(50)
+        )
+        return [_entity_with_selector(row) for row in rows]
+
     async def get_or_create_selector(
         self,
         *,
@@ -974,24 +966,15 @@ class PostgresEntityRepository(EntityRepository):
     async def promote_entity(self, entity_id: str, *, reviewed_by: str | None = None) -> Entity | None:
         """Make a provisional entity canonical, keeping its id (its mentions stay put).
 
-        A person gains a person record sharing its id (`entity.id == person.id`) so it
-        gets a person page and becomes a merge target; any other type is marked
-        analyst-made (`source=manual`). No-op on an already-canonical entity.
+        A person becomes dataset-agnostic (one person across every dataset), gets a person page and
+        becomes a merge target. No-op on an already-canonical entity.
         """
         row = await self.session.get(EntityTable, entity_id)
         if row is None:
             return None
-        if row.entity_type == EntityType.PERSON and row.person_id is None:
-            self.session.add(
-                PersonTable(
-                    id=row.id, name=row.display_name, aliases=list(row.aliases or []), source=PersonSource.MANUAL
-                )
-            )
-            await self.session.flush()
-            row.person_id = row.id
+        row.is_provisional = False
+        if row.entity_type == EntityType.PERSON:
             row.dataset_id = None
-        elif row.entity_type != EntityType.PERSON:
-            row.source = EntitySource.MANUAL
         # "a new entity" answers its merge proposals: none of those
         await self.session.execute(
             update(EntityMatchTable)
@@ -1013,8 +996,8 @@ class PostgresEntityRepository(EntityRepository):
     async def retype_entity(self, entity_id: str, entity_type: EntityType) -> dict[str, int] | None:
         """Change an auto-created entity's type (person / organization / location). None if it's missing.
 
-        Its name mentions take the new type, its name keys are rebuilt, an organization detail
-        row is dropped when it stops being one, and edges the new type can't have (a person's
+        Its name mentions take the new type, its name keys are rebuilt, its detail row is swapped for
+        the new type's, and edges the new type can't have (a person's
         `member_of` on an organization) are deleted.
 
         Raises:
@@ -1023,7 +1006,7 @@ class PostgresEntityRepository(EntityRepository):
         row = await self.session.get(EntityTable, entity_id)
         if row is None:
             return None
-        if not Entity.model_validate(row).is_provisional:
+        if not row.is_provisional:
             raise ValueError(f"{row.display_name} is verified; only auto-created entities can change type")
         if entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION, EntityType.LOCATION):
             raise ValueError("an auto-created entity can only become a person, organization or location")
@@ -1032,7 +1015,17 @@ class PostgresEntityRepository(EntityRepository):
 
         if row.entity_type == EntityType.ORGANIZATION:
             await self.session.execute(delete(OrganizationTable).where(OrganizationTable.entity_id == entity_id))
+        if row.entity_type == EntityType.PERSON:
+            row.person_id = None
+            await self.session.flush()
+            await self.session.execute(delete(PersonTable).where(PersonTable.id == entity_id))
         row.entity_type = entity_type
+        if entity_type == EntityType.ORGANIZATION:
+            self.session.add(OrganizationTable(entity_id=entity_id))
+        elif entity_type == EntityType.PERSON:
+            self.session.add(PersonTable(id=entity_id))
+            await self.session.flush()
+            row.person_id = entity_id
         await refresh_entity_name_keys(
             self.session,
             entity_id=entity_id,
@@ -1081,29 +1074,29 @@ class PostgresEntityRepository(EntityRepository):
         await self.session.commit()
         return {"mentions": mentions.rowcount or 0, "edges_removed": len(invalid)}
 
-    async def merge_entities(self, *, canonical_id: str, provisional_id: str) -> dict[str, int]:
-        """Fold the provisional entity into the canonical one, then delete it.
+    async def merge_entities(
+        self, *, canonical_id: str, provisional_id: str, choices: dict[str, object] | None = None
+    ) -> dict[str, int]:
+        """Fold the provisional entity into the canonical one through the one merge (`fold_entity`) and commit.
 
-        Repoints everything keyed on ``provisional_id`` -- mentions, relationship
-        edges + candidates, entity-match review rows, event participations and
-        comment threads -- onto ``canonical_id``, and keeps the provisional's
-        name as a canonical alias. Returns per-table moved counts.
+        Returns per-table moved counts.
 
         Raises:
-            ValueError: if the ids are equal or either entity is missing.
+            ValueError: if the ids are equal, either entity is missing, or the types differ.
+            MergeConflictError: a person's date of birth or sex differ and `choices` doesn't settle them.
         """
-        moved = await fold_entity(self.session, source_id=provisional_id, target_id=canonical_id)
+        moved = await fold_entity(self.session, source_id=provisional_id, target_id=canonical_id, choices=choices)
         await self.session.commit()
         return moved
 
     async def update_detail(
         self,
         entity_id: str,
-        data: OrganizationUpdate | LocationUpdate | SelectorUpdate,
+        data: OrganizationUpdate | LocationUpdate | SelectorUpdate | VehicleUpdate,
     ) -> dict | None:
         """Patch the type-specific detail row for an entity, returning the fresh detail dict.
 
-        Only organization / location / selector details are editable here; person
+        Only organization / location / selector / vehicle details are editable here; person
         details are edited through the persons API.
         """
         entity = await self.get_entity(entity_id)

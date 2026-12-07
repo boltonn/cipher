@@ -23,12 +23,10 @@ from typing import TYPE_CHECKING
 from loguru import logger
 
 from cipher.datastores.postgres.repositories import (
-    PostgresEntityRepository,
     PostgresFaceRepository,
     PostgresGraphRepository,
     PostgresPersonRepository,
 )
-from cipher.schemas.graph.ontology import EntitySource
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY, FaceAssignmentMethod
 from cipher.schemas.identity.person import PersonCreate, PersonSource
 
@@ -95,7 +93,6 @@ async def cluster_faces_workflow(
     """Cluster unassigned faces into unnamed persons. Returns per-outcome counts."""
     face_repo = PostgresFaceRepository(session=session)
     person_repo = PostgresPersonRepository(session=session)
-    entity_repo = PostgresEntityRepository(session=session)
 
     edges = await face_repo.knn_face_edges(dataset_id=dataset_id, k=k, min_similarity=similarity, max_faces=max_faces)
     clusters = _clusters_from_edges(edges)
@@ -127,11 +124,9 @@ async def cluster_faces_workflow(
                     continue
 
         if target_person_id is None:
+            # Creates the entity and person rows together (same id), so the cluster has a dossier and
+            # shows in graph traversal / face co-occurrence.
             person = await person_repo.add_person(PersonCreate(source=PersonSource.FACE_CLUSTERING, is_verified=False))
-            # Bridge node so the person has an entity dossier and is visible to
-            # graph traversal / face co-occurrence (which skips person ids with
-            # no entity row).
-            await entity_repo.upsert_person_entity(person, source=EntitySource.FACE_CLUSTERING)
             target_person_id = person.id
             created += 1
             fresh = True

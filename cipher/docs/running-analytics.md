@@ -36,6 +36,7 @@ Each command installs the packages it needs on first use ([pipeline.md](pipeline
 | `ocr` (default `--engine jina`) | pyvllm's `ocr` model (jina-ocr-v1 on vLLM, :8010, GPU) | nothing to start: `cipher ocr` starts and stops it. Once: `make install && make download` in `analytics/pyvllm` |
 | `ocr --engine indra` | Indra OCR weights (~76 MB, CPU) | runs inside `cipher ocr`; once: `make download-indra` in `analytics/pyvllm` |
 | chat, `extract-llm`, `--extractor llm`, `extract-events --llm`, `extract-signatures`, `summarize` | an LLM endpoint | local: `pyvllm up llm` (Qwen3.8-27B, :8008), kept running; `LLM__PROVIDER=local`, `LLM__MODEL`, `LLM__API_KEY`. Hosted providers via `LLM__*` |
+| `translate`, and translation from search hits / the viewer | pyvllm's `translate` model (Gemma 4 E4B, :8012, GPU 0) | `cipher translate` starts and stops it; for on-request translation keep it up with `pyvllm up translate`. It needs most of GPU 0, so it and `ocr` take turns |
 | models | local checkpoints | `TEXT_EMBEDDING_MODEL_DIR`, `IMAGE_EMBEDDING_MODEL_DIR`, `FACE_MODEL_DIR`, `GLINER_MODEL_DIR`, `NERD_MODEL_DIR`, `EASYOCR_MODEL_DIR` |
 | `sync-search` | Elasticsearch | only if a repository is on it ([datastores.md](datastores.md)) |
 
@@ -102,6 +103,8 @@ run picks it up.
 | 2a | `cipher extract-text --dataset-name rag` | Unpacks archives, parses emails (attachments become child files) and unpacks again until nothing new turns up, then documents (xberg). Records each PDF's **image-based pages** for 2b. |
 | 2b | `cipher ocr --dataset-name rag` (after 3a) | Reads image-based PDF pages and text-bearing images, merging page by page into the extracted text. |
 | 2c | `cipher embed-text --dataset-name rag --model-dir $TEXT_EMBEDDING_MODEL_DIR --device cuda` | Chunks for keyword, semantic and entity search ([search.md](search.md)). `--max-pages N` limits very long documents. |
+| 2d | `cipher detect-language --dataset-name rag` | Language per chunk (CPU, ~2 min for 75k chunks): search's language filter, and what translation sends. |
+| 2e | `cipher translate --dataset-name rag` (optional) | Non-English text into English ahead of time; otherwise hits and files are translated when someone asks ([translation.md](translation.md)). |
 
 ### OCR
 
@@ -146,6 +149,7 @@ inline (much weaker on poor scans) and you skip `ocr`.
 | 3c | `cipher detect-faces --dataset-name rag --model-dir $FACE_MODEL_DIR --device cuda` | Faces, embeddings, quality score. |
 | 3d | `cipher match-faces --dataset-name rag` | Pending face → person matches. Useful once people exist. |
 | 3e | `cipher cluster-faces --dataset-name rag` | Groups the remaining faces into unnamed persons. |
+| 3f | `cipher detect-plates --dataset-name rag --device cuda --limit 200` | License plates on vehicles (models in `~/models/blackbox`, `PYALPR__*`). Review the sample, then drop `--limit`. |
 
 `link-face-cooccurrence` runs after 3d/3e on its own; re-run it after reviewing faces. Image tags:
 label in the app (Annotate), then `train-image-heads` and `score-image-heads`.
@@ -200,6 +204,7 @@ cipher extract-locations --dataset-name $D
 cipher detect-faces  --dataset-name $D --model-dir $FACE_MODEL_DIR --device cuda
 cipher match-faces   --dataset-name $D
 cipher cluster-faces --dataset-name $D
+cipher detect-plates --dataset-name $D --device cuda
 cipher extract-selectors --dataset-name $D
 cipher extract-entities  --dataset-name $D --extractor gliner --gliner-model-dir $GLINER_MODEL_DIR --device cuda
 cipher extract-events    --dataset-name $D

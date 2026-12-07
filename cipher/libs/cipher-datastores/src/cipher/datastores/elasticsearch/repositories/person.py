@@ -1,7 +1,7 @@
 """Persons on Elasticsearch: lookups, the person list and merge suggestions.
 
-Each document is the `Person` the Postgres repository returns, plus `search`: whether it has a
-(non-empty) name and how many non-rejected faces it has, for the relevance sort. Merge suggestions
+Each document is the `Person` the Postgres repository returns (entity + person row), plus `search`:
+whether it has a name, whether it is auto-created, and how many non-rejected faces it has. Merge suggestions
 are the nearest representative faces (`knn`) to each of this person's, in `cipher-faces`.
 """
 
@@ -43,6 +43,7 @@ PERSONS = IndexSpec(
         "search": {
             "properties": {
                 "is_named": {"type": "boolean"},
+                "is_provisional": {"type": "boolean"},
                 "face_count": {"type": "integer"},
             }
         },
@@ -50,8 +51,12 @@ PERSONS = IndexSpec(
 )
 
 _ROWS = """
-SELECT p.*, (SELECT count(*) FROM face f WHERE f.person_id = p.id AND f.date_rejected IS NULL) AS face_count
-FROM person p WHERE p.id = ANY(:ids)
+SELECT e.id, nullif(e.display_name, 'Unnamed Person') AS name, e.aliases, e.notes, e.tags,
+       p.date_of_birth, p.sex, e.is_verified, e.is_provisional,
+       CASE WHEN e.source = 'FACE_CLUSTERING' THEN 'face_clustering' ELSE 'manual' END AS source,
+       e.date_created, greatest(e.date_updated, p.date_updated) AS date_updated,
+       (SELECT count(*) FROM face f WHERE f.person_id = p.id AND f.date_rejected IS NULL) AS face_count
+FROM entity e JOIN person p ON p.id = e.id WHERE e.id = ANY(:ids)
 """
 
 
@@ -59,7 +64,17 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
     docs = []
     for row in (await session.execute(text(_ROWS), {"ids": ids})).mappings():
         person = Person.model_validate(dict(row))
-        docs.append((person.id, document(person, is_named=bool(person.name), face_count=row["face_count"])))
+        docs.append(
+            (
+                person.id,
+                document(
+                    person,
+                    is_named=bool(person.name),
+                    is_provisional=row["is_provisional"],
+                    face_count=row["face_count"],
+                ),
+            )
+        )
     return docs
 
 
@@ -70,9 +85,10 @@ PERSON_PROJECTION = Projection(
     all_ids_sql="SELECT id FROM person",
     changed_sql=(
         "SELECT id FROM person WHERE date_updated > :since",
+        "SELECT id FROM entity WHERE entity_type = 'PERSON' AND date_updated > :since",
         "SELECT DISTINCT person_id FROM face WHERE date_updated > :since",
     ),
-    tables=frozenset({"person", "face"}),
+    tables=frozenset({"person", "entity", "face"}),
 )
 
 
@@ -95,6 +111,8 @@ class ElasticsearchPersonRepository(PersonRepository):
     @override
     async def search_persons(self, request: PersonSearchParameters) -> PaginatedPersonsResponse:
         filters = [*terms("tags", request.tags), *term("is_verified", request.is_verified)]
+        if not request.include_provisional:
+            filters.append({"term": {"search.is_provisional": False}})
         filters += term("source", request.source)
         if request.query:
             pattern = _contains(request.query)

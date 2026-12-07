@@ -4,6 +4,7 @@ from pyselectors.coordinates import extract_coordinates, parse_coordinate_cell, 
 from pyselectors.extract import extract_selectors, resolve_cell, resolve_selector
 from pyselectors.normalize import normalize_selector
 from pyselectors.packs.registry import cue_words
+from pyselectors.protect import protected_spans
 from pyselectors.schemas import SelectorSpan
 
 __all__ = [
@@ -14,6 +15,7 @@ __all__ = [
     "normalize_selector",
     "parse_coordinate_cell",
     "parse_degrees",
+    "protected_spans",
     "resolve_cell",
     "resolve_selector",
 ]

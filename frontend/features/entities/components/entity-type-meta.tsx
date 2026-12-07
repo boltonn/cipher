@@ -10,6 +10,7 @@ import {
   Building2,
   CalendarDays,
   Car,
+  CarFront,
   Globe,
   CreditCard,
   Fingerprint,
@@ -90,6 +91,15 @@ export const ENTITY_TYPE_META: Record<EntityType, EntityTypeMeta> = {
     bgClass: "bg-red-500/10",
     borderClass: "border-red-500/30",
     markClass: "bg-red-400/25 decoration-red-400/60",
+  },
+  vehicle: {
+    label: "Vehicle",
+    Icon: CarFront,
+    color: "#94a3b8",
+    textClass: "text-slate-300",
+    bgClass: "bg-slate-500/10",
+    borderClass: "border-slate-500/30",
+    markClass: "bg-slate-400/25 decoration-slate-400/60",
   },
 };
 

@@ -496,8 +496,8 @@ async def propose_selector_links(
 
 
 def _is_curated(entity: Entity) -> bool:
-    """An analyst-curated identity (person bridge / verified / dataset-agnostic) -- the one that survives a merge."""
-    return bool(entity.person_id or entity.is_verified or entity.dataset_id is None)
+    """An analyst-curated identity (canonical / verified / dataset-agnostic) -- the one that survives a merge."""
+    return bool(not entity.is_provisional or entity.is_verified or entity.dataset_id is None)
 
 
 async def propose_entity_merge(ctx: RunContext[ChatDeps], entity_a: str, entity_b: str, reason: str) -> dict:

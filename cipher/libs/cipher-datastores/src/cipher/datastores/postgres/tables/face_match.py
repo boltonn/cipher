@@ -65,6 +65,6 @@ class FaceMatchTable(Base):
             "idx_face_match_pending",
             "person_id",
             "status",
-            postgresql_where=text("status = 'pending'"),
+            postgresql_where=text("status = 'PENDING'"),
         ),
     )

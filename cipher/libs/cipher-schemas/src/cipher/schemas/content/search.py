@@ -81,6 +81,9 @@ class TextChunk(BaseModel):
         description="A generated description of the whole file (AI summary; later image captions), not a slice of its text",
     )
     generated_by: str | None = Field(default=None, description="Model that wrote a `summary` chunk")
+    language: str | None = Field(
+        default=None, description="ISO 639-1 language of the text (`cipher detect-language`); None when unknown"
+    )
     embedding: Annotated[
         list[float],
         Field(
@@ -222,6 +225,9 @@ class ChunkFilters(CorrespondenceFilters):
         default=None, description="Restrict to one filetype group; omit to search both"
     )
     filetype: str | None = Field(default=None, description="Restrict to one specific filetype, e.g. 'pdf'")
+    languages: list[str] | None = Field(
+        default=None, description="Only passages detected as any of these ISO 639-1 languages (e.g. `ru`, `fa`)"
+    )
     # Entity-aware filters (composable with a text/kNN query; resolved from `mention.chunk_id`).
     entity_ids: list[str] | None = Field(
         default=None, description="Only chunks that mention every one of these resolved entities"
@@ -303,6 +309,12 @@ class ChunkTextSearchRequest(BaseChunkSearchParameters):
     """
 
     query: str = Field(..., description="Text to search for")
+    query_variants: list[str] = Field(
+        default_factory=list,
+        max_length=5,
+        description="The query in other languages (`POST /search/query-translations`); a passage matching any "
+        "of them, or the query, counts as a keyword match. Ignored with `exact_match`",
+    )
     exact_match: bool = Field(
         default=False, description="Only chunks containing `query` as an exact phrase (keyword ranking only)"
     )
@@ -341,6 +353,12 @@ class ChunkHybridSearchRequest(ChunkSemanticSearchRequest):
     """Hybrid RRF search combining BM25 text matching and kNN embedding similarity."""
 
     query: str = Field(..., description="Text query for the BM25 leg")
+    query_variants: list[str] = Field(
+        default_factory=list,
+        max_length=5,
+        description="The query in other languages (`POST /search/query-translations`); a passage matching any "
+        "of them, or the query, counts as a keyword match. Ignored with `exact_match`",
+    )
     sort_by: ChunkSortField = Field(ChunkSortField.SCORE)
 
 
@@ -363,6 +381,9 @@ class RetrievalQuery(BaseChunkSearchParameters):
 
     mode: RetrievalMode = RetrievalMode.HYBRID
     text: str | None = Field(default=None, description="Keyword / hybrid query string")
+    text_variants: list[str] = Field(
+        default_factory=list, description="`text` in other languages; matching any of them counts (not with exact)"
+    )
     exact_match: bool = Field(
         default=False, description="Only chunks containing `text` as an exact phrase (keyword ranking only)"
     )

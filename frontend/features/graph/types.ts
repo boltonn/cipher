@@ -104,3 +104,45 @@ export interface RelationshipRowsPage {
   page: number;
   limit: number;
 }
+
+/** What one piece of a relationship's evidence is. Mirrors backend `RelationshipEvidenceKind`. */
+export type RelationshipEvidenceKind =
+  | "extracted"
+  | "email"
+  | "sameField"
+  | "table"
+  | "photo"
+  | "suggestion"
+  | "analyst";
+
+/** One relationship as drawn; an owner stands for the addresses it owns. */
+export interface RelationshipEvidenceParameters {
+  srcEntityId: string;
+  dstEntityId: string;
+  relationshipType: RelationshipType;
+  page?: number;
+  limit?: number;
+}
+
+/** One file, photo or decision behind a relationship. Mirrors backend `RelationshipEvidence`. */
+export interface RelationshipEvidence {
+  kind: RelationshipEvidenceKind;
+  fileId: string | null;
+  /** email subject or file name */
+  title: string | null;
+  dateObserved: string | null;
+  /** the sentence an extractor read the relationship from */
+  snippet: string | null;
+  /** who or what found it: extractor, method, header field */
+  detail: string | null;
+  focusOffset: number | null;
+  reviewerName: string | null;
+}
+
+export interface RelationshipEvidencePage {
+  data: RelationshipEvidence[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}

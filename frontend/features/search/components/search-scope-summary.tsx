@@ -1,5 +1,6 @@
 "use client";
 
+import { languageName } from "@/lib/languages";
 import { format } from "date-fns";
 import { Fragment, type ReactNode } from "react";
 import type { SearchFilters, SearchMode } from "../types";
@@ -63,6 +64,7 @@ export function SearchScopeSummary({ query, searchMode, filters, about, total }:
   if (dateFrom && dateTo) clauses.push(<>dated {day(dateFrom)} – {day(dateTo)}</>);
   else if (dateFrom) clauses.push(<>dated on or after {day(dateFrom)}</>);
   else if (dateTo) clauses.push(<>dated on or before {day(dateTo)}</>);
+  if (filters.languages?.length) clauses.push(<>in {filters.languages.map(languageName).join(" or ")}</>);
   const only = [...(filters.messageStates ?? []), ...(filters.sourceTags ?? [])];
   const hidden = [...(filters.excludeMessageStates ?? []), ...(filters.excludeSourceTags ?? [])];
   if (only.length) clauses.push(<>marked {only.join(" or ")} in the data</>);

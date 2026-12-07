@@ -1,4 +1,4 @@
-/** Table mappings -- mirrors `cipher.schemas.ingestion.table_mapping` (camelCase). See docs/tabular-mapping.md. */
+/** Table mappings -- mirrors `cipher.schemas.ingestion.table_mapping` (camelCase). See analytics/pytabular/README.md. */
 
 export type TableFormat = "csv" | "parquet" | "excel" | "jsonl" | "json";
 export type MappingDecisionSource = "model" | "user";

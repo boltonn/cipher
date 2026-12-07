@@ -9,12 +9,14 @@ generic `run` for a fully custom prompt.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 
 from loguru import logger
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ValidationError
 from pydantic_core import from_json
 
+from cipher.schemas.content.translation import TranslationIssue
 from cipher.schemas.graph.event import (
     DatePrecision,
     DeliveryDetails,
@@ -25,9 +27,10 @@ from cipher.schemas.graph.event import (
     TravelDetails,
 )
 from cipher.schemas.graph.ontology import default_ner_labels, default_relation_labels
+from cipher.schemas.interaction.llm import LLMProvider
 from pyprompt.errors import StructuredOutputError
 from pyprompt.offsets import OffsetResolver, find_span
-from pyprompt.prompts.registry import COLUMNS, ENTITIES, EVENTS, EXTRACT, SIGNATURE, SUMMARIZE, get_pack
+from pyprompt.prompts.registry import COLUMNS, ENTITIES, EVENTS, EXTRACT, SIGNATURE, SUMMARIZE, TRANSLATE, get_pack
 from pyprompt.schemas import (
     CombinedExtraction,
     EntityExtraction,
@@ -46,6 +49,7 @@ from pyprompt.schemas import (
 )
 from pyprompt.settings import Settings
 from pyprompt.templating import render_custom
+from pyprompt.translation import check, protect, strip_format_tags
 
 
 def _enum_or[T](default: T, value: str | None, enum_cls: type) -> T:
@@ -56,6 +60,15 @@ def _enum_or[T](default: T, value: str | None, enum_cls: type) -> T:
         return enum_cls(value.strip().lower())
     except ValueError:
         return default
+
+
+@dataclass(frozen=True, slots=True)
+class TranslatedText:
+    """One segment's translation and the checks it still fails."""
+
+    text: str
+    model: str
+    issues: list[TranslationIssue] = field(default_factory=list)
 
 
 class PromptRunner:
@@ -69,6 +82,7 @@ class PromptRunner:
             timeout=settings.request_timeout, max_retries=settings.client_retries, **client_kwargs
         )
         self._model = llm.model
+        self._pack_clients: dict[str, tuple[AsyncOpenAI, str]] = {}
         logger.info(
             f"✅ pyprompt runner ready (provider={llm.provider}, model={self._model}, "
             f"base_url={client_kwargs.get('base_url', 'default')})."
@@ -232,9 +246,77 @@ class PromptRunner:
             system=system, user=user, model_cls=LlmFileSummary, model=model, max_tokens=self._settings.max_event_tokens
         )
 
+    def _client_for(self, handle: str | None) -> tuple[AsyncOpenAI, str]:
+        """The client and model id a pack runs on: its own `pack_llms` entry, else the default `llm`."""
+        if handle is None or handle not in self._settings.pack_llms:
+            return self._client, self._model
+        if handle not in self._pack_clients:
+            llm = self._settings.pack_llms[handle]
+            if llm.provider == LLMProvider.LOCAL and not llm.api_key and self._settings.vllm_api_key:
+                llm = llm.model_copy(update={"api_key": self._settings.vllm_api_key})
+            client = AsyncOpenAI(
+                timeout=self._settings.request_timeout,
+                max_retries=self._settings.client_retries,
+                **llm.openai_client_kwargs(),
+            )
+            self._pack_clients[handle] = (client, llm.model)
+        return self._pack_clients[handle]
+
+    def pack_model_name(self, task: str) -> str:
+        """The model id a registered pack runs on (what a stored result records as its model)."""
+        return self._client_for(get_pack(task).llm)[1]
+
+    async def translate(
+        self,
+        text: str,
+        *,
+        source_language: str | None = None,
+        target_language: str = "English",
+        protected_spans: list[tuple[int, int]] | None = None,
+    ) -> TranslatedText:
+        """Translate one segment, keeping its layout, `<sN>` formatting tags and protected spans.
+
+        Args:
+            text: The segment (a paragraph, list, table or label), at most a few thousand characters.
+            source_language: Language name of `text` when known ("Russian"); the model infers it otherwise.
+            target_language: Language name to translate into.
+            protected_spans: (start, end) spans of `text` copied through unchanged (URLs, addresses, codes).
+
+        Returns:
+            The translation and any check it still fails after one retry at a higher temperature. A
+            segment whose tags did not survive comes back without them.
+        """
+        pack = get_pack(TRANSLATE)
+        client, model = self._client_for(pack.llm)
+        source = protect(text, protected_spans or [])
+        system, user = pack.load().render(
+            text=source.text, source_language=source_language, target_language=target_language
+        )
+        best: tuple[str, list[TranslationIssue]] | None = None
+        for temperature in (self._settings.temperature, self._settings.translation_retry_temperature):
+            completion = await client.chat.completions.create(
+                model=model,
+                messages=_messages(system, user),
+                temperature=temperature,
+                max_tokens=256 + len(source.text),
+                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+            )
+            output = (completion.choices[0].message.content or "").strip()
+            issues = check(source, output)
+            if best is None or len(issues) < len(best[1]):
+                best = (output, issues)
+            if not issues:
+                break
+        output, issues = best
+        if TranslationIssue.FORMATTING_LOST in issues:
+            output = strip_format_tags(output)
+        return TranslatedText(text=source.restore(output), model=model, issues=issues)
+
     async def aclose(self) -> None:
-        """Close the HTTP client -- needed when each call runs in its own short-lived event loop."""
+        """Close the HTTP clients -- needed when each call runs in its own short-lived event loop."""
         await self._client.close()
+        for client, _ in self._pack_clients.values():
+            await client.close()
 
     async def type_table_columns(
         self,

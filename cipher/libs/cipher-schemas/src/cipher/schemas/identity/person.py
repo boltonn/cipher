@@ -1,9 +1,13 @@
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import Field, computed_field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams, PaginatedResponse, Sex
+
+UNNAMED_PERSON = "Unnamed Person"
+"""`entity.display_name` of a person nobody has named yet (a face cluster); the API shows `name: null`."""
 
 
 class PersonSource(StrEnum):
@@ -89,6 +93,16 @@ class PersonMerge(BaseModel):
     """
 
     source_id: str = Field(description="ID of the person to merge in and then delete")
+    choices: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Value to keep per conflicting field (`dateOfBirth`, `sex`), after a 409 `mergeConflict`",
+    )
+
+
+def merge_choices(choices: dict[str, Any]) -> dict[str, Any]:
+    """A merge's chosen values (`dateOfBirth` / `date_of_birth`, `sex`), parsed to the stored types."""
+    parsed = PersonUpdate.model_validate(choices)
+    return parsed.model_dump(include={"date_of_birth", "sex"}, exclude_unset=True)
 
 
 class PersonMergeResult(BaseModel):
@@ -143,6 +157,9 @@ class PersonSearchParameters(PageParams):
     )
     unnamed: bool | None = Field(
         default=None, description="True = only persons with no name yet; False = only named persons"
+    )
+    include_provisional: bool = Field(
+        default=False, description="Also list person entities the resolver auto-created and nobody has confirmed"
     )
     limit: int = Field(default=10, ge=1, le=100)
     sort_by: PersonSortField = Field(

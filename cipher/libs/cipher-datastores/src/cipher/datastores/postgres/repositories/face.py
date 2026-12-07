@@ -1,16 +1,16 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import Float, asc, cast, delete, desc, exists, func, literal, or_, select, text, update
+from sqlalchemy import Float, asc, cast, delete, desc, exists, func, literal, or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
 from cipher.datastores.base.face import FaceRepository, face_public
+from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
-from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.vectors import candidates, nearest
 from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import SortOrder, UriResponse
@@ -33,6 +33,7 @@ from cipher.schemas.identity.face import (
     PaginatedFacesResponse,
 )
 from cipher.schemas.identity.face_match import FaceMatchMethod, FaceMatchStatus
+from cipher.schemas.identity.person import UNNAMED_PERSON
 
 MAX_REPRESENTATIVE_FACES_PER_PERSON = 10
 MAX_AUTO_REJECT_NEIGHBOURS = 1000
@@ -460,34 +461,37 @@ class PostgresFaceRepository(FaceRepository):
         `file_repr` picks exactly one file per image content (sha256) --
         `Image` no longer has a single owning file (it's shared by every file
         with identical content), so joining `FileTable` directly would fan
-        out one Face row into one row per file sharing that content.
+        out one Face row into one row per file sharing that content. Both
+        picks are LATERAL lookups per face row: a DISTINCT ON over the whole
+        `file` table cost ~0.7 s per call at 550k files and grew with every load.
         """
         file_repr = (
-            select(FileTable.sha256, FileTable.uri, FileTable.mime_type)
-            .distinct(FileTable.sha256)
-            .order_by(FileTable.sha256, FileTable.id)
-            .subquery()
+            select(FileTable.uri)
+            .where(FileTable.sha256 == ImageTable.id)
+            .order_by(FileTable.id)
+            .limit(1)
+            .lateral("file_repr")
         )
         top_match = (
-            select(FaceMatchTable.face_id.label("face_id"), FaceMatchTable.person_id.label("person_id"))
-            .where(FaceMatchTable.status == FaceMatchStatus.PENDING)
-            .order_by(FaceMatchTable.face_id, desc(FaceMatchTable.similarity_score), FaceMatchTable.id)
-            .distinct(FaceMatchTable.face_id)
-            .subquery()
+            select(FaceMatchTable.person_id.label("person_id"))
+            .where(FaceMatchTable.face_id == FaceTable.id, FaceMatchTable.status == FaceMatchStatus.PENDING)
+            .order_by(desc(FaceMatchTable.similarity_score), FaceMatchTable.id)
+            .limit(1)
+            .lateral("top_match")
         )
-        candidate_person = aliased(PersonTable)
+        person, candidate_person = aliased(EntityTable), aliased(EntityTable)
         return (
             stmt.join(ImageTable, FaceTable.image_id == ImageTable.id)
-            .join(file_repr, file_repr.c.sha256 == ImageTable.id)
-            .outerjoin(PersonTable, FaceTable.person_id == PersonTable.id)
-            .outerjoin(top_match, top_match.c.face_id == FaceTable.id)
+            .join(file_repr, true())
+            .outerjoin(person, FaceTable.person_id == person.id)
+            .outerjoin(top_match, true())
             .outerjoin(candidate_person, top_match.c.person_id == candidate_person.id)
             .add_columns(
                 file_repr.c.uri,
-                PersonTable.is_verified,
-                PersonTable.name,
+                person.is_verified,
+                func.nullif(person.display_name, UNNAMED_PERSON),
                 candidate_person.id,
-                candidate_person.name,
+                func.nullif(candidate_person.display_name, UNNAMED_PERSON),
             )
         )
 
@@ -670,11 +674,11 @@ class PostgresFaceRepository(FaceRepository):
         """`(face_id, person_id)` for every representative face -- the anchors for batch matching."""
         stmt = (
             select(FaceTable.id, FaceTable.person_id)
-            .join(PersonTable, PersonTable.id == FaceTable.person_id)
+            .join(EntityTable, EntityTable.id == FaceTable.person_id)
             .where(FaceTable.is_representative.is_(True), FaceTable.embedding.is_not(None))
         )
         if verified_only:
-            stmt = stmt.where(PersonTable.is_verified.is_(True))
+            stmt = stmt.where(EntityTable.is_verified.is_(True))
         rows = (await self.session.execute(stmt)).all()
         return [(r[0], r[1]) for r in rows]
 
@@ -857,12 +861,12 @@ class PostgresFaceRepository(FaceRepository):
         nearest = (
             select(
                 assigned.person_id.label("person_id"),
-                PersonTable.source.label("source"),
-                PersonTable.is_verified.label("is_verified"),
+                EntityTable.source.label("source"),
+                EntityTable.is_verified.label("is_verified"),
                 (-distance).label("sim"),
             )
             .select_from(assigned)
-            .join(PersonTable, PersonTable.id == assigned.person_id)
+            .join(EntityTable, EntityTable.id == assigned.person_id)
             .where(
                 assigned.person_id.is_not(None),
                 assigned.embedding.is_not(None),

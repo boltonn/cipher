@@ -46,6 +46,7 @@ from cipher.schemas.content.search import (
     ChunkTextSearchRequest,
     RetrievalMode,
     RetrievalQuery,
+    SourceValueCount,
     TextChunk,
 )
 from cipher.schemas.graph.ontology import EntityType, SelectorSubtype, SelectorType
@@ -308,6 +309,25 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
         return clauses
 
     @override
+    async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:
+        filters = [{"terms": {"dataset_id": dataset_ids}}] if dataset_ids is not None else []
+        response = await self.client.search(
+            index=self.index,
+            query={"bool": {"filter": filters, "must_not": [{"term": {"is_summary": True}}]}},
+            size=0,
+            aggs={
+                "languages": {
+                    "terms": {"field": "language", "size": 500, "order": [{"files": "desc"}, {"_key": "asc"}]},
+                    "aggs": {"files": {"cardinality": {"field": "file_id"}}},
+                }
+            },
+        )
+        return [
+            SourceValueCount(value=bucket["key"], file_count=bucket["files"]["value"])
+            for bucket in response["aggregations"]["languages"]["buckets"]
+        ]
+
+    @override
     async def search(self, query: RetrievalQuery) -> PaginatedResponse:
         clauses = await self._filters(query)
         extra_filter = {"bool": {"filter": clauses}} if clauses else None
@@ -333,6 +353,7 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             limit=query.limit,
             sort_order=query.sort_order,
         )
+        text = " ".join([query.text or "", *([] if query.exact_match else query.text_variants)]).strip()
         if mode == RetrievalMode.SEMANTIC and has_vec:
             request = ChunkSemanticSearchRequest(
                 embedding=query.embedding, min_similarity=query.min_similarity, **common
@@ -340,11 +361,11 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             page = await self.es.search_semantic(request, extra_filter=extra_filter)
         elif mode == RetrievalMode.HYBRID and has_vec:
             request = ChunkHybridSearchRequest(
-                query=query.text or "", embedding=query.embedding, min_similarity=query.min_similarity, **common
+                query=text, embedding=query.embedding, min_similarity=query.min_similarity, **common
             )
             page = await self.es.search_hybrid(request, extra_filter=extra_filter)
         else:
-            request = ChunkTextSearchRequest(query=query.text or "", min_similarity=query.min_similarity, **common)
+            request = ChunkTextSearchRequest(query=text, min_similarity=query.min_similarity, **common)
             page = await self.es.search_text(request, extra_filter=extra_filter)
         return await self._with_file_labels(page)
 
@@ -368,6 +389,8 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.KEYWORD,
                 text=request.query,
+                text_variants=request.query_variants,
+                exact_match=request.exact_match,
                 filters=request.filters,
                 graph_expand=request.graph_expand,
                 page=request.page,
@@ -397,6 +420,7 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.HYBRID,
                 text=request.query,
+                text_variants=request.query_variants,
                 embedding=list(request.embedding),
                 filters=request.filters,
                 graph_expand=request.graph_expand,

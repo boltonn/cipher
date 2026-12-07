@@ -489,6 +489,39 @@ def detect_faces_cmd(
     asyncio.run(_run())
 
 
+@app.command("detect-plates")
+def detect_plates_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    device: Annotated[ModelDevice, typer.Option(help="Inference device")] = ModelDevice.CUDA,
+    min_image_side: MinImageSideOption = settings.min_image_side,
+    limit: Annotated[int | None, typer.Option(help="Stop after this many photos (a sample to check precision)")] = None,
+):
+    """Read license plates on vehicles in a dataset's photos (pyalpr; models from `PYALPR__*`)."""
+    ensure_stage_env("plate-detection")
+    from pyalpr.reader import PlateFinder
+    from pyalpr.settings import AlprSettings
+
+    from cipher.orchestration.detect_plates import detect_plates_workflow
+
+    async def _run():
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            finder = PlateFinder(AlprSettings(device="0" if device == ModelDevice.CUDA else "cpu"))
+            async with record_run(
+                enrichment_type=EnrichmentType.PLATE_DETECTION,
+                dataset_id=resolved_id,
+                device=device.value,
+                unit=WorkUnit.IMAGE,
+            ) as run:
+                run.units = await detect_plates_workflow(
+                    session, finder, dataset_id=resolved_id, limit=limit, min_image_side=min_image_side
+                )
+            logger.success(f"Plate detection processed {run.units} photos")
+
+    asyncio.run(_run())
+
+
 async def _unpack(
     session: "AsyncSession",
     dataset_id: str,
@@ -2290,7 +2323,7 @@ def profile_table_cmd(
 ):
     """Type a table's columns onto the ontology and print the proposed mapping (no database writes).
 
-    See docs/tabular-mapping.md.
+    See analytics/pytabular/README.md.
     """
     ensure_stage_env("table-mapping")
     from pydantic import TypeAdapter
@@ -2352,7 +2385,7 @@ def map_tables_cmd(
 ):
     """Profile a dataset's tabular files and propose a column mapping per header layout (review them on /tables).
 
-    Nothing reaches the graph until a mapping is verified and `cipher emit-tables` runs. See docs/tabular-mapping.md.
+    Nothing reaches the graph until a mapping is verified and `cipher emit-tables` runs. See analytics/pytabular/README.md.
     """
     ensure_stage_env("table-mapping")
     from pytabular.decide import ProfileConfig
@@ -2456,6 +2489,81 @@ def summarize_cmd(
                     model=model,
                 )
                 run.units = counts["llm_calls"]
+            typer.echo(json.dumps(counts, indent=2))
+
+    asyncio.run(_run())
+
+
+@app.command("detect-language")
+def detect_language_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    filetype_group: Annotated[
+        list[str] | None,
+        typer.Option(help="Filetype group to read, repeatable (default: document, email, image)"),
+    ] = None,
+    redetect: Annotated[bool, typer.Option(help="Also re-detect chunks that already have a language")] = False,
+):
+    """Detect the language of every text chunk (CPU). Run after `embed-text`; `translate` needs it."""
+    ensure_stage_env("language-detection")
+    from cipher.orchestration.detect_language import detect_language_workflow
+
+    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.LANGUAGE_DETECTION])
+
+    async def _run():
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            async with record_run(
+                enrichment_type=EnrichmentType.LANGUAGE_DETECTION,
+                dataset_id=resolved_id,
+                device="cpu",
+                unit=WorkUnit.TEXT_FILE,
+                params={"filetype_groups": groups, "redetect": redetect},
+            ) as run:
+                counts = await detect_language_workflow(session, resolved_id, filetype_groups=groups, redetect=redetect)
+                run.units = counts["files"]
+            typer.echo(json.dumps(counts, indent=2))
+
+    asyncio.run(_run())
+
+
+@app.command("translate")
+def translate_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    filetype_group: Annotated[
+        list[str] | None,
+        typer.Option(help="Filetype group to translate, repeatable (default: document, email, image)"),
+    ] = None,
+    concurrency: Annotated[int, typer.Option(help="Segments sent to the translation model at once")] = 64,
+    limit: Annotated[int | None, typer.Option(help="Only translate this many files (a trial slice)")] = None,
+):
+    """Translate a dataset's non-English text into English ahead of time (GPU model; run `detect-language` first).
+
+    Optional: search hits and files are also translated on request. Starts pyvllm's `translate` model for the
+    run if it isn't up. Text translated before -- in any file or dataset -- costs nothing.
+    """
+    ensure_stage_env("translation")
+    from pyvllm.server import serving
+
+    from cipher.orchestration.translate import translate_workflow
+
+    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TRANSLATION])
+
+    async def _run():
+        async with get_session_context() as session, serving("translate"):
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            async with record_run(
+                enrichment_type=EnrichmentType.TRANSLATION,
+                dataset_id=resolved_id,
+                device="cuda",
+                unit=WorkUnit.LLM_FILE,
+                params={"filetype_groups": groups, "concurrency": concurrency},
+            ) as run:
+                counts = await translate_workflow(
+                    session, resolved_id, filetype_groups=groups, concurrency=concurrency, limit=limit
+                )
+                run.units = counts["files_translated"]
             typer.echo(json.dumps(counts, indent=2))
 
     asyncio.run(_run())

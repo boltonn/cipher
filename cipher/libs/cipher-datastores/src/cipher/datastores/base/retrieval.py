@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.content.results import FileSearchResult  # noqa: F401  (documents `search()` payload)
-from cipher.schemas.content.search import RetrievalQuery, TextChunk
+from cipher.schemas.content.search import RetrievalQuery, SourceValueCount, TextChunk
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,10 @@ class ChunkRetrievalRepository(ABC):
     @abstractmethod
     async def summary_for(self, *, dataset_id: str, sha256: str) -> TextChunk | None:
         """The dataset's summary chunk for this content, if one was written."""
+
+    @abstractmethod
+    async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:
+        """Each detected passage language (ISO 639-1) with the number of files that have text in it, most first."""
 
     @abstractmethod
     async def ensure_schema(self) -> None:

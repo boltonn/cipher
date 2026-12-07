@@ -13,7 +13,6 @@ from cipher.api.deps.datastores import FaceRepositoryDep, PersonRepositoryDep
 from cipher.api.deps.postgres import (
     CommentDatastoreDep,
     DatasetDatastoreDep,
-    EntityDatastoreDep,
     FaceDatastoreDep,
     FaceMatchDatastoreDep,
     FileDatastoreDep,
@@ -43,6 +42,7 @@ from cipher.schemas.identity.person import (
     PersonMergeSuggestion,
     PersonSearchParameters,
     PersonUpdate,
+    merge_choices,
 )
 from cipher.schemas.ingestion.dataset import DatasetCreate
 from cipher.schemas.ingestion.file import FileCreate
@@ -90,7 +90,6 @@ async def create_person(
     person: PersonCreate,
     user: CurrentUserDep,
     datastore: PersonDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
 ) -> Person:
     """Create a new person; its tags are recorded as yours.
 
@@ -98,9 +97,7 @@ async def create_person(
     manual toggle, since a human explicitly chose to create them.
     """
     person = person.model_copy(update={"is_verified": True})
-    created = await datastore.add_person(person, source=TagSource.user(user.id))
-    await entity_datastore.upsert_person_entity(created)
-    return await datastore.get_person_by_id(person_id=created.id)
+    return await datastore.add_person(person, source=TagSource.user(user.id))
 
 
 @router.get("/{id}", summary="Get person by ID", response_model=Person, response_model_by_alias=True)
@@ -241,7 +238,6 @@ async def create_person_from_face(
     person_datastore: PersonDatastoreDep,
     face_datastore: FaceDatastoreDep,
     face_match_datastore: FaceMatchDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
     graph_datastore: GraphDatastoreDep,
 ):
     """Create a person from a face that's already been detected and persisted.
@@ -264,7 +260,6 @@ async def create_person_from_face(
             is_verified=True,
         )
     )
-    await entity_datastore.upsert_person_entity(person)
 
     await face_datastore.assign_person(
         face_id=request.face_id,
@@ -299,7 +294,6 @@ async def create_person_from_image(
     dataset_datastore: DatasetDatastoreDep,
     file_datastore: FileDatastoreDep,
     image_datastore: ImageDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
     graph_datastore: GraphDatastoreDep,
     model: FaceModelDep,
     name: Annotated[str | None, Form()] = None,
@@ -330,7 +324,6 @@ async def create_person_from_image(
             is_verified=True,
         )
     )
-    await entity_datastore.upsert_person_entity(person)
 
     await face_datastore.assign_person(
         face_id=face.id,
@@ -446,11 +439,13 @@ async def merge_person(
     id: str,
     data: PersonMerge,
     person_datastore: PersonDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
     face_datastore: FaceDatastoreDep,
     graph_datastore: GraphDatastoreDep,
 ) -> PersonMergeResult:
     """Fold `source_id` into the person at `{id}`, then delete the source.
+
+    If both have a date of birth (or sex) and they differ, answers 409 `mergeConflict` listing both
+    values; resend with `choices` (`{"dateOfBirth": ...}`) to say which to keep.
 
     Faces, pending matches, event participations, comments, name mentions,
     relationship edges and the relationship-candidate / entity-match review
@@ -468,13 +463,12 @@ async def merge_person(
     moved_image_ids = await face_datastore.image_ids_for_person(person_id=data.source_id)
 
     try:
-        result = await person_datastore.merge_persons(target_id=id, source_id=data.source_id)
+        result = await person_datastore.merge_persons(
+            target_id=id, source_id=data.source_id, choices=merge_choices(data.choices)
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    refreshed = await person_datastore.get_person_by_id(person_id=id)
-    if refreshed is not None:
-        await entity_datastore.upsert_person_entity(refreshed)
     if moved_image_ids:
         await graph_datastore.recompute_face_cooccurrence_for_images(moved_image_ids)
     return result
@@ -486,21 +480,18 @@ async def update_person(
     data: PersonUpdate,
     user: CurrentUserDep,
     datastore: PersonDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
 ):
     """Update a person by their ID; a tag list edit is recorded as yours."""
     person = await datastore.update_person(person_id=id, data=data, user_id=user.id)
     if person is None:
         raise HTTPException(status_code=404, detail=f"Person not found: {id}")
-    await entity_datastore.upsert_person_entity(person)
-    return await datastore.get_person_by_id(person_id=id)
+    return person
 
 
 @router.delete("/{id}", summary="Delete person by ID")
 async def delete_person(
     id: str,
     datastore: PersonDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
     comment_datastore: CommentDatastoreDep,
 ) -> bool:
     """Delete a person and their bridged entity node.
@@ -516,6 +507,5 @@ async def delete_person(
         deleted_comments = await comment_datastore.delete_by_commentable(
             commentable_type=CommentableType.ENTITY, commentable_id=id
         )
-        await entity_datastore.delete_person_entity(person_id=id)
         logger.info(f"Purged {deleted_comments} comments for person {id} before delete")
     return deleted

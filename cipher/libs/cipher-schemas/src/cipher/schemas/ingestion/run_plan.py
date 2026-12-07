@@ -119,6 +119,7 @@ _GPU_STEPS: frozenset[str] = frozenset(
         EnrichmentType.TEXT_EMBEDDING.value,
         EnrichmentType.IMAGE_EMBEDDING.value,
         EnrichmentType.FACE_DETECTION.value,
+        EnrichmentType.PLATE_DETECTION.value,
         EnrichmentType.OCR.value,  # jina: starts and stops pyvllm's `ocr` model on the GPU it is given
     }
 )
@@ -154,7 +155,11 @@ def step_requirements(step_type: str, parameters: dict[str, Any]) -> StepRequire
     """
     params = step_params(step_type, parameters)
     is_gpu = step_type in _GPU_STEPS
-    uses_llm = step_type in {EnrichmentType.SIGNATURE_EXTRACTION.value, EnrichmentType.TEXT_SUMMARIZATION.value}
+    uses_llm = step_type in {
+        EnrichmentType.SIGNATURE_EXTRACTION.value,
+        EnrichmentType.TEXT_SUMMARIZATION.value,
+        EnrichmentType.TRANSLATION.value,
+    }
     match step_type:
         case EnrichmentType.ENTITY_EXTRACTION.value:
             uses_llm = params.extractor == "llm"

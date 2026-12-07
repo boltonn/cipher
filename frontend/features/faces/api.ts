@@ -19,12 +19,13 @@ import { apiClient, baseURL } from "@/lib/api-client";
 const facesBaseURL = "/faces";
 
 export const facesService = {
-  // Get uri of the source image a face was detected in
-  getFaceViewUrl: (id: string) => `${baseURL}${facesBaseURL}/${id}/view`,
+  // Source image a face was detected in: resized to maxSide for display, the original without it
+  getFaceViewUrl: (id: string, maxSide?: number) =>
+    `${baseURL}${facesBaseURL}/${id}/view${maxSide ? `?maxSide=${maxSide}` : ""}`,
 
-  // Small cached crop of just the face -- use for grids/cards, not the full view
-  getFaceThumbnailUrl: (id: string) =>
-    `${baseURL}${facesBaseURL}/${id}/thumbnail`,
+  // Cached padded crop of just the face (longer side `size`, default 320) -- grids, cards, previews
+  getFaceThumbnailUrl: (id: string, size?: number) =>
+    `${baseURL}${facesBaseURL}/${id}/thumbnail${size ? `?size=${size}` : ""}`,
 
   // POST /faces - filter/paginate
   search: (params: BaseFaceSearchParameters) =>

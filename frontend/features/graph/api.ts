@@ -6,6 +6,8 @@ import type {
 import type {
   GraphOverview,
   GraphOverviewParameters,
+  RelationshipEvidencePage,
+  RelationshipEvidenceParameters,
   RelationshipRowsPage,
   RelationshipTableSearch,
 } from "@/features/graph/types";
@@ -21,6 +23,16 @@ export const graphService = {
       await apiClient.post<RelationshipRowsPage>(
         "/graph/relationships/search",
         search
+      )
+    ).data,
+
+  relationshipEvidence: async (
+    params: RelationshipEvidenceParameters
+  ): Promise<RelationshipEvidencePage> =>
+    (
+      await apiClient.get<RelationshipEvidencePage>(
+        "/graph/relationships/evidence",
+        { params }
       )
     ).data,
 

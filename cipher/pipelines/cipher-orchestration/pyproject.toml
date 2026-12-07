@@ -30,6 +30,7 @@ image-embedding = ["setfitcv"]
 image-heads = ["setfitcv[train]"]
 exif-location = ["setfitcv"]
 face-detection = ["face[cuda]"]
+plate-detection = ["pyalpr[cuda]", "pyselectors"]
 contact-extraction = ["pyparse[contacts]"]
 event-extraction = ["pyparse"]
 gliner = ["pygliner"]
@@ -37,8 +38,10 @@ nerd = ["nerd"]
 table-mapping = ["pytabular"]
 graph-analytics = ["pygraph"]
 graph-store = ["cipher-datastores[neo4j]"]
+language-detection = ["lingua-language-detector"]
+translation = ["lingua-language-detector", "pyvllm", "pyparse[layout]"]
 # Everything at once (a full dev / all-in-one box).
-cli = ["cipher-orchestration[staging,archive-extraction,text-extraction,ocr,text-embedding,image-embedding,face-detection,contact-extraction,event-extraction]"]
+cli = ["cipher-orchestration[staging,archive-extraction,text-extraction,ocr,text-embedding,image-embedding,face-detection,contact-extraction,event-extraction,language-detection,translation]"]
 ner = ["cipher-orchestration[gliner,nerd]"]
 
 [project.scripts]
@@ -65,6 +68,7 @@ pyocr = { workspace = true }
 pyvllm = { workspace = true }
 pygliner = { workspace = true }
 nerd = { workspace = true }
+pyalpr = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

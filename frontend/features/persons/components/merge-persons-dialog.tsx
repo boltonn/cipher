@@ -10,6 +10,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  MergeConflictChoices,
+  choicesComplete,
+  type MergeChoices,
+} from "@/features/persons/components/merge-conflict-choices";
 import { PersonAvatar } from "@/features/persons/components/person-avatar";
 import { useMergePerson } from "@/features/persons/hooks/use-persons";
 import type { Person } from "@/features/persons/types";
@@ -40,9 +45,9 @@ export function MergePersonsDialog({
             Merge {persons.length} people
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Choose the record to keep. Faces, matches, events, comments, mentions
-            and connections from the others move onto it, and the others are
-            deleted.
+            Choose the record to keep. Faces, matches, events, comments,
+            mentions and connections from the others move onto it, and the
+            others are deleted.
           </DialogDescription>
         </DialogHeader>
         <MergePersonsForm
@@ -71,11 +76,15 @@ function MergePersonsForm({
   const [mergedIds, setMergedIds] = useState<string[]>([]);
   const [isMerging, setIsMerging] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  const [choices, setChoices] = useState<MergeChoices>({});
   const merge = useMergePerson();
 
   const kept = persons.find((p) => p.id === keptId);
-  const removed = persons.filter((p) => p.id !== keptId && !mergedIds.includes(p.id));
+  const removed = persons.filter(
+    (p) => p.id !== keptId && !mergedIds.includes(p.id)
+  );
   const visible = persons.filter((p) => !mergedIds.includes(p.id));
+  const merging = kept ? [kept, ...removed] : [];
 
   const runMerge = async () => {
     if (!kept) return;
@@ -84,7 +93,11 @@ function MergePersonsForm({
     let facesMoved = 0;
     try {
       for (const source of removed) {
-        const result = await merge.mutateAsync({ targetId: kept.id, sourceId: source.id });
+        const result = await merge.mutateAsync({
+          targetId: kept.id,
+          sourceId: source.id,
+          choices,
+        });
         facesMoved += result.facesMoved;
         setMergedIds((prev) => [...prev, source.id]);
       }
@@ -95,7 +108,9 @@ function MergePersonsForm({
       );
       onDone();
     } catch {
-      setError("A merge failed partway. People already merged stay merged; try again for the rest.");
+      setError(
+        "A merge failed partway. People already merged stay merged; try again for the rest."
+      );
       setIsMerging(false);
     }
   };
@@ -122,7 +137,9 @@ function MergePersonsForm({
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1 truncate text-sm font-medium text-foreground">
                   {p.name || "Unnamed"}
-                  {p.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
+                  {p.isVerified && (
+                    <BadgeCheck size={13} className="shrink-0 text-primary" />
+                  )}
                 </p>
                 {p.aliases.length > 0 && (
                   <p className="truncate text-[11px] text-muted-foreground">
@@ -143,6 +160,12 @@ function MergePersonsForm({
         })}
       </div>
 
+      <MergeConflictChoices
+        people={merging}
+        choices={choices}
+        onChange={setChoices}
+      />
+
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
@@ -152,10 +175,19 @@ function MergePersonsForm({
       <DialogFooter>
         <Button
           onClick={runMerge}
-          disabled={!kept || removed.length === 0 || isMerging}
+          disabled={
+            !kept ||
+            removed.length === 0 ||
+            isMerging ||
+            !choicesComplete(merging, choices)
+          }
           className="gap-1.5"
         >
-          {isMerging ? <Loader2 size={14} className="animate-spin" /> : <Merge size={14} />}
+          {isMerging ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <Merge size={14} />
+          )}
           {isMerging
             ? `Merging into ${kept?.name || "kept person"}…`
             : `Merge into ${kept?.name || "kept person"}`}

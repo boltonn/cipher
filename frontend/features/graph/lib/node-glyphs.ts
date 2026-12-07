@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarDays,
   Car,
+  CarFront,
   Globe,
   CreditCard,
   Fingerprint,
@@ -40,6 +41,7 @@ const ENTITY_ICON: Record<GraphNodeType, LucideNode> = {
   location: MapPin as LucideNode,
   selector: Fingerprint as LucideNode,
   group: UsersRound as LucideNode,
+  vehicle: CarFront as LucideNode,
 };
 
 const SELECTOR_ICON: Record<SelectorType, LucideNode> = {

@@ -1,7 +1,7 @@
 """Stored table mappings (one per dataset + header layout) and the files that use them.
 
 A file's sheets point at a mapping through `file.table_sheets[].fingerprint`; its
-emit progress is its `table_extraction` enrichment row. See docs/tabular-mapping.md.
+emit progress is its `table_extraction` enrichment row. See analytics/pytabular/README.md.
 """
 
 from datetime import UTC, datetime

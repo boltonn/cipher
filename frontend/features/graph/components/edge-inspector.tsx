@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/button";
 import type { EdgePick } from "@/features/graph/components/network-canvas";
 import { INSPECTOR_SHELL } from "@/features/graph/components/node-inspector";
+import { RelationshipEvidenceList } from "@/features/graph/components/relationship-evidence";
 import type { EdgeRelationship } from "@/features/graph/lib/build-network";
 import { format } from "date-fns";
 import {
@@ -51,6 +52,8 @@ export function EdgeInspector({ edge, onClose }: EdgeInspectorProps) {
           <RelationshipBlock
             key={rel.relationshipType}
             rel={rel}
+            srcId={edge.srcId}
+            dstId={edge.dstId}
             srcName={edge.srcName}
             dstName={edge.dstName}
           />
@@ -105,10 +108,14 @@ export function EdgeInspector({ edge, onClose }: EdgeInspectorProps) {
 
 function RelationshipBlock({
   rel,
+  srcId,
+  dstId,
   srcName,
   dstName,
 }: {
   rel: EdgeRelationship;
+  srcId: string;
+  dstId: string;
   srcName: string;
   dstName: string;
 }) {
@@ -167,6 +174,19 @@ function RelationshipBlock({
           </div>
         ))}
       </dl>
+
+      {rel.relationshipType !== "participantIn" && (
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Evidence
+          </span>
+          <RelationshipEvidenceList
+            srcEntityId={srcId}
+            dstEntityId={dstId}
+            relationshipType={rel.relationshipType}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -38,6 +38,18 @@ class ValidationError(CipherError):
         super().__init__(self.message)
 
 
+class MergeConflictError(CipherError):
+    """Two entities being merged hold different values for a one-value field (date of birth, sex).
+
+    `conflicts` is `[{"field", "target_value", "source_value"}]`; the caller resends with a choice per field.
+    """
+
+    def __init__(self, conflicts: list[dict]):
+        self.conflicts = conflicts
+        self.message = "Choose a value for: " + ", ".join(c["field"].replace("_", " ") for c in conflicts)
+        super().__init__(self.message)
+
+
 class UnauthorizedError(CipherError):
     """Raised when user is not authorized."""
 

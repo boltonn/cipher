@@ -1,5 +1,6 @@
 """Analyst-made groups: one `group` entity + `entity_group` detail + `member_of` edges, in one transaction."""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -22,8 +23,11 @@ class PostgresGroupRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def create_group(self, request: GroupCreate) -> tuple[Entity, int]:
-        """Create the group and its members (people only). Returns the entity and how many members were added."""
+    async def create_group(self, request: GroupCreate, *, reviewed_by: str | None) -> tuple[Entity, int]:
+        """Create the group and its members (people only). Returns the entity and how many members were added.
+
+        `reviewed_by` is the analyst saving it, recorded on each `member_of` edge.
+        """
         row = EntityTable(
             dataset_id=request.dataset_id,
             entity_type=EntityType.GROUP,
@@ -63,6 +67,8 @@ class PostgresGroupRepository:
                 "directed": True,
                 "source": RelationshipSource.MANUAL,
                 "attributes": {"evidence": request.evidence},
+                "reviewed_by": reviewed_by,
+                "date_reviewed": datetime.now(UTC),
             }
             for person_id in people
         ]

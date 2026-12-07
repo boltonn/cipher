@@ -108,6 +108,8 @@ from cipher.schemas.graph.organization import (
     PaginatedOrganizationPeople,
 )
 from cipher.schemas.graph.selector import SelectorEvidence, SelectorLinkRequest, SelectorRegion, SelectorUpdate
+from cipher.schemas.graph.vehicle import VehicleUpdate
+from cipher.schemas.identity.person import merge_choices
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.tag import TagSource
 
@@ -161,10 +163,12 @@ async def detach_entity(
 
 
 @router.post("/groups", summary="Save a set of people as a group", response_model=GroupCreated, **_BY_ALIAS)
-async def create_group(request: GroupCreate, access: DatasetAccessDep, groups: GroupDatastoreDep) -> GroupCreated:
+async def create_group(
+    request: GroupCreate, user: CurrentUserDep, access: DatasetAccessDep, groups: GroupDatastoreDep
+) -> GroupCreated:
     """A `group` entity (default kind `analyst_set`) whose members are the people among `memberIds`."""
     access.require(request.dataset_id)
-    entity, member_count = await groups.create_group(request)
+    entity, member_count = await groups.create_group(request, reviewed_by=user.id)
     return GroupCreated(entity=entity, member_count=member_count)
 
 
@@ -443,12 +447,13 @@ _DETAIL_UPDATE_MODEL = {
     EntityType.ORGANIZATION: OrganizationUpdate,
     EntityType.LOCATION: LocationUpdate,
     EntityType.SELECTOR: SelectorUpdate,
+    EntityType.VEHICLE: VehicleUpdate,
 }
 
 
 @router.patch("/{entity_id}/detail", summary="Update an entity's type-specific detail")
 async def update_entity_detail(entity_id: str, body: dict, datastore: EntityDatastoreDep) -> dict:
-    """Patch the organization/location/selector detail row for an entity.
+    """Patch the organization/location/selector/vehicle detail row for an entity.
 
     Person detail (date of birth, sex, nationality) is edited through the persons API.
     """
@@ -656,6 +661,8 @@ async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreD
 async def merge_into_entity(entity_id: str, body: EntityMergeRequest, datastore: EntityDatastoreDep) -> dict:
     """Fold each auto-created source into the path entity: mentions, edges and reviews move, its names become aliases.
 
+    A person whose date of birth or sex differs answers 409 `mergeConflict`; resend with `choices`.
+
     Sources must be auto-created (provisional) and share the target's type -- a verified
     entity is never deleted by a merge from this endpoint.
     """
@@ -671,8 +678,9 @@ async def merge_into_entity(entity_id: str, body: EntityMergeRequest, datastore:
             raise HTTPException(
                 status_code=422, detail=f"{source.display_name} must be an auto-created {target.entity_type}"
             )
+    choices = merge_choices(body.choices)
     for source_id in source_ids:
-        await datastore.merge_entities(canonical_id=entity_id, provisional_id=source_id)
+        await datastore.merge_entities(canonical_id=entity_id, provisional_id=source_id, choices=choices)
     return {"merged": len(source_ids)}
 
 
@@ -735,6 +743,7 @@ async def list_related_entities(
 async def attach_selector(
     entity_id: str,
     body: SelectorLinkRequest,
+    user: CurrentUserDep,
     datastore: EntityDatastoreDep,
     graph: GraphDatastoreDep,
     mentions: MentionDatastoreDep,
@@ -773,7 +782,8 @@ async def attach_selector(
             dst_entity_id=selector.id,
             relationship_type=RelationshipType.HAS_SELECTOR,
             source=RelationshipSource.MANUAL,
-        )
+        ),
+        reviewed_by=user.id,
     )
     matching = await mentions.list_mentions(MentionSearchParameters(normalized_value=normalized, limit=1))
     return SelectorMention(
@@ -806,6 +816,17 @@ async def entity_names(
 
 
 @router.get(
+    "/{entity_id}/same-phone",
+    summary="The same phone number written differently (with or without its country code)",
+    response_model=list[Entity],
+    **_BY_ALIAS,
+)
+async def same_phone(entity_id: str, datastore: EntityDatastoreDep) -> list[Entity]:
+    """Phone selectors whose digits end with this one's (or this one's end with theirs), at least 7 digits."""
+    return await datastore.same_phone(entity_id)
+
+
+@router.get(
     "/{entity_id}/selector-evidence",
     summary="Header usage and current owners of candidate selectors",
     response_model=list[SelectorEvidence],
@@ -823,7 +844,7 @@ async def selector_evidence(
     summary="Link an existing selector node to an actor entity",
 )
 async def link_selector(
-    entity_id: str, selector_id: str, datastore: EntityDatastoreDep, graph: GraphDatastoreDep
+    entity_id: str, selector_id: str, user: CurrentUserDep, datastore: EntityDatastoreDep, graph: GraphDatastoreDep
 ) -> dict:
     """Manual `has_selector` edge to this exact selector node (the one its mentions point at).
 
@@ -851,7 +872,8 @@ async def link_selector(
             dst_entity_id=selector_id,
             relationship_type=RelationshipType.HAS_SELECTOR,
             source=RelationshipSource.MANUAL,
-        )
+        ),
+        reviewed_by=user.id,
     )
     return {"linked": True}
 
@@ -991,6 +1013,7 @@ async def traverse_entity_graph(
 async def create_entity_relationship(
     entity_id: str,
     relationship: EntityRelationshipCreate,
+    user: CurrentUserDep,
     datastore: GraphDatastoreDep,
     entities: EntityDatastoreDep,
 ) -> EntityRelationship:
@@ -1042,4 +1065,4 @@ async def create_entity_relationship(
 
     # An edge does not belong to a dataset -- it's just a link between two nodes,
     # visible whenever both nodes are. Manual edges leave dataset_id NULL.
-    return await datastore.upsert_relationship(relationship)
+    return await datastore.upsert_relationship(relationship, reviewed_by=user.id)

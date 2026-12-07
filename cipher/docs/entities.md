@@ -16,24 +16,44 @@ file ──▶ extracted text ──▶ mention ──(resolve)──▶ entity 
 
 ---
 
-## 1. The shape: one node + typed detail
+## 1. The shape: one record per thing
 
-Every entity is a row in **`entity`** (the graph node) plus a 1:1 row in a type-specific detail table.
-Everything that points at an entity (mentions, relationships, matches, event participants, comments)
-points at `entity.id`; join the detail table only for type-specific fields.
+Every entity is a row in **`entity`**: the one id that mentions, relationships, matches, event
+participants, comments and tags point at, plus what every type shares: `display_name`, `aliases`,
+`tags`, `notes`, `source`, `is_verified`, `is_provisional`, `dataset_ids` (who may see it,
+[access-control.md](access-control.md)), `dataset_id` (where it was found) and `graph_metrics`
+(written by `graph-analytics`). A column goes on `entity` only when every type can have it and it is
+searched across types; everything else is on the type's own table.
 
-| Detail table | Notes |
+**Detail tables** hold one entity's own fields. Every person, organization, selector, group and
+vehicle entity has exactly one row, created with it (empty until there is something to put in it):
+
+| Detail table | Fields |
 |---|---|
-| `person` | The curated person record (faces, manual identification). **Shared id**: `person.id == entity.id`, bridged by `entity.person_id`. |
+| `person` | `date_of_birth`, `sex`; faces point at it. **Same id** as its entity (`person.id == entity.id`, FK, cascade). |
 | `organization` | `legal_name`, `category` (company, division, office, subsidiary, …), `parent_id` (one parent, mirrored as a `sub_org_of` edge; cycles rejected), `country`. |
-| `location` | A standalone PostGIS table, bridged the same way (`entity.location_id`, shared id). A location row can also exist with no entity: an EXIF photo point is a `location` with `file_id` set. |
 | `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes`. Unique on `(dataset_id, selector_type, normalized_value)`. |
 | `entity_group` | A mailing list, distribution list, shared mailbox, chat group or a set an analyst saved. |
+| `vehicle` | `make`, `model`, `year`, `color`, `body_type`, `vin`. Its plate is a `license_plate` selector it `has_selector`. |
 
-Each entity carries `dataset_ids` (who may see it, [access-control.md](access-control.md)), `dataset_id`
-(the dataset it was found in), `is_verified`, `source`, and `graph_metrics` (written by
-`graph-analytics`). An entity is **provisional** (UI: *auto-created*) until verified, analyst-made, or
-bridged to a person/location record.
+**Data tables** hold records from the data, most of which never become entities: `location` (a
+photo's EXIF point, a geolocated record), `event`, `face`, `image`. An entity points at a row only when
+it tells us about other entities (someone's home, a company's office): `entity.location_id`, shared id.
+A data row without an entity stays out of the graph.
+
+An entity is **auto-created** (`is_provisional`) when `resolve-entities` made it for a name with no
+match. **Verify** (`promote`) or a merge into it clears the flag; analyst-made entities and gazetteer
+places never have it.
+
+### Merging
+
+One merge, `fold_entity` (`repositories/_merge.py`), serves analyst merges (Verify, the person merge
+dialogs), resolution and rekeying. It moves every row keyed on the source id onto the survivor, keeps
+the source's names as aliases, joins notes, keeps `is_verified` if either had it, then runs the type's
+own step: a person's faces and face matches move, and `date_of_birth` / `sex` combine. When both sides
+hold different values the API answers 409 `mergeConflict` with both values, and the merge dialog asks
+which to keep (`choices`); automatic merges keep the survivor's value, since their scoring already
+counts a date-of-birth mismatch against the match.
 
 ### Selectors are entities
 
@@ -84,7 +104,7 @@ labels. A text an analyst changed is flagged `extracted_text.is_mentions_correct
 `extractor = manual`. Twin mentions (two extractors labelling the same name) show as one chip.
 Re-extraction with `extract-entities --rescan` keeps resolutions.
 
-Faces are not copied into `mention`: the entity profile reads them through the person bridge.
+Faces are not copied into `mention`: the entity profile reads them through the person row (same id).
 
 ---
 
@@ -94,6 +114,16 @@ Faces are not copied into `mention`: the entity profile reads them through the p
 |---|---|
 | `entity_relationship` | Confirmed edges: `relationship_type`, `directed`, `weight`, `source` (`manual`, `extraction`, `selector_inference`, `co_mention`, `face_cooccurrence`, `import`), `attributes` (e.g. `role`), `date_observed_start/end`. Unique on `(src, dst, type)`. |
 | `entity_relationship_candidate` | Proposed edges awaiting review. Accepting promotes them. |
+
+**Evidence.** `GET /graph/relationships/evidence?srcEntityId=&dstEntityId=&relationshipType=` lists what a
+relationship rests on, newest first. It's derived on read from the relationship's type and ends, never
+from `source`, so an edge two producers found shows both: mention relationships between the two ends
+(*read from text*), emails from one end's address to the other's, a name and identifier in one email
+header, contact card or email signature (*listed together*), mapped table rows (`attributes.by_file`),
+shared photos, accepted suggestions, and the analyst who added, edited or accepted it
+(`reviewed_by` / `date_reviewed`, from the session). On communication edges and a person's
+`member_of` a mailing list, each end also stands for the addresses it owns, matching the graph's roll-up.
+Shown in the graph's edge inspector and under each row of an entity's Relationships section.
 
 Endpoint rules come from the ontology and are enforced by `ontology.validate_relationship` on every
 write. Traversal (`GraphRepository.neighbors` / `traverse` / `top_connections`) is breadth-first,

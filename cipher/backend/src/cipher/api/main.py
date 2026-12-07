@@ -38,10 +38,16 @@ from cipher.api.routes import (
     search,
     tables,
     tags,
+    translations,
     users,
 )
 from cipher.api.settings import Settings
-from cipher.schemas._base.exceptions import BackendNotImplementedError, EntityAlreadyExistsError, EntityNotFoundError
+from cipher.schemas._base.exceptions import (
+    BackendNotImplementedError,
+    EntityAlreadyExistsError,
+    EntityNotFoundError,
+    MergeConflictError,
+)
 from cipher.utils.fastapi.health import ServiceHealthStatus, service_health
 from cipher.utils.fastapi.info import ServiceInfo, get_package_info
 from cipher.utils.fastapi.middleware import (
@@ -51,6 +57,7 @@ from cipher.utils.fastapi.middleware import (
     entity_not_found_handler,
     http_exception_handler,
     log_middleware,
+    merge_conflict_handler,
     python_exception_handler,
     validation_exception_handler,
 )
@@ -85,6 +92,7 @@ app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(EntityAlreadyExistsError, entity_exists_handler)
 app.add_exception_handler(EntityNotFoundError, entity_not_found_handler)
 app.add_exception_handler(BackendNotImplementedError, backend_not_implemented_handler)
+app.add_exception_handler(MergeConflictError, merge_conflict_handler)
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(Exception, python_exception_handler)
 app.add_middleware(
@@ -122,6 +130,7 @@ app.include_router(mention_relationships.router, dependencies=SCOPED)
 app.include_router(events.router, dependencies=SCOPED)
 app.include_router(comments.router, dependencies=SCOPED)
 app.include_router(tables.router, dependencies=SCOPED)
+app.include_router(translations.router, dependencies=SCOPED)
 static_path = Path(__file__).parent / "assets"
 app.mount(f"/{static_path.name}", StaticFiles(directory=static_path), name="static")
 

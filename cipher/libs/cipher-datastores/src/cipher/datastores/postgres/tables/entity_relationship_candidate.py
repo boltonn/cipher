@@ -70,6 +70,6 @@ class EntityRelationshipCandidateTable(Base):
             "ix_entity_relationship_candidate_pending",
             "dataset_id",
             "status",
-            postgresql_where=text("status = 'pending'"),
+            postgresql_where=text("status = 'PENDING'"),  # non-native enum: names are stored
         ),
     )

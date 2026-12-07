@@ -2,7 +2,7 @@
 
 Edits are re-evaluated on the mapping's stored sample: parts the user set are
 locked, the rest is re-proposed around them. Verifying queues every file with the
-layout for `cipher emit-tables`. See docs/tabular-mapping.md.
+layout for `cipher emit-tables`. See analytics/pytabular/README.md.
 """
 
 from typing import Annotated

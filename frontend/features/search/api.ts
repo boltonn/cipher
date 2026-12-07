@@ -8,6 +8,7 @@ import type {
   SearchChunk,
   SearchChunkRaw,
   SourceFacets,
+  SourceValueCount,
 } from "./types";
 
 export function toSearchChunk(raw: SearchChunkRaw): SearchChunk {
@@ -17,6 +18,7 @@ export function toSearchChunk(raw: SearchChunkRaw): SearchChunk {
     filetypeGroup: raw.filetypeGroup,
     displayName: raw.filetypeGroup === "document" ? raw.filename : (raw.title ?? "(no subject)"),
     isSummary: raw.isSummary ?? false,
+    language: raw.language ?? null,
     chunkIndex: raw.chunkIndex,
     startOffset: raw.startOffset,
     endOffset: raw.endOffset,
@@ -62,6 +64,11 @@ export const searchService = {
   // GET /search/source-facets -- tags and message states that came with the data, with file counts
   sourceFacets: (datasetIds?: string[]): Promise<SourceFacets> =>
     apiClient.get<SourceFacets>(`${searchBaseURL}/source-facets`, { params: { datasetIds } }).then((res) => res.data),
+
+  languageFacets: (datasetIds?: string[]): Promise<SourceValueCount[]> =>
+    apiClient
+      .get<SourceValueCount[]>(`${searchBaseURL}/language-facets`, { params: { datasetIds } })
+      .then((res) => res.data),
 
   // POST /search/hybrid
   searchHybrid: (payload: ChunkTextSearchRequest): Promise<PaginatedFileSearchResponse> =>

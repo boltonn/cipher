@@ -5,7 +5,13 @@ from enum import StrEnum
 from loguru import logger
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cipher.schemas._base.exceptions import BackendNotImplementedError, EntityAlreadyExistsError, EntityNotFoundError
+from cipher.schemas._base.base import camelize_keys, camelize_value
+from cipher.schemas._base.exceptions import (
+    BackendNotImplementedError,
+    EntityAlreadyExistsError,
+    EntityNotFoundError,
+    MergeConflictError,
+)
 from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -18,6 +24,7 @@ class ErrorCode(StrEnum):
     FORBIDDEN = "forbidden"
     NOT_FOUND = "notFound"
     CONFLICT = "conflict"
+    MERGE_CONFLICT = "mergeConflict"
     INVALID = "invalid"
     UNAVAILABLE = "unavailable"
     NOT_IMPLEMENTED = "notImplemented"
@@ -66,6 +73,18 @@ async def entity_exists_handler(request: Request, exc: EntityAlreadyExistsError)
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,  # 409 is better for "already exists"
         content={"code": ErrorCode.CONFLICT, "detail": str(exc)},
+    )
+
+
+async def merge_conflict_handler(request: Request, exc: MergeConflictError):
+    """A merge needs the analyst to pick between two values; `conflicts` lists them."""
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "code": ErrorCode.MERGE_CONFLICT,
+            "detail": str(exc),
+            "conflicts": [camelize_keys({**c, "field": camelize_value(c["field"])}) for c in exc.conflicts],
+        },
     )
 
 

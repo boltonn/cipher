@@ -85,7 +85,9 @@ class IndraOcr:
         return OcrResponse(
             model=self.model,
             page_count=total,
-            pages=[parse_page(markdown, page_number=number) for number, markdown in zip(numbers, markdowns, strict=True)],
+            pages=[
+                parse_page(markdown, page_number=number) for number, markdown in zip(numbers, markdowns, strict=True)
+            ],
         )
 
     async def aclose(self) -> None:

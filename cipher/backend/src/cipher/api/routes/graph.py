@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, DatasetIdQueryDep
+from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.postgres import (
     EnrichmentRunDatastoreDep,
     EntityDatastoreDep,
@@ -21,7 +22,9 @@ from cipher.schemas.graph.analytics import (
 )
 from cipher.schemas.graph.entity_relationship import (
     EntityRelationship,
+    PaginatedRelationshipEvidence,
     PaginatedRelationshipRows,
+    RelationshipEvidenceParameters,
     RelationshipTableSearch,
     RelationshipUpdate,
 )
@@ -78,6 +81,22 @@ async def search_relationships(
     return await graph.search_relationship_rows(request)
 
 
+@router.get(
+    "/relationships/evidence",
+    summary="The files, photos and decisions behind one relationship",
+    response_model=PaginatedRelationshipEvidence,
+    response_model_by_alias=True,
+)
+async def relationship_evidence(
+    params: Annotated[RelationshipEvidenceParameters, Query()], graph: GraphDatastoreDep
+) -> PaginatedRelationshipEvidence:
+    """Newest first. Ends are as drawn: a person stands for the addresses they own on communication edges.
+
+    Row-level security limits the evidence to datasets the user can see.
+    """
+    return await graph.relationship_evidence(params)
+
+
 async def _editable_relationship(relationship_id: str, access: DatasetAccess, graph) -> EntityRelationship:  # noqa: ANN001
     relationship = await graph.get_relationship(relationship_id)
     if relationship is None:
@@ -95,6 +114,7 @@ async def _editable_relationship(relationship_id: str, access: DatasetAccess, gr
 async def update_relationship(
     relationship_id: str,
     update: RelationshipUpdate,
+    user: CurrentUserDep,
     access: DatasetAccessDep,
     graph: GraphDatastoreDep,
     entities: EntityDatastoreDep,
@@ -111,7 +131,7 @@ async def update_relationship(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
-        return await graph.update_relationship(relationship_id, update)
+        return await graph.update_relationship(relationship_id, update, reviewed_by=user.id)
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="These two already have a relationship of that type") from exc
 

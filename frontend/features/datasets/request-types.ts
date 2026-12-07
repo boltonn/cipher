@@ -12,6 +12,7 @@ export const ENRICHMENT_TYPES = [
   "faceDetection",
   "faceMatching",
   "faceClustering",
+  "plateDetection",
   "contactExtraction",
   "selectorExtraction",
   "entityExtraction",
@@ -20,6 +21,8 @@ export const ENRICHMENT_TYPES = [
   "signatureExtraction",
   "tableExtraction",
   "textSummarization",
+  "languageDetection",
+  "translation",
 ] as const;
 
 export type EnrichmentType = (typeof ENRICHMENT_TYPES)[number];
@@ -192,7 +195,11 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         label: "7-Zip sandbox",
         kind: "select",
         options: ["bestEffort", "required", "off"],
-        optionLabels: { bestEffort: "Best effort", required: "Required", off: "Off" },
+        optionLabels: {
+          bestEffort: "Best effort",
+          required: "Required",
+          off: "Off",
+        },
         info: "7z, rar and iso are read by 7-Zip in a sandbox (no network, only the archive visible). Best effort uses what this machine allows; Required fails those archives where part of it can't apply; Off runs 7-Zip unconfined, for machines where the sandbox gets in its way (size limits still hold).",
         defaultValue: "bestEffort",
       },
@@ -417,6 +424,14 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     ],
   },
   {
+    type: "plateDetection",
+    label: "License plates",
+    description:
+      "Read license plates on vehicles in photos. Confident reads become plate selectors; the rest are suggestions for review.",
+    dependsOn: ["archiveExtraction"],
+    params: [minImageSide("plateDetection")],
+  },
+  {
     type: "faceClustering",
     label: "Face clustering",
     description:
@@ -624,6 +639,34 @@ export const ANALYTICS: readonly AnalyticDef[] = [
       llmConcurrency,
     ],
   },
+  {
+    type: "languageDetection",
+    label: "Language detection",
+    description:
+      "Find the language of each passage, so search can filter by language and translation only sends text that isn't English. Fast, on CPU.",
+    dependsOn: ["textEmbedding"],
+    params: [textGroups("document,email,image")],
+  },
+  {
+    type: "translation",
+    label: "Translation",
+    description:
+      "Translate every non-English passage into English ahead of time. Optional: passages are also translated on request from search results and the file viewer, and nothing is translated twice.",
+    dependsOn: ["languageDetection"],
+    params: [
+      textGroups("document,email,image"),
+      {
+        key: "concurrency",
+        label: "Model concurrency",
+        info: "How many passages are sent to the translation model at once. 64 suits one GPU.",
+        kind: "number",
+        min: 1,
+        max: 256,
+        step: 1,
+        defaultValue: 64,
+      },
+    ],
+  },
 ] as const;
 
 const ANALYTIC_BY_TYPE: Record<string, AnalyticDef> = Object.fromEntries(
@@ -705,6 +748,7 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
   }),
   exifLocation: noParams,
   faceDetection: z.object({ minImageSide: minImageSideSchema }),
+  plateDetection: z.object({ minImageSide: minImageSideSchema }),
   faceMatching: z.object({
     similarity: z.number().min(0).max(1),
     perFaceLimit: z.number().int().min(1),
@@ -751,6 +795,11 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     filetypeGroups: groupsSchema,
     language: z.string().trim().min(1),
     concurrency: concurrencySchema,
+  }),
+  languageDetection: z.object({ filetypeGroups: groupsSchema }),
+  translation: z.object({
+    filetypeGroups: groupsSchema,
+    concurrency: z.number().int().min(1).max(256),
   }),
 };
 

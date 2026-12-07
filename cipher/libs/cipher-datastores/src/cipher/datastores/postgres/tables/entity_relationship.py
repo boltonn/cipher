@@ -41,6 +41,9 @@ class EntityRelationshipTable(Base):
     attributes: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     date_observed_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     date_observed_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
+    """The analyst who added, edited or accepted this edge; the rest of its evidence is derived on read."""
+    date_reviewed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     date_created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

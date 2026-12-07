@@ -21,7 +21,8 @@ eml = ["chardet", "pyparse[html]"]
 msg = ["compressed-rtf", "msg-parser", "pyparse[eml]"]
 email = ["pyparse[eml,msg]"]
 contacts = ["phonenumbers", "python-dateutil", "vobject"]
-all = ["pyparse[contacts,email]"]
+layout = ["python-docx", "lxml", "pdfplumber", "pypdf", "reportlab"]
+all = ["pyparse[contacts,email,layout]"]
 
 
 [build-system]

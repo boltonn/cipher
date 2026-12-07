@@ -1,0 +1,28 @@
+"""Type-specific detail for an `entity` of type vehicle (1:1 with `entity`)."""
+
+from datetime import datetime
+
+from pydantic import Field
+
+from cipher.schemas._base.base import BaseModel
+
+
+class VehicleUpdate(BaseModel):
+    """Vehicle detail fields; the plate is a `license_plate` selector the vehicle `has_selector`."""
+
+    make: str | None = Field(default=None, description="Manufacturer, e.g. Toyota")
+    model: str | None = Field(default=None, description="Model, e.g. Hilux")
+    year: int | None = Field(default=None, ge=1880, le=2100, description="Model year")
+    color: str | None = Field(default=None)
+    body_type: str | None = Field(default=None, description="car, truck, van, motorbike, bus, boat, aircraft, ...")
+    vin: str | None = Field(default=None, max_length=17, description="Vehicle identification number")
+
+
+class Vehicle(VehicleUpdate):
+    """Vehicle detail model for API responses."""
+
+    entity_id: str
+    date_created: datetime
+    date_updated: datetime
+
+    model_config = {"from_attributes": True}

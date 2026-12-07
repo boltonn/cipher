@@ -18,6 +18,11 @@ DEFAULT_MAX_SIDE = 1600
 DEFAULT_MIN_CHARS = 20
 
 _WORD_CHAR_RE = re.compile(r"\w", re.UNICODE)
+# Hebrew / Arabic-script letters (not their digits, which run left to right).
+_RTL_WORD_RE = re.compile(r"[\u0590-\u05FF\u0600-\u065F\u066E-\u06EF\u06FA-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]{2,}")
+# A page with at least this many right-to-left words, this share of them stored left to right, is unreadable.
+MIN_RTL_WORDS = 10
+MAX_REVERSED_RTL_SHARE = 0.2
 # pdfium is not thread-safe; page rendering runs in worker threads.
 _PDFIUM_LOCK = threading.Lock()
 
@@ -63,8 +68,29 @@ def page_count(source: Source) -> int:
     return len(_image_frames(_open_image(source)))
 
 
-def scanned_pages(source: Source, min_chars: int = DEFAULT_MIN_CHARS) -> list[int]:
-    """1-indexed PDF pages whose text layer is (near) empty -- the image-based ones worth OCR.
+def reversed_rtl_share(textpage: pdfium.PdfTextPage) -> tuple[int, float]:
+    """(right-to-left words, share of them whose letters the text layer stores left to right).
+
+    Some PDF writers (Chrome's print to PDF among them) store Arabic-script and Hebrew glyphs in
+    visual order, so the text layer reads `واحد` as `دحاو` and lines back to front. In a correct
+    layer each letter of such a word sits left of the one before it; the glyph boxes say which.
+    """
+    text = textpage.get_text_range()
+    if len(text) != textpage.count_chars():
+        return 0, 0.0
+    reversed_words = total = 0
+    for match in _RTL_WORD_RE.finditer(text):
+        lefts = [textpage.get_charbox(index)[0] for index in range(match.start(), match.end())]
+        steps = [after - before for before, after in zip(lefts, lefts[1:], strict=False)]
+        rightward, leftward = sum(step > 0.1 for step in steps), sum(step < -0.1 for step in steps)
+        if rightward != leftward:
+            total += 1
+            reversed_words += rightward > leftward
+    return total, reversed_words / total if total else 0.0
+
+
+def unreadable_pages(source: Source, min_chars: int = DEFAULT_MIN_CHARS) -> list[int]:
+    """1-indexed PDF pages worth OCR: a (near) empty text layer, or right-to-left text stored backwards.
 
     Reading the text layer is milliseconds per page, so this runs before any
     rendering or model call. Non-PDF sources are all image, so every frame counts.
@@ -76,8 +102,12 @@ def scanned_pages(source: Source, min_chars: int = DEFAULT_MIN_CHARS) -> list[in
         pdf = _open_pdf(source)
         try:
             for index, page in enumerate(pdf, start=1):
-                text = page.get_textpage().get_text_range()
-                if len(_WORD_CHAR_RE.findall(text)) < min_chars:
+                textpage = page.get_textpage()
+                if len(_WORD_CHAR_RE.findall(textpage.get_text_range())) < min_chars:
+                    pages.append(index)
+                    continue
+                rtl_words, reversed_share = reversed_rtl_share(textpage)
+                if rtl_words >= MIN_RTL_WORDS and reversed_share >= MAX_REVERSED_RTL_SHARE:
                     pages.append(index)
         finally:
             pdf.close()
@@ -88,7 +118,7 @@ def pages_to_read(source: Source, pages: list[int] | None, scanned_only: bool) -
     """`(total pages, 1-indexed pages to OCR)`; None means every page."""
     total = page_count(source)
     if scanned_only:
-        pages = [page for page in scanned_pages(source) if pages is None or page in pages]
+        pages = [page for page in unreadable_pages(source) if pages is None or page in pages]
     return total, pages
 
 

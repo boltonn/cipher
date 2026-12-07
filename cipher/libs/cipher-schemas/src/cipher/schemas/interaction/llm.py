@@ -19,6 +19,10 @@ class LLMProvider(StrEnum):
 # analytics prompt-runner resolve `local` identically.
 LOCAL_LLM_BASE_URL = "http://localhost:8008/v1"
 
+# pyvllm's `translate` server (Gemma 4 E4B): pyprompt's `translate` pack, unless `PACK_LLMS__TRANSLATE__*` says otherwise.
+LOCAL_TRANSLATE_BASE_URL = "http://localhost:8012/v1"
+LOCAL_TRANSLATE_MODEL = "google/gemma-4-E4B-it"
+
 
 class LLMSettings(BaseModel):
     """Server-side chat-model configuration, populated from ``LLM__*`` env vars.

@@ -1,0 +1,156 @@
+"""Machine translation of file text into English, stored once per piece of text.
+
+A file's text is translated as segments: block-level pieces (a paragraph, a table, a
+diagram label) cut at paragraph breaks. A segment's translation is stored under the hash
+of its normalized text, so text repeated across files and datasets (quoted replies,
+footers, disclaimers) is translated once, and an analyst's correction applies everywhere
+that text appears. A translated chunk or file is never stored: it is rebuilt from its
+segments.
+"""
+
+import hashlib
+import re
+from datetime import datetime
+
+from pydantic import Field, computed_field
+
+from cipher.schemas._base.base import BaseModel, StrEnum
+
+DEFAULT_TARGET_LANGUAGE = "en"
+
+
+class TranslationIssue(StrEnum):
+    """An automatic check a translation still failed after its retry. None: it passed them all."""
+
+    FORMATTING_LOST = "formatting_lost"
+    """Inline formatting tags, table rows or line structure did not survive."""
+    TOO_SHORT = "too_short"
+    """Much shorter than the source: sentences were likely skipped."""
+    TOO_LONG = "too_long"
+    """Much longer than the source: the model looped or added commentary."""
+    IDENTIFIER_CHANGED = "identifier_changed"
+    """A URL, address, phone number or code did not come back character for character."""
+    WRONG_LANGUAGE = "wrong_language"
+    """The output is not in the target language."""
+
+
+_WHITESPACE = re.compile(r"\s+")
+
+
+def normalize_segment(text: str) -> str:
+    """The form a segment is keyed by: whitespace runs folded to one space, ends trimmed."""
+    return _WHITESPACE.sub(" ", text).strip()
+
+
+def translation_id(text: str, *, target_language: str = DEFAULT_TARGET_LANGUAGE) -> str:
+    """Content key of a segment's translation into `target_language`."""
+    return hashlib.sha256(f"{target_language}:{normalize_segment(text)}".encode()).hexdigest()
+
+
+class Translation(BaseModel):
+    """One segment's translation, shared by every file that contains the same text."""
+
+    id: str = Field(description="`translation_id` of the source text and target language")
+    source_language: str | None = Field(default=None, description="ISO 639-1 of the source; None when unknown")
+    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE)
+    text_translated: str
+    text_machine: str | None = Field(
+        default=None, description="The model's output, kept when an analyst corrects `text_translated`"
+    )
+    model: str = Field(description="Model that produced `text_machine` / `text_translated`")
+    issues: list[TranslationIssue] = Field(default_factory=list)
+    is_corrected: bool = Field(default=False, description="An analyst edited the translation")
+    corrected_by: str | None = Field(default=None, description="User who corrected it")
+    date_created: datetime | None = None
+    date_corrected: datetime | None = None
+
+
+class TranslatedSegment(BaseModel):
+    """A segment of a chunk or file with its place in the source text and its translation, if any."""
+
+    start_offset: int = Field(description="Start in the file's extracted text (`ExtractedText.content`)")
+    end_offset: int
+    text: str
+    language: str | None = Field(default=None, description="Detected ISO 639-1 language of the segment")
+    needs_translation: bool = Field(default=False, description="Not in the target language")
+    translation: Translation | None = Field(
+        default=None, description="None for text already in the target language, or not translated yet"
+    )
+
+
+class ChunkTranslation(BaseModel):
+    """A search hit's text in the target language, segment by segment."""
+
+    chunk_id: str
+    language: str | None = Field(default=None, description="The chunk's detected language")
+    text_translated: str = Field(
+        description="The chunk's paragraphs, whole (a hit may start or end mid-paragraph), with every translated "
+        "segment replaced"
+    )
+    segments: list[TranslatedSegment]
+
+
+class FileTranslation(BaseModel):
+    """A file's extracted text in the target language (`/files/{id}/translation`)."""
+
+    file_id: str
+    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE)
+    text_translated: str = Field(description="The extracted text with every translated segment replaced")
+    segments: list[TranslatedSegment]
+
+    @computed_field
+    @property
+    def missing_count(self) -> int:
+        """Segments that need translating but have no translation yet."""
+        return sum(segment.translation is None and segment.needs_translation for segment in self.segments)
+
+
+class ChunkTranslationRequest(BaseModel):
+    """Translate search hits (`POST /chunks/translate`)."""
+
+    chunk_ids: list[str] = Field(min_length=1, max_length=100)
+    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE)
+
+
+class TranslationReviewItem(BaseModel):
+    """A translation that failed a check, with its source text, for the review list."""
+
+    text_source: str = Field(description="The segment's original text")
+    translation: Translation
+
+
+class TranslationReviewPage(BaseModel):
+    """A page of the review list (`GET /datasets/{id}/translations/review`), most issues first."""
+
+    total: int
+    page: int
+    limit: int
+    data: list[TranslationReviewItem]
+
+
+class TranslationCorrection(BaseModel):
+    """An analyst's fix for one translation (`PUT /translations/{id}`)."""
+
+    text_translated: str = Field(min_length=1)
+
+
+class QueryTranslationRequest(BaseModel):
+    """Translate a search query into the languages of the datasets searched (`POST /search/query-translations`)."""
+
+    query: str = Field(min_length=1, max_length=500)
+    dataset_ids: list[str] = Field(default_factory=list, description="Empty = every dataset the user can access")
+    max_languages: int = Field(default=3, ge=1, le=5, description="The most common non-English languages, at most")
+
+
+class QueryTranslation(BaseModel):
+    """The query in one of the searched datasets' languages, to pass as a search's `query_variants`."""
+
+    language: str = Field(description="ISO 639-1")
+    text: str
+
+
+class TranslatedEmailBody(BaseModel):
+    """An email's rendered body in the target language (`POST /files/{id}/translation/email`)."""
+
+    file_id: str
+    html: str | None = Field(default=None, description="The HTML body, translated block by block; None without one")

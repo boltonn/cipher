@@ -119,6 +119,12 @@ class FaceDetectionParams(_AnalyticParams):
     min_image_side: int = Field(64, ge=1, description="Skip images smaller than this (px)")
 
 
+class PlateDetectionParams(_AnalyticParams):
+    """`cipher detect-plates`."""
+
+    min_image_side: int = Field(64, ge=1, description="Skip images smaller than this (px)")
+
+
 class FaceMatchingParams(_AnalyticParams):
     """`cipher match-faces`."""
 
@@ -195,6 +201,19 @@ class SummarizationParams(_AnalyticParams):
     concurrency: int = Field(8, ge=1, le=64, description="LLM calls in flight at once")
 
 
+class LanguageDetectionParams(_AnalyticParams):
+    """`cipher detect-language`."""
+
+    filetype_groups: list[str] = _groups_field(EnrichmentType.LANGUAGE_DETECTION, "Filetype groups to detect")
+
+
+class TranslationParams(_AnalyticParams):
+    """`cipher translate`: non-English text into English."""
+
+    filetype_groups: list[str] = _groups_field(EnrichmentType.TRANSLATION, "Filetype groups to translate")
+    concurrency: int = Field(64, ge=1, le=256, description="Model calls in flight at once")
+
+
 ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
     EnrichmentType.ARCHIVE_EXTRACTION: ArchiveExtractionParams,
     EnrichmentType.TEXT_EXTRACTION: TextExtractionParams,
@@ -204,12 +223,15 @@ ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
     EnrichmentType.FACE_DETECTION: FaceDetectionParams,
     EnrichmentType.FACE_MATCHING: FaceMatchingParams,
     EnrichmentType.FACE_CLUSTERING: FaceClusteringParams,
+    EnrichmentType.PLATE_DETECTION: PlateDetectionParams,
     EnrichmentType.SELECTOR_EXTRACTION: SelectorExtractionParams,
     EnrichmentType.ENTITY_EXTRACTION: EntityExtractionParams,
     EnrichmentType.EVENT_EXTRACTION: EventExtractionParams,
     EnrichmentType.SIGNATURE_EXTRACTION: SignatureExtractionParams,
     EnrichmentType.TABLE_EXTRACTION: TableExtractionParams,
     EnrichmentType.TEXT_SUMMARIZATION: SummarizationParams,
+    EnrichmentType.LANGUAGE_DETECTION: LanguageDetectionParams,
+    EnrichmentType.TRANSLATION: TranslationParams,
 }
 """Analytics not listed here (exif_location, contact_extraction, relationship_extraction) take no parameters."""
 
@@ -223,6 +245,7 @@ ANALYTIC_COMMANDS: dict[EnrichmentType, str] = {
     EnrichmentType.FACE_DETECTION: "detect-faces",
     EnrichmentType.FACE_MATCHING: "match-faces",
     EnrichmentType.FACE_CLUSTERING: "cluster-faces",
+    EnrichmentType.PLATE_DETECTION: "detect-plates",
     EnrichmentType.CONTACT_EXTRACTION: "extract-contact-entities",
     EnrichmentType.SELECTOR_EXTRACTION: "extract-selectors",
     EnrichmentType.ENTITY_EXTRACTION: "extract-entities",
@@ -231,6 +254,8 @@ ANALYTIC_COMMANDS: dict[EnrichmentType, str] = {
     EnrichmentType.SIGNATURE_EXTRACTION: "extract-signatures",
     EnrichmentType.TABLE_EXTRACTION: "map-tables",
     EnrichmentType.TEXT_SUMMARIZATION: "summarize",
+    EnrichmentType.LANGUAGE_DETECTION: "detect-language",
+    EnrichmentType.TRANSLATION: "translate",
 }
 """The `cipher` command that runs each requestable analytic."""
 

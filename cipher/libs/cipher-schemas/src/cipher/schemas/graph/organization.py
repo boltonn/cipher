@@ -19,7 +19,6 @@ class OrganizationBase(BaseModel):
 
     entity_id: str = Field(description="The entity node this detail belongs to")
     legal_name: str | None = Field(default=None, description="Registered/legal name, if known")
-    aliases: list[str] = Field(default_factory=list, description="Trade names and abbreviations")
     category: str | None = Field(
         default=None, description="What kind of organization, e.g. company, agency, ngo, division, office, branch"
     )
@@ -39,7 +38,6 @@ class OrganizationUpdate(BaseModel):
     """Organization detail update schema."""
 
     legal_name: str | None = Field(default=None)
-    aliases: list[str] | None = Field(default=None)
     category: str | None = Field(default=None)
     parent_id: str | None = Field(default=None)
     country: str | None = Field(default=None)

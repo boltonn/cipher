@@ -73,6 +73,13 @@ def _padded_pixel_crop(bbox: FaceBoundingBox, img_w: int, img_h: int) -> tuple[i
     return int(left * img_w), int(top * img_h), int(right * img_w), int(bottom * img_h)
 
 
+def _jpeg_response(img: PILImage.Image, *, quality: int) -> Response:
+    """An immutably cacheable JPEG: a face's image and crop never change."""
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=quality)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers=_THUMBNAIL_CACHE_HEADERS)
+
+
 class DetectedFace(BaseModel):
     """A face detected in an uploaded photo, not yet persisted."""
 
@@ -229,17 +236,35 @@ async def get_face_by_id(id: str, datastore: FaceRepositoryDep):
 
 
 @router.get("/{id}/view", summary="Download the source image a face was detected in", dependencies=[FaceAccess])
-async def download_face_source_image(id: str, datastore: FaceRepositoryDep):
-    """Download the source image a face was detected in."""
+async def download_face_source_image(
+    id: str,
+    datastore: FaceRepositoryDep,
+    max_side: Annotated[
+        int | None,
+        Query(alias="maxSide", ge=256, le=8192, description="Resize so the longer side fits; omit for the original"),
+    ] = None,
+):
+    """Download the source image a face was detected in: the original file, or a JPEG resized to `maxSide`."""
     uri_info = await datastore.get_face_uri(face_id=id)
     if uri_info is None:
         raise HTTPException(status_code=404, detail=f"Face not found: {id}")
     file_bytes = download_uri(uri_info.uri)
-    return Response(content=file_bytes, media_type=uri_info.mime_type)
+    if max_side is None:
+        return Response(content=file_bytes, media_type=uri_info.mime_type)
+    img = PILImage.open(BytesIO(file_bytes))
+    if max(img.size) <= max_side:
+        return Response(content=file_bytes, media_type=uri_info.mime_type, headers=_THUMBNAIL_CACHE_HEADERS)
+    img = img.convert("RGB")
+    img.thumbnail((max_side, max_side))
+    return _jpeg_response(img, quality=85)
 
 
 @router.get("/{id}/thumbnail", summary="Small JPEG crop of just the face", dependencies=[FaceAccess])
-async def get_face_thumbnail(id: str, datastore: FaceRepositoryDep):
+async def get_face_thumbnail(
+    id: str,
+    datastore: FaceRepositoryDep,
+    size: Annotated[int, Query(ge=64, le=1024, description="Longer side of the crop in pixels")] = _THUMBNAIL_MAX_PX,
+):
     """Padded, downscaled crop of the face region.
 
     Cropped on demand (no server-side cache) and returned with an immutable
@@ -256,11 +281,8 @@ async def get_face_thumbnail(id: str, datastore: FaceRepositoryDep):
 
     img = PILImage.open(BytesIO(download_uri(uri_info.uri))).convert("RGB")
     face_img = img.crop(_padded_pixel_crop(face.bounding_box, img.width, img.height))
-    face_img.thumbnail((_THUMBNAIL_MAX_PX, _THUMBNAIL_MAX_PX))
-
-    buf = BytesIO()
-    face_img.save(buf, format="JPEG", quality=80)
-    return Response(buf.getvalue(), media_type="image/jpeg", headers=_THUMBNAIL_CACHE_HEADERS)
+    face_img.thumbnail((size, size))
+    return _jpeg_response(face_img, quality=80)
 
 
 @router.post(

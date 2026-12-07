@@ -86,6 +86,8 @@ def _build_chunk_filters(filters: ChunkFilters) -> list[dict]:
         clauses.append({"term": {"filetype_group": filters.filetype_group}})
     if filters.filetype is not None:
         clauses.append({"term": {"filetype": filters.filetype}})
+    if filters.languages:
+        clauses.append({"terms": {"language": filters.languages}})
     # Every listed entity id must be present (AND); the type/subtype lists are OR.
     for entity_id in filters.entity_ids or []:
         clauses.append({"term": {"entity_ids": entity_id}})

@@ -23,6 +23,8 @@ export interface SearchFilters {
   excludeMessageStates?: string[];
   filetypeGroup?: SearchFiletypeGroup;
   filetype?: string;
+  /** Only passages detected as any of these ISO 639-1 languages (`cipher detect-language`). */
+  languages?: string[];
   /** Passages that mention every one of these entities -- composes with any search mode. */
   entityIds?: string[];
   /** Files with a mention of every one of these values (`normalizedValue`, resolved or not) -- an IP, a name group. */
@@ -63,6 +65,8 @@ export interface ChunkTextSearchRequest extends BaseChunkSearchParameters {
   graphExpand?: GraphExpand;
   /** Only chunks containing `query` as an exact phrase; always keyword-ranked. */
   exactMatch?: boolean;
+  /** The query in other languages (`/search/query-translations`); a keyword match on any of them counts. */
+  queryVariants?: string[];
   /** Only applied by the semantic/hybrid endpoints -- ignored for BM25 text search, which has no equivalent bounded score to threshold on. */
   minSimilarity?: number;
 }
@@ -82,6 +86,7 @@ interface TextChunkRawBase {
   fileId: string;
   /** A generated description of the whole file (AI summary; offsets 0), not a slice of its text. */
   isSummary?: boolean;
+  language?: string | null;
   generatedBy?: string | null;
   chunkIndex: number;
   startOffset: number;
@@ -157,6 +162,8 @@ export interface SearchChunk {
   highlights: string[];
   /** Mentions of the filtered entities inside this chunk (file-level offsets). */
   mentionSpans: MentionSpan[];
+  /** ISO 639-1 language detected for this passage (`cipher detect-language`); null when unknown or not run. */
+  language?: string | null;
   /** Document-only: page this chunk's text came from, if known. */
   pageNumber?: number;
   /** Document-only: section heading hierarchy this chunk falls under. */

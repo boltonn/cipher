@@ -109,10 +109,9 @@ export function NodeInspector({
         ]
   ).filter((s) => s.value != null);
 
-  const href =
-    entity?.personId != null
-      ? `/persons/${entity.personId}`
-      : `/entities/${entityId}`;
+  const hasPersonPage =
+    entity?.entityType === "person" && !entity.isProvisional;
+  const href = hasPersonPage ? `/persons/${entityId}` : `/entities/${entityId}`;
 
   return (
     <aside className={INSPECTOR_SHELL}>
@@ -264,7 +263,7 @@ export function NodeInspector({
               className="h-8 gap-1.5 border-border bg-muted/40 text-xs"
             >
               <Link href={href} target="_blank">
-                Open {entity.personId != null ? "person" : "entity"}
+                Open {hasPersonPage ? "person" : "entity"}
                 <ExternalLink size={12} />
               </Link>
             </Button>

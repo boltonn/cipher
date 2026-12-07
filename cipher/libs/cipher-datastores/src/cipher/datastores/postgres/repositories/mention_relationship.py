@@ -439,11 +439,17 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 directed=True,
                 source=RelationshipSource.MANUAL,
                 attributes=view.attributes,
+                reviewed_by=reviewed_by,
+                date_reviewed=datetime.now(UTC),
             )
             await self.session.execute(
                 insert.on_conflict_do_update(
                     constraint="uq_entity_relationship_triple",
-                    set_={"attributes": EntityRelationshipTable.attributes.op("||")(insert.excluded.attributes)},
+                    set_={
+                        "attributes": EntityRelationshipTable.attributes.op("||")(insert.excluded.attributes),
+                        "reviewed_by": insert.excluded.reviewed_by,
+                        "date_reviewed": insert.excluded.date_reviewed,
+                    },
                 )
             )
         await self._review([relation_id], is_accepted=True, reviewed_by=reviewed_by)

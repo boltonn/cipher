@@ -6,7 +6,7 @@ transaction: a non-admin request runs as `cipher_member` with `cipher.dataset_id
 and `cipher.member_dataset_ids` (writable) set (`postgres/scope.py`).
 Admins and pipelines run as the owning role, which row-level security doesn't apply to.
 
-Detail tables (person, organization, selector, group, name keys, event participants and places)
+Detail tables (person, organization, selector, group, vehicle, name keys, event participants and places)
 follow their entity or event; per-dataset tables (mentions, matches, mention relationships,
 relationship candidates) follow their `dataset_id`. Files, text, chunks and images stay
 route-guarded: row-level security would stop text search from using its indexes.
@@ -62,6 +62,7 @@ VISIBILITY: dict[str, tuple[str, bool]] = {
     "event": (_IN_DATASETS, True),
     "person": ("EXISTS (SELECT 1 FROM entity e WHERE e.person_id = person.id)", False),
     "organization": (_of_entity("organization"), False),
+    "vehicle": (_of_entity("vehicle"), False),
     "selector": (_of_entity("selector"), False),
     "entity_group": (_of_entity("entity_group"), False),
     "entity_name_key": (_of_entity("entity_name_key"), False),
@@ -166,8 +167,7 @@ BEGIN
     UPDATE entity_relationship SET dataset_id = NULL WHERE dataset_id = OLD.id AND cardinality(dataset_ids) > 0;
     UPDATE event SET dataset_id = NULL WHERE dataset_id = OLD.id AND cardinality(dataset_ids) > 0;
     DELETE FROM entity
-    WHERE cardinality(dataset_ids) = 0 AND dataset_id IS NULL AND NOT is_verified
-      AND person_id IS NULL AND location_id IS NULL AND source <> 'MANUAL';
+    WHERE cardinality(dataset_ids) = 0 AND dataset_id IS NULL AND NOT is_verified AND is_provisional;
     RETURN OLD;
 END
 $$

@@ -1,6 +1,6 @@
 """Table-mapping reads the API serves, independent of the backend that stores them.
 
-Proposing, editing and verifying mappings stay on the Postgres class. See docs/tabular-mapping.md and
+Proposing, editing and verifying mappings stay on the Postgres class. See analytics/pytabular/README.md and
 docs/datastores.md.
 """
 

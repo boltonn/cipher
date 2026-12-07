@@ -175,6 +175,12 @@ export const entitiesService = {
       .get<ResolvedName[]>(`${entitiesBaseURL}/${id}/names`)
       .then((res) => res.data),
 
+  /** The same phone written differently: with or without its country code. */
+  getSamePhone: (id: string) =>
+    apiClient
+      .get<Entity[]>(`${entitiesBaseURL}/${id}/same-phone`)
+      .then((res) => res.data),
+
   /** Header usage + current owners of candidate selectors -- the evidence for a proposed link. */
   getSelectorEvidence: (id: string, selectorIds: string[]) =>
     apiClient

@@ -37,6 +37,8 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `ocr` | Read image-based PDF pages and text-bearing images: `--engine jina` (default) uses pyvllm's `ocr` model on a GPU (it starts and stops the model); `--engine indra` uses Indra OCR in-process on CPU. Images pass a CLIP "has text" gate first. | `--engine`, `--workers` (indra), `--all-images`, `--clip-threshold`, `--force`, `--concurrency` |
 | `embed-text` | Chunk and embed extracted text into the search store. Finishes by anchoring mentions to their chunks (`mention.chunk_id`). | `--chunk-size`, `--chunk-overlap`, `--max-pages`, `--skip-email-state`, `--device` |
 | `summarize` | Short AI summary per file. Opt-in: one LLM call per file. | `--filetype-group`, `--limit`, `--language` |
+| `detect-language` | Language of every chunk (`chunk.language`, lingua on CPU): the search language filter and what `translate` sends. Run after `embed-text`. | `--filetype-group`, `--redetect` |
+| `translate` | Translate non-English text into English ahead of time (Gemma 4 on pyvllm's `translate` model, started for the run if it isn't up). Optional: hits and files are also translated on request. Cached by passage, so repeats and earlier translations cost nothing. | `--filetype-group`, `--concurrency`, `--limit` |
 
 ### Images and faces
 
@@ -47,6 +49,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `score-image-heads` | Score embedded images with the trained tag heads. | `--tag`, `--min-score` |
 | `extract-locations` | EXIF GPS → map points. No model. | |
 | `detect-faces` | Face detection, embedding and quality score. | `--min-image-side`, `--device` |
+| `detect-plates` | License plates on vehicles in photos (pyalpr): confident reads become `license_plate` selectors, the rest stay as suggestions. Check a `--limit` sample first. | `--device`, `--min-image-side`, `--limit` |
 | `match-faces` | Propose face → person matches from each person's best faces. | `--similarity`, `--verified-only`, `--reset` |
 | `reject-similar-faces` | Auto-reject faces that look like ones an analyst marked "not a face". Re-run after review. | `--similarity` |
 | `cluster-faces` | Group unassigned faces into unnamed persons. | `--similarity`, `--min-faces`, `--reset`, `--reset-verified` |

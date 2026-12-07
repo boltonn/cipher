@@ -9,7 +9,12 @@ OpenAI, a local vLLM server, or any OpenAI-compatible endpoint. Only the
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 
-from cipher.schemas.interaction.llm import LLMSettings
+from cipher.schemas.interaction.llm import (
+    LOCAL_TRANSLATE_BASE_URL,
+    LOCAL_TRANSLATE_MODEL,
+    LLMProvider,
+    LLMSettings,
+)
 from cipher.utils.fastapi.settings import BaseServiceSettings
 
 
@@ -19,6 +24,23 @@ class Settings(BaseServiceSettings):
     llm: LLMSettings = Field(
         default_factory=LLMSettings,
         description="Model + credentials, from LLM__PROVIDER / LLM__MODEL / LLM__API_KEY / LLM__BASE_URL",
+    )
+    pack_llms: dict[str, LLMSettings] = Field(
+        default_factory=lambda: {
+            "translate": LLMSettings(
+                provider=LLMProvider.LOCAL, model=LOCAL_TRANSLATE_MODEL, base_url=LOCAL_TRANSLATE_BASE_URL
+            )
+        },
+        description="Model per pack handle, for packs that don't run on `llm` (PACK_LLMS__TRANSLATE__MODEL ...); "
+        "set every field of an overridden handle",
+    )
+    vllm_api_key: str | None = Field(
+        default=None,
+        alias="VLLM_API_KEY",
+        description="Key pyvllm's servers require; used by local models that set no `api_key` of their own",
+    )
+    translation_retry_temperature: float = Field(
+        default=0.3, ge=0, le=2, description="Sampling temperature of the one retry after a failed check"
     )
     temperature: float = Field(
         default=0.0, ge=0, le=2, description="Sampling temperature for extraction calls", alias="PROMPT_TEMPERATURE"

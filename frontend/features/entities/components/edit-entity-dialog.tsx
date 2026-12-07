@@ -78,30 +78,32 @@ function EditEntityForm({
   const [isVerified, setIsVerified] = useState(entity.isVerified);
 
   // detail fields (org / location / selector)
-  const [legalName, setLegalName] = useState(
-    pick(detail, "legalName")
-  );
+  const [legalName, setLegalName] = useState(pick(detail, "legalName"));
   const [category, setCategory] = useState(pick(detail, "category"));
-  const [parent, setParent] = useState<{ id: string; name?: string } | null>(() => {
-    const id = pick(detail, "parentId");
-    return id ? { id } : null;
-  });
-  const { data: parentEntity } = useEntity(parent && !parent.name ? parent.id : undefined);
-  const [country, setCountry] = useState(pick(detail, "country"));
-  const [addressText, setAddressText] = useState(
-    pick(detail, "addressText")
+  const [parent, setParent] = useState<{ id: string; name?: string } | null>(
+    () => {
+      const id = pick(detail, "parentId");
+      return id ? { id } : null;
+    }
   );
+  const { data: parentEntity } = useEntity(
+    parent && !parent.name ? parent.id : undefined
+  );
+  const [country, setCountry] = useState(pick(detail, "country"));
+  const [addressText, setAddressText] = useState(pick(detail, "addressText"));
   const [latitude, setLatitude] = useState(pick(detail, "latitude"));
   const [longitude, setLongitude] = useState(pick(detail, "longitude"));
-  const [adminArea, setAdminArea] = useState(
-    pick(detail, "adminArea")
-  );
-  const [rawValue, setRawValue] = useState(
-    pick(detail, "rawValue")
-  );
-  const [regionHint, setRegionHint] = useState(
-    pick(detail, "regionHint")
-  );
+  const [adminArea, setAdminArea] = useState(pick(detail, "adminArea"));
+  const [rawValue, setRawValue] = useState(pick(detail, "rawValue"));
+  const [regionHint, setRegionHint] = useState(pick(detail, "regionHint"));
+  const [vehicle, setVehicle] = useState(() => ({
+    make: pick(detail, "make"),
+    model: pick(detail, "model"),
+    year: pick(detail, "year"),
+    color: pick(detail, "color"),
+    bodyType: pick(detail, "bodyType"),
+    vin: pick(detail, "vin"),
+  }));
 
   const updateEntity = useUpdateEntity(entity.id);
   const updateDetail = useUpdateEntityDetail(entity.id);
@@ -135,6 +137,15 @@ function EditEntityForm({
         rawValue: rawValue || null,
         regionHint: regionHint || null,
       });
+    } else if (entity.entityType === "vehicle") {
+      await updateDetail.mutateAsync({
+        make: vehicle.make || null,
+        model: vehicle.model || null,
+        year: vehicle.year ? Number(vehicle.year) : null,
+        color: vehicle.color || null,
+        bodyType: vehicle.bodyType || null,
+        vin: vehicle.vin.trim().toUpperCase() || null,
+      });
     }
     onDone();
   };
@@ -167,11 +178,11 @@ function EditEntityForm({
           />
         </FieldRow>
 
-        {entity.entityType === "person" && entity.personId && (
+        {entity.entityType === "person" && !entity.isProvisional && (
           <p className="rounded-md border border-border/60 bg-muted/30 p-3 text-[11px] text-muted-foreground">
             Person attributes (date of birth, sex, nationality) are edited in{" "}
             <Link
-              href={`/persons/${entity.personId}`}
+              href={`/persons/${entity.id}`}
               className="font-semibold text-primary hover:underline"
             >
               Persons
@@ -180,11 +191,11 @@ function EditEntityForm({
           </p>
         )}
 
-        {entity.entityType === "person" && !entity.personId && (
+        {entity.entityType === "person" && entity.isProvisional && (
           <p className="rounded-md border border-border/60 bg-muted/30 p-3 text-[11px] text-muted-foreground">
             Auto-created person — made by the resolver from a name, not yet
-            verified as a Persons record. Verify it or merge it into a real person on the
-            Entities page’s Verify tab.
+            verified as a Persons record. Verify it or merge it into a real
+            person on the Entities page’s Verify tab.
           </p>
         )}
 
@@ -221,11 +232,18 @@ function EditEntityForm({
                   valueName={parent?.name ?? parentEntity?.displayName}
                   entityTypes={["organization"]}
                   placeholder="None — top-level organization"
-                  onSelect={(id, name) => id !== entity.id && setParent({ id, name })}
+                  onSelect={(id, name) =>
+                    id !== entity.id && setParent({ id, name })
+                  }
                   className="min-w-0 flex-1"
                 />
                 {parent && (
-                  <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setParent(null)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 px-2 text-xs"
+                    onClick={() => setParent(null)}
+                  >
                     Clear
                   </Button>
                 )}
@@ -292,6 +310,33 @@ function EditEntityForm({
                 className="bg-muted/40 text-sm"
               />
             </FieldRow>
+          </div>
+        )}
+
+        {entity.entityType === "vehicle" && (
+          <div className="grid grid-cols-2 gap-3">
+            {(
+              [
+                ["make", "Make"],
+                ["model", "Model"],
+                ["year", "Year"],
+                ["color", "Colour"],
+                ["bodyType", "Body type"],
+                ["vin", "VIN"],
+              ] as const
+            ).map(([key, label]) => (
+              <FieldRow key={key} label={label}>
+                <Input
+                  value={vehicle[key]}
+                  inputMode={key === "year" ? "numeric" : undefined}
+                  maxLength={key === "vin" ? 17 : undefined}
+                  onChange={(e) =>
+                    setVehicle((v) => ({ ...v, [key]: e.target.value }))
+                  }
+                  className="bg-muted/40 text-sm"
+                />
+              </FieldRow>
+            ))}
           </div>
         )}
 

@@ -99,4 +99,28 @@ MODELS: dict[str, ModelSpec] = {
             json.dumps({"model": "jinaai/jina-ocr-v1", "num_speculative_tokens": 3, "method": "eagle"}),
         ],
     ),
+    # Translation (text, formatted text and images) for pyprompt's `translate` pack. bf16 weights
+    # are 15 GB, so it takes most of its GPU; Gemma multimodal on Ampere needs TRITON_ATTN.
+    "translate": ModelSpec(
+        name="translate",
+        model="/home/boltonn/models/translation/gemma-4-E4B-it",
+        served_name="google/gemma-4-E4B-it",
+        port=8012,
+        gpu=0,
+        gpu_memory_utilization=0.9,
+        args=[
+            "--dtype",
+            "bfloat16",
+            "--max-model-len",
+            "8192",
+            "--max-num-seqs",
+            "64",
+            "--attention-backend",
+            "TRITON_ATTN",
+            "--generation-config",
+            "vllm",
+            "--limit-mm-per-prompt",
+            json.dumps({"image": 1, "audio": 0}),
+        ],
+    ),
 }

@@ -238,8 +238,13 @@ export function useAttachEntities(onSuccess?: (attached: number) => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({ entityIds, datasetId }: { entityIds: string[]; datasetId: string }) =>
-      entitiesService.attach(entityIds, datasetId),
+    mutationFn: ({
+      entityIds,
+      datasetId,
+    }: {
+      entityIds: string[];
+      datasetId: string;
+    }) => entitiesService.attach(entityIds, datasetId),
     onSuccess: ({ attached }) => {
       qc.invalidateQueries({ queryKey: ["entities"] });
       onSuccess?.(attached);
@@ -252,7 +257,8 @@ export function useDetachEntity(entityId: string) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (datasetId: string) => entitiesService.detach(entityId, datasetId),
+    mutationFn: (datasetId: string) =>
+      entitiesService.detach(entityId, datasetId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["entities"] }),
   });
 }
@@ -368,6 +374,15 @@ export function useEntityNames(entityId: string) {
   return useQuery({
     queryKey: ["entities", entityId, "names"],
     queryFn: () => entitiesService.getNames(entityId),
+  });
+}
+
+/** Phone selectors that are this one written differently (only fetched for phones). */
+export function useSamePhone(entityId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["entities", entityId, "same-phone"],
+    queryFn: () => entitiesService.getSamePhone(entityId),
+    enabled,
   });
 }
 

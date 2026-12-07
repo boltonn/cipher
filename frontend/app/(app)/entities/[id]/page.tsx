@@ -19,6 +19,7 @@ import { EntitySelectorsPanel } from "@/features/entities/components/entity-sele
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { GroupMembers } from "@/features/entities/components/group-members";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { SamePhone } from "@/features/entities/components/same-phone";
 import { Section } from "@/features/entities/components/section";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import { useEntityProfile } from "@/features/entities/hooks/use-entities";
@@ -56,7 +57,13 @@ export default function EntityDetailPage({
   const { id } = use(params);
   const router = useRouter();
   const search = useSearchParams();
-  const { data: profile, isPending, isError, error, refetch } = useEntityProfile(id);
+  const {
+    data: profile,
+    isPending,
+    isError,
+    error,
+    refetch,
+  } = useEntityProfile(id);
   const [isEditOpen, setEditOpen] = useState(false);
   const [isInvalidateOpen, setInvalidateOpen] = useState(false);
 
@@ -74,7 +81,11 @@ export default function EntityDetailPage({
 
   if (isPending || !profile) {
     return (
-      <PageLoading icon={Network} label="Loading entity…" onRetry={() => refetch()} />
+      <PageLoading
+        icon={Network}
+        label="Loading entity…"
+        onRetry={() => refetch()}
+      />
     );
   }
 
@@ -82,8 +93,8 @@ export default function EntityDetailPage({
   // People and organizations have richer pages of their own; this dossier is
   // for every other entity type.
   const ownPage =
-    entity.entityType === "person" && entity.personId
-      ? `/persons/${entity.personId}`
+    entity.entityType === "person" && !entity.isProvisional
+      ? `/persons/${entity.id}`
       : entity.entityType === "organization"
         ? `/organizations/${id}`
         : null;
@@ -95,7 +106,12 @@ export default function EntityDetailPage({
   const isSelector = entity.entityType === "selector";
   const searchHref = `/search/text?entityId=${id}${entity.datasetId ? `&datasetId=${entity.datasetId}` : ""}`;
 
-  const stats: { label: string; value: number; href: string; Icon: LucideIcon }[] = [
+  const stats: {
+    label: string;
+    value: number;
+    href: string;
+    Icon: LucideIcon;
+  }[] = [
     { label: "Files", value: fileCount, href: searchHref, Icon: FileText },
     {
       label: "Relationships",
@@ -123,195 +139,205 @@ export default function EntityDetailPage({
       />
 
       <div className="w-full max-w-5xl">
-      {/* identity header */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <span
-              className={`flex h-12 w-12 items-center justify-center rounded-xl ${meta.bgClass} ${meta.textClass}`}
-            >
-              <meta.Icon size={22} />
-            </span>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-xl font-bold text-white">
-                  {entity.displayName}
-                </h1>
-                {entity.isVerified && (
-                  <Badge className="h-6 gap-1.5 border-none bg-primary/10 px-2.5 text-xs text-primary">
-                    <BadgeCheck size={14} /> Verified
-                  </Badge>
-                )}
-              </div>
-              <div className="mt-2 flex items-center gap-3">
-                <EntityTypeBadge
-                  type={entity.entityType}
-                  detail={(detail?.selectorType as string) ?? null}
-                />
+        {/* identity header */}
+        <div className="flex flex-col gap-4 rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <span
+                className={`flex h-12 w-12 items-center justify-center rounded-xl ${meta.bgClass} ${meta.textClass}`}
+              >
+                <meta.Icon size={22} />
+              </span>
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <h1 className="text-xl font-bold text-white">
+                    {entity.displayName}
+                  </h1>
+                  {entity.isVerified && (
+                    <Badge className="h-6 gap-1.5 border-none bg-primary/10 px-2.5 text-xs text-primary">
+                      <BadgeCheck size={14} /> Verified
+                    </Badge>
+                  )}
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <EntityTypeBadge
+                    type={entity.entityType}
+                    detail={(detail?.selectorType as string) ?? null}
+                  />
+                </div>
               </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-9 gap-2 border-border/50 bg-muted/40 text-xs font-medium text-muted-foreground hover:text-primary"
-            >
-              <Link href={searchHref}>
-                <Search size={14} /> Find in text
-              </Link>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setEditOpen(true)}
-              className="h-9 gap-2 border-border/50 bg-muted/40 text-xs font-medium text-muted-foreground hover:text-primary"
-            >
-              <Pencil size={14} /> Edit
-            </Button>
-            {!entity.personId && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setInvalidateOpen(true)}
-                  className="h-9 gap-2 text-xs font-medium text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive"
-                >
-                  <Ban size={14} /> Mark invalid
-                </Button>
-                <InvalidateEntityDialog
-                  entity={entity}
-                  open={isInvalidateOpen}
-                  onOpenChange={setInvalidateOpen}
-                  onDone={() => router.push("/entities")}
-                />
-              </>
-            )}
-          </div>
-        </div>
-
-        {entity.notes && (
-          <p className="text-sm leading-relaxed text-foreground">
-            {entity.notes}
-          </p>
-        )}
-
-        {entity.tags.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {entity.tags.map((t) => (
-              <Badge
-                key={t}
+            <div className="flex items-center gap-2">
+              <Button
+                asChild
                 variant="outline"
-                className="h-7 border-border bg-muted/40 px-3 text-sm text-foreground"
+                size="sm"
+                className="h-9 gap-2 border-border/50 bg-muted/40 text-xs font-medium text-muted-foreground hover:text-primary"
               >
-                #{t}
-              </Badge>
+                <Link href={searchHref}>
+                  <Search size={14} /> Find in text
+                </Link>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEditOpen(true)}
+                className="h-9 gap-2 border-border/50 bg-muted/40 text-xs font-medium text-muted-foreground hover:text-primary"
+              >
+                <Pencil size={14} /> Edit
+              </Button>
+              {(entity.entityType !== "person" || entity.isProvisional) && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setInvalidateOpen(true)}
+                    className="h-9 gap-2 text-xs font-medium text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Ban size={14} /> Mark invalid
+                  </Button>
+                  <InvalidateEntityDialog
+                    entity={entity}
+                    open={isInvalidateOpen}
+                    onOpenChange={setInvalidateOpen}
+                    onDone={() => router.push("/entities")}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+
+          {entity.notes && (
+            <p className="text-sm leading-relaxed text-foreground">
+              {entity.notes}
+            </p>
+          )}
+
+          {entity.tags.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {entity.tags.map((t) => (
+                <Badge
+                  key={t}
+                  variant="outline"
+                  className="h-7 border-border bg-muted/40 px-3 text-sm text-foreground"
+                >
+                  #{t}
+                </Badge>
+              ))}
+            </div>
+          )}
+
+          <EntityDatasets entityId={id} datasetIds={entity.datasetIds} />
+
+          <DetailPanel entityType={entity.entityType} detail={detail} />
+
+          {/* count strip */}
+          <div
+            className={cn(
+              "grid gap-px overflow-hidden rounded-xl border border-border bg-border",
+              stats.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"
+            )}
+          >
+            {stats.map((s) => (
+              <Link
+                key={s.label}
+                href={s.href}
+                className="group flex items-center gap-3 bg-card px-4 py-3 transition-colors hover:bg-primary/5"
+              >
+                <s.Icon
+                  size={18}
+                  className="shrink-0 text-primary/60 transition-colors group-hover:text-primary"
+                />
+                <div className="min-w-0">
+                  <div className="text-lg font-semibold text-foreground">
+                    {s.value.toLocaleString()}
+                  </div>
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-primary">
+                    {s.label}
+                  </div>
+                </div>
+              </Link>
             ))}
           </div>
-        )}
-
-        <EntityDatasets entityId={id} datasetIds={entity.datasetIds} />
-
-        <DetailPanel
-          entityType={entity.entityType}
-          detail={detail}
-        />
-
-        {/* count strip */}
-        <div
-          className={cn(
-            "grid gap-px overflow-hidden rounded-xl border border-border bg-border",
-            stats.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"
-          )}
-        >
-          {stats.map((s) => (
-            <Link
-              key={s.label}
-              href={s.href}
-              className="group flex items-center gap-3 bg-card px-4 py-3 transition-colors hover:bg-primary/5"
-            >
-              <s.Icon
-                size={18}
-                className="shrink-0 text-primary/60 transition-colors group-hover:text-primary"
-              />
-              <div className="min-w-0">
-                <div className="text-lg font-semibold text-foreground">
-                  {s.value.toLocaleString()}
-                </div>
-                <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-primary">
-                  {s.label}
-                </div>
-              </div>
-            </Link>
-          ))}
         </div>
-      </div>
 
-      <div className="mt-8 flex flex-col gap-10">
-        <EntityMergePanel entity={entity} />
-        {!isSelector && <EntitySelectorProposals entityId={id} entityName={entity.displayName} />}
+        <div className="mt-8 flex flex-col gap-10">
+          <EntityMergePanel entity={entity} />
+          {!isSelector && (
+            <EntitySelectorProposals
+              entityId={id}
+              entityName={entity.displayName}
+            />
+          )}
 
-        {entity.entityType === "group" && (
-          <Section
-            id="members"
-            title="Members"
-            icon={<UsersRound size={14} className="text-primary" />}
-          >
-            <GroupMembers entityId={id} />
-          </Section>
-        )}
+          {isSelector && entity.selectorType === "phone" && (
+            <SamePhone entityId={id} />
+          )}
 
-        {!isSelector && (
-          <Section id="names" title="Names in the evidence" icon={<Tags size={14} className="text-primary" />}>
-            <EntityNamesPanel entity={entity} />
-          </Section>
-        )}
-
-        <Section
-          id="relationships"
-          title="Relationships"
-          icon={<Waypoints size={14} className="text-primary" />}
-          action={
-            <Button
-              asChild
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1.5 text-xs font-medium text-primary hover:text-primary"
+          {entity.entityType === "group" && (
+            <Section
+              id="members"
+              title="Members"
+              icon={<UsersRound size={14} className="text-primary" />}
             >
-              <Link href={`/graph?seed=${id}`}>
-                <Network size={13} /> Full graph
-              </Link>
-            </Button>
-          }
-        >
-          <div className="space-y-4">
-            <RelationshipSuggestions entityId={id} />
-            <EntityRelationships entityId={id} />
-            {relatedTotal > 0 && (
-              <EntityGraph focusEntityId={id} depth={1} compact />
-            )}
-          </div>
-        </Section>
+              <GroupMembers entityId={id} />
+            </Section>
+          )}
 
-        {!isSelector && (
+          {!isSelector && (
+            <Section
+              id="names"
+              title="Names in the evidence"
+              icon={<Tags size={14} className="text-primary" />}
+            >
+              <EntityNamesPanel entity={entity} />
+            </Section>
+          )}
+
           <Section
-            id="selectors"
-            title="Selectors"
-            icon={<Fingerprint size={14} className="text-primary" />}
+            id="relationships"
+            title="Relationships"
+            icon={<Waypoints size={14} className="text-primary" />}
+            action={
+              <Button
+                asChild
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 text-xs font-medium text-primary hover:text-primary"
+              >
+                <Link href={`/graph?seed=${id}`}>
+                  <Network size={13} /> Full graph
+                </Link>
+              </Button>
+            }
           >
-            <EntitySelectorsPanel entityId={id} />
+            <div className="space-y-4">
+              <RelationshipSuggestions entityId={id} />
+              <EntityRelationships entityId={id} />
+              {relatedTotal > 0 && (
+                <EntityGraph focusEntityId={id} depth={1} compact />
+              )}
+            </div>
           </Section>
-        )}
 
-        {/* CommentSection renders its own "Comments" header -- no Section
+          {!isSelector && (
+            <Section
+              id="selectors"
+              title="Selectors"
+              icon={<Fingerprint size={14} className="text-primary" />}
+            >
+              <EntitySelectorsPanel entityId={id} />
+            </Section>
+          )}
+
+          {/* CommentSection renders its own "Comments" header -- no Section
             wrapper, or the heading shows twice. */}
-        <section id="comments" className="scroll-mt-20">
-          <div className="rounded-2xl border border-border bg-muted/40 p-5 backdrop-blur-2xl">
-            <CommentSection commentableType="entity" commentableId={id} />
-          </div>
-        </section>
-      </div>
+          <section id="comments" className="scroll-mt-20">
+            <div className="rounded-2xl border border-border bg-muted/40 p-5 backdrop-blur-2xl">
+              <CommentSection commentableType="entity" commentableId={id} />
+            </div>
+          </section>
+        </div>
       </div>
 
       <EditEntityDialog
@@ -354,15 +380,9 @@ function DetailPanel({
     const lon = g("longitude");
     return (
       <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-        <DetailRow
-          label="Address"
-          value={g("addressText") as string}
-        />
+        <DetailRow label="Address" value={g("addressText") as string} />
         <DetailRow label="Country" value={detail?.country as string} />
-        <DetailRow
-          label="Admin area"
-          value={g("adminArea") as string}
-        />
+        <DetailRow label="Admin area" value={g("adminArea") as string} />
         {lat != null && lon != null && (
           <DetailRow
             label="Coordinates"
@@ -388,9 +408,30 @@ function DetailPanel({
           label="Kind"
           value={humanize((g("kind") as string | undefined) ?? "")}
         />
-        <DetailRow label="Platform" value={humanize((g("platform") as string | undefined) ?? "")} />
+        <DetailRow
+          label="Platform"
+          value={humanize((g("platform") as string | undefined) ?? "")}
+        />
         <DetailRow label="Identifier" value={g("key") as string} />
         <DetailRow label="Description" value={g("description") as string} />
+      </div>
+    );
+  }
+  if (entityType === "vehicle") {
+    return (
+      <div className="rounded-lg border border-border/60 bg-background/40 p-3">
+        <DetailRow label="Make" value={g("make") as string} />
+        <DetailRow label="Model" value={g("model") as string} />
+        <DetailRow
+          label="Year"
+          value={g("year") != null ? String(g("year")) : ""}
+        />
+        <DetailRow label="Colour" value={g("color") as string} />
+        <DetailRow
+          label="Body type"
+          value={humanize((g("bodyType") as string | undefined) ?? "")}
+        />
+        <DetailRow label="VIN" value={g("vin") as string} />
       </div>
     );
   }
@@ -401,15 +442,9 @@ function DetailPanel({
           label="Kind"
           value={humanize((g("selectorType") as string | undefined) ?? "")}
         />
-        <DetailRow
-          label="Normalized"
-          value={g("normalizedValue") as string}
-        />
+        <DetailRow label="Normalized" value={g("normalizedValue") as string} />
         <DetailRow label="Raw" value={g("rawValue") as string} />
-        <DetailRow
-          label="Region"
-          value={g("regionHint") as string}
-        />
+        <DetailRow label="Region" value={g("regionHint") as string} />
       </div>
     );
   }

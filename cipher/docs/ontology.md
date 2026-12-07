@@ -7,15 +7,16 @@ registry and this page together. How the layer works is [entities.md](entities.m
 
 ## 1. Entity types
 
-Every entity is a thin `entity` node plus one detail row ([entities.md](entities.md) §1).
+Every entity is an `entity` row (the shared fields) plus, for most types, one detail row with its own fields ([entities.md](entities.md) §1).
 
 | Type | Detail | Mention attributes | Selectors it may own |
 |---|---|---|---|
-| `person` | `person` (name, aliases, `date_of_birth`, `sex`, faces) | `name`, `alias`, `date_of_birth`, `nationality` | phone, email, passport, national_id, iban, bank_card, social_handle, crypto_address |
+| `person` | `person` (`date_of_birth`, `sex`; faces point at it) | `name`, `alias`, `date_of_birth`, `nationality` | phone, email, passport, national_id, iban, bank_card, social_handle, crypto_address |
 | `organization` | `legal_name`, `category`, `parent_id`, `country` | `name`, `alias` | phone, email, iban, bank_card, social_handle, ip, domain |
 | `location` | PostGIS point/geometry, `name`, `category`, `address`, `city`, `admin_area`, `country`, `source` | `name`, `address`, `coordinate` | — |
 | `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes` | `value` | — |
 | `group` | `kind`, `key`, `platform`, `description` | `name` | phone, email, social_handle |
+| `vehicle` | `make`, `model`, `year`, `color`, `body_type`, `vin` | `name` | license_plate |
 
 Shared node fields: `display_name`, `aliases`, `tags`, `notes`, `source` (`extraction` | `manual` |
 `import` | `face_clustering`), `is_verified`, `dataset_id` (found in), `dataset_ids` (visible in).
@@ -63,12 +64,13 @@ Patterns, checksums and cue words live in `analytics/pyselectors`.
 
 | Type | Direction (inverse) | Source → destination | Meaning |
 |---|---|---|---|
-| `has_selector` | directed (`selector_of`) | person, organization, group → selector | uses this identifier; a group is reached at it. Shared selectors are resolution evidence |
+| `has_selector` | directed (`selector_of`) | person, organization, group, vehicle → selector | uses this identifier; a group is reached at it; a vehicle carries this plate. Shared selectors are resolution evidence |
 | `member_of` | directed (`has_member`) | person → organization, group | belongs to |
 | `employed_by` | directed (`employs`) | person → organization | `attributes.role` = title |
 | `sub_org_of` | directed (`has_sub_org`) | organization → organization | a unit under its parent; mirrors `parent_id` |
 | `located_in` | directed (`location_of`) | person, organization, location → location | at or within a place |
-| `owns` | directed (`owned_by`) | person, organization → organization, location | owns a company or property |
+| `owns` | directed (`owned_by`) | person, organization → organization, location, vehicle | owns a company, property or vehicle |
+| `uses` | directed (`used_by`) | person, organization → vehicle | drives or runs a vehicle it may not own (company car, rental) |
 | `emailed` | directed (`emailed_by`) | selector → selector | `weight` = emails; a reply is its own edge back |
 | `called` | directed (`called_by`) | selector → selector | `weight` = calls |
 | `messaged` | directed (`messaged_by`) | selector → selector | `weight` = messages |
@@ -107,3 +109,26 @@ Each extractor label maps to a target and a resolution policy (`ontology.LABEL_T
 ## 5. Extending
 
 See [entities.md](entities.md) §9.
+
+## 6. Why not OWL, RDF or a triple store
+
+The ontology is a code registry over Postgres, not OWL classes in an RDF triple store, on purpose.
+Those standards are for exchanging data with other linked-data systems, inferring facts under an
+open-world assumption, and querying across organisations with SPARQL. None of that is needed today:
+
+- **Nothing to exchange with.** Data moves between CIPHER deployments as deck JSON. A partner that needs
+  RDF, STIX or schema.org would get an **exporter** that maps each type to that vocabulary; storage stays as it is.
+- **The hard problems are evidence, resolution, review and access.** Mentions, review flags and
+  row-level security are rows and columns here. In RDF, provenance on a statement needs reification or
+  RDF-star, and per-dataset access would have to be rebuilt.
+- **Writes are validated under a closed world.** `validate_relationship` rejects an edge with the wrong
+  endpoints, which is SHACL-style checking, not OWL inference. Under OWL's open-world assumption a
+  missing or unexpected fact is *unknown*, not an error.
+- **The little inference needed is code:** inverse names, symmetric edges, `sub_org_of` chains and the
+  `has_selector` roll-up are a few lines in the repositories.
+- **One query engine.** Keyword, vector (pgvector), geographic (PostGIS) and graph filters join in one
+  SQL statement. A triple store would split them.
+- **The LLM reads the registry directly** (`ontology_summary_for_llm`); it doesn't need OWL.
+
+Revisit if a partner requires RDF interchange (write the exporter first), if many inference rules
+are needed (more than a handful of hand-written ones), or if queries must span other organisations' graphs.

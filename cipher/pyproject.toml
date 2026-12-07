@@ -62,6 +62,7 @@ members = [
     "pipelines/cipher-orchestration",
     "backend",
     "analytics/clir",
+    "analytics/pyalpr",
     "analytics/face",
     "analytics/filetyper",
     "analytics/nerd",

@@ -101,7 +101,7 @@ ENTITIES = IndexSpec(
 )
 
 _ROWS = """
-SELECT e.*, (e.person_id IS NOT NULL OR e.location_id IS NOT NULL OR e.source = 'MANUAL') AS is_canonical,
+SELECT e.*, NOT e.is_provisional AS is_canonical,
        s.selector_type, s.selector_subtype, s.normalized_value AS selector_value,
        s.dataset_id AS selector_dataset_id, lower(coalesce(o.country, l.country)) AS country,
        lower(o.category) AS category, p.date_of_birth

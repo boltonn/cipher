@@ -12,10 +12,10 @@ class EnrichmentType(StrEnum):
     IMAGE_EMBEDDING = "image_embedding"
     EXIF_LOCATION = "exif_location"
     CONTACT_EXTRACTION = "contact_extraction"
-    MESSAGE_TRANSLATION = "message_translation"
     FACE_DETECTION = "face_detection"
     FACE_MATCHING = "face_matching"
     FACE_CLUSTERING = "face_clustering"
+    PLATE_DETECTION = "plate_detection"
     TEXT_EXTRACTION = "text_extraction"
     OCR = "ocr"
     TEXT_EMBEDDING = "text_embedding"
@@ -26,6 +26,8 @@ class EnrichmentType(StrEnum):
     SIGNATURE_EXTRACTION = "signature_extraction"
     TABLE_EXTRACTION = "table_extraction"
     TEXT_SUMMARIZATION = "text_summarization"
+    LANGUAGE_DETECTION = "language_detection"
+    TRANSLATION = "translation"
 
 
 # Hard prerequisites: an enrichment reads rows a prior enrichment produces and
@@ -42,6 +44,7 @@ ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
     EnrichmentType.IMAGE_EMBEDDING: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.EXIF_LOCATION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.FACE_DETECTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
+    EnrichmentType.PLATE_DETECTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.CONTACT_EXTRACTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.TABLE_EXTRACTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     # PDFs only: OCR merges scanned pages into the xberg extraction (images need nothing).
@@ -56,6 +59,9 @@ ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
     ),
     EnrichmentType.FACE_MATCHING: (EnrichmentType.FACE_DETECTION,),
     EnrichmentType.FACE_CLUSTERING: (EnrichmentType.FACE_DETECTION,),
+    # Language is detected per chunk, so chunks must exist; translation only sends non-English text.
+    EnrichmentType.LANGUAGE_DETECTION: (EnrichmentType.TEXT_EMBEDDING,),
+    EnrichmentType.TRANSLATION: (EnrichmentType.LANGUAGE_DETECTION,),
 }
 
 
@@ -97,6 +103,9 @@ DEFAULT_FILETYPE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     EnrichmentType.ENTITY_EXTRACTION: ("document", "email", "image"),
     # Opt-in (an LLM call per file): tables are summarized from their sample + column mapping.
     EnrichmentType.TEXT_SUMMARIZATION: ("document", "email", "image", "table"),
+    EnrichmentType.LANGUAGE_DETECTION: ("document", "email", "image"),
+    # Opt-in (GPU model): only text detected as non-English is sent.
+    EnrichmentType.TRANSLATION: ("document", "email", "image"),
 }
 
 

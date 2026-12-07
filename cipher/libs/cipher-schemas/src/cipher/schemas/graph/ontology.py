@@ -28,6 +28,8 @@ class EntityType(StrEnum):
     GROUP = "group"
     """A set of participants with somewhere to send to: a mailing list, chat group, channel, shared
     mailbox, or a set an analyst saved. An organization is a kind of group, stored separately."""
+    VEHICLE = "vehicle"
+    """A car, truck, boat or aircraft; identified by its plate (a selector) or VIN."""
 
 
 class EntitySource(StrEnum):
@@ -175,6 +177,7 @@ class RelationshipType(StrEnum):
     APPEARS_IN_PHOTO_WITH = "appears_in_photo_with"
     CO_MENTION_OF = "co_mention_of"
     OWNS = "owns"
+    USES = "uses"
     PARTICIPANT_IN = "participant_in"
 
 
@@ -186,6 +189,7 @@ class GraphNodeType(StrEnum):
     LOCATION = "location"
     SELECTOR = "selector"
     GROUP = "group"
+    VEHICLE = "vehicle"
     EVENT = "event"
 
 
@@ -366,6 +370,17 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         allowed_selector_types=frozenset({SelectorType.EMAIL, SelectorType.PHONE, SelectorType.SOCIAL_HANDLE}),
         mention_attributes=frozenset({"name"}),
     ),
+    EntityType.VEHICLE: TypeSpec(
+        entity_type=EntityType.VEHICLE,
+        label_singular="vehicle",
+        label_plural="vehicles",
+        description=(
+            "A car, truck, motorbike, boat or aircraft. Make, model, year, colour and VIN are on the vehicle; "
+            "its plate is a `license_plate` selector it `has_selector`."
+        ),
+        allowed_selector_types=frozenset({SelectorType.LICENSE_PLATE}),
+        mention_attributes=frozenset({"name"}),
+    ),
 }
 
 
@@ -380,10 +395,13 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         relationship_type=RelationshipType.HAS_SELECTOR,
         directed=True,
         symmetric=False,
-        allowed_src=_ACTOR_TYPES | {EntityType.GROUP},
+        allowed_src=_ACTOR_TYPES | {EntityType.GROUP, EntityType.VEHICLE},
         allowed_dst=frozenset({EntityType.SELECTOR}),
         inverse_label="selector_of",
-        description="An actor uses this selector (phone/email/passport/...); a group is reached at it (a list address).",
+        description=(
+            "An actor uses this selector (phone/email/passport/...); a group is reached at it (a list address); "
+            "a vehicle carries this plate."
+        ),
     ),
     RelationshipType.MEMBER_OF: RelationshipSpec(
         relationship_type=RelationshipType.MEMBER_OF,
@@ -510,12 +528,21 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         directed=True,
         symmetric=False,
         allowed_src=_ACTOR_TYPES,
-        allowed_dst=frozenset({EntityType.ORGANIZATION, EntityType.LOCATION}),
+        allowed_dst=frozenset({EntityType.ORGANIZATION, EntityType.LOCATION, EntityType.VEHICLE}),
         inverse_label="owned_by",
         description=(
-            "A person or organization owns a company or a property. An account or number someone uses is "
-            "`has_selector`."
+            "A person or organization owns a company, a property or a vehicle. An account or number someone uses "
+            "is `has_selector`."
         ),
+    ),
+    RelationshipType.USES: RelationshipSpec(
+        relationship_type=RelationshipType.USES,
+        directed=True,
+        symmetric=False,
+        allowed_src=_ACTOR_TYPES,
+        allowed_dst=frozenset({EntityType.VEHICLE}),
+        inverse_label="used_by",
+        description="A person drives, or an organization runs, a vehicle it may not own (a company car, a rental).",
     ),
 }
 
@@ -528,17 +555,19 @@ PARTICIPANT_IN_DESCRIPTION = (
 )
 
 # Worked examples for the docs page and docs/ontology.md: (source, source type, destination, destination type, note).
-_P, _O, _L, _S, _G, _E = (
+_P, _O, _L, _S, _G, _V, _E = (
     GraphNodeType.PERSON,
     GraphNodeType.ORGANIZATION,
     GraphNodeType.LOCATION,
     GraphNodeType.SELECTOR,
     GraphNodeType.GROUP,
+    GraphNodeType.VEHICLE,
     GraphNodeType.EVENT,
 )
 RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, str, GraphNodeType, str | None], ...]] = {
     RelationshipType.HAS_SELECTOR: (
         ("Nick Bolton", _P, "nbolton04@gmail.com", _S, None),
+        ("White Toyota Hilux", _V, "A123BC77", _S, "the plate it carries"),
         ("Acme Alumni", _G, "alumni@lists.acme.com", _S, "a mailing list is reached at its list address"),
     ),
     RelationshipType.MEMBER_OF: (("Nick Bolton", _P, "Acme Alumni", _G, "posts to the list"),),
@@ -554,7 +583,9 @@ RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, st
     RelationshipType.OWNS: (
         ("Acme Holdings", _O, "Acme HQ, Sheikh Zayed Rd", _L, "owns the building"),
         ("Nick Bolton", _P, "Bolton Consulting LLC", _O, "owns the company"),
+        ("Sara Karim", _P, "Sara's Range Rover", _V, "registered owner"),
     ),
+    RelationshipType.USES: (("Nick Bolton", _P, "White Toyota Hilux", _V, "drives the company car"),),
     RelationshipType.EMAILED: (("nbolton04@gmail.com", _S, "sara@dell.com", _S, "40 emails"),),
     RelationshipType.CALLED: (("+971 50 123 4567", _S, "+44 7700 900123", _S, "3 calls"),),
     RelationshipType.MESSAGED: (("@nbolton", _S, "@skarim", _S, "120 messages"),),
@@ -573,6 +604,7 @@ ENTITY_EXAMPLES: dict[EntityType, tuple[str, ...]] = {
     EntityType.LOCATION: ("Acme HQ, Sheikh Zayed Rd", "Dubai", "25.197, 55.274"),
     EntityType.SELECTOR: ("nbolton04@gmail.com", "+971 50 123 4567", "DE89 3704 0044 0532 0130 00"),
     EntityType.GROUP: ("Acme Alumni mailing list", "Family WhatsApp group"),
+    EntityType.VEHICLE: ("White Toyota Hilux", "Sara's Range Rover"),
 }
 
 # Co-occurrence edges that should not be walked by default relationship traversal,

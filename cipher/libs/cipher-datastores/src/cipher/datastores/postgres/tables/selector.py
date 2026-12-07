@@ -52,6 +52,12 @@ class SelectorTable(Base):
     )
 
     __table_args__ = (
+        # A national number (`2158952372`) finds the same phone written with its country code (`+12158952372`).
+        Index(
+            "ix_selector_phone_suffix",
+            text("reverse(normalized_value) text_pattern_ops"),
+            postgresql_where=text("selector_type = 'PHONE'"),
+        ),
         Index(
             "uq_selector_dataset_type_value",
             "dataset_id",

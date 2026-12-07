@@ -6,8 +6,9 @@ Type-specific detail lives in a 1:1 detail row (`organization`, `location`,
 """
 
 from datetime import date, datetime
+from typing import Any
 
-from pydantic import Field, SerializationInfo, computed_field, field_serializer, field_validator
+from pydantic import Field, SerializationInfo, field_serializer, field_validator
 
 from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum, camelize_keys
 from cipher.schemas._base.common import PageParams, PaginatedResponse, SortOrder
@@ -96,6 +97,10 @@ class EntityMergeRequest(BaseModel):
     """Auto-created entities to fold into the path entity."""
 
     source_ids: list[str] = Field(min_length=1, max_length=100)
+    choices: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Value to keep per conflicting person field (`dateOfBirth`, `sex`), after a 409 `mergeConflict`",
+    )
 
 
 class UnresolveNameRequest(BaseModel):
@@ -112,7 +117,10 @@ class Entity(EntityBase):
         default_factory=list, description="Every dataset or deck it belongs to; a member of any one can see it"
     )
     display_name_normalized: str = Field(description="Case/diacritic-folded display_name for fuzzy match")
-    person_id: str | None = Field(default=None, description="Bridge to the legacy person table, if any")
+    is_provisional: bool = Field(
+        default=False, description="Auto-created by the resolver, not yet merged into another entity or promoted"
+    )
+    person_id: str | None = Field(default=None, description="The person row (same id) for a person entity")
     location_id: str | None = Field(default=None, description="Bridge to the location table, if any")
     selector_type: SelectorType | None = Field(
         default=None, description="Broad selector family; only set for entity_type=selector"
@@ -124,16 +132,6 @@ class Entity(EntityBase):
     date_updated: datetime
 
     model_config = {"from_attributes": True}
-
-    @computed_field
-    @property
-    def is_provisional(self) -> bool:
-        """Minted by the resolver, not yet merged or promoted (mirrors SQL `is_canonical_entity`)."""
-        return (
-            self.entity_type in NAME_ENTITY_TYPES
-            and self.source != EntitySource.MANUAL
-            and not (self.person_id or self.location_id)
-        )
 
 
 class EntitySummary(BaseModel):

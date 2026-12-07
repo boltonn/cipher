@@ -1,11 +1,8 @@
-"""Shared logic for folding one entity id into another.
+"""The one merge: fold an entity into another, whatever its type.
 
-`PostgresPersonRepository.merge_persons` and `PostgresEntityRepository.merge_entities`
-both need to move every row keyed on an entity id (a person's shared-id bridge
-node counts) onto the surviving id, dropping rows that would self-reference or
-duplicate one the survivor already has. That SQL -- especially the correlated
-de-dupe for the two unique edge triples -- lives here so both callers stay in
-sync.
+`fold_entity` moves every row keyed on the entity id onto the survivor (dropping rows that would
+self-reference or duplicate one it already has), then runs the type's own step: a person's faces,
+face matches, date of birth and sex. Analyst merges, resolution and rekeying all go through it.
 """
 
 from sqlalchemy import and_, delete, literal, or_, select, update
@@ -19,9 +16,15 @@ from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
 from cipher.datastores.postgres.tables.event_participant import EventParticipantTable
+from cipher.datastores.postgres.tables.face import FaceTable
+from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.person import PersonTable
+from cipher.datastores.postgres.utils import normalize_name
+from cipher.schemas._base.exceptions import MergeConflictError
 from cipher.schemas.graph.entity_match import EntityMatchStatus
+from cipher.schemas.graph.ontology import EntityType
+from cipher.schemas.identity.person import UNNAMED_PERSON
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.tag import TagTargetType
 
@@ -70,7 +73,7 @@ async def repoint_entity_references(session: AsyncSession, *, source_id: str, ta
     Covers ``mention``, ``entity_relationship``, ``entity_relationship_candidate``,
     ``entity_match``, ``event_participant`` and ``comment`` (person + entity
     threads). Does **not** touch the ``entity`` row itself or the person-only
-    tables (``face``, ``face_match``) -- the caller owns those and the final
+    tables (``face``, ``face_match``) -- `fold_entity` owns those and the final
     delete. Runs inside the caller's transaction; does not commit. Returns
     per-table repointed counts.
     """
@@ -130,7 +133,7 @@ async def repoint_entity_references(session: AsyncSession, *, source_id: str, ta
 
 
 async def _repoint_tags(session: AsyncSession, *, source_id: str, target_id: str) -> int:
-    """Move the source's tag assignments onto the target and rebuild its tag columns (person mirror included)."""
+    """Move the source's tag assignments onto the target and rebuild its tag columns."""
     tags = PostgresTagRepository(session)
     moved = len(await tags.list_for_target(target_type=TagTargetType.ENTITY, target_id=source_id))
     await tags.retarget(target_type=TagTargetType.ENTITY, source_id=source_id, target_id=target_id)
@@ -208,16 +211,31 @@ async def _repoint_entity_matches(session: AsyncSession, *, source_id: str, targ
     return moved
 
 
-async def fold_entity(session: AsyncSession, *, source_id: str, target_id: str) -> dict[str, int]:
+# One-value person fields: two different values need an analyst's choice.
+PERSON_MERGE_FIELDS = ("date_of_birth", "sex")
+
+
+async def fold_entity(
+    session: AsyncSession,
+    *,
+    source_id: str,
+    target_id: str,
+    choices: dict[str, object] | None = None,
+    keep_target_on_conflict: bool = False,
+) -> dict[str, int]:
     """Fold entity ``source_id`` into ``target_id``: repoint, keep its names and datasets, delete it.
 
-    The source's display name and aliases join the target's aliases (and its
-    person's, for a person bridge -- `upsert_person_entity` mirrors those), and
-    the target is re-keyed so the next resolution pass matches the old spelling
-    straight to the survivor. Runs in the caller's transaction; does not commit.
+    The source's display name and aliases join the target's aliases and the target is re-keyed, so
+    the next resolution pass matches the old spelling straight to the survivor. Notes are joined
+    and `is_verified` is kept if either was. For a person, faces and face matches move and
+    `date_of_birth` / `sex` are combined: an empty side takes the other's value; two different
+    values need `choices` (an analyst merge) unless `keep_target_on_conflict` (automatic merges,
+    whose scoring already counts a date-of-birth mismatch against them). Runs in the caller's
+    transaction; does not commit.
 
     Raises:
-        ValueError: if the ids are equal or either entity is missing.
+        ValueError: if the ids are equal, either entity is missing, or the types differ.
+        MergeConflictError: two different one-value person fields and no choice for them.
     """
     if source_id == target_id:
         raise ValueError("cannot merge an entity into itself")
@@ -226,28 +244,113 @@ async def fold_entity(session: AsyncSession, *, source_id: str, target_id: str) 
     source, target = by_id.get(source_id), by_id.get(target_id)
     if source is None or target is None:
         raise ValueError(f"entity not found: {source_id if source is None else target_id}")
-    source_names = [source.display_name, *(source.aliases or [])]
+    if source.entity_type != target.entity_type:
+        raise ValueError(f"cannot merge a {source.entity_type} into a {target.entity_type}")
 
+    person_values = (
+        await _person_values(
+            session,
+            source_id=source_id,
+            target_id=target_id,
+            choices=choices or {},
+            keep_target_on_conflict=keep_target_on_conflict,
+        )
+        if target.entity_type == EntityType.PERSON
+        else None
+    )
+    source_names = [n for n in [source.display_name, *(source.aliases or [])] if n != UNNAMED_PERSON]
     moved = await repoint_entity_references(session, source_id=source_id, target_id=target_id)
+    if person_values is not None:
+        moved |= await _move_faces(session, source_id=source_id, target_id=target_id)
     await session.execute(delete(EntityTable).where(EntityTable.id == source_id))
 
-    aliases = _merged_aliases(target.display_name, [*(target.aliases or []), *source_names])
-    dataset_ids = list(dict.fromkeys([*target.dataset_ids, *source.dataset_ids]))
+    display_name = target.display_name
+    if display_name == UNNAMED_PERSON and source_names:
+        display_name, source_names = source_names[0], source_names[1:]
+    aliases = _merged_aliases(display_name, [*(target.aliases or []), *source_names])
     await session.execute(
-        update(EntityTable).where(EntityTable.id == target_id).values(aliases=aliases, dataset_ids=dataset_ids)
+        update(EntityTable)
+        .where(EntityTable.id == target_id)
+        .values(
+            display_name=display_name,
+            display_name_normalized=normalize_name(display_name),
+            aliases=aliases,
+            dataset_ids=list(dict.fromkeys([*target.dataset_ids, *source.dataset_ids])),
+            notes="\n\n".join(n for n in [target.notes, source.notes] if n) or None,
+            is_verified=target.is_verified or source.is_verified,
+        )
     )
-    if target.person_id:
-        person = await session.get(PersonTable, target.person_id)
-        if person is not None:
-            person.aliases = _merged_aliases(person.name or target.display_name, [*person.aliases, *source_names])
+    if person_values:
+        await session.execute(update(PersonTable).where(PersonTable.id == target_id).values(**person_values))
     await refresh_entity_name_keys(
         session,
         entity_id=target_id,
         entity_type=target.entity_type,
-        display_name=target.display_name,
+        display_name=display_name,
         aliases=aliases,
     )
     return moved
+
+
+async def _person_values(
+    session: AsyncSession,
+    *,
+    source_id: str,
+    target_id: str,
+    choices: dict[str, object],
+    keep_target_on_conflict: bool,
+) -> dict[str, object]:
+    """The survivor's one-value person fields, or `MergeConflictError` when an analyst must choose."""
+    people = {
+        p.id: p
+        for p in (
+            await session.execute(select(PersonTable).where(PersonTable.id.in_([source_id, target_id])))
+        ).scalars()
+    }
+    target, source = people.get(target_id), people.get(source_id)
+    values, conflicts = {}, []
+    for field in PERSON_MERGE_FIELDS:
+        mine = getattr(target, field) if target else None
+        theirs = getattr(source, field) if source else None
+        if field in choices:
+            values[field] = choices[field]
+        elif mine is None and theirs is not None:
+            values[field] = theirs
+        elif mine is not None and theirs is not None and mine != theirs and not keep_target_on_conflict:
+            conflicts.append({"field": field, "target_value": _plain(mine), "source_value": _plain(theirs)})
+    if conflicts:
+        raise MergeConflictError(conflicts)
+    return values
+
+
+def _plain(value: object) -> str:
+    """A conflict value as the wire shows it (ISO date, enum value)."""
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return getattr(value, "value", str(value))
+
+
+async def _move_faces(session: AsyncSession, *, source_id: str, target_id: str) -> dict[str, int]:
+    """Move a person's faces and face matches; moved faces lose their representative / primary flags."""
+    faces = (
+        await session.execute(
+            update(FaceTable)
+            .where(FaceTable.person_id == source_id)
+            .values(person_id=target_id, is_representative=False, is_primary=False)
+        )
+    ).rowcount or 0
+    await session.execute(
+        delete(FaceMatchTable).where(
+            FaceMatchTable.person_id == source_id,
+            FaceMatchTable.face_id.in_(select(FaceMatchTable.face_id).where(FaceMatchTable.person_id == target_id)),
+        )
+    )
+    matches = (
+        await session.execute(
+            update(FaceMatchTable).where(FaceMatchTable.person_id == source_id).values(person_id=target_id)
+        )
+    ).rowcount or 0
+    return {"faces": faces, "face_matches": matches}
 
 
 def _merged_aliases(display_name: str, names: list[str]) -> list[str]:

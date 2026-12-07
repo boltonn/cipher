@@ -670,6 +670,19 @@ class PostgresEnrichmentRepository:
         await self.session.flush()
         return len(file_ids)
 
+    async def requeue_dataset(self, dataset_id: str, enrichment_type: EnrichmentType) -> int:
+        """Put every row of `enrichment_type` in a dataset back to PENDING, e.g. to re-run after a model change."""
+        result = await self.session.execute(
+            update(EnrichmentTable)
+            .where(
+                EnrichmentTable.enrichable_type == EnrichableType.FILE,
+                EnrichmentTable.enrichment_type == enrichment_type,
+                EnrichmentTable.enrichable_id.in_(select(FileTable.id).where(FileTable.dataset_id == dataset_id)),
+            )
+            .values(status=ProcessingStatus.PENDING, retry_count=0, error_message=None, date_updated=datetime.now(UTC))
+        )
+        return result.rowcount
+
     async def requeue(self, file_ids: list[str], enrichment_type: EnrichmentType, create_missing: bool = False) -> int:
         """Put these files' `enrichment_type` rows back to PENDING (fresh retries), e.g. after their text changed.
 

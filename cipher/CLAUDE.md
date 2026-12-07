@@ -60,6 +60,13 @@ packages/
 - **cipher-datastores** — `AsyncEngine`/`AsyncSession` setup, base repository classes with Postgres and Elasticsearch implementations
 - **cipher-utils** — settings base class, FastAPI middleware (structured logging, CORS, exception handlers)
 
+### Integration notes
+
+When a feature is built (or changes shape), write or update `docs/integration/<feature>.md` in the
+format in `docs/integration/README.md`: what to copy, what changed in existing files, migrations,
+config, order and checks, so the feature can be ported into another copy of CIPHER that shares no git
+history. A design that isn't built gets a short "design only" note.
+
 ### Terminology
 
 `docs/glossary.md` is the canonical vocabulary — one term, one meaning across schemas, tables, API, CLI, frontend, and docs. Use those words exactly (e.g. `filetype_group`, not "content type"); backend `snake_case` ↔ frontend `camelCase` is the only permitted variation. Add a term there the first time it needs defending.

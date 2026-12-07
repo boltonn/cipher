@@ -780,8 +780,7 @@ WITH short AS (
       AND (m.entity_type IS NULL OR m.entity_type = 'PERSON')
       AND position(' ' IN m.normalized_value) = 0 AND length(m.normalized_value) > 1
       AND (m.entity_id IS NULL OR (
-            e.entity_type = 'PERSON' AND e.person_id IS NULL AND e.location_id IS NULL
-            AND e.source <> 'MANUAL' AND position(' ' IN e.display_name_normalized) = 0))
+            e.entity_type = 'PERSON' AND e.is_provisional AND position(' ' IN e.display_name_normalized) = 0))
 ),
 fuller AS (
     SELECT DISTINCT m.file_id, m.surface_text, m.entity_id

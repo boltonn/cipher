@@ -1,7 +1,7 @@
 """Table mapping: how a tabular file's columns map onto the ontology (column types, entity slots, edges).
 
 Produced by `analytics/pytabular`, edited and verified by an analyst, consumed by the
-(later) emit step. See docs/tabular-mapping.md.
+(later) emit step. See analytics/pytabular/README.md.
 """
 
 from datetime import datetime

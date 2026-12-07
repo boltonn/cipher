@@ -97,9 +97,7 @@ _UNRESOLVED_COUNTS = text(
 )
 _ENTITIES = text(
     """
-    SELECT id, entity_type, display_name, is_verified,
-           (person_id IS NULL AND location_id IS NULL AND source <> 'MANUAL' AND entity_type <> 'SELECTOR')
-             AS is_provisional
+    SELECT id, entity_type, display_name, is_verified, is_provisional
     FROM entity WHERE id = ANY(CAST(:ids AS text[]))
     """
 )
@@ -220,11 +218,17 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
                 directed=True,
                 source=RelationshipSource.EXTRACTION,
                 attributes={"role": decision.role} if decision.role else {},
+                reviewed_by=reviewed_by,
+                date_reviewed=datetime.now(UTC),
             )
             await self.session.execute(
                 insert.on_conflict_do_update(
                     constraint="uq_entity_relationship_triple",
-                    set_={"attributes": EntityRelationshipTable.attributes.op("||")(insert.excluded.attributes)},
+                    set_={
+                        "attributes": EntityRelationshipTable.attributes.op("||")(insert.excluded.attributes),
+                        "reviewed_by": insert.excluded.reviewed_by,
+                        "date_reviewed": insert.excluded.date_reviewed,
+                    },
                 )
             )
         await self._mark_reviewed(decision.mention_relationship_ids, is_accepted=True, reviewed_by=reviewed_by)

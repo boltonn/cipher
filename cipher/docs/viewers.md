@@ -47,9 +47,24 @@ open.
 
 ## 3. Tables
 
-`/tables/{sha256}`: the spreadsheet with its column mapping drawn on it (entity bands, type chips,
-relationship chips, Verify). Reached from the file viewer ("Open table") or the file page ("Table
-view"). Details: [tabular-mapping.md](tabular-mapping.md) §3.
+`/tables/{sha256}`: the spreadsheet with its column mapping drawn on it, where an analyst edits and
+verifies the mapping before `cipher emit-tables` writes anything. Reached from the file viewer ("Open
+table") or the file page ("Table view"); `?datasetId=` when the same file is in several datasets. How
+columns are typed and how a verified mapping becomes mentions and edges:
+[`analytics/pytabular`](../analytics/pytabular/README.md).
+
+- **Entity bands over the headers**: each group of columns that makes one entity per row (`sender`,
+  `receiver`, …) in that entity type's colour.
+- **A type chip on every header**: dashed amber = model proposal not yet verified, entity colour = set
+  by you or verified, ghost = `other`. A thin bar under each header shows the fit rate.
+- **Clicking a chip** opens the mention-review style popover: a type search grouped by entity, the
+  amber "Detected" evidence per detector, the fit rate with failing cells, and the role (which moves a
+  column into another entity).
+- **The toolbar**: relationship chips (`sender → Paid → receiver`; click to change the verb or switch it
+  off; "+ Relationship"), "N files share this layout", and Verify.
+
+Your edits are locked (`decision_source = user`); the rest is re-evaluated around them on the stored
+sample, so feedback is instant.
 
 ## 4. Images and faces
 

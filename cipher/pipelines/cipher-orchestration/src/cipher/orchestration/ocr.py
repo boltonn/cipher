@@ -3,7 +3,8 @@
 jina-ocr-v1 (pyvllm's `ocr` model, GPU) by default, or Indra OCR in-process on CPU (`--engine indra`).
 
 Runs after `extract-text`. PDFs keep their xberg extraction for pages with a real
-text layer; only pages pdfium finds (near) empty go to the model, and the result
+text layer; only pages pdfium finds (near) empty, or with right-to-left text stored backwards
+(`pyocr.pages.unreadable_pages`), go to the model, and the result
 is merged page-by-page into the same `ExtractedText` row (`metadata.ocr_pages`
 records which pages are OCR'd). Images get a new row. Either way `prechunked`
 carries one span per page so chunks keep real page numbers.
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from loguru import logger
 from pyocr.capabilities import IMAGE_FILETYPES, PDF_FILETYPES, SUPPORTED_FILETYPES
-from pyocr.pages import DEFAULT_MIN_CHARS, scanned_pages
+from pyocr.pages import DEFAULT_MIN_CHARS, unreadable_pages
 from pyocr.schemas import OcrRequest, OcrResponse
 from tqdm import tqdm
 
@@ -80,6 +81,9 @@ _TEXT_CONSUMERS = (
     EnrichmentType.EVENT_EXTRACTION,
     EnrichmentType.RELATIONSHIP_EXTRACTION,
 )
+
+# Steps that overwrite rather than append, so they simply run again over the new text.
+_RERUNNABLE_TEXT_CONSUMERS = (EnrichmentType.LANGUAGE_DETECTION, EnrichmentType.TRANSLATION)
 
 
 @dataclass
@@ -251,7 +255,7 @@ async def _ocr_file(
             return None
         pages = None
         if file_resource["filetype"] in PDF_FILETYPES and not force:
-            pages = await asyncio.to_thread(scanned_pages, path, min_chars)
+            pages = await asyncio.to_thread(unreadable_pages, path, min_chars)
             if not pages:
                 return None
         response = await client.ocr(path, OcrRequest(pages=pages, figures=figures))
@@ -292,7 +296,8 @@ def _copy_for(
 async def _write(session: "AsyncSession", extracted: ExtractedTextCreate, existing: ExtractedText | None) -> bool:
     """Persist OCR text and requeue what reads it. True when older mentions may now be stale.
 
-    A text an analyst corrected is left as it is. Otherwise text always gets re-embedded.
+    A text an analyst corrected is left as it is. Otherwise text always gets re-embedded, and its
+    language detection and translation re-run.
     Mention-producing consumers are only re-run when the
     file had no text before -- they append rows, so re-running over replaced text
     would duplicate mentions; those files are reported instead.
@@ -303,6 +308,8 @@ async def _write(session: "AsyncSession", extracted: ExtractedTextCreate, existi
     await PostgresExtractedTextRepository(session=session).upsert(extracted)
     file_ids = [extracted.file_id]
     await enrichment_repo.requeue(file_ids=file_ids, enrichment_type=EnrichmentType.TEXT_EMBEDDING, create_missing=True)
+    for enrichment_type in _RERUNNABLE_TEXT_CONSUMERS:
+        await enrichment_repo.requeue(file_ids=file_ids, enrichment_type=enrichment_type)
     if not _has_text(existing):
         for enrichment_type in _TEXT_CONSUMERS:
             await enrichment_repo.requeue(file_ids=file_ids, enrichment_type=enrichment_type)

@@ -1,4 +1,4 @@
-"""`pyvllm up|down|status|logs <model>` -- manage the local vLLM models (`llm`, `ocr`)."""
+"""`pyvllm up|down|status|logs <model>` -- manage the local vLLM models (`llm`, `ocr`, `translate`)."""
 
 from typing import Annotated
 

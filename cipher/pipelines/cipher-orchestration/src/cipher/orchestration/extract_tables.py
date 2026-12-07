@@ -1,6 +1,6 @@
 """Tabular files -> table mappings -> (once verified) mentions, locations and edges.
 
-Two passes, both re-runnable (docs/tabular-mapping.md):
+Two passes, both re-runnable (analytics/pytabular/README.md):
 
 * `map_tables_workflow` profiles every csv/tsv/xlsx/xls/ods/parquet/json(l) file,
   records each sheet's layout on `file.table_sheets`, and stores one proposed

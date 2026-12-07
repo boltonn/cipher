@@ -9,6 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { RelationshipEvidenceList } from "@/features/graph/components/relationship-evidence";
 import {
   useEntityRelatedInfinite,
   useRelationshipSuggestions,
@@ -24,7 +25,7 @@ import {
   type TraversalDirection,
 } from "@/features/entities/types";
 import { cn, humanize } from "@/lib/utils";
-import { Check, Loader2, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Loader2, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -102,50 +103,13 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
       </div>
 
       <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
-        {rows.map((r, i) => {
-          const meta = ENTITY_TYPE_META[r.entity.entityType];
-          const rawRole =
-            typeof r.attributes?.role === "string" ? r.attributes.role : null;
-          const role = rawRole
-            ? r.direction === "in"
-              ? (FAMILY_ROLE_INVERSE[rawRole] ?? rawRole)
-              : rawRole
-            : null;
-          return (
-            <li key={`${r.entity.id}-${i}`}>
-              <Link
-                href={`/entities/${r.entity.id}`}
-                className="flex items-center gap-2.5 px-3 py-2 text-xs transition-colors hover:bg-muted/30"
-              >
-                <meta.Icon
-                  size={13}
-                  className={cn("shrink-0", meta.textClass)}
-                />
-                <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                  {r.entity.displayName}
-                </span>
-                <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground">
-                  {r.direction === "in" ? "← " : ""}
-                  {role ?? humanize(r.relationshipType)}
-                </span>
-                {typeof r.weight === "number" && (
-                  <span
-                    className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground"
-                    title="messages exchanged"
-                  >
-                    {r.weight.toLocaleString()}
-                  </span>
-                )}
-                {typeof r.mentionCount === "number" &&
-                  r.entity.entityType === "selector" && (
-                    <span className="shrink-0 text-[11px] text-muted-foreground">
-                      {r.mentionCount.toLocaleString()} mentions
-                    </span>
-                  )}
-              </Link>
-            </li>
-          );
-        })}
+        {rows.map((r, i) => (
+          <RelatedRow
+            key={`${r.entity.id}-${r.relationshipType}-${i}`}
+            row={r}
+            entityId={entityId}
+          />
+        ))}
       </ul>
 
       {hasNextPage && (
@@ -164,6 +128,85 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
         </div>
       )}
     </div>
+  );
+}
+
+type RelatedRowData = NonNullable<
+  ReturnType<typeof useEntityRelatedInfinite>["data"]
+>["pages"][number]["data"][number];
+
+/** One neighbour; the chevron opens the evidence behind the relationship. */
+function RelatedRow({
+  row: r,
+  entityId,
+}: {
+  row: RelatedRowData;
+  entityId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const meta = ENTITY_TYPE_META[r.entity.entityType];
+  const rawRole =
+    typeof r.attributes?.role === "string" ? r.attributes.role : null;
+  const role = rawRole
+    ? r.direction === "in"
+      ? (FAMILY_ROLE_INVERSE[rawRole] ?? rawRole)
+      : rawRole
+    : null;
+  const hasEvidence = !DERIVED_RELATIONSHIPS.includes(r.relationshipType);
+  return (
+    <li>
+      <div className="flex items-center transition-colors hover:bg-muted/30">
+        <Link
+          href={`/entities/${r.entity.id}`}
+          className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-xs"
+        >
+          <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+            {r.entity.displayName}
+          </span>
+          <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground">
+            {r.direction === "in" ? "← " : ""}
+            {role ?? humanize(r.relationshipType)}
+          </span>
+          {typeof r.weight === "number" && (
+            <span
+              className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground"
+              title="messages exchanged"
+            >
+              {r.weight.toLocaleString()}
+            </span>
+          )}
+          {typeof r.mentionCount === "number" &&
+            r.entity.entityType === "selector" && (
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {r.mentionCount.toLocaleString()} mentions
+              </span>
+            )}
+        </Link>
+        {hasEvidence && (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={open ? "Hide evidence" : "Show evidence"}
+            title="Evidence"
+            className="shrink-0 px-2.5 py-2 text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDown
+              size={14}
+              className={cn("transition-transform", open && "rotate-180")}
+            />
+          </button>
+        )}
+      </div>
+      {open && (
+        <RelationshipEvidenceList
+          srcEntityId={r.direction === "in" ? r.entity.id : entityId}
+          dstEntityId={r.direction === "in" ? entityId : r.entity.id}
+          relationshipType={r.relationshipType}
+          className="border-t border-border/60 bg-muted/10 px-3 py-2"
+        />
+      )}
+    </li>
   );
 }
 

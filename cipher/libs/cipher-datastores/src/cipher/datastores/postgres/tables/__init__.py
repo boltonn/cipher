@@ -23,6 +23,7 @@ from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_name_key import EntityNameKeyTable
 from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.organization import OrganizationTable
+from cipher.datastores.postgres.tables.vehicle import VehicleTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
@@ -39,6 +40,7 @@ from cipher.datastores.postgres.tables.comment import CommentTable
 from cipher.datastores.postgres.tables.dataset_profile import DatasetProfileTable
 from cipher.datastores.postgres.tables.search import SearchTable
 from cipher.datastores.postgres.tables.table_mapping import TableMappingTable
+from cipher.datastores.postgres.tables.translation import TranslationTable
 
 __all__ = [
     "FileTable",
@@ -59,6 +61,7 @@ __all__ = [
     "EntityNameKeyTable",
     "GroupTable",
     "OrganizationTable",
+    "VehicleTable",
     "LocationTable",
     "SelectorTable",
     "MentionTable",
@@ -74,4 +77,5 @@ __all__ = [
     "DatasetProfileTable",
     "SearchTable",
     "TableMappingTable",
+    "TranslationTable",
 ]

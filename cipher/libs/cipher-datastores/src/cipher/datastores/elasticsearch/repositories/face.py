@@ -65,20 +65,20 @@ FACES = IndexSpec(
 _ROWS = """
 SELECT f.*, f.embedding::real[] AS embedding_values,
        least((f.bounding_box->>'width')::float * i.width, (f.bounding_box->>'height')::float * i.height) AS min_size,
-       first.uri, first.mime_type, p.is_verified, p.name AS person_name,
-       top.person_id AS candidate_person_id, cp.name AS candidate_person_name,
+       first.uri, first.mime_type, p.is_verified, nullif(p.display_name, 'Unnamed Person') AS person_name,
+       top.person_id AS candidate_person_id, nullif(cp.display_name, 'Unnamed Person') AS candidate_person_name,
        (SELECT coalesce(array_agg(DISTINCT dataset_id), '{}') FROM file WHERE sha256 = f.image_id) AS dataset_ids,
        (SELECT coalesce(array_agg(DISTINCT person_id), '{}') FROM face_match
         WHERE face_id = f.id AND status = 'PENDING') AS pending_person_ids
 FROM face f
 JOIN image i ON i.id = f.image_id
 LEFT JOIN LATERAL (SELECT uri, mime_type FROM file WHERE sha256 = f.image_id ORDER BY id LIMIT 1) first ON true
-LEFT JOIN person p ON p.id = f.person_id
+LEFT JOIN entity p ON p.id = f.person_id
 LEFT JOIN LATERAL (
     SELECT person_id FROM face_match WHERE face_id = f.id AND status = 'PENDING'
     ORDER BY similarity_score DESC, id LIMIT 1
 ) top ON true
-LEFT JOIN person cp ON cp.id = top.person_id
+LEFT JOIN entity cp ON cp.id = top.person_id
 WHERE f.id = ANY(:ids)
 """
 
@@ -128,10 +128,10 @@ FACE_PROJECTION = Projection(
         "SELECT f.id FROM face f JOIN image i ON i.id = f.image_id WHERE i.date_updated > :since",
         "SELECT f.id FROM face f JOIN file fi ON fi.sha256 = f.image_id WHERE fi.date_updated > :since",
         "SELECT face_id FROM face_match WHERE date_updated > :since",
-        "SELECT f.id FROM face f JOIN person p ON p.id = f.person_id WHERE p.date_updated > :since "
-        "UNION SELECT m.face_id FROM face_match m JOIN person p ON p.id = m.person_id WHERE p.date_updated > :since",
+        "SELECT f.id FROM face f JOIN entity e ON e.id = f.person_id WHERE e.date_updated > :since "
+        "UNION SELECT m.face_id FROM face_match m JOIN entity e ON e.id = m.person_id WHERE e.date_updated > :since",
     ),
-    tables=frozenset({"face", "image", "file", "face_match", "person"}),
+    tables=frozenset({"face", "image", "file", "face_match", "entity"}),
 )
 
 

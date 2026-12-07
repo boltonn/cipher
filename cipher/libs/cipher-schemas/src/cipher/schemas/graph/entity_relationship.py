@@ -69,6 +69,8 @@ class EntityRelationship(EntityRelationshipBase):
     id: str
     date_created: datetime
     date_updated: datetime
+    reviewed_by: str | None = Field(default=None, description="The analyst who added, edited or accepted it")
+    date_reviewed: datetime | None = Field(default=None)
 
     model_config = {"from_attributes": True}
 
@@ -243,3 +245,43 @@ class RelationshipUpdate(BaseModel):
 
     relationship_type: RelationshipType | None = Field(default=None)
     weight: float | None = Field(default=None, ge=0)
+
+
+class RelationshipEvidenceKind(StrEnum):
+    """What one piece of a relationship's evidence is."""
+
+    EXTRACTED = "extracted"  # an extractor or an analyst related two spans of one text
+    EMAIL = "email"  # an email from one end's address to the other's
+    SAME_FIELD = "same_field"  # a name and an identifier in one email header, contact card or email signature
+    TABLE = "table"  # rows of a mapped table
+    PHOTO = "photo"  # a photo both people's faces are in
+    SUGGESTION = "suggestion"  # an accepted suggestion
+    ANALYST = "analyst"  # an analyst added or edited the relationship
+
+
+class RelationshipEvidenceParameters(PageParams):
+    """One relationship's evidence: the two ends as drawn (an owner stands for the addresses it owns)."""
+
+    src_entity_id: str
+    dst_entity_id: str
+    relationship_type: RelationshipType
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class RelationshipEvidence(BaseModel):
+    """One file, photo or decision behind a relationship."""
+
+    kind: RelationshipEvidenceKind
+    file_id: str | None = Field(default=None)
+    title: str | None = Field(default=None, description="Email subject or file name")
+    date_observed: datetime | None = Field(default=None, description="When it happened: sent, taken or decided")
+    snippet: str | None = Field(default=None, description="The sentence an extractor read the relationship from")
+    detail: str | None = Field(default=None, description="Who or what found it: extractor, method, header field")
+    focus_offset: int | None = Field(default=None, description="Character offset of the span to scroll to")
+    reviewer_name: str | None = Field(default=None, description="The analyst who accepted or added it")
+
+
+class PaginatedRelationshipEvidence(PaginatedResponse):
+    """A relationship's evidence, newest first."""
+
+    data: list[RelationshipEvidence]

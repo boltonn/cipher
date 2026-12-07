@@ -6,6 +6,7 @@ export const ENTITY_TYPES = [
   "location",
   "selector",
   "group",
+  "vehicle",
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
@@ -358,11 +359,16 @@ export interface EntityDetail {
   rawValue?: string;
   normalizedValue?: string;
   regionHint?: string;
-  // person detail (read-only here)
-  name?: string;
+  // person detail (read-only here; name, aliases and notes are on the entity)
   dateOfBirth?: string;
   sex?: string;
-  nationality?: string;
+  // vehicle detail (the plate is a licensePlate selector it hasSelector)
+  make?: string;
+  model?: string;
+  year?: number;
+  color?: string;
+  bodyType?: string;
+  vin?: string;
   [key: string]: unknown;
 }
 
@@ -406,6 +412,9 @@ export interface EntityRelationship {
   dateObservedEnd?: string | null;
   dateCreated: string;
   dateUpdated: string;
+  /** the analyst who added, edited or accepted it */
+  reviewedBy?: string | null;
+  dateReviewed?: string | null;
 }
 
 /** A traversal node: an entity, or an event. Mirrors backend `GraphNode`. */

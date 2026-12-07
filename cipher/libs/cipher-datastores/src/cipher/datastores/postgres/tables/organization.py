@@ -2,7 +2,6 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy import DateTime, ForeignKey, String
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
@@ -20,7 +19,6 @@ class OrganizationTable(Base):
     )
 
     legal_name: Mapped[str | None] = mapped_column(String, nullable=True)
-    aliases: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     # Same free-text vocabulary style as `location.category` ('company', 'agency', 'office', ...).
     category: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     # The organization this one is a unit of (division, office, branch). Mirrored as a

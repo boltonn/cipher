@@ -1,20 +1,33 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { facesService } from "@/features/faces/api";
-import { getFaceCoverStyle } from "@/features/faces/components/face-crop";
 import { useSetFaceRepresentative } from "@/features/faces/hooks/use-set-representative";
 import { FacePublic } from "@/features/faces/types";
 import { PersonExampleUploadButton } from "@/features/persons/components/person-example-upload-button";
 import { cn } from "@/lib/utils";
-import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Star, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ImagePlus,
+  Loader2,
+  Maximize2,
+  Star,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 const MAX_EXAMPLES = 10;
 const HERO_HEIGHT = 260;
 const HERO_WIDTH = 220;
-const HERO_ASPECT_RATIO = HERO_WIDTH / HERO_HEIGHT;
+/** Crop resolution for the hero: sharp at 2x pixel density. The original is one click away. */
+const HERO_CROP_PX = 640;
 const THUMB_SIZE = 80;
 
 interface PersonExamplesGalleryProps {
@@ -23,19 +36,26 @@ interface PersonExamplesGalleryProps {
   isPending?: boolean;
 }
 
-export function PersonExamplesGallery({ personId, faces, isPending }: PersonExamplesGalleryProps) {
+export function PersonExamplesGallery({
+  personId,
+  faces,
+  isPending,
+}: PersonExamplesGalleryProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const setRepresentative = useSetFaceRepresentative();
 
   // Clamp as a derived value instead of correcting state in an effect --
   // `faces` can shrink/grow (add/delete example) out from under a stale index.
-  const safeIndex = faces.length > 0 ? Math.min(selectedIndex, faces.length - 1) : 0;
+  const safeIndex =
+    faces.length > 0 ? Math.min(selectedIndex, faces.length - 1) : 0;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (faces.length <= 1) return;
-      if (e.key === "ArrowRight") setSelectedIndex((i) => (i + 1) % faces.length);
-      if (e.key === "ArrowLeft") setSelectedIndex((i) => (i - 1 + faces.length) % faces.length);
+      if (e.key === "ArrowRight")
+        setSelectedIndex((i) => (i + 1) % faces.length);
+      if (e.key === "ArrowLeft")
+        setSelectedIndex((i) => (i - 1 + faces.length) % faces.length);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -66,7 +86,7 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
             style={{
               width: THUMB_SIZE,
               height: THUMB_SIZE,
-              ...getFaceCoverStyle(face.boundingBox, facesService.getFaceViewUrl(face.id), 1),
+              backgroundImage: `url(${facesService.getFaceThumbnailUrl(face.id)})`,
             }}
             className={cn(
               "relative rounded-lg overflow-hidden shrink-0 border-2 bg-muted transition-all bg-cover bg-center",
@@ -95,7 +115,7 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
       </div>
 
       {/* Big preview -- fixed size regardless of which face is selected;
-          getFaceCoverStyle grows the crop (never stretches it) to match */}
+          the face crop covers it (any mismatch trims the padding) */}
       <div
         className="relative rounded-xl overflow-hidden bg-black group/hero shrink-0"
         style={{ height: HERO_HEIGHT, width: HERO_WIDTH }}
@@ -104,17 +124,26 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
           <>
             <div
               className="absolute inset-0 bg-cover bg-center"
-              style={getFaceCoverStyle(
-                selected.boundingBox,
-                facesService.getFaceViewUrl(selected.id),
-                HERO_ASPECT_RATIO
-              )}
+              style={{
+                backgroundImage: `url(${facesService.getFaceThumbnailUrl(selected.id, HERO_CROP_PX)})`,
+              }}
             />
+            <a
+              href={facesService.getFaceViewUrl(selected.id)}
+              target="_blank"
+              rel="noreferrer"
+              className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1 rounded-full border border-border bg-black/60 px-2.5 text-[11px] text-foreground opacity-0 transition-opacity hover:text-annotation group-hover/hero:opacity-100"
+            >
+              <Maximize2 size={11} />
+              Full photo
+            </a>
             <div className="absolute inset-0 flex items-center justify-between px-2 pointer-events-none">
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setSelectedIndex((i) => (i - 1 + faces.length) % faces.length)}
+                onClick={() =>
+                  setSelectedIndex((i) => (i - 1 + faces.length) % faces.length)
+                }
                 disabled={faces.length <= 1}
                 className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-annotation/20 hover:text-annotation hover:border-annotation/50"
               >

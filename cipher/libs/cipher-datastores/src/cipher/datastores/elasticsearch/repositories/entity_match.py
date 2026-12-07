@@ -58,7 +58,7 @@ ENTITY_MATCHES = IndexSpec(
 
 _ROWS = """
 SELECT m.*, e.display_name AS entity_name, e.entity_type AS target_type, e.person_id AS target_person_id,
-       (e.person_id IS NOT NULL OR e.location_id IS NOT NULL OR e.source = 'MANUAL') AS target_is_canonical
+       NOT e.is_provisional AS target_is_canonical
 FROM entity_match m JOIN entity e ON e.id = m.entity_id
 WHERE m.id = ANY(:ids)
 """

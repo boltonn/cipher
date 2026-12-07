@@ -14,7 +14,9 @@ import { FileMetadataPanel } from "@/features/files/components/file-metadata-pan
 import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
 import type { FileBrowserItem } from "@/features/files/types";
 import { cn } from "@/lib/utils";
-import { AlignLeft, ChevronLeft, ChevronRight, Eye, FileText, Info, Loader2, Maximize2, Minimize2, MousePointerClick, Waypoints } from "lucide-react";
+import { TranslatedEmail } from "@/features/translation/components/translated-email";
+import { TranslatedFileText } from "@/features/translation/components/translated-file-text";
+import { AlignLeft, ChevronLeft, ChevronRight, Eye, FileText, Info, Languages, Loader2, Maximize2, Minimize2, MousePointerClick, Waypoints } from "lucide-react";
 import { useState } from "react";
 import { matchTerms } from "../highlight";
 import type { SearchChunk, SearchMode } from "../types";
@@ -38,7 +40,7 @@ interface PreviewPaneProps {
   focusMentionValues?: string[];
 }
 
-type FileViewMode = "rendered" | "text";
+type FileViewMode = "rendered" | "text" | "english";
 
 /**
  * Rendered file preview or the file's extracted text, toggled in the control
@@ -70,7 +72,10 @@ export function PreviewPane({
   // An entity filter means "review these mentions": start on the annotated text until the user picks a view.
   const [viewOverride, setViewOverride] = useState<FileViewMode | null>(isFocused ? "text" : null);
   const [entitiesOverride, setEntitiesOverride] = useState<boolean | null>(isFocused ? true : null);
-  const fileViewMode = viewOverride ?? storedViewMode;
+  const isForeign = !!chunk?.language && chunk.language !== "en";
+  const chosenViewMode = viewOverride ?? storedViewMode;
+  // English is offered (and remembered) only for hits that aren't in English.
+  const fileViewMode = chosenViewMode === "english" && !isForeign ? "text" : chosenViewMode;
   const showEntities = entitiesOverride ?? storedShowEntities;
   const [highlightChunk, setHighlightChunk] = useState(searchMode !== "text");
   const [showMetadata, setShowMetadata] = useState(false);
@@ -171,6 +176,7 @@ export function PreviewPane({
           [
             { mode: "rendered", label: "Rendered", Icon: Eye },
             { mode: "text", label: "Extracted text", Icon: AlignLeft },
+            ...(isForeign ? ([{ mode: "english", label: "English", Icon: Languages }] as const) : []),
           ] as const
         ).map(({ mode, label, Icon }) => (
           <button
@@ -245,6 +251,14 @@ export function PreviewPane({
       </div>
       {showMetadata ? (
         <MetadataView file={browserItem} />
+      ) : fileViewMode === "english" && fileId && email?.html ? (
+        <div className="min-h-0 flex-1">
+          <TranslatedEmail fileId={fileId} />
+        </div>
+      ) : fileViewMode === "english" && fileId ? (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <TranslatedFileText fileId={fileId} filetype={file?.filetype} focusOffset={chunk?.startOffset} />
+        </div>
       ) : fileViewMode === "text" ? (
         <div className="min-h-0 flex-1 overflow-auto">
           {showEntities && file?.datasetId ? (

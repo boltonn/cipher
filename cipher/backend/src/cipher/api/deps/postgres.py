@@ -41,6 +41,7 @@ from cipher.datastores.postgres.repositories.person import PostgresPersonReposit
 from cipher.datastores.postgres.repositories.search_record import PostgresSearchRecordRepository
 from cipher.datastores.postgres.repositories.table_mapping import PostgresTableMappingRepository
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+from cipher.datastores.postgres.repositories.translation import PostgresTranslationRepository
 from cipher.datastores.postgres.repositories.user import PostgresUserRepository
 from cipher.datastores.postgres.tables.base import Base
 from cipher.schemas._base.common import SortOrder
@@ -307,6 +308,13 @@ async def get_table_mapping_repository() -> AsyncGenerator[PostgresTableMappingR
         yield PostgresTableMappingRepository(session=session)
 
 
+async def get_translation_repository() -> AsyncGenerator[PostgresTranslationRepository, None]:
+    """Dependency injector for PostgresTranslationRepository."""
+    async with get_session() as session:
+        yield PostgresTranslationRepository(session=session)
+
+
+TranslationDatastoreDep = Annotated[PostgresTranslationRepository, Depends(get_translation_repository)]
 DatasetDatastoreDep = Annotated[PostgresDatasetRepository, Depends(get_dataset_repository)]
 EnrichmentDatastoreDep = Annotated[PostgresEnrichmentRepository, Depends(get_enrichment_repository)]
 EnrichmentRunDatastoreDep = Annotated[PostgresEnrichmentRunRepository, Depends(get_enrichment_run_repository)]
@@ -473,6 +481,7 @@ __all__ = [
     "EventDatastoreDep",
     "TagDatastoreDep",
     "TableMappingDatastoreDep",
+    "TranslationDatastoreDep",
     "FaceSimilaritySearchFormParametersDep",
     "postgres_lifespan",
 ]

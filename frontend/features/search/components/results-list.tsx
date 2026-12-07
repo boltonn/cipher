@@ -2,7 +2,11 @@
 
 import { Pagination } from "@/components/pagination";
 import type { PaginationModeType } from "@/types/common";
-import { Loader2 } from "lucide-react";
+import { useLocalStorageState } from "@/hooks/use-local-storage-state";
+import { useChunkTranslations } from "@/features/translation/api";
+import { languageName } from "@/lib/languages";
+import { cn } from "@/lib/utils";
+import { Languages, Loader2 } from "lucide-react";
 import type { GroupedFileResult, SearchMode, SearchSelection } from "../types";
 import { FileResultGroup } from "./file-result-group";
 
@@ -45,6 +49,14 @@ export function ResultsList({
   limit,
   onPageChange,
 }: ResultsListProps) {
+  const [showEnglish, setShowEnglish] = useLocalStorageState<boolean>("cipher:search:show-english", false);
+  const topChunks = groupedResults.map((group) => group.chunks.find((c) => c.id === group.topChunkId) ?? group.chunks[0]);
+  const foreign = topChunks.filter((chunk) => chunk?.language && chunk.language !== "en");
+  const translations = useChunkTranslations(
+    foreign.map((chunk) => chunk.id),
+    showEnglish
+  );
+
   if (isPending) {
     return (
       <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
@@ -63,6 +75,31 @@ export function ResultsList({
 
   return (
     <div>
+      {foreign.length > 0 && (
+        <div className="flex items-center gap-2 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground">
+          <Languages className="h-3.5 w-3.5 text-annotation" />
+          <span className="flex-1 truncate">
+            {foreign.length} of {groupedResults.length} in{" "}
+            {[...new Set(foreign.map((chunk) => languageName(chunk.language!)))].join(", ")}
+          </span>
+          {translations.isFetching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <div className="flex rounded-md border border-border p-0.5">
+            {([false, true] as const).map((english) => (
+              <button
+                key={String(english)}
+                type="button"
+                onClick={() => setShowEnglish(english)}
+                className={cn(
+                  "h-6 rounded px-2 font-medium transition-colors",
+                  showEnglish === english ? "bg-secondary text-secondary-foreground" : "hover:text-foreground"
+                )}
+              >
+                {english ? "English" : "Original"}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {groupedResults.map((group) => (
         <FileResultGroup
           key={group.fileId}
@@ -71,6 +108,7 @@ export function ResultsList({
           onSelect={(chunkId) => onSelectChunk(group.fileId, chunkId)}
           searchMode={searchMode}
           query={query}
+          translation={showEnglish ? translations.data?.get(group.topChunkId) : undefined}
         />
       ))}
 

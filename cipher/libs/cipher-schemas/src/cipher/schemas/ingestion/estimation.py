@@ -45,7 +45,12 @@ class RunDevice(StrEnum):
 
 # Analytics whose CLI takes `--device`; every other analytic has a fixed device.
 DEVICE_SELECTABLE: frozenset[EnrichmentType] = frozenset(
-    {EnrichmentType.TEXT_EMBEDDING, EnrichmentType.IMAGE_EMBEDDING, EnrichmentType.FACE_DETECTION}
+    {
+        EnrichmentType.TEXT_EMBEDDING,
+        EnrichmentType.IMAGE_EMBEDDING,
+        EnrichmentType.FACE_DETECTION,
+        EnrichmentType.PLATE_DETECTION,
+    }
 )
 GPU_ONLY: frozenset[EnrichmentType] = frozenset({EnrichmentType.OCR})
 
@@ -99,6 +104,7 @@ ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.FACE_DETECTION,
     EnrichmentType.FACE_MATCHING,
     EnrichmentType.FACE_CLUSTERING,
+    EnrichmentType.PLATE_DETECTION,
     EnrichmentType.CONTACT_EXTRACTION,
     EnrichmentType.SELECTOR_EXTRACTION,
     EnrichmentType.ENTITY_EXTRACTION,
@@ -107,6 +113,8 @@ ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.SIGNATURE_EXTRACTION,
     EnrichmentType.TABLE_EXTRACTION,
     EnrichmentType.TEXT_SUMMARIZATION,
+    EnrichmentType.LANGUAGE_DETECTION,
+    EnrichmentType.TRANSLATION,
 )
 
 _ELIGIBLE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
@@ -115,6 +123,7 @@ _ELIGIBLE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     EnrichmentType.IMAGE_EMBEDDING: ("image",),
     EnrichmentType.EXIF_LOCATION: ("image",),
     EnrichmentType.FACE_DETECTION: ("image",),
+    EnrichmentType.PLATE_DETECTION: ("image",),
     EnrichmentType.TEXT_EXTRACTION: TEXT_GROUPS,
     # Upper bound: only image-based PDF pages + (optionally CLIP-filtered) images are OCR'd.
     EnrichmentType.OCR: ("document", "image"),
@@ -126,6 +135,8 @@ _ELIGIBLE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     EnrichmentType.CONTACT_EXTRACTION: ("contact",),
     EnrichmentType.SIGNATURE_EXTRACTION: ("email",),
     EnrichmentType.TEXT_SUMMARIZATION: ("document", "email", "table"),
+    EnrichmentType.LANGUAGE_DETECTION: TEXT_GROUPS,
+    EnrichmentType.TRANSLATION: TEXT_GROUPS,
 }
 
 _UNIT: dict[EnrichmentType, WorkUnit] = {
@@ -133,6 +144,7 @@ _UNIT: dict[EnrichmentType, WorkUnit] = {
     EnrichmentType.IMAGE_EMBEDDING: WorkUnit.IMAGE,
     EnrichmentType.EXIF_LOCATION: WorkUnit.IMAGE,
     EnrichmentType.FACE_DETECTION: WorkUnit.IMAGE,
+    EnrichmentType.PLATE_DETECTION: WorkUnit.IMAGE,
     EnrichmentType.FACE_MATCHING: WorkUnit.FACE,
     EnrichmentType.FACE_CLUSTERING: WorkUnit.FACE,
     EnrichmentType.TEXT_EXTRACTION: WorkUnit.TEXT_FILE,
@@ -146,7 +158,8 @@ _UNIT: dict[EnrichmentType, WorkUnit] = {
     EnrichmentType.SIGNATURE_EXTRACTION: WorkUnit.LLM_FILE,
     EnrichmentType.TABLE_EXTRACTION: WorkUnit.TABLE_ROW,
     EnrichmentType.TEXT_SUMMARIZATION: WorkUnit.LLM_FILE,
-    EnrichmentType.MESSAGE_TRANSLATION: WorkUnit.MESSAGE,
+    EnrichmentType.LANGUAGE_DETECTION: WorkUnit.TEXT_FILE,
+    EnrichmentType.TRANSLATION: WorkUnit.LLM_FILE,
 }
 
 

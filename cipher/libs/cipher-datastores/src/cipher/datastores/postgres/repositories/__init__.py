@@ -40,9 +40,11 @@ from cipher.datastores.postgres.repositories.mention_relationship import (
 )
 from cipher.datastores.postgres.repositories.person import PostgresPersonRepository
 from cipher.datastores.postgres.repositories.table_mapping import PostgresTableMappingRepository
+from cipher.datastores.postgres.repositories.translation import PostgresTranslationRepository
 from cipher.datastores.postgres.repositories.user import PostgresUserRepository
 
 __all__ = [
+    "PostgresTranslationRepository",
     "PostgresCommentRepository",
     "PostgresContactRepository",
     "PostgresDatasetRepository",

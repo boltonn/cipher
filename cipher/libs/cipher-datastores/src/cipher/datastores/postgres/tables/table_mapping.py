@@ -13,7 +13,7 @@ class TableMappingTable(Base):
 
     Files point at it through `file.table_sheets[].fingerprint`. `sample` holds a
     few hundred data rows so edits are re-evaluated without the file. Review state
-    is `is_verified` + who, like entities. See docs/tabular-mapping.md.
+    is `is_verified` + who, like entities. See analytics/pytabular/README.md.
     """
 
     __tablename__ = "table_mapping"
