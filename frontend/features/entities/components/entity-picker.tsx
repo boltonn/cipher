@@ -1,14 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
@@ -63,16 +56,19 @@ export function EntityPicker({
   const debouncedQuery = useDebounce(query, 250);
 
   const singleType = entityTypes.length === 1 ? entityTypes[0] : undefined;
-  const { data, isFetching } = useEntityList({
-    query: debouncedQuery || undefined,
-    entityType: singleType,
-    datasetIds,
-    // most-mentioned first, typing or not -- one-off spellings of a name sink to the bottom
-    sortBy: "mentionCount",
-    sortOrder: "desc",
-    limit: 20,
-    page: 1,
-  }, open); // closed pickers (three sit in the search filter bar) shouldn't load on page render
+  const { data, isFetching } = useEntityList(
+    {
+      query: debouncedQuery || undefined,
+      entityType: singleType,
+      datasetIds,
+      // most-mentioned first, typing or not -- one-off spellings of a name sink to the bottom
+      sortBy: "mentionCount",
+      sortOrder: "desc",
+      limit: 20,
+      page: 1,
+    },
+    open
+  ); // closed pickers (three sit in the search filter bar) shouldn't load on page render
 
   const allow = new Set(entityTypes);
   const excluded = new Set(excludeIds);
@@ -91,17 +87,9 @@ export function EntityPicker({
           role="combobox"
           aria-expanded={open}
           disabled={disabled}
-          className={cn(
-            "h-10 w-full justify-between border-border bg-muted/40 text-xs hover:bg-muted/60",
-            className
-          )}
+          className={cn("h-10 w-full justify-between border-border bg-muted/40 text-xs hover:bg-muted/60", className)}
         >
-          <span
-            className={cn(
-              "truncate",
-              value ? "text-foreground" : "text-muted-foreground"
-            )}
-          >
+          <span className={cn("truncate", value ? "text-foreground" : "text-muted-foreground")}>
             {valueName ?? value ?? placeholder}
           </span>
           <ChevronsUpDown className="ml-2 h-3 w-3 shrink-0 text-muted-foreground" />
@@ -109,12 +97,7 @@ export function EntityPicker({
       </PopoverTrigger>
       <PopoverContent className="w-72 border-border bg-popover p-0">
         <Command shouldFilter={false}>
-          <CommandInput
-            placeholder="Search…"
-            value={query}
-            onValueChange={setQuery}
-            className="text-xs"
-          />
+          <CommandInput placeholder="Search…" value={query} onValueChange={setQuery} className="text-xs" />
           <CommandList>
             {typedText && (
               <CommandGroup>
@@ -153,17 +136,10 @@ export function EntityPicker({
                     }}
                     className="gap-2 text-xs"
                   >
-                    <Check
-                      className={cn(
-                        "h-3 w-3 shrink-0",
-                        value === e.id ? "opacity-100" : "opacity-0"
-                      )}
-                    />
+                    <Check className={cn("h-3 w-3 shrink-0", value === e.id ? "opacity-100" : "opacity-0")} />
                     <meta.Icon size={12} aria-label={meta.label} className={cn("shrink-0", meta.textClass)} />
                     <span className="flex-1 truncate">{e.displayName}</span>
-                    {e.isVerified && (
-                      <BadgeCheck size={12} aria-label="Verified" className="shrink-0 text-primary" />
-                    )}
+                    {e.isVerified && <BadgeCheck size={12} aria-label="Verified" className="shrink-0 text-primary" />}
                     {e.isProvisional && (
                       <Sparkles size={11} aria-label="Auto-created" className="shrink-0 text-annotation" />
                     )}

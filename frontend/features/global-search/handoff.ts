@@ -36,12 +36,10 @@ const FRESH_MS = 10_000;
  * The target page reads it once in its state initializer. Reading doesn't clear it (React may run
  * initializers twice); it simply goes stale after a few seconds, so a later visit starts clean.
  */
-const useHandoffStore = create<{ handoff: SearchHandoff | null; set: (handoff: SearchHandoff) => void }>(
-  (set) => ({
-    handoff: null,
-    set: (handoff) => set({ handoff }),
-  })
-);
+const useHandoffStore = create<{ handoff: SearchHandoff | null; set: (handoff: SearchHandoff) => void }>((set) => ({
+  handoff: null,
+  set: (handoff) => set({ handoff }),
+}));
 
 export function handOff(handoff: Omit<SearchHandoff, "at">) {
   useHandoffStore.getState().set({ ...handoff, at: Date.now() });

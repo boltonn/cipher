@@ -6,18 +6,12 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ReactQueryProvider } from "@/providers/react-query-provider";
 import { THEME_INIT_SCRIPT, ThemeProvider } from "@/providers/theme-provider";
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Inter } from "next/font/google";
 import Script from "next/script";
 import { MotionConfig } from "motion/react";
 import { Toaster } from "sonner";
+// Fonts are committed in app/fonts (no download, no package): the app builds and runs offline.
+import "./fonts/fonts.css";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "Cipher",
@@ -30,7 +24,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
         {/* Applies the stored theme to <html> before first paint (no flash).
             next/script injects it outside React's tree -- a raw <script> here
@@ -39,10 +33,7 @@ export default function RootLayout({
           {THEME_INIT_SCRIPT}
         </Script>
       </head>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased
-        bg-background text-foreground overflow-hidden h-screen w-screen flex`}
-      >
+      <body className="antialiased bg-background text-foreground overflow-hidden h-screen w-screen flex">
         {/* Background Indigo Glows */}
         <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
           {/* Top Left Glow - Using Indigo 600 */}
@@ -59,22 +50,22 @@ export default function RootLayout({
         </div>
 
         <MotionConfig reducedMotion="user">
-        <ThemeProvider defaultTheme="dark">
-          <TooltipProvider>
-            <ReactQueryProvider>
-              <SidebarProvider>
-                <AppSidebar />
-                <QuickSearch />
-                <PageHeaderProvider>
-                  <SidebarInset id="main-content" className="h-screen overflow-hidden">
-                    {children}
-                  </SidebarInset>
-                </PageHeaderProvider>
-              </SidebarProvider>
-            </ReactQueryProvider>
-          </TooltipProvider>
-          <Toaster theme="dark" richColors closeButton />
-        </ThemeProvider>
+          <ThemeProvider defaultTheme="dark">
+            <TooltipProvider>
+              <ReactQueryProvider>
+                <SidebarProvider>
+                  <AppSidebar />
+                  <QuickSearch />
+                  <PageHeaderProvider>
+                    <SidebarInset id="main-content" className="h-screen overflow-hidden">
+                      {children}
+                    </SidebarInset>
+                  </PageHeaderProvider>
+                </SidebarProvider>
+              </ReactQueryProvider>
+            </TooltipProvider>
+            <Toaster theme="dark" richColors closeButton />
+          </ThemeProvider>
         </MotionConfig>
       </body>
     </html>

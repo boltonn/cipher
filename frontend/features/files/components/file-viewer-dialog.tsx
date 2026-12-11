@@ -1,15 +1,7 @@
 "use client";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  useElementWidth,
-  useInlineThumbnailSidebar,
-} from "@/components/viewers/document-viewer-sidebar";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useElementWidth, useInlineThumbnailSidebar } from "@/components/viewers/document-viewer-sidebar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 
@@ -21,10 +13,7 @@ import Link from "next/link";
 import { filesService } from "../api";
 import type { FileBrowserItem, FileLocationTarget } from "../types";
 import type { OverlayBox } from "@/features/faces/components/face-image-overlay";
-import {
-  FileImageDetails,
-  useFileImageDetails,
-} from "@/features/images/components/image-details";
+import { FileImageDetails, useFileImageDetails } from "@/features/images/components/image-details";
 import { FileSidePanel } from "./file-side-panel";
 import { FileViewerContent, useFileViewerData } from "./file-viewer-content";
 
@@ -53,14 +42,7 @@ export function FileViewerDialog({
 }: FileViewerDialogProps) {
   const fileUrl = file?.id ? filesService.getFileUrl(file.id) : undefined;
 
-  const {
-    textContent,
-    isTextLoading,
-    email,
-    isEmailLoading,
-    table,
-    isTableLoading,
-  } = useFileViewerData(file, fileUrl);
+  const { textContent, isTextLoading, email, isEmailLoading, table, isTableLoading } = useFileViewerData(file, fileUrl);
 
   const { image, selection } = useFileImageDetails({
     id: file?.id,
@@ -112,17 +94,10 @@ export function FileViewerDialog({
               <div className="flex items-center justify-between gap-2">
                 <CopyableId id={file.id} />
                 <Link
-                  href={
-                    file.filetypeGroup === "table"
-                      ? `/tables/${file.sha256}`
-                      : `/files/${file.id}`
-                  }
+                  href={file.filetypeGroup === "table" ? `/tables/${file.sha256}` : `/files/${file.id}`}
                   className="inline-flex items-center gap-1 text-xs text-primary hover:underline shrink-0"
                 >
-                  {file.filetypeGroup === "table"
-                    ? "Open table"
-                    : "Open file page"}{" "}
-                  <ExternalLink size={10} />
+                  {file.filetypeGroup === "table" ? "Open table" : "Open file page"} <ExternalLink size={10} />
                 </Link>
               </div>
             )}
@@ -134,11 +109,7 @@ export function FileViewerDialog({
             <div className="p-4">
               <FileSidePanel
                 file={file}
-                imageDetails={
-                  image && (
-                    <FileImageDetails image={image} selection={selection} />
-                  )
-                }
+                imageDetails={image && <FileImageDetails image={image} selection={selection} />}
               />
             </div>
           </ScrollArea>
@@ -185,10 +156,7 @@ function ViewerPane({
   const sidebarFitsInline = useInlineThumbnailSidebar(viewerWidth);
 
   return (
-    <div
-      ref={viewerRef}
-      className="flex-1 bg-black relative flex flex-col overflow-hidden group/viewer"
-    >
+    <div ref={viewerRef} className="flex-1 bg-black relative flex flex-col overflow-hidden group/viewer">
       <FileViewerContent
         file={file}
         fileUrl={fileUrl}

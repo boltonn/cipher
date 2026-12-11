@@ -29,9 +29,7 @@ export const facesService = {
 
   // POST /faces - filter/paginate
   search: (params: BaseFaceSearchParameters) =>
-    apiClient
-      .post<PaginatedFacesResponse>(facesBaseURL, params)
-      .then((res) => res.data),
+    apiClient.post<PaginatedFacesResponse>(facesBaseURL, params).then((res) => res.data),
 
   // GET /faces/search/{id} - find faces similar to an existing face
   searchById: (id: string, params: FaceSimilaritySearchParameters) =>
@@ -49,18 +47,12 @@ export const facesService = {
     if (params.page != null) formData.append("page", params.page.toString());
     if (params.limit != null) formData.append("limit", params.limit.toString());
     if (params.sortBy != null) formData.append("sortBy", params.sortBy);
-    if (params.sortOrder != null)
-      formData.append("sortOrder", params.sortOrder);
-    if (params.minSimilarity != null)
-      formData.append("minSimilarity", params.minSimilarity.toString());
+    if (params.sortOrder != null) formData.append("sortOrder", params.sortOrder);
+    if (params.minSimilarity != null) formData.append("minSimilarity", params.minSimilarity.toString());
     return apiClient
-      .post<PaginatedFaceSimilarityResponse>(
-        `${facesBaseURL}/search/image`,
-        formData,
-        {
-          headers: { "Content-Type": "multipart/form-data" },
-        }
-      )
+      .post<PaginatedFaceSimilarityResponse>(`${facesBaseURL}/search/image`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
       .then((res) => res.data);
   },
 
@@ -77,67 +69,41 @@ export const facesService = {
 
   // POST /faces/search/embedding - find faces similar to a chosen embedding
   // (e.g. one the caller picked from a multi-face /detect result)
-  searchByEmbedding: (
-    embedding: number[],
-    params: FaceSimilaritySearchParameters
-  ) =>
+  searchByEmbedding: (embedding: number[], params: FaceSimilaritySearchParameters) =>
     apiClient
-      .post<PaginatedFaceSimilarityResponse>(
-        `${facesBaseURL}/search/embedding`,
-        {
-          ...params,
-          embedding,
-        }
-      )
+      .post<PaginatedFaceSimilarityResponse>(`${facesBaseURL}/search/embedding`, {
+        ...params,
+        embedding,
+      })
       .then((res) => res.data),
 
-  getById: (id: string) =>
-    apiClient.get<FacePublic>(`${facesBaseURL}/${id}`).then((res) => res.data),
+  getById: (id: string) => apiClient.get<FacePublic>(`${facesBaseURL}/${id}`).then((res) => res.data),
 
   assign: (id: string, payload: FaceAssignment) =>
-    apiClient
-      .patch<FacePublic>(`${facesBaseURL}/${id}/assign`, payload)
-      .then((res) => res.data),
+    apiClient.patch<FacePublic>(`${facesBaseURL}/${id}/assign`, payload).then((res) => res.data),
 
   // POST /faces/assign - assign (or, with personId null, unassign) many faces at once
   assignMany: (faceIds: string[], payload: FaceAssignment) =>
-    apiClient
-      .post<number>(`${facesBaseURL}/assign`, { ...payload, faceIds })
-      .then((res) => res.data),
+    apiClient.post<number>(`${facesBaseURL}/assign`, { ...payload, faceIds }).then((res) => res.data),
 
   setRepresentative: (id: string, payload: FaceRepresentativeUpdate) =>
-    apiClient
-      .patch<FacePublic>(`${facesBaseURL}/${id}/representative`, payload)
-      .then((res) => res.data),
+    apiClient.patch<FacePublic>(`${facesBaseURL}/${id}/representative`, payload).then((res) => res.data),
 
   // POST /faces/reject - mark faces "not a face"; similar unassigned faces are auto-rejected too
   reject: (payload: FaceRejection) =>
-    apiClient
-      .post<FaceRejectionResult>(`${facesBaseURL}/reject`, payload)
-      .then((res) => res.data),
+    apiClient.post<FaceRejectionResult>(`${facesBaseURL}/reject`, payload).then((res) => res.data),
 
   // POST /faces/unreject - undo; auto-rejections no longer backed by a manual one are released
   unreject: (faceIds: string[]) =>
-    apiClient
-      .post<FaceRejectionResult>(`${facesBaseURL}/unreject`, { faceIds })
-      .then((res) => res.data),
+    apiClient.post<FaceRejectionResult>(`${facesBaseURL}/unreject`, { faceIds }).then((res) => res.data),
 
-  delete: (id: string) =>
-    apiClient.delete<boolean>(`${facesBaseURL}/${id}`).then((res) => res.data),
+  delete: (id: string) => apiClient.delete<boolean>(`${facesBaseURL}/${id}`).then((res) => res.data),
 
   // GET /faces/matches - candidate face-to-person matches awaiting (or having received) review
   listMatches: (params: FaceMatchSearchParameters) =>
-    apiClient
-      .get<PaginatedFaceMatchesResponse>(`${facesBaseURL}/matches`, { params })
-      .then((res) => res.data),
+    apiClient.get<PaginatedFaceMatchesResponse>(`${facesBaseURL}/matches`, { params }).then((res) => res.data),
 
   // PATCH /faces/matches/{id} - confirm or reject a candidate match
-  resolveMatch: (
-    id: string,
-    status: FaceMatchStatusType,
-    reviewNote?: string
-  ) =>
-    apiClient
-      .patch<FaceMatch>(`${facesBaseURL}/matches/${id}`, { status, reviewNote })
-      .then((res) => res.data),
+  resolveMatch: (id: string, status: FaceMatchStatusType, reviewNote?: string) =>
+    apiClient.patch<FaceMatch>(`${facesBaseURL}/matches/${id}`, { status, reviewNote }).then((res) => res.data),
 };

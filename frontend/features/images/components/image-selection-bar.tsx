@@ -11,18 +11,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Autocomplete,
-  AutocompleteContent,
-  AutocompleteInput,
-  AutocompleteItem,
-} from "@/components/ui/autocomplete";
+import { Autocomplete, AutocompleteContent, AutocompleteInput, AutocompleteItem } from "@/components/ui/autocomplete";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTagImages } from "@/features/images/api";
 import type { ModelTagType } from "@/features/images/types";
 import { tagService } from "@/features/tags/api";
@@ -77,9 +68,7 @@ export function ImageSelectionBar({
     if (authors.length > 0) setPendingClear({ tag: tag.trim(), authors });
     else label(tag);
   };
-  const suggestions = knownTags.filter((tag) =>
-    tag.toLowerCase().includes(draft.trim().toLowerCase())
-  );
+  const suggestions = knownTags.filter((tag) => tag.toLowerCase().includes(draft.trim().toLowerCase()));
 
   return (
     <SelectionBar selection={selection} loadedIds={loadedIds}>
@@ -91,11 +80,7 @@ export function ImageSelectionBar({
             className="h-7 gap-1 text-[11px]"
             disabled={tagImages.isPending}
           >
-            {tagImages.isPending ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Tag size={12} />
-            )}
+            {tagImages.isPending ? <Loader2 size={12} className="animate-spin" /> : <Tag size={12} />}
             Tag
           </Button>
         </PopoverTrigger>
@@ -111,11 +96,7 @@ export function ImageSelectionBar({
             {suggestions.length > 0 && (
               <AutocompleteContent>
                 {suggestions.map((tag) => (
-                  <AutocompleteItem
-                    key={tag}
-                    value={tag}
-                    onSelect={() => setDraft(tag)}
-                  >
+                  <AutocompleteItem key={tag} value={tag} onSelect={() => setDraft(tag)}>
                     {tag}
                   </AutocompleteItem>
                 ))}
@@ -166,16 +147,13 @@ export function ImageSelectionBar({
           Reject “{reviewTag}”
         </Button>
       )}
-      <AlertDialog
-        open={pendingClear !== null}
-        onOpenChange={(open) => !open && setPendingClear(null)}
-      >
+      <AlertDialog open={pendingClear !== null} onOpenChange={(open) => !open && setPendingClear(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Remove “{pendingClear?.tag}”?</AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingClear?.authors.join(", ")} also labelled some of these
-              images. Removing it takes it off for everyone.
+              {pendingClear?.authors.join(", ")} also labelled some of these images. Removing it takes it off for
+              everyone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

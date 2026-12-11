@@ -13,12 +13,8 @@ const formatDate = (iso: string) =>
   });
 
 function describe(row: Tag): string {
-  if (row.sourceName === UNKNOWN_SOURCE)
-    return "Added before tag history was recorded";
-  const who =
-    row.sourceType === "model"
-      ? `model ${row.sourceDisplayName}`
-      : row.sourceDisplayName;
+  if (row.sourceName === UNKNOWN_SOURCE) return "Added before tag history was recorded";
+  const who = row.sourceType === "model" ? `model ${row.sourceDisplayName}` : row.sourceDisplayName;
   return `Added by ${who} · ${formatDate(row.dateUpdated)}`;
 }
 
@@ -45,21 +41,14 @@ export function useTagProvenance(target: TagTarget | undefined) {
 
   const describeTag = (tag: string) => {
     const latest = labelsByTag.get(tag)?.[0];
-    return latest
-      ? { label: describe(latest), isModel: latest.sourceType === "model" }
-      : undefined;
+    return latest ? { label: describe(latest), isModel: latest.sourceType === "model" } : undefined;
   };
 
   const confirmRemove = (tag: string) => {
-    const others = (labelsByTag.get(tag) ?? []).filter(
-      (row) => row.sourceType === "user" && row.sourceName !== me?.id
-    );
+    const others = (labelsByTag.get(tag) ?? []).filter((row) => row.sourceType === "user" && row.sourceName !== me?.id);
     if (others.length === 0) return undefined;
     const names = [...new Set(others.map((row) => row.sourceDisplayName))];
-    const who =
-      names[0] === UNKNOWN_SOURCE
-        ? "someone before tag history was recorded"
-        : names.join(", ");
+    const who = names[0] === UNKNOWN_SOURCE ? "someone before tag history was recorded" : names.join(", ");
     return `Added by ${who}. Removing it takes it off for everyone.`;
   };
 

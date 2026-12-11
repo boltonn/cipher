@@ -22,11 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Snippet,
-  SnippetCopyButton,
-  SnippetInput,
-} from "@/components/ai-elements/snippet";
+import { Snippet, SnippetCopyButton, SnippetInput } from "@/components/ai-elements/snippet";
 import { useState } from "react";
 import { useChatStore } from "../hooks/use-chat-store";
 
@@ -64,17 +60,13 @@ export function ApiKeyDialog({ open, onOpenChange }: ApiKeyDialogProps) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>API Key</DialogTitle>
-          <DialogDescription>
-            Your key is stored locally and sent only with your requests.
-          </DialogDescription>
+          <DialogDescription>Your key is stored locally and sent only with your requests.</DialogDescription>
         </DialogHeader>
 
         <FieldGroup>
           {currentKey && (
             <Field>
-              <FieldLabel className="capitalize">
-                Current {provider} key
-              </FieldLabel>
+              <FieldLabel className="capitalize">Current {provider} key</FieldLabel>
               <Snippet code={currentKey}>
                 <SnippetInput type="password" />
                 <SnippetCopyButton />
@@ -113,9 +105,7 @@ export function ApiKeyDialog({ open, onOpenChange }: ApiKeyDialogProps) {
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleClear}>
-                    Clear
-                  </AlertDialogAction>
+                  <AlertDialogAction onClick={handleClear}>Clear</AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>

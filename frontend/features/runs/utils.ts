@@ -30,8 +30,7 @@ export function currentStepByType(plans: RunPlan[] | undefined): Map<string, Pla
 export const ago = (iso: string | null | undefined) =>
   iso ? formatDistanceToNowStrict(new Date(iso), { addSuffix: true }) : "";
 
-const since = (iso: string | null | undefined) =>
-  iso ? formatDistanceToNowStrict(new Date(iso)) : "";
+const since = (iso: string | null | undefined) => (iso ? formatDistanceToNowStrict(new Date(iso)) : "");
 
 export const host = (worker: string | null) => worker?.split(":")[0] ?? null;
 

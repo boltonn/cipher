@@ -12,15 +12,11 @@ export function DatasetMembers({ datasetId }: { datasetId: string }) {
     <div className="mt-6 rounded-2xl border border-admin/25 bg-muted/40 p-4">
       <div className="mb-3 flex items-center gap-2 text-muted-foreground">
         <Users size={14} className="text-admin" />
-        <h2 className="text-[11px] font-semibold uppercase tracking-wide">
-          Members
-        </h2>
+        <h2 className="text-[11px] font-semibold uppercase tracking-wide">Members</h2>
         <span className="text-[11px]">{isPending ? "" : members.length}</span>
       </div>
       {!isPending && members.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No members yet -- only admins can see this dataset.
-        </p>
+        <p className="text-xs text-muted-foreground">No members yet -- only admins can see this dataset.</p>
       ) : (
         <div className="flex flex-wrap gap-2">
           {members.map((member) => (

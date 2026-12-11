@@ -142,7 +142,9 @@ function SheetMapping({ sha256, detail }: { sha256: string; detail: TableMapping
           </RelationshipPopover>
         )}
         {mapping.edges.length === 0 && mapping.slots.length < 2 && (
-          <span className="text-xs text-muted-foreground">Each row becomes one entity — no relationships between rows.</span>
+          <span className="text-xs text-muted-foreground">
+            Each row becomes one entity — no relationships between rows.
+          </span>
         )}
 
         <div className="ml-auto flex items-center gap-3">
@@ -193,7 +195,10 @@ function SheetMapping({ sha256, detail }: { sha256: string; detail: TableMapping
                   const Icon = fieldIcon(field);
                   const fit = column.hitRate;
                   return (
-                    <div key={column.index} className="relative flex flex-col gap-1 border-r px-2 pt-1.5 pb-2 last:border-r-0">
+                    <div
+                      key={column.index}
+                      className="relative flex flex-col gap-1 border-r px-2 pt-1.5 pb-2 last:border-r-0"
+                    >
                       <span className="truncate text-xs font-semibold" title={column.header}>
                         {column.header}
                       </span>
@@ -241,7 +246,11 @@ function SheetMapping({ sha256, detail }: { sha256: string; detail: TableMapping
                 <div
                   key={virtualRow.key}
                   className="absolute top-0 left-0 grid w-full border-b"
-                  style={{ gridTemplateColumns, height: virtualRow.size, transform: `translateY(${virtualRow.start}px)` }}
+                  style={{
+                    gridTemplateColumns,
+                    height: virtualRow.size,
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
                 >
                   {mapping.columns.map((column) => (
                     <div
@@ -269,8 +278,8 @@ function SheetMapping({ sha256, detail }: { sha256: string; detail: TableMapping
         </span>
         {proposals > 0 && !detail.isVerified && (
           <span className="flex items-center gap-1 text-annotation">
-            <Sparkles size={11} /> {proposals} column {proposals === 1 ? "type is a proposal" : "types are proposals"} — click a
-            chip to change it
+            <Sparkles size={11} /> {proposals} column {proposals === 1 ? "type is a proposal" : "types are proposals"} —
+            click a chip to change it
           </span>
         )}
       </div>

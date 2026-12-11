@@ -9,11 +9,7 @@ import { ShieldCheck } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 /** Admin-only guard and header for every admin page (navigation lives in the sidebar). */
-export default function AdminLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { data: me, isPending } = useMe();
 

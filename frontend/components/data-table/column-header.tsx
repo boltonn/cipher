@@ -14,11 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Filter } from "lucide-react";
 import { useState } from "react";
-import type {
-  DataTableColumn,
-  DataTableFilterValue,
-  DataTableSortOrder,
-} from "./types";
+import type { DataTableColumn, DataTableFilterValue, DataTableSortOrder } from "./types";
 
 interface DataTableColumnHeaderProps<T> {
   column: DataTableColumn<T>;
@@ -41,12 +37,7 @@ export function DataTableColumnHeader<T>({
   const hasFilter = isFilterActive(filterValue);
 
   return (
-    <div
-      className={cn(
-        "flex items-center gap-1",
-        column.align === "right" && "justify-end"
-      )}
-    >
+    <div className={cn("flex items-center gap-1", column.align === "right" && "justify-end")}>
       {column.sortable ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -85,9 +76,7 @@ export function DataTableColumnHeader<T>({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-          {column.header}
-        </span>
+        <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{column.header}</span>
       )}
 
       {column.filterable && (
@@ -102,9 +91,7 @@ export function DataTableColumnHeader<T>({
               )}
             >
               <Filter size={11} />
-              {hasFilter && (
-                <span className="absolute -top-1 -right-1 h-1.5 w-1.5 rounded-full bg-primary" />
-              )}
+              {hasFilter && <span className="absolute -top-1 -right-1 h-1.5 w-1.5 rounded-full bg-primary" />}
             </button>
           </PopoverTrigger>
           <PopoverContent className="w-64 p-3 bg-popover border border-border" align="start">
@@ -235,16 +222,11 @@ function ColumnFilterControl<T>({
       {column.enumOptions?.map((option) => {
         const checked = selected.includes(option.value);
         return (
-          <label
-            key={option.value}
-            className="flex items-center gap-2 text-xs text-foreground cursor-pointer py-0.5"
-          >
+          <label key={option.value} className="flex items-center gap-2 text-xs text-foreground cursor-pointer py-0.5">
             <Checkbox
               checked={checked}
               onCheckedChange={(next) => {
-                const nextSelected = next
-                  ? [...selected, option.value]
-                  : selected.filter((v) => v !== option.value);
+                const nextSelected = next ? [...selected, option.value] : selected.filter((v) => v !== option.value);
                 onChange(nextSelected.length ? nextSelected : undefined);
               }}
             />
@@ -255,10 +237,7 @@ function ColumnFilterControl<T>({
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1 pt-1.5 mt-1.5 border-t border-border/50">
           {selected.map((v) => (
-            <Badge
-              key={v}
-              className="h-5 bg-primary/10 text-primary border-none text-[11px] px-1.5"
-            >
+            <Badge key={v} className="h-5 bg-primary/10 text-primary border-none text-[11px] px-1.5">
               {column.enumOptions?.find((o) => o.value === v)?.label ?? v}
             </Badge>
           ))}

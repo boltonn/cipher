@@ -1,17 +1,10 @@
 "use client";
 
 import { DataTable } from "@/components/data-table/data-table";
-import type {
-  DataTableColumn,
-  DataTableFilters,
-  DataTableSortOrder,
-} from "@/components/data-table/types";
+import type { DataTableColumn, DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
 import { Badge } from "@/components/ui/badge";
 import type { RelationshipType } from "@/features/entities/types";
-import type {
-  OrganizationPerson,
-  RelationshipSource,
-} from "@/features/organizations/types";
+import type { OrganizationPerson, RelationshipSource } from "@/features/organizations/types";
 import { cn, humanize } from "@/lib/utils";
 import { BadgeCheck } from "lucide-react";
 import Link from "next/link";
@@ -19,18 +12,8 @@ import { useRouter } from "next/navigation";
 
 const label = (value: string) => humanize(value);
 
-const RELATIONSHIP_OPTIONS: RelationshipType[] = [
-  "employedBy",
-  "memberOf",
-  "owns",
-];
-const SOURCE_OPTIONS: RelationshipSource[] = [
-  "manual",
-  "import",
-  "extraction",
-  "selectorInference",
-  "coMention",
-];
+const RELATIONSHIP_OPTIONS: RelationshipType[] = ["employedBy", "memberOf", "owns"];
+const SOURCE_OPTIONS: RelationshipSource[] = ["manual", "import", "extraction", "selectorInference", "coMention"];
 /** Edges a model proposed rather than a person or a structured record. */
 const AI_SOURCES = new Set<RelationshipSource>(["extraction", "coMention"]);
 
@@ -42,9 +25,7 @@ const formatDate = (value: string | null) =>
       })
     : "—";
 
-function columns(
-  onSelectUnit: (id: string) => void
-): DataTableColumn<OrganizationPerson>[] {
+function columns(onSelectUnit: (id: string) => void): DataTableColumn<OrganizationPerson>[] {
   return [
     {
       key: "displayName",
@@ -60,9 +41,7 @@ function columns(
           className="flex min-w-0 items-center gap-1.5 font-medium text-foreground hover:text-primary"
         >
           <span className="truncate">{row.person.displayName}</span>
-          {row.person.isVerified && (
-            <BadgeCheck size={13} className="shrink-0 text-primary" />
-          )}
+          {row.person.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
         </Link>
       ),
     },
@@ -74,11 +53,7 @@ function columns(
       filterable: true,
       width: "1.6fr",
       render: (row) =>
-        row.role ? (
-          <span className="truncate">{row.role}</span>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
+        row.role ? <span className="truncate">{row.role}</span> : <span className="text-muted-foreground">—</span>,
     },
     {
       key: "unit",
@@ -137,14 +112,7 @@ function columns(
         label: label(value),
       })),
       render: (row) => (
-        <span
-          className={cn(
-            "text-xs",
-            AI_SOURCES.has(row.source)
-              ? "text-annotation"
-              : "text-muted-foreground"
-          )}
-        >
+        <span className={cn("text-xs", AI_SOURCES.has(row.source) ? "text-annotation" : "text-muted-foreground")}>
           {label(row.source)}
         </span>
       ),

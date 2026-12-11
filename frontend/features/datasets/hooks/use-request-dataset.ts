@@ -26,10 +26,7 @@ export function useDatasetRequestConfig() {
 export function useRequestDataset(onSuccess?: (result: DatasetRequestResult) => void) {
   return useMutation({
     mutationFn: async (payload: DatasetRequestInput) => {
-      const { data } = await apiClient.post<DatasetRequestResult>(
-        "/datasets/requests",
-        payload
-      );
+      const { data } = await apiClient.post<DatasetRequestResult>("/datasets/requests", payload);
       return data;
     },
     onSuccess,
@@ -40,10 +37,7 @@ export function useRequestDataset(onSuccess?: (result: DatasetRequestResult) => 
 export function useRequestEnrichment() {
   return useMutation({
     mutationFn: async (payload: EnrichmentRequestInput) => {
-      const { data } = await apiClient.post<EnrichmentRequestResult>(
-        "/datasets/requests/enrichments",
-        payload
-      );
+      const { data } = await apiClient.post<EnrichmentRequestResult>("/datasets/requests/enrichments", payload);
       return data;
     },
   });

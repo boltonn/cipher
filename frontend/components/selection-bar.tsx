@@ -30,9 +30,7 @@ export function SelectionBar({
 
   return (
     <div className="sticky bottom-4 z-20 mx-auto flex w-fit items-center gap-2 rounded-full border border-border bg-popover px-3 py-1.5 shadow-lg">
-      <span className="text-[11px] text-muted-foreground tabular-nums">
-        {count.toLocaleString()} selected
-      </span>
+      <span className="text-[11px] text-muted-foreground tabular-nums">{count.toLocaleString()} selected</span>
       {count < selectAllCount && (
         <Button
           size="sm"

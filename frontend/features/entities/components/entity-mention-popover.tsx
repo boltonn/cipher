@@ -2,14 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import {
   Select,
@@ -22,11 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import {
-  useCreateEntity,
-  useEntity,
-  useEntitySearch,
-} from "@/features/entities/hooks/use-entities";
+import { useCreateEntity, useEntity, useEntitySearch } from "@/features/entities/hooks/use-entities";
 import {
   useCreateMention,
   useDeleteMention,
@@ -48,17 +37,7 @@ import { mentionSearchHref } from "@/features/search/links";
 import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
 import { motion } from "motion/react";
-import {
-  ArrowRight,
-  Check,
-  Link2Off,
-  Loader2,
-  MousePointer2,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { ArrowRight, Check, Link2Off, Loader2, MousePointer2, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -96,7 +75,7 @@ const NAME_TYPES: { value: MentionTypeValue; label: string }[] = [
 
 function mentionTypeLabel(value: MentionTypeValue) {
   const selector = value.startsWith("selector:") ? (value.slice(9) as SelectorType) : undefined;
-  return selector ? SELECTOR_TYPE_LABELS[selector] : NAME_TYPES.find((t) => t.value === value)?.label ?? value;
+  return selector ? SELECTOR_TYPE_LABELS[selector] : (NAME_TYPES.find((t) => t.value === value)?.label ?? value);
 }
 
 /**
@@ -109,8 +88,7 @@ function mentionTypeLabel(value: MentionTypeValue) {
 export function EntityMentionPopover(props: EntityMentionPopoverProps) {
   const { rect, surface, datasetId, existing, onClose } = props;
   const trimmed = surface.trim();
-  const isMove =
-    !!existing && (existing.startOffset !== props.startOffset || existing.endOffset !== props.endOffset);
+  const isMove = !!existing && (existing.startOffset !== props.startOffset || existing.endOffset !== props.endOffset);
 
   const [mentionType, setMentionType] = useState<MentionTypeValue>(() =>
     existing?.entityType === "selector"
@@ -121,7 +99,7 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
   const selectorType = selectorPart ?? "email";
   const [query, setQuery] = useState(trimmed.slice(0, 80));
   const debouncedQuery = useDebounce(query, 250);
-  const groupValue = existing && !existing.entityId ? existing.normalizedValue ?? undefined : undefined;
+  const groupValue = existing && !existing.entityId ? (existing.normalizedValue ?? undefined) : undefined;
   const [applyToGroup, setApplyToGroup] = useState(false);
 
   const isSelector = entityType === "selector";

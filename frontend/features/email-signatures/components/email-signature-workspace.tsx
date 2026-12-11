@@ -5,10 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AddRelationshipDialog } from "@/features/email-signatures/components/add-relationship-dialog";
 import { RelationshipRow } from "@/features/email-signatures/components/relationship-row";
-import {
-  useEmailSignature,
-  useMentionRelationships,
-} from "@/features/email-signatures/hooks/use-email-signatures";
+import { useEmailSignature, useMentionRelationships } from "@/features/email-signatures/hooks/use-email-signatures";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
 import { useOntology } from "@/features/entities/hooks/use-entities";
 import { useFileMentions } from "@/features/entities/hooks/use-mentions";
@@ -20,19 +17,9 @@ import { useMemo, useState } from "react";
  * Labels inside the email signature, once each: two extractors labelling one name (the same
  * span, or the same name key overlapping it) count once, the resolved copy first.
  */
-function signatureLabels(
-  mentions: Mention[],
-  start: number,
-  end: number
-): Mention[] {
+function signatureLabels(mentions: Mention[], start: number, end: number): Mention[] {
   const inside = mentions
-    .filter(
-      (m) =>
-        m.startOffset != null &&
-        m.endOffset != null &&
-        m.startOffset >= start &&
-        m.endOffset <= end
-    )
+    .filter((m) => m.startOffset != null && m.endOffset != null && m.startOffset >= start && m.endOffset <= end)
     .sort((a, b) => Number(!!b.entityId) - Number(!!a.entityId));
   const kept: Mention[] = [];
   for (const m of inside) {
@@ -71,22 +58,13 @@ export function EmailSignatureWorkspace({ fileId }: { fileId: string }) {
   const [isAdding, setAdding] = useState(false);
 
   const labels = useMemo(
-    () =>
-      signature
-        ? signatureLabels(
-            mentionsPage?.data ?? [],
-            signature.startOffset,
-            signature.endOffset
-          )
-        : [],
+    () => (signature ? signatureLabels(mentionsPage?.data ?? [], signature.startOffset, signature.endOffset) : []),
     [mentionsPage, signature]
   );
   const inSignature = useMemo(() => {
     if (!signature) return [];
     const within = (m: Mention) =>
-      m.startOffset != null &&
-      m.startOffset >= signature.startOffset &&
-      (m.endOffset ?? 0) <= signature.endOffset;
+      m.startOffset != null && m.startOffset >= signature.startOffset && (m.endOffset ?? 0) <= signature.endOffset;
     return relationships.filter((r) => within(r.src) || within(r.dst));
   }, [relationships, signature]);
   const pending = inSignature.filter((r) => r.dateReviewed == null).length;
@@ -108,9 +86,7 @@ export function EmailSignatureWorkspace({ fileId }: { fileId: string }) {
         <header className="flex shrink-0 items-center gap-2 border-b border-border/60 px-4 py-2 text-xs">
           <PenLine size={13} className="text-muted-foreground" />
           <span className="font-semibold text-foreground">Email signature</span>
-          <span className="tabular-nums text-muted-foreground">
-            {labels.length} labels
-          </span>
+          <span className="tabular-nums text-muted-foreground">{labels.length} labels</span>
         </header>
         <EntityMentionText
           fileId={fileId}
@@ -122,8 +98,7 @@ export function EmailSignatureWorkspace({ fileId }: { fileId: string }) {
         <footer className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-t border-border/60 px-4 py-2 text-[11px] text-muted-foreground">
           {SIGNATURE_HINTS.map(([action, effect]) => (
             <span key={action}>
-              <span className="font-medium text-foreground">{action}</span>{" "}
-              {effect}
+              <span className="font-medium text-foreground">{action}</span> {effect}
             </span>
           ))}
         </footer>
@@ -134,11 +109,7 @@ export function EmailSignatureWorkspace({ fileId }: { fileId: string }) {
           <Waypoints size={13} className="text-muted-foreground" />
           <span className="font-semibold text-foreground">Relationships</span>
           <span className="tabular-nums text-muted-foreground">
-            {pending
-              ? `${pending} to review`
-              : inSignature.length
-                ? "all reviewed"
-                : "none yet"}
+            {pending ? `${pending} to review` : inSignature.length ? "all reviewed" : "none yet"}
           </span>
           <Button
             size="sm"
@@ -152,9 +123,8 @@ export function EmailSignatureWorkspace({ fileId }: { fileId: string }) {
         </header>
         {inSignature.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-            No relationships between these labels yet. Add one — who works
-            where, which unit is part of which organization, whose phone or
-            email it is.
+            No relationships between these labels yet. Add one — who works where, which unit is part of which
+            organization, whose phone or email it is.
           </p>
         ) : (
           <ul className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto">

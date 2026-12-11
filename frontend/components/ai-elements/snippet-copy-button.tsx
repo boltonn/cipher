@@ -36,10 +36,7 @@ export const SnippetCopyButton = ({
         await navigator.clipboard.writeText(code);
         setIsCopied(true);
         onCopy?.();
-        timeoutRef.current = window.setTimeout(
-          () => setIsCopied(false),
-          timeout
-        );
+        timeoutRef.current = window.setTimeout(() => setIsCopied(false), timeout);
       }
     } catch (error) {
       onError?.(error as Error);
@@ -62,7 +59,8 @@ export const SnippetCopyButton = ({
       title="Copy"
       {...props}
     >
-      {children ?? (isCopied ? <CheckIcon className="size-3.5" size={14} /> : <CopyIcon className="size-3.5" size={14} />)}
+      {children ??
+        (isCopied ? <CheckIcon className="size-3.5" size={14} /> : <CopyIcon className="size-3.5" size={14} />)}
     </InputGroupButton>
   );
 };

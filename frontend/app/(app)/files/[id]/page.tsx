@@ -4,25 +4,16 @@ import { PageHeader } from "@/components/page-header";
 import { PageError, PageLoading } from "@/components/page-loading";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
-import {
-  useElementWidth,
-  useInlineThumbnailSidebar,
-} from "@/components/viewers/document-viewer-sidebar";
+import { useElementWidth, useInlineThumbnailSidebar } from "@/components/viewers/document-viewer-sidebar";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
 import { filesService, useFile, useFileText } from "@/features/files/api";
 import { FileSidePanel } from "@/features/files/components/file-side-panel";
 import { FileTextCorrection } from "@/features/files/components/file-text-correction";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
-import {
-  FileViewerContent,
-  useFileViewerData,
-} from "@/features/files/components/file-viewer-content";
+import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
 import type { FileBrowserItem } from "@/features/files/types";
 import type { OverlayBox } from "@/features/faces/components/face-image-overlay";
-import {
-  FileImageDetails,
-  useFileImageDetails,
-} from "@/features/images/components/image-details";
+import { FileImageDetails, useFileImageDetails } from "@/features/images/components/image-details";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, FileText, Loader2, PencilLine, Table2 } from "lucide-react";
 import Link from "next/link";
@@ -40,17 +31,12 @@ const MODES = [
  * `?focus=<char offset>` (a search result, an entity's "Find in text") opens Text
  * scrolled to that mention; `?from=` is an optional back link.
  */
-export default function FilePage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default function FilePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
   const search = useSearchParams();
   const focusParam = search.get("focus");
-  const focusOffset =
-    focusParam != null && focusParam !== "" ? Number(focusParam) : undefined;
+  const focusOffset = focusParam != null && focusParam !== "" ? Number(focusParam) : undefined;
   const backHref = search.get("from") ?? undefined;
 
   const { data: file, isPending, isError, refetch } = useFile(id);
@@ -62,9 +48,7 @@ export default function FilePage({
   const [isCorrecting, setCorrecting] = useState(false);
   const isAdmin = useIsAdmin();
   const canCorrect = isAdmin && (fileText?.ocrPages.length ?? 0) > 0;
-  const [mode, setMode] = useState<"view" | "text">(
-    focusParam ? "text" : "view"
-  );
+  const [mode, setMode] = useState<"view" | "text">(focusParam ? "text" : "view");
   const [lastFocusParam, setLastFocusParam] = useState(focusParam);
   if (focusParam !== lastFocusParam) {
     setLastFocusParam(focusParam);
@@ -72,13 +56,7 @@ export default function FilePage({
   }
 
   if (isPending) {
-    return (
-      <PageLoading
-        icon={FileText}
-        label="Loading file…"
-        onRetry={() => refetch()}
-      />
-    );
+    return <PageLoading icon={FileText} label="Loading file…" onRetry={() => refetch()} />;
   }
 
   if (isError || !file) {
@@ -101,12 +79,7 @@ export default function FilePage({
         actions={
           <div className="flex items-center gap-2">
             {file.filetypeGroup === "table" && (
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-8 gap-2 text-xs"
-              >
+              <Button asChild variant="outline" size="sm" className="h-8 gap-2 text-xs">
                 <Link href={`/tables/${file.sha256}`}>
                   <Table2 size={13} /> Table view
                 </Link>
@@ -121,11 +94,7 @@ export default function FilePage({
                   // Prefer real back nav -- it restores the caller's scroll and
                   // in-memory state (tab, month, filters). Fall back to the
                   // `from` href only when there is no history (deep link / new tab).
-                  if (
-                    typeof window !== "undefined" &&
-                    window.history.length > 1
-                  )
-                    router.back();
+                  if (typeof window !== "undefined" && window.history.length > 1) router.back();
                   else router.push(backHref);
                 }}
               >
@@ -180,23 +149,14 @@ export default function FilePage({
           </div>
           <div className="min-h-0 flex-1 bg-muted/40">
             {mode === "view" ? (
-              <FileView
-                file={{ ...file, type: "file" }}
-                imageOverlayBoxes={selection.overlayBoxes}
-              />
+              <FileView file={{ ...file, type: "file" }} imageOverlayBoxes={selection.overlayBoxes} />
             ) : isCorrecting && fileText ? (
-              <FileTextCorrection
-                fileId={id}
-                text={fileText.text}
-                onDone={() => setCorrecting(false)}
-              />
+              <FileTextCorrection fileId={id} text={fileText.text} onDone={() => setCorrecting(false)} />
             ) : file.datasetId ? (
               <EntityMentionText
                 fileId={id}
                 datasetId={file.datasetId}
-                focusOffset={
-                  Number.isFinite(focusOffset) ? focusOffset : undefined
-                }
+                focusOffset={Number.isFinite(focusOffset) ? focusOffset : undefined}
                 className="h-full overflow-auto"
               />
             ) : (
@@ -210,9 +170,7 @@ export default function FilePage({
           <FileSidePanel
             file={{ ...file, type: "file" }}
             showText={false}
-            imageDetails={
-              image && <FileImageDetails image={image} selection={selection} />
-            }
+            imageDetails={image && <FileImageDetails image={image} selection={selection} />}
           />
         </aside>
       </div>
@@ -221,13 +179,7 @@ export default function FilePage({
 }
 
 /** The file as its own viewer shows it: image, PDF, email with its attachments, and so on. */
-function FileView({
-  file,
-  imageOverlayBoxes,
-}: {
-  file: FileBrowserItem;
-  imageOverlayBoxes?: OverlayBox[];
-}) {
+function FileView({ file, imageOverlayBoxes }: { file: FileBrowserItem; imageOverlayBoxes?: OverlayBox[] }) {
   const fileUrl = filesService.getFileUrl(file.id as string);
   const viewerData = useFileViewerData(file, fileUrl);
   const [viewerRef, viewerWidth] = useElementWidth<HTMLDivElement>();

@@ -1,21 +1,10 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { IconComponent } from "@/types/common";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 
 const DEFAULT_PAGE_SIZES = [10, 20, 25, 50, 100];
 
@@ -141,20 +130,12 @@ function CompactPagination({
   return (
     <nav
       aria-label="Pagination"
-      className={cn(
-        "flex items-center justify-between gap-4 border-t border-border/50 py-3",
-        className
-      )}
+      className={cn("flex items-center justify-between gap-4 border-t border-border/50 py-3", className)}
     >
       {onPageSizeChange && pageSize !== undefined ? (
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            Rows per page
-          </span>
-          <Select
-            value={String(pageSize)}
-            onValueChange={(v) => onPageSizeChange(Number(v))}
-          >
+          <span className="text-xs text-muted-foreground">Rows per page</span>
+          <Select value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v))}>
             <SelectTrigger className="h-7 w-16 border-border bg-muted/40 text-xs">
               <SelectValue />
             </SelectTrigger>
@@ -249,10 +230,7 @@ export const Pagination = (props: PaginationProps) => {
   return (
     <nav
       aria-label="Pagination"
-      className={cn(
-        "flex justify-center items-center gap-2 py-10 border-t border-border/50",
-        className
-      )}
+      className={cn("flex justify-center items-center gap-2 py-10 border-t border-border/50", className)}
     >
       {/* First Page */}
       <Button

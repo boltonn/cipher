@@ -5,14 +5,7 @@ import { PageError } from "@/components/page-loading";
 import { Pagination } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { identityDocumentsService } from "@/features/identity-documents/api";
 import { IdentityDocumentDialog } from "@/features/identity-documents/components/identity-document-dialog";
 import { useIdentityDocuments } from "@/features/identity-documents/hooks/use-identity-documents";
@@ -123,11 +116,7 @@ export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] })
               </TableHeader>
               <TableBody>
                 {rows.map((row) => (
-                  <TableRow
-                    key={row.id}
-                    className="cursor-pointer"
-                    onClick={() => setOpenId(row.id)}
-                  >
+                  <TableRow key={row.id} className="cursor-pointer" onClick={() => setOpenId(row.id)}>
                     <TableCell className="py-1.5">
                       {/* eslint-disable-next-line @next/next/no-img-element -- authenticated API image */}
                       <img
@@ -149,22 +138,16 @@ export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] })
                       ) : (
                         <span className="text-foreground">{holderName(row)}</span>
                       )}
-                      {row.isSpecimen && (
-                        <span className="ml-2 text-[11px] text-muted-foreground">specimen</span>
-                      )}
+                      {row.isSpecimen && <span className="ml-2 text-[11px] text-muted-foreground">specimen</span>}
                     </TableCell>
                     <TableCell className="text-xs">
                       {IDENTITY_DOCUMENT_TYPE_LABELS[row.documentType]}
-                      {row.issuingCountry && (
-                        <span className="text-muted-foreground"> · {row.issuingCountry}</span>
-                      )}
+                      {row.issuingCountry && <span className="text-muted-foreground"> · {row.issuingCountry}</span>}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {row.documentNumber ?? "—"}
                       {row.isCorrected && (
-                        <span className="ml-2 font-sans text-[11px] text-muted-foreground">
-                          corrected
-                        </span>
+                        <span className="ml-2 font-sans text-[11px] text-muted-foreground">corrected</span>
                       )}
                     </TableCell>
                     <TableCell className="text-xs">
@@ -193,11 +176,7 @@ export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] })
         documentId={openId}
         onOpenChange={(open) => !open && setOpenId(null)}
         onPrevious={openIndex > 0 ? () => setOpenId(rows[openIndex - 1].id) : undefined}
-        onNext={
-          openIndex >= 0 && openIndex < rows.length - 1
-            ? () => setOpenId(rows[openIndex + 1].id)
-            : undefined
-        }
+        onNext={openIndex >= 0 && openIndex < rows.length - 1 ? () => setOpenId(rows[openIndex + 1].id) : undefined}
       />
     </div>
   );

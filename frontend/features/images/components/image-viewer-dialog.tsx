@@ -4,12 +4,7 @@ import { ChevronLeft, ChevronRight, FileText, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { CopyableId } from "@/components/copyable-id";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 
@@ -18,11 +13,7 @@ import type { FacePublic } from "@/features/faces/types";
 import { cn, formatBytes } from "@/lib/utils";
 import { useImage, useImageFiles } from "../api";
 import { ImagePublic, ImageSimilarityResult } from "../types";
-import {
-  ImageCameraSection,
-  ImageFacesSection,
-  useImageFaceSelection,
-} from "./image-details";
+import { ImageCameraSection, ImageFacesSection, useImageFaceSelection } from "./image-details";
 import { ImageViewerContent } from "./image-viewer-content";
 
 interface ImageViewerDialogProps {
@@ -62,16 +53,11 @@ export function ImageViewerDialog({
   const { data: fetchedImage } = useImage(imageId, { enabled: !image });
   const resolvedImage = image ?? fetchedImage;
 
-  const { data: files = [], isPending: isFilesLoading } = useImageFiles(
-    resolvedImage?.id
-  );
-  const faceSelection = useImageFaceSelection(
-    showFaces ? resolvedImage?.id : undefined,
-    {
-      focusFaceId,
-      onFindSimilarFace,
-    }
-  );
+  const { data: files = [], isPending: isFilesLoading } = useImageFiles(resolvedImage?.id);
+  const faceSelection = useImageFaceSelection(showFaces ? resolvedImage?.id : undefined, {
+    focusFaceId,
+    onFindSimilarFace,
+  });
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
@@ -84,18 +70,13 @@ export function ImageViewerDialog({
         {!resolvedImage ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-4 bg-black">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            <DialogTitle className="text-white tracking-wide uppercase text-[11px] font-semibold">
-              Loading…
-            </DialogTitle>
+            <DialogTitle className="text-white tracking-wide uppercase text-[11px] font-semibold">Loading…</DialogTitle>
           </div>
         ) : (
           <>
             {/* Left: Image Preview Section */}
             <div className="flex-1 bg-black relative flex flex-col overflow-hidden group/image">
-              <ImageViewerContent
-                image={resolvedImage}
-                overlayBoxes={faceSelection.overlayBoxes}
-              />
+              <ImageViewerContent image={resolvedImage} overlayBoxes={faceSelection.overlayBoxes} />
 
               <div className="absolute inset-0 flex items-center justify-between px-4 pointer-events-none">
                 <Button
@@ -152,10 +133,7 @@ export function ImageViewerDialog({
 
               <ScrollArea className="min-h-0 flex-1">
                 <div className="p-4 space-y-2">
-                  <ImageFacesSection
-                    selection={faceSelection}
-                    onCreatePerson={onCreatePersonFromFace}
-                  />
+                  <ImageFacesSection selection={faceSelection} onCreatePerson={onCreatePersonFromFace} />
 
                   {/* Source files -- every file this image's content was found in */}
                   {files.length > 0 && (
@@ -171,59 +149,33 @@ export function ImageViewerDialog({
                       </div>
 
                       <div className="space-y-1">
-                        <p className="text-[11px] text-muted-foreground font-bold uppercase">
-                          SHA256 Hash
-                        </p>
+                        <p className="text-[11px] text-muted-foreground font-bold uppercase">SHA256 Hash</p>
                         <p className="text-[11px] font-mono text-emerald-500/80 break-all bg-emerald-500/5 p-1.5 rounded border border-emerald-500/10 uppercase">
                           {files[0].sha256}
                         </p>
                       </div>
 
                       {files.map((file) => (
-                        <div
-                          key={file.id}
-                          className="space-y-3 rounded-lg border border-border/40 bg-black/30 p-3"
-                        >
+                        <div key={file.id} className="space-y-3 rounded-lg border border-border/40 bg-black/30 p-3">
                           <p className="text-[11px] font-mono text-muted-foreground break-all">
                             {file.path ?? file.filename}
                           </p>
                           <div className="grid grid-cols-2 gap-4">
                             <DataPoint label="Filename" value={file.filename} />
-                            <DataPoint
-                              label="Filetype"
-                              value={file.filetypeName ?? file.filetype}
-                            />
-                            <DataPoint
-                              label="Mime Type"
-                              value={file.mimeType}
-                            />
-                            <DataPoint
-                              label="Storage"
-                              value={formatBytes(file.size)}
-                            />
-                            {file.device && (
-                              <DataPoint label="Device" value={file.device} />
-                            )}
+                            <DataPoint label="Filetype" value={file.filetypeName ?? file.filetype} />
+                            <DataPoint label="Mime Type" value={file.mimeType} />
+                            <DataPoint label="Storage" value={formatBytes(file.size)} />
+                            {file.device && <DataPoint label="Device" value={file.device} />}
                             <DataPoint
                               label="Loaded"
-                              value={
-                                file.dateCreated
-                                  ? new Date(
-                                      file.dateCreated
-                                    ).toLocaleDateString()
-                                  : "—"
-                              }
+                              value={file.dateCreated ? new Date(file.dateCreated).toLocaleDateString() : "—"}
                             />
                             <DataPoint label="MD5" value={file.md5} />
                           </div>
                           {file.uri && (
                             <div className="space-y-1">
-                              <p className="text-[11px] text-muted-foreground font-bold uppercase">
-                                URI
-                              </p>
-                              <p className="text-[11px] font-mono text-muted-foreground break-all">
-                                {file.uri}
-                              </p>
+                              <p className="text-[11px] text-muted-foreground font-bold uppercase">URI</p>
+                              <p className="text-[11px] font-mono text-muted-foreground break-all">{file.uri}</p>
                             </div>
                           )}
                         </div>
@@ -237,10 +189,7 @@ export function ImageViewerDialog({
 
                   {/* Comments (CommentSection renders its own header) */}
                   <section className="mt-6 p-4 rounded-xl bg-black/40 border border-border/50">
-                    <CommentSection
-                      commentableType="image"
-                      commentableId={resolvedImage.id}
-                    />
+                    <CommentSection commentableType="image" commentableId={resolvedImage.id} />
                   </section>
                 </div>
               </ScrollArea>
@@ -254,11 +203,7 @@ export function ImageViewerDialog({
 
 const DataPoint = ({ label, value }: { label: string; value: string }) => (
   <div className="flex flex-col gap-0.5 min-w-0">
-    <p className="text-muted-foreground uppercase text-[11px] font-semibold tracking-wide leading-none mb-1">
-      {label}
-    </p>
-    <p className="text-foreground font-mono text-[11px] truncate leading-none">
-      {value}
-    </p>
+    <p className="text-muted-foreground uppercase text-[11px] font-semibold tracking-wide leading-none mb-1">{label}</p>
+    <p className="text-foreground font-mono text-[11px] truncate leading-none">{value}</p>
   </div>
 );

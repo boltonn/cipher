@@ -34,12 +34,8 @@ export function SidebarModelSwitcher() {
               group-data-[collapsible=icon]:justify-center
             "
           >
-            <Sparkles
-              className="h-6 w-6 shrink-0 ml-2 text-muted-foreground group-hover/button:text-foreground group-data-[collapsible=icon]:ml-0"
-            />
-            <span className="truncate group-data-[collapsible=icon]:hidden">
-              Model
-            </span>
+            <Sparkles className="h-6 w-6 shrink-0 ml-2 text-muted-foreground group-hover/button:text-foreground group-data-[collapsible=icon]:ml-0" />
+            <span className="truncate group-data-[collapsible=icon]:hidden">Model</span>
           </SidebarMenuButton>
         </DropdownMenuTrigger>
 
@@ -47,14 +43,14 @@ export function SidebarModelSwitcher() {
           <DropdownMenuRadioGroup value={model} onValueChange={setModel}>
             {Object.keys(PROVIDER_LABELS).map((provider) => (
               <div key={provider}>
-                <DropdownMenuLabel>
-                  {PROVIDER_LABELS[provider]}
-                </DropdownMenuLabel>
-                {options.filter((m) => m.provider === provider).map((m) => (
-                  <DropdownMenuRadioItem key={m.id} value={m.id}>
-                    {m.label}
-                  </DropdownMenuRadioItem>
-                ))}
+                <DropdownMenuLabel>{PROVIDER_LABELS[provider]}</DropdownMenuLabel>
+                {options
+                  .filter((m) => m.provider === provider)
+                  .map((m) => (
+                    <DropdownMenuRadioItem key={m.id} value={m.id}>
+                      {m.label}
+                    </DropdownMenuRadioItem>
+                  ))}
               </div>
             ))}
           </DropdownMenuRadioGroup>

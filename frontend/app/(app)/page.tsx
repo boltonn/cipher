@@ -69,11 +69,7 @@ function DecodeLine({ text }: { text: string }) {
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
-      {children}
-    </span>
-  );
+  return <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">{children}</span>;
 }
 
 function NavRow({ item }: { item: NavItem }) {
@@ -132,10 +128,7 @@ function RecentDatasets() {
       {isPending ? (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-40 animate-pulse rounded-xl border border-border/50 bg-muted/40"
-            />
+            <div key={i} className="h-40 animate-pulse rounded-xl border border-border/50 bg-muted/40" />
           ))}
         </div>
       ) : datasets.length === 0 ? (
@@ -184,8 +177,8 @@ export default function Page() {
               "animate-in fade-in-0 slide-in-from-bottom-2 duration-700 delay-150 motion-reduce:animate-none"
             )}
           >
-            Point Cipher at a set of documents, emails, and images &mdash; it types, enriches, and
-            indexes them, then surfaces the people, organizations, places, and events inside.
+            Point Cipher at a set of documents, emails, and images &mdash; it types, enriches, and indexes them, then
+            surfaces the people, organizations, places, and events inside.
           </p>
         </div>
 
@@ -205,9 +198,11 @@ export default function Page() {
             <section key={group.label}>
               <SectionLabel>{group.label}</SectionLabel>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {group.items.flatMap((item) => [item, ...(item.children ?? [])]).map((item) => (
-                  <NavRow key={item.url} item={item} />
-                ))}
+                {group.items
+                  .flatMap((item) => [item, ...(item.children ?? [])])
+                  .map((item) => (
+                    <NavRow key={item.url} item={item} />
+                  ))}
               </div>
             </section>
           ))}

@@ -3,40 +3,15 @@
 import { Pagination } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import {
-  OUTLIER_SCORE,
-  communityColor,
-} from "@/features/graph/lib/build-overview-network";
+import { OUTLIER_SCORE, communityColor } from "@/features/graph/lib/build-overview-network";
 import type { OverviewNode } from "@/features/graph/types";
 import { cn } from "@/lib/utils";
-import {
-  ChevronDown,
-  ChevronUp,
-  ChevronsUpDown,
-  Target,
-  Spline,
-  UsersRound,
-} from "lucide-react";
+import { ChevronDown, ChevronUp, ChevronsUpDown, Target, Spline, UsersRound } from "lucide-react";
 import { useState } from "react";
 
-type SortKey =
-  | "name"
-  | "community"
-  | "importance"
-  | "connections"
-  | "sent"
-  | "received"
-  | "bridging"
-  | "outlier";
+type SortKey = "name" | "community" | "importance" | "connections" | "sent" | "received" | "bridging" | "outlier";
 
 const PAGE_SIZES = [25, 50, 100, 200];
 
@@ -129,9 +104,7 @@ export function OverviewTable({
     return sort.desc ? -order : order;
   });
   const pageRows = rows.slice((page - 1) * pageSize, page * pageSize);
-  const pickedPeople = [...picked].filter(
-    (id) => nodes.find((n) => n.id === id)?.entityType === "person"
-  );
+  const pickedPeople = [...picked].filter((id) => nodes.find((n) => n.id === id)?.entityType === "person");
   const toggle = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -139,13 +112,10 @@ export function OverviewTable({
       else next.add(id);
       return next;
     });
-  const allOnPage =
-    pageRows.length > 0 && pageRows.every((n) => picked.has(n.id));
+  const allOnPage = pageRows.length > 0 && pageRows.every((n) => picked.has(n.id));
   const changeSort = (key: SortKey) => {
     setSort((prev) =>
-      prev.key === key
-        ? { key, desc: !prev.desc }
-        : { key, desc: key !== "name" && key !== "community" }
+      prev.key === key ? { key, desc: !prev.desc } : { key, desc: key !== "name" && key !== "community" }
     );
     setPage(1);
   };
@@ -155,9 +125,7 @@ export function OverviewTable({
       <div className="flex min-h-8 items-center gap-2 text-xs text-muted-foreground">
         {picked.size > 0 ? (
           <>
-            <span className="font-medium text-foreground">
-              {picked.size.toLocaleString()} picked
-            </span>
+            <span className="font-medium text-foreground">{picked.size.toLocaleString()} picked</span>
             <Button
               size="sm"
               variant="outline"
@@ -167,12 +135,7 @@ export function OverviewTable({
             >
               <UsersRound size={12} /> Save as group
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1.5 text-xs"
-              onClick={() => onExplore([...picked])}
-            >
+            <Button size="sm" variant="outline" className="h-7 gap-1.5 text-xs" onClick={() => onExplore([...picked])}>
               <Target size={12} /> Use as seeds
             </Button>
             {picked.size === 2 && (
@@ -188,19 +151,14 @@ export function OverviewTable({
                 <Spline size={12} /> Connect these two
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 text-xs"
-              onClick={() => setPicked(new Set())}
-            >
+            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setPicked(new Set())}>
               Clear
             </Button>
           </>
         ) : (
           <span>
-            {nodes.length.toLocaleString()} nodes. Tick rows to save them as a
-            group or use them as seeds; click a row to inspect it.
+            {nodes.length.toLocaleString()} nodes. Tick rows to save them as a group or use them as seeds; click a row
+            to inspect it.
           </span>
         )}
       </div>
@@ -226,17 +184,9 @@ export function OverviewTable({
               </TableHead>
               {COLUMNS.map((column) => {
                 const active = sort.key === column.key;
-                const Icon = !active
-                  ? ChevronsUpDown
-                  : sort.desc
-                    ? ChevronDown
-                    : ChevronUp;
+                const Icon = !active ? ChevronsUpDown : sort.desc ? ChevronDown : ChevronUp;
                 return (
-                  <TableHead
-                    key={column.key}
-                    title={column.title}
-                    className={cn(column.numeric && "text-right")}
-                  >
+                  <TableHead key={column.key} title={column.title} className={cn(column.numeric && "text-right")}>
                     <button
                       type="button"
                       onClick={() => changeSort(column.key)}
@@ -261,10 +211,7 @@ export function OverviewTable({
                 <TableRow
                   key={n.id}
                   onClick={() => onSelect(n.id)}
-                  className={cn(
-                    "cursor-pointer text-xs",
-                    selectedId === n.id && "bg-primary/10"
-                  )}
+                  className={cn("cursor-pointer text-xs", selectedId === n.id && "bg-primary/10")}
                 >
                   <TableCell onClick={(e) => e.stopPropagation()}>
                     <Checkbox
@@ -275,21 +222,13 @@ export function OverviewTable({
                   </TableCell>
                   <TableCell className="max-w-64">
                     <span className="flex items-center gap-2">
-                      <meta.Icon
-                        size={13}
-                        className={cn("shrink-0", meta.textClass)}
-                      />
-                      <span className="truncate font-medium text-foreground">
-                        {n.displayName}
-                      </span>
+                      <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
+                      <span className="truncate font-medium text-foreground">{n.displayName}</span>
                     </span>
                   </TableCell>
                   <TableCell>
                     <span className="inline-flex items-center gap-1.5 text-annotation">
-                      <span
-                        className="size-2 rounded-full"
-                        style={{ background: communityColor(m.community) }}
-                      />
+                      <span className="size-2 rounded-full" style={{ background: communityColor(m.community) }} />
                       {m.community}
                     </span>
                   </TableCell>
@@ -299,21 +238,13 @@ export function OverviewTable({
                   <TableCell className="text-right tabular-nums">
                     {(m.degreeIn + m.degreeOut).toLocaleString()}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {m.weightOut.toLocaleString()}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {m.weightIn.toLocaleString()}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {m.betweenness.toFixed(2)}
-                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{m.weightOut.toLocaleString()}</TableCell>
+                  <TableCell className="text-right tabular-nums">{m.weightIn.toLocaleString()}</TableCell>
+                  <TableCell className="text-right tabular-nums">{m.betweenness.toFixed(2)}</TableCell>
                   <TableCell
                     className={cn(
                       "text-right tabular-nums",
-                      m.anomalyScore >= OUTLIER_SCORE
-                        ? "font-semibold text-annotation"
-                        : "text-muted-foreground"
+                      m.anomalyScore >= OUTLIER_SCORE ? "font-semibold text-annotation" : "text-muted-foreground"
                     )}
                   >
                     {m.isPeripheral ? "—" : m.anomalyScore.toFixed(2)}

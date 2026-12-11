@@ -6,8 +6,7 @@ export function useCreateDataset(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (payload: DatasetCreate) =>
-      apiClient.post<Dataset>("/datasets", payload).then((r) => r.data),
+    mutationFn: (payload: DatasetCreate) => apiClient.post<Dataset>("/datasets", payload).then((r) => r.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["datasets"] });
       onSuccess?.();

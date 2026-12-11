@@ -33,27 +33,27 @@ function snapshot<T>(key: string, fallback: T): T {
  */
 export function useLocalStorageState<T>(key: string, initialValue: T) {
   const value = useSyncExternalStore(
-    useCallback((cb: () => void) => {
-      listeners.add(cb);
-      const onStorage = (e: StorageEvent) => {
-        if (e.key === key) emit();
-      };
-      window.addEventListener("storage", onStorage);
-      return () => {
-        listeners.delete(cb);
-        window.removeEventListener("storage", onStorage);
-      };
-    }, [key]),
+    useCallback(
+      (cb: () => void) => {
+        listeners.add(cb);
+        const onStorage = (e: StorageEvent) => {
+          if (e.key === key) emit();
+        };
+        window.addEventListener("storage", onStorage);
+        return () => {
+          listeners.delete(cb);
+          window.removeEventListener("storage", onStorage);
+        };
+      },
+      [key]
+    ),
     () => snapshot(key, initialValue),
     () => initialValue
   );
 
   const setValue = useCallback(
     (next: T | ((prev: T) => T)) => {
-      const resolved =
-        typeof next === "function"
-          ? (next as (prev: T) => T)(snapshot(key, initialValue))
-          : next;
+      const resolved = typeof next === "function" ? (next as (prev: T) => T)(snapshot(key, initialValue)) : next;
       try {
         window.localStorage.setItem(key, JSON.stringify(resolved));
       } catch {

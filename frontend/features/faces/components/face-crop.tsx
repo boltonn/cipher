@@ -71,11 +71,7 @@ export function getFaceCropAspectRatio(bbox: FaceBoundingBox): number {
  * background-size, so the scale stays uniform and nothing stretches; any
  * mismatch shows as extra surrounding context instead of distortion.
  */
-export function getFaceCoverStyle(
-  bbox: FaceBoundingBox,
-  imageUrl: string,
-  targetAspectRatio: number
-): CSSProperties {
+export function getFaceCoverStyle(bbox: FaceBoundingBox, imageUrl: string, targetAspectRatio: number): CSSProperties {
   const crop = paddedCrop(bbox);
   const cropAspect = crop.width / crop.height;
 

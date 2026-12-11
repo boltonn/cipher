@@ -7,10 +7,7 @@ import { useAssignFace } from "@/features/faces/hooks/use-assign-face";
 import { useRejectFaces } from "@/features/faces/hooks/use-reject-faces";
 import { FacePublic } from "@/features/faces/types";
 import { PersonPicker } from "@/features/persons/components/person-picker";
-import {
-  usePerson,
-  useUpdatePerson,
-} from "@/features/persons/hooks/use-persons";
+import { usePerson, useUpdatePerson } from "@/features/persons/hooks/use-persons";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Ban,
@@ -36,11 +33,7 @@ interface FaceTriagePanelProps {
  * Per-face triage controls -- identity assignment, verification, pending-match
  * review, and detection metadata -- for one face within the shared asset viewer.
  */
-export function FaceTriagePanel({
-  face,
-  onFindSimilar,
-  onCreatePerson,
-}: FaceTriagePanelProps) {
+export function FaceTriagePanel({ face, onFindSimilar, onCreatePerson }: FaceTriagePanelProps) {
   const queryClient = useQueryClient();
   const assignFace = useAssignFace();
   const rejectFaces = useRejectFaces();
@@ -53,9 +46,7 @@ export function FaceTriagePanel({
     <div className="space-y-6">
       <div className="flex items-center gap-2">
         <ScanFace size={14} className="text-annotation" />
-        <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">
-          Face
-        </h4>
+        <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Face</h4>
         <div className="ml-auto">
           <CopyableId id={face.id} />
         </div>
@@ -121,35 +112,20 @@ export function FaceTriagePanel({
       <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-4">
         <div className="flex items-center gap-2">
           <Gauge size={14} className="text-primary" />
-          <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">
-            Detection
-          </h4>
+          <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Detection</h4>
         </div>
         <div className="grid grid-cols-2 gap-y-4 gap-x-4">
           <DataPoint label="Model" value={face.detectorModel || "—"} />
           <DataPoint
             label="Confidence"
-            value={
-              face.detectionConfidence != null
-                ? `${(face.detectionConfidence * 100).toFixed(0)}%`
-                : "—"
-            }
+            value={face.detectionConfidence != null ? `${(face.detectionConfidence * 100).toFixed(0)}%` : "—"}
           />
           <DataPoint
             label="Quality"
-            value={
-              face.qualityScore != null
-                ? `${(face.qualityScore * 100).toFixed(0)}%`
-                : "—"
-            }
+            value={face.qualityScore != null ? `${(face.qualityScore * 100).toFixed(0)}%` : "—"}
           />
           <DataPoint label="Landmarks" value={String(face.landmarks.length)} />
-          <DataPoint
-            label="Representative"
-            value={
-              face.isPrimary ? "Primary" : face.isRepresentative ? "Yes" : "No"
-            }
-          />
+          <DataPoint label="Representative" value={face.isPrimary ? "Primary" : face.isRepresentative ? "Yes" : "No"} />
         </div>
       </section>
 
@@ -157,9 +133,7 @@ export function FaceTriagePanel({
         <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-4">
           <div className="flex items-center gap-2">
             <Compass size={14} className="text-primary" />
-            <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">
-              Pose
-            </h4>
+            <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Pose</h4>
           </div>
           <div className="grid grid-cols-3 gap-y-4 gap-x-4">
             <DataPoint label="Yaw" value={`${face.pose.yaw.toFixed(1)}°`} />
@@ -204,11 +178,7 @@ export function FaceTriagePanel({
 
 const DataPoint = ({ label, value }: { label: string; value: string }) => (
   <div className="flex flex-col gap-0.5">
-    <p className="text-muted-foreground uppercase text-[11px] font-semibold tracking-wide leading-none mb-1">
-      {label}
-    </p>
-    <p className="text-foreground font-mono text-[11px] truncate leading-none">
-      {value}
-    </p>
+    <p className="text-muted-foreground uppercase text-[11px] font-semibold tracking-wide leading-none mb-1">{label}</p>
+    <p className="text-foreground font-mono text-[11px] truncate leading-none">{value}</p>
   </div>
 );

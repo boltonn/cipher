@@ -2,11 +2,7 @@
 
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityBreakdown } from "@/features/entities/hooks/use-entities";
-import {
-  SELECTOR_TYPE_LABELS,
-  type EntityBreakdownItem,
-  type SelectorType,
-} from "@/features/entities/types";
+import { SELECTOR_TYPE_LABELS, type EntityBreakdownItem, type SelectorType } from "@/features/entities/types";
 import { cn, humanize } from "@/lib/utils";
 import { motion } from "motion/react";
 import Link from "next/link";
@@ -16,12 +12,8 @@ interface Props {
 }
 
 function labelFor(section: Section, key: string): string {
-  if (section === "entityType")
-    return (
-      ENTITY_TYPE_META[key as keyof typeof ENTITY_TYPE_META]?.label ?? key
-    );
-  if (section === "selectorType")
-    return SELECTOR_TYPE_LABELS[key as SelectorType] ?? key;
+  if (section === "entityType") return ENTITY_TYPE_META[key as keyof typeof ENTITY_TYPE_META]?.label ?? key;
+  if (section === "selectorType") return SELECTOR_TYPE_LABELS[key as SelectorType] ?? key;
   return humanize(key);
 }
 
@@ -37,15 +29,7 @@ function hrefFor(datasetId: string, section: Section, key: string): string {
   return `/entities?${p.toString()}`;
 }
 
-function BarList({
-  datasetId,
-  section,
-  items,
-}: {
-  datasetId: string;
-  section: Section;
-  items: EntityBreakdownItem[];
-}) {
+function BarList({ datasetId, section, items }: { datasetId: string; section: Section; items: EntityBreakdownItem[] }) {
   if (items.length === 0) return null;
   const total = items.reduce((s, i) => s + i.count, 0);
   return (
@@ -63,8 +47,7 @@ function BarList({
                   {labelFor(section, item.key)}
                 </span>
                 <span className="text-muted-foreground">
-                  {item.count.toLocaleString()}{" "}
-                  <span className="opacity-60">({pct.toFixed(0)}%)</span>
+                  {item.count.toLocaleString()} <span className="opacity-60">({pct.toFixed(0)}%)</span>
                 </span>
               </div>
               <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
@@ -87,11 +70,7 @@ export function DatasetEntityBreakdown({ datasetId }: Props) {
   const { data, isPending } = useEntityBreakdown([datasetId]);
 
   if (isPending) {
-    return (
-      <div className="h-40 flex items-center justify-center text-xs text-muted-foreground">
-        Loading...
-      </div>
-    );
+    return <div className="h-40 flex items-center justify-center text-xs text-muted-foreground">Loading...</div>;
   }
   if (!data || data.total === 0) {
     return (
@@ -120,18 +99,12 @@ export function DatasetEntityBreakdown({ datasetId }: Props) {
     <div
       className={cn(
         "grid gap-6",
-        cols.length === 3
-          ? "sm:grid-cols-3"
-          : cols.length === 2
-            ? "sm:grid-cols-2"
-            : "grid-cols-1"
+        cols.length === 3 ? "sm:grid-cols-3" : cols.length === 2 ? "sm:grid-cols-2" : "grid-cols-1"
       )}
     >
       {cols.map((c) => (
         <div key={c.section} className="flex flex-col gap-3">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            {c.title}
-          </h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{c.title}</h3>
           <BarList datasetId={datasetId} section={c.section} items={c.items} />
         </div>
       ))}

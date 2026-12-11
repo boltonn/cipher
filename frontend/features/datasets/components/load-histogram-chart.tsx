@@ -41,9 +41,7 @@ export function LoadHistogramChart({ buckets, granularity, selectedBucket, onSel
   if (buckets.length === 1) {
     return (
       <div className="flex h-48 flex-col items-center justify-center gap-1.5 text-center">
-        <span className="font-mono text-2xl text-foreground">
-          {buckets[0].count.toLocaleString()}
-        </span>
+        <span className="font-mono text-2xl text-foreground">{buckets[0].count.toLocaleString()}</span>
         <span className="text-[11px] text-muted-foreground">
           files on {formatBucketLabel(buckets[0].dateBucket, granularity)}
         </span>
@@ -67,10 +65,7 @@ export function LoadHistogramChart({ buckets, granularity, selectedBucket, onSel
           <span>0</span>
         </div>
         <div
-          className={cn(
-            "relative flex h-48 flex-1 items-end gap-px",
-            tightBars ? "justify-start" : "justify-between"
-          )}
+          className={cn("relative flex h-48 flex-1 items-end gap-px", tightBars ? "justify-start" : "justify-between")}
         >
           {/* faint mid gridline */}
           <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border/40" />
@@ -94,9 +89,7 @@ export function LoadHistogramChart({ buckets, granularity, selectedBucket, onSel
                 <motion.div
                   className={cn(
                     "w-full rounded-t transition-colors min-h-[2px]",
-                    isActive
-                      ? "bg-primary"
-                      : "bg-primary/30 group-hover:bg-primary/60"
+                    isActive ? "bg-primary" : "bg-primary/30 group-hover:bg-primary/60"
                   )}
                   animate={{ height: `${heightPct}%` }}
                   transition={{ duration: 0.3, ease: "easeOut" }}
@@ -113,7 +106,8 @@ export function LoadHistogramChart({ buckets, granularity, selectedBucket, onSel
         </span>
         {hoveredBucket ? (
           <span className="text-[11px] font-mono text-primary">
-            {formatBucketLabel(hoveredBucket.dateBucket, granularity)} &middot; {hoveredBucket.count.toLocaleString()} files
+            {formatBucketLabel(hoveredBucket.dateBucket, granularity)} &middot; {hoveredBucket.count.toLocaleString()}{" "}
+            files
           </span>
         ) : (
           <span className="text-[11px] font-mono text-muted-foreground">

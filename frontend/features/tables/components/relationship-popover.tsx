@@ -75,7 +75,9 @@ export function RelationshipPopover({ slots, verbs, edge, busy, onApply, childre
     <Popover open={open} onOpenChange={reset}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent align="start" sideOffset={8} collisionPadding={12} className="w-80 gap-0 p-3">
-        <p className="text-xs text-muted-foreground">{edge ? "Relationship on every row" : "New relationship on every row"}</p>
+        <p className="text-xs text-muted-foreground">
+          {edge ? "Relationship on every row" : "New relationship on every row"}
+        </p>
 
         <div className="mt-2 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
           {edge ? (

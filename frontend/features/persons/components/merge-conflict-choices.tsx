@@ -34,10 +34,7 @@ export function mergeConflicts(people: MergingPerson[]) {
     for (const person of people) {
       const value = person[field];
       if (!value) continue;
-      byValue.set(value, [
-        ...(byValue.get(value) ?? []),
-        person.name || "Unnamed",
-      ]);
+      byValue.set(value, [...(byValue.get(value) ?? []), person.name || "Unnamed"]);
     }
     return byValue.size > 1
       ? [
@@ -54,10 +51,7 @@ export function mergeConflicts(people: MergingPerson[]) {
 }
 
 /** Whether every conflicting field has a chosen value. */
-export function choicesComplete(
-  people: MergingPerson[],
-  choices: MergeChoices
-): boolean {
+export function choicesComplete(people: MergingPerson[], choices: MergeChoices): boolean {
   return mergeConflicts(people).every(({ field }) => choices[field] != null);
 }
 
@@ -85,9 +79,7 @@ export function MergeConflictChoices({
       </p>
       {conflicts.map(({ field, options }) => (
         <div key={field} className="space-y-1">
-          <p className="text-[11px] text-muted-foreground">
-            {FIELD_LABELS[field]}
-          </p>
+          <p className="text-[11px] text-muted-foreground">{FIELD_LABELS[field]}</p>
           <ButtonGroup>
             {options.map(({ value, holders }) => {
               const selected = choices[field] === value;
@@ -108,9 +100,7 @@ export function MergeConflictChoices({
                   )}
                 >
                   {valueLabel(field, value)}
-                  <span className="max-w-28 truncate text-[11px] opacity-70">
-                    {holders.join(", ")}
-                  </span>
+                  <span className="max-w-28 truncate text-[11px] opacity-70">{holders.join(", ")}</span>
                 </Button>
               );
             })}

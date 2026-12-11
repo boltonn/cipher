@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityProfile } from "@/features/entities/hooks/use-entities";
 import type { EntityType } from "@/features/entities/types";
@@ -32,8 +28,7 @@ export function EntityTooltipCard({ entityId }: EntityTooltipCardProps) {
 
   const { entity, detail, selectors, fileCount } = data;
   const meta = ENTITY_TYPE_META[entity.entityType];
-  const selectorValue =
-    (detail?.normalizedValue as string) ?? null;
+  const selectorValue = (detail?.normalizedValue as string) ?? null;
 
   return (
     <motion.div
@@ -47,19 +42,13 @@ export function EntityTooltipCard({ entityId }: EntityTooltipCardProps) {
         style={{ background: `linear-gradient(120deg, ${meta.color}22, transparent)` }}
       >
         <span
-          className={cn(
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
-            meta.bgClass,
-            meta.textClass
-          )}
+          className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md", meta.bgClass, meta.textClass)}
         >
           <meta.Icon size={16} />
         </span>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {entity.displayName}
-            </span>
+            <span className="truncate text-sm font-semibold text-foreground">{entity.displayName}</span>
             {entity.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
           </div>
           <span className={cn("text-[11px] font-bold uppercase tracking-wide", meta.textClass)}>
@@ -75,9 +64,7 @@ export function EntityTooltipCard({ entityId }: EntityTooltipCardProps) {
         <Stat label="relationships" value={data.relatedEntities.length} />
       </div>
 
-      {entity.notes && (
-        <p className="line-clamp-2 text-[11px] leading-relaxed text-foreground/80">{entity.notes}</p>
-      )}
+      {entity.notes && <p className="line-clamp-2 text-[11px] leading-relaxed text-foreground/80">{entity.notes}</p>}
 
       <Link
         href={`/entities/${entity.id}`}
@@ -118,7 +105,12 @@ export function EntityHoverCard({ entityId, disabled, children }: EntityHoverCar
     window.addEventListener("pointerup", () => (pressed.current = false), { once: true });
   };
   return (
-    <HoverCard open={open && !disabled} onOpenChange={(next) => setOpen(next && !pressed.current)} openDelay={120} closeDelay={80}>
+    <HoverCard
+      open={open && !disabled}
+      onOpenChange={(next) => setOpen(next && !pressed.current)}
+      openDelay={120}
+      closeDelay={80}
+    >
       <HoverCardTrigger asChild onPointerDown={press}>
         {children}
       </HoverCardTrigger>

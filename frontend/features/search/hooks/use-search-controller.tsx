@@ -6,7 +6,6 @@ import type { PaginationModeType } from "@/types/common";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
-import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
 const DEFAULT_LIMIT = 20;
@@ -42,10 +41,12 @@ const MODE_FROM_RETRIEVAL: Record<string, SearchMode> = { keyword: "text", seman
 
 const toDay = (iso: string | undefined) => (iso ? format(new Date(iso), "yyyy-MM-dd") : undefined);
 
-export const useSearchController = (paginationMode: PaginationModeType = "infinite") => {
+export const useSearchController = (
+  paginationMode: PaginationModeType = "infinite",
+  params: URLSearchParams = new URLSearchParams()
+) => {
   // Deep links (e.g. from an entity's selectors) seed the field and type
-  // filter once: /search?q=<value>&scope=<document|email>.
-  const params = useSearchParams();
+  // filter once: /search?q=<value>&scope=<document|email> (`params` from the page's searchParams prop).
   // "See all" from global search hands its query + filters over without the URL (hybrid, like the overview).
   const [handoff] = useState(() => readHandoff("text"));
   // "" browses the unfiltered/filtered index instead of requiring a typed
@@ -83,9 +84,7 @@ export const useSearchController = (paginationMode: PaginationModeType = "infini
   );
   // A deep link / handoff naming datasets scopes this view; otherwise the saved selection.
   const linkedDatasetId = handoff?.datasetId ?? params.get("datasetId");
-  const scope = useDatasetScope(
-    handoff?.chunkSearch?.datasetIds ?? (linkedDatasetId ? [linkedDatasetId] : undefined)
-  );
+  const scope = useDatasetScope(handoff?.chunkSearch?.datasetIds ?? (linkedDatasetId ? [linkedDatasetId] : undefined));
   const [minSimilarity, setMinSimilarity] = useState<number | undefined>(undefined);
   const [exactMatch, setExactMatch] = useState(() => !!handoff?.filters?.exactMatch);
   const [page, setPage] = useState(1);

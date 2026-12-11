@@ -1,14 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useSelectorRegions } from "@/features/entities/hooks/use-entities";
 import { cn } from "@/lib/utils";
@@ -46,10 +39,7 @@ export function RegionCombobox({ value, onChange, className }: RegionComboboxPro
     const withNames = regions.map((r) => ({ ...r, name: countryName(r.code) }));
     if (!q) return withNames;
     return withNames.filter(
-      (r) =>
-        r.code.toLowerCase().includes(q) ||
-        r.name.toLowerCase().includes(q) ||
-        String(r.callingCode).includes(q)
+      (r) => r.code.toLowerCase().includes(q) || r.name.toLowerCase().includes(q) || String(r.callingCode).includes(q)
     );
   }, [regions, query]);
 
@@ -60,17 +50,9 @@ export function RegionCombobox({ value, onChange, className }: RegionComboboxPro
           variant="outline"
           role="combobox"
           aria-expanded={open}
-          className={cn(
-            "h-10 w-full justify-between border-border bg-muted/40 text-sm hover:bg-muted/60",
-            className
-          )}
+          className={cn("h-10 w-full justify-between border-border bg-muted/40 text-sm hover:bg-muted/60", className)}
         >
-          <span
-            className={cn(
-              "flex items-center gap-2 truncate",
-              value ? "text-foreground" : "text-muted-foreground"
-            )}
-          >
+          <span className={cn("flex items-center gap-2 truncate", value ? "text-foreground" : "text-muted-foreground")}>
             <Globe size={13} className="shrink-0 text-muted-foreground" />
             {value ? `${countryName(value)} (${value})` : "No country"}
           </span>
@@ -102,9 +84,7 @@ export function RegionCombobox({ value, onChange, className }: RegionComboboxPro
           />
           <CommandList>
             {!isPending && filtered.length === 0 && (
-              <CommandEmpty className="py-4 text-xs text-muted-foreground">
-                No match
-              </CommandEmpty>
+              <CommandEmpty className="py-4 text-xs text-muted-foreground">No match</CommandEmpty>
             )}
             <CommandGroup>
               {filtered.map((r) => (
@@ -117,12 +97,7 @@ export function RegionCombobox({ value, onChange, className }: RegionComboboxPro
                   }}
                   className="gap-2 text-xs"
                 >
-                  <Check
-                    className={cn(
-                      "h-3 w-3 shrink-0",
-                      r.code === value ? "opacity-100" : "opacity-0"
-                    )}
-                  />
+                  <Check className={cn("h-3 w-3 shrink-0", r.code === value ? "opacity-100" : "opacity-0")} />
                   <span className="flex-1 truncate">{r.name}</span>
                   <span className="font-mono text-muted-foreground">
                     {r.code} · +{r.callingCode}

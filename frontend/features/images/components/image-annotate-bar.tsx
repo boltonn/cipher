@@ -10,12 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Autocomplete,
-  AutocompleteContent,
-  AutocompleteInput,
-  AutocompleteItem,
-} from "@/components/ui/autocomplete";
+import { Autocomplete, AutocompleteContent, AutocompleteInput, AutocompleteItem } from "@/components/ui/autocomplete";
 import { Button } from "@/components/ui/button";
 import { useTagNames } from "@/features/tags/hooks/use-tag-names";
 import { Ban, Check, Loader2, Save, Tag, X } from "lucide-react";
@@ -36,11 +31,7 @@ type PendingDialog = { kind: "clear"; authors: string[] } | { kind: "exit" };
  * Bulk annotation toolbar: pick a tag, click cards to mark them positive / negative (or
  * label every unmarked card at once), then save all changes in one call.
  */
-export function ImageAnnotateBar({
-  annotation,
-  loadedImages,
-  onExit,
-}: ImageAnnotateBarProps) {
+export function ImageAnnotateBar({ annotation, loadedImages, onExit }: ImageAnnotateBarProps) {
   const { tag, counts, hasChanges, isSaving } = annotation;
   const [draft, setDraft] = useState(tag);
   const [prevTag, setPrevTag] = useState(tag);
@@ -50,9 +41,7 @@ export function ImageAnnotateBar({
   }
   const [dialog, setDialog] = useState<PendingDialog | null>(null);
   const { data: names = [] } = useTagNames("content");
-  const suggestions = names.filter((name) =>
-    name.toLowerCase().includes(draft.trim().toLowerCase())
-  );
+  const suggestions = names.filter((name) => name.toLowerCase().includes(draft.trim().toLowerCase()));
   const restCount = annotation.rest(loadedImages).length;
 
   const save = async () => {
@@ -78,11 +67,7 @@ export function ImageAnnotateBar({
           {suggestions.length > 0 && (
             <AutocompleteContent>
               {suggestions.map((name) => (
-                <AutocompleteItem
-                  key={name}
-                  value={name}
-                  onSelect={() => annotation.setTag(name)}
-                >
+                <AutocompleteItem key={name} value={name} onSelect={() => annotation.setTag(name)}>
                   {name}
                 </AutocompleteItem>
               ))}
@@ -99,11 +84,7 @@ export function ImageAnnotateBar({
             <Ban size={12} strokeWidth={3} />
             {counts.negative}
           </span>
-          {counts.cleared > 0 && (
-            <span className="text-muted-foreground">
-              −{counts.cleared} cleared
-            </span>
-          )}
+          {counts.cleared > 0 && <span className="text-muted-foreground">−{counts.cleared} cleared</span>}
         </span>
 
         <Button
@@ -134,17 +115,8 @@ export function ImageAnnotateBar({
         >
           Reset
         </Button>
-        <Button
-          size="sm"
-          className="h-7 gap-1 text-[11px]"
-          disabled={!hasChanges || isSaving}
-          onClick={save}
-        >
-          {isSaving ? (
-            <Loader2 size={12} className="animate-spin" />
-          ) : (
-            <Save size={12} />
-          )}
+        <Button size="sm" className="h-7 gap-1 text-[11px]" disabled={!hasChanges || isSaving} onClick={save}>
+          {isSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
           Save
         </Button>
         <Button
@@ -163,26 +135,20 @@ export function ImageAnnotateBar({
           : "Pick a tag, then click cards to label them"}
       </p>
 
-      <AlertDialog
-        open={dialog !== null}
-        onOpenChange={(open) => !open && setDialog(null)}
-      >
+      <AlertDialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         <AlertDialogContent>
           {dialog?.kind === "clear" ? (
             <>
               <AlertDialogHeader>
                 <AlertDialogTitle>Clear “{tag}” for everyone?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {dialog.authors.join(", ")} also labelled some of the{" "}
-                  {counts.cleared} images you set back to unlabelled. Saving
-                  removes their labels too.
+                  {dialog.authors.join(", ")} also labelled some of the {counts.cleared} images you set back to
+                  unlabelled. Saving removes their labels too.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Go back</AlertDialogCancel>
-                <AlertDialogAction onClick={annotation.save}>
-                  Save anyway
-                </AlertDialogAction>
+                <AlertDialogAction onClick={annotation.save}>Save anyway</AlertDialogAction>
               </AlertDialogFooter>
             </>
           ) : (
@@ -190,8 +156,7 @@ export function ImageAnnotateBar({
               <AlertDialogHeader>
                 <AlertDialogTitle>Discard unsaved labels?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {counts.positive + counts.negative + counts.cleared} label
-                  changes for “{tag}” haven’t been saved.
+                  {counts.positive + counts.negative + counts.cleared} label changes for “{tag}” haven’t been saved.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

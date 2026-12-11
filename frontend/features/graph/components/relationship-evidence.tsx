@@ -5,10 +5,7 @@ import type { RelationshipType } from "@/features/entities/types";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
 import { useFile } from "@/features/files/api";
 import { useRelationshipEvidence } from "@/features/graph/hooks/use-relationship-evidence";
-import type {
-  RelationshipEvidence,
-  RelationshipEvidenceKind,
-} from "@/features/graph/types";
+import type { RelationshipEvidence, RelationshipEvidenceKind } from "@/features/graph/types";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import {
@@ -26,10 +23,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
-const KIND_META: Record<
-  RelationshipEvidenceKind,
-  { label: string; Icon: LucideIcon; className?: string }
-> = {
+const KIND_META: Record<RelationshipEvidenceKind, { label: string; Icon: LucideIcon; className?: string }> = {
   extracted: { label: "Read from text", Icon: FileText },
   email: { label: "Email", Icon: Mail },
   sameField: { label: "Listed together", Icon: Contact },
@@ -44,12 +38,7 @@ const KIND_META: Record<
 };
 
 /** Kinds whose file text is worth opening in place (the span or header is in it). */
-const READABLE: RelationshipEvidenceKind[] = [
-  "extracted",
-  "email",
-  "sameField",
-  "suggestion",
-];
+const READABLE: RelationshipEvidenceKind[] = ["extracted", "email", "sameField", "suggestion"];
 
 interface RelationshipEvidenceListProps {
   srcEntityId: string;
@@ -69,14 +58,11 @@ export function RelationshipEvidenceList({
   relationshipType,
   className,
 }: RelationshipEvidenceListProps) {
-  const {
-    data,
-    isPending,
-    isError,
-    hasNextPage,
-    fetchNextPage,
-    isFetchingNextPage,
-  } = useRelationshipEvidence({ srcEntityId, dstEntityId, relationshipType });
+  const { data, isPending, isError, hasNextPage, fetchNextPage, isFetchingNextPage } = useRelationshipEvidence({
+    srcEntityId,
+    dstEntityId,
+    relationshipType,
+  });
   const rows = data?.pages.flatMap((p) => p.data) ?? [];
   const total = data?.pages[0]?.total ?? 0;
 
@@ -84,27 +70,17 @@ export function RelationshipEvidenceList({
     return <Loader2 size={14} className="animate-spin text-muted-foreground" />;
   }
   if (isError) {
-    return (
-      <p className="text-[11px] text-destructive">
-        Couldn&apos;t load the evidence.
-      </p>
-    );
+    return <p className="text-[11px] text-destructive">Couldn&apos;t load the evidence.</p>;
   }
   if (total === 0) {
-    return (
-      <p className="text-[11px] italic text-muted-foreground">
-        No evidence recorded for this relationship.
-      </p>
-    );
+    return <p className="text-[11px] italic text-muted-foreground">No evidence recorded for this relationship.</p>;
   }
 
   return (
     <div className={cn("space-y-1.5", className)}>
       <p className="text-[11px] text-muted-foreground">
-        {rows.length < total
-          ? `${rows.length} of ${total.toLocaleString()}`
-          : total.toLocaleString()}{" "}
-        piece{total === 1 ? "" : "s"} of evidence
+        {rows.length < total ? `${rows.length} of ${total.toLocaleString()}` : total.toLocaleString()} piece
+        {total === 1 ? "" : "s"} of evidence
       </p>
       <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
         {rows.map((row, i) => (
@@ -123,9 +99,7 @@ export function RelationshipEvidenceList({
           disabled={isFetchingNextPage}
           className="h-7 w-full text-xs text-primary"
         >
-          {isFetchingNextPage && (
-            <Loader2 size={12} className="mr-2 animate-spin" />
-          )}
+          {isFetchingNextPage && <Loader2 size={12} className="mr-2 animate-spin" />}
           Load more
         </Button>
       )}
@@ -133,38 +107,22 @@ export function RelationshipEvidenceList({
   );
 }
 
-function EvidenceRow({
-  row,
-  entityIds,
-}: {
-  row: RelationshipEvidence;
-  entityIds: string[];
-}) {
+function EvidenceRow({ row, entityIds }: { row: RelationshipEvidence; entityIds: string[] }) {
   const [open, setOpen] = useState(false);
   const meta = KIND_META[row.kind];
   const canOpen = row.fileId != null && READABLE.includes(row.kind);
-  const title =
-    row.title ??
-    (row.kind === "analyst" ? (row.reviewerName ?? "An analyst") : meta.label);
+  const title = row.title ?? (row.kind === "analyst" ? (row.reviewerName ?? "An analyst") : meta.label);
   const facts = [
     meta.label,
     row.detail,
     row.dateObserved && format(new Date(row.dateObserved), "MMM d, yyyy"),
-    row.kind !== "analyst" &&
-      row.reviewerName &&
-      `accepted by ${row.reviewerName}`,
+    row.kind !== "analyst" && row.reviewerName && `accepted by ${row.reviewerName}`,
   ].filter(Boolean);
 
   return (
     <li className="text-xs">
       <div className="flex items-start gap-2 px-2.5 py-2">
-        <meta.Icon
-          size={13}
-          className={cn(
-            "mt-0.5 shrink-0 text-muted-foreground",
-            meta.className
-          )}
-        />
+        <meta.Icon size={13} className={cn("mt-0.5 shrink-0 text-muted-foreground", meta.className)} />
         <div className="min-w-0 flex-1 space-y-0.5">
           {row.fileId ? (
             <Link
@@ -175,18 +133,10 @@ function EvidenceRow({
               {title}
             </Link>
           ) : (
-            <span className="block truncate font-medium text-foreground">
-              {title}
-            </span>
+            <span className="block truncate font-medium text-foreground">{title}</span>
           )}
-          <p className="truncate text-[11px] text-muted-foreground">
-            {facts.join(" · ")}
-          </p>
-          {row.snippet && (
-            <p className="line-clamp-2 text-[11px] italic text-muted-foreground">
-              {row.snippet}
-            </p>
-          )}
+          <p className="truncate text-[11px] text-muted-foreground">{facts.join(" · ")}</p>
+          {row.snippet && <p className="line-clamp-2 text-[11px] italic text-muted-foreground">{row.snippet}</p>}
         </div>
         {canOpen && (
           <button
@@ -195,19 +145,12 @@ function EvidenceRow({
             aria-label={open ? "Hide text" : "Show text"}
             className="shrink-0 text-muted-foreground hover:text-foreground"
           >
-            <ChevronDown
-              size={14}
-              className={cn("transition-transform", open && "rotate-180")}
-            />
+            <ChevronDown size={14} className={cn("transition-transform", open && "rotate-180")} />
           </button>
         )}
       </div>
       {open && row.fileId && (
-        <EvidenceText
-          fileId={row.fileId}
-          entityIds={entityIds}
-          focusOffset={row.focusOffset ?? undefined}
-        />
+        <EvidenceText fileId={row.fileId} entityIds={entityIds} focusOffset={row.focusOffset ?? undefined} />
       )}
     </li>
   );
@@ -224,21 +167,11 @@ function EvidenceText({
 }) {
   const { data: file } = useFile(fileId);
   if (!file) {
-    return (
-      <Loader2
-        size={12}
-        className="mx-2.5 mb-2 animate-spin text-muted-foreground"
-      />
-    );
+    return <Loader2 size={12} className="mx-2.5 mb-2 animate-spin text-muted-foreground" />;
   }
   return (
     <div className="max-h-80 overflow-auto border-t border-border bg-background">
-      <EntityMentionText
-        fileId={fileId}
-        datasetId={file.datasetId}
-        entityIds={entityIds}
-        focusOffset={focusOffset}
-      />
+      <EntityMentionText fileId={fileId} datasetId={file.datasetId} entityIds={entityIds} focusOffset={focusOffset} />
     </div>
   );
 }

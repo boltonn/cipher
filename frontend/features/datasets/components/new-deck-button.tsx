@@ -63,8 +63,8 @@ function DeckForm({ onDone }: { onDone: () => void }) {
     <>
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          A deck collects knowledge — people, organizations, places and how they connect — from any
-          dataset. Its members can see everything in it.
+          A deck collects knowledge — people, organizations, places and how they connect — from any dataset. Its members
+          can see everything in it.
         </p>
         <Field data-invalid={nameErrors.length > 0}>
           <FieldLabel htmlFor="new-deck-name" className={FIELD_LABEL}>

@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  MinusSignCircleIcon,
-  PlusSignCircleIcon,
-} from "@hugeicons/core-free-icons";
+import { MinusSignCircleIcon, PlusSignCircleIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
@@ -13,20 +10,9 @@ import * as React from "react";
 import { Download } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const ZOOM_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -79,48 +65,25 @@ export function parseDelimitedText(text: string): {
 
   const objectRows = Array.isArray(results.data)
     ? results.data.filter(
-        (row): row is Record<string, unknown> =>
-          !!row && typeof row === "object" && !Array.isArray(row)
+        (row): row is Record<string, unknown> => !!row && typeof row === "object" && !Array.isArray(row)
       )
     : [];
-  const metaFields = Array.isArray(results.meta.fields)
-    ? results.meta.fields.map((field) => String(field))
-    : [];
+  const metaFields = Array.isArray(results.meta.fields) ? results.meta.fields.map((field) => String(field)) : [];
   const fieldKeys =
-    metaFields.length > 0
-      ? metaFields
-      : Object.keys(objectRows[0] ?? {}).filter(
-          (key) => key !== "__parsed_extra"
-        );
-  const columns = fieldKeys.map((field, index) =>
-    normalizeHeaderTitle(field, index)
-  );
-  const rows = objectRows.map((row) =>
-    fieldKeys.map((fieldKey) => toDisplayString(row[fieldKey]))
-  );
+    metaFields.length > 0 ? metaFields : Object.keys(objectRows[0] ?? {}).filter((key) => key !== "__parsed_extra");
+  const columns = fieldKeys.map((field, index) => normalizeHeaderTitle(field, index));
+  const rows = objectRows.map((row) => fieldKeys.map((fieldKey) => toDisplayString(row[fieldKey])));
 
-  const firstError =
-    Array.isArray(results.errors) && results.errors.length > 0
-      ? results.errors[0]
-      : null;
+  const firstError = Array.isArray(results.errors) && results.errors.length > 0 ? results.errors[0] : null;
 
   return {
     columns,
     rows,
-    error:
-      rows.length === 0 && firstError
-        ? String(firstError.message ?? "Could not parse file.")
-        : null,
+    error: rows.length === 0 && firstError ? String(firstError.message ?? "Could not parse file.") : null,
   };
 }
 
-function ToolbarTooltip({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function ToolbarTooltip({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -138,12 +101,7 @@ function ToolbarTooltip({
  * component's backend-paginated sort/filter, since this data is always
  * already fully in memory (sorting is local/client-side).
  */
-export function TabularViewer({
-  sheets,
-  className,
-  downloadUrl,
-  downloadFileName,
-}: TabularViewerProps) {
+export function TabularViewer({ sheets, className, downloadUrl, downloadFileName }: TabularViewerProps) {
   const [activeSheetIndex, setActiveSheetIndex] = React.useState(0);
   const [zoom, setZoom] = React.useState<(typeof ZOOM_OPTIONS)[number]>(1);
   const [sort, setSort] = React.useState<{
@@ -166,16 +124,11 @@ export function TabularViewer({
     });
     const sign = sort.direction === "asc" ? 1 : -1;
     return [...sheet.rows].sort(
-      (a, b) =>
-        sign *
-        collator.compare(a[sort.columnIndex] ?? "", b[sort.columnIndex] ?? "")
+      (a, b) => sign * collator.compare(a[sort.columnIndex] ?? "", b[sort.columnIndex] ?? "")
     );
   }, [sheet.rows, sort]);
 
-  const scale = React.useCallback(
-    (value: number) => Math.round(value * zoom),
-    [zoom]
-  );
+  const scale = React.useCallback((value: number) => Math.round(value * zoom), [zoom]);
   const columnWidth = scale(COLUMN_WIDTH_PX);
   const gridTemplateColumns = `repeat(${sheet.columns.length}, ${columnWidth}px)`;
 
@@ -188,36 +141,23 @@ export function TabularViewer({
 
   function toggleSort(columnIndex: number) {
     setSort((current) => {
-      if (current?.columnIndex !== columnIndex)
-        return { columnIndex, direction: "asc" };
-      if (current.direction === "asc")
-        return { columnIndex, direction: "desc" };
+      if (current?.columnIndex !== columnIndex) return { columnIndex, direction: "asc" };
+      if (current.direction === "asc") return { columnIndex, direction: "desc" };
       return null;
     });
   }
 
   function stepZoom(direction: -1 | 1) {
     const index = ZOOM_OPTIONS.indexOf(zoom);
-    const nextIndex = Math.min(
-      ZOOM_OPTIONS.length - 1,
-      Math.max(0, index + direction)
-    );
+    const nextIndex = Math.min(ZOOM_OPTIONS.length - 1, Math.max(0, index + direction));
     setZoom(ZOOM_OPTIONS[nextIndex]);
   }
 
   return (
-    <div
-      className={cn(
-        "flex h-[560px] w-full flex-col overflow-hidden bg-background",
-        className
-      )}
-    >
+    <div className={cn("flex h-[560px] w-full flex-col overflow-hidden bg-background", className)}>
       <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b bg-background px-3 py-2">
         {sheets.length > 1 ? (
-          <Tabs
-            value={String(activeSheetIndex)}
-            onValueChange={(value) => setActiveSheetIndex(Number(value))}
-          >
+          <Tabs value={String(activeSheetIndex)} onValueChange={(value) => setActiveSheetIndex(Number(value))}>
             <TabsList>
               {sheets.map((sheetOption, index) => (
                 <TabsTrigger key={index} value={String(index)}>
@@ -244,15 +184,9 @@ export function TabularViewer({
             </ToolbarTooltip>
             <Select
               value={zoom.toString()}
-              onValueChange={(value) =>
-                setZoom(Number(value) as (typeof ZOOM_OPTIONS)[number])
-              }
+              onValueChange={(value) => setZoom(Number(value) as (typeof ZOOM_OPTIONS)[number])}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-21 min-w-21"
-                aria-label="Zoom level"
-              >
+              <SelectTrigger size="sm" className="w-21 min-w-21" aria-label="Zoom level">
                 <SelectValue>{Math.round(zoom * 100)}%</SelectValue>
               </SelectTrigger>
               <SelectContent align="end">
@@ -303,10 +237,7 @@ export function TabularViewer({
       ) : (
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           <div style={{ width: columnWidth * sheet.columns.length }}>
-            <div
-              className="sticky top-0 z-10 grid border-b bg-muted"
-              style={{ gridTemplateColumns }}
-            >
+            <div className="sticky top-0 z-10 grid border-b bg-muted" style={{ gridTemplateColumns }}>
               {sheet.columns.map((column, index) => (
                 <button
                   key={index}

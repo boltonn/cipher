@@ -2,14 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PersonAvatar } from "@/features/persons/components/person-avatar";
 import { useCreatePerson, usePersonSearch } from "@/features/persons/hooks/use-persons";
@@ -57,10 +50,7 @@ export function PersonPicker({
             variant="outline"
             role="combobox"
             aria-expanded={open}
-            className={cn(
-              "w-full justify-between bg-muted/40 border-border hover:bg-muted/60 text-xs h-10",
-              className
-            )}
+            className={cn("w-full justify-between bg-muted/40 border-border hover:bg-muted/60 text-xs h-10", className)}
           >
             <span className="flex items-center gap-2 truncate">
               <UserRound size={14} className="text-muted-foreground shrink-0" />
@@ -99,12 +89,7 @@ function PersonPickerList({
 
   return (
     <Command shouldFilter={false}>
-      <CommandInput
-        placeholder="Search people..."
-        value={query}
-        onValueChange={setQuery}
-        className="text-xs"
-      />
+      <CommandInput placeholder="Search people..." value={query} onValueChange={setQuery} className="text-xs" />
       <CommandList>
         {!isFetching && persons.length === 0 && (!query || !allowCreate) && (
           <CommandEmpty className="text-xs text-muted-foreground py-4">
@@ -122,19 +107,13 @@ function PersonPickerList({
               {withAvatars ? (
                 <PersonAvatar person={person} size="sm" className="shrink-0" />
               ) : (
-                <Check
-                  className={cn("h-3 w-3", value === person.id ? "opacity-100" : "opacity-0")}
-                />
+                <Check className={cn("h-3 w-3", value === person.id ? "opacity-100" : "opacity-0")} />
               )}
               <span className="truncate flex-1">{person.name || "Unnamed"}</span>
               {person.isVerified && (
-                <Badge className="bg-primary/10 text-primary border-none text-[11px] px-1 py-0">
-                  Verified
-                </Badge>
+                <Badge className="bg-primary/10 text-primary border-none text-[11px] px-1 py-0">Verified</Badge>
               )}
-              {withAvatars && value === person.id && (
-                <Check className="h-3 w-3 shrink-0 text-primary" />
-              )}
+              {withAvatars && value === person.id && <Check className="h-3 w-3 shrink-0 text-primary" />}
             </CommandItem>
           ))}
         </CommandGroup>

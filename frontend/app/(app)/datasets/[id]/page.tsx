@@ -5,18 +5,8 @@ import { DateRangePicker } from "@/components/date-range-picker";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  useDataset,
-  useDatasetStats,
-  useDeleteDataset,
-} from "@/features/datasets/api";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useDataset, useDatasetStats, useDeleteDataset } from "@/features/datasets/api";
 import { DatasetFileBrowser } from "@/features/datasets/components/dataset-file-browser";
 import { DeckWorkspace } from "@/features/datasets/components/deck-workspace";
 import { DatasetDatabaseUsagePanel } from "@/features/database/components/dataset-database-usage";
@@ -30,11 +20,7 @@ import { EnrichmentPipeline } from "@/features/datasets/components/enrichment-pi
 import { FiletypeBreakdownList } from "@/features/datasets/components/filetype-breakdown-list";
 import { LoadHistogramChart } from "@/features/datasets/components/load-histogram-chart";
 import { DatasetEntityBreakdown } from "@/features/entities/components/dataset-entity-breakdown";
-import type {
-  Dataset,
-  HistogramGranularityType,
-  LoadHistogramBucket,
-} from "@/features/datasets/types";
+import type { Dataset, HistogramGranularityType, LoadHistogramBucket } from "@/features/datasets/types";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
 import { formatBytes, formatCompactNumber } from "@/lib/utils";
 import { AnimatePresence, motion } from "motion/react";
@@ -56,10 +42,7 @@ import { useRouter } from "next/navigation";
 import { use, useState } from "react";
 
 /** End-exclusive window covering the bucket's full day/week/month, for use as a date-range filter. */
-function bucketToRange(
-  dateBucket: string,
-  granularity: HistogramGranularityType
-) {
+function bucketToRange(dateBucket: string, granularity: HistogramGranularityType) {
   const start = new Date(dateBucket);
   const end = new Date(start);
   if (granularity === "day") end.setDate(end.getDate() + 1);
@@ -69,11 +52,7 @@ function bucketToRange(
   return { from: start.toISOString(), to: end.toISOString() };
 }
 
-export default function DatasetDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default function DatasetDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { data: dataset, isPending } = useDataset(id);
 
@@ -91,19 +70,12 @@ function DatasetUnavailable({ dataset }: { dataset?: Dataset }) {
   return (
     <div className="max-w-xl mx-auto px-6 pt-24 text-center">
       <Lock className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-      <h1 className="text-lg font-semibold text-foreground">
-        {dataset?.name ?? "Dataset unavailable"}
-      </h1>
-      {dataset?.description && (
-        <p className="mt-1 text-sm text-muted-foreground">{dataset.description}</p>
-      )}
+      <h1 className="text-lg font-semibold text-foreground">{dataset?.name ?? "Dataset unavailable"}</h1>
+      {dataset?.description && <p className="mt-1 text-sm text-muted-foreground">{dataset.description}</p>}
       <p className="mt-4 text-sm text-muted-foreground">
         {dataset ? LOCKED_DATASET_HINT : "It doesn't exist or you don't have access to it."}
       </p>
-      <Link
-        href="/datasets"
-        className="mt-6 inline-block text-xs font-medium text-primary hover:underline"
-      >
+      <Link href="/datasets" className="mt-6 inline-block text-xs font-medium text-primary hover:underline">
         Back to datasets
       </Link>
     </div>
@@ -118,8 +90,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
 
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [range, setRange] = useState<{ from?: string; to?: string }>({});
-  const [granularity, setGranularity] =
-    useState<HistogramGranularityType>("day");
+  const [granularity, setGranularity] = useState<HistogramGranularityType>("day");
   const [selectedBucket, setSelectedBucket] = useState<string | undefined>();
   const [filetype, setFiletype] = useState<string | undefined>();
   const [filetypeGroup, setFiletypeGroup] = useState<string | undefined>();
@@ -172,9 +143,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
           >
             Registry
           </Link>
-          <span className="text-xs font-mono text-primary/80">
-            {dataset.name}
-          </span>
+          <span className="text-xs font-mono text-primary/80">{dataset.name}</span>
         </div>
       </PageHeader>
 
@@ -185,57 +154,49 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
             <Database size={16} className="text-primary" />
             <h1 className="text-xl font-bold text-white">{dataset.name}</h1>
           </div>
-          <p className="text-sm text-muted-foreground">
-            {dataset.description || "No description"}
-          </p>
+          <p className="text-sm text-muted-foreground">{dataset.description || "No description"}</p>
         </div>
         {isAdmin && (
-        <div className="flex items-center gap-1 shrink-0">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsEditOpen(true)}
-            className="h-9 gap-2 border-admin/30 bg-admin/5 text-xs font-medium text-admin hover:bg-admin/10 hover:text-admin"
-          >
-            <Pencil size={14} />
-            Edit
-          </Button>
-          {/* Destructive + irreversible: kept available but visually quiet, so
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsEditOpen(true)}
+              className="h-9 gap-2 border-admin/30 bg-admin/5 text-xs font-medium text-admin hover:bg-admin/10 hover:text-admin"
+            >
+              <Pencil size={14} />
+              Edit
+            </Button>
+            {/* Destructive + irreversible: kept available but visually quiet, so
               it doesn't read as a peer of Edit. */}
-          <ConfirmDialog
-            trigger={
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Delete dataset"
-                className="h-9 w-9 text-admin/60 hover:bg-destructive/10 hover:text-destructive"
-              >
-                <Trash2 size={14} />
-              </Button>
-            }
-            title="Delete this dataset?"
-            description={
-              <>
-                This permanently deletes{" "}
-                <strong className="text-foreground">{dataset.name}</strong> and
-                every file, extracted/embedded text, face, image, and comment
-                scoped to it -- including its entries in the search index. This
-                can&apos;t be undone.
-              </>
-            }
-            confirmLabel="Delete Dataset"
-            isPending={deleteDataset.isPending}
-            onConfirm={() => deleteDataset.mutate(id)}
-          />
-        </div>
+            <ConfirmDialog
+              trigger={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Delete dataset"
+                  className="h-9 w-9 text-admin/60 hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2 size={14} />
+                </Button>
+              }
+              title="Delete this dataset?"
+              description={
+                <>
+                  This permanently deletes <strong className="text-foreground">{dataset.name}</strong> and every file,
+                  extracted/embedded text, face, image, and comment scoped to it -- including its entries in the search
+                  index. This can&apos;t be undone.
+                </>
+              }
+              confirmLabel="Delete Dataset"
+              isPending={deleteDataset.isPending}
+              onConfirm={() => deleteDataset.mutate(id)}
+            />
+          </div>
         )}
       </div>
 
-      <DatasetDialog
-        dataset={dataset}
-        isOpen={isEditOpen}
-        onOpenChange={setIsEditOpen}
-      />
+      <DatasetDialog dataset={dataset} isOpen={isEditOpen} onOpenChange={setIsEditOpen} />
 
       <div className="mt-4">
         <DatasetBriefCard
@@ -263,9 +224,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
       <div className="mt-6 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2 text-muted-foreground">
           <BarChart3 size={14} className="text-primary" />
-          <h2 className="text-[11px] font-semibold uppercase tracking-wide">
-            Files Loaded Over Time
-          </h2>
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide">Files Loaded Over Time</h2>
           <AnimatePresence>
             {hasCrossFilters && (
               <motion.button
@@ -292,10 +251,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
             }}
             className="w-60"
           />
-          <Select
-            value={granularity}
-            onValueChange={(v) => setGranularity(v as HistogramGranularityType)}
-          >
+          <Select value={granularity} onValueChange={(v) => setGranularity(v as HistogramGranularityType)}>
             <SelectTrigger className="w-28 text-xs bg-muted/40 border-border">
               <SelectValue />
             </SelectTrigger>
@@ -314,9 +270,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
           <StatCard
             icon={<Files size={14} />}
             label="Files in Range"
-            value={
-              statsPending ? "—" : formatCompactNumber(stats?.totalFiles ?? 0)
-            }
+            value={statsPending ? "—" : formatCompactNumber(stats?.totalFiles ?? 0)}
           />
           <StatCard
             icon={<HardDrive size={14} />}
@@ -326,9 +280,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
         </div>
         <div className="lg:col-span-3 rounded-2xl bg-muted/40 backdrop-blur-2xl border border-border p-6">
           {statsPending ? (
-            <div className="h-48 flex items-center justify-center text-xs text-muted-foreground">
-              Loading...
-            </div>
+            <div className="h-48 flex items-center justify-center text-xs text-muted-foreground">Loading...</div>
           ) : (
             <LoadHistogramChart
               buckets={stats?.loadedOverTime ?? []}
@@ -345,14 +297,10 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
         <div className="rounded-2xl bg-muted/40 backdrop-blur-2xl border border-border p-6">
           <div className="flex items-center gap-2 text-muted-foreground mb-4">
             <PieChart size={14} className="text-primary" />
-            <h2 className="text-[11px] font-semibold uppercase tracking-wide">
-              By Filetype
-            </h2>
+            <h2 className="text-[11px] font-semibold uppercase tracking-wide">By Filetype</h2>
           </div>
           {statsPending ? (
-            <div className="h-80 flex items-center justify-center text-xs text-muted-foreground">
-              Loading...
-            </div>
+            <div className="h-80 flex items-center justify-center text-xs text-muted-foreground">Loading...</div>
           ) : (
             <FiletypeBreakdownList
               items={stats?.byFiletype ?? []}
@@ -364,14 +312,10 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
         <div className="rounded-2xl bg-muted/40 backdrop-blur-2xl border border-border p-6">
           <div className="flex items-center gap-2 text-muted-foreground mb-4">
             <PieChart size={14} className="text-primary" />
-            <h2 className="text-[11px] font-semibold uppercase tracking-wide">
-              By Filetype Group
-            </h2>
+            <h2 className="text-[11px] font-semibold uppercase tracking-wide">By Filetype Group</h2>
           </div>
           {statsPending ? (
-            <div className="h-80 flex items-center justify-center text-xs text-muted-foreground">
-              Loading...
-            </div>
+            <div className="h-80 flex items-center justify-center text-xs text-muted-foreground">Loading...</div>
           ) : (
             <FiletypeBreakdownList
               items={stats?.byFiletypeGroup ?? []}
@@ -387,14 +331,9 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2 text-muted-foreground">
             <Fingerprint size={14} className="text-primary" />
-            <h2 className="text-[11px] font-semibold uppercase tracking-wide">
-              Entities &amp; Selectors
-            </h2>
+            <h2 className="text-[11px] font-semibold uppercase tracking-wide">Entities &amp; Selectors</h2>
           </div>
-          <Link
-            href={`/entities?datasetId=${id}`}
-            className="text-[11px] font-medium text-primary hover:underline"
-          >
+          <Link href={`/entities?datasetId=${id}`} className="text-[11px] font-medium text-primary hover:underline">
             View all →
           </Link>
         </div>
@@ -405,35 +344,19 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
       <div className="mt-6 rounded-2xl bg-muted/40 backdrop-blur-2xl border border-border p-6">
         <div className="flex items-center gap-2 text-muted-foreground mb-4">
           <FolderOpen size={14} className="text-primary" />
-          <h2 className="text-[11px] font-semibold uppercase tracking-wide">
-            Files
-          </h2>
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide">Files</h2>
         </div>
-        <DatasetFileBrowser
-          datasetId={id}
-          filetype={filetype}
-          filetypeGroup={filetypeGroup}
-        />
+        <DatasetFileBrowser datasetId={id} filetype={filetype} filetypeGroup={filetypeGroup} />
       </div>
     </div>
   );
 }
 
-const StatCard = ({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-}) => (
+const StatCard = ({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) => (
   <div className="rounded-2xl bg-muted/40 backdrop-blur-2xl border border-border p-4 flex flex-col gap-1.5 overflow-hidden">
     <div className="flex items-center gap-1.5 text-muted-foreground">
       {icon}
-      <span className="text-[11px] font-bold uppercase tracking-wide">
-        {label}
-      </span>
+      <span className="text-[11px] font-bold uppercase tracking-wide">{label}</span>
     </div>
     <AnimatePresence mode="wait">
       <motion.span

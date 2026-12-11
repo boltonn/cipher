@@ -12,18 +12,8 @@ import { PromptInputButton } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Settings2Icon } from "lucide-react";
 import { useState } from "react";
 import { useAgentConfig } from "../api";
@@ -44,8 +34,7 @@ export function ModelConfigPopover() {
   const draftProvider = draftModel.split(":")[0];
 
   const { data: agentConfig } = useAgentConfig();
-  const serverHasKeyForDraft =
-    agentConfig?.models.find((m) => m.id === draftModel)?.hasKey ?? false;
+  const serverHasKeyForDraft = agentConfig?.models.find((m) => m.id === draftModel)?.hasKey ?? false;
 
   // Intercept open toggle events directly inside the standard event loop
   const handleOpenChange = (nextOpen: boolean) => {
@@ -73,15 +62,9 @@ export function ModelConfigPopover() {
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <PromptInputButton
-          tooltip={{ content: "Model & API keys" }}
-          variant="ghost"
-          className="gap-1.5"
-        >
+        <PromptInputButton tooltip={{ content: "Model & API keys" }} variant="ghost" className="gap-1.5">
           <Settings2Icon size={14} />
-          <span className="text-xs text-muted-foreground">
-            {currentModelLabel}
-          </span>
+          <span className="text-xs text-muted-foreground">{currentModelLabel}</span>
         </PromptInputButton>
       </PopoverTrigger>
 
@@ -115,8 +98,7 @@ export function ModelConfigPopover() {
 
         {draftProvider === "local" ? (
           <p className="text-xs text-muted-foreground">
-            Runs against the vLLM server on your machine (localhost:8008) — no
-            API key needed.
+            Runs against the vLLM server on your machine (localhost:8008) — no API key needed.
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -129,9 +111,7 @@ export function ModelConfigPopover() {
                   : `Enter ${PROVIDER_LABELS[draftProvider]} key...`
               }
               value={draftKeys[draftProvider] ?? ""}
-              onChange={(e) =>
-                setDraftKeys((k) => ({ ...k, [draftProvider]: e.target.value }))
-              }
+              onChange={(e) => setDraftKeys((k) => ({ ...k, [draftProvider]: e.target.value }))}
             />
             <p className="text-xs text-muted-foreground">
               {serverHasKeyForDraft
@@ -149,15 +129,7 @@ export function ModelConfigPopover() {
             </EnvironmentVariablesHeader>
             <EnvironmentVariablesContent>
               {Object.entries(keys).flatMap(([p, v]) =>
-                v
-                  ? [
-                      <EnvironmentVariable
-                        key={p}
-                        name={`${p.toUpperCase()}_API_KEY`}
-                        value={v}
-                      />,
-                    ]
-                  : []
+                v ? [<EnvironmentVariable key={p} name={`${p.toUpperCase()}_API_KEY`} value={v} />] : []
               )}
             </EnvironmentVariablesContent>
           </EnvironmentVariables>

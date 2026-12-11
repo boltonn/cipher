@@ -50,10 +50,7 @@ export function detailFieldsFor(type: EventType): readonly DetailField[] {
 }
 
 /** Form string values → the `details` object the API expects, or null when empty. */
-export function buildDetails(
-  type: EventType,
-  values: Record<string, string>
-): Record<string, unknown> | null {
+export function buildDetails(type: EventType, values: Record<string, string>): Record<string, unknown> | null {
   const fields = detailFieldsFor(type);
   if (fields.length === 0) return null;
 
@@ -79,9 +76,7 @@ export function buildDetails(
 }
 
 /** Existing `details` object → flat string values for the form inputs. */
-export function detailsToFormValues(
-  details: Record<string, unknown> | null | undefined
-): Record<string, string> {
+export function detailsToFormValues(details: Record<string, unknown> | null | undefined): Record<string, string> {
   const values: Record<string, string> = {};
   if (!details) return values;
   for (const [k, v] of Object.entries(details)) {

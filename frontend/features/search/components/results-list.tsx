@@ -50,7 +50,9 @@ export function ResultsList({
   onPageChange,
 }: ResultsListProps) {
   const [showEnglish, setShowEnglish] = useLocalStorageState<boolean>("cipher:search:show-english", false);
-  const topChunks = groupedResults.map((group) => group.chunks.find((c) => c.id === group.topChunkId) ?? group.chunks[0]);
+  const topChunks = groupedResults.map(
+    (group) => group.chunks.find((c) => c.id === group.topChunkId) ?? group.chunks[0]
+  );
   // Every hit is sent: an English hit can hold a paragraph in another language (a French notice in an English email).
   const translations = useChunkTranslations(
     topChunks.map((chunk) => chunk.id),
@@ -138,10 +140,10 @@ export function ResultsList({
           >
             {isFetching ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : totalIsExact ? (
+              `Load more (${groupedResults.length.toLocaleString()} of ${total.toLocaleString()})`
             ) : (
-              totalIsExact
-                ? `Load more (${groupedResults.length.toLocaleString()} of ${total.toLocaleString()})`
-                : "Load more"
+              "Load more"
             )}
           </button>
         )

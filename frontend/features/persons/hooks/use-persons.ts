@@ -1,11 +1,7 @@
 "use client";
 import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { personsService } from "@/features/persons/api";
-import type {
-  PersonCreate,
-  PersonSearchParameters,
-  PersonUpdate,
-} from "@/features/persons/types";
+import type { PersonCreate, PersonSearchParameters, PersonUpdate } from "@/features/persons/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MergeChoices } from "@/features/persons/components/merge-conflict-choices";
 
@@ -39,20 +35,13 @@ export function useCreatePerson(onSuccess?: (personId: string) => void) {
   });
 }
 
-export function useCreatePersonFromImage(
-  onSuccess?: (personId: string) => void
-) {
+export function useCreatePersonFromImage(onSuccess?: (personId: string) => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      file,
-      payload,
-    }: {
-      file: File;
-      payload: PersonCreate & { faceIndex?: number };
-    }) => personsService.createFromImage(file, payload),
+    mutationFn: ({ file, payload }: { file: File; payload: PersonCreate & { faceIndex?: number } }) =>
+      personsService.createFromImage(file, payload),
     onSuccess: (person) => {
       queryClient.invalidateQueries({ queryKey: ["persons"] });
       // the backend runs the similarity sweep inline, so by now other faces
@@ -71,20 +60,13 @@ export function useCreatePersonFromImage(
  * (composing separate assign/set-representative calls client-side, like the
  * old version of this hook did, would silently skip that).
  */
-export function useCreatePersonFromFace(
-  onSuccess?: (personId: string) => void
-) {
+export function useCreatePersonFromFace(onSuccess?: (personId: string) => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      faceId,
-      payload,
-    }: {
-      faceId: string;
-      payload: PersonCreate;
-    }) => personsService.createFromFace(faceId, payload),
+    mutationFn: ({ faceId, payload }: { faceId: string; payload: PersonCreate }) =>
+      personsService.createFromFace(faceId, payload),
     onSuccess: (person) => {
       queryClient.invalidateQueries({ queryKey: ["persons"] });
       // the backend runs the similarity sweep inline, so by now other faces
@@ -101,8 +83,7 @@ export function useUpdatePerson(personId: string, onSuccess?: () => void) {
 
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: PersonUpdate) =>
-      personsService.update(personId, payload),
+    mutationFn: (payload: PersonUpdate) => personsService.update(personId, payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["persons"] });
       onSuccess?.();
@@ -120,15 +101,8 @@ export function useMergePerson(onSuccess?: () => void) {
 
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      targetId,
-      sourceId,
-      choices,
-    }: {
-      targetId: string;
-      sourceId: string;
-      choices?: MergeChoices;
-    }) => personsService.merge(targetId, sourceId, choices),
+    mutationFn: ({ targetId, sourceId, choices }: { targetId: string; sourceId: string; choices?: MergeChoices }) =>
+      personsService.merge(targetId, sourceId, choices),
     onSuccess: (_result, { sourceId }) => {
       // The merged-in person (and its shared-id entity) is deleted -- drop its
       // cache outright so a still-mounted observer doesn't refetch a 404, and
@@ -197,10 +171,7 @@ export function useDeletePerson(onSuccess?: () => void) {
 }
 
 /** Ranked shortlist of other persons who may be the same identity as `personId`. */
-export function usePersonMergeCandidates(
-  personId: string | undefined,
-  enabled = true
-) {
+export function usePersonMergeCandidates(personId: string | undefined, enabled = true) {
   return useQuery({
     queryKey: ["persons", personId, "merge-candidates"],
     queryFn: () => personsService.mergeCandidates(personId as string),

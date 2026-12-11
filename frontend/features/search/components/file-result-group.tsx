@@ -73,9 +73,7 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
           </span>
         )}
       </div>
-      <div className="mb-2 truncate font-mono text-[11px] text-muted-foreground/70">
-        {meta.join("  ·  ")}
-      </div>
+      <div className="mb-2 truncate font-mono text-[11px] text-muted-foreground/70">{meta.join("  ·  ")}</div>
       <p
         className={cn(
           "mb-2 line-clamp-3 text-sm",

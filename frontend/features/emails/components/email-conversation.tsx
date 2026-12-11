@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -23,17 +19,14 @@ export function EmailConversationRail({ fileId }: { fileId: string }) {
   const basePath = usePathname().startsWith("/emails/") ? "/emails" : "/files";
 
   if (!conversation || conversation.emails.length < 2) return null;
-  const senders = new Set(
-    conversation.emails.map((email) => email.fromAddress ?? email.fromName)
-  ).size;
+  const senders = new Set(conversation.emails.map((email) => email.fromAddress ?? email.fromName)).size;
 
   return (
     <aside className="w-64 shrink-0 flex flex-col min-h-0 border-r border-border bg-muted/20">
       <div className="shrink-0 border-b border-border px-3 py-2.5 text-xs">
         <p className="font-semibold text-foreground">Conversation</p>
         <p className="text-muted-foreground">
-          {conversation.emails.length} emails · {senders}{" "}
-          {senders === 1 ? "sender" : "senders"}
+          {conversation.emails.length} emails · {senders} {senders === 1 ? "sender" : "senders"}
           {conversation.source === "quotedText" && (
             <>
               {" · "}
@@ -44,9 +37,8 @@ export function EmailConversationRail({ fileId }: { fileId: string }) {
                   </span>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-64 text-xs leading-relaxed">
-                  Some of these emails have no header linking them. They were
-                  added because one quotes the other, with the same subject once
-                  Re: / Fwd: is removed, sent within 30 days.
+                  Some of these emails have no header linking them. They were added because one quotes the other, with
+                  the same subject once Re: / Fwd: is removed, sent within 30 days.
                 </TooltipContent>
               </Tooltip>
             </>
@@ -67,26 +59,16 @@ export function EmailConversationRail({ fileId }: { fileId: string }) {
                 )}
               >
                 <span className="flex items-baseline justify-between gap-2">
-                  <span
-                    className={cn(
-                      "truncate text-foreground",
-                      isOpen ? "font-semibold" : "font-medium"
-                    )}
-                  >
+                  <span className={cn("truncate text-foreground", isOpen ? "font-semibold" : "font-medium")}>
                     {email.fromName || email.fromAddress || "Unknown sender"}
                   </span>
                   {email.dateSent && (
                     <span className="shrink-0 text-muted-foreground">
-                      {new Date(email.dateSent).toLocaleDateString(
-                        undefined,
-                        DATE_FORMAT
-                      )}
+                      {new Date(email.dateSent).toLocaleDateString(undefined, DATE_FORMAT)}
                     </span>
                   )}
                 </span>
-                <span className="mt-0.5 line-clamp-2 text-muted-foreground">
-                  {email.preview || "(no text)"}
-                </span>
+                <span className="mt-0.5 line-clamp-2 text-muted-foreground">{email.preview || "(no text)"}</span>
               </Link>
             </li>
           );

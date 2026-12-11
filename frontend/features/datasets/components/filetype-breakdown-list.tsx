@@ -13,16 +13,10 @@ interface FiletypeBreakdownListProps {
 }
 
 /** Horizontal bar list: each row's fill width is proportional to its share of the total. */
-export function FiletypeBreakdownList({
-  items,
-  selected,
-  onSelect,
-}: FiletypeBreakdownListProps) {
+export function FiletypeBreakdownList({ items, selected, onSelect }: FiletypeBreakdownListProps) {
   if (items.length === 0) {
     return (
-      <div className="flex items-center justify-center h-80 text-xs text-muted-foreground">
-        No files in this range
-      </div>
+      <div className="flex items-center justify-center h-80 text-xs text-muted-foreground">No files in this range</div>
     );
   }
 
@@ -47,25 +41,16 @@ export function FiletypeBreakdownList({
             )}
           >
             <div className="flex items-center justify-between text-xs">
-              <span
-                className={cn(
-                  "font-mono uppercase",
-                  isActive ? "text-primary" : "text-foreground"
-                )}
-              >
+              <span className={cn("font-mono uppercase", isActive ? "text-primary" : "text-foreground")}>
                 {item.filetype}
               </span>
               <span className="text-muted-foreground">
-                {item.count.toLocaleString()}{" "}
-                <span className="text-muted-foreground">({pct.toFixed(0)}%)</span>
+                {item.count.toLocaleString()} <span className="text-muted-foreground">({pct.toFixed(0)}%)</span>
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
               <motion.div
-                className={cn(
-                  "h-full rounded-full",
-                  isActive ? "bg-primary" : "bg-primary/50"
-                )}
+                className={cn("h-full rounded-full", isActive ? "bg-primary" : "bg-primary/50")}
                 animate={{ width: `${pct}%` }}
                 transition={{ duration: 0.3, ease: "easeOut" }}
               />

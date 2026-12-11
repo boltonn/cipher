@@ -39,15 +39,7 @@ interface OverviewResultsProps {
 const rowClass =
   "flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-muted";
 
-function EntityRow({
-  entity,
-  hero,
-  onFilter,
-}: {
-  entity: EntitySearchResult;
-  hero?: boolean;
-  onFilter: () => void;
-}) {
+function EntityRow({ entity, hero, onFilter }: { entity: EntitySearchResult; hero?: boolean; onFilter: () => void }) {
   const meta = ENTITY_TYPE_META[entity.entityType];
   return (
     <div
@@ -100,10 +92,7 @@ function FaceTile({ face }: { face: FacePublic }) {
         />
       </span>
       <span
-        className={cn(
-          "mt-1 block truncate text-xs",
-          face.personName ? "text-muted-foreground" : "text-annotation"
-        )}
+        className={cn("mt-1 block truncate text-xs", face.personName ? "text-muted-foreground" : "text-annotation")}
       >
         {face.personName ?? (name ? `${name}?` : "Unassigned")}
       </span>

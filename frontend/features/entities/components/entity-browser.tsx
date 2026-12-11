@@ -6,14 +6,7 @@ import { Pagination } from "@/components/pagination";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EntitiesTable } from "@/features/entities/components/entities-table";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import {
@@ -22,16 +15,8 @@ import {
   entityRefinementsActive,
   type EntityFilters,
 } from "@/features/entities/components/entity-search-filters";
-import {
-  useEntityBreakdown,
-  useEntityList,
-} from "@/features/entities/hooks/use-entities";
-import {
-  ENTITY_TYPES,
-  type EntityListItem,
-  type EntitySortKey,
-  type EntityType,
-} from "@/features/entities/types";
+import { useEntityBreakdown, useEntityList } from "@/features/entities/hooks/use-entities";
+import { ENTITY_TYPES, type EntityListItem, type EntitySortKey, type EntityType } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { Search, Shapes } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -122,22 +107,14 @@ export function EntityBrowser({
     });
     resetPage();
   };
-  const typeMeta = filters.entityType
-    ? ENTITY_TYPE_META[filters.entityType]
-    : null;
+  const typeMeta = filters.entityType ? ENTITY_TYPE_META[filters.entityType] : null;
   const filtered = entityRefinementsActive(filters) || !!query;
 
   return (
     <div className="space-y-4">
-      <SearchBarShell
-        isActive={listQuery.isFetching}
-        icon={<Search size={18} strokeWidth={1.5} />}
-      >
+      <SearchBarShell isActive={listQuery.isFetching} icon={<Search size={18} strokeWidth={1.5} />}>
         <div className="flex shrink-0 items-center border-r border-border/50 pr-1">
-          <Select
-            value={filters.entityType ?? ALL_TYPES}
-            onValueChange={changeType}
-          >
+          <Select value={filters.entityType ?? ALL_TYPES} onValueChange={changeType}>
             <SelectTrigger
               aria-label="Entity type"
               className="h-7 w-auto gap-1.5 border-0 bg-transparent px-1.5 text-xs font-semibold shadow-none hover:bg-muted/50 focus-visible:ring-0 [&_svg]:opacity-100"
@@ -174,11 +151,7 @@ export function EntityBrowser({
             resetPage();
           }}
           ariaLabel="Search entities"
-          placeholder={
-            typeMeta
-              ? `Search ${typeMeta.label.toLowerCase()} names…`
-              : "Search by name…"
-          }
+          placeholder={typeMeta ? `Search ${typeMeta.label.toLowerCase()} names…` : "Search by name…"}
         />
       </SearchBarShell>
 
@@ -199,11 +172,7 @@ export function EntityBrowser({
           onRetry={() => listQuery.refetch()}
         />
       ) : listQuery.isPending ? (
-        <PageLoading
-          className="py-24"
-          label="Loading entities…"
-          onRetry={() => listQuery.refetch()}
-        />
+        <PageLoading className="py-24" label="Loading entities…" onRetry={() => listQuery.refetch()} />
       ) : entities.length === 0 ? (
         <EmptyState
           icon={Shapes}
@@ -215,12 +184,7 @@ export function EntityBrowser({
           }
           action={
             filtered ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs"
-                onClick={clearAll}
-              >
+              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={clearAll}>
                 Clear filters
               </Button>
             ) : undefined
@@ -231,9 +195,7 @@ export function EntityBrowser({
           <TypeSummary
             items={breakdown.data?.byEntityType ?? []}
             active={filters.entityType}
-            onPick={(t) =>
-              changeType(t === filters.entityType ? ALL_TYPES : t)
-            }
+            onPick={(t) => changeType(t === filters.entityType ? ALL_TYPES : t)}
           />
           {header}
           <EntitiesTable
@@ -284,18 +246,12 @@ function TypeSummary({
             onClick={() => onPick(key)}
             className={cn(
               "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-left transition-colors",
-              active === key
-                ? "border-primary/50 bg-primary/5"
-                : "border-border hover:bg-muted/40"
+              active === key ? "border-primary/50 bg-primary/5" : "border-border hover:bg-muted/40"
             )}
           >
             <meta.Icon size={13} className={meta.textClass} />
-            <span className="text-sm font-semibold tabular-nums text-foreground">
-              {count.toLocaleString()}
-            </span>
-            <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              {meta.label}
-            </span>
+            <span className="text-sm font-semibold tabular-nums text-foreground">{count.toLocaleString()}</span>
+            <span className="text-[11px] uppercase tracking-wide text-muted-foreground">{meta.label}</span>
           </button>
         );
       })}

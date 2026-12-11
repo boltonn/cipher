@@ -1,10 +1,7 @@
 "use client";
 
 import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
-import type {
-  DataTableFilters,
-  DataTableSortOrder,
-} from "@/components/data-table/types";
+import type { DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
 import { PageHeader } from "@/components/page-header";
 import { PageError, PageLoading } from "@/components/page-loading";
 import { Badge } from "@/components/ui/badge";
@@ -29,17 +26,10 @@ import { InvalidateEntityDialog } from "@/features/entities/components/invalidat
 import { Section } from "@/features/entities/components/section";
 import { useEntityProfile } from "@/features/entities/hooks/use-entities";
 import type { RelationshipType } from "@/features/entities/types";
-import {
-  indexTree,
-  OrgChart,
-  pathTo,
-} from "@/features/organizations/components/org-chart";
+import { indexTree, OrgChart, pathTo } from "@/features/organizations/components/org-chart";
 import { OrganizationPeopleTable } from "@/features/organizations/components/organization-people-table";
 import { OrganizationSuggestions } from "@/features/organizations/components/organization-suggestions";
-import {
-  useOrganizationPeople,
-  useOrganizationTree,
-} from "@/features/organizations/hooks/use-organization";
+import { useOrganizationPeople, useOrganizationTree } from "@/features/organizations/hooks/use-organization";
 import type {
   OrganizationAffiliation,
   OrganizationPeopleParameters,
@@ -77,9 +67,7 @@ const AFFILIATIONS: {
 ];
 
 /** The table's per-column filters, in the backend's people-parameters shape. */
-function toPeopleFilters(
-  filters: DataTableFilters
-): Partial<OrganizationPeopleParameters> {
+function toPeopleFilters(filters: DataTableFilters): Partial<OrganizationPeopleParameters> {
   const list = <T,>(key: string) => {
     const value = filters[key] as T[] | undefined;
     return value?.length ? value : undefined;
@@ -93,10 +81,7 @@ function toPeopleFilters(
   };
 }
 
-type PeopleView = Omit<
-  OrganizationPeopleParameters,
-  "query" | "role" | "unit" | "relationshipTypes" | "sources"
->;
+type PeopleView = Omit<OrganizationPeopleParameters, "query" | "role" | "unit" | "relationshipTypes" | "sources">;
 
 const DEFAULT_VIEW: PeopleView = {
   includeSubUnits: true,
@@ -106,11 +91,7 @@ const DEFAULT_VIEW: PeopleView = {
   sortOrder: "asc",
 };
 
-export default function OrganizationPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default function OrganizationPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
   const { data: profile } = useEntityProfile(id);
@@ -127,8 +108,7 @@ export default function OrganizationPage({
     ...toPeopleFilters(filters),
   });
 
-  const update = (patch: Partial<PeopleView>) =>
-    setView((prev) => ({ ...prev, page: 1, ...patch }));
+  const update = (patch: Partial<PeopleView>) => setView((prev) => ({ ...prev, page: 1, ...patch }));
   const select = (unitId: string) => {
     setSelectedId(unitId);
     update({});
@@ -144,8 +124,7 @@ export default function OrganizationPage({
       />
     );
   }
-  if (isPending || !index)
-    return <PageLoading icon={Building2} label="Loading organization…" />;
+  if (isPending || !index) return <PageLoading icon={Building2} label="Loading organization…" />;
 
   const root = index.byId.get(tree.rootId);
   const selected = index.byId.get(selectedId) ?? root;
@@ -158,10 +137,7 @@ export default function OrganizationPage({
     profile?.detail?.country,
   ].filter((v): v is string => typeof v === "string" && v !== "");
   const searchHref = `/search/text?entityId=${id}${entity?.datasetId ? `&datasetId=${entity.datasetId}` : ""}`;
-  const mentionTotal = Object.values(profile?.mentionCounts ?? {}).reduce(
-    (sum, n) => sum + (n ?? 0),
-    0
-  );
+  const mentionTotal = Object.values(profile?.mentionCounts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
   const stats: {
     label: string;
     value: number;
@@ -230,21 +206,12 @@ export default function OrganizationPage({
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="More actions"
-                  disabled={!entity}
-                  className="h-9 w-9"
-                >
+                <Button variant="outline" size="icon" aria-label="More actions" disabled={!entity} className="h-9 w-9">
                   <Ellipsis size={14} />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => setInvalidateOpen(true)}
-                >
+                <DropdownMenuItem variant="destructive" onSelect={() => setInvalidateOpen(true)}>
                   <Ban size={14} />
                   Mark invalid
                 </DropdownMenuItem>
@@ -268,20 +235,12 @@ export default function OrganizationPage({
               </span>
             ))}
             {entity.tags.map((t) => (
-              <Badge
-                key={t}
-                variant="outline"
-                className="h-6 border-border bg-muted/40 px-2.5 text-xs text-foreground"
-              >
+              <Badge key={t} variant="outline" className="h-6 border-border bg-muted/40 px-2.5 text-xs text-foreground">
                 #{t}
               </Badge>
             ))}
           </div>
-          {entity.notes && (
-            <p className="text-sm leading-relaxed text-foreground">
-              {entity.notes}
-            </p>
-          )}
+          {entity.notes && <p className="text-sm leading-relaxed text-foreground">{entity.notes}</p>}
           <EntityDatasets entityId={entity.id} datasetIds={entity.datasetIds} />
           <div className="grid max-w-5xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4">
             {stats.map((s) => (
@@ -290,14 +249,9 @@ export default function OrganizationPage({
                 href={s.href}
                 className="group flex items-center gap-3 bg-card px-4 py-3 transition-colors hover:bg-primary/5"
               >
-                <s.Icon
-                  size={18}
-                  className="shrink-0 text-primary/60 transition-colors group-hover:text-primary"
-                />
+                <s.Icon size={18} className="shrink-0 text-primary/60 transition-colors group-hover:text-primary" />
                 <div className="min-w-0">
-                  <div className="text-lg font-semibold tabular-nums text-foreground">
-                    {s.value.toLocaleString()}
-                  </div>
+                  <div className="text-lg font-semibold tabular-nums text-foreground">{s.value.toLocaleString()}</div>
                   <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-primary">
                     {s.label}
                   </div>
@@ -306,53 +260,36 @@ export default function OrganizationPage({
             ))}
           </div>
           <EntityMergePanel entity={entity} />
-          <EntitySelectorProposals
-            entityId={id}
-            entityName={entity.displayName}
-          />
+          <EntitySelectorProposals entityId={id} entityName={entity.displayName} />
         </div>
       )}
 
       <section className="mt-4 rounded-xl border border-border bg-muted/20 p-4">
         {tree.nodes.length === 1 && (
           <p className="py-6 text-center text-xs text-muted-foreground">
-            No sub-units yet — give an organization this one as its parent
-            (Edit) to build the hierarchy.
+            No sub-units yet — give an organization this one as its parent (Edit) to build the hierarchy.
           </p>
         )}
-        <OrgChart
-          tree={tree}
-          index={index}
-          selectedId={selectedId}
-          onSelect={select}
-        />
+        <OrgChart tree={tree} index={index} selectedId={selectedId} onSelect={select} />
       </section>
 
       <section className="mt-6 space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-xs text-muted-foreground">
             {path.map((node, i) => (
-              <span
-                key={node.entity.id}
-                className="inline-flex items-center gap-1"
-              >
+              <span key={node.entity.id} className="inline-flex items-center gap-1">
                 {i > 0 && <ChevronRight size={12} />}
                 <button
                   type="button"
                   onClick={() => select(node.entity.id)}
-                  className={cn(
-                    "hover:text-primary",
-                    node.entity.id === selectedId &&
-                      "font-semibold text-foreground"
-                  )}
+                  className={cn("hover:text-primary", node.entity.id === selectedId && "font-semibold text-foreground")}
                 >
                   {node.entity.displayName}
                 </button>
               </span>
             ))}
             <span className="ml-2 tabular-nums">
-              {(people.data?.total ?? 0).toLocaleString()}{" "}
-              {people.data?.total === 1 ? "person" : "people"}
+              {(people.data?.total ?? 0).toLocaleString()} {people.data?.total === 1 ? "person" : "people"}
             </span>
           </nav>
 
@@ -376,12 +313,7 @@ export default function OrganizationPage({
             ))}
           </ButtonGroup>
 
-          <label
-            className={cn(
-              "flex items-center gap-2 text-xs text-muted-foreground",
-              !hasSubUnits && "opacity-50"
-            )}
-          >
+          <label className={cn("flex items-center gap-2 text-xs text-muted-foreground", !hasSubUnits && "opacity-50")}>
             Include sub-units
             <Switch
               checked={view.includeSubUnits}
@@ -425,11 +357,7 @@ export default function OrganizationPage({
 
       {entity && (
         <div className="mt-10 flex max-w-5xl flex-col gap-10">
-          <Section
-            id="names"
-            title="Names in the evidence"
-            icon={<Tags size={14} className="text-primary" />}
-          >
+          <Section id="names" title="Names in the evidence" icon={<Tags size={14} className="text-primary" />}>
             <EntityNamesPanel entity={entity} />
           </Section>
 
@@ -452,17 +380,11 @@ export default function OrganizationPage({
           >
             <div className="space-y-4">
               <EntityRelationships entityId={id} />
-              {profile.relatedTotal > 0 && (
-                <EntityGraph focusEntityId={id} depth={1} compact />
-              )}
+              {profile.relatedTotal > 0 && <EntityGraph focusEntityId={id} depth={1} compact />}
             </div>
           </Section>
 
-          <Section
-            id="selectors"
-            title="Selectors"
-            icon={<Fingerprint size={14} className="text-primary" />}
-          >
+          <Section id="selectors" title="Selectors" icon={<Fingerprint size={14} className="text-primary" />}>
             <EntitySelectorsPanel entityId={id} />
           </Section>
 
@@ -474,12 +396,7 @@ export default function OrganizationPage({
             </div>
           </section>
 
-          <EditEntityDialog
-            entity={entity}
-            detail={profile.detail}
-            isOpen={isEditOpen}
-            onOpenChange={setEditOpen}
-          />
+          <EditEntityDialog entity={entity} detail={profile.detail} isOpen={isEditOpen} onOpenChange={setEditOpen} />
           <InvalidateEntityDialog
             entity={entity}
             open={isInvalidateOpen}

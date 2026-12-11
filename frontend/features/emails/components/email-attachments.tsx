@@ -2,10 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { filesService } from "@/features/files/api";
-import {
-  FileViewerContent,
-  useFileViewerData,
-} from "@/features/files/components/file-viewer-content";
+import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
 import type { FileRecord } from "@/features/files/types";
 import { cn, formatBytes } from "@/lib/utils";
 import {
@@ -52,26 +49,13 @@ export function AttachmentStrip({ attachments, openId, onOpen }: AttachmentStrip
   return (
     <div className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto pt-2">
       {attachments.map((file) => (
-        <AttachmentChip
-          key={file.id}
-          file={file}
-          isOpen={file.id === openId}
-          onOpen={() => onOpen(file.id)}
-        />
+        <AttachmentChip key={file.id} file={file} isOpen={file.id === openId} onOpen={() => onOpen(file.id)} />
       ))}
     </div>
   );
 }
 
-function AttachmentChip({
-  file,
-  isOpen,
-  onOpen,
-}: {
-  file: FileRecord;
-  isOpen: boolean;
-  onOpen: () => void;
-}) {
+function AttachmentChip({ file, isOpen, onOpen }: { file: FileRecord; isOpen: boolean; onOpen: () => void }) {
   const Icon = GROUP_ICONS[file.filetypeGroup] ?? FileIcon;
   return (
     <button
@@ -81,19 +65,13 @@ function AttachmentChip({
       title={file.filename}
       className={cn(
         "flex max-w-64 items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors",
-        isOpen
-          ? "border-primary/50 bg-primary/10 text-primary"
-          : "border-border bg-background hover:bg-muted/60"
+        isOpen ? "border-primary/50 bg-primary/10 text-primary" : "border-border bg-background hover:bg-muted/60"
       )}
     >
       <Icon size={13} className="shrink-0 text-muted-foreground" />
       <span className="truncate">{file.filename}</span>
-      {file.isEncrypted && (
-        <Lock size={11} className="shrink-0 text-muted-foreground" />
-      )}
-      <span className="shrink-0 text-[11px] text-muted-foreground">
-        {formatBytes(file.size)}
-      </span>
+      {file.isEncrypted && <Lock size={11} className="shrink-0 text-muted-foreground" />}
+      <span className="shrink-0 text-[11px] text-muted-foreground">{formatBytes(file.size)}</span>
     </button>
   );
 }
@@ -107,31 +85,17 @@ interface AttachmentPaneProps {
 }
 
 /** One attachment's viewer in place of the email body, with a way back and through its siblings. */
-export function AttachmentPane({
-  file,
-  index,
-  count,
-  onBack,
-  onStep,
-}: AttachmentPaneProps) {
+export function AttachmentPane({ file, index, count, onBack, onStep }: AttachmentPaneProps) {
   const item = { ...file, type: "file" as const };
   const fileUrl = filesService.getFileUrl(file.id);
   const viewerData = useFileViewerData(item, fileUrl);
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onBack}
-          className="h-7 gap-1.5 px-2 text-xs"
-        >
+        <Button type="button" variant="ghost" size="sm" onClick={onBack} className="h-7 gap-1.5 px-2 text-xs">
           <ArrowLeft size={13} /> Back to email
         </Button>
-        <span className="min-w-0 truncate text-xs font-medium">
-          {file.filename}
-        </span>
+        <span className="min-w-0 truncate text-xs font-medium">{file.filename}</span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {count > 1 && (
             <>
@@ -175,13 +139,7 @@ export function AttachmentPane({
         </div>
       </div>
       <div className="min-h-0 flex-1">
-        <FileViewerContent
-          key={file.id}
-          file={item}
-          fileUrl={fileUrl}
-          sidebarFitsInline={false}
-          {...viewerData}
-        />
+        <FileViewerContent key={file.id} file={item} fileUrl={fileUrl} sidebarFitsInline={false} {...viewerData} />
       </div>
     </div>
   );

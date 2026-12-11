@@ -144,7 +144,13 @@ function CopyLine({ text, what }: { text: string; what: string }) {
       <code className="min-w-0 flex-1 truncate font-mono text-[11px]" title={text}>
         {text}
       </code>
-      <Button variant="ghost" size="icon" className="size-6 shrink-0" aria-label={`Copy ${what}`} onClick={() => copy(text, what)}>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-6 shrink-0"
+        aria-label={`Copy ${what}`}
+        onClick={() => copy(text, what)}
+      >
         <Copy className="size-3.5" />
       </Button>
     </div>
@@ -162,8 +168,8 @@ function StepDetails({ step, label }: { step: PlanRun; label: string }) {
           {RUN_STATUS_ICON[step.status]} {label} · {RUN_STATUS_LABEL[step.status]}
         </DialogTitle>
         <DialogDescription className="text-xs">
-          A cipher worker on the host below runs the command as its own process and writes everything it
-          prints to the log file there.
+          A cipher worker on the host below runs the command as its own process and writes everything it prints to the
+          log file there.
         </DialogDescription>
       </DialogHeader>
       <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-sm">
@@ -178,7 +184,9 @@ function StepDetails({ step, label }: { step: PlanRun; label: string }) {
         )}
         <Row term="Started">{step.dateStarted ? ago(step.dateStarted) : "—"}</Row>
         {isLive && <Row term="Last heard">{ago(step.dateHeartbeat) || "—"}</Row>}
-        {step.durationSeconds != null && <Row term="Took">{formatDuration(step.durationSeconds).replace(/^~/, "")}</Row>}
+        {step.durationSeconds != null && (
+          <Row term="Took">{formatDuration(step.durationSeconds).replace(/^~/, "")}</Row>
+        )}
         <Row term="Code">{version(step.ranOn)}</Row>
       </dl>
       <div className="min-w-0 space-y-2">

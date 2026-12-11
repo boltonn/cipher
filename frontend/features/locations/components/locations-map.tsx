@@ -42,9 +42,9 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
   const syncClustersRef = useRef<() => void>(() => {});
   // One icon-pin HTML marker per on-screen unclustered point (shadowbot-style:
   // a solid disc reads on any basemap where a translucent circle vanishes).
-  const pointMarkersRef = useRef<
-    Map<string, { marker: maplibregl.Marker; root: Root; value?: string | null }>
-  >(new Map());
+  const pointMarkersRef = useRef<Map<string, { marker: maplibregl.Marker; root: Root; value?: string | null }>>(
+    new Map()
+  );
   const syncPointsRef = useRef<() => void>(() => {});
   // True while the icon pins are up: the `unclustered-point` circle layer is
   // then painted transparent and its hover/click handlers stand down.
@@ -193,9 +193,7 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
         if (id == null) continue;
         live.add(id);
         const center = (feat.geometry as GeoJSON.Point).coordinates as [number, number];
-        const label = String(
-          feat.properties?.point_count_abbreviated ?? feat.properties?.point_count ?? "",
-        );
+        const label = String(feat.properties?.point_count_abbreviated ?? feat.properties?.point_count ?? "");
 
         let marker = clusterMarkersRef.current.get(id);
         if (!marker) {
@@ -214,9 +212,7 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
             "display:flex;align-items:center;justify-content:center;" +
             "min-width:20px;height:20px;padding:0 4px;color:#fff;" +
             "text-shadow:0 0 3px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.65);";
-          marker = new maplibregl.Marker({ element: el })
-            .setLngLat(center)
-            .addTo(map);
+          marker = new maplibregl.Marker({ element: el }).setLngLat(center).addTo(map);
           clusterMarkersRef.current.set(id, marker);
         }
         const el = marker.getElement();
@@ -350,7 +346,7 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
       const feat = map.queryRenderedFeatures(e.point, { layers: ["clusters"] })[0];
       zoomToCluster(
         feat.properties?.cluster_id as number,
-        (feat.geometry as GeoJSON.Point).coordinates as [number, number],
+        (feat.geometry as GeoJSON.Point).coordinates as [number, number]
       );
     });
     // These fire only in the >PIN_CAP fallback (no pins); with pins up, the pin
@@ -420,14 +416,9 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
     syncPointsRef.current();
 
     if (!didFitRef.current && features.length > 0) {
-      const coords = features
-        .map((f) => f.geometry?.coordinates)
-        .filter(Boolean) as [number, number][];
+      const coords = features.map((f) => f.geometry?.coordinates).filter(Boolean) as [number, number][];
       if (coords.length) {
-        const bounds = coords.reduce(
-          (acc, c) => acc.extend(c),
-          new maplibregl.LngLatBounds(coords[0], coords[0]),
-        );
+        const bounds = coords.reduce((acc, c) => acc.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
         map.fitBounds(bounds, { padding: 64, maxZoom: 14, duration: 0 });
         didFitRef.current = true;
       }
@@ -443,8 +434,7 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
           <MapPinOff className="size-6 text-muted-foreground/60" />
           <p className="text-sm font-medium text-foreground">Couldn’t load the map</p>
           <p className="max-w-xs text-xs text-muted-foreground">
-            The basemap tiles didn’t load. Your points are still here — retry once
-            you have a connection.
+            The basemap tiles didn’t load. Your points are still here — retry once you have a connection.
           </p>
           <Button
             variant="outline"

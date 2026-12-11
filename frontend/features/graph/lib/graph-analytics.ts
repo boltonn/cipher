@@ -49,11 +49,7 @@ export function annotateAnalytics(graph: Graph): GraphAnalytics {
       const c = map[n] ?? 0;
       communities.add(c);
       graph.setNodeAttribute(n, "community", c);
-      graph.setNodeAttribute(
-        n,
-        "communityColor",
-        COMMUNITY_COLORS[c % COMMUNITY_COLORS.length]
-      );
+      graph.setNodeAttribute(n, "communityColor", COMMUNITY_COLORS[c % COMMUNITY_COLORS.length]);
     });
   } else {
     graph.forEachNode((n) => {
@@ -70,11 +66,7 @@ export function annotateAnalytics(graph: Graph): GraphAnalytics {
  * Edge direction is ignored (BFS over in + out neighbours): "A emailed B" and
  * "C has selector B" still connect A to C, whichever endpoint is picked first.
  */
-export function shortestPath(
-  graph: Graph,
-  source: string,
-  target: string
-): string[] | null {
+export function shortestPath(graph: Graph, source: string, target: string): string[] | null {
   if (source === target) return null;
   if (!graph.hasNode(source) || !graph.hasNode(target)) return null;
   const cameFrom = new Map<string, string | null>([[source, null]]);
@@ -88,11 +80,7 @@ export function shortestPath(
   }
   if (!cameFrom.has(target)) return null;
   const path: string[] = [];
-  for (
-    let at: string | null = target;
-    at != null;
-    at = cameFrom.get(at) ?? null
-  ) {
+  for (let at: string | null = target; at != null; at = cameFrom.get(at) ?? null) {
     path.unshift(at);
   }
   return path;

@@ -12,7 +12,12 @@ interface DatasetSelectProps {
 }
 
 /** The page-header dataset picker: several datasets at once, names on the trigger. */
-export function DatasetSelect({ datasetIds, onChange, placeholder = "Select datasets", className }: DatasetSelectProps) {
+export function DatasetSelect({
+  datasetIds,
+  onChange,
+  placeholder = "Select datasets",
+  className,
+}: DatasetSelectProps) {
   return (
     <DatasetMultiSelectCombobox
       compact

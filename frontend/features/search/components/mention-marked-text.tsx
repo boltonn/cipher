@@ -29,7 +29,10 @@ export function MentionMarkedText({ text, offset, spans, terms }: MentionMarkedT
     <>
       {parts.map((part, index) =>
         part.mention ? (
-          <mark key={index} className="rounded-sm bg-annotation/25 px-0.5 -mx-0.5 font-medium text-inherit ring-1 ring-inset ring-annotation/50 box-decoration-clone">
+          <mark
+            key={index}
+            className="rounded-sm bg-annotation/25 px-0.5 -mx-0.5 font-medium text-inherit ring-1 ring-inset ring-annotation/50 box-decoration-clone"
+          >
             {part.text}
           </mark>
         ) : (

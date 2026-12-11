@@ -2,23 +2,10 @@ import type { EntityType } from "@/features/entities/types";
 
 /** Mirrors `cipher.schemas.graph.event` (camelCase over the wire). */
 
-export const EVENT_TYPES = [
-  "travel",
-  "lodging",
-  "reservation",
-  "meeting",
-  "gathering",
-  "delivery",
-  "other",
-] as const;
+export const EVENT_TYPES = ["travel", "lodging", "reservation", "meeting", "gathering", "delivery", "other"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
-export const EVENT_STATUSES = [
-  "confirmed",
-  "tentative",
-  "cancelled",
-  "completed",
-] as const;
+export const EVENT_STATUSES = ["confirmed", "tentative", "cancelled", "completed"] as const;
 export type EventStatus = (typeof EVENT_STATUSES)[number];
 
 export type DatePrecision = "exact" | "day" | "month" | "year" | "approximate";
@@ -26,28 +13,12 @@ export type DatePrecision = "exact" | "day" | "month" | "year" | "approximate";
 export type EventSensitivity = "public" | "private" | "confidential";
 
 /** iCalendar `PARTSTAT` — an invitee's response; null for non-invite events. */
-export type RsvpStatus =
-  | "needs-action"
-  | "accepted"
-  | "declined"
-  | "tentative"
-  | "delegated";
+export type RsvpStatus = "needs-action" | "accepted" | "declined" | "tentative" | "delegated";
 
-export type EventSortField =
-  | "dateStart"
-  | "dateCreated"
-  | "dateUpdated"
-  | "title"
-  | "eventType"
-  | "status";
+export type EventSortField = "dateStart" | "dateCreated" | "dateUpdated" | "title" | "eventType" | "status";
 export type SortOrder = "asc" | "desc";
 
-export type ParticipantRole =
-  | "traveler"
-  | "attendee"
-  | "organizer"
-  | "host"
-  | "guest";
+export type ParticipantRole = "traveler" | "attendee" | "organizer" | "host" | "guest";
 
 export type PlaceRole = "venue" | "origin" | "destination";
 

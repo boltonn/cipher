@@ -37,8 +37,7 @@ export function EntityBrowseDialog({
         <DialogHeader>
           <DialogTitle>Choose starting points</DialogTitle>
           <DialogDescription>
-            Search and filter like on the Entities page, tick the ones you want,
-            then add them to the graph.
+            Search and filter like on the Entities page, tick the ones you want, then add them to the graph.
           </DialogDescription>
         </DialogHeader>
         <EntityBrowser
@@ -49,9 +48,7 @@ export function EntityBrowseDialog({
           selectOnRowClick
         />
         <DialogFooter className="items-center">
-          <span className="mr-auto text-xs text-muted-foreground">
-            {picked.size.toLocaleString()} picked
-          </span>
+          <span className="mr-auto text-xs text-muted-foreground">{picked.size.toLocaleString()} picked</span>
           <Button variant="ghost" onClick={() => close(false)}>
             Cancel
           </Button>

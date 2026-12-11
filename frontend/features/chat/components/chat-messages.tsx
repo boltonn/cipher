@@ -1,40 +1,16 @@
 "use client";
 
-import {
-  Confirmation,
-  ConfirmationRequest,
-  ConfirmationTitle,
-} from "@/components/ai-elements/confirmation";
+import { Confirmation, ConfirmationRequest, ConfirmationTitle } from "@/components/ai-elements/confirmation";
 import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import {
-  Message,
-  MessageContent,
-  MessageResponse,
-} from "@/components/ai-elements/message";
-import {
-  Reasoning,
-  ReasoningContent,
-  ReasoningTrigger,
-} from "@/components/ai-elements/reasoning";
-import {
-  Source,
-  Sources,
-  SourcesContent,
-  SourcesTrigger,
-} from "@/components/ai-elements/sources";
-import {
-  Tool,
-  ToolContent,
-  ToolHeader,
-  ToolInput,
-  ToolOutput,
-  type ToolPart,
-} from "@/components/ai-elements/tool";
+import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
+import { Source, Sources, SourcesContent, SourcesTrigger } from "@/components/ai-elements/sources";
+import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput, type ToolPart } from "@/components/ai-elements/tool";
 import type { UIMessage, UIMessagePart, UIDataTypes, UITools } from "ai";
 import { SparklesIcon } from "lucide-react";
 import { AskUserCard, type AskUserInput } from "./ask-user-card";
@@ -95,9 +71,7 @@ const EXAMPLE_PROMPTS = [
   "Find messages about travel or meetings.",
 ];
 
-function isToolPart(
-  part: UIMessagePart<UIDataTypes, UITools>
-): part is ToolPart {
+function isToolPart(part: UIMessagePart<UIDataTypes, UITools>): part is ToolPart {
   return part.type === "dynamic-tool" || part.type.startsWith("tool-");
 }
 
@@ -113,9 +87,7 @@ function collectCitations(message: UIMessage): ChatCitation[] {
   const toolParts = message.parts.filter(
     (part): part is ToolPart => isToolPart(part) && part.state === "output-available"
   );
-  const hasEvidence = toolParts.some(
-    (part) => !LOOKUP_TOOLS.has(toolName(part)) && asCitationList(part.output)
-  );
+  const hasEvidence = toolParts.some((part) => !LOOKUP_TOOLS.has(toolName(part)) && asCitationList(part.output));
   const seen = new Set<string>();
   const out: ChatCitation[] = [];
   for (const part of toolParts) {
@@ -206,9 +178,7 @@ export function ChatMessages({
           const isAssistant = message.role === "assistant";
 
           const assistantText = isAssistant
-            ? message.parts
-                .flatMap((part) => (part.type === "text" ? [part.text] : []))
-                .join("\n\n")
+            ? message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
             : "";
           const citations = isAssistant ? collectCitations(message) : [];
           const searchSummary = isAssistant ? collectSearches(message) : null;
@@ -234,9 +204,7 @@ export function ChatMessages({
                       <Sources key={key}>
                         <SourcesTrigger count={1} />
                         <SourcesContent>
-                          <Source href={part.url}>
-                            {part.title ?? part.url}
-                          </Source>
+                          <Source href={part.url}>{part.title ?? part.url}</Source>
                         </SourcesContent>
                       </Sources>
                     );
@@ -253,10 +221,7 @@ export function ChatMessages({
                   }
 
                   if (isToolPart(part)) {
-                    const toolLabel =
-                      part.type === "dynamic-tool"
-                        ? part.toolName
-                        : part.type.replace(/^tool-/, "");
+                    const toolLabel = part.type === "dynamic-tool" ? part.toolName : part.type.replace(/^tool-/, "");
 
                     if (toolLabel === "ask_user") {
                       const output = part.state === "output-available" ? (part.output as { answer?: string }) : null;
@@ -272,15 +237,9 @@ export function ChatMessages({
 
                     if (part.state === "approval-requested") {
                       return (
-                        <Confirmation
-                          key={key}
-                          state={part.state}
-                          approval={part.approval}
-                        >
+                        <Confirmation key={key} state={part.state} approval={part.approval}>
                           <ConfirmationRequest>
-                            <ConfirmationTitle>
-                              {toolLabel} needs approval
-                            </ConfirmationTitle>
+                            <ConfirmationTitle>{toolLabel} needs approval</ConfirmationTitle>
                           </ConfirmationRequest>
                         </Confirmation>
                       );
@@ -295,33 +254,18 @@ export function ChatMessages({
                     return (
                       <Tool key={key}>
                         {part.type === "dynamic-tool" ? (
-                          <ToolHeader
-                            type={part.type}
-                            state={part.state}
-                            toolName={part.toolName}
-                            title={toolTitle}
-                          />
+                          <ToolHeader type={part.type} state={part.state} toolName={part.toolName} title={toolTitle} />
                         ) : (
-                          <ToolHeader
-                            type={part.type}
-                            state={part.state}
-                            title={toolTitle}
-                          />
+                          <ToolHeader type={part.type} state={part.state} title={toolTitle} />
                         )}
                         <ToolContent>
                           {part.input != null &&
                             typeof part.input === "object" &&
                             Object.keys(part.input as object).length > 0 && (
-                              <ToolInput
-                                input={summarizeToolPayload(part.input)}
-                              />
+                              <ToolInput input={summarizeToolPayload(part.input)} />
                             )}
                           <ToolOutput
-                            output={
-                              "output" in part
-                                ? summarizeToolOutput(part.output)
-                                : undefined
-                            }
+                            output={"output" in part ? summarizeToolOutput(part.output) : undefined}
                             errorText={part.errorText}
                           />
                         </ToolContent>
@@ -337,14 +281,14 @@ export function ChatMessages({
                 )}
                 {isAssistant && assistantText && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
-                    {isLast && (
-                      <ChatMessageActions
-                        text={assistantText}
-                        onRegenerate={onRegenerate}
-                      />
-                    )}
+                    {isLast && <ChatMessageActions text={assistantText} onRegenerate={onRegenerate} />}
                     {citations.length > 0 && (
-                      <Citations citations={citations} onOpen={onOpenCitation} judgments={judgments} onJudge={onJudge} />
+                      <Citations
+                        citations={citations}
+                        onOpen={onOpenCitation}
+                        judgments={judgments}
+                        onJudge={onJudge}
+                      />
                     )}
                   </div>
                 )}

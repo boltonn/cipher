@@ -29,8 +29,7 @@ const EMPTY_USER: UserCreate = { name: "", email: "" };
 function AddUserForm() {
   const [draft, setDraft] = useState<UserCreate>(EMPTY_USER);
   const createUser = useCreateUser(() => setDraft(EMPTY_USER));
-  const canSubmit =
-    draft.name.trim() && draft.email.trim() && !createUser.isPending;
+  const canSubmit = draft.name.trim() && draft.email.trim() && !createUser.isPending;
 
   return (
     <form
@@ -63,12 +62,7 @@ function AddUserForm() {
           onChange={(e) => setDraft({ ...draft, email: e.target.value })}
         />
       </div>
-      <Button
-        type="submit"
-        size="sm"
-        className="h-9 gap-1.5"
-        disabled={!canSubmit}
-      >
+      <Button type="submit" size="sm" className="h-9 gap-1.5" disabled={!canSubmit}>
         <UserPlus size={14} />
         Add
       </Button>
@@ -91,9 +85,7 @@ function UserAccessEditor({ user, isSelf }: { user: User; isSelf: boolean }) {
     <div className="space-y-4 rounded-lg border border-border/60 p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-foreground">
-            {user.name}
-          </p>
+          <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
           <p className="truncate text-xs text-muted-foreground">{user.email}</p>
         </div>
         {!isSelf && (
@@ -120,9 +112,7 @@ function UserAccessEditor({ user, isSelf }: { user: User; isSelf: boolean }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <Label htmlFor={`admin-${user.id}`}>Admin</Label>
-          <p className="text-xs text-muted-foreground">
-            Sees every dataset and manages users.
-          </p>
+          <p className="text-xs text-muted-foreground">Sees every dataset and manages users.</p>
         </div>
         <Switch
           id={`admin-${user.id}`}
@@ -134,23 +124,14 @@ function UserAccessEditor({ user, isSelf }: { user: User; isSelf: boolean }) {
 
       <div className="space-y-1.5">
         <Label>Dataset access</Label>
-        {user.isAdmin && (
-          <p className="text-xs text-muted-foreground">
-            Admins already see every dataset.
-          </p>
-        )}
+        {user.isAdmin && <p className="text-xs text-muted-foreground">Admins already see every dataset.</p>}
         <DatasetMultiSelectCombobox
           value={datasetIds}
           onChange={setDraftIds}
           placeholder={isPending ? "Loading…" : "Add datasets…"}
         />
         <div className="flex justify-end gap-2 pt-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!isDirty}
-            onClick={() => setDraftIds(null)}
-          >
+          <Button variant="ghost" size="sm" disabled={!isDirty} onClick={() => setDraftIds(null)}>
             Reset
           </Button>
           <Button
@@ -175,19 +156,15 @@ export function UserAccessManager() {
   const { data: me } = useMe();
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { data, isFetching, hasNextPage, fetchNextPage, isFetchingNextPage } =
-    useUsers({
-      query: query || undefined,
-    });
+  const { data, isFetching, hasNextPage, fetchNextPage, isFetchingNextPage } = useUsers({
+    query: query || undefined,
+  });
   const users = data?.pages.flatMap((page) => page.data) ?? [];
   const selected = users.find((u) => u.id === selectedId);
 
   return (
     <div className="space-y-4">
-      <SearchBarShell
-        isActive={isFetching}
-        icon={<Search size={16} strokeWidth={1.5} />}
-      >
+      <SearchBarShell isActive={isFetching} icon={<Search size={16} strokeWidth={1.5} />}>
         <SearchInput
           value={query}
           onSearch={setQuery}
@@ -211,12 +188,8 @@ export function UserAccessManager() {
               {getInitials(user.name)}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-foreground">
-                {user.name}
-              </span>
-              <span className="block truncate text-xs text-muted-foreground">
-                {user.email}
-              </span>
+              <span className="block truncate text-sm text-foreground">{user.name}</span>
+              <span className="block truncate text-xs text-muted-foreground">{user.email}</span>
             </span>
             {user.isAdmin && (
               <Badge className="gap-1 border-none bg-primary/10 text-[11px] text-primary">
@@ -227,9 +200,7 @@ export function UserAccessManager() {
           </button>
         ))}
         {!isFetching && users.length === 0 && (
-          <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-            No users found
-          </p>
+          <p className="px-3 py-4 text-center text-xs text-muted-foreground">No users found</p>
         )}
         {hasNextPage && (
           <Button
@@ -244,13 +215,7 @@ export function UserAccessManager() {
         )}
       </div>
 
-      {selected && (
-        <UserAccessEditor
-          key={selected.id}
-          user={selected}
-          isSelf={selected.id === me?.id}
-        />
-      )}
+      {selected && <UserAccessEditor key={selected.id} user={selected} isSelf={selected.id === me?.id} />}
 
       <AddUserForm />
     </div>

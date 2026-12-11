@@ -43,31 +43,17 @@ export function FacesContainerPaginated({
   onToggleFilters,
 }: FacesContainerPaginatedProps) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const [createPersonFace, setCreatePersonFace] = useState<FacePublic | null>(
-    null
-  );
+  const [createPersonFace, setCreatePersonFace] = useState<FacePublic | null>(null);
 
-  const faces = useMemo(
-    () => (data?.data ?? []) as (FacePublic | FaceSimilarityResult)[],
-    [data]
-  );
+  const faces = useMemo(() => (data?.data ?? []) as (FacePublic | FaceSimilarityResult)[], [data]);
   const totalFaces = data?.total ?? 0;
 
-  const handleExpand = useCallback(
-    (face: FacePublic) => setSelectedIndex(faces.indexOf(face)),
-    [faces]
-  );
+  const handleExpand = useCallback((face: FacePublic) => setSelectedIndex(faces.indexOf(face)), [faces]);
 
   const { mutate: rejectFaces } = useRejectFaces();
   const { mutate: unrejectFaces } = useUnrejectFaces();
-  const handleReject = useCallback(
-    (face: FacePublic) => rejectFaces([face.id]),
-    [rejectFaces]
-  );
-  const handleRestore = useCallback(
-    (face: FacePublic) => unrejectFaces([face.id]),
-    [unrejectFaces]
-  );
+  const handleReject = useCallback((face: FacePublic) => rejectFaces([face.id]), [rejectFaces]);
+  const handleRestore = useCallback((face: FacePublic) => unrejectFaces([face.id]), [unrejectFaces]);
   const { mutate: assignFaces } = useAssignFaces();
   const handleAssign = useCallback(
     (face: FacePublic, personId: string, personName?: string) =>
@@ -98,9 +84,7 @@ export function FacesContainerPaginated({
   );
 
   const handleNext = useCallback(() => {
-    setSelectedIndex((prev) =>
-      prev !== null && prev < faces.length - 1 ? prev + 1 : prev
-    );
+    setSelectedIndex((prev) => (prev !== null && prev < faces.length - 1 ? prev + 1 : prev));
   }, [faces.length]);
 
   const handlePrev = useCallback(() => {
@@ -110,13 +94,8 @@ export function FacesContainerPaginated({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight")
-        setSelectedIndex((prev) =>
-          prev !== null && prev < faces.length - 1 ? prev + 1 : prev
-        );
-      if (e.key === "ArrowLeft")
-        setSelectedIndex((prev) =>
-          prev !== null && prev > 0 ? prev - 1 : prev
-        );
+        setSelectedIndex((prev) => (prev !== null && prev < faces.length - 1 ? prev + 1 : prev));
+      if (e.key === "ArrowLeft") setSelectedIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -125,9 +104,7 @@ export function FacesContainerPaginated({
   if (faces.length === 0 && !isLoading) {
     return (
       <div className="flex flex-col items-center justify-center py-40 border border-dashed border-border/50 rounded-3xl bg-muted/10">
-        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">
-          No Faces Resolved
-        </p>
+        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">No Faces Resolved</p>
         {isFullWidth && (
           <Button
             variant="ghost"

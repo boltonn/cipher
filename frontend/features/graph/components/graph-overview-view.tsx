@@ -2,27 +2,13 @@
 
 import { EmptyState } from "@/components/empty-state";
 import { PageError, PageLoading } from "@/components/page-loading";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useDataset } from "@/features/datasets/api";
 import { EdgeInspector } from "@/features/graph/components/edge-inspector";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import {
-  GRAPH_NODE_TYPES,
-  type GraphNodeType,
-  type SelectorType,
-} from "@/features/entities/types";
-import {
-  COLOR_OPTIONS,
-  LABEL_OPTIONS,
-  SIZE_OPTIONS,
-} from "@/features/graph/components/explore-display-panel";
+import { GRAPH_NODE_TYPES, type GraphNodeType, type SelectorType } from "@/features/entities/types";
+import { COLOR_OPTIONS, LABEL_OPTIONS, SIZE_OPTIONS } from "@/features/graph/components/explore-display-panel";
 import { ComputeStatus } from "@/features/graph/components/compute-status";
 import {
   ChoiceRow,
@@ -35,14 +21,8 @@ import {
   ToggleRow,
   ToolButton,
 } from "@/features/graph/components/graph-controls";
-import type {
-  EdgePick,
-  LabelsMode,
-} from "@/features/graph/components/network-canvas";
-import {
-  SaveGroupDialog,
-  type SaveGroupTarget,
-} from "@/features/graph/components/save-group-dialog";
+import type { EdgePick, LabelsMode } from "@/features/graph/components/network-canvas";
+import { SaveGroupDialog, type SaveGroupTarget } from "@/features/graph/components/save-group-dialog";
 import { Button } from "@/components/ui/button";
 import {
   CreateRelationshipDialog,
@@ -56,27 +36,12 @@ import {
 } from "@/features/graph/components/info-figures";
 import { RelationshipsTable } from "@/features/graph/components/relationships-table";
 import { OverviewTable } from "@/features/graph/components/overview-table";
-import {
-  explainCommunity,
-  nodeAffinity,
-  percent,
-} from "@/features/graph/lib/community-explain";
+import { explainCommunity, nodeAffinity, percent } from "@/features/graph/lib/community-explain";
 import { OverviewNodeInspector } from "@/features/graph/components/overview-node-inspector";
 import { useGraphOverview } from "@/features/graph/hooks/use-graph-overview";
-import type {
-  ColorMode,
-  SizeMode,
-} from "@/features/graph/hooks/use-graph-explore";
-import {
-  OUTLIER_SCORE,
-  communityColor,
-  communityOfNodeId,
-} from "@/features/graph/lib/build-overview-network";
-import type {
-  CommunitySummary,
-  GraphOverview,
-  OverviewNode,
-} from "@/features/graph/types";
+import type { ColorMode, SizeMode } from "@/features/graph/hooks/use-graph-explore";
+import { OUTLIER_SCORE, communityColor, communityOfNodeId } from "@/features/graph/lib/build-overview-network";
+import type { CommunitySummary, GraphOverview, OverviewNode } from "@/features/graph/types";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
@@ -99,20 +64,14 @@ import { Fragment, useRef, useState } from "react";
 import { SelectorTypeRows } from "@/features/graph/components/selector-type-rows";
 import { guessSelectorType } from "@/features/graph/lib/node-glyphs";
 
-const NetworkCanvas = dynamic(
-  () =>
-    import("@/features/graph/components/network-canvas").then(
-      (m) => m.NetworkCanvas
-    ),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-full items-center justify-center rounded-xl border border-border bg-background text-xs text-muted-foreground">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading canvas…
-      </div>
-    ),
-  }
-);
+const NetworkCanvas = dynamic(() => import("@/features/graph/components/network-canvas").then((m) => m.NetworkCanvas), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center rounded-xl border border-border bg-background text-xs text-muted-foreground">
+      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading canvas…
+    </div>
+  ),
+});
 
 const EMPTY = new Set<string>();
 /** share of the map + table area the table takes */
@@ -150,11 +109,7 @@ function CommunityExplain({
 }) {
   const why = explainCommunity(overview, community);
   const name = (node: OverviewNode) => (
-    <button
-      type="button"
-      onClick={() => onSelect(node.id)}
-      className="truncate text-foreground hover:text-primary"
-    >
+    <button type="button" onClick={() => onSelect(node.id)} className="truncate text-foreground hover:text-primary">
       {node.displayName}
     </button>
   );
@@ -164,21 +119,15 @@ function CommunityExplain({
       onClick={() => onOpen(c)}
       className="inline-flex items-center gap-1 text-annotation hover:underline"
     >
-      <span
-        className="size-1.5 rounded-full"
-        style={{ background: communityColor(c) }}
-      />
+      <span className="size-1.5 rounded-full" style={{ background: communityColor(c) }} />
       {c}
     </button>
   );
   return (
     <div className="space-y-2.5 rounded-lg border border-annotation/30 bg-annotation/5 p-2 text-[11px] text-muted-foreground">
       <p>
-        <span className="font-semibold text-foreground">
-          {percent(why.cohesion)}
-        </span>{" "}
-        of its members&apos; email stays inside the community (
-        {Math.round(why.internal).toLocaleString()} inside,{" "}
+        <span className="font-semibold text-foreground">{percent(why.cohesion)}</span> of its members&apos; email stays
+        inside the community ({Math.round(why.internal).toLocaleString()} inside,{" "}
         {Math.round(why.external).toLocaleString()} out).{" "}
         <InfoHint
           className="inline-flex align-middle"
@@ -197,17 +146,11 @@ function CommunityExplain({
           </p>
           <ul className="space-y-0.5">
             {why.ties.map((tie) => (
-              <li
-                key={`${tie.a.id}|${tie.b.id}`}
-                className="flex items-center gap-1"
-              >
+              <li key={`${tie.a.id}|${tie.b.id}`} className="flex items-center gap-1">
                 <span className="flex min-w-0 flex-1 items-center gap-1">
-                  {name(tie.a)} <span className="shrink-0">↔</span>{" "}
-                  {name(tie.b)}
+                  {name(tie.a)} <span className="shrink-0">↔</span> {name(tie.b)}
                 </span>
-                <span className="shrink-0 tabular-nums">
-                  {tie.weight.toLocaleString()}
-                </span>
+                <span className="shrink-0 tabular-nums">{tie.weight.toLocaleString()}</span>
               </li>
             ))}
           </ul>
@@ -225,9 +168,7 @@ function CommunityExplain({
           <ul className="space-y-0.5">
             {why.bridges.map((bridge) => (
               <li key={bridge.node.id} className="flex items-center gap-1">
-                <span className="min-w-0 flex-1 truncate">
-                  {name(bridge.node)}
-                </span>
+                <span className="min-w-0 flex-1 truncate">{name(bridge.node)}</span>
                 <span className="flex shrink-0 gap-1.5">
                   {bridge.to.map((t) => (
                     <span key={t.community}>{chip(t.community)}</span>
@@ -240,9 +181,7 @@ function CommunityExplain({
       )}
       {why.neighbours.length > 0 && (
         <p className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium text-foreground">
-            Closest communities
-          </span>
+          <span className="font-medium text-foreground">Closest communities</span>
           {why.neighbours.map((n) => (
             <span key={n.community}>{chip(n.community)}</span>
           ))}
@@ -293,36 +232,20 @@ function CommunityList({
               )}
             >
               <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ background: communityColor(c.community) }}
-                />
-                {c.coreSize.toLocaleString()}{" "}
-                {c.coreSize === 1 ? "member" : "members"}
+                <span className="size-2 shrink-0 rounded-full" style={{ background: communityColor(c.community) }} />
+                {c.coreSize.toLocaleString()} {c.coreSize === 1 ? "member" : "members"}
                 {c.size > c.coreSize && (
                   <span className="font-normal text-muted-foreground">
                     + {(c.size - c.coreSize).toLocaleString()} one-contact
                   </span>
                 )}
               </span>
-              <span className="truncate text-[11px] text-muted-foreground">
-                {c.topMembers.join(", ")}
-              </span>
+              <span className="truncate text-[11px] text-muted-foreground">{c.topMembers.join(", ")}</span>
             </button>
             {active && loaded && (
               <div className="space-y-2 px-2 pb-1.5 pt-0.5">
-                <CommunityExplain
-                  overview={overview}
-                  community={c.community}
-                  onSelect={onSelect}
-                  onOpen={onOpen}
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onSave(c)}
-                  className="h-7 w-full gap-1.5 text-xs"
-                >
+                <CommunityExplain overview={overview} community={c.community} onSelect={onSelect} onOpen={onOpen} />
+                <Button variant="outline" size="sm" onClick={() => onSave(c)} className="h-7 w-full gap-1.5 text-xs">
                   <UsersRound size={12} /> Save as group
                 </Button>
               </div>
@@ -334,16 +257,8 @@ function CommunityList({
   );
 }
 
-function OutlierList({
-  nodes,
-  onSelect,
-}: {
-  nodes: OverviewNode[];
-  onSelect: (id: string) => void;
-}) {
-  const ranked = nodes.toSorted(
-    (a, b) => b.metrics.anomalyScore - a.metrics.anomalyScore
-  );
+function OutlierList({ nodes, onSelect }: { nodes: OverviewNode[]; onSelect: (id: string) => void }) {
+  const ranked = nodes.toSorted((a, b) => b.metrics.anomalyScore - a.metrics.anomalyScore);
   return (
     <ul className="flex flex-col gap-0.5 p-1.5">
       <li className="flex items-center gap-1 px-2 pb-1 text-[11px] text-muted-foreground">
@@ -359,13 +274,9 @@ function OutlierList({
           >
             <span className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
               <span className="truncate">{n.displayName}</span>
-              <span className="shrink-0 tabular-nums text-annotation">
-                {n.metrics.anomalyScore.toFixed(2)}
-              </span>
+              <span className="shrink-0 tabular-nums text-annotation">{n.metrics.anomalyScore.toFixed(2)}</span>
             </span>
-            <span className="truncate text-[11px] text-muted-foreground">
-              {n.metrics.anomalyReasons.join(" · ")}
-            </span>
+            <span className="truncate text-[11px] text-muted-foreground">{n.metrics.anomalyReasons.join(" · ")}</span>
           </button>
         </li>
       ))}
@@ -382,28 +293,18 @@ function OverviewDisplay({
   onChange: (next: ViewOptions) => void;
   overview: GraphOverview;
 }) {
-  const set = <K extends keyof ViewOptions>(key: K, value: ViewOptions[K]) =>
-    onChange({ ...options, [key]: value });
+  const set = <K extends keyof ViewOptions>(key: K, value: ViewOptions[K]) => onChange({ ...options, [key]: value });
   const counts = new Map<string, number>();
-  for (const n of overview.nodes)
-    counts.set(n.entityType, (counts.get(n.entityType) ?? 0) + 1);
+  for (const n of overview.nodes) counts.set(n.entityType, (counts.get(n.entityType) ?? 0) + 1);
   const present = GRAPH_NODE_TYPES.filter((t) => counts.has(t));
   const selectorCounts = new Map<SelectorType, number>();
   for (const n of overview.nodes) {
-    const type =
-      n.entityType === "selector"
-        ? (n.selectorType ?? guessSelectorType(n.displayName))
-        : null;
+    const type = n.entityType === "selector" ? (n.selectorType ?? guessSelectorType(n.displayName)) : null;
     if (type) selectorCounts.set(type, (selectorCounts.get(type) ?? 0) + 1);
   }
   const shown = (t: GraphNodeType) => options.visibleTypes.includes(t);
   const toggle = (t: GraphNodeType) =>
-    set(
-      "visibleTypes",
-      shown(t)
-        ? options.visibleTypes.filter((v) => v !== t)
-        : [...options.visibleTypes, t]
-    );
+    set("visibleTypes", shown(t) ? options.visibleTypes.filter((v) => v !== t) : [...options.visibleTypes, t]);
   const keyRows = [
     {
       swatch: <span className="size-2.5 rounded-full ring-2 ring-annotation" />,
@@ -421,16 +322,10 @@ function OverviewDisplay({
 
   return (
     <div>
-      <PanelSection
-        icon={CircleDot}
-        label="Nodes"
-        href="/docs/ontology#entity-types"
-      >
+      <PanelSection icon={CircleDot} label="Nodes" href="/docs/ontology#entity-types">
         <SelectAll
           label="All kinds"
-          allOn={
-            present.every(shown) && options.hiddenSelectorTypes.length === 0
-          }
+          allOn={present.every(shown) && options.hiddenSelectorTypes.length === 0}
           noneOn={!present.some(shown)}
           onChange={(on) =>
             onChange({
@@ -515,8 +410,7 @@ function OverviewDisplay({
           ))}
           {overview.dateComputed && (
             <p className="text-[11px] text-muted-foreground">
-              Computed {new Date(overview.dateComputed).toLocaleString()} by
-              graph-analytics.
+              Computed {new Date(overview.dateComputed).toLocaleString()} by graph-analytics.
             </p>
           )}
         </div>
@@ -538,14 +432,9 @@ interface GraphOverviewViewProps {
  * Leiden communities, PageRank and outlier scores. Communities and outliers are model
  * output, so they use the annotation colour.
  */
-export function GraphOverviewView({
-  datasetIds,
-  onExplore,
-  onExploreMany,
-}: GraphOverviewViewProps) {
+export function GraphOverviewView({ datasetIds, onExplore, onExploreMany }: GraphOverviewViewProps) {
   const [pickedId, setPickedId] = useState<string | null>(null);
-  const datasetId =
-    pickedId && datasetIds.includes(pickedId) ? pickedId : datasetIds[0];
+  const datasetId = pickedId && datasetIds.includes(pickedId) ? pickedId : datasetIds[0];
   const [options, setOptions] = useState<ViewOptions>({
     includePeripheral: false,
     colorMode: "community",
@@ -565,9 +454,7 @@ export function GraphOverviewView({
   const [tableShare, setTableShare] = useState(TABLE_SHARE.initial);
   const splitRef = useRef<HTMLDivElement>(null);
   const [tableMode, setTableMode] = useState<TableMode>("split");
-  const [tableView, setTableView] = useState<"nodes" | "relationships">(
-    "nodes"
-  );
+  const [tableView, setTableView] = useState<"nodes" | "relationships">("nodes");
   const dragFrom = useRef({ share: TABLE_SHARE.initial, height: 1 });
 
   const { data, isPending, isError, isFetching, refetch } = useGraphOverview(
@@ -584,28 +471,17 @@ export function GraphOverviewView({
 
   // with `keepPreviousData` the last community stays drawn until the next one arrives
   const loadedCommunity =
-    openCommunity !== null &&
-    overview?.nodes.some(
-      (n) => !n.isOutside && n.metrics.community === openCommunity
-    )
+    openCommunity !== null && overview?.nodes.some((n) => !n.isOutside && n.metrics.community === openCommunity)
       ? openCommunity
       : null;
   const nodesById = new Map(overview?.nodes.map((n) => [n.id, n]));
   const members = (overview?.nodes ?? []).filter((n) => !n.isOutside);
   const importanceRank = new Map(
-    members
-      .toSorted((a, b) => b.metrics.pagerank - a.metrics.pagerank)
-      .map((n, i) => [n.id, i + 1])
+    members.toSorted((a, b) => b.metrics.pagerank - a.metrics.pagerank).map((n, i) => [n.id, i + 1])
   );
-  const outlierIds = new Set(
-    members
-      .filter((n) => n.metrics.anomalyScore >= OUTLIER_SCORE)
-      .map((n) => n.id)
-  );
+  const outlierIds = new Set(members.filter((n) => n.metrics.anomalyScore >= OUTLIER_SCORE).map((n) => n.id));
   const highlightIds = focus?.kind === "outliers" ? outlierIds : EMPTY;
-  const communities = (overview?.communities ?? []).filter(
-    (c) => c.coreSize > 0
-  );
+  const communities = (overview?.communities ?? []).filter((c) => c.coreSize > 0);
   const selected = selectedId ? nodesById.get(selectedId) : undefined;
   const select = (id: string | null) => {
     setSelectedEdge(null);
@@ -616,9 +492,7 @@ export function GraphOverviewView({
     setFocus(null);
     select(null);
   };
-  const openCommunitySummary = communities.find(
-    (c) => c.community === openCommunity
-  );
+  const openCommunitySummary = communities.find((c) => c.community === openCommunity);
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -650,11 +524,7 @@ export function GraphOverviewView({
               label={`Highlight outliers · ${outlierIds.size.toLocaleString()}`}
               annotation
               active={focus?.kind === "outliers"}
-              onClick={() =>
-                setFocus(
-                  focus?.kind === "outliers" ? null : { kind: "outliers" }
-                )
-              }
+              onClick={() => setFocus(focus?.kind === "outliers" ? null : { kind: "outliers" })}
               info="Highlight this community's outliers: nodes that behave least like the rest (model output). The Outliers tab lists the dataset's strongest ones with reasons."
             />
           )}
@@ -681,13 +551,7 @@ export function GraphOverviewView({
                   id: "display",
                   label: "Display",
                   icon: SlidersHorizontal,
-                  content: (
-                    <OverviewDisplay
-                      options={options}
-                      onChange={setOptions}
-                      overview={overview}
-                    />
-                  ),
+                  content: <OverviewDisplay options={options} onChange={setOptions} overview={overview} />,
                 },
                 {
                   id: "communities",
@@ -707,15 +571,10 @@ export function GraphOverviewView({
                         setSaveTarget({
                           datasetId,
                           defaultName: c.topMembers.slice(0, 2).join(" and "),
-                          sourceLabel:
-                            "this community (those drawn on the canvas)",
+                          sourceLabel: "this community (those drawn on the canvas)",
                           evidence: "saved_community",
                           personIds: members
-                            .filter(
-                              (n) =>
-                                n.metrics.community === c.community &&
-                                n.entityType === "person"
-                            )
+                            .filter((n) => n.metrics.community === c.community && n.entityType === "person")
                             .map((n) => n.id),
                         })
                       }
@@ -732,8 +591,7 @@ export function GraphOverviewView({
                       nodes={overview.outliers}
                       onSelect={(id) => {
                         const node = overview.outliers.find((n) => n.id === id);
-                        if (node && node.metrics.community !== openCommunity)
-                          open(node.metrics.community);
+                        if (node && node.metrics.community !== openCommunity) open(node.metrics.community);
                         select(id);
                       }}
                     />
@@ -766,12 +624,7 @@ export function GraphOverviewView({
               />
             ) : (
               <div ref={splitRef} className="flex h-full flex-col">
-                <div
-                  className={cn(
-                    "relative min-h-0 flex-1",
-                    tableMode === "max" && "hidden"
-                  )}
-                >
+                <div className={cn("relative min-h-0 flex-1", tableMode === "max" && "hidden")}>
                   <NetworkCanvas
                     built={built}
                     hiddenIds={EMPTY}
@@ -817,8 +670,7 @@ export function GraphOverviewView({
                       <ArrowLeft size={11} /> All communities
                       {openCommunitySummary && (
                         <span className="text-muted-foreground">
-                          · showing {openCommunitySummary.topMembers[0]}&apos;s
-                          community
+                          · showing {openCommunitySummary.topMembers[0]}&apos;s community
                         </span>
                       )}
                     </button>
@@ -875,11 +727,7 @@ export function GraphOverviewView({
                           setTableShare(
                             Math.min(
                               TABLE_SHARE.max,
-                              Math.max(
-                                TABLE_SHARE.min,
-                                dragFrom.current.share -
-                                  delta / dragFrom.current.height
-                              )
+                              Math.max(TABLE_SHARE.min, dragFrom.current.share - delta / dragFrom.current.height)
                             )
                           )
                         }
@@ -921,24 +769,13 @@ export function GraphOverviewView({
                 </div>
                 {tableMode !== "hidden" && (
                   <div
-                    style={
-                      tableMode === "split"
-                        ? { height: `${tableShare * 100}%` }
-                        : undefined
-                    }
-                    className={cn(
-                      "min-h-0",
-                      tableMode === "split" ? "shrink-0" : "flex-1"
-                    )}
+                    style={tableMode === "split" ? { height: `${tableShare * 100}%` } : undefined}
+                    className={cn("min-h-0", tableMode === "split" ? "shrink-0" : "flex-1")}
                   >
                     {tableView === "relationships" && datasetId ? (
                       <RelationshipsTable
                         datasetId={datasetId}
-                        entityIds={
-                          focus?.kind === "outliers"
-                            ? [...outlierIds]
-                            : members.map((n) => n.id)
-                        }
+                        entityIds={focus?.kind === "outliers" ? [...outlierIds] : members.map((n) => n.id)}
                         scopeLabel={
                           focus?.kind === "outliers"
                             ? "the outliers"
@@ -946,11 +783,7 @@ export function GraphOverviewView({
                               ? "this community"
                               : "this dataset"
                         }
-                        selected={
-                          selected
-                            ? { id: selected.id, name: selected.displayName }
-                            : null
-                        }
+                        selected={selected ? { id: selected.id, name: selected.displayName } : null}
                         onSelect={select}
                       />
                     ) : loadedCommunity === null ? (
@@ -961,18 +794,12 @@ export function GraphOverviewView({
                       />
                     ) : (
                       <OverviewTable
-                        nodes={
-                          focus?.kind === "outliers"
-                            ? members.filter((n) => outlierIds.has(n.id))
-                            : members
-                        }
+                        nodes={focus?.kind === "outliers" ? members.filter((n) => outlierIds.has(n.id)) : members}
                         importanceRank={importanceRank}
                         selectedId={selectedId}
                         onSelect={select}
                         onExplore={onExploreMany}
-                        onConnect={(srcId, dstId) =>
-                          setConnectEnds({ srcId, dstId })
-                        }
+                        onConnect={(srcId, dstId) => setConnectEnds({ srcId, dstId })}
                         onSaveGroup={(ids) =>
                           datasetId &&
                           setSaveTarget({
@@ -995,9 +822,7 @@ export function GraphOverviewView({
             <OverviewNodeInspector
               key={selected.id}
               node={selected}
-              community={overview?.communities.find(
-                (c) => c.community === selected.metrics.community
-              )}
+              community={overview?.communities.find((c) => c.community === selected.metrics.community)}
               importanceRank={importanceRank.get(selected.id) ?? 0}
               nodeCount={members.length}
               onClose={() => setSelectedId(null)}
@@ -1008,11 +833,7 @@ export function GraphOverviewView({
             />
           )}
           {!selected && selectedEdge && (
-            <EdgeInspector
-              key={selectedEdge.id}
-              edge={selectedEdge}
-              onClose={() => setSelectedEdge(null)}
-            />
+            <EdgeInspector key={selectedEdge.id} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
           )}
         </div>
       </div>
@@ -1021,10 +842,7 @@ export function GraphOverviewView({
         datasetIds={datasetId ? [datasetId] : []}
         onClose={() => setConnectEnds(null)}
       />
-      <SaveGroupDialog
-        target={saveTarget}
-        onClose={() => setSaveTarget(null)}
-      />
+      <SaveGroupDialog target={saveTarget} onClose={() => setSaveTarget(null)} />
     </TooltipProvider>
   );
 }

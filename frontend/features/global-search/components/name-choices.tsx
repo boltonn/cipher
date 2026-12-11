@@ -36,8 +36,8 @@ export function NameChoices({ choices, onSearch }: NameChoicesProps) {
       {choices.map((choice, choiceIndex) => (
         <fieldset key={choice.name} className="space-y-1.5">
           <legend className="text-xs text-muted-foreground">
-            Who do you mean by <span className="font-medium text-foreground">“{choice.name}”</span>? Ticked ones
-            are searched as the same person.
+            Who do you mean by <span className="font-medium text-foreground">“{choice.name}”</span>? Ticked ones are
+            searched as the same person.
           </legend>
           <div className="flex flex-wrap gap-1.5">
             {choice.options.map((option, optionIndex) => {

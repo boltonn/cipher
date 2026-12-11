@@ -4,10 +4,7 @@ export interface TimeWindow {
   to: number | null;
 }
 
-export function toTimeWindow(
-  dateFrom?: string,
-  dateTo?: string
-): TimeWindow | null {
+export function toTimeWindow(dateFrom?: string, dateTo?: string): TimeWindow | null {
   if (!dateFrom && !dateTo) return null;
   return {
     from: dateFrom ? Date.parse(dateFrom) : null,
@@ -20,15 +17,9 @@ export function toTimeWindow(
  * overlaps the window. Undated edges (family, selectors) always pass -- the
  * window can only say "active somewhere in this period", not count within it.
  */
-export function edgeInWindow(
-  attrs: Record<string, unknown>,
-  window: TimeWindow
-): boolean {
+export function edgeInWindow(attrs: Record<string, unknown>, window: TimeWindow): boolean {
   const start = attrs.dateStart as number | null | undefined;
   if (start == null) return true;
   const end = (attrs.dateEnd as number | null | undefined) ?? start;
-  return (
-    (window.from == null || end >= window.from) &&
-    (window.to == null || start <= window.to)
-  );
+  return (window.from == null || end >= window.from) && (window.to == null || start <= window.to);
 }

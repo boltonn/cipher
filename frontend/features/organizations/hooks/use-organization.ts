@@ -5,12 +5,7 @@ import type {
   NameSuggestionChoice,
   OrganizationPeopleParameters,
 } from "@/features/organizations/types";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 /** The whole hierarchy an organization unit sits in. */
@@ -22,10 +17,7 @@ export function useOrganizationTree(entityId: string) {
 }
 
 /** People within / connected to a unit, one row per edge; keeps the last page while the next loads. */
-export function useOrganizationPeople(
-  unitId: string | undefined,
-  params: OrganizationPeopleParameters
-) {
+export function useOrganizationPeople(unitId: string | undefined, params: OrganizationPeopleParameters) {
   return useQuery({
     queryKey: ["entities", unitId, "structure", "people", params],
     queryFn: () => organizationsService.listPeople(unitId as string, params),
@@ -47,22 +39,13 @@ export function useResolveSuggestion() {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      candidateId,
-      status,
-    }: {
-      candidateId: string;
-      status: "confirmed" | "rejected";
-    }) => organizationsService.resolveSuggestion(candidateId, status),
+    mutationFn: ({ candidateId, status }: { candidateId: string; status: "confirmed" | "rejected" }) =>
+      organizationsService.resolveSuggestion(candidateId, status),
     onSuccess: () =>
       qc.invalidateQueries({
-        predicate: (q) =>
-          q.queryKey[0] === "entities" && q.queryKey[2] === "structure",
+        predicate: (q) => q.queryKey[0] === "entities" && q.queryKey[2] === "structure",
       }),
-    onError: (error) =>
-      toast.error(
-        error instanceof Error ? error.message : "Couldn't save that decision"
-      ),
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Couldn't save that decision"),
   });
 }
 
@@ -86,8 +69,7 @@ export function useNameSuggestions(unitId: string) {
 export function useNameSuggestionEvidence(ids: string[] | undefined) {
   return useQuery({
     queryKey: ["name-suggestions", "evidence", ids],
-    queryFn: () =>
-      organizationsService.getNameSuggestionEvidence(ids as string[]),
+    queryFn: () => organizationsService.getNameSuggestionEvidence(ids as string[]),
     enabled: !!ids?.length,
   });
 }
@@ -99,35 +81,22 @@ export function useReviewNameSuggestion() {
     qc.invalidateQueries({
       predicate: (q) =>
         q.queryKey[0] === "name-suggestions" ||
-        (q.queryKey[0] === "entities" &&
-          (q.queryKey[2] === "structure" || q.queryKey[1] === "list")),
+        (q.queryKey[0] === "entities" && (q.queryKey[2] === "structure" || q.queryKey[1] === "list")),
     });
   const onError = (error: unknown) =>
-    toast.error(
-      error instanceof Error ? error.message : "Couldn't save that decision"
-    );
+    toast.error(error instanceof Error ? error.message : "Couldn't save that decision");
   return {
     accept: useMutation({
       meta: KNOWLEDGE_MUTATION,
-      mutationFn: (args: {
-        suggestion: NameSuggestion;
-        source: NameSuggestionChoice;
-        target: NameSuggestionChoice;
-      }) =>
-        organizationsService.acceptNameSuggestion(
-          args.suggestion,
-          args.source,
-          args.target
-        ),
+      mutationFn: (args: { suggestion: NameSuggestion; source: NameSuggestionChoice; target: NameSuggestionChoice }) =>
+        organizationsService.acceptNameSuggestion(args.suggestion, args.source, args.target),
       onSuccess: refresh,
       onError,
     }),
     dismiss: useMutation({
       meta: KNOWLEDGE_MUTATION,
       mutationFn: (suggestion: NameSuggestion) =>
-        organizationsService.dismissNameSuggestion(
-          suggestion.mentionRelationshipIds
-        ),
+        organizationsService.dismissNameSuggestion(suggestion.mentionRelationshipIds),
       onSuccess: refresh,
       onError,
     }),

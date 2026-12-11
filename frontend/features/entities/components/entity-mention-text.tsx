@@ -3,25 +3,14 @@
 import { useFileText } from "@/features/files/api";
 import { EntityHoverCard } from "@/features/entities/components/entity-tooltip-card";
 import { EntityMentionPopover } from "@/features/entities/components/entity-mention-popover";
-import {
-  labelText,
-  MentionChip,
-  MentionLabelToolbar,
-} from "@/features/entities/components/mention-chip";
+import { labelText, MentionChip, MentionLabelToolbar } from "@/features/entities/components/mention-chip";
 import { useFileMentions } from "@/features/entities/hooks/use-mentions";
 import { foldName } from "@/features/entities/lib/fold-name";
 import type { Mention } from "@/features/entities/types";
 import { textOffsets, type TextOffsets } from "@/lib/text-offsets";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
-import {
-  Fragment,
-  type ReactNode,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 interface EntityMentionTextProps {
   fileId: string;
@@ -55,28 +44,16 @@ function preference(m: Mention) {
   return (m.entityId ? 2 : 0) + (m.extractor === "manual" ? 1 : 0);
 }
 
-function buildSegments(
-  mentions: Mention[],
-  offsets: TextOffsets,
-  from: number,
-  to: number
-): Segment[] {
+function buildSegments(mentions: Mention[], offsets: TextOffsets, from: number, to: number): Segment[] {
   const spans = mentions
-    .filter(
-      (m) =>
-        typeof m.startOffset === "number" &&
-        typeof m.endOffset === "number" &&
-        m.endOffset > m.startOffset
-    )
+    .filter((m) => typeof m.startOffset === "number" && typeof m.endOffset === "number" && m.endOffset > m.startOffset)
     .map((m) => ({
       m,
       s: offsets.toUtf16(m.startOffset as number),
       e: offsets.toUtf16(m.endOffset as number),
     }))
     .filter(({ s, e }) => s >= from && e <= to)
-    .sort(
-      (a, b) => a.s - b.s || b.e - a.e || preference(b.m) - preference(a.m)
-    );
+    .sort((a, b) => a.s - b.s || b.e - a.e || preference(b.m) - preference(a.m));
 
   const segs: Segment[] = [];
   let cursor = from;
@@ -91,10 +68,7 @@ function buildSegments(
           m.entityType === last.mention.entityType));
     if (last?.mention && isTwin) {
       // show the twin that says the most (resolved, analyst-drawn); the chip keeps the wider span
-      const [shown, other] =
-        preference(m) > preference(last.mention)
-          ? [m, last.mention]
-          : [last.mention, m];
+      const [shown, other] = preference(m) > preference(last.mention) ? [m, last.mention] : [last.mention, m];
       last.mention = shown;
       last.duplicates = [...(last.duplicates ?? []), other];
       continue;
@@ -103,14 +77,10 @@ function buildSegments(
       // nested one level; twins of an inner label share its chip
       const twin = last.inner?.find((i) => i.start === s && i.end === e);
       if (twin?.mention) {
-        const [shown, other] =
-          preference(m) > preference(twin.mention)
-            ? [m, twin.mention]
-            : [twin.mention, m];
+        const [shown, other] = preference(m) > preference(twin.mention) ? [m, twin.mention] : [twin.mention, m];
         twin.mention = shown;
         twin.duplicates = [...(twin.duplicates ?? []), other];
-      } else
-        last.inner = [...(last.inner ?? []), { start: s, end: e, mention: m }];
+      } else last.inner = [...(last.inner ?? []), { start: s, end: e, mention: m }];
       continue;
     }
     if (s < cursor) continue; // drop overlaps, keep the earlier mention
@@ -143,9 +113,7 @@ function selectionOffsets(container: HTMLElement) {
 
 /** The one displayed mention a selection overlaps -- selecting inside/across a chip adjusts that mention's span. */
 function overlappingMention(segments: Segment[], start: number, end: number) {
-  const hits = segments.filter(
-    (seg) => seg.mention && seg.start < end && start < seg.end
-  );
+  const hits = segments.filter((seg) => seg.mention && seg.start < end && start < seg.end);
   return hits.length === 1 ? hits[0].mention : undefined;
 }
 
@@ -159,13 +127,8 @@ export function EntityMentionText({
   activeMentionIds,
   className,
 }: EntityMentionTextProps) {
-  const {
-    data: fileText,
-    isPending: textPending,
-    isError,
-  } = useFileText(fileId);
-  const { data: mentionsPage, isPending: mentionsPending } =
-    useFileMentions(fileId);
+  const { data: fileText, isPending: textPending, isError } = useFileText(fileId);
+  const { data: mentionsPage, isPending: mentionsPending } = useFileMentions(fileId);
   const preRef = useRef<HTMLPreElement>(null);
   const focusRef = useRef<HTMLSpanElement>(null);
 
@@ -186,13 +149,9 @@ export function EntityMentionText({
   const segments = useMemo(() => {
     if (!fileText) return [];
     const mentions = mentionsPage?.data ?? [];
-    const to =
-      rangeEnd != null ? offsets.toUtf16(rangeEnd) : fileText.text.length;
-    if (!entityIds?.length && !mentionValues?.length)
-      return buildSegments(mentions, offsets, from, to);
-    const values = new Set(
-      (mentionValues ?? []).flatMap((v) => [v, foldName(v)])
-    );
+    const to = rangeEnd != null ? offsets.toUtf16(rangeEnd) : fileText.text.length;
+    if (!entityIds?.length && !mentionValues?.length) return buildSegments(mentions, offsets, from, to);
+    const values = new Set((mentionValues ?? []).flatMap((v) => [v, foldName(v)]));
     // Analyst-drawn mentions stay visible so a fresh edit doesn't vanish under the filter.
     const shown = mentions.filter(
       (m) =>
@@ -201,15 +160,7 @@ export function EntityMentionText({
         m.extractor === "manual"
     );
     return buildSegments(shown, offsets, from, to);
-  }, [
-    fileText,
-    mentionsPage,
-    entityIds,
-    mentionValues,
-    offsets,
-    from,
-    rangeEnd,
-  ]);
+  }, [fileText, mentionsPage, entityIds, mentionValues, offsets, from, rangeEnd]);
 
   useLayoutEffect(() => {
     if (focus != null && focusRef.current) {
@@ -225,11 +176,7 @@ export function EntityMentionText({
     );
   }
   if (isError || !fileText) {
-    return (
-      <p className="py-10 text-center text-xs italic text-muted-foreground">
-        Extracted text unavailable.
-      </p>
-    );
+    return <p className="py-10 text-center text-xs italic text-muted-foreground">Extracted text unavailable.</p>;
   }
 
   const handleMouseUp = () => {
@@ -251,24 +198,20 @@ export function EntityMentionText({
   };
 
   const isActive = (mention: Mention, duplicates?: Mention[]) =>
-    !!activeMentionIds?.some(
-      (id) => id === mention.id || duplicates?.some((d) => d.id === id)
-    );
+    !!activeMentionIds?.some((id) => id === mention.id || duplicates?.some((d) => d.id === id));
 
   const renderInner = (seg: Segment) => {
     const parts: ReactNode[] = [];
     let cursor = seg.start;
     for (const { start, end, mention: inner, duplicates } of seg.inner ?? []) {
       if (!inner || start < cursor) continue;
-      if (start > cursor)
-        parts.push(labelText(fileText.text.slice(cursor, start)));
+      if (start > cursor) parts.push(labelText(fileText.text.slice(cursor, start)));
       const innerText = fileText.text.slice(start, end);
       parts.push(
         <span
           key={inner.id}
           className={cn(
-            isActive(inner, duplicates) &&
-              "rounded-md ring-2 ring-primary ring-offset-1 ring-offset-background"
+            isActive(inner, duplicates) && "rounded-md ring-2 ring-primary ring-offset-1 ring-offset-background"
           )}
         >
           <MentionChip
@@ -290,8 +233,7 @@ export function EntityMentionText({
       );
       cursor = end;
     }
-    if (cursor < seg.end)
-      parts.push(labelText(fileText.text.slice(cursor, seg.end)));
+    if (cursor < seg.end) parts.push(labelText(fileText.text.slice(cursor, seg.end)));
     return parts;
   };
 
@@ -304,8 +246,7 @@ export function EntityMentionText({
       >
         {segments.map((seg, i) => {
           const slice = fileText.text.slice(seg.start, seg.end);
-          const spansFocus =
-            focus != null && focus >= seg.start && focus < seg.end;
+          const spansFocus = focus != null && focus >= seg.start && focus < seg.end;
           if (!seg.mention) {
             return (
               <span key={i} ref={spansFocus ? focusRef : undefined}>
@@ -318,8 +259,7 @@ export function EntityMentionText({
           const mark = (
             <span
               className={cn(
-                isActive(m, seg.duplicates) &&
-                  "rounded-md ring-2 ring-primary ring-offset-1 ring-offset-background"
+                isActive(m, seg.duplicates) && "rounded-md ring-2 ring-primary ring-offset-1 ring-offset-background"
               )}
             >
               <MentionChip
@@ -345,11 +285,7 @@ export function EntityMentionText({
           return (
             <Fragment key={i}>
               {resolved && m.entityId ? (
-                <EntityHoverCard
-                  entityId={m.entityId}
-                  entityType={m.entityType ?? undefined}
-                  disabled={!!selection}
-                >
+                <EntityHoverCard entityId={m.entityId} entityType={m.entityType ?? undefined} disabled={!!selection}>
                   {mark}
                 </EntityHoverCard>
               ) : (

@@ -43,8 +43,7 @@ export function ComputeStatus({ overview }: { overview: GraphOverview }) {
       )}
       {stale && !pending && (
         <span className="flex items-center gap-1 font-medium text-foreground">
-          · {overview.changesSince.toLocaleString()}{" "}
-          {overview.changesSince === 1 ? "change" : "changes"} since
+          · {overview.changesSince.toLocaleString()} {overview.changesSince === 1 ? "change" : "changes"} since
           <InfoHint text="Relationships added or changed (new emails, merges, resolutions, groups) since communities were computed. Recompute to include them; saved groups stay together." />
         </span>
       )}

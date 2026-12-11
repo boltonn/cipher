@@ -10,10 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
-import {
-  useDeleteEntity,
-  useEntityProfile,
-} from "@/features/entities/hooks/use-entities";
+import { useDeleteEntity, useEntityProfile } from "@/features/entities/hooks/use-entities";
 import type { Entity } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { Ban, Loader2, Undo2 } from "lucide-react";
@@ -43,20 +40,14 @@ const OUTCOMES: {
 ];
 
 interface InvalidateEntityDialogProps {
-  entity: Pick<Entity, "id" | "displayName" | "entityType"> &
-    Partial<Pick<Entity, "selectorType" | "selectorSubtype">>;
+  entity: Pick<Entity, "id" | "displayName" | "entityType"> & Partial<Pick<Entity, "selectorType" | "selectorSubtype">>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDone?: () => void;
 }
 
 /** Review an entity's evidence, then delete it -- discarding or unresolving its mentions. */
-export function InvalidateEntityDialog({
-  entity,
-  open,
-  onOpenChange,
-  onDone,
-}: InvalidateEntityDialogProps) {
+export function InvalidateEntityDialog({ entity, open, onOpenChange, onDone }: InvalidateEntityDialogProps) {
   const [outcome, setOutcome] = useState<Outcome>("discard");
   const profile = useEntityProfile(open ? entity.id : undefined);
   const remove = useDeleteEntity(() => {
@@ -65,10 +56,7 @@ export function InvalidateEntityDialog({
   });
 
   const p = profile.data;
-  const mentionTotal = Object.values(p?.mentionCounts ?? {}).reduce(
-    (sum, n) => sum + (n ?? 0),
-    0
-  );
+  const mentionTotal = Object.values(p?.mentionCounts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -76,15 +64,11 @@ export function InvalidateEntityDialog({
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
             Mark “{entity.displayName}” invalid?
-            <EntityTypeBadge
-              type={entity.entityType}
-              detail={entity.selectorType}
-              subtype={entity.selectorSubtype}
-            />
+            <EntityTypeBadge type={entity.entityType} detail={entity.selectorType} subtype={entity.selectorSubtype} />
           </DialogTitle>
           <DialogDescription>
-            Check its mentions first. Either way the entity, its relationships,
-            and any pending Resolve decisions naming it are deleted.
+            Check its mentions first. Either way the entity, its relationships, and any pending Resolve decisions naming
+            it are deleted.
           </DialogDescription>
         </DialogHeader>
 
@@ -100,16 +84,11 @@ export function InvalidateEntityDialog({
                 ["Files", p.fileCount],
                 ["Relationships", p.relatedTotal],
               ].map(([label, value]) => (
-                <div
-                  key={label}
-                  className="rounded-lg border border-border bg-muted/30 py-2"
-                >
+                <div key={label} className="rounded-lg border border-border bg-muted/30 py-2">
                   <dd className="text-base font-semibold tabular-nums text-foreground">
                     {Number(value).toLocaleString()}
                   </dd>
-                  <dt className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                    {label}
-                  </dt>
+                  <dt className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</dt>
                 </div>
               ))}
             </dl>
@@ -118,14 +97,8 @@ export function InvalidateEntityDialog({
               <ul className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border border-border p-2">
                 {p.topMentions.slice(0, 5).map((m) => (
                   <li key={m.id} className="text-[11px] leading-snug">
-                    <span className="rounded bg-annotation/15 px-1 font-mono text-foreground">
-                      {m.surfaceText}
-                    </span>
-                    {m.context && (
-                      <span className="ml-1.5 text-muted-foreground">
-                        {m.context.slice(0, 140)}
-                      </span>
-                    )}
+                    <span className="rounded bg-annotation/15 px-1 font-mono text-foreground">{m.surfaceText}</span>
+                    {m.context && <span className="ml-1.5 text-muted-foreground">{m.context.slice(0, 140)}</span>}
                   </li>
                 ))}
               </ul>
@@ -149,42 +122,25 @@ export function InvalidateEntityDialog({
               onClick={() => setOutcome(value)}
               className={cn(
                 "flex gap-3 rounded-lg border p-3 text-left transition-colors",
-                outcome === value
-                  ? "border-destructive/60 bg-destructive/5"
-                  : "border-border hover:bg-muted/40"
+                outcome === value ? "border-destructive/60 bg-destructive/5" : "border-border hover:bg-muted/40"
               )}
             >
               <Icon
                 size={15}
-                className={cn(
-                  "mt-0.5 shrink-0",
-                  outcome === value ? "text-destructive" : "text-muted-foreground"
-                )}
+                className={cn("mt-0.5 shrink-0", outcome === value ? "text-destructive" : "text-muted-foreground")}
               />
               <span>
-                <span className="block text-xs font-semibold text-foreground">
-                  {title}
-                </span>
-                <span className="block text-[11px] leading-relaxed text-muted-foreground">
-                  {body}
-                </span>
+                <span className="block text-xs font-semibold text-foreground">{title}</span>
+                <span className="block text-[11px] leading-relaxed text-muted-foreground">{body}</span>
               </span>
             </button>
           ))}
         </div>
 
-        {remove.isError && (
-          <p className="text-[11px] text-destructive">
-            Couldn’t delete this entity. Try again.
-          </p>
-        )}
+        {remove.isError && <p className="text-[11px] text-destructive">Couldn’t delete this entity. Try again.</p>}
 
         <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={remove.isPending}
-          >
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={remove.isPending}>
             Cancel
           </Button>
           <Button

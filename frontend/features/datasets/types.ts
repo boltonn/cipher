@@ -11,8 +11,7 @@ const DatasetSortField = {
   FiletypeCount: "filetypeCount",
 } as const;
 
-export type DatasetSortFieldType =
-  (typeof DatasetSortField)[keyof typeof DatasetSortField];
+export type DatasetSortFieldType = (typeof DatasetSortField)[keyof typeof DatasetSortField];
 
 /** `files`: ingested files under triage. `deck`: curated knowledge (entities, relationships, events), no files. */
 export type DatasetKind = "files" | "deck";
@@ -106,12 +105,7 @@ export interface DatasetStatsResponse {
   loadedOverTime: LoadHistogramBucket[];
 }
 
-export type ProcessingStatus =
-  | "pending"
-  | "processing"
-  | "completed"
-  | "failed"
-  | "skipped";
+export type ProcessingStatus = "pending" | "processing" | "completed" | "failed" | "skipped";
 
 /** Per-analytic progress for one dataset (see backend `DatasetEnrichmentProgress`). */
 export interface EnrichmentProgress {

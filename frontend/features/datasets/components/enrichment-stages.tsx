@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ProgressTooltipBody } from "@/features/datasets/components/progress-tooltip-body";
 import type { EnrichmentStageProgress } from "@/features/datasets/types";
 import { formatCompactNumber } from "@/lib/utils";
@@ -41,8 +37,7 @@ export function EnrichmentStages({
               )}
               {stage.skipped > 0 && (
                 <span>
-                  · {formatCompactNumber(passedOn)} passed on ·{" "}
-                  {formatCompactNumber(stage.skipped)} skipped
+                  · {formatCompactNumber(passedOn)} passed on · {formatCompactNumber(stage.skipped)} skipped
                 </span>
               )}
               {stage.failed > 0 && (

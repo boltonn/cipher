@@ -9,41 +9,42 @@ where the evidence is. AI/ML does the first pass; analysts review and correct it
 **An ontology at the centre.** Everything found in the data maps onto one typed model: people,
 organizations, locations, groups and selectors (phones, emails, IBANs, handles, …), joined by typed,
 directed relationships. Every fact is a **mention** anchored to the span of the file that states it, so
-any claim can be traced back to its evidence. → [ontology](cipher/docs/ontology.md),
-[entities](cipher/docs/entities.md)
+any claim can be traced back to its evidence. → [ontology](backend/docs/ontology.md),
+[entities](backend/docs/entities.md)
 
 **Fast analytic enrichment.** Independent analytics run over each file: file typing, archive unpacking,
 email and document parsing, OCR, multilingual text and image embeddings, selector extraction, NER
 (fine-tuned, zero-shot or LLM), faces, events, email signatures and table mapping. Each is per file,
-re-runnable, and timed so the next run can be estimated. → [pipeline](cipher/docs/pipeline.md)
+re-runnable, and timed so the next run can be estimated. → [pipeline](backend/docs/pipeline.md)
 
 **Entity resolution and annotation workflows.** An explainable resolver turns names into entities across
 scripts and languages (transliteration, patronymics, nicknames), resolving automatically only on one safe
 rule and suggesting the rest. Analysts verify, merge, resolve, relabel mentions in the text, tag images
 and correct OCR; every decision is recorded and feeds the next run. AI/ML suggestions are always marked as
-such. → [entity resolution](cipher/docs/entity-resolution.md)
+such. → [entity resolution](backend/docs/entity-resolution.md)
 
 **A simple pipeline for limited resources.** Postgres is the only required store, and it is also the
 queue. Each step is a plain `cipher` command that installs only what it needs, runs on one machine or
 several (`cpu` and `gpu` worker pools, with the LLM as a shared service), works offline, and reads files
 from disk or S3. Elasticsearch and Neo4j are optional read models for scale.
-→ [runbook](cipher/docs/running-analytics.md), [datastores](cipher/docs/datastores.md)
+→ [runbook](backend/docs/running-analytics.md), [datastores](backend/docs/datastores.md)
 
 **An extendable UI with viewers that match the workflow.** One search page across every kind of content,
 viewers for emails and conversations, documents, tables, images, faces, maps, the calendar and the graph,
 plus review queues where the decisions are made. Each feature is a self-contained frontend module over its
-own API. → [viewers](cipher/docs/viewers.md), [search](cipher/docs/search.md),
-[chat agent](cipher/docs/chat-agent.md)
+own API. → [viewers](backend/docs/viewers.md), [search](backend/docs/search.md),
+[chat agent](backend/docs/chat-agent.md)
 
 ## Repository layout
 
 ```
-cipher/            Python workspace (uv)
+backend/           Python workspace (uv)
   analytics/       independently deployable ML services (clir, setfitcv, face, nerd, pygliner, pyprompt, pyvllm, …)
-  backend/         FastAPI API (`cipher-serve`)
+  api/             FastAPI API (`cipher-serve`)
   libs/            shared packages: cipher-schemas, cipher-datastores, cipher-utils, cipher-names, cipher-places
   pipelines/       cipher-orchestration: the `cipher` CLI and workers
-  docs/            how it works (start at cipher/docs/README.md)
+  scripts/         dev scripts (demo data, mbox splitting); benchmarks/ holds evals and timing runs
+  docs/            how it works (start at backend/docs/README.md)
 frontend/          Next.js app
 assets/            offline install artifacts (Postgres extensions, model downloaders)
 ```
@@ -61,7 +62,7 @@ docker run -d --name cipher-postgres --shm-size=1g -p 5432:5432 \
   -e POSTGRES_USER=cipher -e POSTGRES_PASSWORD=cipher -e POSTGRES_DB=cipher paradedb/paradedb
 
 # 2. Python workspace
-cd cipher
+cd backend
 cat > .env <<'ENV'
 POSTGRES__HOST=localhost
 POSTGRES__DATABASE=cipher
@@ -80,7 +81,7 @@ cd ../frontend && npm install && npm run dev
 
 In development, requests without an `X-User-Id` header run as the seeded **Dev Admin**.
 
-Then load and enrich a dataset: [cipher/docs/running-analytics.md](cipher/docs/running-analytics.md),
+Then load and enrich a dataset: [backend/docs/running-analytics.md](backend/docs/running-analytics.md),
 which also lists the model weights and services (embeddings, faces, NER, OCR, the local LLM). For an
 offline Postgres install on RHEL / Rocky, see [assets/README.md](assets/README.md).
 
@@ -89,7 +90,7 @@ offline Postgres install on RHEL / Rocky, see [assets/README.md](assets/README.m
 <details>
 <summary><b>Configuration</b></summary>
 
-Settings are read from `cipher/.env`. Nested groups use `__` (`POSTGRES__HOST`). Only Postgres is
+Settings are read from `backend/.env`. Nested groups use `__` (`POSTGRES__HOST`). Only Postgres is
 required.
 
 | Variable | Default | Meaning |
@@ -131,18 +132,18 @@ required.
 <summary><b>Development</b></summary>
 
 ```bash
-cd cipher
-make test                         # all tests; one file: uv run pytest backend/tests/test_chat.py
+cd backend
+make test                         # all tests; one file: uv run pytest api/tests/test_chat.py
 make style && make lint           # ruff format / check
 make typecheck                    # ty
 cd ../frontend && npx tsc --noEmit && npm run lint
 ```
 
-**Migrations** (Alembic, in `cipher/libs/cipher-datastores`) read `ALEMBIC_DATABASE_URL` or the
+**Migrations** (Alembic, in `backend/libs/cipher-datastores`) read `ALEMBIC_DATABASE_URL` or the
 `POSTGRES__*` settings:
 
 ```bash
-cd cipher/libs/cipher-datastores
+cd backend/libs/cipher-datastores
 set -a; source ../../.env; set +a
 uv run alembic upgrade head
 uv run alembic revision -m "what changed"    # column or data changes need a revision
@@ -155,8 +156,8 @@ An empty database can skip the history: `cipher create-tables --stamp-head`. Eac
 Elasticsearch; `CIPHER_READ_MODEL_DATASET` picks the dataset).
 
 **Conventions** (typing, Pydantic-first schemas, API casing, terminology, frontend patterns) are in
-[CLAUDE.md](CLAUDE.md); the vocabulary is [cipher/docs/glossary.md](cipher/docs/glossary.md). Recipes:
-adding an enrichment ([pipeline.md](cipher/docs/pipeline.md) §7), extending the ontology
-([entities.md](cipher/docs/entities.md) §9), adding a `cipher` command ([cli.md](cipher/docs/cli.md)).
+[CLAUDE.md](CLAUDE.md); the vocabulary is [backend/docs/glossary.md](backend/docs/glossary.md). Recipes:
+adding an enrichment ([pipeline.md](backend/docs/pipeline.md) §7), extending the ontology
+([entities.md](backend/docs/entities.md) §9), adding a `cipher` command ([cli.md](backend/docs/cli.md)).
 
 </details>

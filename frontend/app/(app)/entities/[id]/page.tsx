@@ -9,10 +9,7 @@ import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
 import { EditEntityDialog } from "@/features/entities/components/edit-entity-dialog";
 import { EntityGraph } from "@/features/entities/components/entity-graph";
 import { EntityMergePanel } from "@/features/entities/components/entity-merge-list";
-import {
-  EntityRelationships,
-  RelationshipSuggestions,
-} from "@/features/entities/components/entity-relationships";
+import { EntityRelationships, RelationshipSuggestions } from "@/features/entities/components/entity-relationships";
 import { EntityNamesPanel } from "@/features/entities/components/entity-names-panel";
 import { EntitySelectorProposals } from "@/features/entities/components/entity-selector-proposals";
 import { EntitySelectorsPanel } from "@/features/entities/components/entity-selectors-panel";
@@ -21,6 +18,7 @@ import { GroupMembers } from "@/features/entities/components/group-members";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { SamePhone } from "@/features/entities/components/same-phone";
 import { Section } from "@/features/entities/components/section";
+import { PersonIdentityDocuments } from "@/features/identity-documents/components/person-identity-documents";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import { useEntityProfile } from "@/features/entities/hooks/use-entities";
 import type { EntityDetail } from "@/features/entities/types";
@@ -40,30 +38,14 @@ import {
 } from "lucide-react";
 import { apiErrorCode } from "@/lib/api-errors";
 import Link from "next/link";
-import {
-  notFound,
-  redirect,
-  RedirectType,
-  useRouter,
-  useSearchParams,
-} from "next/navigation";
+import { notFound, redirect, RedirectType, useRouter, useSearchParams } from "next/navigation";
 import { use, useState } from "react";
 
-export default function EntityDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default function EntityDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
   const search = useSearchParams();
-  const {
-    data: profile,
-    isPending,
-    isError,
-    error,
-    refetch,
-  } = useEntityProfile(id);
+  const { data: profile, isPending, isError, error, refetch } = useEntityProfile(id);
   const [isEditOpen, setEditOpen] = useState(false);
   const [isInvalidateOpen, setInvalidateOpen] = useState(false);
 
@@ -80,13 +62,7 @@ export default function EntityDetailPage({
   }
 
   if (isPending || !profile) {
-    return (
-      <PageLoading
-        icon={Network}
-        label="Loading entity…"
-        onRetry={() => refetch()}
-      />
-    );
+    return <PageLoading icon={Network} label="Loading entity…" onRetry={() => refetch()} />;
   }
 
   const { entity, detail, fileCount, relatedTotal, selectorTotal } = profile;
@@ -133,10 +109,7 @@ export default function EntityDetailPage({
 
   return (
     <div className="relative mx-auto max-w-400 px-6 pb-24 pt-5">
-      <PageHeader
-        eyebrow="Entity"
-        value={`named in ${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`}
-      />
+      <PageHeader eyebrow="Entity" value={`named in ${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`} />
 
       <div className="w-full max-w-5xl">
         {/* identity header */}
@@ -150,9 +123,7 @@ export default function EntityDetailPage({
               </span>
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h1 className="text-xl font-bold text-white">
-                    {entity.displayName}
-                  </h1>
+                  <h1 className="text-xl font-bold text-white">{entity.displayName}</h1>
                   {entity.isVerified && (
                     <Badge className="h-6 gap-1.5 border-none bg-primary/10 px-2.5 text-xs text-primary">
                       <BadgeCheck size={14} /> Verified
@@ -160,10 +131,7 @@ export default function EntityDetailPage({
                   )}
                 </div>
                 <div className="mt-2 flex items-center gap-3">
-                  <EntityTypeBadge
-                    type={entity.entityType}
-                    detail={(detail?.selectorType as string) ?? null}
-                  />
+                  <EntityTypeBadge type={entity.entityType} detail={(detail?.selectorType as string) ?? null} />
                 </div>
               </div>
             </div>
@@ -207,20 +175,12 @@ export default function EntityDetailPage({
             </div>
           </div>
 
-          {entity.notes && (
-            <p className="text-sm leading-relaxed text-foreground">
-              {entity.notes}
-            </p>
-          )}
+          {entity.notes && <p className="text-sm leading-relaxed text-foreground">{entity.notes}</p>}
 
           {entity.tags.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {entity.tags.map((t) => (
-                <Badge
-                  key={t}
-                  variant="outline"
-                  className="h-7 border-border bg-muted/40 px-3 text-sm text-foreground"
-                >
+                <Badge key={t} variant="outline" className="h-7 border-border bg-muted/40 px-3 text-sm text-foreground">
                   #{t}
                 </Badge>
               ))}
@@ -244,14 +204,9 @@ export default function EntityDetailPage({
                 href={s.href}
                 className="group flex items-center gap-3 bg-card px-4 py-3 transition-colors hover:bg-primary/5"
               >
-                <s.Icon
-                  size={18}
-                  className="shrink-0 text-primary/60 transition-colors group-hover:text-primary"
-                />
+                <s.Icon size={18} className="shrink-0 text-primary/60 transition-colors group-hover:text-primary" />
                 <div className="min-w-0">
-                  <div className="text-lg font-semibold text-foreground">
-                    {s.value.toLocaleString()}
-                  </div>
+                  <div className="text-lg font-semibold text-foreground">{s.value.toLocaleString()}</div>
                   <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-primary">
                     {s.label}
                   </div>
@@ -263,33 +218,20 @@ export default function EntityDetailPage({
 
         <div className="mt-8 flex flex-col gap-10">
           <EntityMergePanel entity={entity} />
-          {!isSelector && (
-            <EntitySelectorProposals
-              entityId={id}
-              entityName={entity.displayName}
-            />
-          )}
+          {!isSelector && <EntitySelectorProposals entityId={id} entityName={entity.displayName} />}
 
-          {isSelector && entity.selectorType === "phone" && (
-            <SamePhone entityId={id} />
-          )}
+          {isSelector && entity.selectorType === "phone" && <SamePhone entityId={id} />}
+
+          {entity.entityType === "person" && <PersonIdentityDocuments personId={id} />}
 
           {entity.entityType === "group" && (
-            <Section
-              id="members"
-              title="Members"
-              icon={<UsersRound size={14} className="text-primary" />}
-            >
+            <Section id="members" title="Members" icon={<UsersRound size={14} className="text-primary" />}>
               <GroupMembers entityId={id} />
             </Section>
           )}
 
           {!isSelector && (
-            <Section
-              id="names"
-              title="Names in the evidence"
-              icon={<Tags size={14} className="text-primary" />}
-            >
+            <Section id="names" title="Names in the evidence" icon={<Tags size={14} className="text-primary" />}>
               <EntityNamesPanel entity={entity} />
             </Section>
           )}
@@ -314,18 +256,12 @@ export default function EntityDetailPage({
             <div className="space-y-4">
               <RelationshipSuggestions entityId={id} />
               <EntityRelationships entityId={id} />
-              {relatedTotal > 0 && (
-                <EntityGraph focusEntityId={id} depth={1} compact />
-              )}
+              {relatedTotal > 0 && <EntityGraph focusEntityId={id} depth={1} compact />}
             </div>
           </Section>
 
           {!isSelector && (
-            <Section
-              id="selectors"
-              title="Selectors"
-              icon={<Fingerprint size={14} className="text-primary" />}
-            >
+            <Section id="selectors" title="Selectors" icon={<Fingerprint size={14} className="text-primary" />}>
               <EntitySelectorsPanel entityId={id} />
             </Section>
           )}
@@ -340,23 +276,12 @@ export default function EntityDetailPage({
         </div>
       </div>
 
-      <EditEntityDialog
-        entity={entity}
-        detail={detail}
-        isOpen={isEditOpen}
-        onOpenChange={setEditOpen}
-      />
+      <EditEntityDialog entity={entity} detail={detail} isOpen={isEditOpen} onOpenChange={setEditOpen} />
     </div>
   );
 }
 
-function DetailRow({
-  label,
-  value,
-}: {
-  label: string;
-  value?: React.ReactNode;
-}) {
+function DetailRow({ label, value }: { label: string; value?: React.ReactNode }) {
   if (value == null || value === "") return null;
   return (
     <div className="flex justify-between gap-4 py-1 text-xs">
@@ -366,13 +291,7 @@ function DetailRow({
   );
 }
 
-function DetailPanel({
-  entityType,
-  detail,
-}: {
-  entityType: string;
-  detail?: EntityDetail | null;
-}) {
+function DetailPanel({ entityType, detail }: { entityType: string; detail?: EntityDetail | null }) {
   const g = (key: string) => detail?.[key] as string | number | undefined;
 
   if (entityType === "location") {
@@ -404,14 +323,8 @@ function DetailPanel({
   if (entityType === "group") {
     return (
       <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-        <DetailRow
-          label="Kind"
-          value={humanize((g("kind") as string | undefined) ?? "")}
-        />
-        <DetailRow
-          label="Platform"
-          value={humanize((g("platform") as string | undefined) ?? "")}
-        />
+        <DetailRow label="Kind" value={humanize((g("kind") as string | undefined) ?? "")} />
+        <DetailRow label="Platform" value={humanize((g("platform") as string | undefined) ?? "")} />
         <DetailRow label="Identifier" value={g("key") as string} />
         <DetailRow label="Description" value={g("description") as string} />
       </div>
@@ -422,15 +335,9 @@ function DetailPanel({
       <div className="rounded-lg border border-border/60 bg-background/40 p-3">
         <DetailRow label="Make" value={g("make") as string} />
         <DetailRow label="Model" value={g("model") as string} />
-        <DetailRow
-          label="Year"
-          value={g("year") != null ? String(g("year")) : ""}
-        />
+        <DetailRow label="Year" value={g("year") != null ? String(g("year")) : ""} />
         <DetailRow label="Colour" value={g("color") as string} />
-        <DetailRow
-          label="Body type"
-          value={humanize((g("bodyType") as string | undefined) ?? "")}
-        />
+        <DetailRow label="Body type" value={humanize((g("bodyType") as string | undefined) ?? "")} />
         <DetailRow label="VIN" value={g("vin") as string} />
       </div>
     );
@@ -438,10 +345,7 @@ function DetailPanel({
   if (entityType === "selector") {
     return (
       <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-        <DetailRow
-          label="Kind"
-          value={humanize((g("selectorType") as string | undefined) ?? "")}
-        />
+        <DetailRow label="Kind" value={humanize((g("selectorType") as string | undefined) ?? "")} />
         <DetailRow label="Normalized" value={g("normalizedValue") as string} />
         <DetailRow label="Raw" value={g("rawValue") as string} />
         <DetailRow label="Region" value={g("regionHint") as string} />

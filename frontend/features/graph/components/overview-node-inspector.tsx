@@ -3,27 +3,13 @@
 import { Button } from "@/components/ui/button";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { INSPECTOR_SHELL } from "@/features/graph/components/node-inspector";
-import {
-  OUTLIER_SCORE,
-  communityColor,
-} from "@/features/graph/lib/build-overview-network";
+import { OUTLIER_SCORE, communityColor } from "@/features/graph/lib/build-overview-network";
 import type { CommunitySummary, OverviewNode } from "@/features/graph/types";
-import {
-  AffinityFigure,
-  BridgingFigure,
-  OutlierFigure,
-} from "@/features/graph/components/info-figures";
+import { AffinityFigure, BridgingFigure, OutlierFigure } from "@/features/graph/components/info-figures";
 import { CreateRelationshipDialog } from "@/features/graph/components/create-relationship-dialog";
 import { InfoHint } from "@/features/graph/components/graph-controls";
 import { percent } from "@/features/graph/lib/community-explain";
-import {
-  ExternalLink,
-  Plus,
-  Target,
-  Sparkles,
-  UsersRound,
-  X,
-} from "lucide-react";
+import { ExternalLink, Plus, Target, Sparkles, UsersRound, X } from "lucide-react";
 import { useState } from "react";
 import Link from "next/link";
 
@@ -68,9 +54,7 @@ export function OverviewNodeInspector({
     {
       label: "Importance",
       value: importanceRank ? `#${importanceRank.toLocaleString()}` : "–",
-      hint: importanceRank
-        ? `of ${nodeCount.toLocaleString()} in its community`
-        : "outside this community",
+      hint: importanceRank ? `of ${nodeCount.toLocaleString()} in its community` : "outside this community",
     },
     {
       label: "Bridging",
@@ -89,9 +73,7 @@ export function OverviewNodeInspector({
   return (
     <aside className={INSPECTOR_SHELL}>
       <div className="flex items-center justify-between border-b border-border/50 px-3 py-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Node
-        </span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Node</span>
         <button
           type="button"
           onClick={onClose}
@@ -104,25 +86,18 @@ export function OverviewNodeInspector({
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
         <div className="flex flex-col gap-1.5">
-          <p className="break-words text-sm font-semibold text-foreground">
-            {node.displayName}
-          </p>
+          <p className="break-words text-sm font-semibold text-foreground">{node.displayName}</p>
           <EntityTypeBadge type={node.entityType} />
         </div>
 
         <dl className="grid grid-cols-2 gap-2">
           {stats.map((s) => (
-            <div
-              key={s.label}
-              className="rounded-lg border border-border/50 bg-muted/20 px-2 py-1.5"
-            >
+            <div key={s.label} className="rounded-lg border border-border/50 bg-muted/20 px-2 py-1.5">
               <dt className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 {s.label}
                 {"info" in s && s.info}
               </dt>
-              <dd className="text-sm font-semibold tabular-nums text-foreground">
-                {s.value}
-              </dd>
+              <dd className="text-sm font-semibold tabular-nums text-foreground">{s.value}</dd>
               <dd className="text-[11px] text-muted-foreground">{s.hint}</dd>
             </div>
           ))}
@@ -136,15 +111,10 @@ export function OverviewNodeInspector({
           >
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-annotation">
               <Sparkles size={11} /> Community
-              <span
-                className="size-2 rounded-full"
-                style={{ background: communityColor(community.community) }}
-              />
+              <span className="size-2 rounded-full" style={{ background: communityColor(community.community) }} />
               {community.coreSize.toLocaleString()} members
             </span>
-            <span className="text-xs text-foreground">
-              {community.topMembers.join(", ")}
-            </span>
+            <span className="text-xs text-foreground">{community.topMembers.join(", ")}</span>
           </button>
         )}
 
@@ -174,20 +144,12 @@ export function OverviewNodeInspector({
                 onClick={() => onFocusCommunity(a.community)}
                 className="flex w-full items-center gap-2 text-[11px] text-muted-foreground hover:text-foreground"
               >
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ background: communityColor(a.community) }}
-                />
+                <span className="size-2 shrink-0 rounded-full" style={{ background: communityColor(a.community) }} />
                 <span className="w-6 text-left">{a.community}</span>
                 <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                  <span
-                    className="block h-full rounded-full bg-annotation/70"
-                    style={{ width: percent(a.share) }}
-                  />
+                  <span className="block h-full rounded-full bg-annotation/70" style={{ width: percent(a.share) }} />
                 </span>
-                <span className="w-9 text-right tabular-nums">
-                  {percent(a.share)}
-                </span>
+                <span className="w-9 text-right tabular-nums">{percent(a.share)}</span>
               </button>
             ))}
           </div>
@@ -202,9 +164,7 @@ export function OverviewNodeInspector({
         >
           <p className="flex items-center gap-1.5 text-[11px] font-medium text-annotation">
             <Sparkles size={11} />{" "}
-            {m.isPeripheral
-              ? "Not scored (one contact)"
-              : `Outlier score · ${m.anomalyScore.toFixed(2)}`}
+            {m.isPeripheral ? "Not scored (one contact)" : `Outlier score · ${m.anomalyScore.toFixed(2)}`}
             {!m.isPeripheral && (
               <InfoHint
                 figure={<OutlierFigure />}
@@ -219,11 +179,7 @@ export function OverviewNodeInspector({
               ))}
             </ul>
           ) : (
-            !m.isPeripheral && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                Nothing stands out.
-              </p>
-            )
+            !m.isPeripheral && <p className="mt-1 text-xs text-muted-foreground">Nothing stands out.</p>
           )}
         </div>
 

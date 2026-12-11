@@ -8,20 +8,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,11 +28,7 @@ import {
 } from "@/features/events/api";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
-import {
-  EVENT_STATUS_LABELS,
-  EVENT_TYPE_META,
-  categoryMeta,
-} from "@/features/events/components/event-type-meta";
+import { EVENT_STATUS_LABELS, EVENT_TYPE_META, categoryMeta } from "@/features/events/components/event-type-meta";
 import { buildDetails, detailFieldsFor, detailsToFormValues } from "@/features/events/lib/details";
 import { formatDateRange, formatEventStart } from "@/features/events/lib/format";
 import {
@@ -88,13 +72,7 @@ interface EventDetailSheetProps {
 
 const HIDDEN_DETAIL_KEYS = new Set(["kind"]);
 const DATE_PRECISIONS = ["exact", "day", "month", "year", "approximate"] as const;
-const PARTICIPANT_ROLES: ParticipantRole[] = [
-  "attendee",
-  "organizer",
-  "host",
-  "guest",
-  "traveler",
-];
+const PARTICIPANT_ROLES: ParticipantRole[] = ["attendee", "organizer", "host", "guest", "traveler"];
 const PLACE_ROLES: PlaceRole[] = ["venue", "origin", "destination"];
 const NONE = "__none__";
 
@@ -146,9 +124,7 @@ export function EventDetailSheet({ eventId, onOpenChange }: EventDetailSheetProp
           "gap-0 overflow-hidden p-0",
           // shadcn caps the right sheet at `data-[side=right]:sm:max-w-sm`; override
           // with the same variant prefix so tailwind-merge actually wins.
-          sourceOpen
-            ? "data-[side=right]:w-[92vw] data-[side=right]:sm:max-w-6xl"
-            : "data-[side=right]:sm:max-w-md"
+          sourceOpen ? "data-[side=right]:w-[92vw] data-[side=right]:sm:max-w-6xl" : "data-[side=right]:sm:max-w-md"
         )}
       >
         {sourceOpen && event?.fileId ? (
@@ -287,10 +263,7 @@ function EventReadView({
           {event.fileId && (
             <FactRow label="File">
               <div className="flex min-w-0 items-center gap-3">
-                <Link
-                  href={`/files/${event.fileId}?from=/events`}
-                  className="shrink-0 text-primary hover:underline"
-                >
+                <Link href={`/files/${event.fileId}?from=/events`} className="shrink-0 text-primary hover:underline">
                   Open file
                 </Link>
                 <CopyableId id={event.fileId} className="min-w-0" />
@@ -299,13 +272,9 @@ function EventReadView({
           )}
           <FactRow label="Extracted by">
             {extractorLabel(event.extractor)}
-            {event.extractionModel && (
-              <span className="text-muted-foreground"> · {event.extractionModel}</span>
-            )}
+            {event.extractionModel && <span className="text-muted-foreground"> · {event.extractionModel}</span>}
           </FactRow>
-          {event.confidence != null && (
-            <FactRow label="Confidence">{Math.round(event.confidence * 100)}%</FactRow>
-          )}
+          {event.confidence != null && <FactRow label="Confidence">{Math.round(event.confidence * 100)}%</FactRow>}
           {event.sensitivity && (
             <FactRow label="Sensitivity">
               <span className="flex items-center gap-1.5 capitalize">
@@ -401,9 +370,7 @@ function EventEditForm({
   const [endDate, setEndDate] = useState(dateOf(event.dateEnd));
   const [endTime, setEndTime] = useState(timeOf(event.dateEnd));
   const [tags, setTags] = useState<string[]>(event.tags);
-  const [detailValues, setDetailValues] = useState<Record<string, string>>(
-    detailsToFormValues(event.details)
-  );
+  const [detailValues, setDetailValues] = useState<Record<string, string>>(detailsToFormValues(event.details));
 
   const [tagQuery, setTagQuery] = useState("");
   const debouncedTagQuery = useDebounce(tagQuery, 200);
@@ -564,9 +531,7 @@ function EventEditForm({
                   {f.kind === "select" ? (
                     <Select
                       value={detailValues[f.name] ?? NONE}
-                      onValueChange={(v) =>
-                        setDetailValues((prev) => ({ ...prev, [f.name]: v === NONE ? "" : v }))
-                      }
+                      onValueChange={(v) => setDetailValues((prev) => ({ ...prev, [f.name]: v === NONE ? "" : v }))}
                     >
                       <SelectTrigger className="h-9 w-full bg-muted/40 text-sm">
                         <SelectValue placeholder="—" />
@@ -586,9 +551,7 @@ function EventEditForm({
                     <Input
                       value={detailValues[f.name] ?? ""}
                       inputMode={f.kind === "text" ? undefined : "decimal"}
-                      onChange={(e) =>
-                        setDetailValues((prev) => ({ ...prev, [f.name]: e.target.value }))
-                      }
+                      onChange={(e) => setDetailValues((prev) => ({ ...prev, [f.name]: e.target.value }))}
                       className="h-9 bg-muted/40 text-sm"
                     />
                   )}
@@ -611,11 +574,7 @@ function EventEditForm({
         </LabeledField>
 
         <LabeledField label="Notes">
-          <Textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="min-h-16 bg-muted/40 text-sm"
-          />
+          <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} className="min-h-16 bg-muted/40 text-sm" />
         </LabeledField>
 
         <SourceMeta event={event} />
@@ -624,9 +583,7 @@ function EventEditForm({
 
         {update.isError && (
           <Alert variant="destructive">
-            <AlertDescription>
-              {(update.error as Error).message || "Failed to save the event"}
-            </AlertDescription>
+            <AlertDescription>{(update.error as Error).message || "Failed to save the event"}</AlertDescription>
           </Alert>
         )}
 
@@ -759,9 +716,7 @@ function LinkEditor({ event }: { event: EventWithLinks }) {
           {event.places.map((p) => (
             <li key={p.id} className="flex items-center gap-2 text-sm">
               <span className="w-24 shrink-0 text-xs text-muted-foreground">{roleLabel(p.role)}</span>
-              <span className="flex-1 truncate text-foreground/90">
-                {p.rawText ?? p.locationId ?? "Unnamed place"}
-              </span>
+              <span className="flex-1 truncate text-foreground/90">{p.rawText ?? p.locationId ?? "Unnamed place"}</span>
               <RemoveBtn onClick={() => removePlace.mutate(p.id)} />
             </li>
           ))}
@@ -947,13 +902,7 @@ function SourceToggle({
   );
 }
 
-function TypeBadge({
-  eventType,
-  category,
-}: {
-  eventType: keyof typeof EVENT_TYPE_META;
-  category: string;
-}) {
+function TypeBadge({ eventType, category }: { eventType: keyof typeof EVENT_TYPE_META; category: string }) {
   const cat = categoryMeta(category);
   const meta = EVENT_TYPE_META[eventType];
   return (
@@ -973,15 +922,7 @@ function TypeBadge({
   );
 }
 
-function DetailBlock({
-  icon,
-  title,
-  children,
-}: {
-  icon?: React.ReactNode;
-  title: string;
-  children: React.ReactNode;
-}) {
+function DetailBlock({ icon, title, children }: { icon?: React.ReactNode; title: string; children: React.ReactNode }) {
   return (
     <section>
       <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
@@ -1048,9 +989,7 @@ function ParticipantRow({ participant }: { participant: EventParticipant }) {
 }
 
 function TypedDetails({ details }: { details: Record<string, unknown> }) {
-  const entries = Object.entries(details).filter(
-    ([k, v]) => !HIDDEN_DETAIL_KEYS.has(k) && v != null && v !== ""
-  );
+  const entries = Object.entries(details).filter(([k, v]) => !HIDDEN_DETAIL_KEYS.has(k) && v != null && v !== "");
   if (entries.length === 0) return null;
   return (
     <DetailBlock title="Details">

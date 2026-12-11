@@ -102,10 +102,7 @@ export function GraphContextMenu({
           </Item>
         )}
         {(selectorCount > 0 || isUnrolled) && (
-          <Item
-            icon={isUnrolled ? Combine : Split}
-            onClick={run(() => onToggleSelectors(id))}
-          >
+          <Item icon={isUnrolled ? Combine : Split} onClick={run(() => onToggleSelectors(id))}>
             {isUnrolled
               ? "Consolidate selectors"
               : `Show ${selectorCount} ${selectorCount === 1 ? "selector" : "selectors"}`}
@@ -139,15 +136,7 @@ export function GraphContextMenu({
   );
 }
 
-function Item({
-  icon: Icon,
-  onClick,
-  children,
-}: {
-  icon: LucideIcon;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
+function Item({ icon: Icon, onClick, children }: { icon: LucideIcon; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"

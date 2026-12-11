@@ -15,12 +15,7 @@ import type {
   PaginatedEvents,
 } from "@/features/events/types";
 import { apiClient } from "@/lib/api-client";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 const eventsBaseURL = "/events";
@@ -58,14 +53,10 @@ function toQuery(params: EventSearchParams) {
 
 export const eventsService = {
   list: (params: EventSearchParams): Promise<PaginatedEvents> =>
-    apiClient
-      .get<PaginatedEvents>(eventsBaseURL, { params: toQuery(params) })
-      .then((res) => res.data),
+    apiClient.get<PaginatedEvents>(eventsBaseURL, { params: toQuery(params) }).then((res) => res.data),
 
   calendar: (params: EventSearchParams): Promise<CipherEvent[]> =>
-    apiClient
-      .get<CipherEvent[]>(`${eventsBaseURL}/calendar`, { params: toQuery(params) })
-      .then((res) => res.data),
+    apiClient.get<CipherEvent[]>(`${eventsBaseURL}/calendar`, { params: toQuery(params) }).then((res) => res.data),
 
   participants: (args: { datasetIds?: string[]; q?: string }): Promise<EventParticipantOption[]> =>
     apiClient
@@ -85,49 +76,29 @@ export const eventsService = {
     apiClient.get<EventWithLinks>(`${eventsBaseURL}/${id}`).then((res) => res.data),
 
   update: (id: string, payload: EventUpdatePayload): Promise<CipherEvent> =>
-    apiClient
-      .patch<CipherEvent>(`${eventsBaseURL}/${id}`, payload)
-      .then((res) => res.data),
+    apiClient.patch<CipherEvent>(`${eventsBaseURL}/${id}`, payload).then((res) => res.data),
 
-  remove: (id: string): Promise<void> =>
-    apiClient.delete(`${eventsBaseURL}/${id}`).then(() => undefined),
+  remove: (id: string): Promise<void> => apiClient.delete(`${eventsBaseURL}/${id}`).then(() => undefined),
 
   markInvalid: (eventIds: string[]): Promise<void> =>
-    apiClient
-      .post(`${eventsBaseURL}/mark-invalid`, { eventIds })
-      .then(() => undefined),
+    apiClient.post(`${eventsBaseURL}/mark-invalid`, { eventIds }).then(() => undefined),
 
-  addParticipant: (
-    eventId: string,
-    body: EventParticipantCreatePayload
-  ): Promise<EventParticipant> =>
-    apiClient
-      .post<EventParticipant>(`${eventsBaseURL}/${eventId}/participants`, body)
-      .then((res) => res.data),
+  addParticipant: (eventId: string, body: EventParticipantCreatePayload): Promise<EventParticipant> =>
+    apiClient.post<EventParticipant>(`${eventsBaseURL}/${eventId}/participants`, body).then((res) => res.data),
 
   removeParticipant: (participantId: string): Promise<void> =>
-    apiClient
-      .delete(`${eventsBaseURL}/participants/${participantId}`)
-      .then(() => undefined),
+    apiClient.delete(`${eventsBaseURL}/participants/${participantId}`).then(() => undefined),
 
   addPlace: (eventId: string, body: EventPlaceCreatePayload): Promise<EventPlace> =>
-    apiClient
-      .post<EventPlace>(`${eventsBaseURL}/${eventId}/places`, body)
-      .then((res) => res.data),
+    apiClient.post<EventPlace>(`${eventsBaseURL}/${eventId}/places`, body).then((res) => res.data),
 
   removePlace: (placeId: string): Promise<void> =>
     apiClient.delete(`${eventsBaseURL}/places/${placeId}`).then(() => undefined),
 
   months: (datasetIds?: string[]): Promise<EventMonthCount[]> =>
-    apiClient
-      .get<EventMonthCount[]>(`${eventsBaseURL}/months`, { params: { datasetIds } })
-      .then((res) => res.data),
+    apiClient.get<EventMonthCount[]>(`${eventsBaseURL}/months`, { params: { datasetIds } }).then((res) => res.data),
 
-  categories: (args: {
-    datasetIds?: string[];
-    q?: string;
-    limit?: number;
-  }): Promise<string[]> =>
+  categories: (args: { datasetIds?: string[]; q?: string; limit?: number }): Promise<string[]> =>
     apiClient
       .get<string[]>(`${eventsBaseURL}/categories`, {
         params: {
@@ -234,8 +205,7 @@ export function useUpdateEvent(eventId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: EventUpdatePayload) =>
-      eventsService.update(eventId, payload),
+    mutationFn: (payload: EventUpdatePayload) => eventsService.update(eventId, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["events"] });
       onSuccess?.();
@@ -244,10 +214,7 @@ export function useUpdateEvent(eventId: string, onSuccess?: () => void) {
 }
 
 /** Invalidate the list, calendar, and this event's detail so every view refreshes. */
-function useEventLinkMutation<TArgs>(
-  eventId: string,
-  fn: (args: TArgs) => Promise<unknown>
-) {
+function useEventLinkMutation<TArgs>(eventId: string, fn: (args: TArgs) => Promise<unknown>) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
@@ -267,21 +234,15 @@ export function useAddParticipant(eventId: string) {
 }
 
 export function useRemoveParticipant(eventId: string) {
-  return useEventLinkMutation(eventId, (participantId: string) =>
-    eventsService.removeParticipant(participantId)
-  );
+  return useEventLinkMutation(eventId, (participantId: string) => eventsService.removeParticipant(participantId));
 }
 
 export function useAddPlace(eventId: string) {
-  return useEventLinkMutation(eventId, (body: EventPlaceCreatePayload) =>
-    eventsService.addPlace(eventId, body)
-  );
+  return useEventLinkMutation(eventId, (body: EventPlaceCreatePayload) => eventsService.addPlace(eventId, body));
 }
 
 export function useRemovePlace(eventId: string) {
-  return useEventLinkMutation(eventId, (placeId: string) =>
-    eventsService.removePlace(placeId)
-  );
+  return useEventLinkMutation(eventId, (placeId: string) => eventsService.removePlace(placeId));
 }
 
 export function useDeleteEvent(onSuccess?: () => void) {
@@ -309,9 +270,7 @@ export function useMarkEventsInvalid(onSuccess?: () => void) {
         qc.removeQueries({ queryKey: ["events", eventId] });
       }
       qc.invalidateQueries({ queryKey: ["events"] });
-      toast.success(
-        `${eventIds.length.toLocaleString()} ${eventIds.length === 1 ? "event" : "events"} marked invalid`
-      );
+      toast.success(`${eventIds.length.toLocaleString()} ${eventIds.length === 1 ? "event" : "events"} marked invalid`);
       onSuccess?.();
     },
     onError: (e) => toast.error((e as Error).message || "Change failed"),

@@ -2,21 +2,9 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { identityDocumentsService } from "@/features/identity-documents/api";
 import {
   useIdentityDocument,
@@ -30,21 +18,11 @@ import {
   type IdentityDocumentFields,
 } from "@/features/identity-documents/types";
 import { cn } from "@/lib/utils";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Undo2,
-  X,
-} from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, Undo2, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-type TextField = Exclude<
-  keyof IdentityDocumentFields,
-  "documentType" | "sex" | "isSpecimen" | "details"
->;
+type TextField = Exclude<keyof IdentityDocumentFields, "documentType" | "sex" | "isSpecimen" | "details">;
 
 const DOCUMENT_FIELDS: { name: TextField; label: string; type?: "date" }[] = [
   { name: "documentNumber", label: "Document number" },
@@ -113,26 +91,17 @@ function FieldInput({
     <label className="flex flex-col gap-1">
       <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         {label}
-        {isEdited ? (
-          <span className="text-[11px] text-primary">Edited</span>
-        ) : (
-          <SourceTag field={field} />
-        )}
+        {isEdited ? <span className="text-[11px] text-primary">Edited</span> : <SourceTag field={field} />}
       </span>
       <Input
         type={type ?? "text"}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         autoComplete="off"
-        className={cn(
-          "h-8 text-sm",
-          isMachine && "border-annotation/50 bg-annotation/5"
-        )}
+        className={cn("h-8 text-sm", isMachine && "border-annotation/50 bg-annotation/5")}
       />
       {field?.otherValue && !isEdited && (
-        <span className="text-[11px] text-muted-foreground">
-          Also read: {field.otherValue}
-        </span>
+        <span className="text-[11px] text-muted-foreground">Also read: {field.otherValue}</span>
       )}
     </label>
   );
@@ -151,18 +120,14 @@ function MrzPanel({ document }: { document: IdentityDocument }) {
           <Badge className="h-5 bg-destructive/15 text-[11px] text-destructive">Checks failed</Badge>
         )}
       </div>
-      <pre className="overflow-x-auto font-mono text-[12px] leading-5 text-foreground">
-        {document.mrz}
-      </pre>
+      <pre className="overflow-x-auto font-mono text-[12px] leading-5 text-foreground">{document.mrz}</pre>
       <div className="flex flex-wrap gap-1.5">
         {document.mrzChecks.map((check) => (
           <span
             key={check.check}
             className={cn(
               "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
-              check.isValid
-                ? "border-border text-muted-foreground"
-                : "border-destructive/40 text-destructive"
+              check.isValid ? "border-border text-muted-foreground" : "border-destructive/40 text-destructive"
             )}
           >
             {check.isValid ? <Check size={11} /> : <X size={11} />}
@@ -187,16 +152,19 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
   const { correct, reject, restore } = useIdentityDocumentReview(document.id);
   const current = { ...document, ...edits };
   const isEdited = (name: keyof IdentityDocumentFields) => name in edits;
-  const set = <K extends keyof IdentityDocumentFields>(
-    name: K,
-    value: IdentityDocumentFields[K]
-  ) => setEdits((prev) => ({ ...prev, [name]: value }));
+  const set = <K extends keyof IdentityDocumentFields>(name: K, value: IdentityDocumentFields[K]) =>
+    setEdits((prev) => ({ ...prev, [name]: value }));
   const changed = Object.keys(edits) as (keyof IdentityDocumentFields)[];
   const isBusy = correct.isPending || reject.isPending || restore.isPending;
 
   const save = () => {
     const { documentType, isSpecimen, details, sex } = current;
-    const fields: IdentityDocumentFields = { documentType, isSpecimen, details, sex };
+    const fields: IdentityDocumentFields = {
+      documentType,
+      isSpecimen,
+      details,
+      sex,
+    };
     for (const { name } of [...DOCUMENT_FIELDS, ...HOLDER_FIELDS]) {
       fields[name] = current[name] || null;
     }
@@ -264,9 +232,7 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
             </span>
             <Select
               value={current.sex ?? "none"}
-              onValueChange={(v) =>
-                set("sex", v === "none" ? null : (v as IdentityDocumentFields["sex"]))
-              }
+              onValueChange={(v) => set("sex", v === "none" ? null : (v as IdentityDocumentFields["sex"]))}
             >
               <SelectTrigger className="h-8 text-sm">
                 <SelectValue />
@@ -308,22 +274,11 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
 
         <div className="sticky bottom-0 flex items-center gap-2 border-t border-border bg-card pt-3">
           {document.dateRejected ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => restore.mutate()}
-              className="gap-1.5"
-            >
+            <Button variant="outline" size="sm" disabled={isBusy} onClick={() => restore.mutate()} className="gap-1.5">
               <Undo2 size={13} /> Restore
             </Button>
           ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => reject.mutate()}
-            >
+            <Button variant="outline" size="sm" disabled={isBusy} onClick={() => reject.mutate()}>
               Not an identity document
             </Button>
           )}

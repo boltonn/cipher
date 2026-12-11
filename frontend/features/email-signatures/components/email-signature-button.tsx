@@ -22,10 +22,7 @@ export function EmailSignatureButton({ fileId }: { fileId: string }) {
       >
         <PenLine size={12} /> Email signature
       </Button>
-      <EmailSignatureDialog
-        fileId={isOpen ? fileId : null}
-        onOpenChange={setOpen}
-      />
+      <EmailSignatureDialog fileId={isOpen ? fileId : null} onOpenChange={setOpen} />
     </>
   );
 }

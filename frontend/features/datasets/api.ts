@@ -11,20 +11,11 @@ import type {
   EnrichmentProgress,
   SweepRun,
 } from "@/features/datasets/types";
-import type {
-  DatasetEnrichmentEstimates,
-  EnrichmentConfig,
-} from "@/features/datasets/request-types";
+import type { DatasetEnrichmentEstimates, EnrichmentConfig } from "@/features/datasets/request-types";
 import type { User } from "@/features/users/types";
 import { apiClient } from "@/lib/api-client";
 import type { PaginatedResponse } from "@/types/common";
-import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 const queryKeys = {
   datasets: (filters?: DatasetRequest) => ["datasets", filters] as const,
@@ -32,21 +23,15 @@ const queryKeys = {
 
 // High-level service using Axios
 const datasetService = {
-  searchDatasets: async (
-    filters?: DatasetRequest,
-    page: number = 1
-  ): Promise<PaginatedResponse<DatasetSummary>> => {
+  searchDatasets: async (filters?: DatasetRequest, page: number = 1): Promise<PaginatedResponse<DatasetSummary>> => {
     // Axios handles the serialization of the params object automatically
     // It will even handle array types correctly if filters contains them
-    const { data } = await apiClient.get<PaginatedResponse<DatasetSummary>>(
-      "/datasets",
-      {
-        params: {
-          ...filters,
-          page,
-        },
-      }
-    );
+    const { data } = await apiClient.get<PaginatedResponse<DatasetSummary>>("/datasets", {
+      params: {
+        ...filters,
+        page,
+      },
+    });
 
     return data;
   },
@@ -54,14 +39,8 @@ const datasetService = {
     const { data } = await apiClient.get<Dataset>(`/datasets/${id}`);
     return data;
   },
-  getStats: async (
-    id: string,
-    params?: DatasetStatsRequest
-  ): Promise<DatasetStatsResponse> => {
-    const { data } = await apiClient.get<DatasetStatsResponse>(
-      `/datasets/${id}/stats`,
-      { params }
-    );
+  getStats: async (id: string, params?: DatasetStatsRequest): Promise<DatasetStatsResponse> => {
+    const { data } = await apiClient.get<DatasetStatsResponse>(`/datasets/${id}/stats`, { params });
     return data;
   },
   update: async (id: string, payload: DatasetUpdate): Promise<Dataset> => {
@@ -92,11 +71,9 @@ export function useDatasets(filters: DatasetRequest) {
   return useInfiniteQuery({
     // Spreading filters into the key ensures primitive comparison
     queryKey: queryKeys.datasets({ ...filters }),
-    queryFn: ({ pageParam = 1 }) =>
-      datasetService.searchDatasets(filters, pageParam),
+    queryFn: ({ pageParam = 1 }) => datasetService.searchDatasets(filters, pageParam),
     initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? lastPage.page + 1 : undefined,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     // Add a staleTime so it doesn't refetch on every tiny click
     staleTime: 2000,
   });
@@ -130,10 +107,7 @@ export function useDatasetUsers(id: string | undefined) {
   });
 }
 
-export function useDatasetStats(
-  id: string | undefined,
-  params: DatasetStatsRequest
-) {
+export function useDatasetStats(id: string | undefined, params: DatasetStatsRequest) {
   return useQuery({
     queryKey: ["datasets", id, "stats", params],
     queryFn: () => datasetService.getStats(id as string, params),
@@ -147,17 +121,16 @@ export function useEnrichmentProgress(id: string | undefined) {
   return useQuery({
     queryKey: ["datasets", id, "enrichment-progress"],
     queryFn: async () => {
-      const { data } = await apiClient.get<EnrichmentProgress[]>(
-        "/enrichments/progress/all",
-        { params: { datasetId: id }, suppressErrorToast: true }
-      );
+      const { data } = await apiClient.get<EnrichmentProgress[]>("/enrichments/progress/all", {
+        params: { datasetId: id },
+        suppressErrorToast: true,
+      });
       return data;
     },
     enabled: !!id,
     staleTime: 15_000,
     // Poll while a worker is on any step so the bars animate; stopped queues don't move.
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some((p) => p.isRunning) ? 4000 : false,
+    refetchInterval: (query) => ((query.state.data ?? []).some((p) => p.isRunning) ? 4000 : false),
   });
 }
 
@@ -166,16 +139,15 @@ export function useResolutionRun(id: string | undefined) {
   return useQuery({
     queryKey: ["datasets", id, "resolution-run"],
     queryFn: async () => {
-      const { data } = await apiClient.get<SweepRun | null>(
-        "/enrichments/resolution",
-        { params: { datasetId: id }, suppressErrorToast: true }
-      );
+      const { data } = await apiClient.get<SweepRun | null>("/enrichments/resolution", {
+        params: { datasetId: id },
+        suppressErrorToast: true,
+      });
       return data;
     },
     enabled: !!id,
     staleTime: 15_000,
-    refetchInterval: (query) =>
-      query.state.data?.status === "running" ? 3000 : false,
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 3000 : false),
   });
 }
 
@@ -184,10 +156,9 @@ export function useEnrichmentEstimates(datasetId: string | undefined) {
   return useQuery({
     queryKey: ["datasets", datasetId, "enrichment-estimates"],
     queryFn: async () => {
-      const { data } = await apiClient.get<DatasetEnrichmentEstimates>(
-        `/datasets/${datasetId}/enrichment-estimates`,
-        { suppressErrorToast: true }
-      );
+      const { data } = await apiClient.get<DatasetEnrichmentEstimates>(`/datasets/${datasetId}/enrichment-estimates`, {
+        suppressErrorToast: true,
+      });
       return data;
     },
     enabled: !!datasetId && datasetId.trim().length > 0,
@@ -213,13 +184,10 @@ export function useRunEnrichment(datasetId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (enrichmentType: string) => {
-      const { data } = await apiClient.post<{ status: string; detail: string }>(
-        "/enrichments/run",
-        {
-          datasetId,
-          enrichmentType,
-        }
-      );
+      const { data } = await apiClient.post<{ status: string; detail: string }>("/enrichments/run", {
+        datasetId,
+        enrichmentType,
+      });
       return data;
     },
     onSuccess: () => {
@@ -237,21 +205,12 @@ export function useEnrichmentFailures(
   page: { limit: number; offset: number }
 ) {
   return useQuery({
-    queryKey: [
-      "datasets",
-      datasetId,
-      "enrichment-failures",
-      enrichmentType,
-      page,
-    ],
+    queryKey: ["datasets", datasetId, "enrichment-failures", enrichmentType, page],
     queryFn: async () => {
-      const { data } = await apiClient.get<DatasetEnrichmentFailures>(
-        "/enrichments/failures",
-        {
-          params: { datasetId, enrichmentType, ...page },
-          suppressErrorToast: true,
-        }
-      );
+      const { data } = await apiClient.get<DatasetEnrichmentFailures>("/enrichments/failures", {
+        params: { datasetId, enrichmentType, ...page },
+        suppressErrorToast: true,
+      });
       return data;
     },
     enabled: !!datasetId && !!enrichmentType,
@@ -288,8 +247,7 @@ export function useDeleteDataset(onSuccess?: () => void) {
       // leave the id-scoped subtree alone entirely and only invalidate the
       // list queries (a structurally different key: an object, not this id).
       queryClient.invalidateQueries({
-        predicate: (query) =>
-          query.queryKey[0] === "datasets" && query.queryKey[1] !== id,
+        predicate: (query) => query.queryKey[0] === "datasets" && query.queryKey[1] !== id,
       });
       onSuccess?.();
     },

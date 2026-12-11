@@ -8,9 +8,7 @@ export const emailsService = {
     return data;
   },
   getConversation: async (fileId: string): Promise<EmailConversation> => {
-    const { data } = await apiClient.get<EmailConversation>(
-      `/files/${fileId}/conversation`
-    );
+    const { data } = await apiClient.get<EmailConversation>(`/files/${fileId}/conversation`);
     return data;
   },
 };

@@ -46,8 +46,8 @@ export function EntitySelectorProposals({ entityId, entityName }: { entityId: st
         Suggested from chat
       </p>
       <p className="mt-1 text-[11px] text-muted-foreground">
-        The assistant thinks these addresses belong to {entityName}. Nothing has changed yet — review the
-        mentions and accept each one.
+        The assistant thinks these addresses belong to {entityName}. Nothing has changed yet — review the mentions and
+        accept each one.
       </p>
       <ul className="mt-2 space-y-1.5">
         {rows.map((row) => (
@@ -121,7 +121,12 @@ function ProposalRow({
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {!alreadyLinked && others.length > 0 && (
-          <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => onLink(others.map((o) => o.entityId))}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-[11px]"
+            onClick={() => onLink(others.map((o) => o.entityId))}
+          >
             <Check size={12} /> Move here
           </Button>
         )}

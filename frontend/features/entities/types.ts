@@ -1,13 +1,6 @@
 import { PaginatedResponse, SortOrderType } from "@/types/common";
 
-export const ENTITY_TYPES = [
-  "person",
-  "organization",
-  "location",
-  "selector",
-  "group",
-  "vehicle",
-] as const;
+export const ENTITY_TYPES = ["person", "organization", "location", "selector", "group", "vehicle"] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
 /** A graph node's kind: every entity type, plus `event` (reached through a `participantIn` edge). */
@@ -221,19 +214,9 @@ export type TraversalDirection = "out" | "in" | "both";
 export type MentionedType = "extractedText" | "image" | "structuredField";
 
 /** How a mention was found -- its evidence class. Mirrors backend MentionProvenance. */
-export const MENTION_PROVENANCES = [
-  "text",
-  "emailHeader",
-  "metadata",
-  "image",
-  "pattern",
-] as const;
+export const MENTION_PROVENANCES = ["text", "emailHeader", "metadata", "image", "pattern"] as const;
 export type MentionProvenance = (typeof MENTION_PROVENANCES)[number];
-export type EntitySource =
-  | "extraction"
-  | "manual"
-  | "import"
-  | "faceClustering";
+export type EntitySource = "extraction" | "manual" | "import" | "faceClustering";
 export type EntityMatchStatus = "pending" | "confirmed" | "rejected";
 
 /** POST /entities/groups: an analyst-made group (a saved community, or people picked on the graph). */
@@ -479,13 +462,7 @@ export interface EntityProfile {
 
 export type ResolutionBand = "auto" | "review" | "provisional";
 
-export type FeatureLevel =
-  | "conflict"
-  | "none"
-  | "weak"
-  | "moderate"
-  | "strong"
-  | "exact";
+export type FeatureLevel = "conflict" | "none" | "weak" | "moderate" | "strong" | "exact";
 
 export interface ResolutionFeature {
   name: string;
@@ -505,11 +482,7 @@ export interface ResolutionExplanation {
   features: ResolutionFeature[];
 }
 
-export type DecisionSource =
-  | "analyst"
-  | "siblingAuto"
-  | "reconcile"
-  | "systemAuto";
+export type DecisionSource = "analyst" | "siblingAuto" | "reconcile" | "systemAuto";
 
 export interface EntityMatch {
   id: string;
@@ -554,11 +527,10 @@ export interface EntityMatchGroup {
   alternatives: EntityMatch[];
 }
 
-export type PaginatedEntityMatchGroupsResponse =
-  PaginatedResponse<EntityMatchGroup> & {
-    /** Name groups left out because their only candidates are provisional (auto-created) entities. */
-    hiddenProvisionalTotal: number;
-  };
+export type PaginatedEntityMatchGroupsResponse = PaginatedResponse<EntityMatchGroup> & {
+  /** Name groups left out because their only candidates are provisional (auto-created) entities. */
+  hiddenProvisionalTotal: number;
+};
 
 export interface EntityMatchBatchItem {
   matchId: string;
@@ -762,11 +734,9 @@ export interface ResolveNameGroupsPayload {
 
 export type PaginatedEntitiesResponse = PaginatedResponse<EntityListItem>;
 export type PaginatedMentionsResponse = PaginatedResponse<Mention>;
-export type PaginatedUnresolvedNamesResponse =
-  PaginatedResponse<UnresolvedNameGroup>;
+export type PaginatedUnresolvedNamesResponse = PaginatedResponse<UnresolvedNameGroup>;
 export type PaginatedNameGroupFilesResponse = PaginatedResponse<NameGroupFile>;
-export type PaginatedRelationshipsResponse =
-  PaginatedResponse<EntityRelationship>;
+export type PaginatedRelationshipsResponse = PaginatedResponse<EntityRelationship>;
 export type PaginatedRelatedEntitiesResponse = PaginatedResponse<RelatedEntity>;
 export type PaginatedEntityMatchesResponse = PaginatedResponse<EntityMatch>;
 

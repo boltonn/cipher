@@ -11,24 +11,11 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  allowedRelationships,
-  takesRole,
-} from "@/features/email-signatures/components/relationship-row";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { allowedRelationships, takesRole } from "@/features/email-signatures/components/relationship-row";
 import { useCreateRelationship } from "@/features/email-signatures/hooks/use-email-signatures";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import type {
-  Mention,
-  OntologyRelationship,
-  RelationshipType,
-} from "@/features/entities/types";
+import type { Mention, OntologyRelationship, RelationshipType } from "@/features/entities/types";
 import { Loader2, Plus } from "lucide-react";
 import { useState } from "react";
 
@@ -106,16 +93,13 @@ export function AddRelationshipDialog({
   const ready = !!(src && dst && spec);
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
-    >
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent className="border-border bg-card sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add a relationship</DialogTitle>
           <DialogDescription>
-            Between two labels of this email signature. Something not labelled
-            yet? Select it in the text and label it first.
+            Between two labels of this email signature. Something not labelled yet? Select it in the text and label it
+            first.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -127,10 +111,7 @@ export function AddRelationshipDialog({
               srcMentionId: src.id,
               dstMentionId: dst.id,
               relationshipType: spec.relationshipType,
-              attributes:
-                takesRole(spec) && draft.role.trim()
-                  ? { role: draft.role.trim() }
-                  : {},
+              attributes: takesRole(spec) && draft.role.trim() ? { role: draft.role.trim() } : {},
             });
           }}
         >
@@ -139,9 +120,7 @@ export function AddRelationshipDialog({
             mentions={mentions}
             value={draft.srcMentionId}
             exclude={draft.dstMentionId}
-            onChange={(srcMentionId) =>
-              setDraft((d) => ({ ...d, srcMentionId }))
-            }
+            onChange={(srcMentionId) => setDraft((d) => ({ ...d, srcMentionId }))}
           />
           <Field>
             <FieldLabel className="text-xs">Relationship</FieldLabel>
@@ -155,71 +134,42 @@ export function AddRelationshipDialog({
               }
             >
               <SelectTrigger className="h-9 w-full text-xs">
-                <SelectValue
-                  placeholder={
-                    types.length ? "Pick a type" : "Nothing fits these two"
-                  }
-                />
+                <SelectValue placeholder={types.length ? "Pick a type" : "Nothing fits these two"} />
               </SelectTrigger>
               <SelectContent>
                 {types.map((t) => (
-                  <SelectItem
-                    key={t.relationshipType}
-                    value={t.relationshipType}
-                    className="text-xs"
-                  >
+                  <SelectItem key={t.relationshipType} value={t.relationshipType} className="text-xs">
                     {t.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {spec?.description && (
-              <p className="text-[11px] text-muted-foreground">
-                {spec.description}
-              </p>
-            )}
+            {spec?.description && <p className="text-[11px] text-muted-foreground">{spec.description}</p>}
           </Field>
           <MentionSelect
             label="To"
             mentions={mentions}
             value={draft.dstMentionId}
             exclude={draft.srcMentionId}
-            onChange={(dstMentionId) =>
-              setDraft((d) => ({ ...d, dstMentionId }))
-            }
+            onChange={(dstMentionId) => setDraft((d) => ({ ...d, dstMentionId }))}
           />
           {takesRole(spec) && (
             <Field>
               <FieldLabel className="text-xs">Role (optional)</FieldLabel>
               <Input
                 value={draft.role}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, role: e.target.value }))
-                }
+                onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value }))}
                 placeholder="Assistant Director, Recruitment Outreach"
                 className="h-9 text-xs"
               />
             </Field>
           )}
           <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={close}
-              className="text-xs"
-            >
+            <Button type="button" variant="ghost" onClick={close} className="text-xs">
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={!ready || create.isPending}
-              className="gap-1.5 text-xs"
-            >
-              {create.isPending ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <Plus size={12} />
-              )}
+            <Button type="submit" disabled={!ready || create.isPending} className="gap-1.5 text-xs">
+              {create.isPending ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
               Add relationship
             </Button>
           </DialogFooter>

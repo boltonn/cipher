@@ -118,14 +118,10 @@ export interface DetectedFace {
 }
 
 export type PaginatedFacesResponse = PaginatedResponse<FacePublic>;
-export type PaginatedFaceSimilarityResponse =
-  PaginatedResponse<FaceSimilarityResult>;
+export type PaginatedFaceSimilarityResponse = PaginatedResponse<FaceSimilarityResult>;
 
 export type FaceMatchStatusType = "pending" | "confirmed" | "rejected";
-export type FaceMatchMethodType =
-  | "automaticSimilarity"
-  | "automaticClustering"
-  | "manual";
+export type FaceMatchMethodType = "automaticSimilarity" | "automaticClustering" | "manual";
 
 /** A candidate face-to-person match awaiting (or having received) analyst review. */
 export interface FaceMatch {

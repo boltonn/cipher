@@ -123,10 +123,7 @@ export const GRAPH_NODE_TYPE_META: Record<GraphNodeType, EntityTypeMeta> = {
  * selector being the same fingerprint glyph. Colour still comes from
  * `ENTITY_TYPE_META.selector` -- this only varies the icon and label.
  */
-export const SELECTOR_TYPE_META: Record<
-  SelectorType,
-  { label: string; Icon: LucideIcon }
-> = {
+export const SELECTOR_TYPE_META: Record<SelectorType, { label: string; Icon: LucideIcon }> = {
   phone: { label: SELECTOR_TYPE_LABELS.phone, Icon: Phone },
   email: { label: SELECTOR_TYPE_LABELS.email, Icon: Mail },
   ip: { label: SELECTOR_TYPE_LABELS.ip, Icon: Network },
@@ -145,10 +142,7 @@ export const SELECTOR_TYPE_META: Record<
 };
 
 /** Icon for an entity, refined by selector kind where one is known. */
-export function entityGlyph(
-  entityType: EntityType,
-  selectorType?: SelectorType | null
-): LucideIcon {
+export function entityGlyph(entityType: EntityType, selectorType?: SelectorType | null): LucideIcon {
   if (entityType === "selector" && selectorType) {
     return SELECTOR_TYPE_META[selectorType]?.Icon ?? Fingerprint;
   }

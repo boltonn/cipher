@@ -2,35 +2,16 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { Ban, Check, ChevronsUpDown, Sparkles, Tag, X } from "lucide-react";
 import { useState } from "react";
 import { useTagNames } from "../hooks/use-tag-names";
-import {
-  nextTagFilterState,
-  tagFilterEntries,
-  tagFilterState,
-  withTagFilterState,
-} from "../tag-filter";
+import { nextTagFilterState, tagFilterEntries, tagFilterState, withTagFilterState } from "../tag-filter";
 import type { TagFilterState, TagFilterValue, TagTargetType } from "../types";
 
-export const TAG_FILTER_STYLES: Record<
-  TagFilterState,
-  { label: string; icon: typeof Check; className: string }
-> = {
+export const TAG_FILTER_STYLES: Record<TagFilterState, { label: string; icon: typeof Check; className: string }> = {
   positive: {
     label: "Tagged",
     icon: Check,
@@ -73,18 +54,10 @@ export function TagFilterCombobox({
   const { data: names = [] } = useTagNames(targetType);
   const entries = tagFilterEntries(value);
   const draft = query.trim();
-  const options = [
-    ...new Set([...entries.map((entry) => entry.tag), ...names]),
-  ];
+  const options = [...new Set([...entries.map((entry) => entry.tag), ...names])];
 
   const cycle = (tag: string) =>
-    onChange(
-      withTagFilterState(
-        value,
-        tag,
-        nextTagFilterState(tagFilterState(value, tag), allowPredicted)
-      )
-    );
+    onChange(withTagFilterState(value, tag, nextTagFilterState(tagFilterState(value, tag), allowPredicted)));
 
   return (
     <div className={cn("flex flex-col gap-2", className)}>
@@ -107,38 +80,22 @@ export function TagFilterCombobox({
         </PopoverTrigger>
         <PopoverContent className="w-72 border-border bg-popover p-0">
           <Command>
-            <CommandInput
-              placeholder="Search tags..."
-              value={query}
-              onValueChange={setQuery}
-              className="text-xs"
-            />
+            <CommandInput placeholder="Search tags..." value={query} onValueChange={setQuery} className="text-xs" />
             <p className="border-b border-border px-3 py-1.5 text-[11px] text-muted-foreground">
               Click to cycle: tagged → not
               {allowPredicted ? " → predicted" : ""} → off
             </p>
             <CommandList>
-              <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
-                No tags found
-              </CommandEmpty>
+              <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">No tags found</CommandEmpty>
               <CommandGroup>
                 {draft && !options.includes(draft) && (
-                  <CommandItem
-                    value={draft}
-                    onSelect={() => cycle(draft)}
-                    className="gap-2 text-xs"
-                  >
+                  <CommandItem value={draft} onSelect={() => cycle(draft)} className="gap-2 text-xs">
                     <Tag className="h-3 w-3 shrink-0 opacity-60" />
                     Filter “{draft}”
                   </CommandItem>
                 )}
                 {options.map((tag) => (
-                  <TagFilterOption
-                    key={tag}
-                    tag={tag}
-                    state={tagFilterState(value, tag)}
-                    onSelect={() => cycle(tag)}
-                  />
+                  <TagFilterOption key={tag} tag={tag} state={tagFilterState(value, tag)} onSelect={() => cycle(tag)} />
                 ))}
               </CommandGroup>
             </CommandList>
@@ -154,9 +111,7 @@ export function TagFilterCombobox({
               tag={tag}
               state={state}
               onCycle={() => cycle(tag)}
-              onRemove={() =>
-                onChange(withTagFilterState(value, tag, undefined))
-              }
+              onRemove={() => onChange(withTagFilterState(value, tag, undefined))}
             />
           ))}
         </div>
@@ -187,11 +142,7 @@ function TagFilterOption({
         <Icon className="size-3" />
       </span>
       <span className="flex-1 truncate">{tag}</span>
-      {style && (
-        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-          {style.label}
-        </span>
-      )}
+      {style && <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{style.label}</span>}
     </CommandItem>
   );
 }
@@ -210,12 +161,7 @@ function TagFilterChip({
   const style = TAG_FILTER_STYLES[state];
   const Icon = style.icon;
   return (
-    <Badge
-      className={cn(
-        "h-6 gap-1 border pr-1 text-[11px] font-medium",
-        style.className
-      )}
-    >
+    <Badge className={cn("h-6 gap-1 border pr-1 text-[11px] font-medium", style.className)}>
       <button
         type="button"
         onClick={onCycle}

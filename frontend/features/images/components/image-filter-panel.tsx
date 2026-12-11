@@ -42,9 +42,7 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
   const [prevMinSimilarity, setPrevMinSimilarity] = useState(params.minSimilarity);
   const [localSimilarity, setLocalSimilarity] = useState(params.minSimilarity ?? 0);
   const [prevMinTagScore, setPrevMinTagScore] = useState(params.minTagScore);
-  const [localTagScore, setLocalTagScore] = useState(
-    params.minTagScore ?? DEFAULT_MIN_TAG_SCORE
-  );
+  const [localTagScore, setLocalTagScore] = useState(params.minTagScore ?? DEFAULT_MIN_TAG_SCORE);
   if (params.minTagScore !== prevMinTagScore) {
     setPrevMinTagScore(params.minTagScore);
     setLocalTagScore(params.minTagScore ?? DEFAULT_MIN_TAG_SCORE);
@@ -94,9 +92,7 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-8 gap-y-6">
         {/* Date Taken */}
         <div className="flex flex-col gap-3 min-w-0">
-          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-            Date Taken
-          </span>
+          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Date Taken</span>
           <DateRangePicker
             className="h-9"
             placeholder="Any date"
@@ -109,9 +105,7 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
 
         {/* File Types */}
         <div className="flex flex-col gap-3 min-w-0">
-          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-            File Types
-          </span>
+          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">File Types</span>
           <div className="flex min-h-9 flex-wrap content-start items-center gap-2">
             {(filetypes ?? []).map((ft) => {
               const active = params.filetypes?.includes(ft);
@@ -136,18 +130,14 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
               );
             })}
             {filetypes?.length === 0 && (
-              <span className="text-[11px] text-muted-foreground italic self-center">
-                No file types found
-              </span>
+              <span className="text-[11px] text-muted-foreground italic self-center">No file types found</span>
             )}
           </div>
         </div>
 
         {/* Tags */}
         <div className="flex flex-col gap-3 min-w-0">
-          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-            Tags
-          </span>
+          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Tags</span>
           <TagFilterCombobox
             value={params}
             onChange={(tagFilters) => setParams((prev) => ({ ...prev, ...tagFilters }))}
@@ -156,10 +146,7 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
           {!!params.predictedTags?.length && (
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between">
-                <Label
-                  htmlFor="image-tag-score-slider"
-                  className="text-[11px] text-muted-foreground"
-                >
+                <Label htmlFor="image-tag-score-slider" className="text-[11px] text-muted-foreground">
                   Min score
                 </Label>
                 <span className="text-[11px] font-mono font-bold text-annotation tabular-nums">

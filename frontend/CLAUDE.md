@@ -46,6 +46,7 @@ This is a **Next.js 16 (App Router)** frontend for "Cipher" / "Cipher" — a too
 ### Backend contract
 
 The FastAPI backend exposes REST endpoints under `/api`:
+
 - `/api/images` — image search (text, similarity, upload)
 - `/api/messages` — message/conversation search (text, semantic, hybrid)
 - `/api/datasets` — dataset listing

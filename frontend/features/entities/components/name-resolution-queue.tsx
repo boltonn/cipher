@@ -8,27 +8,13 @@ import { ButtonGroup } from "@/components/ui/button-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CorrespondentBadge } from "./correspondent-badge";
 import { SourceTagsToggle } from "./source-tags-toggle";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { FeatureChip } from "@/features/entities/components/resolution-feature-chip";
 import { useEntitySearch } from "@/features/entities/hooks/use-entities";
-import {
-  useResolveMatch,
-  useResolveMatchesBatch,
-} from "@/features/entities/hooks/use-entity-matches";
+import { useResolveMatch, useResolveMatchesBatch } from "@/features/entities/hooks/use-entity-matches";
 import {
   useDismissNameGroup,
   useDismissNameGroups,
@@ -37,11 +23,7 @@ import {
   useResolveNameGroups,
   useUnresolvedNameGroups,
 } from "@/features/entities/hooks/use-mentions";
-import type {
-  EntityMatch,
-  EntityType,
-  UnresolvedNameGroup,
-} from "@/features/entities/types";
+import type { EntityMatch, EntityType, UnresolvedNameGroup } from "@/features/entities/types";
 import { mentionSearchHref } from "@/features/search/links";
 import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
@@ -98,20 +80,15 @@ function isClean(group: UnresolvedNameGroup): boolean {
   );
 }
 
-const groupKey = (group: UnresolvedNameGroup) =>
-  `${group.datasetId}:${group.normalizedValue}`;
+const groupKey = (group: UnresolvedNameGroup) => `${group.datasetId}:${group.normalizedValue}`;
 
-const escapeRegExp = (value: string) =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The snippet cut around the first place the name is written in it (as a whole word), so the highlight is always visible. */
 function snippetAround(context: string, names: (string | null | undefined)[]) {
   for (const name of names) {
     if (!name?.trim()) continue;
-    const match = new RegExp(
-      `(?<![\\p{L}\\p{N}])${escapeRegExp(name.trim())}(?![\\p{L}\\p{N}])`,
-      "iu"
-    ).exec(context);
+    const match = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name.trim())}(?![\\p{L}\\p{N}])`, "iu").exec(context);
     if (!match) continue;
     const at = match.index;
     const end = at + match[0].length;
@@ -146,9 +123,7 @@ export function NameResolutionQueue({
   const [filter, setFilter] = useState<QueueFilter>("all");
   const [excludeSourceTags, setExcludeSourceTags] = useState<string[]>();
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<Map<string, UnresolvedNameGroup>>(
-    new Map()
-  );
+  const [selected, setSelected] = useState<Map<string, UnresolvedNameGroup>>(new Map());
   const clearSelection = () => setSelected(new Map());
   const toggle = (group: UnresolvedNameGroup, checked: boolean) =>
     setSelected((current) => {
@@ -179,16 +154,11 @@ export function NameResolutionQueue({
     <TooltipProvider delayDuration={150}>
       <div className="space-y-3">
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Each card is a <b>name group</b> — every unresolved mention of one
-          name. Decide which <b>entity</b> it refers to: <b>Accept</b> a
-          suggested resolution, <b>Reject</b> it, resolve to{" "}
-          <b>another entity</b>, <b>create a new entity</b>, or mark it{" "}
-          <b>not an entity</b>. The decision applies to all of the group&apos;s
+          Each card is a <b>name group</b> — every unresolved mention of one name. Decide which <b>entity</b> it refers
+          to: <b>Accept</b> a suggested resolution, <b>Reject</b> it, resolve to <b>another entity</b>,{" "}
+          <b>create a new entity</b>, or mark it <b>not an entity</b>. The decision applies to all of the group&apos;s
           mentions.{" "}
-          <Link
-            href={GUIDE_HREF}
-            className="inline-flex items-center gap-0.5 text-primary hover:underline"
-          >
+          <Link href={GUIDE_HREF} className="inline-flex items-center gap-0.5 text-primary hover:underline">
             <HelpCircle size={11} /> How resolution works
           </Link>
         </p>
@@ -196,12 +166,7 @@ export function NameResolutionQueue({
         {focus && (
           <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-[11px]">
             Names suggested for <b className="text-foreground">{focus.name}</b>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="ml-auto h-6 px-2 text-[11px]"
-              onClick={onClearFocus}
-            >
+            <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-[11px]" onClick={onClearFocus}>
               Show all names
             </Button>
           </div>
@@ -265,8 +230,7 @@ export function NameResolutionQueue({
                     })),
                   },
                   {
-                    onSuccess:
-                      focus && clean.length >= total ? returnToAll : undefined,
+                    onSuccess: focus && clean.length >= total ? returnToAll : undefined,
                   }
                 )
               }
@@ -287,12 +251,7 @@ export function NameResolutionQueue({
             {focus && !q && filter === "all" ? (
               <>
                 Nothing left to resolve for {focus.name}.{" "}
-                <Button
-                  size="sm"
-                  variant="link"
-                  className="h-auto p-0 text-xs"
-                  onClick={onClearFocus}
-                >
+                <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={onClearFocus}>
                   Show all names
                 </Button>
               </>
@@ -307,13 +266,7 @@ export function NameResolutionQueue({
             <SelectionBar
               groups={groups}
               selected={selected}
-              onSelectAll={(checked) =>
-                setSelected(
-                  checked
-                    ? new Map(groups.map((g) => [groupKey(g), g]))
-                    : new Map()
-                )
-              }
+              onSelectAll={(checked) => setSelected(checked ? new Map(groups.map((g) => [groupKey(g), g])) : new Map())}
               onDone={clearSelection}
             />
             <ul className="space-y-2">
@@ -367,30 +320,20 @@ function NameGroupCard({
   const dismiss = useDismissNameGroup();
   const busy = decide.isPending || create.isPending || dismiss.isPending;
   const [perFile, setPerFile] = useState(false);
-  const suggestedType =
-    (group.resolutions[0]?.entityType as EntityType | undefined) ??
-    group.suggestedType;
+  const suggestedType = (group.resolutions[0]?.entityType as EntityType | undefined) ?? group.suggestedType;
 
   return (
-    <li
-      className={cn(
-        "rounded-lg border bg-card p-3",
-        isSelected ? "border-primary/60" : "border-border"
-      )}
-    >
+    <li className={cn("rounded-lg border bg-card p-3", isSelected ? "border-primary/60" : "border-border")}>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <Checkbox
           checked={isSelected}
           onCheckedChange={(checked) => onSelect(checked === true)}
           aria-label={`Select ${group.surface}`}
         />
-        <span className="rounded bg-annotation/15 px-1 font-mono text-foreground">
-          {group.surface}
-        </span>
+        <span className="rounded bg-annotation/15 px-1 font-mono text-foreground">{group.surface}</span>
         <span className="text-[11px] text-muted-foreground">
           {group.mentionCount.toLocaleString()} mention
-          {group.mentionCount === 1 ? "" : "s"} ·{" "}
-          {group.fileCount.toLocaleString()} file
+          {group.mentionCount === 1 ? "" : "s"} · {group.fileCount.toLocaleString()} file
           {group.fileCount === 1 ? "" : "s"}
         </span>
         {group.isCorrespondent && <CorrespondentBadge />}
@@ -426,17 +369,12 @@ function NameGroupCard({
         </Link>
       </p>
       {group.sampleContext && (
-        <SampleContext
-          context={group.sampleContext}
-          names={[group.sampleSurface, group.surface]}
-        />
+        <SampleContext context={group.sampleContext} names={[group.sampleSurface, group.surface]} />
       )}
 
       {group.resolutions.length > 0 && (
         <>
-          <p className="mt-2 text-[11px] font-medium text-muted-foreground">
-            Suggested resolution
-          </p>
+          <p className="mt-2 text-[11px] font-medium text-muted-foreground">Suggested resolution</p>
           <ul className="mt-1 space-y-1.5">
             {group.resolutions.map((r, index) => (
               <ResolutionRow
@@ -444,12 +382,8 @@ function NameGroupCard({
                 resolution={r}
                 primary={index === 0}
                 disabled={busy}
-                onAccept={() =>
-                  decide.mutate({ matchId: r.id, status: "confirmed" }, done)
-                }
-                onReject={() =>
-                  decide.mutate({ matchId: r.id, status: "rejected" }, done)
-                }
+                onAccept={() => decide.mutate({ matchId: r.id, status: "confirmed" }, done)}
+                onReject={() => decide.mutate({ matchId: r.id, status: "rejected" }, done)}
               />
             ))}
           </ul>
@@ -459,11 +393,7 @@ function NameGroupCard({
       {perFile && <NameGroupFiles group={group} onDecided={onDecided} />}
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
-        {perFile && (
-          <span className="w-full text-[11px] text-muted-foreground">
-            For every remaining file at once:
-          </span>
-        )}
+        {perFile && <span className="w-full text-[11px] text-muted-foreground">For every remaining file at once:</span>}
         <span className="text-[11px] text-muted-foreground">
           {group.resolutions.length ? "Or create a new" : "Create a new"}
         </span>
@@ -471,11 +401,7 @@ function NameGroupCard({
           <Button
             key={type}
             size="sm"
-            variant={
-              !group.resolutions.length && suggestedType === type
-                ? "default"
-                : "outline"
-            }
+            variant={!group.resolutions.length && suggestedType === type ? "default" : "outline"}
             disabled={busy}
             onClick={() =>
               create.mutate(
@@ -514,12 +440,7 @@ function NameGroupCard({
           size="sm"
           variant="ghost"
           disabled={busy}
-          onClick={() =>
-            dismiss.mutate(
-              { datasetId, normalizedValue: group.normalizedValue },
-              done
-            )
-          }
+          onClick={() => dismiss.mutate({ datasetId, normalizedValue: group.normalizedValue }, done)}
           className="ml-auto h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
         >
           <X size={12} /> Not an entity
@@ -537,13 +458,7 @@ const FILES_PAGE_SIZE = 10;
  * already resolved in the file are offered first. Each choice touches only that file's mentions
  * and is never applied to later files automatically.
  */
-function NameGroupFiles({
-  group,
-  onDecided,
-}: {
-  group: UnresolvedNameGroup;
-  onDecided?: () => void;
-}) {
+function NameGroupFiles({ group, onDecided }: { group: UnresolvedNameGroup; onDecided?: () => void }) {
   const [page, setPage] = useState(1);
   const params = {
     datasetId: group.datasetId,
@@ -560,11 +475,7 @@ function NameGroupFiles({
     entityType: (r.entityType as EntityType | undefined) ?? "person",
   }));
 
-  const resolveFile = (
-    fileId: string,
-    entityId: string,
-    entityType: EntityType
-  ) =>
+  const resolveFile = (fileId: string, entityId: string, entityType: EntityType) =>
     attach.mutate({
       datasetId: group.datasetId,
       normalizedValue: group.normalizedValue,
@@ -585,8 +496,7 @@ function NameGroupFiles({
   return (
     <div className="mt-2 rounded-md border border-border/60 bg-muted/20 p-2">
       <p className="text-[11px] text-muted-foreground">
-        Each choice applies to that file only. Full names already resolved in
-        a file are offered first.
+        Each choice applies to that file only. Full names already resolved in a file are offered first.
       </p>
       <ul className="mt-1.5 divide-y divide-border/50">
         {data.data.map((file) => {
@@ -595,24 +505,14 @@ function NameGroupFiles({
           return (
             <li key={file.fileId} className="py-1.5">
               <p className="flex items-center gap-2 text-[11px]">
-                <Link
-                  href={`/files/${file.fileId}`}
-                  className="truncate font-medium text-foreground hover:underline"
-                >
+                <Link href={`/files/${file.fileId}`} className="truncate font-medium text-foreground hover:underline">
                   {file.filename ?? file.fileId.slice(0, 8)}
                 </Link>
                 {file.mentionCount > 1 && (
-                  <span className="shrink-0 text-muted-foreground">
-                    {file.mentionCount} mentions
-                  </span>
+                  <span className="shrink-0 text-muted-foreground">{file.mentionCount} mentions</span>
                 )}
               </p>
-              {file.context && (
-                <SampleContext
-                  context={file.context}
-                  names={[file.surface, group.surface]}
-                />
-              )}
+              {file.context && <SampleContext context={file.context} names={[file.surface, group.surface]} />}
               <div className="mt-1 flex flex-wrap items-center gap-1">
                 {file.namedPeople.map((p) => (
                   <Button
@@ -632,9 +532,7 @@ function NameGroupFiles({
                     size="sm"
                     variant="outline"
                     disabled={busy}
-                    onClick={() =>
-                      resolveFile(file.fileId, s.entityId, s.entityType)
-                    }
+                    onClick={() => resolveFile(file.fileId, s.entityId, s.entityType)}
                     className="h-6 px-2 text-[11px]"
                   >
                     {s.displayName}
@@ -645,9 +543,7 @@ function NameGroupFiles({
                   surface={group.surface}
                   disabled={busy}
                   label="Other…"
-                  onPick={(entityId, entityType) =>
-                    resolveFile(file.fileId, entityId, entityType)
-                  }
+                  onPick={(entityId, entityType) => resolveFile(file.fileId, entityId, entityType)}
                 />
                 <Button
                   size="sm"
@@ -695,9 +591,7 @@ function ResolutionRow({
   onAccept: () => void;
   onReject: () => void;
 }) {
-  const meta = resolution.entityType
-    ? ENTITY_TYPE_META[resolution.entityType as EntityType]
-    : undefined;
+  const meta = resolution.entityType ? ENTITY_TYPE_META[resolution.entityType as EntityType] : undefined;
   const features = (resolution.explanation?.features ?? [])
     .filter((f) => f.level !== "none")
     .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
@@ -706,20 +600,9 @@ function ResolutionRow({
   const pct = Math.round(resolution.similarityScore * 100);
 
   return (
-    <li
-      className={cn(
-        "rounded-md border p-2",
-        primary ? "border-border bg-muted/40" : "border-border/50"
-      )}
-    >
+    <li className={cn("rounded-md border p-2", primary ? "border-border bg-muted/40" : "border-border/50")}>
       <div className="flex items-center gap-2 text-xs">
-        {meta?.Icon && (
-          <meta.Icon
-            size={13}
-            className={cn("shrink-0", meta.textClass)}
-            aria-hidden
-          />
-        )}
+        {meta?.Icon && <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} aria-hidden />}
         <Link
           href={`/entities/${resolution.entityId}`}
           className="truncate font-medium text-foreground hover:underline"
@@ -728,9 +611,7 @@ function ResolutionRow({
           {resolution.entityName ?? resolution.entityId.slice(0, 8)}
         </Link>
         {meta && (
-          <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground/70">
-            {meta.label}
-          </span>
+          <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground/70">{meta.label}</span>
         )}
         {autoCreated && (
           <span
@@ -740,15 +621,8 @@ function ResolutionRow({
             <Sparkles size={9} /> auto-created
           </span>
         )}
-        <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">
-          {pct}%
-        </span>
-        <Button
-          size="sm"
-          disabled={disabled}
-          onClick={onAccept}
-          className="h-6 gap-1 px-2 text-[11px]"
-        >
+        <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">{pct}%</span>
+        <Button size="sm" disabled={disabled} onClick={onAccept} className="h-6 gap-1 px-2 text-[11px]">
           <Check size={11} /> Accept
         </Button>
         <Button
@@ -773,10 +647,7 @@ function ResolutionRow({
           <TriangleAlert size={11} className="shrink-0" />
           This entity may duplicate {pendingMerges} other
           {pendingMerges === 1 ? "" : "s"} —{" "}
-          <Link
-            href={`/entities/${resolution.entityId}`}
-            className="font-medium hover:underline"
-          >
+          <Link href={`/entities/${resolution.entityId}`} className="font-medium hover:underline">
             review the merge first
           </Link>
         </p>
@@ -802,20 +673,12 @@ function ResolveToExisting({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(surface.trim().slice(0, 80));
   const debouncedQuery = useDebounce(query, 250);
-  const { data: results, isFetching } = useEntitySearch(
-    { datasetIds: [datasetId], q: debouncedQuery },
-    open
-  );
+  const { data: results, isFetching } = useEntitySearch({ datasetIds: [datasetId], q: debouncedQuery }, open);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled}
-          className="h-7 text-[11px]"
-        >
+        <Button size="sm" variant="outline" disabled={disabled} className="h-7 text-[11px]">
           {label}
         </Button>
       </PopoverTrigger>
@@ -834,9 +697,7 @@ function ResolveToExisting({
               </div>
             )}
             {!isFetching && (results?.length ?? 0) === 0 && (
-              <CommandEmpty className="py-3 text-[11px] text-muted-foreground">
-                No matches.
-              </CommandEmpty>
+              <CommandEmpty className="py-3 text-[11px] text-muted-foreground">No matches.</CommandEmpty>
             )}
             <CommandGroup>
               {results?.map((r) => {
@@ -864,13 +725,7 @@ function ResolveToExisting({
   );
 }
 
-function SampleContext({
-  context,
-  names,
-}: {
-  context: string;
-  names: (string | null | undefined)[];
-}) {
+function SampleContext({ context, names }: { context: string; names: (string | null | undefined)[] }) {
   const snippet = snippetAround(context, names);
   return (
     <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
@@ -920,16 +775,12 @@ function SelectionBar({
   return (
     <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 shadow-sm">
       <Checkbox
-        checked={
-          allChecked ? true : selected.size > 0 ? "indeterminate" : false
-        }
+        checked={allChecked ? true : selected.size > 0 ? "indeterminate" : false}
         onCheckedChange={(checked) => onSelectAll(checked === true)}
         aria-label="Select every name on this page"
       />
       <span className="text-[11px] text-muted-foreground">
-        {selected.size
-          ? `${names(selected.size)} selected`
-          : "Select names to decide them together"}
+        {selected.size ? `${names(selected.size)} selected` : "Select names to decide them together"}
       </span>
       {selected.size > 0 && (
         <>
@@ -955,9 +806,7 @@ function SelectionBar({
               {suggested.length === 1 ? "" : "s"}
             </Button>
           )}
-          <span className="ml-1 text-[11px] text-muted-foreground">
-            New entity for each:
-          </span>
+          <span className="ml-1 text-[11px] text-muted-foreground">New entity for each:</span>
           {CREATE_TYPES.map(({ type, label, Icon }) => (
             <Button
               key={type}
@@ -965,9 +814,7 @@ function SelectionBar({
               variant="outline"
               disabled={busy}
               className="h-7 gap-1 text-[11px]"
-              onClick={() =>
-                resolve.mutate({ groups: keys, entityType: type }, done)
-              }
+              onClick={() => resolve.mutate({ groups: keys, entityType: type }, done)}
             >
               <Icon size={12} />
               {label}
@@ -979,9 +826,7 @@ function SelectionBar({
               surface={chosen[0].surface}
               disabled={busy}
               label="All to one entity…"
-              onPick={(entityId, entityType) =>
-                resolve.mutate({ groups: keys, entityType, entityId }, done)
-              }
+              onPick={(entityId, entityType) => resolve.mutate({ groups: keys, entityType, entityId }, done)}
             />
           )}
           <Button

@@ -3,36 +3,13 @@
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
-import type {
-  EntityListItem,
-  EntitySortKey,
-} from "@/features/entities/types";
+import type { EntityListItem, EntitySortKey } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
-import {
-  BadgeCheck,
-  Ban,
-  ChevronDown,
-  ChevronsUpDown,
-  ChevronUp,
-  GitMerge,
-  Network,
-} from "lucide-react";
+import { BadgeCheck, Ban, ChevronDown, ChevronsUpDown, ChevronUp, GitMerge, Network } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
@@ -71,11 +48,7 @@ function SortHead({
   className?: string;
 }) {
   const active = sortBy === sortKey;
-  const Icon = !active
-    ? ChevronsUpDown
-    : sortOrder === "asc"
-      ? ChevronUp
-      : ChevronDown;
+  const Icon = !active ? ChevronsUpDown : sortOrder === "asc" ? ChevronUp : ChevronDown;
   return (
     <TableHead className={className}>
       <button
@@ -107,16 +80,10 @@ export function EntitiesTable({
   selectOnRowClick,
 }: EntitiesTableProps) {
   const router = useRouter();
-  const [invalidating, setInvalidating] = useState<EntityListItem | null>(
-    null
-  );
+  const [invalidating, setInvalidating] = useState<EntityListItem | null>(null);
 
   if (entities.length === 0) {
-    return (
-      <p className="py-16 text-center text-xs italic text-muted-foreground">
-        {emptyMessage}
-      </p>
-    );
+    return <p className="py-16 text-center text-xs italic text-muted-foreground">{emptyMessage}</p>;
   }
 
   const sortProps = { sortBy, sortOrder, onSortChange };
@@ -149,28 +116,15 @@ export function EntitiesTable({
                 <TableHead className="w-10">
                   <Checkbox
                     aria-label="Pick every entity on this page"
-                    checked={
-                      pickedOnPage === 0
-                        ? false
-                        : pickedOnPage === pageIds.length
-                          ? true
-                          : "indeterminate"
-                    }
+                    checked={pickedOnPage === 0 ? false : pickedOnPage === pageIds.length ? true : "indeterminate"}
                     onCheckedChange={(v) => togglePage(v === true)}
                   />
                 </TableHead>
               )}
               <SortHead label="Name" sortKey="displayName" {...sortProps} />
               <TableHead>Type</TableHead>
-              <SortHead
-                label="Mentions"
-                sortKey="mentionCount"
-                className="w-44"
-                {...sortProps}
-              />
-              <TableHead className="text-right">
-                Relationships
-              </TableHead>
+              <SortHead label="Mentions" sortKey="mentionCount" className="w-44" {...sortProps} />
+              <TableHead className="text-right">Relationships</TableHead>
               <TableHead>Open work</TableHead>
               <SortHead label="Updated" sortKey="dateUpdated" {...sortProps} />
               <TableHead className="w-10" />
@@ -187,11 +141,7 @@ export function EntitiesTable({
                     orphan && "opacity-60",
                     selectedIds?.has(e.id) && "bg-primary/5"
                   )}
-                  onClick={() =>
-                    selectable && selectOnRowClick
-                      ? toggle(e.id)
-                      : router.push(`/entities/${e.id}`)
-                  }
+                  onClick={() => (selectable && selectOnRowClick ? toggle(e.id) : router.push(`/entities/${e.id}`))}
                 >
                   {selectable && (
                     <TableCell onClick={(ev) => ev.stopPropagation()}>
@@ -211,9 +161,7 @@ export function EntitiesTable({
                       className="flex items-center gap-2 font-medium text-foreground group-hover:text-primary"
                     >
                       <span className="truncate">{e.displayName}</span>
-                      {e.isVerified && (
-                        <BadgeCheck size={13} className="shrink-0 text-primary" />
-                      )}
+                      {e.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                     </Link>
                     {e.tags.length > 0 && (
                       <div className="mt-1 flex flex-wrap gap-1">
@@ -241,13 +189,11 @@ export function EntitiesTable({
                     {orphan ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <span className="text-[11px] italic text-muted-foreground">
-                            no mentions
-                          </span>
+                          <span className="text-[11px] italic text-muted-foreground">no mentions</span>
                         </TooltipTrigger>
                         <TooltipContent className="max-w-60 text-xs">
-                          Nothing in this dataset points at this entity — often a
-                          leftover from an earlier extraction run.
+                          Nothing in this dataset points at this entity — often a leftover from an earlier extraction
+                          run.
                         </TooltipContent>
                       </Tooltip>
                     ) : (
@@ -275,9 +221,7 @@ export function EntitiesTable({
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs tabular-nums",
-                        e.relationshipCount
-                          ? "text-foreground"
-                          : "text-muted-foreground/60"
+                        e.relationshipCount ? "text-foreground" : "text-muted-foreground/60"
                       )}
                     >
                       <Network size={11} className="text-muted-foreground" />
@@ -299,9 +243,7 @@ export function EntitiesTable({
                         {e.pendingMatchCount} to resolve
                       </Button>
                     ) : (
-                      <span className="text-[11px] text-muted-foreground/50">
-                        —
-                      </span>
+                      <span className="text-[11px] text-muted-foreground/50">—</span>
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
@@ -326,9 +268,7 @@ export function EntitiesTable({
                             <Ban size={13} />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent className="text-xs">
-                          Mark invalid…
-                        </TooltipContent>
+                        <TooltipContent className="text-xs">Mark invalid…</TooltipContent>
                       </Tooltip>
                     )}
                   </TableCell>
@@ -339,11 +279,7 @@ export function EntitiesTable({
         </Table>
       </div>
       {invalidating && (
-        <InvalidateEntityDialog
-          entity={invalidating}
-          open
-          onOpenChange={(open) => !open && setInvalidating(null)}
-        />
+        <InvalidateEntityDialog entity={invalidating} open onOpenChange={(open) => !open && setInvalidating(null)} />
       )}
     </TooltipProvider>
   );

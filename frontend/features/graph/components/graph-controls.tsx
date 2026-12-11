@@ -3,29 +3,12 @@
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Switch } from "@/components/ui/switch";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import {
-  BookOpen,
-  ChevronDown,
-  ChevronsLeft,
-  Info,
-  Loader2,
-  Minus,
-  Plus,
-  type LucideIcon,
-} from "lucide-react";
+import { BookOpen, ChevronDown, ChevronsLeft, Info, Loader2, Minus, Plus, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 /**
@@ -67,9 +50,7 @@ export function InfoHint({
           {figure && (
             <div className="rounded-md bg-background p-2">
               {figure}
-              <p className="mt-1 text-[11px] italic text-muted-foreground">
-                Example, not your data
-              </p>
+              <p className="mt-1 text-[11px] italic text-muted-foreground">Example, not your data</p>
             </div>
           )}
           <div>{text}</div>
@@ -92,15 +73,7 @@ interface ToolButtonProps {
 }
 
 /** An icon + label button, optionally a toggle, explained by its tooltip. */
-export function ToolButton({
-  icon: Icon,
-  label,
-  info,
-  onClick,
-  active,
-  annotation,
-  className,
-}: ToolButtonProps) {
+export function ToolButton({ icon: Icon, label, info, onClick, active, annotation, className }: ToolButtonProps) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -125,9 +98,7 @@ export function ToolButton({
           {label}
         </button>
       </TooltipTrigger>
-      <TooltipContent className="max-w-72 text-xs leading-relaxed">
-        {info}
-      </TooltipContent>
+      <TooltipContent className="max-w-72 text-xs leading-relaxed">{info}</TooltipContent>
     </Tooltip>
   );
 }
@@ -176,9 +147,7 @@ export function PanelSection({
                 <BookOpen size={13} />
               </Link>
             </TooltipTrigger>
-            <TooltipContent className="text-xs">
-              What each means, in the ontology
-            </TooltipContent>
+            <TooltipContent className="text-xs">What each means, in the ontology</TooltipContent>
           </Tooltip>
         )}
         <button
@@ -187,10 +156,7 @@ export function PanelSection({
           onClick={() => setOpen((v) => !v)}
           className="text-muted-foreground hover:text-foreground"
         >
-          <ChevronDown
-            size={14}
-            className={cn("transition-transform", !open && "-rotate-90")}
-          />
+          <ChevronDown size={14} className={cn("transition-transform", !open && "-rotate-90")} />
         </button>
       </div>
       {open && <div className="space-y-3 px-3 pb-3">{children}</div>}
@@ -247,9 +213,7 @@ export function ChoiceRow<T extends string>({
           return option.info ? (
             <Tooltip key={option.value}>
               <TooltipTrigger asChild>{button}</TooltipTrigger>
-              <TooltipContent className="max-w-64 text-xs leading-relaxed">
-                {option.info}
-              </TooltipContent>
+              <TooltipContent className="max-w-64 text-xs leading-relaxed">{option.info}</TooltipContent>
             </Tooltip>
           ) : (
             button
@@ -305,28 +269,15 @@ export function ToggleRow({
             disabled={disabled}
           />
         )}
-        {Icon && (
-          <Icon
-            size={13}
-            className="shrink-0"
-            style={iconColor ? { color: iconColor } : undefined}
-          />
-        )}
+        {Icon && <Icon size={13} className="shrink-0" style={iconColor ? { color: iconColor } : undefined} />}
         <span className="truncate">{label}</span>
       </label>
       {info && <InfoHint text={info} figure={infoFigure} />}
       {count !== undefined && (
-        <span className="tabular-nums text-[11px] text-muted-foreground">
-          {count.toLocaleString()}
-        </span>
+        <span className="tabular-nums text-[11px] text-muted-foreground">{count.toLocaleString()}</span>
       )}
       {control === "switch" && (
-        <Switch
-          size="sm"
-          checked={checked}
-          onCheckedChange={onCheckedChange}
-          disabled={disabled}
-        />
+        <Switch size="sm" checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
       )}
     </div>
   );
@@ -355,13 +306,7 @@ interface SidePanelProps {
  */
 const PANEL_WIDTH = { min: 240, initial: 288, max: 640 };
 
-export function GraphSidePanel({
-  tabs,
-  active,
-  onActiveChange,
-  collapsed,
-  onCollapsedChange,
-}: SidePanelProps) {
+export function GraphSidePanel({ tabs, active, onActiveChange, collapsed, onCollapsedChange }: SidePanelProps) {
   const current = tabs.find((tab) => tab.id === active) ?? tabs[0];
   const [width, setWidth] = useState(PANEL_WIDTH.initial);
   const dragFrom = useRef(width);
@@ -415,9 +360,7 @@ export function GraphSidePanel({
                 aria-pressed={tab.id === current.id}
                 className={cn(
                   "flex flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors",
-                  tab.id === current.id
-                    ? "bg-muted text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
+                  tab.id === current.id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
                   tab.annotation && "text-annotation"
                 )}
               >
@@ -448,14 +391,7 @@ export function GraphSidePanel({
         onDragStart={() => {
           dragFrom.current = width;
         }}
-        onDrag={(delta) =>
-          setWidth(
-            Math.min(
-              PANEL_WIDTH.max,
-              Math.max(PANEL_WIDTH.min, dragFrom.current + delta)
-            )
-          )
-        }
+        onDrag={(delta) => setWidth(Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, dragFrom.current + delta)))}
       />
     </div>
   );
@@ -558,8 +494,7 @@ export function DragHandle({
         const target = e.currentTarget;
         target.setPointerCapture(e.pointerId);
         onDragStart();
-        const move = (ev: PointerEvent) =>
-          onDrag((vertical ? ev.clientX : ev.clientY) - origin);
+        const move = (ev: PointerEvent) => onDrag((vertical ? ev.clientX : ev.clientY) - origin);
         const up = () => {
           target.removeEventListener("pointermove", move);
           target.removeEventListener("pointerup", up);
@@ -610,13 +545,7 @@ export function SelectAll({
  * spinner sits centred at the top. Both only fade or rotate a layer, so they stay smooth while
  * the page is busy building the graph.
  */
-export function LoadingRing({
-  active,
-  label = "Loading graph",
-}: {
-  active: boolean;
-  label?: string;
-}) {
+export function LoadingRing({ active, label = "Loading graph" }: { active: boolean; label?: string }) {
   return (
     <div
       role="status"

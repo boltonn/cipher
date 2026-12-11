@@ -107,10 +107,7 @@ export function SearchInput({
           onBlur={() => {
             if (searchOnBlur) commit(draft);
           }}
-          className={cn(
-            "h-full gap-0 rounded-none border-0 bg-transparent px-2 py-0 focus-within:ring-0",
-            className
-          )}
+          className={cn("h-full gap-0 rounded-none border-0 bg-transparent px-2 py-0 focus-within:ring-0", className)}
         />
         <AutocompleteContent onPointerMove={() => setHasNavigated(true)}>
           <AutocompleteGroup heading="Recent searches">

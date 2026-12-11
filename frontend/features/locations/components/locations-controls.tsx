@@ -5,11 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DatasetMultiSelectCombobox } from "@/features/datasets/components/dataset-multi-select-combobox";
 import { useLocationCategories } from "@/features/locations/api";
 import { colorFor, labelFor, MarkerIcon } from "@/features/locations/lib/category-icons";
-import {
-  legendEntries,
-  type ColorField,
-  type MarkerPalette,
-} from "@/features/locations/lib/marker-style";
+import { legendEntries, type ColorField, type MarkerPalette } from "@/features/locations/lib/marker-style";
 import { useMapStyleStore } from "@/features/locations/style-store";
 import {
   EMPTY_LOCATION_FILTERS,
@@ -42,14 +38,12 @@ function ValueChips<T extends string>({
             key={option}
             type="button"
             aria-pressed={active}
-            onClick={() =>
-              onChange(active ? value.filter((v) => v !== option) : [...value, option])
-            }
+            onClick={() => onChange(active ? value.filter((v) => v !== option) : [...value, option])}
             className={cn(
               "flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
               active
                 ? "border-primary/40 bg-primary/15 text-primary"
-                : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+                : "border-border text-muted-foreground hover:bg-accent hover:text-foreground"
             )}
           >
             <MarkerIcon
@@ -109,9 +103,7 @@ export function LocationsControls({
         <SlidersHorizontal size={13} className="text-primary" />
         <span>{isFetching ? "Loading…" : `${count.toLocaleString()} points`}</span>
         {activeFilters > 0 && (
-          <span className="rounded-full bg-primary/15 px-1.5 text-[11px] font-bold text-primary">
-            {activeFilters}
-          </span>
+          <span className="rounded-full bg-primary/15 px-1.5 text-[11px] font-bold text-primary">{activeFilters}</span>
         )}
       </button>
     );
@@ -120,9 +112,7 @@ export function LocationsControls({
   return (
     <div className="absolute left-4 top-4 z-20 w-72 rounded-xl border bg-popover/95 p-3 text-popover-foreground shadow-lg backdrop-blur">
       <div className="mb-2.5 flex items-center justify-between">
-        <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-          Filters
-        </span>
+        <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Filters</span>
         <div className="flex items-center gap-1">
           {activeFilters > 0 && (
             <button
@@ -158,9 +148,7 @@ export function LocationsControls({
           <label className="text-xs font-medium text-muted-foreground">Date range</label>
           <DateRangePicker
             value={{ from: filters.dateFrom, to: filters.dateTo }}
-            onChange={(range) =>
-              onChange({ ...filters, dateFrom: range.from, dateTo: range.to })
-            }
+            onChange={(range) => onChange({ ...filters, dateFrom: range.from, dateTo: range.to })}
             placeholder="Any date"
             className="h-9"
           />
@@ -190,10 +178,7 @@ export function LocationsControls({
       {legend.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2">
           {legend.map((entry) => (
-            <span
-              key={entry.value}
-              className="flex items-center gap-1.5 text-xs text-muted-foreground"
-            >
+            <span key={entry.value} className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <MarkerIcon
                 field={colorField}
                 value={entry.value === "unknown" ? null : entry.value}

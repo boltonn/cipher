@@ -1,13 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FaceImageWithOverlay } from "@/features/faces/components/face-image-overlay";
 import { DetectedFace } from "@/features/faces/types";
 import { Check } from "lucide-react";
@@ -76,12 +70,8 @@ export function FacePickerDialog({ isOpen, onOpenChange, file, faces, onConfirm 
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">
-            Select a Face
-          </DialogTitle>
-          <DialogDescription className="sr-only">
-            Choose which detected face to use for this search
-          </DialogDescription>
+          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Select a Face</DialogTitle>
+          <DialogDescription className="sr-only">Choose which detected face to use for this search</DialogDescription>
         </DialogHeader>
         <FacePickerContent
           file={file}

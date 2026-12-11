@@ -1,14 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityRelatedInfinite } from "@/features/entities/hooks/use-entities";
 import { cn, humanize } from "@/lib/utils";
@@ -24,12 +17,11 @@ const EVIDENCE_LABELS: Record<string, string> = {
 
 /** A group's members (`member_of` edges into it) as a table: who, how often they posted, how we know. */
 export function GroupMembers({ entityId }: { entityId: string }) {
-  const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } =
-    useEntityRelatedInfinite(entityId, {
-      sort: "name",
-      direction: "in",
-      relationshipType: "memberOf",
-    });
+  const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } = useEntityRelatedInfinite(entityId, {
+    sort: "name",
+    direction: "in",
+    relationshipType: "memberOf",
+  });
   const rows = data?.pages.flatMap((p) => p.data) ?? [];
   const total = data?.pages[0]?.total ?? 0;
 
@@ -39,9 +31,8 @@ export function GroupMembers({ entityId }: { entityId: string }) {
   if (total === 0) {
     return (
       <p className="text-xs text-muted-foreground">
-        No members known yet. A person is added when an email they sent to the
-        list resolves to them, so run extract-relationships again after
-        resolving entities.
+        No members known yet. A person is added when an email they sent to the list resolves to them, so run
+        extract-relationships again after resolving entities.
       </p>
     );
   }
@@ -69,10 +60,7 @@ export function GroupMembers({ entityId }: { entityId: string }) {
                       href={`/entities/${r.entity.id}`}
                       className="flex items-center gap-2 text-xs font-medium text-foreground hover:text-primary"
                     >
-                      <meta.Icon
-                        size={13}
-                        className={cn("shrink-0", meta.textClass)}
-                      />
+                      <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
                       {r.entity.displayName}
                     </Link>
                   </TableCell>
@@ -80,9 +68,7 @@ export function GroupMembers({ entityId }: { entityId: string }) {
                     {typeof posts === "number" ? posts.toLocaleString() : "—"}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {typeof evidence === "string"
-                      ? (EVIDENCE_LABELS[evidence] ?? humanize(evidence))
-                      : "Added by hand"}
+                    {typeof evidence === "string" ? (EVIDENCE_LABELS[evidence] ?? humanize(evidence)) : "Added by hand"}
                   </TableCell>
                 </TableRow>
               );
@@ -100,9 +86,7 @@ export function GroupMembers({ entityId }: { entityId: string }) {
             disabled={isFetchingNextPage}
             className="h-7 text-xs text-primary"
           >
-            {isFetchingNextPage && (
-              <Loader2 size={12} className="mr-1.5 animate-spin" />
-            )}
+            {isFetchingNextPage && <Loader2 size={12} className="mr-1.5 animate-spin" />}
             Load more
           </Button>
         )}

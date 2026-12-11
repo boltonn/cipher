@@ -13,9 +13,7 @@ export function formatEventStart(event: CipherEvent): string {
     case "approximate":
       return format(d, "EEE, MMM d, yyyy");
     default:
-      return event.isAllDay
-        ? format(d, "EEE, MMM d, yyyy")
-        : format(d, "EEE, MMM d, yyyy · h:mm a");
+      return event.isAllDay ? format(d, "EEE, MMM d, yyyy") : format(d, "EEE, MMM d, yyyy · h:mm a");
   }
 }
 

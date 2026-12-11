@@ -3,22 +3,10 @@
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/date-picker";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
@@ -38,9 +26,7 @@ export function EditPersonDialog({ person, isOpen, onOpenChange }: EditPersonDia
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">
-            Edit Person
-          </DialogTitle>
+          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Edit Person</DialogTitle>
         </DialogHeader>
         {/* keyed by isOpen so each time the dialog opens it remounts with fresh state from `person` */}
         <EditPersonForm key={String(isOpen)} person={person} onDone={() => onOpenChange(false)} />
@@ -122,11 +108,7 @@ function EditPersonForm({ person, onDone }: { person: Person; onDone: () => void
         <div className="space-y-1.5">
           <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Tags</Label>
           {/* A person's tags live on its entity (same id). */}
-          <ProvenanceTagsInput
-            target={{ targetType: "entity", targetId: person.id }}
-            value={tags}
-            onChange={setTags}
-          />
+          <ProvenanceTagsInput target={{ targetType: "entity", targetId: person.id }} value={tags} onChange={setTags} />
         </div>
 
         <div className="flex items-center justify-between">
@@ -138,9 +120,7 @@ function EditPersonForm({ person, onDone }: { person: Person; onDone: () => void
 
         {updatePerson.isError && (
           <Alert variant="destructive">
-            <AlertDescription>
-              {(updatePerson.error as Error)?.message || "Failed to update person"}
-            </AlertDescription>
+            <AlertDescription>{(updatePerson.error as Error)?.message || "Failed to update person"}</AlertDescription>
           </Alert>
         )}
       </div>
@@ -149,11 +129,7 @@ function EditPersonForm({ person, onDone }: { person: Person; onDone: () => void
         <Button variant="ghost" onClick={onDone} className="text-muted-foreground">
           Cancel
         </Button>
-        <Button
-          onClick={handleSubmit}
-          disabled={updatePerson.isPending}
-          className="bg-primary hover:bg-primary gap-2"
-        >
+        <Button onClick={handleSubmit} disabled={updatePerson.isPending} className="bg-primary hover:bg-primary gap-2">
           {updatePerson.isPending && <Loader2 size={14} className="animate-spin" />}
           Save Changes
         </Button>

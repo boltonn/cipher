@@ -2,10 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
-import {
-  GRAPH_NODE_TYPE_META,
-  SELECTOR_TYPE_META,
-} from "@/features/entities/components/entity-type-meta";
+import { GRAPH_NODE_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import type {
   GraphNodeType,
   Ontology,
@@ -35,10 +32,7 @@ function InlineText({ text }: { text: string }) {
     <>
       {text.split("`").map((part, i) =>
         i % 2 ? (
-          <code
-            key={i}
-            className="rounded bg-muted px-1 py-px font-mono text-[0.92em] text-foreground"
-          >
+          <code key={i} className="rounded bg-muted px-1 py-px font-mono text-[0.92em] text-foreground">
             {part}
           </code>
         ) : (
@@ -49,15 +43,7 @@ function InlineText({ text }: { text: string }) {
   );
 }
 
-function NodeChip({
-  name,
-  type,
-  className,
-}: {
-  name: string;
-  type: GraphNodeType;
-  className?: string;
-}) {
+function NodeChip({ name, type, className }: { name: string; type: GraphNodeType; className?: string }) {
   const meta = GRAPH_NODE_TYPE_META[type];
   const Icon = meta.Icon;
   return (
@@ -77,13 +63,7 @@ function NodeChip({
   );
 }
 
-function EdgeArrow({
-  label,
-  symmetric,
-}: {
-  label: string;
-  symmetric: boolean;
-}) {
+function EdgeArrow({ label, symmetric }: { label: string; symmetric: boolean }) {
   const Glyph = symmetric ? ArrowLeftRight : ArrowRight;
   return (
     <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground">
@@ -108,9 +88,7 @@ function ExampleRow({
       <NodeChip name={example.src} type={example.srcType} />
       <EdgeArrow label={label} symmetric={symmetric} />
       <NodeChip name={example.dst} type={example.dstType} />
-      {example.note && (
-        <span className="text-xs text-muted-foreground">{example.note}</span>
-      )}
+      {example.note && <span className="text-xs text-muted-foreground">{example.note}</span>}
     </div>
   );
 }
@@ -120,24 +98,13 @@ function TypeList({ types }: { types: GraphNodeType[] }) {
   return (
     <span className="flex flex-wrap items-center gap-1">
       {types.map((t) => (
-        <NodeChip
-          key={t}
-          name={GRAPH_NODE_TYPE_META[t].label}
-          type={t}
-          className="px-2 py-0.5 text-[11px]"
-        />
+        <NodeChip key={t} name={GRAPH_NODE_TYPE_META[t].label} type={t} className="px-2 py-0.5 text-[11px]" />
       ))}
     </span>
   );
 }
 
-function Fact({
-  icon: Icon,
-  children,
-}: {
-  icon: LucideIcon;
-  children: ReactNode;
-}) {
+function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
       <Icon size={11} />
@@ -147,22 +114,16 @@ function Fact({
 }
 
 function RelationshipCard({ rel }: { rel: OntologyRelationship }) {
-  const dst: GraphNodeType[] =
-    rel.relationshipType === "participantIn" ? ["event"] : rel.allowedDst;
+  const dst: GraphNodeType[] = rel.relationshipType === "participantIn" ? ["event"] : rel.allowedDst;
   return (
-    <article
-      id={rel.relationshipType}
-      className="scroll-mt-20 rounded-xl border border-border bg-card p-4"
-    >
+    <article id={rel.relationshipType} className="scroll-mt-20 rounded-xl border border-border bg-card p-4">
       <header className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <h3 className="text-sm font-semibold text-foreground">{rel.label}</h3>
         <code className="font-mono text-[11px] text-muted-foreground">
           {humanize(rel.relationshipType).toLowerCase().replaceAll(" ", "_")}
         </code>
         {rel.inverseLabel && (
-          <span className="text-[11px] text-muted-foreground">
-            reverse: {humanize(rel.inverseLabel).toLowerCase()}
-          </span>
+          <span className="text-[11px] text-muted-foreground">reverse: {humanize(rel.inverseLabel).toLowerCase()}</span>
         )}
       </header>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -179,9 +140,7 @@ function RelationshipCard({ rel }: { rel: OntologyRelationship }) {
       </p>
       {rel.examples.length > 0 && (
         <div className="mt-3 space-y-2 rounded-lg bg-muted/30 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Example
-          </div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Example</div>
           {rel.examples.map((ex) => (
             <ExampleRow
               key={`${ex.src}-${ex.dst}`}
@@ -194,18 +153,10 @@ function RelationshipCard({ rel }: { rel: OntologyRelationship }) {
       )}
       {(rel.weight || rel.isLowSignal || rel.roles.length > 0) && (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {rel.weight && (
-            <Fact icon={Scale}>
-              weight = {rel.weight.replace(" source -> destination", "")}
-            </Fact>
-          )}
-          {rel.isLowSignal && (
-            <Fact icon={CircleDashed}>not walked by default</Fact>
-          )}
+          {rel.weight && <Fact icon={Scale}>weight = {rel.weight.replace(" source -> destination", "")}</Fact>}
+          {rel.isLowSignal && <Fact icon={CircleDashed}>not walked by default</Fact>}
           {rel.roles.length > 0 && (
-            <Fact icon={CornerDownRight}>
-              roles: {rel.roles.map(humanize).join(", ").toLowerCase()}
-            </Fact>
+            <Fact icon={CornerDownRight}>roles: {rel.roles.map(humanize).join(", ").toLowerCase()}</Fact>
           )}
         </div>
       )}
@@ -215,10 +166,7 @@ function RelationshipCard({ rel }: { rel: OntologyRelationship }) {
 
 function EntityCard({ entity }: { entity: OntologyEntityType }) {
   return (
-    <article
-      id={entity.entityType}
-      className="scroll-mt-20 rounded-xl border border-border bg-card p-4"
-    >
+    <article id={entity.entityType} className="scroll-mt-20 rounded-xl border border-border bg-card p-4">
       <EntityTypeBadge type={entity.entityType} />
       <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
         <InlineText text={entity.description} />
@@ -253,17 +201,7 @@ function EntityCard({ entity }: { entity: OntologyEntityType }) {
   );
 }
 
-function SectionTitle({
-  id,
-  icon: Icon,
-  title,
-  info,
-}: {
-  id: string;
-  icon: LucideIcon;
-  title: string;
-  info: string;
-}) {
+function SectionTitle({ id, icon: Icon, title, info }: { id: string; icon: LucideIcon; title: string; info: string }) {
   return (
     <div id={id} className="mb-4 scroll-mt-20">
       <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
@@ -285,40 +223,23 @@ const ORG_TREE: { name: string; category: string; depth: number }[] = [
 function OrganizationHierarchy() {
   return (
     <div className="rounded-xl border border-border bg-card p-4">
-      <h3 className="text-sm font-semibold text-foreground">
-        Organization hierarchy
-      </h3>
+      <h3 className="text-sm font-semibold text-foreground">Organization hierarchy</h3>
       <p className="mt-1 text-sm text-muted-foreground">
-        Every unit is its own organization with its own name, selectors and
-        people.{" "}
-        <code className="rounded bg-muted px-1 font-mono text-[0.92em] text-foreground">
-          category
-        </code>{" "}
-        says what it is; each indent is a{" "}
+        Every unit is its own organization with its own name, selectors and people.{" "}
+        <code className="rounded bg-muted px-1 font-mono text-[0.92em] text-foreground">category</code> says what it is;
+        each indent is a{" "}
         <a href="#subOrgOf" className="text-primary hover:underline">
           part of
         </a>{" "}
-        edge to the unit above. On an organization page the chart is drawn from
-        these, and selecting a unit lists its people, with everyone below it
-        included by default.
+        edge to the unit above. On an organization page the chart is drawn from these, and selecting a unit lists its
+        people, with everyone below it included by default.
       </p>
       <div className="mt-3 space-y-1.5">
         {ORG_TREE.map((node) => (
-          <div
-            key={node.name}
-            className="flex items-center gap-2"
-            style={{ paddingLeft: `${node.depth * 1.5}rem` }}
-          >
-            {node.depth > 0 && (
-              <CornerDownRight
-                size={13}
-                className="shrink-0 text-muted-foreground"
-              />
-            )}
+          <div key={node.name} className="flex items-center gap-2" style={{ paddingLeft: `${node.depth * 1.5}rem` }}>
+            {node.depth > 0 && <CornerDownRight size={13} className="shrink-0 text-muted-foreground" />}
             <NodeChip name={node.name} type="organization" />
-            <span className="font-mono text-[11px] text-muted-foreground">
-              {node.category}
-            </span>
+            <span className="font-mono text-[11px] text-muted-foreground">{node.category}</span>
           </div>
         ))}
       </div>
@@ -329,19 +250,15 @@ function OrganizationHierarchy() {
 function SelectorRollup() {
   return (
     <div className="rounded-xl border border-border bg-card p-4">
-      <h3 className="text-sm font-semibold text-foreground">
-        Communication is between selectors
-      </h3>
+      <h3 className="text-sm font-semibold text-foreground">Communication is between selectors</h3>
       <p className="mt-1 text-sm text-muted-foreground">
-        Emails, calls, messages and payments are stored as the data shows them:
-        one address, number or account reached another. A person&apos;s
-        communication is their selectors&apos; edges, joined to them by{" "}
+        Emails, calls, messages and payments are stored as the data shows them: one address, number or account reached
+        another. A person&apos;s communication is their selectors&apos; edges, joined to them by{" "}
         <a href="#hasSelector" className="text-primary hover:underline">
           has selector
         </a>
-        . The edges exist before anyone is resolved, and never change when a
-        resolution does. The graph&apos;s <strong>Consolidate selectors</strong>{" "}
-        draws each selector with exactly one owner as that owner, so people
+        . The edges exist before anyone is resolved, and never change when a resolution does. The graph&apos;s{" "}
+        <strong>Consolidate selectors</strong> draws each selector with exactly one owner as that owner, so people
         appear connected; shared selectors stay separate.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -350,36 +267,24 @@ function SelectorRollup() {
         <NodeChip name="gwexley04@gmail.com" type="selector" />
         <EdgeArrow label="emailed" symmetric={false} />
         <NodeChip name="sara@dell.com" type="selector" />
-        <span className="font-mono text-[11px] text-muted-foreground">
-          ← has selector ─
-        </span>
+        <span className="font-mono text-[11px] text-muted-foreground">← has selector ─</span>
         <NodeChip name="Sara Karim" type="person" />
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">
-        The graph shows this as Greg Wexley → Sara Karim.
-      </p>
+      <p className="mt-2 text-xs text-muted-foreground">The graph shows this as Greg Wexley → Sara Karim.</p>
     </div>
   );
 }
 
 const NOT_EDGES: [string, string][] = [
   ["Same as", "Two entities that are the same thing are merged, never linked."],
-  [
-    "Subsidiary of",
-    "A subsidiary is a unit with category subsidiary, linked by part of.",
-  ],
-  [
-    "Contact of",
-    "Waits for a source that says whose address book it is (a phone extraction, a mailbox export).",
-  ],
+  ["Subsidiary of", "A subsidiary is a unit with category subsidiary, linked by part of."],
+  ["Contact of", "Waits for a source that says whose address book it is (a phone extraction, a mailbox export)."],
 ];
 
 export function OntologyReference({ ontology }: { ontology: Ontology }) {
   const all = [...ontology.relationships, ...ontology.derivedRelationships];
   const byType = new Map(all.map((r) => [r.relationshipType, r]));
-  const layered = new Set<RelationshipType>(
-    RELATIONSHIP_LAYERS.flatMap((l) => l.types)
-  );
+  const layered = new Set<RelationshipType>(RELATIONSHIP_LAYERS.flatMap((l) => l.types));
   const reserved = all.filter((r) => !layered.has(r.relationshipType));
 
   return (
@@ -420,12 +325,7 @@ export function OntologyReference({ ontology }: { ontology: Ontology }) {
       <div id="relationships" className="scroll-mt-20" />
       {RELATIONSHIP_LAYERS.map((layer) => (
         <section key={layer.id}>
-          <SectionTitle
-            id={layer.id}
-            icon={layer.icon}
-            title={layer.label}
-            info={layer.info}
-          />
+          <SectionTitle id={layer.id} icon={layer.icon} title={layer.label} info={layer.info} />
           {layer.id === "interaction" && (
             <div className="mb-3">
               <SelectorRollup />
@@ -465,13 +365,8 @@ export function OntologyReference({ ontology }: { ontology: Ontology }) {
         />
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {NOT_EDGES.map(([name, why]) => (
-            <div
-              key={name}
-              className="rounded-xl border border-dashed border-border p-4"
-            >
-              <div className="text-sm font-semibold text-foreground">
-                {name}
-              </div>
+            <div key={name} className="rounded-xl border border-dashed border-border p-4">
+              <div className="text-sm font-semibold text-foreground">{name}</div>
               <p className="mt-1 text-sm text-muted-foreground">{why}</p>
             </div>
           ))}
@@ -479,10 +374,8 @@ export function OntologyReference({ ontology }: { ontology: Ontology }) {
       </section>
 
       <p className="text-xs text-muted-foreground">
-        Served by the API from{" "}
-        <code className="font-mono">cipher/schemas/graph/ontology.py</code>; the
-        same reference is in <code className="font-mono">docs/ontology.md</code>
-        .{" "}
+        Served by the API from <code className="font-mono">cipher/schemas/graph/ontology.py</code>; the same reference
+        is in <code className="font-mono">docs/ontology.md</code>.{" "}
         <Link href="/docs" className="text-primary hover:underline">
           Back to the platform overview
         </Link>

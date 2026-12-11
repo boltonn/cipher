@@ -1,9 +1,9 @@
-"use client"
+"use client";
 
-import * as React from "react"
-import { HoverCard as HoverCardPrimitive } from "radix-ui"
+import * as React from "react";
+import { HoverCard as HoverCardPrimitive } from "radix-ui";
 
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/utils";
 
 export function HoverCardContent({
   className,
@@ -24,5 +24,5 @@ export function HoverCardContent({
         {...props}
       />
     </HoverCardPrimitive.Portal>
-  )
+  );
 }

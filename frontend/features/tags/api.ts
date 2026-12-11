@@ -27,15 +27,8 @@ export const tagService = {
     return data;
   },
   /** Other users whose labels clearing `tag` on these targets would remove. */
-  labelAuthors: async (payload: {
-    targetType: TagTargetType;
-    targetIds: string[];
-    tag: string;
-  }): Promise<string[]> => {
-    const { data } = await apiClient.post<string[]>(
-      "/tags/label-authors",
-      payload
-    );
+  labelAuthors: async (payload: { targetType: TagTargetType; targetIds: string[]; tag: string }): Promise<string[]> => {
+    const { data } = await apiClient.post<string[]>("/tags/label-authors", payload);
     return data;
   },
 };

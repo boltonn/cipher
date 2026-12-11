@@ -15,11 +15,7 @@ export function PersonIdentityDocuments({ personId }: { personId: string }) {
   const documents = data?.data ?? [];
   if (!documents.length) return null;
   return (
-    <Section
-      id="identity-documents"
-      title="Identity documents"
-      icon={<IdCard size={14} className="text-primary" />}
-    >
+    <Section id="identity-documents" title="Identity documents" icon={<IdCard size={14} className="text-primary" />}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {documents.map((document) => (
           <button
@@ -38,30 +34,19 @@ export function PersonIdentityDocuments({ personId }: { personId: string }) {
             <div className="min-w-0 space-y-0.5 text-xs">
               <div className="font-medium text-foreground">
                 {IDENTITY_DOCUMENT_TYPE_LABELS[document.documentType]}
-                {document.issuingCountry && (
-                  <span className="text-muted-foreground"> · {document.issuingCountry}</span>
-                )}
+                {document.issuingCountry && <span className="text-muted-foreground"> · {document.issuingCountry}</span>}
               </div>
-              {document.documentNumber && (
-                <div className="font-mono text-foreground">{document.documentNumber}</div>
-              )}
+              {document.documentNumber && <div className="font-mono text-foreground">{document.documentNumber}</div>}
               <div className="flex items-center gap-1 text-muted-foreground">
                 {document.isMrzValid && <Check size={11} className="text-primary" />}
-                {document.isCorrected
-                  ? "Corrected"
-                  : document.isMrzValid
-                    ? "MRZ checks pass"
-                    : "Read by model"}
+                {document.isCorrected ? "Corrected" : document.isMrzValid ? "MRZ checks pass" : "Read by model"}
                 {document.dateOfExpiry && ` · expires ${document.dateOfExpiry}`}
               </div>
             </div>
           </button>
         ))}
       </div>
-      <IdentityDocumentDialog
-        documentId={openId}
-        onOpenChange={(open) => !open && setOpenId(null)}
-      />
+      <IdentityDocumentDialog documentId={openId} onOpenChange={(open) => !open && setOpenId(null)} />
     </Section>
   );
 }

@@ -8,24 +8,9 @@ import {
   useOrganizationSuggestions,
   useResolveSuggestion,
 } from "@/features/organizations/hooks/use-organization";
-import {
-  METHOD_LABEL,
-  explainSuggestion,
-} from "@/features/organizations/lib/explain-suggestion";
-import type {
-  NameSuggestion,
-  NameSuggestionSide,
-  OrganizationSuggestion,
-} from "@/features/organizations/types";
-import {
-  Building2,
-  Check,
-  HelpCircle,
-  FileSearch,
-  Sparkles,
-  UserRound,
-  X,
-} from "lucide-react";
+import { METHOD_LABEL, explainSuggestion } from "@/features/organizations/lib/explain-suggestion";
+import type { NameSuggestion, NameSuggestionSide, OrganizationSuggestion } from "@/features/organizations/types";
+import { Building2, Check, HelpCircle, FileSearch, Sparkles, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -43,13 +28,9 @@ export function OrganizationSuggestions({
 }) {
   const { data: suggestions = [] } = useOrganizationSuggestions(unitId);
   const { data: nameSuggestions = [] } = useNameSuggestions(unitId);
-  const [reviewingNames, setReviewingNames] = useState<NameSuggestion | null>(
-    null
-  );
+  const [reviewingNames, setReviewingNames] = useState<NameSuggestion | null>(null);
   const resolve = useResolveSuggestion();
-  const [reviewing, setReviewing] = useState<OrganizationSuggestion | null>(
-    null
-  );
+  const [reviewing, setReviewing] = useState<OrganizationSuggestion | null>(null);
   if (suggestions.length === 0 && nameSuggestions.length === 0) return null;
 
   const units = suggestions.filter((s) => s.relationshipType === "subOrgOf");
@@ -58,13 +39,9 @@ export function OrganizationSuggestions({
     <SuggestionRow
       key={s.candidateId}
       suggestion={s}
-      isPending={
-        resolve.isPending && resolve.variables?.candidateId === s.candidateId
-      }
+      isPending={resolve.isPending && resolve.variables?.candidateId === s.candidateId}
       onReview={() => setReviewing(s)}
-      onResolve={(status) =>
-        resolve.mutate({ candidateId: s.candidateId, status })
-      }
+      onResolve={(status) => resolve.mutate({ candidateId: s.candidateId, status })}
       onSelectUnit={onSelectUnit}
     />
   );
@@ -75,8 +52,7 @@ export function OrganizationSuggestions({
         <Sparkles size={13} className="text-annotation" />
         <span className="font-semibold text-foreground">Suggestions</span>
         <span className="text-muted-foreground">
-          found by extraction — check the sources, then accept to add them to
-          the structure
+          found by extraction — check the sources, then accept to add them to the structure
         </span>
       </div>
       <div className="max-h-80 overflow-y-auto">
@@ -91,11 +67,7 @@ export function OrganizationSuggestions({
           </Group>
         )}
         {nameSuggestions.length > 0 && (
-          <Group
-            icon={HelpCircle}
-            title="Names not settled yet"
-            count={nameSuggestions.length}
-          >
+          <Group icon={HelpCircle} title="Names not settled yet" count={nameSuggestions.length}>
             {nameSuggestions.map((n) => (
               <NameSuggestionRow
                 key={n.mentionRelationshipIds[0]}
@@ -106,20 +78,14 @@ export function OrganizationSuggestions({
           </Group>
         )}
       </div>
-      <NameSuggestionDialog
-        suggestion={reviewingNames}
-        onOpenChange={(open) => !open && setReviewingNames(null)}
-      />
+      <NameSuggestionDialog suggestion={reviewingNames} onOpenChange={(open) => !open && setReviewingNames(null)} />
       <SuggestionEvidenceDialog
         suggestion={reviewing}
         isResolving={resolve.isPending}
         onOpenChange={(open) => !open && setReviewing(null)}
         onResolve={(status) =>
           reviewing &&
-          resolve.mutate(
-            { candidateId: reviewing.candidateId, status },
-            { onSuccess: () => setReviewing(null) }
-          )
+          resolve.mutate({ candidateId: reviewing.candidateId, status }, { onSuccess: () => setReviewing(null) })
         }
       />
     </div>
@@ -128,20 +94,13 @@ export function OrganizationSuggestions({
 
 /** How settled a name is, in a few words. */
 export function sideStatus(side: NameSuggestionSide): string {
-  if (side.entity)
-    return side.entityIsProvisional ? "auto-created" : "resolved";
+  if (side.entity) return side.entityIsProvisional ? "auto-created" : "resolved";
   if (side.owner) return `owner: ${side.owner.displayName}`;
   if (side.guess) return `guess: ${side.guess.displayName}`;
   return "new name";
 }
 
-export function NameSuggestionRow({
-  suggestion: n,
-  onReview,
-}: {
-  suggestion: NameSuggestion;
-  onReview: () => void;
-}) {
+export function NameSuggestionRow({ suggestion: n, onReview }: { suggestion: NameSuggestion; onReview: () => void }) {
   return (
     <li className="flex items-start gap-3 px-3 py-1.5 text-xs">
       <div className="min-w-0 flex-1">
@@ -149,31 +108,18 @@ export function NameSuggestionRow({
           <span className="font-medium text-foreground">{n.source.name}</span>
           {n.role && <span className="text-muted-foreground">{n.role}</span>}
           <span className="text-muted-foreground">
-            {n.relationshipType === "subOrgOf"
-              ? "under"
-              : n.relationshipType === "memberOf"
-                ? "member of"
-                : "at"}
+            {n.relationshipType === "subOrgOf" ? "under" : n.relationshipType === "memberOf" ? "member of" : "at"}
           </span>
           <span className="text-foreground">{n.target.name}</span>
           <span className="rounded-sm border border-annotation/40 px-1 text-[11px] text-annotation">
-            {n.extractor === "membership"
-              ? "membership email"
-              : "email signature"}{" "}
-            · {n.sightings}×
+            {n.extractor === "membership" ? "membership email" : "email signature"} · {n.sightings}×
           </span>
         </div>
         <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-          {n.source.name}: {sideStatus(n.source)} · {n.target.name}:{" "}
-          {sideStatus(n.target)} — choose who each is
+          {n.source.name}: {sideStatus(n.source)} · {n.target.name}: {sideStatus(n.target)} — choose who each is
         </p>
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onReview}
-        className="h-7 shrink-0 gap-1 px-2 text-xs"
-      >
+      <Button variant="ghost" size="sm" onClick={onReview} className="h-7 shrink-0 gap-1 px-2 text-xs">
         <FileSearch size={12} /> Review
       </Button>
     </li>
@@ -228,17 +174,12 @@ function SuggestionRow({
               {s.entity.displayName}
             </button>
           ) : (
-            <Link
-              href={`/entities/${s.entity.id}`}
-              className="font-medium text-foreground hover:text-primary"
-            >
+            <Link href={`/entities/${s.entity.id}`} className="font-medium text-foreground hover:text-primary">
               {s.entity.displayName}
             </Link>
           )}
           {s.role && <span className="text-muted-foreground">{s.role}</span>}
-          <span className="text-muted-foreground">
-            {isUnit ? "under" : "at"}
-          </span>
+          <span className="text-muted-foreground">{isUnit ? "under" : "at"}</span>
           <button
             type="button"
             onClick={() => onSelectUnit(s.unit.id)}
@@ -250,20 +191,12 @@ function SuggestionRow({
             {METHOD_LABEL[s.method]} · {Math.round(s.confidence * 100)}%
           </span>
         </div>
-        <p
-          className="mt-0.5 truncate text-[11px] text-muted-foreground"
-          title={explainSuggestion(s)}
-        >
+        <p className="mt-0.5 truncate text-[11px] text-muted-foreground" title={explainSuggestion(s)}>
           {explainSuggestion(s)}
         </p>
       </div>
       <span className="flex shrink-0 gap-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onReview}
-          className="h-7 gap-1 px-2 text-xs"
-        >
+        <Button variant="ghost" size="sm" onClick={onReview} className="h-7 gap-1 px-2 text-xs">
           <FileSearch size={12} /> Sources
         </Button>
         <Button

@@ -81,8 +81,7 @@ export function TimeHistogram({ months, onSelect, className, height = 64 }: Time
       <div className="mb-1 flex h-4 items-baseline justify-between text-xs text-muted-foreground">
         {active ? (
           <span>
-            <span className="font-medium text-foreground">{active.files.toLocaleString()}</span> files ·{" "}
-            {active.label}
+            <span className="font-medium text-foreground">{active.files.toLocaleString()}</span> files · {active.label}
           </span>
         ) : (
           <span>Peak {peak.toLocaleString()} files</span>

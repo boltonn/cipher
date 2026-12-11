@@ -1,10 +1,7 @@
 import Graph from "graphology";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import {
-  LOW_SIGNAL_RELATIONSHIPS,
-  type GraphResponse,
-} from "@/features/entities/types";
+import { LOW_SIGNAL_RELATIONSHIPS, type GraphResponse } from "@/features/entities/types";
 import { humanize } from "@/lib/utils";
 
 const NODE_MIN_SIZE = 5;
@@ -25,10 +22,7 @@ export interface BuiltGraph {
  * ForceAtlas2 positions. Seeded on a circle so the layout never starts from a
  * degenerate (all-zero) state.
  */
-export function buildGraph(
-  data: GraphResponse,
-  focusEntityId: string
-): BuiltGraph {
+export function buildGraph(data: GraphResponse, focusEntityId: string): BuiltGraph {
   const graph = new Graph({ multi: true, type: "directed" });
 
   data.nodes.forEach((node, i) => {
@@ -52,8 +46,7 @@ export function buildGraph(
       hiddenEdges += 1;
       return;
     }
-    if (!graph.hasNode(edge.srcEntityId) || !graph.hasNode(edge.dstEntityId))
-      return;
+    if (!graph.hasNode(edge.srcEntityId) || !graph.hasNode(edge.dstEntityId)) return;
     graph.addEdge(edge.srcEntityId, edge.dstEntityId, {
       label: humanize(edge.relationshipType),
       relationshipType: edge.relationshipType,

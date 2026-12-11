@@ -1,12 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { PaginationModeType } from "@/types/common";
 import { Infinity as InfinityIcon, Zap } from "lucide-react";
@@ -34,22 +29,13 @@ export function PaginationModeToggle({
             variant="outline"
             size="icon"
             onClick={onToggle}
-            aria-label={
-              mode === "infinite" ? "Switch to paginated mode" : "Switch to infinite scroll mode"
-            }
-            className={cn(
-              "h-9 w-9 border-border/50 bg-muted/40 text-muted-foreground",
-              accentClassName,
-              className
-            )}
+            aria-label={mode === "infinite" ? "Switch to paginated mode" : "Switch to infinite scroll mode"}
+            className={cn("h-9 w-9 border-border/50 bg-muted/40 text-muted-foreground", accentClassName, className)}
           >
             {mode === "infinite" ? <InfinityIcon size={16} /> : <Zap size={16} />}
           </Button>
         </TooltipTrigger>
-        <TooltipContent
-          side="bottom"
-          className="text-[11px] font-bold uppercase tracking-wide"
-        >
+        <TooltipContent side="bottom" className="text-[11px] font-bold uppercase tracking-wide">
           {mode === "infinite" ? "Infinite scroll" : "Paginated"}
         </TooltipContent>
       </Tooltip>

@@ -1,21 +1,11 @@
 "use client";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import {
-  ENTITY_TYPE_META,
-  SELECTOR_TYPE_META,
-} from "@/features/entities/components/entity-type-meta";
+import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { SelectorMentions } from "@/features/entities/components/selector-mentions";
 import { useDetachSelector } from "@/features/entities/hooks/use-entities";
 import type { EntitySummary, SelectorMention } from "@/features/entities/types";
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  ChevronDown,
-  Quote,
-  Search,
-  Unlink,
-} from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, Quote, Search, Unlink } from "lucide-react";
 import { mentionSearchHref } from "@/features/search/links";
 import Link from "next/link";
 import { useState } from "react";
@@ -38,13 +28,7 @@ const linkChip =
   "inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/5 px-1.5 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:border-primary/50 hover:bg-primary/15";
 
 /** Type-aware links out, replacing the inline dropdown on the person dossier. */
-function SelectorLinks({
-  selectorEntityId,
-  match,
-}: {
-  selectorEntityId: string;
-  match?: SelectorMention;
-}) {
+function SelectorLinks({ selectorEntityId, match }: { selectorEntityId: string; match?: SelectorMention }) {
   const value = match?.normalizedValue ?? "";
   const isEmail = match?.selectorType === "email";
   const sent = match?.sentCount ?? 0;
@@ -94,9 +78,7 @@ function SelectorLinks({
   }
   if (chips.length === 0) return null;
 
-  return (
-    <span className="flex flex-wrap items-center justify-end gap-1">{chips}</span>
-  );
+  return <span className="flex flex-wrap items-center justify-end gap-1">{chips}</span>;
 }
 
 export function EntitySelectors({
@@ -112,8 +94,7 @@ export function EntitySelectors({
   if (selectors.length === 0) {
     return (
       <p className="text-[11px] italic text-muted-foreground">
-        No selectors yet. Add a phone, email, or handle to tie this person
-        to communications and records.
+        No selectors yet. Add a phone, email, or handle to tie this person to communications and records.
       </p>
     );
   }
@@ -126,20 +107,12 @@ export function EntitySelectors({
         const match = matchByEntity.get(s.id);
         const count = match?.mentionCount ?? 0;
         const isOpen = showMentionPreviews && expanded === s.id;
-        const KindIcon =
-          (match?.selectorType && SELECTOR_TYPE_META[match.selectorType]?.Icon) ||
-          meta.Icon;
+        const KindIcon = (match?.selectorType && SELECTOR_TYPE_META[match.selectorType]?.Icon) || meta.Icon;
         return (
-          <li
-            key={s.id}
-            className={`overflow-hidden rounded-lg border ${meta.borderClass} ${meta.bgClass}`}
-          >
+          <li key={s.id} className={`overflow-hidden rounded-lg border ${meta.borderClass} ${meta.bgClass}`}>
             <div className="flex items-center gap-2 px-2.5 py-1.5">
               <KindIcon size={13} className={`shrink-0 ${meta.textClass}`} />
-              <Link
-                href={`/entities/${s.id}`}
-                className={`font-mono text-xs hover:brightness-125 ${meta.textClass}`}
-              >
+              <Link href={`/entities/${s.id}`} className={`font-mono text-xs hover:brightness-125 ${meta.textClass}`}>
                 {s.displayName}
               </Link>
 
@@ -155,10 +128,7 @@ export function EntitySelectors({
                     <Quote size={11} />
                     {count} mention{count === 1 ? "" : "s"}
                     {count > 0 && (
-                      <ChevronDown
-                        size={12}
-                        className={`transition-transform ${isOpen ? "rotate-180" : ""}`}
-                      />
+                      <ChevronDown size={12} className={`transition-transform ${isOpen ? "rotate-180" : ""}`} />
                     )}
                   </button>
                 ) : (
@@ -180,11 +150,8 @@ export function EntitySelectors({
                   description={
                     <>
                       This removes the relationship between{" "}
-                      <span className="font-medium text-foreground">
-                        {s.displayName}
-                      </span>{" "}
-                      and this person. The selector and its mentions are kept —
-                      only the relationship is removed.
+                      <span className="font-medium text-foreground">{s.displayName}</span> and this person. The selector
+                      and its mentions are kept — only the relationship is removed.
                     </>
                   }
                   confirmLabel="Remove"
@@ -196,10 +163,7 @@ export function EntitySelectors({
 
             {isOpen && (
               <div className="border-t border-border bg-background/60 px-2.5 py-2">
-                <SelectorMentions
-                  normalizedValue={match?.normalizedValue ?? null}
-                  selectorType={match?.selectorType}
-                />
+                <SelectorMentions normalizedValue={match?.normalizedValue ?? null} selectorType={match?.selectorType} />
               </div>
             )}
           </li>

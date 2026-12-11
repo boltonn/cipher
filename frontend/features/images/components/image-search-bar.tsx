@@ -3,10 +3,7 @@
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
-import {
-  hasActiveImageFilters,
-  ImageFilterPanel,
-} from "@/features/images/components/image-filter-panel";
+import { hasActiveImageFilters, ImageFilterPanel } from "@/features/images/components/image-filter-panel";
 import { ImageFilters } from "@/features/images/hooks/use-search-controller";
 import { cn } from "@/lib/utils";
 import { Filter, ImageIcon, Search } from "lucide-react";

@@ -94,8 +94,10 @@ function Autocomplete({
   );
 }
 
-interface AutocompleteInputProps
-  extends Omit<React.ComponentProps<typeof CommandPrimitive.Input>, "value" | "onChange"> {
+interface AutocompleteInputProps extends Omit<
+  React.ComponentProps<typeof CommandPrimitive.Input>,
+  "value" | "onChange"
+> {
   value: string;
   onValueChange: (value: string) => void;
   /** Fired on Enter when no suggestion is highlighted -- lets this double as a search field. */
@@ -172,8 +174,7 @@ function AutocompleteInput({
               // onSelect for this Enter -- so the free-text handler only runs
               // when nothing is highlighted (or the menu is closed).
               const hasActive =
-                open &&
-                document.querySelector("[data-slot=autocomplete-content] [cmdk-item][aria-selected=true]");
+                open && document.querySelector("[data-slot=autocomplete-content] [cmdk-item][aria-selected=true]");
               if (!hasActive) onEnter(value);
             } else if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
               setOpen(true);
@@ -190,8 +191,7 @@ function AutocompleteInput({
   );
 }
 
-interface AutocompleteContentProps
-  extends React.ComponentProps<typeof CommandPrimitive.List> {
+interface AutocompleteContentProps extends React.ComponentProps<typeof CommandPrimitive.List> {
   isLoading?: boolean;
   emptyMessage?: string;
   /** Popover sizing/placement passthroughs. */
@@ -224,10 +224,7 @@ function AutocompleteContent({
       className="w-(--radix-popover-trigger-width) min-w-56 p-0"
     >
       <CommandPrimitive.List
-        className={cn(
-          "no-scrollbar max-h-72 overflow-x-hidden overflow-y-auto overscroll-contain p-1",
-          className
-        )}
+        className={cn("no-scrollbar max-h-72 overflow-x-hidden overflow-y-auto overscroll-contain p-1", className)}
         {...props}
       >
         {isLoading ? (
@@ -246,10 +243,7 @@ function AutocompleteContent({
   );
 }
 
-function AutocompleteGroup({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Group>) {
+function AutocompleteGroup({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Group>) {
   return (
     <CommandPrimitive.Group
       data-slot="autocomplete-group"
@@ -262,10 +256,7 @@ function AutocompleteGroup({
   );
 }
 
-function AutocompleteSeparator({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Separator>) {
+function AutocompleteSeparator({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Separator>) {
   return (
     <CommandPrimitive.Separator
       data-slot="autocomplete-separator"
@@ -275,19 +266,12 @@ function AutocompleteSeparator({
   );
 }
 
-interface AutocompleteItemProps
-  extends React.ComponentProps<typeof CommandPrimitive.Item> {
+interface AutocompleteItemProps extends React.ComponentProps<typeof CommandPrimitive.Item> {
   /** Show a check on the right (single-select style). */
   selected?: boolean;
 }
 
-function AutocompleteItem({
-  className,
-  children,
-  selected,
-  onSelect,
-  ...props
-}: AutocompleteItemProps) {
+function AutocompleteItem({ className, children, selected, onSelect, ...props }: AutocompleteItemProps) {
   const { setOpen } = useAutocomplete();
 
   return (
@@ -309,9 +293,7 @@ function AutocompleteItem({
       {...props}
     >
       {children}
-      {selected != null && (
-        <Check className={cn("ml-auto size-4", selected ? "opacity-100" : "opacity-0")} />
-      )}
+      {selected != null && <Check className={cn("ml-auto size-4", selected ? "opacity-100" : "opacity-0")} />}
     </CommandPrimitive.Item>
   );
 }

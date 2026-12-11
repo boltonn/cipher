@@ -14,14 +14,12 @@ export function DatasetDatabaseUsagePanel({ datasetId }: { datasetId: string }) 
       <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-muted-foreground">
         <span className="flex items-center gap-2">
           <HardDrive size={14} className="text-admin" />
-          <h2 className="text-[11px] font-semibold uppercase tracking-wide">
-            Database usage
-          </h2>
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide">Database usage</h2>
         </span>
         {usage && (
           <span className="text-xs">
-            ≈ {formatBytes(usage.estimatedBytes)} · {formatCompactNumber(usage.rowCount)} rows ·
-            indexes ≈ {formatBytes(usage.estimatedIndexBytes)}
+            ≈ {formatBytes(usage.estimatedBytes)} · {formatCompactNumber(usage.rowCount)} rows · indexes ≈{" "}
+            {formatBytes(usage.estimatedIndexBytes)}
           </span>
         )}
       </div>

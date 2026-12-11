@@ -10,19 +10,13 @@ import type {
   ResolveNameGroupPayload,
   ResolveNameGroupsPayload,
 } from "@/features/entities/types";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 /** All mentions anchored in one file's extracted text (feeds the highlight overlay). */
 export function useFileMentions(fileId: string | undefined) {
   return useQuery({
     queryKey: ["mentions", "file", fileId],
-    queryFn: () =>
-      mentionsService.list({ fileId: fileId as string, limit: 500 }),
+    queryFn: () => mentionsService.list({ fileId: fileId as string, limit: 500 }),
     enabled: !!fileId,
     staleTime: 15_000,
   });
@@ -38,10 +32,7 @@ export function useMentionResolution(mentionId: string | undefined) {
 }
 
 /** Entities other mentions of this value already resolve to, most mentions first -- "elsewhere this is …". */
-export function useValueResolvedEntities(
-  datasetId: string,
-  normalizedValue: string | undefined
-) {
+export function useValueResolvedEntities(datasetId: string, normalizedValue: string | undefined) {
   return useQuery({
     queryKey: ["mentions", "value-entities", datasetId, normalizedValue],
     queryFn: () =>
@@ -54,12 +45,8 @@ export function useValueResolvedEntities(
     enabled: !!normalizedValue,
     select: (page) => {
       const counts = new Map<string, number>();
-      for (const m of page.data)
-        if (m.entityId)
-          counts.set(m.entityId, (counts.get(m.entityId) ?? 0) + 1);
-      return [...counts.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .map(([entityId, count]) => ({ entityId, count }));
+      for (const m of page.data) if (m.entityId) counts.set(m.entityId, (counts.get(m.entityId) ?? 0) + 1);
+      return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([entityId, count]) => ({ entityId, count }));
     },
   });
 }
@@ -89,8 +76,7 @@ export function useResolveNameGroup(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: ResolveNameGroupPayload) =>
-      mentionsService.resolveNameGroup(payload),
+    mutationFn: (payload: ResolveNameGroupPayload) => mentionsService.resolveNameGroup(payload),
     onSuccess: () => {
       invalidate();
       onSuccess?.();
@@ -115,11 +101,7 @@ export function useDismissNameGroup(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (vars: {
-      datasetId: string;
-      normalizedValue: string;
-      fileIds?: string[];
-    }) =>
+    mutationFn: (vars: { datasetId: string; normalizedValue: string; fileIds?: string[] }) =>
       mentionsService.dismissNameGroup(vars),
     onSuccess: () => {
       invalidate();
@@ -132,8 +114,7 @@ export function useResolveNameGroups() {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: ResolveNameGroupsPayload) =>
-      mentionsService.resolveNameGroups(payload),
+    mutationFn: (payload: ResolveNameGroupsPayload) => mentionsService.resolveNameGroups(payload),
     onSuccess: invalidate,
   });
 }
@@ -142,8 +123,7 @@ export function useDismissNameGroups() {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (groups: NameGroupKey[]) =>
-      mentionsService.dismissNameGroups(groups),
+    mutationFn: (groups: NameGroupKey[]) => mentionsService.dismissNameGroups(groups),
     onSuccess: invalidate,
   });
 }
@@ -169,8 +149,7 @@ export function useCreateMention(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: MentionCreatePayload) =>
-      mentionsService.create(payload),
+    mutationFn: (payload: MentionCreatePayload) => mentionsService.create(payload),
     onSuccess: () => {
       invalidate();
       onSuccess?.();
@@ -182,13 +161,7 @@ export function useUpdateMention(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      id,
-      payload,
-    }: {
-      id: string;
-      payload: MentionUpdatePayload;
-    }) => mentionsService.update(id, payload),
+    mutationFn: ({ id, payload }: { id: string; payload: MentionUpdatePayload }) => mentionsService.update(id, payload),
     onSuccess: () => {
       invalidate();
       onSuccess?.();
@@ -200,13 +173,8 @@ export function useResolveMention(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      id,
-      payload,
-    }: {
-      id: string;
-      payload: MentionResolvePayload;
-    }) => mentionsService.resolve(id, payload),
+    mutationFn: ({ id, payload }: { id: string; payload: MentionResolvePayload }) =>
+      mentionsService.resolve(id, payload),
     onSuccess: () => {
       invalidate();
       onSuccess?.();

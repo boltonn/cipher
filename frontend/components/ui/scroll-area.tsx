@@ -1,14 +1,13 @@
-"use client"
+"use client";
 
-import * as React from "react"
-import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
+import * as React from "react";
+import { ScrollArea as ScrollAreaPrimitive } from "radix-ui";
 
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/utils";
 
 function setRef<T>(ref: React.Ref<T> | undefined, value: T) {
-  if (typeof ref === "function") ref(value)
-  else if (ref && typeof ref === "object")
-    (ref as React.MutableRefObject<T>).current = value
+  if (typeof ref === "function") ref(value);
+  else if (ref && typeof ref === "object") (ref as React.MutableRefObject<T>).current = value;
 }
 
 function ScrollArea({
@@ -23,59 +22,46 @@ function ScrollArea({
   ...props
 }: React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
   /** Extra className applied to the inner scrollable viewport, not the root. */
-  viewportClassName?: string
+  viewportClassName?: string;
   /** Ref to the inner scrollable viewport element (e.g. for virtualizers needing the real scroll container). */
-  viewportRef?: React.Ref<HTMLDivElement | null>
+  viewportRef?: React.Ref<HTMLDivElement | null>;
   /** Extra props (aria attributes, event handlers, tabIndex, ...) applied to the inner scrollable viewport. */
-  viewportProps?: Omit<
-    React.ComponentProps<typeof ScrollAreaPrimitive.Viewport>,
-    "className" | "ref"
-  >
+  viewportProps?: Omit<React.ComponentProps<typeof ScrollAreaPrimitive.Viewport>, "className" | "ref">;
   /** Fades content near the scrollable edges instead of a hard clip. */
-  scrollFade?: boolean
+  scrollFade?: boolean;
   /** Which scrollbar(s) to render. @default "vertical" */
-  orientation?: "vertical" | "horizontal" | "both"
+  orientation?: "vertical" | "horizontal" | "both";
   /**
    * Marks the viewport with `data-has-overflow-x`/`data-has-overflow-y` once content
    * actually overflows, so callers can reserve layout space for the scrollbar via a
    * `has-[[data-slot=scroll-area-viewport][data-has-overflow-x]]:...` selector.
    */
-  scrollbarGutter?: boolean
+  scrollbarGutter?: boolean;
 }) {
-  const internalViewportRef = React.useRef<HTMLDivElement | null>(null)
+  const internalViewportRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
-    if (!scrollbarGutter) return
-    const viewport = internalViewportRef.current
-    if (!viewport) return
+    if (!scrollbarGutter) return;
+    const viewport = internalViewportRef.current;
+    if (!viewport) return;
 
     const updateOverflow = () => {
-      viewport.toggleAttribute(
-        "data-has-overflow-x",
-        viewport.scrollWidth > viewport.clientWidth
-      )
-      viewport.toggleAttribute(
-        "data-has-overflow-y",
-        viewport.scrollHeight > viewport.clientHeight
-      )
-    }
+      viewport.toggleAttribute("data-has-overflow-x", viewport.scrollWidth > viewport.clientWidth);
+      viewport.toggleAttribute("data-has-overflow-y", viewport.scrollHeight > viewport.clientHeight);
+    };
 
-    updateOverflow()
-    const observer = new ResizeObserver(updateOverflow)
-    observer.observe(viewport)
-    return () => observer.disconnect()
-  }, [scrollbarGutter, children])
+    updateOverflow();
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [scrollbarGutter, children]);
 
   return (
-    <ScrollAreaPrimitive.Root
-      data-slot="scroll-area"
-      className={cn("relative", className)}
-      {...props}
-    >
+    <ScrollAreaPrimitive.Root data-slot="scroll-area" className={cn("relative", className)} {...props}>
       <ScrollAreaPrimitive.Viewport
         ref={(node) => {
-          internalViewportRef.current = node
-          setRef(viewportRef, node)
+          internalViewportRef.current = node;
+          setRef(viewportRef, node);
         }}
         data-slot="scroll-area-viewport"
         className={cn(
@@ -94,15 +80,11 @@ function ScrollArea({
       >
         {children}
       </ScrollAreaPrimitive.Viewport>
-      {(orientation === "vertical" || orientation === "both") && (
-        <ScrollBar orientation="vertical" />
-      )}
-      {(orientation === "horizontal" || orientation === "both") && (
-        <ScrollBar orientation="horizontal" />
-      )}
+      {(orientation === "vertical" || orientation === "both") && <ScrollBar orientation="vertical" />}
+      {(orientation === "horizontal" || orientation === "both") && <ScrollBar orientation="horizontal" />}
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
-  )
+  );
 }
 
 function ScrollBar({
@@ -126,7 +108,7 @@ function ScrollBar({
         className="relative flex-1 rounded-full bg-border"
       />
     </ScrollAreaPrimitive.ScrollAreaScrollbar>
-  )
+  );
 }
 
-export { ScrollArea, ScrollBar }
+export { ScrollArea, ScrollBar };

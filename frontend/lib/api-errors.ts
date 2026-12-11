@@ -17,11 +17,7 @@ export type ApiErrorCode =
   | "network";
 
 /** Codes that mean "this page can't be shown" -- a query failing with one renders the matching status page. */
-export const PAGE_ERROR_CODES: ReadonlySet<ApiErrorCode> = new Set([
-  "unauthorized",
-  "forbidden",
-  "notFound",
-]);
+export const PAGE_ERROR_CODES: ReadonlySet<ApiErrorCode> = new Set(["unauthorized", "forbidden", "notFound"]);
 
 const CODE_BY_STATUS: Record<number, ApiErrorCode> = {
   401: "unauthorized",
@@ -79,7 +75,5 @@ export function toPageInterrupt(error: unknown): unknown {
 /** Whether a thrown value is one of the interrupts from `toPageInterrupt`. */
 export function isPageInterrupt(error: unknown): boolean {
   const digest = (error as { digest?: unknown } | null)?.digest;
-  return (
-    typeof digest === "string" && digest.startsWith("NEXT_HTTP_ERROR_FALLBACK;")
-  );
+  return typeof digest === "string" && digest.startsWith("NEXT_HTTP_ERROR_FALLBACK;");
 }

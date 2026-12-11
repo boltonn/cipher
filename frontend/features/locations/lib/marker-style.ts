@@ -64,20 +64,12 @@ export function buildMarkerPalette(): MarkerPalette {
  * Fixed display colour for a feature's `source` / `category` value. Delegates to
  * `category-icons` so markers, legend, and detail header always agree.
  */
-export function colorForValue(
-  _palette: MarkerPalette,
-  field: ColorField,
-  value: string | null | undefined,
-): string {
+export function colorForValue(_palette: MarkerPalette, field: ColorField, value: string | null | undefined): string {
   return colorFor(field, value);
 }
 
 /** Feature with a `markerColor` property so the circle layer can `["get", "markerColor"]`. */
-export function withMarkerColor(
-  feature: LocationFeature,
-  field: ColorField,
-  palette: MarkerPalette,
-): LocationFeature {
+export function withMarkerColor(feature: LocationFeature, field: ColorField, palette: MarkerPalette): LocationFeature {
   const raw = field === "source" ? feature.properties.source : feature.properties.category;
   return {
     ...feature,
@@ -89,7 +81,7 @@ export function withMarkerColor(
 export function legendEntries(
   features: LocationFeature[],
   field: ColorField,
-  palette: MarkerPalette,
+  palette: MarkerPalette
 ): { value: string; color: string }[] {
   const seen = new Map<string, string>();
   for (const f of features) {

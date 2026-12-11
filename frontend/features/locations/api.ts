@@ -1,8 +1,4 @@
-import type {
-  BBox,
-  LocationFeatureCollection,
-  LocationFilters,
-} from "@/features/locations/types";
+import type { BBox, LocationFeatureCollection, LocationFilters } from "@/features/locations/types";
 import { apiClient } from "@/lib/api-client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 

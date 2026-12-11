@@ -60,11 +60,7 @@ function Stepper({
       <div
         data-slot="stepper"
         data-orientation={orientation}
-        className={cn(
-          "group/stepper",
-          orientation === "vertical" ? "flex flex-col" : "flex w-full",
-          className
-        )}
+        className={cn("group/stepper", orientation === "vertical" ? "flex flex-col" : "flex w-full", className)}
         {...props}
       />
     </StepperContext>
@@ -76,11 +72,7 @@ function StepperNav({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="stepper-nav"
-      className={cn(
-        "flex w-full",
-        orientation === "vertical" ? "flex-col" : "items-center",
-        className
-      )}
+      className={cn("flex w-full", orientation === "vertical" ? "flex-col" : "items-center", className)}
       {...props}
     />
   );
@@ -114,10 +106,7 @@ function StepperItem({
           ? "active"
           : "inactive";
 
-  const context = React.useMemo(
-    () => ({ step, state, disabled }),
-    [step, state, disabled]
-  );
+  const context = React.useMemo(() => ({ step, state, disabled }), [step, state, disabled]);
 
   return (
     <StepItemContext value={context}>
@@ -135,11 +124,7 @@ function StepperItem({
   );
 }
 
-function StepperTrigger({
-  className,
-  children,
-  ...props
-}: React.ComponentProps<"button">) {
+function StepperTrigger({ className, children, ...props }: React.ComponentProps<"button">) {
   const { setValue } = useStepper();
   const { step, disabled } = useStepItem();
 
@@ -161,11 +146,7 @@ function StepperTrigger({
   );
 }
 
-function StepperIndicator({
-  className,
-  children,
-  ...props
-}: React.ComponentProps<"span">) {
+function StepperIndicator({ className, children, ...props }: React.ComponentProps<"span">) {
   const { step, state } = useStepItem();
 
   return (
@@ -229,13 +210,7 @@ function StepperTitle({ className, ...props }: React.ComponentProps<"span">) {
 }
 
 function StepperDescription({ className, ...props }: React.ComponentProps<"span">) {
-  return (
-    <span
-      data-slot="stepper-description"
-      className={cn("text-xs text-muted-foreground", className)}
-      {...props}
-    />
-  );
+  return <span data-slot="stepper-description" className={cn("text-xs text-muted-foreground", className)} {...props} />;
 }
 
 export {

@@ -5,10 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DocxViewerPreview } from "@/components/viewers/docx-viewer";
 import { PDFViewer, type PDFViewerHandle, type PDFViewerPageOverlayProps } from "@/components/viewers/pdf-viewer";
 import { PptxViewerPreview } from "@/components/viewers/pptx-viewer";
-import {
-  parseDelimitedText,
-  TabularViewer,
-} from "@/components/viewers/tabular-viewer";
+import { parseDelimitedText, TabularViewer } from "@/components/viewers/tabular-viewer";
 import { XlsxViewerPreview } from "@/components/viewers/xlsx-viewer";
 import { useEmail } from "@/features/emails/api";
 import { EmailViewer } from "@/features/emails/components/email-viewer";
@@ -58,8 +55,7 @@ function filetypeToShikiLanguage(file: FileBrowserItem): BundledLanguage {
  * doesn't re-derive the same "which fetch does this filetype need" logic.
  */
 export function useFileViewerData(file: FileBrowserItem | null, fileUrl?: string) {
-  const isTextViewer =
-    !!file && (TABULAR_TYPES.has(file.filetype) || CODE_TEXT_GROUPS.has(file.filetypeGroup));
+  const isTextViewer = !!file && (TABULAR_TYPES.has(file.filetype) || CODE_TEXT_GROUPS.has(file.filetypeGroup));
   const { data: textContent, isPending: isTextLoading } = useQuery({
     queryKey: ["file-text", fileUrl],
     queryFn: () => fetch(fileUrl as string).then((res) => res.text()),
@@ -195,12 +191,7 @@ export function FileViewerContent({
       if (textContent !== undefined) {
         const parsed = parseDelimitedText(textContent);
         if (parsed.rows.length > 0) {
-          return (
-            <TabularViewer
-              sheets={[{ columns: parsed.columns, rows: parsed.rows }]}
-              className="h-full"
-            />
-          );
+          return <TabularViewer sheets={[{ columns: parsed.columns, rows: parsed.rows }]} className="h-full" />;
         }
       }
     }
@@ -238,13 +229,7 @@ export function FileViewerContent({
 
   if (file.filetypeGroup === "image") {
     if (pageBlocks && file.id) {
-      return (
-        <ImageWithBlocks
-          src={filesService.getPreviewUrl(file.id)}
-          alt={file.filename}
-          {...pageBlocks}
-        />
-      );
+      return <ImageWithBlocks src={filesService.getPreviewUrl(file.id)} alt={file.filename} {...pageBlocks} />;
     }
     if (image) {
       return <ImageViewerContent image={image} overlayBoxes={imageOverlayBoxes} className="h-full" />;
@@ -319,22 +304,12 @@ export function ViewerLoading({ label }: { label: string }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-3 text-muted-foreground h-full">
       <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-primary/70">
-        {label}
-      </span>
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-primary/70">{label}</span>
     </div>
   );
 }
 
-function FileTooLarge({
-  file,
-  fileUrl,
-  maxBytes,
-}: {
-  file: FileBrowserItem;
-  fileUrl: string;
-  maxBytes: number;
-}) {
+function FileTooLarge({ file, fileUrl, maxBytes }: { file: FileBrowserItem; fileUrl: string; maxBytes: number }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-4 text-muted-foreground h-full">
       <TriangleAlert className="h-16 w-16 text-muted-foreground" strokeWidth={1} />

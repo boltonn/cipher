@@ -26,8 +26,7 @@ export const useChatStore = create<ChatStore>()(
       model: DEFAULT_MODEL,
       datasetIds: [],
       autonomy: "guided",
-      setKey: (provider, key) =>
-        set((s) => ({ keys: { ...s.keys, [provider]: key } })),
+      setKey: (provider, key) => set((s) => ({ keys: { ...s.keys, [provider]: key } })),
       setModel: (model) => set({ model }),
       setDatasetIds: (datasetIds) => set({ datasetIds }),
       setAutonomy: (autonomy) => set({ autonomy }),
@@ -59,8 +58,7 @@ export function useChatStoreHydrated() {
 
   useEffect(() => {
     // Check if it already finished or listen to when it finishes
-    const checkHydration = () =>
-      setHydrated(useChatStore.persist.hasHydrated());
+    const checkHydration = () => setHydrated(useChatStore.persist.hasHydrated());
 
     checkHydration();
 

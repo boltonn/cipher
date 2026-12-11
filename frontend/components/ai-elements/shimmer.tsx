@@ -15,22 +15,11 @@ export interface TextShimmerProps {
   spread?: number;
 }
 
-const ShimmerComponent = ({
-  children,
-  as: Component = "p",
-  className,
-  duration = 2,
-  spread = 2,
-}: TextShimmerProps) => {
+const ShimmerComponent = ({ children, as: Component = "p", className, duration = 2, spread = 2 }: TextShimmerProps) => {
   const MotionComponent =
-    (m as unknown as Record<string, React.ComponentType<MotionHTMLProps>>)[
-      Component as string
-    ] ?? m.p;
+    (m as unknown as Record<string, React.ComponentType<MotionHTMLProps>>)[Component as string] ?? m.p;
 
-  const dynamicSpread = useMemo(
-    () => (children?.length ?? 0) * spread,
-    [children, spread]
-  );
+  const dynamicSpread = useMemo(() => (children?.length ?? 0) * spread, [children, spread]);
 
   return (
     <LazyMotion features={domAnimation} strict>
@@ -45,8 +34,7 @@ const ShimmerComponent = ({
         style={
           {
             "--spread": `${dynamicSpread}px`,
-            backgroundImage:
-              "var(--bg), linear-gradient(var(--color-muted-foreground), var(--color-muted-foreground))",
+            backgroundImage: "var(--bg), linear-gradient(var(--color-muted-foreground), var(--color-muted-foreground))",
           } as CSSProperties
         }
         transition={{

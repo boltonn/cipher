@@ -2,14 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PersonAvatar } from "@/features/persons/components/person-avatar";
 import type { Person } from "@/features/persons/types";
 import type { GridSelection } from "@/hooks/use-grid-selection";
@@ -18,18 +11,10 @@ import { BadgeCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 /** Compact row list of people -- the table alternative to the card grid. */
-export function PersonsTable({
-  persons,
-  selection,
-}: {
-  persons: Person[];
-  selection?: GridSelection;
-}) {
+export function PersonsTable({ persons, selection }: { persons: Person[]; selection?: GridSelection }) {
   const router = useRouter();
   const ids = persons.map((p) => p.id);
-  const selectedCount = selection
-    ? ids.filter((id) => selection.selectedIds.has(id)).length
-    : 0;
+  const selectedCount = selection ? ids.filter((id) => selection.selectedIds.has(id)).length : 0;
 
   return (
     <div className="overflow-x-auto rounded-xl border border-border/50">
@@ -40,16 +25,8 @@ export function PersonsTable({
               <TableHead className="w-8">
                 <Checkbox
                   aria-label="Select all people on this page"
-                  checked={
-                    selectedCount === 0
-                      ? false
-                      : selectedCount === ids.length
-                        ? true
-                        : "indeterminate"
-                  }
-                  onCheckedChange={(checked) =>
-                    checked ? selection.selectAll(ids) : selection.clear()
-                  }
+                  checked={selectedCount === 0 ? false : selectedCount === ids.length ? true : "indeterminate"}
+                  onCheckedChange={(checked) => (checked ? selection.selectAll(ids) : selection.clear())}
                 />
               </TableHead>
             )}
@@ -64,9 +41,7 @@ export function PersonsTable({
         <TableBody>
           {persons.map((p) => {
             const aka =
-              p.aliases.length > 0
-                ? `${p.aliases[0]}${p.aliases.length > 1 ? ` +${p.aliases.length - 1}` : ""}`
-                : "—";
+              p.aliases.length > 0 ? `${p.aliases[0]}${p.aliases.length > 1 ? ` +${p.aliases.length - 1}` : ""}` : "—";
             const isSelected = !!selection?.selectedIds.has(p.id);
             return (
               <TableRow
@@ -97,20 +72,14 @@ export function PersonsTable({
                 <TableCell className="font-medium text-foreground">
                   <span className="flex items-center gap-1.5">
                     {p.name || "Unnamed"}
-                    {p.isVerified && (
-                      <BadgeCheck size={13} className="shrink-0 text-primary" />
-                    )}
+                    {p.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                   </span>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{aka}</TableCell>
                 <TableCell className="text-muted-foreground">
-                  {p.dateOfBirth
-                    ? new Date(p.dateOfBirth).toLocaleDateString()
-                    : "—"}
+                  {p.dateOfBirth ? new Date(p.dateOfBirth).toLocaleDateString() : "—"}
                 </TableCell>
-                <TableCell className="capitalize text-muted-foreground">
-                  {humanize(p.source)}
-                </TableCell>
+                <TableCell className="capitalize text-muted-foreground">{humanize(p.source)}</TableCell>
                 <TableCell>
                   {p.tags.length > 0 ? (
                     <span className="flex flex-wrap gap-1">
@@ -124,9 +93,7 @@ export function PersonsTable({
                         </Badge>
                       ))}
                       {p.tags.length > 3 && (
-                        <span className="text-[11px] text-muted-foreground">
-                          +{p.tags.length - 3}
-                        </span>
+                        <span className="text-[11px] text-muted-foreground">+{p.tags.length - 3}</span>
                       )}
                     </span>
                   ) : (

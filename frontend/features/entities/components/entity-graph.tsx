@@ -2,10 +2,7 @@
 
 import { useEntityGraph } from "@/features/entities/hooks/use-entities";
 import { buildGraph } from "@/features/entities/lib/build-graph";
-import type {
-  RelationshipType,
-  TraversalDirection,
-} from "@/features/entities/types";
+import type { RelationshipType, TraversalDirection } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -15,17 +12,14 @@ import { useMemo } from "react";
 // (and its `import "sigma"`) must never be evaluated on the server. Everything
 // above the fold here -- the data fetch, pending/error/empty states -- is
 // SSR-safe; only this chunk is browser-only.
-const EntityGraphCanvas = dynamic(
-  () => import("./entity-graph-canvas").then((m) => m.EntityGraphCanvas),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex items-center justify-center py-16 text-xs text-muted-foreground">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Building graph…
-      </div>
-    ),
-  }
-);
+const EntityGraphCanvas = dynamic(() => import("./entity-graph-canvas").then((m) => m.EntityGraphCanvas), {
+  ssr: false,
+  loading: () => (
+    <div className="flex items-center justify-center py-16 text-xs text-muted-foreground">
+      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Building graph…
+    </div>
+  ),
+});
 
 interface EntityGraphProps {
   focusEntityId: string;
@@ -56,10 +50,7 @@ export function EntityGraph({
     minWeight,
   });
 
-  const built = useMemo(
-    () => (data ? buildGraph(data, focusEntityId) : null),
-    [data, focusEntityId]
-  );
+  const built = useMemo(() => (data ? buildGraph(data, focusEntityId) : null), [data, focusEntityId]);
 
   if (isPending) {
     return (
@@ -71,9 +62,7 @@ export function EntityGraph({
 
   if (isError) {
     return (
-      <p className={cn("py-16 text-center text-xs italic text-muted-foreground", className)}>
-        Graph unavailable.
-      </p>
+      <p className={cn("py-16 text-center text-xs italic text-muted-foreground", className)}>Graph unavailable.</p>
     );
   }
 

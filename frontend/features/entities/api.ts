@@ -53,17 +53,10 @@ const mentionsBaseURL = "/mentions";
 
 export const entitiesService = {
   list: (params: EntitySearchParameters) =>
-    apiClient
-      .get<PaginatedEntitiesResponse>(entitiesBaseURL, { params })
-      .then((res) => res.data),
+    apiClient.get<PaginatedEntitiesResponse>(entitiesBaseURL, { params }).then((res) => res.data),
 
   // GET /entities/search takes plain (snake_case) query params, not a model.
-  search: (opts: {
-    datasetIds: string[];
-    q?: string;
-    selector?: string;
-    limit?: number;
-  }) =>
+  search: (opts: { datasetIds: string[]; q?: string; selector?: string; limit?: number }) =>
     apiClient
       .get<EntitySearchResult[]>(`${entitiesBaseURL}/search`, {
         params: {
@@ -75,8 +68,7 @@ export const entitiesService = {
       })
       .then((res) => res.data),
 
-  getById: (id: string) =>
-    apiClient.get<Entity>(`${entitiesBaseURL}/${id}`).then((res) => res.data),
+  getById: (id: string) => apiClient.get<Entity>(`${entitiesBaseURL}/${id}`).then((res) => res.data),
 
   // Pending relationship suggestions with this entity at either end (family from patronymics, …).
   listRelationshipSuggestions: (entityId: string) =>
@@ -87,10 +79,7 @@ export const entitiesService = {
       .then((res) => res.data),
 
   // Accept (becomes a real edge) or reject; the reviewer comes from the session.
-  resolveRelationshipSuggestion: (
-    id: string,
-    status: "confirmed" | "rejected"
-  ) =>
+  resolveRelationshipSuggestion: (id: string, status: "confirmed" | "rejected") =>
     apiClient
       .post(`${entitiesBaseURL}/relationship-candidates/${id}/resolve`, {
         status,
@@ -106,8 +95,7 @@ export const entitiesService = {
       })
       .then((res) => res.data),
 
-  create: (payload: EntityCreatePayload) =>
-    apiClient.post<Entity>(entitiesBaseURL, payload).then((res) => res.data),
+  create: (payload: EntityCreatePayload) => apiClient.post<Entity>(entitiesBaseURL, payload).then((res) => res.data),
 
   attach: (entityIds: string[], datasetId: string) =>
     apiClient
@@ -118,30 +106,19 @@ export const entitiesService = {
       .then((res) => res.data),
 
   detach: (entityId: string, datasetId: string) =>
-    apiClient
-      .delete(`${entitiesBaseURL}/${entityId}/datasets/${datasetId}`)
-      .then(() => undefined),
+    apiClient.delete(`${entitiesBaseURL}/${entityId}/datasets/${datasetId}`).then(() => undefined),
 
   createGroup: (payload: GroupCreatePayload) =>
-    apiClient
-      .post<GroupCreated>(`${entitiesBaseURL}/groups`, payload)
-      .then((res) => res.data),
+    apiClient.post<GroupCreated>(`${entitiesBaseURL}/groups`, payload).then((res) => res.data),
 
   update: (id: string, payload: EntityUpdatePayload) =>
-    apiClient
-      .patch<Entity>(`${entitiesBaseURL}/${id}`, payload)
-      .then((res) => res.data),
+    apiClient.patch<Entity>(`${entitiesBaseURL}/${id}`, payload).then((res) => res.data),
 
   updateDetail: (id: string, detail: Record<string, unknown>) =>
-    apiClient
-      .patch<EntityDetail>(`${entitiesBaseURL}/${id}/detail`, detail)
-      .then((res) => res.data),
+    apiClient.patch<EntityDetail>(`${entitiesBaseURL}/${id}/detail`, detail).then((res) => res.data),
 
   // Entity-layer registry (relationship types, endpoint constraints, roles).
-  getOntology: () =>
-    apiClient
-      .get<Ontology>(`${entitiesBaseURL}/ontology`)
-      .then((res) => res.data),
+  getOntology: () => apiClient.get<Ontology>(`${entitiesBaseURL}/ontology`).then((res) => res.data),
 
   // Entity / selector counts for a dataset -- the dataset-view breakdown chart.
   getBreakdown: (datasetIds: string[]) =>
@@ -153,55 +130,35 @@ export const entitiesService = {
 
   // ISO-3166-1 alpha-2 regions the phone normalizer accepts (for the selector form).
   listSelectorRegions: () =>
-    apiClient
-      .get<SelectorRegion[]>(`${entitiesBaseURL}/selector-regions`)
-      .then((res) => res.data),
+    apiClient.get<SelectorRegion[]>(`${entitiesBaseURL}/selector-regions`).then((res) => res.data),
 
   // Create-or-reuse a selector node for `rawValue` and link it to this entity
   // with a has_selector edge. Returns the selector plus how many mentions already
   // carry its normalized value.
   attachSelector: (id: string, payload: SelectorLinkPayload) =>
-    apiClient
-      .post<SelectorMention>(`${entitiesBaseURL}/${id}/selectors`, payload)
-      .then((res) => res.data),
+    apiClient.post<SelectorMention>(`${entitiesBaseURL}/${id}/selectors`, payload).then((res) => res.data),
 
   /** Names resolved to an entity, most mentions first, each flagged if it's a curated alias. */
   getStructure: (id: string) =>
-    apiClient
-      .get<OrganizationStructure>(`${entitiesBaseURL}/${id}/structure`)
-      .then((res) => res.data),
+    apiClient.get<OrganizationStructure>(`${entitiesBaseURL}/${id}/structure`).then((res) => res.data),
 
-  getNames: (id: string) =>
-    apiClient
-      .get<ResolvedName[]>(`${entitiesBaseURL}/${id}/names`)
-      .then((res) => res.data),
+  getNames: (id: string) => apiClient.get<ResolvedName[]>(`${entitiesBaseURL}/${id}/names`).then((res) => res.data),
 
   /** The same phone written differently: with or without its country code. */
-  getSamePhone: (id: string) =>
-    apiClient
-      .get<Entity[]>(`${entitiesBaseURL}/${id}/same-phone`)
-      .then((res) => res.data),
+  getSamePhone: (id: string) => apiClient.get<Entity[]>(`${entitiesBaseURL}/${id}/same-phone`).then((res) => res.data),
 
   /** Header usage + current owners of candidate selectors -- the evidence for a proposed link. */
   getSelectorEvidence: (id: string, selectorIds: string[]) =>
     apiClient
-      .get<
-        SelectorEvidence[]
-      >(`${entitiesBaseURL}/${id}/selector-evidence`, { params: { ids: selectorIds } })
+      .get<SelectorEvidence[]>(`${entitiesBaseURL}/${id}/selector-evidence`, { params: { ids: selectorIds } })
       .then((res) => res.data),
 
   /** Manual has_selector edge to an existing selector node (the one its mentions point at). */
   linkSelector: (id: string, selectorId: string) =>
-    apiClient
-      .post(`${entitiesBaseURL}/${id}/selectors/${selectorId}`)
-      .then((res) => res.data),
+    apiClient.post(`${entitiesBaseURL}/${id}/selectors/${selectorId}`).then((res) => res.data),
 
   // Remove the has_selector edge; the selector node itself is left intact.
-  detachSelector: (
-    id: string,
-    selectorId: string,
-    opts?: { ignoreMissing?: boolean }
-  ) =>
+  detachSelector: (id: string, selectorId: string, opts?: { ignoreMissing?: boolean }) =>
     apiClient
       .delete(`${entitiesBaseURL}/${id}/selectors/${selectorId}`, {
         suppressErrorToast: opts?.ignoreMissing,
@@ -227,10 +184,7 @@ export const entitiesService = {
       .then((res) => res.data),
 
   /** Keep a provisional entity as a new canonical one (a person gets its own person page). */
-  promote: (id: string) =>
-    apiClient
-      .post<Entity>(`${entitiesBaseURL}/${id}/promote`)
-      .then((res) => res.data),
+  promote: (id: string) => apiClient.post<Entity>(`${entitiesBaseURL}/${id}/promote`).then((res) => res.data),
 
   /** Bulk Verify -- keep each auto-created entity as a real one. */
   promoteBatch: (entityIds: string[]) =>
@@ -256,9 +210,7 @@ export const entitiesService = {
 
   /** Fold auto-created duplicates into `id`; their names become its aliases. */
   merge: (id: string, sourceIds: string[]) =>
-    apiClient
-      .post<{ merged: number }>(`${entitiesBaseURL}/${id}/merge`, { sourceIds })
-      .then((res) => res.data),
+    apiClient.post<{ merged: number }>(`${entitiesBaseURL}/${id}/merge`, { sourceIds }).then((res) => res.data),
 
   /** Send a resolved name group back to the Resolve queue (aliases untouched). */
   unresolveName: (id: string, normalizedValue: string) =>
@@ -297,16 +249,13 @@ export const entitiesService = {
     }
   ) =>
     apiClient
-      .get<PaginatedRelationshipsResponse>(
-        `${entitiesBaseURL}/${id}/relationships`,
-        {
-          params: {
-            direction: params?.direction ?? "both",
-            relationshipType: params?.relationshipType,
-            limit: params?.limit ?? 100,
-          },
-        }
-      )
+      .get<PaginatedRelationshipsResponse>(`${entitiesBaseURL}/${id}/relationships`, {
+        params: {
+          direction: params?.direction ?? "both",
+          relationshipType: params?.relationshipType,
+          limit: params?.limit ?? 100,
+        },
+      })
       .then((res) => res.data),
 
   // Paginated neighbours of an entity, each with its connecting edge; sortable
@@ -324,19 +273,16 @@ export const entitiesService = {
     }
   ) =>
     apiClient
-      .get<PaginatedRelatedEntitiesResponse>(
-        `${entitiesBaseURL}/${id}/related`,
-        {
-          params: {
-            direction: params?.direction ?? "both",
-            relationshipType: params?.relationshipType,
-            entityType: params?.entityType,
-            sort: params?.sort ?? "weight",
-            limit: params?.limit ?? 25,
-            page: params?.page ?? 1,
-          },
-        }
-      )
+      .get<PaginatedRelatedEntitiesResponse>(`${entitiesBaseURL}/${id}/related`, {
+        params: {
+          direction: params?.direction ?? "both",
+          relationshipType: params?.relationshipType,
+          entityType: params?.entityType,
+          sort: params?.sort ?? "weight",
+          limit: params?.limit ?? 25,
+          page: params?.page ?? 1,
+        },
+      })
       .then((res) => res.data),
 
   getGraph: (
@@ -365,9 +311,7 @@ export const entitiesService = {
           limit: params?.limit ?? 500,
           minWeight: params?.minWeight ?? 0,
           rollUp: params?.rollUp,
-          unrolledIds: params?.unrolledIds?.length
-            ? params.unrolledIds
-            : undefined,
+          unrolledIds: params?.unrolledIds?.length ? params.unrolledIds : undefined,
           includeEvents: params?.includeEvents,
           hideRoleAddresses: params?.hideRoleAddresses,
         },
@@ -386,39 +330,22 @@ export const entitiesService = {
     }
   ) =>
     apiClient
-      .post<EntityRelationship>(
-        `${entitiesBaseURL}/${srcEntityId}/relationships`,
-        {
-          ...payload,
-          srcEntityId,
-          source: payload.source ?? "manual",
-        }
-      )
+      .post<EntityRelationship>(`${entitiesBaseURL}/${srcEntityId}/relationships`, {
+        ...payload,
+        srcEntityId,
+        source: payload.source ?? "manual",
+      })
       .then((res) => res.data),
 
-  listMatches: (params: {
-    datasetIds?: string[];
-    entityId?: string;
-    status?: string;
-    limit?: number;
-    page?: number;
-  }) =>
+  listMatches: (params: { datasetIds?: string[]; entityId?: string; status?: string; limit?: number; page?: number }) =>
     apiClient
       .get<PaginatedEntityMatchesResponse>(`${entitiesBaseURL}/matches`, {
         params,
       })
       .then((res) => res.data),
 
-  resolveMatch: (
-    matchId: string,
-    review: { status: string; reviewNote?: string }
-  ) =>
-    apiClient
-      .post<EntityMatch>(
-        `${entitiesBaseURL}/matches/${matchId}/resolve`,
-        review
-      )
-      .then((res) => res.data),
+  resolveMatch: (matchId: string, review: { status: string; reviewNote?: string }) =>
+    apiClient.post<EntityMatch>(`${entitiesBaseURL}/matches/${matchId}/resolve`, review).then((res) => res.data),
 
   // The grouped resolution review queue: one card per unresolved name, its best
   // candidate plus alternatives, each carrying the per-feature `explanation`.
@@ -433,21 +360,18 @@ export const entitiesService = {
     page?: number;
   }) =>
     apiClient
-      .get<PaginatedEntityMatchGroupsResponse>(
-        `${entitiesBaseURL}/matches/groups`,
-        {
-          params: {
-            datasetIds: params.datasetIds,
-            entityId: params.entityId,
-            status: params.status ?? "pending",
-            minSimilarity: params.minSimilarity,
-            includeProvisionalEntities: params.includeProvisionalEntities,
-            sortBy: params.sortBy ?? "similarityScore",
-            limit: params.limit ?? 25,
-            page: params.page ?? 1,
-          },
-        }
-      )
+      .get<PaginatedEntityMatchGroupsResponse>(`${entitiesBaseURL}/matches/groups`, {
+        params: {
+          datasetIds: params.datasetIds,
+          entityId: params.entityId,
+          status: params.status ?? "pending",
+          minSimilarity: params.minSimilarity,
+          includeProvisionalEntities: params.includeProvisionalEntities,
+          sortBy: params.sortBy ?? "similarityScore",
+          limit: params.limit ?? 25,
+          page: params.page ?? 1,
+        },
+      })
       .then((res) => res.data),
 
   // Confirm / reject many candidates in one transaction (the bulk-annotation path).
@@ -461,11 +385,7 @@ export const entitiesService = {
       .then((res) => res.data),
 
   // "None of these" -- reject every pending candidate for a name group.
-  dismissMatchNameGroup: (body: {
-    datasetId: string;
-    normalizedValue: string;
-    reviewNote?: string;
-  }) =>
+  dismissMatchNameGroup: (body: { datasetId: string; normalizedValue: string; reviewNote?: string }) =>
     apiClient
       .post<{
         rejected: number;
@@ -474,9 +394,7 @@ export const entitiesService = {
 
   // Merge proposals filed against one entity (empty unless it's a provisional stub).
   getEntityMergeCandidates: (entityId: string) =>
-    apiClient
-      .get<EntityMatch[]>(`${entitiesBaseURL}/${entityId}/merge-candidates`)
-      .then((res) => res.data),
+    apiClient.get<EntityMatch[]>(`${entitiesBaseURL}/${entityId}/merge-candidates`).then((res) => res.data),
 };
 
 export const mentionsService = {
@@ -498,17 +416,12 @@ export const mentionsService = {
       .then((res) => res.data),
 
   create: (payload: MentionCreatePayload) =>
-    apiClient
-      .post<Mention>(mentionsBaseURL, { extractor: "manual", ...payload })
-      .then((res) => res.data),
+    apiClient.post<Mention>(mentionsBaseURL, { extractor: "manual", ...payload }).then((res) => res.data),
 
   update: (id: string, payload: MentionUpdatePayload) =>
-    apiClient
-      .patch<Mention>(`${mentionsBaseURL}/${id}`, payload)
-      .then((res) => res.data),
+    apiClient.patch<Mention>(`${mentionsBaseURL}/${id}`, payload).then((res) => res.data),
 
-  delete: (id: string) =>
-    apiClient.delete(`${mentionsBaseURL}/${id}`).then((res) => res.data),
+  delete: (id: string) => apiClient.delete(`${mentionsBaseURL}/${id}`).then((res) => res.data),
 
   getResolution: (id: string) =>
     apiClient
@@ -518,9 +431,7 @@ export const mentionsService = {
       .then((res) => res.data),
 
   resolve: (id: string, payload: MentionResolvePayload) =>
-    apiClient
-      .post<Mention>(`${mentionsBaseURL}/${id}/resolve`, payload)
-      .then((res) => res.data),
+    apiClient.post<Mention>(`${mentionsBaseURL}/${id}/resolve`, payload).then((res) => res.data),
 
   /** The review queue, one row per distinct unresolved name. */
   listUnresolvedNames: (params: {
@@ -536,12 +447,9 @@ export const mentionsService = {
     page?: number;
   }) =>
     apiClient
-      .get<PaginatedUnresolvedNamesResponse>(
-        `${mentionsBaseURL}/unresolved-names`,
-        {
-          params: { limit: 25, page: 1, ...params },
-        }
-      )
+      .get<PaginatedUnresolvedNamesResponse>(`${mentionsBaseURL}/unresolved-names`, {
+        params: { limit: 25, page: 1, ...params },
+      })
       .then((res) => res.data),
 
   resolveNameGroup: (payload: ResolveNameGroupPayload) =>
@@ -554,27 +462,15 @@ export const mentionsService = {
       .then((res) => res.data),
 
   /** Files of one unresolved name, most mentions first, for deciding per file. */
-  listNameGroupFiles: (params: {
-    datasetId: string;
-    normalizedValue: string;
-    limit?: number;
-    page?: number;
-  }) =>
+  listNameGroupFiles: (params: { datasetId: string; normalizedValue: string; limit?: number; page?: number }) =>
     apiClient
-      .get<PaginatedNameGroupFilesResponse>(
-        `${mentionsBaseURL}/unresolved-names/files`,
-        { params: { limit: 10, page: 1, ...params } }
-      )
+      .get<PaginatedNameGroupFilesResponse>(`${mentionsBaseURL}/unresolved-names/files`, {
+        params: { limit: 10, page: 1, ...params },
+      })
       .then((res) => res.data),
 
-  dismissNameGroup: (payload: {
-    datasetId: string;
-    normalizedValue: string;
-    fileIds?: string[];
-  }) =>
-    apiClient
-      .post<{ deleted: number }>(`${mentionsBaseURL}/dismiss-names`, payload)
-      .then((res) => res.data),
+  dismissNameGroup: (payload: { datasetId: string; normalizedValue: string; fileIds?: string[] }) =>
+    apiClient.post<{ deleted: number }>(`${mentionsBaseURL}/dismiss-names`, payload).then((res) => res.data),
 
   resolveNameGroups: (payload: ResolveNameGroupsPayload) =>
     apiClient

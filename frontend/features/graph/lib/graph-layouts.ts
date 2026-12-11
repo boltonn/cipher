@@ -10,12 +10,7 @@ import noverlap from "graphology-layout-noverlap";
  * except `circular` finishes with a Noverlap anti-collision pass (it would bend
  * the ring) so nodes/labels stop overlapping.
  */
-export const LAYOUT_KINDS = [
-  "force",
-  "circular",
-  "circlepack",
-  "scatter",
-] as const;
+export const LAYOUT_KINDS = ["force", "circular", "circlepack", "scatter"] as const;
 export type LayoutKind = (typeof LAYOUT_KINDS)[number];
 
 export const LAYOUT_LABELS: Record<LayoutKind, string> = {

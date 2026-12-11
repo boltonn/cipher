@@ -1,13 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { RelationshipEvidenceList } from "@/features/graph/components/relationship-evidence";
 import {
@@ -51,12 +45,11 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
   const [direction, setDirection] = useState<TraversalDirection>("both");
   const [relType, setRelType] = useState<RelationshipType | "all">("all");
 
-  const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } =
-    useEntityRelatedInfinite(entityId, {
-      sort,
-      direction,
-      relationshipType: relType === "all" ? undefined : relType,
-    });
+  const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } = useEntityRelatedInfinite(entityId, {
+    sort,
+    direction,
+    relationshipType: relType === "all" ? undefined : relType,
+  });
 
   const rows = data?.pages.flatMap((p) => p.data) ?? [];
   const total = data?.pages[0]?.total ?? 0;
@@ -65,11 +58,7 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
     return <Loader2 size={16} className="animate-spin text-muted-foreground" />;
   }
   if (total === 0) {
-    return (
-      <p className="text-[11px] italic text-muted-foreground">
-        No relationships recorded yet.
-      </p>
-    );
+    return <p className="text-[11px] italic text-muted-foreground">No relationships recorded yet.</p>;
   }
 
   return (
@@ -77,10 +66,7 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <Seg options={SORTS} value={sort} onChange={setSort} />
         <Seg options={DIRECTIONS} value={direction} onChange={setDirection} />
-        <Select
-          value={relType}
-          onValueChange={(v) => setRelType(v as RelationshipType | "all")}
-        >
+        <Select value={relType} onValueChange={(v) => setRelType(v as RelationshipType | "all")}>
           <SelectTrigger className="h-7 w-36 bg-muted/40 text-xs">
             <SelectValue />
           </SelectTrigger>
@@ -88,9 +74,7 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
             <SelectItem value="all" className="text-xs">
               All types
             </SelectItem>
-            {RELATIONSHIP_TYPES.filter(
-              (t) => !DERIVED_RELATIONSHIPS.includes(t)
-            ).map((t) => (
+            {RELATIONSHIP_TYPES.filter((t) => !DERIVED_RELATIONSHIPS.includes(t)).map((t) => (
               <SelectItem key={t} value={t} className="text-xs">
                 {humanize(t)}
               </SelectItem>
@@ -104,11 +88,7 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
 
       <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
         {rows.map((r, i) => (
-          <RelatedRow
-            key={`${r.entity.id}-${r.relationshipType}-${i}`}
-            row={r}
-            entityId={entityId}
-          />
+          <RelatedRow key={`${r.entity.id}-${r.relationshipType}-${i}`} row={r} entityId={entityId} />
         ))}
       </ul>
 
@@ -120,9 +100,7 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
             disabled={isFetchingNextPage}
             className="text-xs text-primary"
           >
-            {isFetchingNextPage && (
-              <Loader2 size={12} className="mr-2 animate-spin" />
-            )}
+            {isFetchingNextPage && <Loader2 size={12} className="mr-2 animate-spin" />}
             Load more
           </Button>
         </div>
@@ -131,39 +109,21 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
   );
 }
 
-type RelatedRowData = NonNullable<
-  ReturnType<typeof useEntityRelatedInfinite>["data"]
->["pages"][number]["data"][number];
+type RelatedRowData = NonNullable<ReturnType<typeof useEntityRelatedInfinite>["data"]>["pages"][number]["data"][number];
 
 /** One neighbour; the chevron opens the evidence behind the relationship. */
-function RelatedRow({
-  row: r,
-  entityId,
-}: {
-  row: RelatedRowData;
-  entityId: string;
-}) {
+function RelatedRow({ row: r, entityId }: { row: RelatedRowData; entityId: string }) {
   const [open, setOpen] = useState(false);
   const meta = ENTITY_TYPE_META[r.entity.entityType];
-  const rawRole =
-    typeof r.attributes?.role === "string" ? r.attributes.role : null;
-  const role = rawRole
-    ? r.direction === "in"
-      ? (FAMILY_ROLE_INVERSE[rawRole] ?? rawRole)
-      : rawRole
-    : null;
+  const rawRole = typeof r.attributes?.role === "string" ? r.attributes.role : null;
+  const role = rawRole ? (r.direction === "in" ? (FAMILY_ROLE_INVERSE[rawRole] ?? rawRole) : rawRole) : null;
   const hasEvidence = !DERIVED_RELATIONSHIPS.includes(r.relationshipType);
   return (
     <li>
       <div className="flex items-center transition-colors hover:bg-muted/30">
-        <Link
-          href={`/entities/${r.entity.id}`}
-          className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-xs"
-        >
+        <Link href={`/entities/${r.entity.id}`} className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-xs">
           <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-            {r.entity.displayName}
-          </span>
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{r.entity.displayName}</span>
           <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground">
             {r.direction === "in" ? "← " : ""}
             {role ?? humanize(r.relationshipType)}
@@ -176,12 +136,11 @@ function RelatedRow({
               {r.weight.toLocaleString()}
             </span>
           )}
-          {typeof r.mentionCount === "number" &&
-            r.entity.entityType === "selector" && (
-              <span className="shrink-0 text-[11px] text-muted-foreground">
-                {r.mentionCount.toLocaleString()} mentions
-              </span>
-            )}
+          {typeof r.mentionCount === "number" && r.entity.entityType === "selector" && (
+            <span className="shrink-0 text-[11px] text-muted-foreground">
+              {r.mentionCount.toLocaleString()} mentions
+            </span>
+          )}
         </Link>
         {hasEvidence && (
           <button
@@ -191,10 +150,7 @@ function RelatedRow({
             title="Evidence"
             className="shrink-0 px-2.5 py-2 text-muted-foreground hover:text-foreground"
           >
-            <ChevronDown
-              size={14}
-              className={cn("transition-transform", open && "rotate-180")}
-            />
+            <ChevronDown size={14} className={cn("transition-transform", open && "rotate-180")} />
           </button>
         )}
       </div>
@@ -228,9 +184,7 @@ function Seg<T extends string>({
           onClick={() => onChange(o.value)}
           className={cn(
             "px-2 py-1 text-xs font-medium transition-colors",
-            value === o.value
-              ? "bg-primary/10 text-primary"
-              : "text-muted-foreground hover:text-foreground"
+            value === o.value ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"
           )}
         >
           {o.label}
@@ -253,10 +207,7 @@ function suggestionPhrase(s: RelationshipSuggestion, entityId: string) {
   }
   const relation = `${
     s.relationshipType === "familyOf" && role
-      ? (outgoing ? role : (FAMILY_ROLE_INVERSE[role] ?? role)).replace(
-          "_",
-          " / "
-        )
+      ? (outgoing ? role : (FAMILY_ROLE_INVERSE[role] ?? role)).replace("_", " / ")
       : humanize(s.relationshipType).toLowerCase()
   } of`;
   return {
@@ -275,25 +226,15 @@ export function RelationshipSuggestions({ entityId }: { entityId: string }) {
   return (
     <div className="mb-3 rounded-lg border border-annotation/30 bg-annotation/[0.04] p-3">
       <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium">
-        <Sparkles size={12} className="text-annotation" /> Suggested
-        relationships
+        <Sparkles size={12} className="text-annotation" /> Suggested relationships
       </p>
       <ul className="space-y-1">
         {suggestions.map((s) => {
-          const { relation, otherId, otherName } = suggestionPhrase(
-            s,
-            entityId
-          );
+          const { relation, otherId, otherName } = suggestionPhrase(s, entityId);
           return (
-            <li
-              key={s.id}
-              className="flex flex-wrap items-center gap-2 text-xs"
-            >
+            <li key={s.id} className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-muted-foreground">{relation}</span>
-              <Link
-                href={`/entities/${otherId}`}
-                className="font-medium text-foreground hover:underline"
-              >
+              <Link href={`/entities/${otherId}`} className="font-medium text-foreground hover:underline">
                 {otherName}
               </Link>
               {s.explanation?.reason && (
@@ -306,9 +247,7 @@ export function RelationshipSuggestions({ entityId }: { entityId: string }) {
                   size="sm"
                   disabled={resolve.isPending}
                   className="h-6 gap-1 px-2 text-[11px]"
-                  onClick={() =>
-                    resolve.mutate({ id: s.id, status: "confirmed" })
-                  }
+                  onClick={() => resolve.mutate({ id: s.id, status: "confirmed" })}
                 >
                   <Check size={11} /> Accept
                 </Button>
@@ -317,9 +256,7 @@ export function RelationshipSuggestions({ entityId }: { entityId: string }) {
                   variant="ghost"
                   disabled={resolve.isPending}
                   className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
-                  onClick={() =>
-                    resolve.mutate({ id: s.id, status: "rejected" })
-                  }
+                  onClick={() => resolve.mutate({ id: s.id, status: "rejected" })}
                 >
                   <X size={11} /> Reject
                 </Button>

@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  EyeOff,
-  Focus,
-  Maximize2,
-  Sparkles,
-  Spline,
-  UsersRound,
-  X,
-} from "lucide-react";
+import { EyeOff, Focus, Maximize2, Sparkles, Spline, UsersRound, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 interface GraphSelectionBarProps {
@@ -37,9 +29,7 @@ export function GraphSelectionBar({
 }: GraphSelectionBarProps) {
   return (
     <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-border bg-card/95 p-1 text-xs shadow-xl backdrop-blur-sm">
-      <span className="px-2 font-semibold text-foreground">
-        {count} selected
-      </span>
+      <span className="px-2 font-semibold text-foreground">{count} selected</span>
       <Action icon={Maximize2} onClick={onExpand}>
         Expand
       </Action>

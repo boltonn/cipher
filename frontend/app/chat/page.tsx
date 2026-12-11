@@ -2,11 +2,7 @@
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useAgentConfig } from "@/features/chat/api";
 import { ApiKeyDialog } from "@/features/chat/components/api-key-dialog";
 import { ChatInput } from "@/features/chat/components/chat-input";
@@ -15,16 +11,10 @@ import { RelevantSourcesBar } from "@/features/chat/components/relevant-sources-
 import { sessionChat, useRelevanceJudgments } from "@/features/chat/hooks/use-session-chat";
 import { citationKey, type ChatCitation, type Relevance } from "@/features/chat/types";
 // Import both hooks from your store file
-import {
-  useChatStore,
-  useChatStoreHydrated,
-} from "@/features/chat/hooks/use-chat-store";
+import { useChatStore, useChatStoreHydrated } from "@/features/chat/hooks/use-chat-store";
 import { useFile } from "@/features/files/api";
 import { FileViewerDialog } from "@/features/files/components/file-viewer-dialog";
-import type {
-  FileBrowserItem,
-  FileLocationTarget,
-} from "@/features/files/types";
+import type { FileBrowserItem, FileLocationTarget } from "@/features/files/types";
 import { useModelOptions } from "@/features/chat/hooks/use-model-options";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useChat } from "@ai-sdk/react";
@@ -66,7 +56,10 @@ export default function ChatPage() {
     setJudgments((current) => {
       const { [citationKey(citation)]: _previous, ...rest } = current;
       return relevance
-        ? { ...rest, [citationKey(citation)]: { relevance, displayName: citation.displayName, fileId: citation.fileId } }
+        ? {
+            ...rest,
+            [citationKey(citation)]: { relevance, displayName: citation.displayName, fileId: citation.fileId },
+          }
         : rest;
     });
   const judged = Object.values(judgments);
@@ -82,9 +75,7 @@ export default function ChatPage() {
     if (citation.fileId) setOpenCitation(citation);
   };
   const { data: citationFile } = useFile(openCitation?.fileId);
-  const citationBrowserItem: FileBrowserItem | null = citationFile
-    ? { ...citationFile, type: "file" }
-    : null;
+  const citationBrowserItem: FileBrowserItem | null = citationFile ? { ...citationFile, type: "file" } : null;
   const citationLocationTarget: FileLocationTarget | undefined = openCitation
     ? {
         pageNumber: openCitation.pageNumber,
@@ -98,23 +89,18 @@ export default function ChatPage() {
   // when the server has no key for the selected model.
   const { data: agentConfig } = useAgentConfig();
   const currentProvider = model.split(":")[0];
-  const serverHasKeyForModel =
-    agentConfig?.models.find((m) => m.id === model)?.hasKey ?? false;
+  const serverHasKeyForModel = agentConfig?.models.find((m) => m.id === model)?.hasKey ?? false;
   // The local provider talks to an unauthenticated on-machine server -- no key needed.
-  const clientKey =
-    currentProvider === "local" ? "local" : keys[currentProvider];
+  const clientKey = currentProvider === "local" ? "local" : keys[currentProvider];
   // Block sending only when nobody has a key for this model.
-  const needsClientKey =
-    currentProvider !== "local" && !serverHasKeyForModel && !clientKey;
+  const needsClientKey = currentProvider !== "local" && !serverHasKeyForModel && !clientKey;
   // Send the local key only as a fallback -- when the server has no key for
   // this model. Sending it while the server *does* have one lets a stale
   // browser key silently shadow the working server key (confusing
   // API_KEY_INVALID). Clearing the local key in model settings is the only
   // way back once that happens, so don't send it unless it's actually needed.
   const outgoingApiKey =
-    currentProvider === "local" || serverHasKeyForModel
-      ? undefined
-      : keys[currentProvider] || undefined;
+    currentProvider === "local" || serverHasKeyForModel ? undefined : keys[currentProvider] || undefined;
 
   // This tab's conversation (kept when the page is left); "Continue in chat" from search starts a new
   // one from the question and its AI answer.
@@ -123,26 +109,13 @@ export default function ChatPage() {
     return sessionChat(handoff ? searchConversation(handoff) : undefined);
   });
 
-  const {
-    messages,
-    sendMessage,
-    setMessages,
-    stop,
-    status,
-    error,
-    clearError,
-    addToolOutput,
-  } = useChat({ chat });
+  const { messages, sendMessage, setMessages, stop, status, error, clearError, addToolOutput } = useChat({ chat });
 
   const isLoading = status === "submitted" || status === "streaming";
   const lastMessage = messages[messages.length - 1];
   const lastMessageHasText =
-    lastMessage?.role === "assistant" &&
-    lastMessage.parts.some(
-      (part) => part.type === "text" && part.text.length > 0
-    );
-  const showLoadingIndicator =
-    isLoading && !(status === "streaming" && lastMessageHasText);
+    lastMessage?.role === "assistant" && lastMessage.parts.some((part) => part.type === "text" && part.text.length > 0);
+  const showLoadingIndicator = isLoading && !(status === "streaming" && lastMessageHasText);
 
   const requestOptions = () => ({
     headers: outgoingApiKey ? { "x-api-key": outgoingApiKey } : undefined,
@@ -178,9 +151,7 @@ export default function ChatPage() {
   const handleRegenerate = () => {
     if (needsClientKey) return;
 
-    const lastUserIndex = [...messages]
-      .reverse()
-      .findIndex((m) => m.role === "user");
+    const lastUserIndex = [...messages].reverse().findIndex((m) => m.role === "user");
     if (lastUserIndex === -1) return;
 
     const userMessage = [...messages].reverse()[lastUserIndex];
@@ -209,15 +180,11 @@ export default function ChatPage() {
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-sidebar/85 px-4 backdrop-blur-xl">
         <SidebarTrigger className="h-9 w-9 text-muted-foreground hover:text-primary" />
         <div className="flex flex-col">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Assistant
-          </span>
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Assistant</span>
           <span className="flex items-center gap-1.5 font-mono text-xs text-primary/80">
             <MessageSquareIcon className="h-3 w-3" />
             {labelFor(model)}
-            {datasetIds.length > 0 && (
-              <span className="text-muted-foreground">· scoped</span>
-            )}
+            {datasetIds.length > 0 && <span className="text-muted-foreground">· scoped</span>}
           </span>
         </div>
         {messages.length > 0 && (
@@ -251,8 +218,7 @@ export default function ChatPage() {
           <Alert variant="destructive" className="mb-2 mt-4">
             <AlertDescription className="flex items-center justify-between">
               <span>
-                No API key available for {currentProvider}. Pick a model the
-                server has a key for, or add your own.
+                No API key available for {currentProvider}. Pick a model the server has a key for, or add your own.
               </span>
               <button
                 type="button"
@@ -267,27 +233,17 @@ export default function ChatPage() {
 
         {error &&
           (() => {
-            const { summary, trace } = splitErrorTrace(
-              error.message ?? "Something went wrong."
-            );
+            const { summary, trace } = splitErrorTrace(error.message ?? "Something went wrong.");
             return (
               <Alert variant="destructive" className="mb-2 mt-4">
                 <AlertDescription className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
                     <span>{summary}</span>
                     <div className="flex items-center gap-3 shrink-0 ml-4">
-                      <button
-                        type="button"
-                        onClick={handleRegenerate}
-                        className="underline hover:no-underline text-xs"
-                      >
+                      <button type="button" onClick={handleRegenerate} className="underline hover:no-underline text-xs">
                         Retry
                       </button>
-                      <button
-                        type="button"
-                        onClick={clearError}
-                        className="text-xs opacity-60 hover:opacity-100"
-                      >
+                      <button type="button" onClick={clearError} className="text-xs opacity-60 hover:opacity-100">
                         ✕
                       </button>
                     </div>
@@ -323,10 +279,7 @@ export default function ChatPage() {
           locationTarget={citationLocationTarget}
         />
 
-        <RelevantSourcesBar
-          sources={relevantSources}
-          onClear={() => setJudgments(() => ({}))}
-        />
+        <RelevantSourcesBar sources={relevantSources} onClear={() => setJudgments(() => ({}))} />
         <ChatInput
           status={status}
           onSubmit={handleSubmit}

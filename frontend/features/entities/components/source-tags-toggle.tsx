@@ -26,22 +26,15 @@ export function SourceTagsToggle({
   onChange: (excludeSourceTags: string[] | undefined) => void;
 }) {
   const { data: facets } = useSourceFacets(datasetIds);
-  const present = HIDEABLE_SOURCE_TAGS.filter((tag) =>
-    facets?.sourceTags?.some((facet) => facet.value === tag)
-  );
+  const present = HIDEABLE_SOURCE_TAGS.filter((tag) => facets?.sourceTags?.some((facet) => facet.value === tag));
   if (!present.length) return null;
 
   return (
-    <label
-      className="flex items-center gap-2 text-[11px] text-muted-foreground"
-      title={SOURCE_ORIGIN}
-    >
+    <label className="flex items-center gap-2 text-[11px] text-muted-foreground" title={SOURCE_ORIGIN}>
       <Switch
         size="sm"
         checked={!!value?.length}
-        onCheckedChange={(checked) =>
-          onChange(checked ? HIDEABLE_SOURCE_TAGS : undefined)
-        }
+        onCheckedChange={(checked) => onChange(checked ? HIDEABLE_SOURCE_TAGS : undefined)}
       />
       Hide {present.join(", ")}
     </label>

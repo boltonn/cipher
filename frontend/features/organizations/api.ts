@@ -12,10 +12,7 @@ import type {
 const baseURL = "/entities";
 
 export const organizationsService = {
-  getTree: (id: string) =>
-    apiClient
-      .get<OrganizationTree>(`${baseURL}/${id}/structure/tree`)
-      .then((res) => res.data),
+  getTree: (id: string) => apiClient.get<OrganizationTree>(`${baseURL}/${id}/structure/tree`).then((res) => res.data),
 
   listPeople: (id: string, params: OrganizationPeopleParameters) =>
     apiClient
@@ -25,35 +22,23 @@ export const organizationsService = {
       .then((res) => res.data),
 
   getSuggestions: (id: string) =>
-    apiClient
-      .get<OrganizationSuggestion[]>(`${baseURL}/${id}/structure/suggestions`)
-      .then((res) => res.data),
+    apiClient.get<OrganizationSuggestion[]>(`${baseURL}/${id}/structure/suggestions`).then((res) => res.data),
 
   getEvidence: (candidateId: string) =>
     apiClient
-      .get<
-        RelationshipEvidence[]
-      >(`${baseURL}/relationship-candidates/${candidateId}/evidence`)
+      .get<RelationshipEvidence[]>(`${baseURL}/relationship-candidates/${candidateId}/evidence`)
       .then((res) => res.data),
 
   getNameSuggestions: (id: string) =>
-    apiClient
-      .get<NameSuggestion[]>(`${baseURL}/${id}/structure/name-suggestions`)
-      .then((res) => res.data),
+    apiClient.get<NameSuggestion[]>(`${baseURL}/${id}/structure/name-suggestions`).then((res) => res.data),
 
   getNameSuggestionEvidence: (ids: string[]) =>
     apiClient
-      .get<
-        RelationshipEvidence[]
-      >(`${baseURL}/name-suggestions/evidence`, { params: { ids } })
+      .get<RelationshipEvidence[]>(`${baseURL}/name-suggestions/evidence`, { params: { ids } })
       .then((res) => res.data),
 
   /** Settle both names (attach / create + confirm) and add the edge; the reviewer comes from the session. */
-  acceptNameSuggestion: (
-    suggestion: NameSuggestion,
-    source: NameSuggestionChoice,
-    target: NameSuggestionChoice
-  ) =>
+  acceptNameSuggestion: (suggestion: NameSuggestion, source: NameSuggestionChoice, target: NameSuggestionChoice) =>
     apiClient
       .post(`${baseURL}/name-suggestions/accept`, {
         datasetId: suggestion.datasetId,
@@ -66,9 +51,7 @@ export const organizationsService = {
       .then((res) => res.data),
 
   dismissNameSuggestion: (mentionRelationshipIds: string[]) =>
-    apiClient
-      .post(`${baseURL}/name-suggestions/dismiss`, { mentionRelationshipIds })
-      .then((res) => res.data),
+    apiClient.post(`${baseURL}/name-suggestions/dismiss`, { mentionRelationshipIds }).then((res) => res.data),
 
   /** Accept (promote to a real edge) or reject a suggestion; the reviewer comes from the session. */
   resolveSuggestion: (candidateId: string, status: "confirmed" | "rejected") =>

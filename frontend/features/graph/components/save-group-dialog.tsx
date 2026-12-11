@@ -33,35 +33,17 @@ export interface SaveGroupTarget {
 }
 
 /** Name a set of people and save it as a group (an analyst set) with them as members. */
-export function SaveGroupDialog({
-  target,
-  onClose,
-}: {
-  target: SaveGroupTarget | null;
-  onClose: () => void;
-}) {
+export function SaveGroupDialog({ target, onClose }: { target: SaveGroupTarget | null; onClose: () => void }) {
   return (
     <Dialog open={!!target} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
-        {target && (
-          <SaveGroupForm
-            key={target.defaultName}
-            target={target}
-            onClose={onClose}
-          />
-        )}
+        {target && <SaveGroupForm key={target.defaultName} target={target} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   );
 }
 
-function SaveGroupForm({
-  target,
-  onClose,
-}: {
-  target: SaveGroupTarget;
-  onClose: () => void;
-}) {
+function SaveGroupForm({ target, onClose }: { target: SaveGroupTarget; onClose: () => void }) {
   const router = useRouter();
   const [name, setName] = useState(target.defaultName);
   const [description, setDescription] = useState("");
@@ -80,15 +62,12 @@ function SaveGroupForm({
       {
         onSuccess: ({ entity, memberCount }) => {
           onClose();
-          toast.success(
-            `Saved “${entity.displayName}” with ${memberCount} members`,
-            {
-              action: {
-                label: "Open",
-                onClick: () => router.push(`/entities/${entity.id}`),
-              },
-            }
-          );
+          toast.success(`Saved “${entity.displayName}” with ${memberCount} members`, {
+            action: {
+              label: "Open",
+              onClick: () => router.push(`/entities/${entity.id}`),
+            },
+          });
         },
       }
     );
@@ -100,10 +79,9 @@ function SaveGroupForm({
           <UsersRound size={16} /> Save as group
         </DialogTitle>
         <DialogDescription>
-          {count.toLocaleString()} {count === 1 ? "person" : "people"} from{" "}
-          {target.sourceLabel} become its members. Organizations and addresses
-          aren&apos;t added: only people can be members. Unlike a community, a
-          group stays as you saved it when graph-analytics runs again.
+          {count.toLocaleString()} {count === 1 ? "person" : "people"} from {target.sourceLabel} become its members.
+          Organizations and addresses aren&apos;t added: only people can be members. Unlike a community, a group stays
+          as you saved it when graph-analytics runs again.
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
@@ -129,9 +107,7 @@ function SaveGroupForm({
         {create.isError && (
           <Alert variant="destructive">
             <AlertDescription>
-              {isAxiosError(create.error)
-                ? humanErrorMessage(create.error)
-                : create.error.message}
+              {isAxiosError(create.error) ? humanErrorMessage(create.error) : create.error.message}
             </AlertDescription>
           </Alert>
         )}
@@ -140,11 +116,7 @@ function SaveGroupForm({
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button
-          onClick={save}
-          disabled={!name.trim() || count === 0 || create.isPending}
-          className="gap-1.5"
-        >
+        <Button onClick={save} disabled={!name.trim() || count === 0 || create.isPending} className="gap-1.5">
           {create.isPending && <Loader2 size={14} className="animate-spin" />}
           Save group
         </Button>

@@ -1,10 +1,5 @@
 /** Mirrors `cipher.schemas.graph.ontology.LocationSource`. */
-export type LocationSource =
-  | "nameMention"
-  | "coordinateMention"
-  | "exif"
-  | "geocoded"
-  | "deviceGps";
+export type LocationSource = "nameMention" | "coordinateMention" | "exif" | "geocoded" | "deviceGps";
 
 export interface LocationProperties {
   id: string;
@@ -36,13 +31,7 @@ export interface LocationFeatureCollection {
   features: LocationFeature[];
 }
 
-export const LOCATION_SOURCES: LocationSource[] = [
-  "nameMention",
-  "coordinateMention",
-  "exif",
-  "geocoded",
-  "deviceGps",
-];
+export const LOCATION_SOURCES: LocationSource[] = ["nameMention", "coordinateMention", "exif", "geocoded", "deviceGps"];
 
 /** One object for the whole filter surface, per the app's schema-object convention. */
 export interface LocationFilters {

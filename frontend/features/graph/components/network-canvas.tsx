@@ -1,38 +1,16 @@
 "use client";
 
-import type {
-  GraphNodeType,
-  RelationshipType,
-  SelectorType,
-} from "@/features/entities/types";
-import type {
-  ColorMode,
-  SizeMode,
-} from "@/features/graph/hooks/use-graph-explore";
-import type {
-  BuiltNetwork,
-  EdgeRelationship,
-} from "@/features/graph/lib/build-network";
-import {
-  blendColor,
-  makeHoverRenderer,
-  makeLabelRenderer,
-  resolveColor,
-} from "@/features/graph/lib/canvas-helpers";
+import type { GraphNodeType, RelationshipType, SelectorType } from "@/features/entities/types";
+import type { ColorMode, SizeMode } from "@/features/graph/hooks/use-graph-explore";
+import type { BuiltNetwork, EdgeRelationship } from "@/features/graph/lib/build-network";
+import { blendColor, makeHoverRenderer, makeLabelRenderer, resolveColor } from "@/features/graph/lib/canvas-helpers";
 import { pathEdgeKeys } from "@/features/graph/lib/graph-analytics";
 import { createLiveLayout } from "@/features/graph/lib/graph-layouts";
 import { GRAPH_PROGRAMS } from "@/features/graph/lib/graph-programs";
-import {
-  edgeInWindow,
-  type TimeWindow,
-} from "@/features/graph/lib/time-window";
+import { edgeInWindow, type TimeWindow } from "@/features/graph/lib/time-window";
 import { useTheme } from "@/providers/theme-provider";
 import { downloadAsPNG } from "@sigma/export-image";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Keyboard, Minus, Plus, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Sigma from "sigma";
@@ -59,9 +37,7 @@ const FIT_PADDING = { left: 50, right: 150, top: 50, bottom: 60 };
 const EDGE_PICK_OFFSETS = [0, 2, 4].flatMap((r) =>
   r === 0
     ? [[0, 0]]
-    : [-1, 0, 1]
-        .flatMap((dx) => [-1, 0, 1].map((dy) => [dx * r, dy * r]))
-        .filter(([dx, dy]) => dx || dy)
+    : [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => [dx * r, dy * r])).filter(([dx, dy]) => dx || dy)
 );
 
 export type LabelsMode = "all" | "hover" | "off";
@@ -105,9 +81,7 @@ export interface NetworkCanvasProps {
   onSelect: (id: string | null) => void;
   onToggleMulti: (id: string) => void;
   onSelectEdge: (edge: EdgePick | null) => void;
-  onNodeContextMenu: (
-    payload: { id: string; clientX: number; clientY: number } | null
-  ) => void;
+  onNodeContextMenu: (payload: { id: string; clientX: number; clientY: number } | null) => void;
   onDragEnd: (id: string, pos: { x: number; y: number }) => void;
   /** double-click a node to pull its neighbours */
   onExpand: (id: string) => void;
@@ -135,11 +109,7 @@ interface CanvasState {
   pathEdges: ReadonlySet<string>;
 }
 
-function isNodeVisible(
-  s: CanvasState,
-  node: string,
-  attrs: Record<string, unknown>
-) {
+function isNodeVisible(s: CanvasState, node: string, attrs: Record<string, unknown>) {
   if (s.hiddenIds.has(node) || s.timeHiddenIds.has(node)) return false;
   if (!s.visibleTypes.includes(attrs.entityType as GraphNodeType)) return false;
   const selectorType = attrs.selectorType as SelectorType | null | undefined;
@@ -196,13 +166,7 @@ function revealNode(sigma: Sigma, node: string) {
   const p = sigma.graphToViewport({ x, y });
   const { width, height } = sigma.getDimensions();
   const margin = 40;
-  if (
-    p.x >= margin &&
-    p.x <= width - margin &&
-    p.y >= margin &&
-    p.y <= height - margin
-  )
-    return;
+  if (p.x >= margin && p.x <= width - margin && p.y >= margin && p.y <= height - margin) return;
   sigma.getCamera().animate(sigma.viewportToFramedGraph(p), { duration: 300 });
 }
 
@@ -250,12 +214,9 @@ export function NetworkCanvas({
   const clickedOnCanvasRef = useRef(false);
   // Where the last fit left the camera: if it is still there on a resize, the
   // user hasn't panned or zoomed, so the view is refitted to the new size.
-  const lastFitRef = useRef<{ x: number; y: number; ratio: number } | null>(
-    null
-  );
+  const lastFitRef = useRef<{ x: number; y: number; ratio: number } | null>(null);
   const fit = (sigma: Sigma, animate = true) => {
-    lastFitRef.current =
-      fitVisible(sigma, stateRef.current, animate) ?? lastFitRef.current;
+    lastFitRef.current = fitVisible(sigma, stateRef.current, animate) ?? lastFitRef.current;
   };
 
   const stateRef = useRef<CanvasState>({
@@ -372,15 +333,10 @@ export function NetworkCanvas({
     const edgeColor = blendColor(mutedColor, background, 0.65);
     const dimColor = blendColor(mutedColor, background, 0.22);
     // flattened to rgb(): sigma can't parse the oklch() the token resolves to and paints black
-    const pathColor = blendColor(
-      resolveColor("--primary", "#7c9cff"),
-      background,
-      1
-    );
+    const pathColor = blendColor(resolveColor("--primary", "#7c9cff"), background, 1);
     const { nodeProgramClasses, edgeProgramClasses } = GRAPH_PROGRAMS;
 
-    const nodeVisible = (node: string, attrs: Record<string, unknown>) =>
-      isNodeVisible(stateRef.current, node, attrs);
+    const nodeVisible = (node: string, attrs: Record<string, unknown>) => isNodeVisible(stateRef.current, node, attrs);
 
     const dim = (attrs: Record<string, unknown>) => ({
       ...attrs,
@@ -427,10 +383,7 @@ export function NetworkCanvas({
           s.sizeMode === "importance"
             ? ((data.sizeByImportance as number) ?? data.size)
             : ((data.sizeByDegree as number) ?? data.size);
-        attrs.color =
-          s.colorMode === "community"
-            ? ((data.communityColor as string) ?? data.color)
-            : data.color;
+        attrs.color = s.colorMode === "community" ? ((data.communityColor as string) ?? data.color) : data.color;
 
         if (s.pathIds.length) {
           if (s.pathSet.has(node)) {
@@ -490,20 +443,14 @@ export function NetworkCanvas({
       edgeReducer: (edge, data) => {
         const s = stateRef.current;
         const [src, dst] = graph.extremities(edge);
-        if (
-          !nodeVisible(src, graph.getNodeAttributes(src)) ||
-          !nodeVisible(dst, graph.getNodeAttributes(dst))
-        )
+        if (!nodeVisible(src, graph.getNodeAttributes(src)) || !nodeVisible(dst, graph.getNodeAttributes(dst)))
           return { ...data, hidden: true };
         if (
           s.visibleRelTypes.length &&
-          !(data.relationships as EdgeRelationship[]).some((r) =>
-            s.visibleRelTypes.includes(r.relationshipType)
-          )
+          !(data.relationships as EdgeRelationship[]).some((r) => s.visibleRelTypes.includes(r.relationshipType))
         )
           return { ...data, hidden: true };
-        if (s.timeWindow && !edgeInWindow(data, s.timeWindow))
-          return { ...data, hidden: true };
+        if (s.timeWindow && !edgeInWindow(data, s.timeWindow)) return { ...data, hidden: true };
 
         if (s.pathIds.length) {
           if (s.pathEdges.has(`${src} ${dst}`)) {
@@ -552,8 +499,7 @@ export function NetworkCanvas({
     const container = containerRef.current;
     const rerender = () => renderer.refresh({ skipIndexation: true });
     const setCursor = () => {
-      container.style.cursor =
-        hoveredRef.current || hoveredEdgeRef.current ? "pointer" : "";
+      container.style.cursor = hoveredRef.current || hoveredEdgeRef.current ? "pointer" : "";
     };
     const pick = renderer as unknown as {
       getEdgeAtPoint: (x: number, y: number) => string | null;
@@ -597,10 +543,7 @@ export function NetworkCanvas({
         return;
       }
       const orig = event.original;
-      if (
-        "ctrlKey" in orig &&
-        (orig.ctrlKey || orig.metaKey || orig.shiftKey)
-      ) {
+      if ("ctrlKey" in orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey)) {
         cbRef.current.onToggleMulti(node);
         return;
       }
@@ -654,9 +597,7 @@ export function NetworkCanvas({
         if (hoverTimer) return;
         hoverTimer = window.setTimeout(() => {
           hoverTimer = 0;
-          const edge = hoveredRef.current
-            ? null
-            : edgeNear(pointer.x, pointer.y);
+          const edge = hoveredRef.current ? null : edgeNear(pointer.x, pointer.y);
           if (edge === hoveredEdgeRef.current) return;
           hoveredEdgeRef.current = edge;
           setCursor();
@@ -674,13 +615,11 @@ export function NetworkCanvas({
       event.original.preventDefault();
       event.original.stopPropagation();
       if (!drag.moved) {
-        if (Math.hypot(event.x - drag.x, event.y - drag.y) < DRAG_THRESHOLD)
-          return;
+        if (Math.hypot(event.x - drag.x, event.y - drag.y) < DRAG_THRESHOLD) return;
         drag.moved = true;
         graph.setNodeAttribute(drag.node, "highlighted", true);
         graph.setNodeAttribute(drag.node, "fixed", true);
-        if (!renderer.getCustomBBox())
-          renderer.setCustomBBox(renderer.getBBox());
+        if (!renderer.getCustomBBox()) renderer.setCustomBBox(renderer.getBBox());
       }
       const pos = renderer.viewportToGraph(event);
       graph.setNodeAttribute(drag.node, "x", pos.x);
@@ -702,8 +641,7 @@ export function NetworkCanvas({
     // A release outside the canvas (or one a popup swallowed) must still end the drag.
     window.addEventListener("mouseup", drop);
     const clearHover = () => {
-      if (dragRef.current || (!hoveredRef.current && !hoveredEdgeRef.current))
-        return;
+      if (dragRef.current || (!hoveredRef.current && !hoveredEdgeRef.current)) return;
       hoveredRef.current = null;
       hoveredEdgeRef.current = null;
       setCursor();
@@ -778,20 +716,10 @@ export function NetworkCanvas({
       )}
 
       <div className="absolute left-3 top-3 flex flex-col gap-1">
-        <CanvasButton
-          label="Zoom in"
-          onClick={() =>
-            sigmaRef.current?.getCamera().animatedZoom({ duration: 200 })
-          }
-        >
+        <CanvasButton label="Zoom in" onClick={() => sigmaRef.current?.getCamera().animatedZoom({ duration: 200 })}>
           <Plus size={13} />
         </CanvasButton>
-        <CanvasButton
-          label="Zoom out"
-          onClick={() =>
-            sigmaRef.current?.getCamera().animatedUnzoom({ duration: 200 })
-          }
-        >
+        <CanvasButton label="Zoom out" onClick={() => sigmaRef.current?.getCamera().animatedUnzoom({ duration: 200 })}>
           <Minus size={13} />
         </CanvasButton>
         <CanvasButton
@@ -817,9 +745,7 @@ export function NetworkCanvas({
             </button>
           </PopoverTrigger>
           <PopoverContent side="top" align="start" className="w-80 p-3">
-            <p className="mb-2 text-xs font-semibold text-foreground">
-              Mouse and keyboard
-            </p>
+            <p className="mb-2 text-xs font-semibold text-foreground">Mouse and keyboard</p>
             <dl className="space-y-1.5 text-xs">
               {CONTROLS[controls].map(([keys, action]) => (
                 <div key={keys} className="flex items-baseline gap-3">
@@ -861,15 +787,7 @@ const CONTROLS: Record<"seeds" | "communities", [string, string][]> = {
   ],
 };
 
-function CanvasButton({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
+function CanvasButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"

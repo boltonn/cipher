@@ -15,26 +15,13 @@ interface CommunityLegendProps {
 }
 
 /** Colour key when colouring by community: each named after its best-connected member. */
-export function CommunityLegend({
-  graph,
-  hiddenIds,
-  timeHiddenIds,
-  visibleTypes,
-}: CommunityLegendProps) {
-  const hidden = (node: string) =>
-    hiddenIds.has(node) || timeHiddenIds.has(node);
+export function CommunityLegend({ graph, hiddenIds, timeHiddenIds, visibleTypes }: CommunityLegendProps) {
+  const hidden = (node: string) => hiddenIds.has(node) || timeHiddenIds.has(node);
 
   // Community mode: name each cluster after its best-connected member.
-  const communities = new Map<
-    number,
-    { color: string; count: number; lead: string; leadDegree: number }
-  >();
+  const communities = new Map<number, { color: string; count: number; lead: string; leadDegree: number }>();
   graph.forEachNode((node, attrs) => {
-    if (
-      hidden(node) ||
-      !visibleTypes.includes(attrs.entityType as GraphNodeType)
-    )
-      return;
+    if (hidden(node) || !visibleTypes.includes(attrs.entityType as GraphNodeType)) return;
     const id = (attrs.community as number) ?? 0;
     const degree = graph.degree(node);
     const entry = communities.get(id) ?? {
@@ -50,9 +37,7 @@ export function CommunityLegend({
     }
     communities.set(id, entry);
   });
-  const ranked = [...communities.values()].toSorted(
-    (a, b) => b.count - a.count
-  );
+  const ranked = [...communities.values()].toSorted((a, b) => b.count - a.count);
 
   return (
     <LegendShell>
@@ -64,9 +49,7 @@ export function CommunityLegend({
         </div>
       ))}
       {ranked.length > MAX_COMMUNITIES && (
-        <p className="px-1 text-muted-foreground">
-          +{ranked.length - MAX_COMMUNITIES} smaller
-        </p>
+        <p className="px-1 text-muted-foreground">+{ranked.length - MAX_COMMUNITIES} smaller</p>
       )}
     </LegendShell>
   );
@@ -77,10 +60,5 @@ function LegendShell({ children }: { children: React.ReactNode }) {
 }
 
 function Dot({ color }: { color: string }) {
-  return (
-    <span
-      className="h-2.5 w-2.5 shrink-0 rounded-full"
-      style={{ backgroundColor: color }}
-    />
-  );
+  return <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />;
 }

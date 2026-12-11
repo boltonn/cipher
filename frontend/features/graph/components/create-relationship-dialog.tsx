@@ -15,15 +15,8 @@ import { entitiesService } from "@/features/entities/api";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntity, useOntology } from "@/features/entities/hooks/use-entities";
-import type {
-  EntityType,
-  OntologyRelationship,
-  RelationshipType,
-} from "@/features/entities/types";
-import {
-  ontologyHref,
-  plainDescription,
-} from "@/features/entities/lib/ontology-text";
+import type { EntityType, OntologyRelationship, RelationshipType } from "@/features/entities/types";
+import { ontologyHref, plainDescription } from "@/features/entities/lib/ontology-text";
 import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { cn, humanize } from "@/lib/utils";
 import { useMutation } from "@tanstack/react-query";
@@ -47,10 +40,8 @@ function allowedTypes(
   return relationships
     .filter((spec) => !spec.isLowSignal)
     .flatMap((spec): { spec: OntologyRelationship; reversed: boolean }[] => {
-      if (spec.allowedSrc.includes(src) && spec.allowedDst.includes(dst))
-        return [{ spec, reversed: false }];
-      if (spec.allowedSrc.includes(dst) && spec.allowedDst.includes(src))
-        return [{ spec, reversed: true }];
+      if (spec.allowedSrc.includes(src) && spec.allowedDst.includes(dst)) return [{ spec, reversed: false }];
+      if (spec.allowedSrc.includes(dst) && spec.allowedDst.includes(src)) return [{ spec, reversed: true }];
       return [];
     });
 }
@@ -98,17 +89,13 @@ function CreateRelationshipForm({
   const { data: src } = useEntity(srcId);
   const { data: dst } = useEntity(dstId);
   const { data: ontology } = useOntology();
-  const options =
-    src && dst && ontology
-      ? allowedTypes(ontology.relationships, src.entityType, dst.entityType)
-      : [];
+  const options = src && dst && ontology ? allowedTypes(ontology.relationships, src.entityType, dst.entityType) : [];
   const picked = options.find((o) => o.spec.relationshipType === chosen);
 
   const create = useMutation({
     meta: KNOWLEDGE_MUTATION,
     mutationFn: () => {
-      if (!picked || !srcId || !dstId)
-        throw new Error("Pick both ends and a relationship");
+      if (!picked || !srcId || !dstId) throw new Error("Pick both ends and a relationship");
       const [from, to] = picked.reversed ? [dstId, srcId] : [srcId, dstId];
       return entitiesService.createRelationship(from, {
         dstEntityId: to,
@@ -137,12 +124,7 @@ function CreateRelationshipForm({
       <FieldLabel className="flex items-center gap-1.5">
         {label}
         {type && (
-          <span
-            className={cn(
-              "text-[11px] font-normal",
-              ENTITY_TYPE_META[type].textClass
-            )}
-          >
+          <span className={cn("text-[11px] font-normal", ENTITY_TYPE_META[type].textClass)}>
             {ENTITY_TYPE_META[type].label.toLowerCase()}
           </span>
         )}
@@ -169,26 +151,16 @@ function CreateRelationshipForm({
         </DialogTitle>
         <DialogDescription>
           Only the relationships the{" "}
-          <Link
-            href={ontologyHref()}
-            target="_blank"
-            className="text-primary hover:underline"
-          >
+          <Link href={ontologyHref()} target="_blank" className="text-primary hover:underline">
             ontology
           </Link>{" "}
-          allows between these two kinds of entity are offered. It is saved as
-          yours (manual).
+          allows between these two kinds of entity are offered. It is saved as yours (manual).
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
         {end("From", srcId, src?.displayName, src?.entityType, setSrcId)}
         <div className="flex justify-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={swap}
-            className="h-7 gap-1.5 text-xs"
-          >
+          <Button variant="ghost" size="sm" onClick={swap} className="h-7 gap-1.5 text-xs">
             <ArrowDownUp size={12} /> Swap
           </Button>
         </div>
@@ -199,8 +171,7 @@ function CreateRelationshipForm({
             <FieldLabel>Relationship</FieldLabel>
             {options.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                No relationship is allowed between a{" "}
-                {ENTITY_TYPE_META[src.entityType].label.toLowerCase()} and a{" "}
+                No relationship is allowed between a {ENTITY_TYPE_META[src.entityType].label.toLowerCase()} and a{" "}
                 {ENTITY_TYPE_META[dst.entityType].label.toLowerCase()}.
               </p>
             ) : (
@@ -239,9 +210,7 @@ function CreateRelationshipForm({
         )}
         {picked && picked.spec.roles.length > 0 && (
           <Field>
-            <FieldLabel>
-              Role of {picked.reversed ? dst?.displayName : src?.displayName}
-            </FieldLabel>
+            <FieldLabel>Role of {picked.reversed ? dst?.displayName : src?.displayName}</FieldLabel>
             <div className="flex flex-wrap gap-1.5">
               {picked.spec.roles.map((r) => (
                 <button
@@ -266,9 +235,7 @@ function CreateRelationshipForm({
           <Alert variant="destructive">
             <AlertDescription>
               {isAxiosError(create.error)
-                ? String(
-                    create.error.response?.data?.detail ?? create.error.message
-                  )
+                ? String(create.error.response?.data?.detail ?? create.error.message)
                 : create.error.message}
             </AlertDescription>
           </Alert>
@@ -278,11 +245,7 @@ function CreateRelationshipForm({
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button
-          onClick={() => create.mutate()}
-          disabled={!picked || create.isPending}
-          className="gap-1.5"
-        >
+        <Button onClick={() => create.mutate()} disabled={!picked || create.isPending} className="gap-1.5">
           {create.isPending && <Loader2 size={14} className="animate-spin" />}
           Add relationship
         </Button>

@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  Autocomplete,
-  AutocompleteContent,
-  AutocompleteInput,
-  AutocompleteItem,
-} from "@/components/ui/autocomplete";
+import { Autocomplete, AutocompleteContent, AutocompleteInput, AutocompleteItem } from "@/components/ui/autocomplete";
 import { Button } from "@/components/ui/button";
 import { useTagFiles } from "@/features/files/api";
 import { useTagNames } from "@/features/tags/hooks/use-tag-names";

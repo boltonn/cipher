@@ -48,7 +48,10 @@ export function DeckWorkspace({ deck }: { deck: Dataset }) {
     <div className="relative mx-auto max-w-400 px-6 pb-20 pt-5">
       <PageHeader>
         <div className="flex flex-col">
-          <Link href="/datasets" className="text-xs font-medium text-muted-foreground transition-colors hover:text-primary">
+          <Link
+            href="/datasets"
+            className="text-xs font-medium text-muted-foreground transition-colors hover:text-primary"
+          >
             Registry
           </Link>
           <span className="font-mono text-xs text-primary/80">{deck.name}</span>
@@ -64,7 +67,10 @@ export function DeckWorkspace({ deck }: { deck: Dataset }) {
               Deck
             </Badge>
             {deck.isOpen && (
-              <Badge variant="outline" className="h-6 gap-1 border-border bg-muted/40 px-2 text-xs text-muted-foreground">
+              <Badge
+                variant="outline"
+                className="h-6 gap-1 border-border bg-muted/40 px-2 text-xs text-muted-foreground"
+              >
                 <Globe size={12} /> Open to everyone
               </Badge>
             )}
@@ -186,7 +192,9 @@ function DeckRow({ entity, deckId, canEdit }: { entity: Entity; deckId: string; 
             size="icon"
             aria-label={`Remove ${entity.displayName} from this deck`}
             disabled={detach.isPending || others === 0}
-            title={others === 0 ? "Its only dataset -- it would be hidden from everyone but admins" : "Remove from this deck"}
+            title={
+              others === 0 ? "Its only dataset -- it would be hidden from everyone but admins" : "Remove from this deck"
+            }
             onClick={() => detach.mutate(deckId)}
             className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           >

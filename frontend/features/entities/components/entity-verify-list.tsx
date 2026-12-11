@@ -15,11 +15,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
@@ -31,22 +27,9 @@ import {
   useResolveMatch,
   useRetypeEntities,
 } from "@/features/entities/hooks/use-entity-matches";
-import type {
-  EntityListItem,
-  EntityType,
-  MergeSuggestion,
-} from "@/features/entities/types";
+import type { EntityListItem, EntityType, MergeSuggestion } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
-import {
-  BadgeCheck,
-  ChevronDown,
-  GitMerge,
-  Loader2,
-  Pencil,
-  Search,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { BadgeCheck, ChevronDown, GitMerge, Loader2, Pencil, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -86,8 +69,7 @@ export function EntityVerifyList({ datasetIds }: { datasetIds: string[] }) {
   const entities = data?.data ?? [];
   const [selected, setSelected] = useState<Record<string, EntityListItem>>({});
   const selectedList = Object.values(selected);
-  const allOnPage =
-    entities.length > 0 && entities.every((e) => selected[e.id]);
+  const allOnPage = entities.length > 0 && entities.every((e) => selected[e.id]);
   const someOnPage = entities.some((e) => selected[e.id]);
   const clearSelection = () => setSelected({});
   const toggle = (entity: EntityListItem, checked: boolean) =>
@@ -110,12 +92,10 @@ export function EntityVerifyList({ datasetIds }: { datasetIds: string[] }) {
   return (
     <div className="space-y-3">
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        <b>Auto-created entities</b> were made by the resolver for names that
-        matched nothing. Check the big ones before resolving more names to them:{" "}
-        <b>Verify</b> keeps it as a real entity, <b>Edit</b> fixes its name, and
-        a <b>merge</b> folds a duplicate (e.g. “Dell Inc” into “Dell”) into the
-        entity it repeats. Tick rows to <b>Verify</b> or <b>Merge</b> several at
-        once — search “Dell” to gather its variants.
+        <b>Auto-created entities</b> were made by the resolver for names that matched nothing. Check the big ones before
+        resolving more names to them: <b>Verify</b> keeps it as a real entity, <b>Edit</b> fixes its name, and a{" "}
+        <b>merge</b> folds a duplicate (e.g. “Dell Inc” into “Dell”) into the entity it repeats. Tick rows to{" "}
+        <b>Verify</b> or <b>Merge</b> several at once — search “Dell” to gather its variants.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -161,11 +141,7 @@ export function EntityVerifyList({ datasetIds }: { datasetIds: string[] }) {
       </div>
 
       {selectedList.length > 0 && (
-        <SelectionBar
-          selected={selectedList}
-          datasetIds={datasetIds}
-          onDone={clearSelection}
-        />
+        <SelectionBar selected={selectedList} datasetIds={datasetIds} onDone={clearSelection} />
       )}
 
       {isPending ? (
@@ -174,18 +150,14 @@ export function EntityVerifyList({ datasetIds }: { datasetIds: string[] }) {
         </div>
       ) : entities.length === 0 ? (
         <p className="py-10 text-center text-xs italic text-muted-foreground">
-          {query || entityType
-            ? "No auto-created entities match."
-            : "Nothing to verify — no auto-created entities."}
+          {query || entityType ? "No auto-created entities match." : "Nothing to verify — no auto-created entities."}
         </p>
       ) : (
         <>
           <ul className="divide-y divide-border/60 rounded-xl border border-border">
             <li className="flex items-center gap-3 bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
               <Checkbox
-                checked={
-                  allOnPage ? true : someOnPage ? "indeterminate" : false
-                }
+                checked={allOnPage ? true : someOnPage ? "indeterminate" : false}
                 onCheckedChange={(checked) => togglePage(checked === true)}
                 aria-label="Select all on this page"
               />
@@ -241,16 +213,8 @@ function SelectionBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-[11px]">
-      <b className="text-foreground">
-        {selected.length.toLocaleString()} selected
-      </b>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-6 gap-1 px-2 text-[11px]"
-        onClick={onDone}
-        disabled={busy}
-      >
+      <b className="text-foreground">{selected.length.toLocaleString()} selected</b>
+      <Button size="sm" variant="ghost" className="h-6 gap-1 px-2 text-[11px]" onClick={onDone} disabled={busy}>
         <X size={11} /> Clear
       </Button>
       <div className="ml-auto flex items-center gap-1.5">
@@ -261,22 +225,14 @@ function SelectionBar({
               variant="outline"
               disabled={busy || !mergeType}
               className="h-7 gap-1 text-[11px]"
-              title={
-                mergeType
-                  ? "Fold the selected entities into one"
-                  : "Select entities of one type to merge"
-              }
+              title={mergeType ? "Fold the selected entities into one" : "Select entities of one type to merge"}
             >
               <GitMerge size={12} /> Merge {selected.length}…
             </Button>
           </PopoverTrigger>
-          <PopoverContent
-            className="w-80 space-y-2 border-border bg-popover p-3 text-xs"
-            align="end"
-          >
+          <PopoverContent className="w-80 space-y-2 border-border bg-popover p-3 text-xs" align="end">
             <p className="text-[11px] text-muted-foreground">
-              Keep which one? The others fold into it — their mentions move over
-              and their names become aliases.
+              Keep which one? The others fold into it — their mentions move over and their names become aliases.
             </p>
             <ul className="max-h-48 space-y-1 overflow-y-auto">
               {[...selected]
@@ -288,9 +244,7 @@ function SelectionBar({
                       className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-muted"
                       onClick={() => mergeInto(e.id, e.displayName)}
                     >
-                      <span className="flex-1 truncate font-medium">
-                        {e.displayName}
-                      </span>
+                      <span className="flex-1 truncate font-medium">{e.displayName}</span>
                       <span className="shrink-0 text-[11px] text-muted-foreground">
                         {e.mentionCount.toLocaleString()} mentions
                       </span>
@@ -300,9 +254,7 @@ function SelectionBar({
             </ul>
             {mergeType && (
               <div className="space-y-1 border-t border-border/60 pt-2">
-                <p className="text-[11px] text-muted-foreground">
-                  Or merge all into an existing entity
-                </p>
+                <p className="text-[11px] text-muted-foreground">Or merge all into an existing entity</p>
                 <EntityPicker
                   datasetIds={datasetIds}
                   entityTypes={[mergeType]}
@@ -314,12 +266,7 @@ function SelectionBar({
           </PopoverContent>
         </Popover>
         <ChangeTypeMenu entities={selected} onDone={onDone}>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            className="h-7 gap-1 text-[11px]"
-          >
+          <Button size="sm" variant="outline" disabled={busy} className="h-7 gap-1 text-[11px]">
             Change type <ChevronDown size={12} />
           </Button>
         </ChangeTypeMenu>
@@ -330,8 +277,7 @@ function SelectionBar({
             verify.mutate(
               selected.map((e) => e.id),
               {
-                onSuccess: ({ promoted }) =>
-                  toast.success(`Verified ${promoted.toLocaleString()}`),
+                onSuccess: ({ promoted }) => toast.success(`Verified ${promoted.toLocaleString()}`),
               }
             )
           }
@@ -366,12 +312,8 @@ function ChangeTypeMenu({
         {children}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="text-xs">
-        <DropdownMenuLabel className="text-[11px] text-muted-foreground">
-          Change type to
-        </DropdownMenuLabel>
-        {RETYPE_TARGETS.filter(
-          (type) => !(current.size === 1 && current.has(type))
-        ).map((type) => {
+        <DropdownMenuLabel className="text-[11px] text-muted-foreground">Change type to</DropdownMenuLabel>
+        {RETYPE_TARGETS.filter((type) => !(current.size === 1 && current.has(type))).map((type) => {
           const { Icon, label, textClass } = ENTITY_TYPE_META[type];
           return (
             <DropdownMenuItem
@@ -418,29 +360,15 @@ function VerifyRow({
   const meta = ENTITY_TYPE_META[entity.entityType];
 
   return (
-    <li
-      className={cn(
-        "flex flex-wrap items-center gap-x-3 gap-y-1.5 p-3",
-        checked && "bg-primary/5"
-      )}
-    >
+    <li className={cn("flex flex-wrap items-center gap-x-3 gap-y-1.5 p-3", checked && "bg-primary/5")}>
       <Checkbox
         checked={checked}
         onCheckedChange={(value) => onCheckedChange(value === true)}
         aria-label={`Select ${entity.displayName}`}
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
-        {meta?.Icon && (
-          <meta.Icon
-            size={13}
-            className={cn("shrink-0", meta.textClass)}
-            aria-hidden
-          />
-        )}
-        <Link
-          href={`/entities/${entity.id}`}
-          className="truncate font-medium text-foreground hover:underline"
-        >
+        {meta?.Icon && <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} aria-hidden />}
+        <Link href={`/entities/${entity.id}`} className="truncate font-medium text-foreground hover:underline">
           {entity.displayName}
         </Link>
         <ChangeTypeMenu entities={[entity]}>
@@ -457,19 +385,13 @@ function VerifyRow({
         </span>
         <span className="shrink-0 text-[11px] text-muted-foreground">
           {entity.mentionCount.toLocaleString()} mention
-          {entity.mentionCount === 1 ? "" : "s"} ·{" "}
-          {entity.fileCount.toLocaleString()} file
+          {entity.mentionCount === 1 ? "" : "s"} · {entity.fileCount.toLocaleString()} file
           {entity.fileCount === 1 ? "" : "s"}
         </span>
         {entity.isCorrespondent && <CorrespondentBadge />}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <Button
-          asChild
-          size="sm"
-          variant="outline"
-          className="h-7 gap-1 text-[11px]"
-        >
+        <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-[11px]">
           <Link href={`/entities/${entity.id}`}>
             <Pencil size={12} /> Edit
           </Link>
@@ -488,16 +410,9 @@ function VerifyRow({
         <ul className="basis-full space-y-1 pl-7">
           {entity.mergeSuggestions!.map((suggestion) =>
             suggestion.entityType === entity.entityType ? (
-              <MergeSuggestionRow
-                key={suggestion.matchId}
-                suggestion={suggestion}
-              />
+              <MergeSuggestionRow key={suggestion.matchId} suggestion={suggestion} />
             ) : (
-              <TypeDisagreementRow
-                key={suggestion.matchId}
-                entity={entity}
-                suggestion={suggestion}
-              />
+              <TypeDisagreementRow key={suggestion.matchId} entity={entity} suggestion={suggestion} />
             )
           )}
         </ul>
@@ -506,31 +421,22 @@ function VerifyRow({
   );
 }
 
-const withArticle = (word: string) =>
-  `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
+const withArticle = (word: string) => `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
 
 /**
  * Same name minted as two types (`T F Wexley` the person and the organization): pick the
  * type and the two become one entity of it; "Both" keeps them apart. A verified other
  * entity keeps its type -- change it on its own page.
  */
-function TypeDisagreementRow({
-  entity,
-  suggestion,
-}: {
-  entity: EntityListItem;
-  suggestion: MergeSuggestion;
-}) {
+function TypeDisagreementRow({ entity, suggestion }: { entity: EntityListItem; suggestion: MergeSuggestion }) {
   const pick = usePickEntityType();
   const decide = useResolveMatch();
   const busy = pick.isPending || decide.isPending;
   const other = { id: suggestion.entityId, entityType: suggestion.entityType };
-  const label = (type: EntityType) =>
-    ENTITY_TYPE_META[type]?.label.toLowerCase() ?? type;
+  const label = (type: EntityType) => ENTITY_TYPE_META[type]?.label.toLowerCase() ?? type;
 
   const choose = (entityType: EntityType) => {
-    const keepOther =
-      !suggestion.entityIsProvisional || other.entityType === entityType;
+    const keepOther = !suggestion.entityIsProvisional || other.entityType === entityType;
     pick.mutate(
       {
         targetId: keepOther ? other.id : entity.id,
@@ -538,8 +444,7 @@ function TypeDisagreementRow({
         entityType,
       },
       {
-        onSuccess: () =>
-          toast.success(`${entity.displayName} is one ${label(entityType)}`),
+        onSuccess: () => toast.success(`${entity.displayName} is one ${label(entityType)}`),
         onError: () => toast.error("Couldn't change the type"),
       }
     );
@@ -550,10 +455,7 @@ function TypeDisagreementRow({
       <GitMerge size={11} className="shrink-0 text-annotation" />
       <span>
         Also auto-created as{" "}
-        <Link
-          href={`/entities/${suggestion.entityId}`}
-          className="font-medium text-foreground hover:underline"
-        >
+        <Link href={`/entities/${suggestion.entityId}`} className="font-medium text-foreground hover:underline">
           {withArticle(label(suggestion.entityType))}
         </Link>
         {!suggestion.entityIsProvisional && " (verified)"} — which is it?
@@ -561,8 +463,7 @@ function TypeDisagreementRow({
       <span className="ml-auto flex items-center gap-1">
         {[entity.entityType, suggestion.entityType].map((type) => {
           const meta = ENTITY_TYPE_META[type];
-          const locked =
-            !suggestion.entityIsProvisional && type !== suggestion.entityType;
+          const locked = !suggestion.entityIsProvisional && type !== suggestion.entityType;
           return (
             <Button
               key={type}
@@ -587,9 +488,7 @@ function TypeDisagreementRow({
           variant="ghost"
           disabled={busy}
           className="h-6 px-2 text-[11px] text-muted-foreground"
-          onClick={() =>
-            decide.mutate({ matchId: suggestion.matchId, status: "rejected" })
-          }
+          onClick={() => decide.mutate({ matchId: suggestion.matchId, status: "rejected" })}
           title="Two different things that share a name"
         >
           Both
@@ -614,17 +513,10 @@ function MergeSuggestionRow({ suggestion }: { suggestion: MergeSuggestion }) {
         {meta?.Icon && <meta.Icon size={11} className={meta.textClass} />}
         {suggestion.entityName}
       </Link>
-      {suggestion.entityIsProvisional && (
-        <span className="text-muted-foreground/70">(auto-created)</span>
-      )}
-      <span className="tabular-nums">
-        {Math.round(suggestion.similarityScore * 100)}%
-      </span>
+      {suggestion.entityIsProvisional && <span className="text-muted-foreground/70">(auto-created)</span>}
+      <span className="tabular-nums">{Math.round(suggestion.similarityScore * 100)}%</span>
       {suggestion.reasons.map((reason) => (
-        <span
-          key={reason}
-          className="rounded-full border border-annotation/40 px-1.5 text-annotation"
-        >
+        <span key={reason} className="rounded-full border border-annotation/40 px-1.5 text-annotation">
           {reason}
         </span>
       ))}
@@ -633,9 +525,7 @@ function MergeSuggestionRow({ suggestion }: { suggestion: MergeSuggestion }) {
           size="sm"
           disabled={decide.isPending}
           className="h-6 gap-1 px-2 text-[11px]"
-          onClick={() =>
-            decide.mutate({ matchId: suggestion.matchId, status: "confirmed" })
-          }
+          onClick={() => decide.mutate({ matchId: suggestion.matchId, status: "confirmed" })}
           title="Fold this entity into it: mentions, links and reviews move over; its name becomes an alias"
         >
           <GitMerge size={11} /> Merge
@@ -645,9 +535,7 @@ function MergeSuggestionRow({ suggestion }: { suggestion: MergeSuggestion }) {
           variant="ghost"
           disabled={decide.isPending}
           className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
-          onClick={() =>
-            decide.mutate({ matchId: suggestion.matchId, status: "rejected" })
-          }
+          onClick={() => decide.mutate({ matchId: suggestion.matchId, status: "rejected" })}
         >
           <X size={11} /> Keep apart
         </Button>

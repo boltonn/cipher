@@ -101,7 +101,13 @@ const TOOL_DETAILS: Record<string, (input: Record<string, unknown>, output: unkn
     [str(input.entity_id), str(input.relationship_type)].filter(Boolean).join(" · ") || undefined,
   browse_folders: (input) => str(input.path),
   find_files: (input) =>
-    [str(input.name), str(input.folder), str(input.filetype_group), describeIds(input.extensions), describeFilters(input)]
+    [
+      str(input.name),
+      str(input.folder),
+      str(input.filetype_group),
+      describeIds(input.extensions),
+      describeFilters(input),
+    ]
       .filter(Boolean)
       .join(" · ") || undefined,
   find_events: (input) =>

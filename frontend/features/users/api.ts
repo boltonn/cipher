@@ -1,12 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 import type { PaginatedResponse } from "@/types/common";
-import type {
-  User,
-  UserCreate,
-  UserDatasetsUpdate,
-  UsersRequest,
-  UserUpdate,
-} from "./types";
+import type { User, UserCreate, UserDatasetsUpdate, UsersRequest, UserUpdate } from "./types";
 
 export const userService = {
   /** The signed-in user (the seeded Dev Admin in development). */
@@ -22,16 +16,10 @@ export const userService = {
   },
 
   // --- admin only (/admin) ---
-  list: async (
-    request: UsersRequest,
-    page: number
-  ): Promise<PaginatedResponse<User>> => {
-    const { data } = await apiClient.get<PaginatedResponse<User>>(
-      "/admin/users",
-      {
-        params: { ...request, page },
-      }
-    );
+  list: async (request: UsersRequest, page: number): Promise<PaginatedResponse<User>> => {
+    const { data } = await apiClient.get<PaginatedResponse<User>>("/admin/users", {
+      params: { ...request, page },
+    });
     return data;
   },
   create: async (payload: UserCreate): Promise<User> => {
@@ -46,19 +34,11 @@ export const userService = {
     await apiClient.delete(`/admin/users/${id}`);
   },
   getDatasetIds: async (id: string): Promise<string[]> => {
-    const { data } = await apiClient.get<string[]>(
-      `/admin/users/${id}/datasets`
-    );
+    const { data } = await apiClient.get<string[]>(`/admin/users/${id}/datasets`);
     return data;
   },
-  setDatasetIds: async (
-    id: string,
-    payload: UserDatasetsUpdate
-  ): Promise<string[]> => {
-    const { data } = await apiClient.put<string[]>(
-      `/admin/users/${id}/datasets`,
-      payload
-    );
+  setDatasetIds: async (id: string, payload: UserDatasetsUpdate): Promise<string[]> => {
+    const { data } = await apiClient.put<string[]>(`/admin/users/${id}/datasets`, payload);
     return data;
   },
 };

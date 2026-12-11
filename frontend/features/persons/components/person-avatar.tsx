@@ -34,11 +34,7 @@ export function PersonAvatar({ person, size = "md", className }: PersonAvatarPro
     >
       {primaryFace ? (
         // eslint-disable-next-line @next/next/no-img-element -- tiny same-origin avatar, server already crops/downscales
-        <img
-          src={facesService.getFaceThumbnailUrl(primaryFace.id)}
-          alt=""
-          className="h-full w-full object-cover"
-        />
+        <img src={facesService.getFaceThumbnailUrl(primaryFace.id)} alt="" className="h-full w-full object-cover" />
       ) : person.name ? (
         person.name[0].toUpperCase()
       ) : (

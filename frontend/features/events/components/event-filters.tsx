@@ -1,49 +1,17 @@
 "use client";
 
 import { DateRangePicker } from "@/components/date-range-picker";
-import {
-  Autocomplete,
-  AutocompleteContent,
-  AutocompleteInput,
-  AutocompleteItem,
-} from "@/components/ui/autocomplete";
+import { Autocomplete, AutocompleteContent, AutocompleteInput, AutocompleteItem } from "@/components/ui/autocomplete";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useEventCategoryOptions } from "@/features/events/api";
 import { EventLinkFilter } from "@/features/events/components/event-link-filter";
 import { EVENT_TYPE_META } from "@/features/events/components/event-type-meta";
-import {
-  EVENT_STATUSES,
-  EVENT_TYPES,
-  type EventFilters,
-  type EventLinkPick,
-} from "@/features/events/types";
+import { EVENT_STATUSES, EVENT_TYPES, type EventFilters, type EventLinkPick } from "@/features/events/types";
 import { ActiveFilters, type ActiveFilter } from "@/components/active-filters";
 import { format, parseISO } from "date-fns";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
-  BadgeCheck,
-  CalendarRange,
-  CircleDot,
-  Info,
-  MapPin,
-  Plus,
-  Search,
-  Tag,
-  Users,
-  X,
-} from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { BadgeCheck, CalendarRange, CircleDot, Info, MapPin, Plus, Search, Tag, Users, X } from "lucide-react";
 import { useState } from "react";
 
 const ALL = "__all__";
@@ -69,8 +37,7 @@ export function EventFiltersBar({
   datasetIds,
   showDateRange = true,
 }: EventFiltersBarProps) {
-  const set = (patch: Partial<EventFilters>) =>
-    onChange({ ...value, ...patch });
+  const set = (patch: Partial<EventFilters>) => onChange({ ...value, ...patch });
   const typeMeta = value.eventType ? EVENT_TYPE_META[value.eventType] : null;
   const chips: (ActiveFilter | false)[] = [
     !!query &&
@@ -133,8 +100,7 @@ export function EventFiltersBar({
           onValueChange={(v) =>
             onChange({
               ...value,
-              eventType:
-                v === ALL ? undefined : (v as EventFilters["eventType"]),
+              eventType: v === ALL ? undefined : (v as EventFilters["eventType"]),
             })
           }
         >
@@ -200,9 +166,7 @@ export function EventFiltersBar({
         </Select>
 
         <Select
-          value={
-            value.isVerified == null ? ALL : value.isVerified ? "yes" : "no"
-          }
+          value={value.isVerified == null ? ALL : value.isVerified ? "yes" : "no"}
           onValueChange={(v) =>
             onChange({
               ...value,
@@ -235,16 +199,11 @@ export function EventFiltersBar({
         {showDateRange && (
           <DateRangePicker
             value={{ from: value.dateFrom, to: value.dateTo }}
-            onChange={(range) =>
-              onChange({ ...value, dateFrom: range.from, dateTo: range.to })
-            }
+            onChange={(range) => onChange({ ...value, dateFrom: range.from, dateTo: range.to })}
           />
         )}
       </div>
-      <ActiveFilters
-        filters={chips.filter((c) => c !== false)}
-        onClearAll={onClear}
-      />
+      <ActiveFilters filters={chips.filter((c) => c !== false)} onClearAll={onClear} />
     </div>
   );
 }
@@ -317,9 +276,7 @@ function SourceLabelFilter({
             Source label
           </Button>
         </TooltipTrigger>
-        <TooltipContent className="max-w-64">
-          {SOURCE_LABEL_HELP}
-        </TooltipContent>
+        <TooltipContent className="max-w-64">{SOURCE_LABEL_HELP}</TooltipContent>
       </Tooltip>
     );
   }
@@ -341,15 +298,9 @@ function SourceLabelFilter({
         startAddon={
           <Tooltip>
             <TooltipTrigger asChild>
-              <Info
-                size={12}
-                className="shrink-0 text-muted-foreground"
-                aria-label="About source labels"
-              />
+              <Info size={12} className="shrink-0 text-muted-foreground" aria-label="About source labels" />
             </TooltipTrigger>
-            <TooltipContent className="max-w-64">
-              {SOURCE_LABEL_HELP}
-            </TooltipContent>
+            <TooltipContent className="max-w-64">{SOURCE_LABEL_HELP}</TooltipContent>
           </Tooltip>
         }
         endAddon={
@@ -365,19 +316,10 @@ function SourceLabelFilter({
       />
       <AutocompleteContent
         isLoading={isFetching}
-        emptyMessage={
-          draft
-            ? "No matching labels — Enter to filter anyway"
-            : "No source labels in this data"
-        }
+        emptyMessage={draft ? "No matching labels — Enter to filter anyway" : "No source labels in this data"}
       >
         {options.map((o) => (
-          <AutocompleteItem
-            key={o}
-            value={o}
-            selected={o === value}
-            onSelect={() => commit(o)}
-          >
+          <AutocompleteItem key={o} value={o} selected={o === value} onSelect={() => commit(o)}>
             {o}
           </AutocompleteItem>
         ))}

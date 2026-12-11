@@ -7,11 +7,7 @@ import {
   type PaginatedFaceSimilarityResponse,
 } from "@/features/faces/types";
 import { PaginationModeType } from "@/types/common";
-import {
-  useInfiniteQuery,
-  useQuery,
-  type InfiniteData,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 /** Most faces one bulk action takes (the API's `faceIds` cap). */
@@ -20,11 +16,7 @@ const MAX_PAGE_SIZE = 100;
 
 export type FaceFilters = Omit<FaceSimilaritySearchParameters, "page">;
 
-type FaceSearchKey = [
-  string,
-  string,
-  { queryLabel: string | undefined; similarId: string | null } & FaceFilters,
-];
+type FaceSearchKey = [string, string, { queryLabel: string | undefined; similarId: string | null } & FaceFilters];
 
 type FaceSearchKeyPaginated = [
   string,
@@ -36,13 +28,16 @@ type FaceSearchKeyPaginated = [
 
 type FaceQueryResponse = PaginatedFacesResponse | PaginatedFaceSimilarityResponse;
 
-export const useSearchController = (mode: PaginationModeType = "infinite") => {
+export const useSearchController = (
+  mode: PaginationModeType = "infinite",
+  { initialSimilarId = null }: { initialSimilarId?: string | null } = {}
+) => {
   // A face chosen from an uploaded photo (via /faces/detect, possibly after
   // the caller picked among several detected faces) drives the search by
   // its embedding; queryLabel is just for display (e.g. the filename).
   const [queryEmbedding, setQueryEmbedding] = useState<number[] | null>(null);
   const [queryLabel, setQueryLabel] = useState<string | undefined>(undefined);
-  const [similarId, setSimilarId] = useState<string | null>(null);
+  const [similarId, setSimilarId] = useState<string | null>(initialSimilarId);
   const [page, setPage] = useState(1);
 
   const [filters, setFilters] = useState<FaceFilters>({
@@ -78,13 +73,7 @@ export const useSearchController = (mode: PaginationModeType = "infinite") => {
     isFetchingNextPage,
     isFetchingPreviousPage,
     error: infiniteError,
-  } = useInfiniteQuery<
-    FaceQueryResponse,
-    Error,
-    InfiniteData<FaceQueryResponse>,
-    FaceSearchKey,
-    number
-  >({
+  } = useInfiniteQuery<FaceQueryResponse, Error, InfiniteData<FaceQueryResponse>, FaceSearchKey, number>({
     queryKey: ["faces", "search", { queryLabel, similarId, ...filters }],
     queryFn: ({ pageParam = 1 }) => runQuery(pageParam),
     initialPageParam: 1,
@@ -100,13 +89,7 @@ export const useSearchController = (mode: PaginationModeType = "infinite") => {
     isFetching: paginatedIsFetching,
     error: paginatedError,
   } = useQuery<FaceQueryResponse, Error>({
-    queryKey: [
-      "faces",
-      "search",
-      "paginated",
-      page,
-      { queryLabel, similarId, ...filters },
-    ] as FaceSearchKeyPaginated,
+    queryKey: ["faces", "search", "paginated", page, { queryLabel, similarId, ...filters }] as FaceSearchKeyPaginated,
     queryFn: () => runQuery(page),
     enabled: mode === "normal",
   });

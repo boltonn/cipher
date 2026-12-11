@@ -25,7 +25,16 @@ import { PersonsTable } from "@/features/persons/components/persons-table";
 import { usePersonSearch } from "@/features/persons/hooks/use-persons";
 import type { PersonSortFieldType } from "@/features/persons/types";
 import { cn } from "@/lib/utils";
-import { ArrowDownWideNarrow, BadgeCheck, LayoutGrid, Merge, Search, Table2, UserRound, UserRoundPlus } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  BadgeCheck,
+  LayoutGrid,
+  Merge,
+  Search,
+  Table2,
+  UserRound,
+  UserRoundPlus,
+} from "lucide-react";
 import { useState } from "react";
 import { useGridSelection } from "@/hooks/use-grid-selection";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
@@ -48,10 +57,7 @@ export default function PersonsPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isMergeOpen, setIsMergeOpen] = useState(false);
   const selection = useGridSelection();
-  const [view, setView] = useLocalStorageState<PersonsView>(
-    "persons:view",
-    "grid"
-  );
+  const [view, setView] = useLocalStorageState<PersonsView>("persons:view", "grid");
 
   const { data, isPending, isFetching, isError, refetch } = usePersonSearch({
     query: query || undefined,
@@ -167,9 +173,7 @@ export default function PersonsPage() {
 
           <div className="flex items-center gap-2 shrink-0 pr-1">
             <BadgeCheck size={14} className="text-primary" />
-            <span className="text-xs text-muted-foreground">
-              Verified only
-            </span>
+            <span className="text-xs text-muted-foreground">Verified only</span>
             <Switch
               checked={verifiedOnly}
               onCheckedChange={(checked) => {

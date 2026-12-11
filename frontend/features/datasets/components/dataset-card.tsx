@@ -19,10 +19,7 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
   return (
     <div className="relative h-full">
       {dataset.hasAccess ? (
-        <Link
-          href={`/datasets/${dataset.id}`}
-          className={cn(className, "hover:border-primary/40 hover:bg-muted/60")}
-        >
+        <Link href={`/datasets/${dataset.id}`} className={cn(className, "hover:border-primary/40 hover:bg-muted/60")}>
           {body}
         </Link>
       ) : (

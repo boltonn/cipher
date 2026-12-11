@@ -74,10 +74,7 @@ export function DatePicker({
         }}
         placeholder={compact ? placeholder : "MM/DD/YYYY"}
         title="MM/DD/YYYY"
-        className={cn(
-          "h-full pr-9 bg-muted/40 border-border",
-          compact ? "text-xs md:text-xs" : "text-sm"
-        )}
+        className={cn("h-full pr-9 bg-muted/40 border-border", compact ? "text-xs md:text-xs" : "text-sm")}
       />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>

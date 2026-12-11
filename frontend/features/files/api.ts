@@ -12,12 +12,7 @@ import type {
   TextCorrectionSummary,
 } from "@/features/files/types";
 import { apiClient, baseURL } from "@/lib/api-client";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 export const filesService = {
   /** Label many files' content with one tag, as the current user. */
@@ -52,10 +47,7 @@ export const filesService = {
     });
     return data;
   },
-  browseDataset: async (
-    datasetId: string,
-    params?: FileBrowserRequest
-  ): Promise<FileBrowserResponse> => {
+  browseDataset: async (datasetId: string, params?: FileBrowserRequest): Promise<FileBrowserResponse> => {
     const { data } = await apiClient.get<FileBrowserResponse>(`/datasets/${datasetId}/browse`, {
       params,
     });

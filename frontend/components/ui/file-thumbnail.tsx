@@ -1,38 +1,35 @@
-"use client"
+"use client";
 
-import * as React from "react"
-import Image from "next/image"
+import * as React from "react";
+import Image from "next/image";
 
 export type ThumbnailFile = {
-  name: string
-  type: string
-}
+  name: string;
+  type: string;
+};
 
 export type FileThumbnailProps = {
-  file: ThumbnailFile | File
-  className?: string
-  previewAspectRatio?: number
-  previewClassName?: string
-  previewContent?: React.ReactNode
-  previewImageUrl?: string | null
-  isLoading?: boolean
-  hasError?: boolean
-}
+  file: ThumbnailFile | File;
+  className?: string;
+  previewAspectRatio?: number;
+  previewClassName?: string;
+  previewContent?: React.ReactNode;
+  previewImageUrl?: string | null;
+  isLoading?: boolean;
+  hasError?: boolean;
+};
 
 function cx(...classes: Array<string | false | null | undefined>) {
-  return classes.filter(Boolean).join(" ")
+  return classes.filter(Boolean).join(" ");
 }
 
 export function FileThumbnailLoadingOverlay() {
   return (
-    <div
-      aria-hidden="true"
-      className="absolute inset-0 z-10 overflow-hidden bg-muted"
-    >
+    <div aria-hidden="true" className="absolute inset-0 z-10 overflow-hidden bg-muted">
       <div className="absolute inset-0 bg-muted" />
       <div className="absolute inset-0 animate-pulse bg-background/55 motion-reduce:animate-none" />
     </div>
-  )
+  );
 }
 
 export function FileThumbnail({
@@ -45,84 +42,62 @@ export function FileThumbnail({
   isLoading = false,
   hasError = false,
 }: FileThumbnailProps) {
-  const imageRef = React.useRef<HTMLImageElement>(null)
-  const revealFrameRef = React.useRef<number | null>(null)
-  const [loadedPreviewImageUrl, setLoadedPreviewImageUrl] = React.useState<
-    string | null
-  >(null)
-  const [failedPreviewImageUrl, setFailedPreviewImageUrl] = React.useState<
-    string | null
-  >(null)
-  const imageFailed = Boolean(
-    previewImageUrl && failedPreviewImageUrl === previewImageUrl
-  )
-  const isImageLoading = Boolean(
-    previewImageUrl && loadedPreviewImageUrl !== previewImageUrl && !imageFailed
-  )
-  const showLoading = isLoading || isImageLoading
-  const hasPreviewContent = Boolean(previewContent)
-  const showFallback =
-    !showLoading &&
-    (hasError || imageFailed || (!previewImageUrl && !hasPreviewContent))
+  const imageRef = React.useRef<HTMLImageElement>(null);
+  const revealFrameRef = React.useRef<number | null>(null);
+  const [loadedPreviewImageUrl, setLoadedPreviewImageUrl] = React.useState<string | null>(null);
+  const [failedPreviewImageUrl, setFailedPreviewImageUrl] = React.useState<string | null>(null);
+  const imageFailed = Boolean(previewImageUrl && failedPreviewImageUrl === previewImageUrl);
+  const isImageLoading = Boolean(previewImageUrl && loadedPreviewImageUrl !== previewImageUrl && !imageFailed);
+  const showLoading = isLoading || isImageLoading;
+  const hasPreviewContent = Boolean(previewContent);
+  const showFallback = !showLoading && (hasError || imageFailed || (!previewImageUrl && !hasPreviewContent));
   const cancelImageReveal = React.useCallback(() => {
-    if (revealFrameRef.current === null) return
+    if (revealFrameRef.current === null) return;
 
-    window.cancelAnimationFrame(revealFrameRef.current)
-    revealFrameRef.current = null
-  }, [])
+    window.cancelAnimationFrame(revealFrameRef.current);
+    revealFrameRef.current = null;
+  }, []);
   const markImageLoaded = React.useCallback(
     (image: HTMLImageElement, imageUrl: string | null | undefined) => {
-      if (!imageUrl) return
+      if (!imageUrl) return;
 
-      const didLoad = image.naturalWidth > 0 && image.naturalHeight > 0
+      const didLoad = image.naturalWidth > 0 && image.naturalHeight > 0;
 
-      setFailedPreviewImageUrl(didLoad ? null : imageUrl)
+      setFailedPreviewImageUrl(didLoad ? null : imageUrl);
       if (didLoad) {
-        cancelImageReveal()
+        cancelImageReveal();
         revealFrameRef.current = window.requestAnimationFrame(() => {
           revealFrameRef.current = window.requestAnimationFrame(() => {
-            setLoadedPreviewImageUrl(imageUrl)
-            revealFrameRef.current = null
-          })
-        })
+            setLoadedPreviewImageUrl(imageUrl);
+            revealFrameRef.current = null;
+          });
+        });
       }
     },
     [cancelImageReveal]
-  )
+  );
 
   React.useEffect(() => {
-    cancelImageReveal()
-  }, [cancelImageReveal, previewImageUrl])
+    cancelImageReveal();
+  }, [cancelImageReveal, previewImageUrl]);
 
-  React.useEffect(() => cancelImageReveal, [cancelImageReveal])
+  React.useEffect(() => cancelImageReveal, [cancelImageReveal]);
 
   React.useEffect(() => {
-    const image = imageRef.current
+    const image = imageRef.current;
 
-    if (!image || !previewImageUrl) return
+    if (!image || !previewImageUrl) return;
 
     if (image.complete) {
-      markImageLoaded(image, previewImageUrl)
+      markImageLoaded(image, previewImageUrl);
     }
-  }, [markImageLoaded, previewImageUrl])
+  }, [markImageLoaded, previewImageUrl]);
 
   return (
-    <div
-      className={cx(
-        "group overflow-hidden rounded-lg border bg-background text-foreground",
-        className
-      )}
-    >
+    <div className={cx("group overflow-hidden rounded-lg border bg-background text-foreground", className)}>
       <div
-        className={cx(
-          "relative aspect-square overflow-hidden bg-muted [contain:layout_paint]",
-          previewClassName
-        )}
-        style={
-          previewAspectRatio
-            ? { aspectRatio: String(previewAspectRatio) }
-            : undefined
-        }
+        className={cx("relative aspect-square overflow-hidden bg-muted [contain:layout_paint]", previewClassName)}
+        style={previewAspectRatio ? { aspectRatio: String(previewAspectRatio) } : undefined}
       >
         {previewImageUrl ? (
           <Image
@@ -139,15 +114,13 @@ export function FileThumbnail({
               showLoading ? "opacity-0 blur-sm" : "blur-0 opacity-100"
             )}
             onLoad={(event) => {
-              markImageLoaded(event.currentTarget as HTMLImageElement, previewImageUrl)
+              markImageLoaded(event.currentTarget as HTMLImageElement, previewImageUrl);
             }}
             onError={() => {
               if (previewImageUrl) {
-                cancelImageReveal()
-                setFailedPreviewImageUrl(previewImageUrl)
-                setLoadedPreviewImageUrl((currentUrl) =>
-                  currentUrl === previewImageUrl ? null : currentUrl
-                )
+                cancelImageReveal();
+                setFailedPreviewImageUrl(previewImageUrl);
+                setLoadedPreviewImageUrl((currentUrl) => (currentUrl === previewImageUrl ? null : currentUrl));
               }
             }}
           />
@@ -163,10 +136,8 @@ export function FileThumbnail({
           </div>
         ) : null}
         {showLoading ? <FileThumbnailLoadingOverlay /> : null}
-        {showFallback ? (
-          <div className="absolute inset-0 bg-muted" aria-hidden="true" />
-        ) : null}
+        {showFallback ? <div className="absolute inset-0 bg-muted" aria-hidden="true" /> : null}
       </div>
     </div>
-  )
+  );
 }

@@ -2,14 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useDataset, useDatasets } from "@/features/datasets/api";
 import { DatasetLock } from "@/features/datasets/components/dataset-lock";
@@ -64,7 +57,12 @@ export function DatasetMultiSelectCombobox({
               triggerClassName
             )}
           >
-            <span className={cn("flex min-w-0 items-center gap-2", value.length > 0 ? "text-foreground" : "text-muted-foreground")}>
+            <span
+              className={cn(
+                "flex min-w-0 items-center gap-2",
+                value.length > 0 ? "text-foreground" : "text-muted-foreground"
+              )}
+            >
               <Database size={14} className="text-muted-foreground shrink-0" />
               {value.length > 0 ? <SelectionLabel datasetIds={value} /> : placeholder}
             </span>
@@ -73,12 +71,7 @@ export function DatasetMultiSelectCombobox({
         </PopoverTrigger>
         <PopoverContent className="w-72 p-0 bg-popover border-border">
           <Command shouldFilter={false}>
-            <CommandInput
-              placeholder="Search datasets..."
-              value={query}
-              onValueChange={setQuery}
-              className="text-xs"
-            />
+            <CommandInput placeholder="Search datasets..." value={query} onValueChange={setQuery} className="text-xs" />
             <CommandList>
               {!isFetching && datasets.length === 0 && (
                 <CommandEmpty className="text-xs text-muted-foreground py-4">No datasets found</CommandEmpty>
@@ -90,16 +83,13 @@ export function DatasetMultiSelectCombobox({
                     value={dataset.id}
                     onSelect={() => toggle(dataset.id)}
                     disabled={!dataset.hasAccess}
-                  className="text-xs gap-2"
+                    className="text-xs gap-2"
                   >
                     <Check
-                      className={cn(
-                        "h-3 w-3 shrink-0",
-                        value.includes(dataset.id) ? "opacity-100" : "opacity-0"
-                      )}
+                      className={cn("h-3 w-3 shrink-0", value.includes(dataset.id) ? "opacity-100" : "opacity-0")}
                     />
                     <span className="truncate flex-1">{dataset.name}</span>
-                  {!dataset.hasAccess && <DatasetLock />}
+                    {!dataset.hasAccess && <DatasetLock />}
                   </CommandItem>
                 ))}
               </CommandGroup>

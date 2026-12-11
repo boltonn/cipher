@@ -51,7 +51,9 @@ export function useChunkTranslations(chunkIds: string[], enabled: boolean) {
     select: (rows) =>
       new Map(
         rows.flatMap((row) =>
-          row.segments.some((s) => s.translation) ? [[row.chunkId, { ...row, translatedFrom: translatedFrom(row) }] as const] : []
+          row.segments.some((s) => s.translation)
+            ? [[row.chunkId, { ...row, translatedFrom: translatedFrom(row) }] as const]
+            : []
         )
       ),
   });

@@ -5,21 +5,14 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { EntityBrowser } from "@/features/entities/components/entity-browser";
 import type { EntityFilters } from "@/features/entities/components/entity-search-filters";
 import { EntityVerifyList } from "@/features/entities/components/entity-verify-list";
 import { NameResolutionQueue } from "@/features/entities/components/name-resolution-queue";
-import {
-  useEntityBreakdown,
-  useEntityList,
-} from "@/features/entities/hooks/use-entities";
+import { useEntityBreakdown, useEntityList } from "@/features/entities/hooks/use-entities";
 import { useUnresolvedNameGroups } from "@/features/entities/hooks/use-mentions";
 import { formatCompactNumber } from "@/lib/utils";
 import {
@@ -35,28 +28,25 @@ import {
   PenLine,
 } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { readHandoff } from "@/features/global-search/handoff";
-import { useState } from "react";
+import { use, useState } from "react";
 import { IdentityDocumentsQueue } from "@/features/identity-documents/components/identity-documents-queue";
 import { EmailSignaturesQueue } from "@/features/email-signatures/components/email-signatures-queue";
 
+type EntitiesSearchParams = Partial<Record<"datasetId" | "entityType" | "selectorType" | "selectorSubtype", string>>;
 
-export default function EntitiesPage() {
+export default function EntitiesPage({ searchParams }: { searchParams: Promise<EntitiesSearchParams> }) {
   // A deep link from the dataset breakdown (?datasetId=&entityType=&selectorType=&selectorSubtype=)
   // seeds the initial view; after mount it behaves like any other filter (not URL-synced).
-  const initialParams = useSearchParams();
+  // Read from the page prop (not useSearchParams): the page renders on request with them, no Suspense.
+  const initialParams = use(searchParams);
   // "See all" from global search: its query and dataset, not URL-synced.
   const [handoff] = useState(() => readHandoff("entities"));
-  const linkedDatasetId = initialParams.get("datasetId") ?? handoff?.datasetId;
-  const { datasetIds, setDatasetIds } = useDatasetScope(
-    linkedDatasetId ? [linkedDatasetId] : undefined
-  );
+  const linkedDatasetId = initialParams.datasetId ?? handoff?.datasetId;
+  const { datasetIds, setDatasetIds } = useDatasetScope(linkedDatasetId ? [linkedDatasetId] : undefined);
   const [initialFilters] = useState<EntityFilters>(() => {
     const f: EntityFilters = {};
-    const et = initialParams.get("entityType");
-    const st = initialParams.get("selectorType");
-    const ss = initialParams.get("selectorSubtype");
+    const { entityType: et, selectorType: st, selectorSubtype: ss } = initialParams;
     if (et) f.entityType = et as EntityFilters["entityType"];
     if (st) f.selectorType = st as EntityFilters["selectorType"];
     if (ss) f.selectorSubtype = ss as EntityFilters["selectorSubtype"];
@@ -79,10 +69,7 @@ export default function EntitiesPage() {
   });
   const verifyCount = autoCreated.data?.total ?? 0;
   const breakdown = useEntityBreakdown(datasetIds);
-  const total = (breakdown.data?.byEntityType ?? []).reduce(
-    (sum, item) => sum + item.count,
-    0
-  );
+  const total = (breakdown.data?.byEntityType ?? []).reduce((sum, item) => sum + item.count, 0);
 
   return (
     <div className="relative mx-auto max-w-400 px-6 pb-20 pt-5">
@@ -116,11 +103,7 @@ export default function EntitiesPage() {
         />
       ) : (
         <div className="mt-4">
-          <Tabs
-            value={tab}
-            onValueChange={(v) => setTab(v as EntityTab)}
-            className="gap-4"
-          >
+          <Tabs value={tab} onValueChange={(v) => setTab(v as EntityTab)} className="gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <TabsList className="h-9">
                 <TabsTrigger value="table" className="gap-1.5 px-3 text-xs">
@@ -136,17 +119,11 @@ export default function EntitiesPage() {
                     </Badge>
                   )}
                 </TabsTrigger>
-                <TabsTrigger
-                  value="emailSignatures"
-                  className="gap-1.5 px-3 text-xs"
-                >
+                <TabsTrigger value="emailSignatures" className="gap-1.5 px-3 text-xs">
                   <PenLine size={13} />
                   Email signatures
                 </TabsTrigger>
-                <TabsTrigger
-                  value="identityDocuments"
-                  className="gap-1.5 px-3 text-xs"
-                >
+                <TabsTrigger value="identityDocuments" className="gap-1.5 px-3 text-xs">
                   <IdCard size={13} />
                   Identity documents
                 </TabsTrigger>
@@ -178,12 +155,7 @@ export default function EntitiesPage() {
                 datasetIds={datasetIds}
                 initialQuery={handoff?.query ?? ""}
                 initialFilters={initialFilters}
-                header={
-                  <PickedBar
-                    picked={picked}
-                    onClear={() => setPicked(new Set())}
-                  />
-                }
+                header={<PickedBar picked={picked} onClear={() => setPicked(new Set())} />}
                 selectedIds={picked}
                 onSelectionChange={setPicked}
                 onOpenResolve={(e) => {
@@ -220,42 +192,24 @@ export default function EntitiesPage() {
   );
 }
 
-function PickedBar({
-  picked,
-  onClear,
-}: {
-  picked: ReadonlySet<string>;
-  onClear: () => void;
-}) {
+function PickedBar({ picked, onClear }: { picked: ReadonlySet<string>; onClear: () => void }) {
   if (picked.size === 0) return null;
   return (
     <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-primary/40 bg-card px-4 py-2.5 text-xs shadow-lg">
-      <span className="font-medium text-foreground">
-        {picked.size.toLocaleString()} picked
-      </span>
+      <span className="font-medium text-foreground">{picked.size.toLocaleString()} picked</span>
       <Button asChild size="sm" className="h-7 gap-1.5 text-xs">
         <Link href={`/graph?seed=${[...picked].join(",")}`}>
           <Share2 size={13} /> Open in graph
         </Link>
       </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onClear}
-        className="h-7 text-xs text-muted-foreground"
-      >
+      <Button variant="ghost" size="sm" onClick={onClear} className="h-7 text-xs text-muted-foreground">
         Clear
       </Button>
     </div>
   );
 }
 
-type EntityTab =
-  | "table"
-  | "verify"
-  | "emailSignatures"
-  | "identityDocuments"
-  | "resolve";
+type EntityTab = "table" | "verify" | "emailSignatures" | "identityDocuments" | "resolve";
 
 const TAB_EXPLAINERS: Record<EntityTab, { question: string; body: string }> = {
   table: {
@@ -300,4 +254,3 @@ function TabExplainer({ tab }: { tab: EntityTab }) {
     </Tooltip>
   );
 }
-

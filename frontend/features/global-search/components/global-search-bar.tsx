@@ -14,7 +14,13 @@ interface GlobalSearchBarProps {
 }
 
 /** One box for everything: commits on Enter only (blur would fire a search when clicking a result). */
-export function GlobalSearchBar({ query, onSearch, isSearching, exactMatch, onExactMatchChange }: GlobalSearchBarProps) {
+export function GlobalSearchBar({
+  query,
+  onSearch,
+  isSearching,
+  exactMatch,
+  onExactMatchChange,
+}: GlobalSearchBarProps) {
   return (
     <SearchBarShell isActive={isSearching} icon={<Search className="size-4 text-muted-foreground" />}>
       <SearchInput

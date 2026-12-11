@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  MutationCache,
-  QueryClient,
-  QueryClientProvider,
-} from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { isPageInterrupt } from "@/lib/api-errors";
 import { invalidateKnowledge } from "@/lib/query-invalidation";
 

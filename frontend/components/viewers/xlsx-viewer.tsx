@@ -32,22 +32,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const XLSX_LOADING_INDICATOR_DELAY_MS = 300;
@@ -105,8 +94,7 @@ export function useControllableDarkMode({
   isDark?: boolean;
   onIsDarkChange?: (isDark: boolean) => void;
 }) {
-  const [uncontrolledIsDark, setUncontrolledIsDark] =
-    React.useState(defaultIsDark);
+  const [uncontrolledIsDark, setUncontrolledIsDark] = React.useState(defaultIsDark);
   const resolvedIsDark = isDark ?? uncontrolledIsDark;
 
   const setIsDark = React.useCallback(
@@ -123,13 +111,7 @@ export function useControllableDarkMode({
   return [resolvedIsDark, setIsDark] as const;
 }
 
-function ToolbarTooltip({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function ToolbarTooltip({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -140,11 +122,7 @@ function ToolbarTooltip({
   );
 }
 
-function ViewerLoadingSurface({
-  showSpinner = true,
-}: {
-  showSpinner?: boolean;
-}) {
+function ViewerLoadingSurface({ showSpinner = true }: { showSpinner?: boolean }) {
   return (
     <div className="grid h-full min-h-52 w-full min-w-full place-items-center bg-transparent">
       {showSpinner ? <Spinner className="size-4" /> : null}
@@ -152,10 +130,7 @@ function ViewerLoadingSurface({
   );
 }
 
-function renderXlsxScroller({
-  children,
-  viewportProps,
-}: XlsxScrollerRenderProps) {
+function renderXlsxScroller({ children, viewportProps }: XlsxScrollerRenderProps) {
   const { className: viewportClassName, key, style, ...restViewportProps } = viewportProps;
   // Radix's Viewport applies its own overflowX/overflowY inline; keeping the
   // library's shorthand `overflow` alongside those longhands is what trips
@@ -164,10 +139,7 @@ function renderXlsxScroller({
   delete restStyle.overflow;
 
   return (
-    <ScrollAreaPrimitive.Root
-      data-slot="scroll-area"
-      className="relative h-full min-h-0 w-full min-w-0 flex-1"
-    >
+    <ScrollAreaPrimitive.Root data-slot="scroll-area" className="relative h-full min-h-0 w-full min-w-0 flex-1">
       <ScrollAreaPrimitive.Viewport
         key={key}
         {...restViewportProps}
@@ -206,17 +178,10 @@ export function WorkbookTableHeaderMenu({
           className={cn("size-6 rounded-sm", triggerProps.className)}
           aria-label="Column menu"
         >
-          {triggerIcon ? (
-            triggerIcon
-          ) : (
-            <HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
-          )}
+          {triggerIcon ? triggerIcon : <HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className={cn("w-40", XLSX_DROPDOWN_Z_INDEX_CLASS)}
-      >
+      <DropdownMenuContent align="end" className={cn("w-40", XLSX_DROPDOWN_Z_INDEX_CLASS)}>
         <DropdownMenuRadioGroup
           value={direction ?? ""}
           onValueChange={(value) => {
@@ -228,12 +193,8 @@ export function WorkbookTableHeaderMenu({
             setOpen(false);
           }}
         >
-          <DropdownMenuRadioItem value="ascending">
-            Sort ascending
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="descending">
-            Sort descending
-          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="ascending">Sort ascending</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="descending">Sort descending</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -251,8 +212,7 @@ function WorkbookToolbar({
   showNightRenderToggle: boolean;
   workbookIdentity: string;
 }) {
-  const { canZoomIn, canZoomOut, setZoomScale, zoomIn, zoomOut, zoomScale } =
-    useXlsxViewerZoom();
+  const { canZoomIn, canZoomOut, setZoomScale, zoomIn, zoomOut, zoomScale } = useXlsxViewerZoom();
   const currentZoom = Math.round(zoomScale);
 
   React.useEffect(() => {
@@ -264,9 +224,7 @@ function WorkbookToolbar({
       <TooltipProvider>
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           {showNightRenderToggle ? (
-            <ToolbarTooltip
-              label={isDark ? "Use light workbook" : "Use dark workbook"}
-            >
+            <ToolbarTooltip label={isDark ? "Use light workbook" : "Use dark workbook"}>
               <Button
                 type="button"
                 variant="ghost"
@@ -274,10 +232,7 @@ function WorkbookToolbar({
                 aria-label={isDark ? "Use light workbook" : "Use dark workbook"}
                 onClick={() => onIsDarkChange(!isDark)}
               >
-                <HugeiconsIcon
-                  icon={isDark ? Sun03Icon : Moon02Icon}
-                  className="size-4"
-                />
+                <HugeiconsIcon icon={isDark ? Sun03Icon : Moon02Icon} className="size-4" />
               </Button>
             </ToolbarTooltip>
           ) : null}
@@ -295,21 +250,11 @@ function WorkbookToolbar({
                 <HugeiconsIcon icon={MinusSignCircleIcon} className="size-4" />
               </Button>
             </ToolbarTooltip>
-            <Select
-              value={currentZoom.toString()}
-              onValueChange={(value) => setZoomScale(Number(value))}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-21 min-w-21"
-                aria-label="Zoom level"
-              >
+            <Select value={currentZoom.toString()} onValueChange={(value) => setZoomScale(Number(value))}>
+              <SelectTrigger size="sm" className="w-21 min-w-21" aria-label="Zoom level">
                 <SelectValue>{currentZoom}%</SelectValue>
               </SelectTrigger>
-              <SelectContent
-                align="end"
-                className={XLSX_DROPDOWN_Z_INDEX_CLASS}
-              >
+              <SelectContent align="end" className={XLSX_DROPDOWN_Z_INDEX_CLASS}>
                 {ZOOM_OPTIONS.map((value) => (
                   <SelectItem key={value} value={value.toString()}>
                     {value}%
@@ -348,11 +293,7 @@ type WorkbookSheetTabsInnerProps = {
   workbookIdentity: string;
 };
 
-export function WorkbookSheetTabs({
-  workbookIdentity,
-}: {
-  workbookIdentity: string;
-}) {
+export function WorkbookSheetTabs({ workbookIdentity }: { workbookIdentity: string }) {
   const { activeSheetIndex, setActiveSheetIndex, sheets } = useXlsxViewer();
 
   const handleActiveSheetIndexChange = React.useCallback(
@@ -377,27 +318,17 @@ const WorkbookSheetTabsInner = React.memo(function WorkbookSheetTabsInner({
   sheets,
   workbookIdentity,
 }: WorkbookSheetTabsInnerProps) {
-  const [visiblePreviewIndex, setVisiblePreviewIndex] = React.useState<
-    number | null
-  >(null);
+  const [visiblePreviewIndex, setVisiblePreviewIndex] = React.useState<number | null>(null);
   const [previewPosition, setPreviewPosition] = React.useState({
     left: 0,
     top: 0,
   });
-  const { thumbnails } = useXlsxViewerThumbnails(
-    XLSX_SHEET_TAB_THUMBNAIL_OPTIONS
-  );
-  const [thumbnailUrls, setThumbnailUrls] = React.useState<
-    Record<number, string>
-  >({});
+  const { thumbnails } = useXlsxViewerThumbnails(XLSX_SHEET_TAB_THUMBNAIL_OPTIONS);
+  const [thumbnailUrls, setThumbnailUrls] = React.useState<Record<number, string>>({});
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const itemRefs = React.useRef<Record<number, HTMLButtonElement | null>>({});
-  const openTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  const closeTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
+  const openTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearOpenTimeout = React.useCallback(() => {
     if (openTimeoutRef.current) {
@@ -420,18 +351,11 @@ const WorkbookSheetTabsInner = React.memo(function WorkbookSheetTabsInner({
     }
 
     const itemRect = item.getBoundingClientRect();
-    const centeredLeft =
-      itemRect.left + itemRect.width / 2 - SHEET_TAB_PREVIEW_WIDTH / 2;
+    const centeredLeft = itemRect.left + itemRect.width / 2 - SHEET_TAB_PREVIEW_WIDTH / 2;
     const minLeft = 8;
-    const maxLeft = Math.max(
-      minLeft,
-      window.innerWidth - SHEET_TAB_PREVIEW_WIDTH - 8
-    );
+    const maxLeft = Math.max(minLeft, window.innerWidth - SHEET_TAB_PREVIEW_WIDTH - 8);
     const left = Math.max(minLeft, Math.min(centeredLeft, maxLeft));
-    const top = Math.max(
-      8,
-      itemRect.top - SHEET_TAB_PREVIEW_HEIGHT - SHEET_TAB_PREVIEW_GAP
-    );
+    const top = Math.max(8, itemRect.top - SHEET_TAB_PREVIEW_HEIGHT - SHEET_TAB_PREVIEW_GAP);
 
     return { left, top };
   }, []);
@@ -465,12 +389,7 @@ const WorkbookSheetTabsInner = React.memo(function WorkbookSheetTabsInner({
         setVisiblePreviewIndex(sheetIndex);
       }, SHEET_TAB_PREVIEW_OPEN_DELAY_MS);
     },
-    [
-      clearCloseTimeout,
-      clearOpenTimeout,
-      getPreviewPosition,
-      visiblePreviewIndex,
-    ]
+    [clearCloseTimeout, clearOpenTimeout, getPreviewPosition, visiblePreviewIndex]
   );
 
   const handleContainerLeave = React.useCallback(() => {
@@ -510,8 +429,7 @@ const WorkbookSheetTabsInner = React.memo(function WorkbookSheetTabsInner({
   React.useEffect(() => {
     if (visiblePreviewIndex === null) return;
 
-    const handleReposition = () =>
-      updatePreviewPositionRef.current(visiblePreviewIndex);
+    const handleReposition = () => updatePreviewPositionRef.current(visiblePreviewIndex);
     handleReposition();
 
     const scrollElement = scrollRef.current;
@@ -528,18 +446,11 @@ const WorkbookSheetTabsInner = React.memo(function WorkbookSheetTabsInner({
 
   if (sheets.length <= 1) return null;
 
-  const previewSheet =
-    visiblePreviewIndex === null ? null : sheets[visiblePreviewIndex];
-  const previewUrl =
-    visiblePreviewIndex === null
-      ? null
-      : (thumbnailUrls[visiblePreviewIndex] ?? null);
+  const previewSheet = visiblePreviewIndex === null ? null : sheets[visiblePreviewIndex];
+  const previewUrl = visiblePreviewIndex === null ? null : (thumbnailUrls[visiblePreviewIndex] ?? null);
 
   return (
-    <div
-      className="border-t bg-muted/40 px-3 py-2"
-      onMouseLeave={handleContainerLeave}
-    >
+    <div className="border-t bg-muted/40 px-3 py-2" onMouseLeave={handleContainerLeave}>
       <Tabs
         value={String(activeSheetIndex)}
         onValueChange={(value) => onActiveSheetIndexChange(Number(value))}
@@ -571,10 +482,7 @@ const WorkbookSheetTabsInner = React.memo(function WorkbookSheetTabsInner({
           </div>
         </ScrollArea>
       </Tabs>
-      {typeof document !== "undefined" &&
-      previewSheet &&
-      visiblePreviewIndex !== null &&
-      previewUrl
+      {typeof document !== "undefined" && previewSheet && visiblePreviewIndex !== null && previewUrl
         ? createPortal(
             <div
               className="pointer-events-none fixed z-40 translate-y-0 overflow-hidden rounded-lg border bg-background/95 opacity-100 shadow-xl backdrop-blur-md transition-[opacity,transform] duration-100"
@@ -615,9 +523,7 @@ export function XlsxWorkbookSurface({
   className?: string;
   isDark: boolean;
   onIsDarkChange: (checked: boolean) => void;
-  renderTableHeaderMenu: (
-    props: XlsxTableHeaderMenuRenderProps
-  ) => React.ReactNode;
+  renderTableHeaderMenu: (props: XlsxTableHeaderMenuRenderProps) => React.ReactNode;
   rounded: boolean;
   showNightRenderToggle: boolean;
   workbookIdentity: string;
@@ -630,8 +536,7 @@ export function XlsxWorkbookSurface({
         <div className="max-w-sm rounded-lg border bg-background p-4 text-sm">
           <p className="font-medium">File too large</p>
           <p className="mt-1 text-muted-foreground">
-            This workbook exceeds the display limit. Download it to view the
-            full file.
+            This workbook exceeds the display limit. Download it to view the full file.
           </p>
         </div>
       </div>
@@ -650,11 +555,7 @@ export function XlsxWorkbookSurface({
 
   return (
     <div
-      className={cn(
-        "flex h-160 min-h-0 flex-col overflow-hidden bg-background",
-        className,
-        rounded && "rounded-lg"
-      )}
+      className={cn("flex h-160 min-h-0 flex-col overflow-hidden bg-background", className, rounded && "rounded-lg")}
     >
       <WorkbookToolbar
         isDark={isDark}
@@ -744,12 +645,8 @@ function XlsxViewerContent({
     () => (url ? formatWorkbookName(fileName, url) : (fileName ?? "workbook.xlsx")),
     [fileName, url]
   );
-  const workbookIdentity = React.useMemo(
-    () => `${url ?? "empty"}::${displayFileName}`,
-    [displayFileName, url]
-  );
-  const [workbookBuffer, setWorkbookBuffer] =
-    React.useState<ArrayBuffer | null>(null);
+  const workbookIdentity = React.useMemo(() => `${url ?? "empty"}::${displayFileName}`, [displayFileName, url]);
+  const [workbookBuffer, setWorkbookBuffer] = React.useState<ArrayBuffer | null>(null);
   const [loadError, setLoadError] = React.useState<string>();
   const shouldShowLoadingSpinner = useDelayedLoadingIndicator(
     !workbookBuffer && !loadError,
@@ -782,9 +679,7 @@ function XlsxViewerContent({
       } catch (error) {
         if (!isCurrent) return;
 
-        setLoadError(
-          error instanceof Error ? error.message : "Unknown XLSX load error"
-        );
+        setLoadError(error instanceof Error ? error.message : "Unknown XLSX load error");
       }
     }
 
@@ -797,12 +692,7 @@ function XlsxViewerContent({
 
   if (!url) {
     return (
-      <div
-        className={cn(
-          "flex h-160 min-h-0 flex-col overflow-hidden bg-background",
-          className
-        )}
-      >
+      <div className={cn("flex h-160 min-h-0 flex-col overflow-hidden bg-background", className)}>
         <div className="grid min-h-0 flex-1 place-items-center bg-muted/30 p-4">
           <div className="max-w-md rounded-lg border bg-background p-4 text-center text-sm shadow-xs">
             <p className="font-medium">No workbook to preview</p>
@@ -817,12 +707,7 @@ function XlsxViewerContent({
 
   if (loadError && !workbookBuffer) {
     return (
-      <div
-        className={cn(
-          "flex h-160 min-h-0 flex-col overflow-hidden bg-background",
-          className
-        )}
-      >
+      <div className={cn("flex h-160 min-h-0 flex-col overflow-hidden bg-background", className)}>
         <div className="grid min-h-0 flex-1 place-items-center bg-muted/30 p-4">
           <div className="max-w-md rounded-lg border bg-background p-4 text-sm">
             <p className="font-medium">Unable to display workbook</p>
@@ -835,12 +720,7 @@ function XlsxViewerContent({
 
   if (!workbookBuffer) {
     return (
-      <div
-        className={cn(
-          "flex h-160 min-h-0 flex-col overflow-hidden bg-background",
-          className
-        )}
-      >
+      <div className={cn("flex h-160 min-h-0 flex-col overflow-hidden bg-background", className)}>
         <ViewerLoadingSurface showSpinner={shouldShowLoadingSpinner} />
       </div>
     );
@@ -852,9 +732,7 @@ function XlsxViewerContent({
         fileName={displayFileName}
         isDark={effectiveIsDark}
         onIsDarkChange={setNightRenderEnabled}
-        renderTableHeaderMenu={(props) => (
-          <WorkbookTableHeaderMenu {...props} />
-        )}
+        renderTableHeaderMenu={(props) => <WorkbookTableHeaderMenu {...props} />}
         rounded={rounded}
         showNightRenderToggle={shouldRenderNightMode}
         workbookBuffer={workbookBuffer}
@@ -877,9 +755,7 @@ function XlsxWorkbookLoadedViewer({
   fileName: string;
   isDark: boolean;
   onIsDarkChange: (checked: boolean) => void;
-  renderTableHeaderMenu: (
-    props: XlsxTableHeaderMenuRenderProps
-  ) => React.ReactNode;
+  renderTableHeaderMenu: (props: XlsxTableHeaderMenuRenderProps) => React.ReactNode;
   rounded: boolean;
   showNightRenderToggle: boolean;
   workbookBuffer: ArrayBuffer;

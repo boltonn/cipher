@@ -27,15 +27,7 @@ function FileRow({ group }: { group: FileGroup }) {
         className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs hover:bg-muted/30"
       >
         <span className="min-w-0 truncate">
-          <span
-            className={
-              file
-                ? "font-medium text-foreground"
-                : "font-mono text-muted-foreground"
-            }
-          >
-            {label}
-          </span>
+          <span className={file ? "font-medium text-foreground" : "font-mono text-muted-foreground"}>{label}</span>
           <span className="ml-2 text-muted-foreground">
             {group.count} mention{group.count > 1 ? "s" : ""}
           </span>
@@ -47,11 +39,7 @@ function FileRow({ group }: { group: FileGroup }) {
       </button>
       {open && !isUnknown && (
         <div className="max-h-96 overflow-auto border-t border-border bg-background">
-          <EntityMentionText
-            fileId={group.fileId}
-            datasetId={datasetId}
-            focusOffset={group.firstOffset}
-          />
+          <EntityMentionText fileId={group.fileId} datasetId={datasetId} focusOffset={group.firstOffset} />
         </div>
       )}
     </li>
@@ -63,13 +51,7 @@ function FileRow({ group }: { group: FileGroup }) {
  * each row expanding to the highlighted source text. Callers supply the mentions
  * (from an entity, a selector value, a file, ...).
  */
-export function MentionsByFile({
-  mentions,
-  emptyLabel,
-}: {
-  mentions: Mention[];
-  emptyLabel?: string;
-}) {
+export function MentionsByFile({ mentions, emptyLabel }: { mentions: Mention[]; emptyLabel?: string }) {
   const byFile = useMemo(() => {
     const groups = new Map<string, FileGroup>();
     for (const m of mentions) {
@@ -83,19 +65,14 @@ export function MentionsByFile({
           firstOffset: m.startOffset ?? undefined,
         } as FileGroup);
       g.count += 1;
-      if (g.firstOffset == null && m.startOffset != null)
-        g.firstOffset = m.startOffset;
+      if (g.firstOffset == null && m.startOffset != null) g.firstOffset = m.startOffset;
       groups.set(key, g);
     }
     return [...groups.values()];
   }, [mentions]);
 
   if (byFile.length === 0) {
-    return (
-      <p className="text-[11px] italic text-muted-foreground">
-        {emptyLabel ?? "No mentions recorded yet."}
-      </p>
-    );
+    return <p className="text-[11px] italic text-muted-foreground">{emptyLabel ?? "No mentions recorded yet."}</p>;
   }
 
   return (

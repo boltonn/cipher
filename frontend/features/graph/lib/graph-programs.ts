@@ -1,10 +1,6 @@
 import { EdgeCurvedArrowProgram } from "@sigma/edge-curve";
 import { getIconAtlas } from "@/features/graph/lib/node-glyphs";
-import {
-  EdgeArrowProgram,
-  NodeCircleProgram,
-  NodeProgram,
-} from "sigma/rendering";
+import { EdgeArrowProgram, NodeCircleProgram, NodeProgram } from "sigma/rendering";
 import type { ProgramInfo } from "sigma/rendering";
 import type { NodeDisplayData, RenderParams } from "sigma/types";
 import { floatColor } from "sigma/utils";
@@ -83,14 +79,7 @@ void main(void) {
 }
 `;
 
-const UNIFORMS = [
-  "u_matrix",
-  "u_sizeRatio",
-  "u_correctionRatio",
-  "u_cameraAngle",
-  "u_atlas",
-  "u_atlasGrid",
-] as const;
+const UNIFORMS = ["u_matrix", "u_sizeRatio", "u_correctionRatio", "u_cameraAngle", "u_atlas", "u_atlasGrid"] as const;
 
 const { FLOAT, UNSIGNED_BYTE, TRIANGLES } = WebGLRenderingContext;
 

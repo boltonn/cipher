@@ -33,14 +33,9 @@ export interface CommunityExplanation {
 const TOP = 5;
 
 const sorted = (weights: Map<number, number>) =>
-  [...weights.entries()]
-    .map(([community, weight]) => ({ community, weight }))
-    .toSorted((x, y) => y.weight - x.weight);
+  [...weights.entries()].map(([community, weight]) => ({ community, weight })).toSorted((x, y) => y.weight - x.weight);
 
-export function explainCommunity(
-  overview: GraphOverview,
-  community: number
-): CommunityExplanation {
+export function explainCommunity(overview: GraphOverview, community: number): CommunityExplanation {
   const byId = new Map(overview.nodes.map((n) => [n.id, n]));
   let internal = 0;
   let external = 0;
@@ -64,15 +59,9 @@ export function explainCommunity(
       const member = inA ? a : b;
       const other = inA ? b : a;
       const reach = outside.get(member.id) ?? new Map<number, number>();
-      reach.set(
-        other.metrics.community,
-        (reach.get(other.metrics.community) ?? 0) + edge.weight
-      );
+      reach.set(other.metrics.community, (reach.get(other.metrics.community) ?? 0) + edge.weight);
       outside.set(member.id, reach);
-      neighbours.set(
-        other.metrics.community,
-        (neighbours.get(other.metrics.community) ?? 0) + edge.weight
-      );
+      neighbours.set(other.metrics.community, (neighbours.get(other.metrics.community) ?? 0) + edge.weight);
     }
   }
   const bridges = [...outside.entries()]
@@ -87,9 +76,7 @@ export function explainCommunity(
     cohesion: internal + external > 0 ? internal / (internal + external) : 0,
     internal,
     external,
-    ties: [...pairs.values()]
-      .toSorted((x, y) => y.weight - x.weight)
-      .slice(0, TOP),
+    ties: [...pairs.values()].toSorted((x, y) => y.weight - x.weight).slice(0, TOP),
     bridges,
     neighbours: sorted(neighbours).slice(0, TOP),
   };
@@ -103,18 +90,10 @@ export function nodeAffinity(
   const byId = new Map(overview.nodes.map((n) => [n.id, n]));
   const weights = new Map<number, number>();
   for (const edge of overview.edges) {
-    const otherId =
-      edge.srcId === nodeId
-        ? edge.dstId
-        : edge.dstId === nodeId
-          ? edge.srcId
-          : null;
+    const otherId = edge.srcId === nodeId ? edge.dstId : edge.dstId === nodeId ? edge.srcId : null;
     const other = otherId ? byId.get(otherId) : undefined;
     if (!other) continue;
-    weights.set(
-      other.metrics.community,
-      (weights.get(other.metrics.community) ?? 0) + edge.weight
-    );
+    weights.set(other.metrics.community, (weights.get(other.metrics.community) ?? 0) + edge.weight);
   }
   const total = [...weights.values()].reduce((sum, w) => sum + w, 0);
   return sorted(weights).map((entry) => ({

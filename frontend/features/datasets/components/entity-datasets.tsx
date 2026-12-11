@@ -51,23 +51,13 @@ export function EntityDatasets({
       ))}
       <AddToDeck entityIds={[entityId]} exclude={datasetIds} />
       {datasetIds.length > 1 && (
-        <span className="ml-1 text-xs text-muted-foreground">
-          Edits show in all {datasetIds.length}
-        </span>
+        <span className="ml-1 text-xs text-muted-foreground">Edits show in all {datasetIds.length}</span>
       )}
     </div>
   );
 }
 
-function DatasetChip({
-  entityId,
-  datasetId,
-  canRemove,
-}: {
-  entityId: string;
-  datasetId: string;
-  canRemove: boolean;
-}) {
+function DatasetChip({ entityId, datasetId, canRemove }: { entityId: string; datasetId: string; canRemove: boolean }) {
   const { data: dataset } = useDataset(datasetId);
   const detach = useDetachEntity(entityId);
   const Icon = dataset?.kind === "deck" ? Layers : Database;
@@ -126,9 +116,7 @@ export function AddToDeck({
       {
         onSuccess: ({ attached }) => {
           toast.success(
-            attached === 0
-              ? `Already in ${deckName}`
-              : `Added ${attached === 1 ? "" : `${attached} `}to ${deckName}`
+            attached === 0 ? `Already in ${deckName}` : `Added ${attached === 1 ? "" : `${attached} `}to ${deckName}`
           );
           setOpen(false);
           setQuery("");

@@ -1,9 +1,6 @@
 "use client";
 
-import type {
-  OrganizationTree,
-  OrganizationTreeNode,
-} from "@/features/organizations/types";
+import type { OrganizationTree, OrganizationTreeNode } from "@/features/organizations/types";
 import { cn } from "@/lib/utils";
 import { BadgeCheck, ChevronDown, ChevronRight, Users } from "lucide-react";
 import { useState } from "react";
@@ -59,11 +56,7 @@ export function indexTree(tree: OrganizationTree): OrgIndex {
 /** Root-first chain from the top of the tree down to `id`. */
 export function pathTo(index: OrgIndex, id: string): OrganizationTreeNode[] {
   const path: OrganizationTreeNode[] = [];
-  for (
-    let node = index.byId.get(id);
-    node;
-    node = node.parentId ? index.byId.get(node.parentId) : undefined
-  ) {
+  for (let node = index.byId.get(id); node; node = node.parentId ? index.byId.get(node.parentId) : undefined) {
     path.unshift(node);
   }
   return path;
@@ -88,9 +81,7 @@ export function OrgChart({
     () =>
       new Set(
         tree.nodes.length > FOLD_ABOVE
-          ? tree.nodes
-              .filter((n) => index.depth.get(n.entity.id) === 2)
-              .map((n) => n.entity.id)
+          ? tree.nodes.filter((n) => index.depth.get(n.entity.id) === 2).map((n) => n.entity.id)
           : []
       )
   );
@@ -122,9 +113,7 @@ export function OrgChart({
           onSelect={() => onSelect(id)}
           onToggle={() => toggle(id)}
         />
-        {kids.length > 0 && !isFolded && (
-          <ul className={CHILD_ROW}>{kids.map(renderNode)}</ul>
-        )}
+        {kids.length > 0 && !isFolded && <ul className={CHILD_ROW}>{kids.map(renderNode)}</ul>}
       </li>
     );
   };
@@ -133,9 +122,7 @@ export function OrgChart({
   if (!root) return null;
   return (
     <div className="overflow-x-auto pb-2">
-      <ul className="mx-auto flex w-max min-w-full justify-center">
-        {renderNode(root)}
-      </ul>
+      <ul className="mx-auto flex w-max min-w-full justify-center">{renderNode(root)}</ul>
     </div>
   );
 }
@@ -165,8 +152,7 @@ function UnitCard({
     <div
       className={cn(
         "group relative w-44 rounded-lg border bg-card text-left shadow-xs transition-colors",
-        node.suggestionId &&
-          "border-dashed border-annotation/70 bg-annotation/5",
+        node.suggestionId && "border-dashed border-annotation/70 bg-annotation/5",
         isSelected
           ? "border-primary ring-2 ring-primary/25"
           : isOnPath
@@ -182,23 +168,16 @@ function UnitCard({
       >
         <span className="flex items-center gap-1">
           <span
-            className={cn(
-              "truncate text-xs font-semibold",
-              isSelected ? "text-primary" : "text-foreground"
-            )}
+            className={cn("truncate text-xs font-semibold", isSelected ? "text-primary" : "text-foreground")}
             title={node.entity.displayName}
           >
             {node.entity.displayName}
           </span>
-          {node.entity.isVerified && (
-            <BadgeCheck size={12} className="shrink-0 text-primary" />
-          )}
+          {node.entity.isVerified && <BadgeCheck size={12} className="shrink-0 text-primary" />}
         </span>
         <span className="mt-0.5 block truncate text-[11px] capitalize text-muted-foreground">
           {node.suggestionId ? (
-            <span className="normal-case text-annotation">
-              suggested · review below
-            </span>
+            <span className="normal-case text-annotation">suggested · review below</span>
           ) : (
             (node.category ?? "organization")
           )}
@@ -206,21 +185,15 @@ function UnitCard({
         <span className="mt-1.5 flex items-center gap-1 text-[11px] tabular-nums text-muted-foreground">
           <Users size={11} className="shrink-0" />
           <span className="text-foreground">{node.memberCount}</span>
-          {totalMembers !== node.memberCount && (
-            <span>· {totalMembers} total</span>
-          )}
-          {node.connectedCount > 0 && (
-            <span className="ml-auto">+{node.connectedCount} linked</span>
-          )}
+          {totalMembers !== node.memberCount && <span>· {totalMembers} total</span>}
+          {node.connectedCount > 0 && <span className="ml-auto">+{node.connectedCount} linked</span>}
         </span>
       </button>
       {childCount > 0 && (
         <button
           type="button"
           onClick={onToggle}
-          aria-label={
-            isFolded ? `Show ${childCount} sub-units` : "Hide sub-units"
-          }
+          aria-label={isFolded ? `Show ${childCount} sub-units` : "Hide sub-units"}
           className="absolute -bottom-2.5 left-1/2 z-10 flex h-5 -translate-x-1/2 items-center gap-0.5 rounded-full border border-border bg-background px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
         >
           <FoldIcon size={11} />

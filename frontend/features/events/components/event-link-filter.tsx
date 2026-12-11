@@ -1,13 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { facesService } from "@/features/faces/api";
@@ -32,9 +26,7 @@ const KIND = {
 } satisfies Record<string, { Icon: LucideIcon; any: string; search: string }>;
 
 const pickKey = (p: EventLinkPick) => p.id ?? `text:${p.name.toLowerCase()}`;
-const textIcon = (
-  <TextQuote size={12} aria-label="Unresolved text" className="shrink-0 text-muted-foreground" />
-);
+const textIcon = <TextQuote size={12} aria-label="Unresolved text" className="shrink-0 text-muted-foreground" />;
 
 /**
  * Who / Where multi-select for the events filter bar. Options are what is
@@ -84,11 +76,7 @@ export function EventLinkFilter({
           id: o.locationId,
           name: o.name,
           eventCount: o.eventCount,
-          icon: o.locationId ? (
-            <MapPin size={12} aria-label="Location" className="shrink-0 text-primary" />
-          ) : (
-            textIcon
-          ),
+          icon: o.locationId ? <MapPin size={12} aria-label="Location" className="shrink-0 text-primary" /> : textIcon,
         }));
 
   const selected = new Set(value.map(pickKey));
@@ -188,9 +176,7 @@ function OptionRow({ row, isSelected, onSelect }: { row: Row; isSelected: boolea
       <Check className={cn("size-3 shrink-0", isSelected ? "opacity-100" : "opacity-0")} />
       {row.personId ? <PersonAvatar personId={row.personId} fallback={row.icon} /> : row.icon}
       <span className="flex-1 truncate">{row.name}</span>
-      {row.isProvisional && (
-        <Sparkles size={11} aria-label="Auto-created" className="shrink-0 text-annotation" />
-      )}
+      {row.isProvisional && <Sparkles size={11} aria-label="Auto-created" className="shrink-0 text-annotation" />}
       {row.eventCount != null && (
         <span className="text-[11px] tabular-nums text-muted-foreground" title="Events">
           {row.eventCount.toLocaleString()}
@@ -207,10 +193,6 @@ function PersonAvatar({ personId, fallback }: { personId: string; fallback: Reac
   if (!face) return fallback;
   return (
     // eslint-disable-next-line @next/next/no-img-element -- tiny same-origin avatar, server already crops/downscales
-    <img
-      src={facesService.getFaceThumbnailUrl(face.id)}
-      alt=""
-      className="size-5 shrink-0 rounded-full object-cover"
-    />
+    <img src={facesService.getFaceThumbnailUrl(face.id)} alt="" className="size-5 shrink-0 rounded-full object-cover" />
   );
 }

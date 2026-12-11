@@ -39,11 +39,7 @@ function resolveColor(varName: string, fallback: string): string {
  * white chip — unreadable in dark mode). Draws a ring on the node plus a popover-
  * coloured label chip.
  */
-function makeHoverRenderer(colors: {
-  text: string;
-  chip: string;
-  border: string;
-}): NodeHoverDrawingFunction {
+function makeHoverRenderer(colors: { text: string; chip: string; border: string }): NodeHoverDrawingFunction {
   return (context, data, settings) => {
     const label = typeof data.label === "string" ? data.label : "";
     context.beginPath();
@@ -196,7 +192,10 @@ export function EntityGraphCanvas({ built, compact, className }: EntityGraphCanv
             <GraphButton label="Zoom in" onClick={() => sigmaRef.current?.getCamera().animatedZoom({ duration: 200 })}>
               <Plus size={13} />
             </GraphButton>
-            <GraphButton label="Zoom out" onClick={() => sigmaRef.current?.getCamera().animatedUnzoom({ duration: 200 })}>
+            <GraphButton
+              label="Zoom out"
+              onClick={() => sigmaRef.current?.getCamera().animatedUnzoom({ duration: 200 })}
+            >
               <Minus size={13} />
             </GraphButton>
             <GraphButton label="Fit" onClick={() => sigmaRef.current?.getCamera().animatedReset({ duration: 300 })}>
@@ -218,15 +217,7 @@ export function EntityGraphCanvas({ built, compact, className }: EntityGraphCanv
   );
 }
 
-function GraphButton({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
+function GraphButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"

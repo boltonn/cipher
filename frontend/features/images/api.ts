@@ -21,14 +21,11 @@ export const imagesService = {
   getImageUrl: (id: string) => `${baseURL}${imagesBaseURL}/${id}/view`,
 
   // GET /images/filetypes - distinct file types actually present among images
-  getFiletypes: () =>
-    apiClient.get<string[]>(`${imagesBaseURL}/filetypes`).then((res) => res.data),
+  getFiletypes: () => apiClient.get<string[]>(`${imagesBaseURL}/filetypes`).then((res) => res.data),
 
   // POST /images - Non KNN search with JSON body
   searchGeneral: (params: BaseImageSearchParameters) =>
-    apiClient
-      .post<PaginatedImagesResponse>(`${imagesBaseURL}`, params)
-      .then((res) => res.data),
+    apiClient.post<PaginatedImagesResponse>(`${imagesBaseURL}`, params).then((res) => res.data),
 
   // GET /search/{id} - Axios serializes 'params' into ?sortBy=...&datasets=...
   searchById: (id: string, params: ImageSimilaritySearchParameters) =>
@@ -38,9 +35,7 @@ export const imagesService = {
 
   // POST /search/text - Automatic JSON stringify
   searchByText: (payload: TextImageKnnSearchRequest) =>
-    apiClient
-      .post<PaginatedImageSimilarityResponse>(`${imagesBaseURL}/search/text`, payload)
-      .then((res) => res.data),
+    apiClient.post<PaginatedImageSimilarityResponse>(`${imagesBaseURL}/search/text`, payload).then((res) => res.data),
 
   // POST /search/image - Multipart for file, Query Params for the rest
   searchByUpload: (file: File, params: ImageSimilaritySearchParameters) => {
@@ -57,13 +52,9 @@ export const imagesService = {
     });
 
     return apiClient
-      .post<PaginatedImageSimilarityResponse>(
-        `${imagesBaseURL}/search/image`,
-        formData,
-        {
-          headers: { "Content-Type": "multipart/form-data" },
-        }
-      )
+      .post<PaginatedImageSimilarityResponse>(`${imagesBaseURL}/search/image`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
       .then((res) => res.data);
   },
 
@@ -73,33 +64,23 @@ export const imagesService = {
 
   // PATCH /images/{id} - update tags
   updateTags: (id: string, tags: string[]) =>
-    apiClient
-      .patch<ImagePublic>(`${imagesBaseURL}/${id}`, { tags })
-      .then((res) => res.data),
+    apiClient.patch<ImagePublic>(`${imagesBaseURL}/${id}`, { tags }).then((res) => res.data),
 
   // POST /images/tag - bulk label: positive, negative, or (no type) clear
   tag: (payload: ImageTagRequest) =>
-    apiClient
-      .post<ImageTagResult>(`${imagesBaseURL}/tag`, payload)
-      .then((res) => res.data),
+    apiClient.post<ImageTagResult>(`${imagesBaseURL}/tag`, payload).then((res) => res.data),
 
   // POST /images/annotate - one tag's positive / negative / cleared labels in one transaction
   annotate: (payload: ImageAnnotateRequest) =>
-    apiClient
-      .post<ImageTagResult>(`${imagesBaseURL}/annotate`, payload)
-      .then((res) => res.data),
+    apiClient.post<ImageTagResult>(`${imagesBaseURL}/annotate`, payload).then((res) => res.data),
 
   // GET /files/{id}/image -- a 404 just means this file has no Image record yet
   getByFileId: (fileId: string): Promise<ImagePublic> =>
-    apiClient
-      .get<ImagePublic>(`/files/${fileId}/image`, { suppressErrorToast: true })
-      .then((res) => res.data),
+    apiClient.get<ImagePublic>(`/files/${fileId}/image`, { suppressErrorToast: true }).then((res) => res.data),
 
   // GET /images/{id}/files -- every file whose content is this image (matched on sha256)
   getFiles: (id: string): Promise<FileRecord[]> =>
-    apiClient
-      .get<FileRecord[]>(`${imagesBaseURL}/${id}/files`)
-      .then((res) => res.data),
+    apiClient.get<FileRecord[]>(`${imagesBaseURL}/${id}/files`).then((res) => res.data),
 };
 
 export function useImageFiletypes() {
@@ -144,8 +125,7 @@ export function useImageFiles(imageId: string | undefined) {
 export function useUpdateImageTags() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tags }: { id: string; tags: string[] }) =>
-      imagesService.updateTags(id, tags),
+    mutationFn: ({ id, tags }: { id: string; tags: string[] }) => imagesService.updateTags(id, tags),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["images"] });
     },
@@ -180,9 +160,7 @@ export function useAnnotateImages(onSuccess?: () => void) {
     mutationFn: (payload: ImageAnnotateRequest) => imagesService.annotate(payload),
     onSuccess: ({ updated }, { tag }) => {
       queryClient.invalidateQueries({ queryKey: ["images"] });
-      toast.success(
-        `Saved “${tag}” on ${updated.toLocaleString()} image${updated === 1 ? "" : "s"}`
-      );
+      toast.success(`Saved “${tag}” on ${updated.toLocaleString()} image${updated === 1 ? "" : "s"}`);
       onSuccess?.();
     },
     onError: () => toast.error("Couldn't save labels"),

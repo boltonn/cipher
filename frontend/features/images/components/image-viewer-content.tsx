@@ -32,11 +32,7 @@ export function ImageViewerContent({ image, className, overlayBoxes }: ImageView
   return (
     <div className={cn("relative flex-1 flex items-center justify-center p-8", className)}>
       {overlayBoxes ? (
-        <FaceImageWithOverlay
-          src={imagesService.getImageUrl(image.id)}
-          alt={image.id}
-          boxes={overlayBoxes}
-        />
+        <FaceImageWithOverlay src={imagesService.getImageUrl(image.id)} alt={image.id} boxes={overlayBoxes} />
       ) : (
         <Image
           src={imagesService.getImageUrl(image.id)}

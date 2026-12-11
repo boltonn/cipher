@@ -2,14 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { facesService } from "@/features/faces/api";
 import { usePerson, usePersonRepresentativeFaces, usePersonSearch } from "@/features/persons/hooks/use-persons";
@@ -127,15 +120,7 @@ function SelectedPersonChip({ personId, onRemove }: { personId: string; onRemove
   );
 }
 
-function PersonOptionRow({
-  person,
-  selected,
-  onSelect,
-}: {
-  person: Person;
-  selected: boolean;
-  onSelect: () => void;
-}) {
+function PersonOptionRow({ person, selected, onSelect }: { person: Person; selected: boolean; onSelect: () => void }) {
   const { data: faces } = usePersonRepresentativeFaces(person.id);
   const primaryFace = faces?.[0];
 
@@ -145,11 +130,7 @@ function PersonOptionRow({
       <div className="h-5 w-5 rounded-full shrink-0 overflow-hidden bg-primary/10 text-primary text-[8px] font-black flex items-center justify-center">
         {primaryFace ? (
           // eslint-disable-next-line @next/next/no-img-element -- tiny same-origin avatar, server already crops/downscales
-          <img
-            src={facesService.getFaceThumbnailUrl(primaryFace.id)}
-            alt=""
-            className="h-full w-full object-cover"
-          />
+          <img src={facesService.getFaceThumbnailUrl(primaryFace.id)} alt="" className="h-full w-full object-cover" />
         ) : person.name ? (
           person.name[0].toUpperCase()
         ) : (

@@ -2,18 +2,8 @@
 
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import {
@@ -191,8 +181,7 @@ const ANALYTICS: {
   {
     name: "pyparse",
     role: "Parser",
-    description:
-      "Structured parsing for email, contacts, calendars, and legacy Microsoft Office formats.",
+    description: "Structured parsing for email, contacts, calendars, and legacy Microsoft Office formats.",
     tech: ".eml · .msg · .vcf · .ics · legacy .doc/.ppt",
     commands: ["extract-text", "extract-contact-entities", "extract-events"],
     links: { code: "#" },
@@ -211,8 +200,7 @@ const ANALYTICS: {
         runs: "GPU · local vLLM server, started and stopped by the step · CC BY-NC weights",
         useFor:
           "Poor or noisy scans, phone photos of paper, handwriting, forms, complex or borderless tables. Can caption figures.",
-        weakerOn:
-          "Speed when no GPU is free; now and then loops on a page (cut back and counted as cut short).",
+        weakerOn: "Speed when no GPU is free; now and then loops on a page (cut back and counted as cut short).",
       },
       {
         name: "Indra OCR",
@@ -248,12 +236,7 @@ const ANALYTICS: {
     description:
       "CLIP image embedding -- powers image-to-image and text-to-image search, reads EXIF GPS into locations, and filters which images are worth OCR. Tag heads: train one small classifier per analyst tag on the stored embeddings, then score every image with it.",
     tech: "CLIP (image/text joint embedding)",
-    commands: [
-      "embed-images",
-      "extract-locations",
-      "train-image-heads",
-      "score-image-heads",
-    ],
+    commands: ["embed-images", "extract-locations", "train-image-heads", "score-image-heads"],
     links: { model: "#", code: "#" },
   },
   {
@@ -262,13 +245,7 @@ const ANALYTICS: {
     description:
       "Face detection and embedding across every image, then matching to known persons and clustering the rest into new ones. Faces marked “not a face” auto-reject their look-alikes; people sharing a photo get appears_in_photo_with edges.",
     tech: "InsightFace",
-    commands: [
-      "detect-faces",
-      "match-faces",
-      "cluster-faces",
-      "reject-similar-faces",
-      "link-face-cooccurrence",
-    ],
+    commands: ["detect-faces", "match-faces", "cluster-faces", "reject-similar-faces", "link-face-cooccurrence"],
     links: { model: "#", code: "#" },
   },
   {
@@ -304,11 +281,7 @@ const ANALYTICS: {
     description:
       "LLM prompt runner for structured extraction -- entities and events (plus memberships: clubs, gyms, accounts the recipient belongs to) from email bodies in one call per email. Slowest, most flexible. Also reads email signatures (below).",
     tech: "OpenAI-compatible LLM + prompt packs",
-    commands: [
-      "extract-llm",
-      "extract-entities --extractor llm",
-      "extract-events --llm",
-    ],
+    commands: ["extract-llm", "extract-entities --extractor llm", "extract-events --llm"],
     links: { code: "#" },
   },
   {
@@ -604,22 +577,13 @@ const ONTOLOGY_NODE_ATTRS = [
 
 // Analyst-facing resolution terms -- keep in sync with docs/glossary.md "Resolution workflow".
 const RESOLUTION_TERMS: [string, string][] = [
-  [
-    "Mention",
-    "One occurrence of a name or identifier in a file — “Dell” in one email’s From header.",
-  ],
+  ["Mention", "One occurrence of a name or identifier in a file — “Dell” in one email’s From header."],
   [
     "Name group",
     "Every unresolved mention of one name, counted together — “dell”: 639 mentions. One decision covers all of them.",
   ],
-  [
-    "Entity",
-    "The single record for the real person, organization, location or identifier that mentions point at.",
-  ],
-  [
-    "Auto-created entity",
-    "An entity the resolver made for a name that matched nothing. Check it on the Verify tab.",
-  ],
+  ["Entity", "The single record for the real person, organization, location or identifier that mentions point at."],
+  ["Auto-created entity", "An entity the resolver made for a name that matched nothing. Check it on the Verify tab."],
   [
     "Verify",
     "Keep an auto-created entity as a real one. Edit fixes its name. Each row lists the entities it may duplicate: merge folds it in (its name becomes an alias), keep apart says they differ.",
@@ -632,33 +596,15 @@ const RESOLUTION_TERMS: [string, string][] = [
     "Accept / Reject",
     "Take the suggested resolution (all the name’s mentions resolve to that entity) or say it is wrong.",
   ],
-  [
-    "Create new entity",
-    "Make a new person, organization or location from the name group and resolve it there.",
-  ],
-  [
-    "Not an entity",
-    "Discard the name group — a slogan, a greeting, parser junk.",
-  ],
+  ["Create new entity", "Make a new person, organization or location from the name group and resolve it there."],
+  ["Not an entity", "Discard the name group — a slogan, a greeting, parser junk."],
 ];
 
 function SectionEyebrow({ children }: { children: ReactNode }) {
-  return (
-    <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
-      {children}
-    </span>
-  );
+  return <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">{children}</span>;
 }
 
-function ServiceLink({
-  href,
-  label,
-  icon,
-}: {
-  href: string;
-  label: string;
-  icon: ReactNode;
-}) {
+function ServiceLink({ href, label, icon }: { href: string; label: string; icon: ReactNode }) {
   return (
     <a
       href={href}
@@ -706,9 +652,7 @@ function FlowNode({
       )}
     >
       <span className={cn("text-xs font-semibold", styles.text)}>{title}</span>
-      <span className="font-mono text-[11px] text-muted-foreground">
-        {subtitle}
-      </span>
+      <span className="font-mono text-[11px] text-muted-foreground">{subtitle}</span>
     </div>
   );
 }
@@ -819,30 +763,21 @@ export default function DocsPage() {
 
       {/* Masthead */}
       <div className="pb-10">
-        <h1 className="text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
-          Cipher
-        </h1>
+        <h1 className="text-4xl font-bold tracking-tight text-foreground sm:text-5xl">Cipher</h1>
         <p className="mt-3 max-w-2xl text-base text-muted-foreground">
-          A triage platform for unknown data. Point it at a pile of files,
-          mailboxes, images, contacts, and calendars -- it types everything
-          against defined schemas, runs AI/ML enrichment over it, resolves who
-          and what is mentioned into entities, and makes the result searchable.
+          A triage platform for unknown data. Point it at a pile of files, mailboxes, images, contacts, and calendars --
+          it types everything against defined schemas, runs AI/ML enrichment over it, resolves who and what is mentioned
+          into entities, and makes the result searchable.
         </p>
         <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 font-mono text-xs text-muted-foreground">
           <span>
-            API{" "}
-            <b className="font-semibold text-foreground">
-              FastAPI · cipher-serve
-            </b>
+            API <b className="font-semibold text-foreground">FastAPI · cipher-serve</b>
           </span>
           <span>
             UI <b className="font-semibold text-foreground">Next.js</b>
           </span>
           <span>
-            STORE{" "}
-            <b className="font-semibold text-foreground">
-              PostgreSQL · pgvector · pg_search · PostGIS
-            </b>
+            STORE <b className="font-semibold text-foreground">PostgreSQL · pgvector · pg_search · PostGIS</b>
           </span>
         </div>
       </div>
@@ -865,9 +800,7 @@ export default function DocsPage() {
                 stage.ml ? "border-l-annotation/50" : "border-l-transparent"
               )}
             >
-              <div className="pt-0.5 font-mono text-xl font-semibold text-white/15">
-                {stage.num}
-              </div>
+              <div className="pt-0.5 font-mono text-xl font-semibold text-white/15">{stage.num}</div>
               <div>
                 <h3 className="mb-1 flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
                   {stage.title}
@@ -881,9 +814,7 @@ export default function DocsPage() {
                     </Badge>
                   ))}
                 </h3>
-                <p className="max-w-2xl text-sm text-muted-foreground">
-                  {stage.description}
-                </p>
+                <p className="max-w-2xl text-sm text-muted-foreground">{stage.description}</p>
               </div>
             </div>
           ))}
@@ -899,8 +830,8 @@ export default function DocsPage() {
           <SectionEyebrow>What it ingests</SectionEyebrow>
         </div>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
-          Six broad categories, each with its own parser and its own downstream
-          enrichment. Extensions shown are representative, not exhaustive.
+          Six broad categories, each with its own parser and its own downstream enrichment. Extensions shown are
+          representative, not exhaustive.
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {FILETYPES.map((ft) => (
@@ -924,10 +855,7 @@ export default function DocsPage() {
                   ))}
                 </div>
                 <div className="border-t border-dashed border-border pt-2.5 font-mono text-[11px] text-muted-foreground">
-                  handled by{" "}
-                  <span className="font-semibold text-primary">
-                    {ft.handler}
-                  </span>
+                  handled by <span className="font-semibold text-primary">{ft.handler}</span>
                 </div>
               </CardContent>
             </Card>
@@ -944,27 +872,17 @@ export default function DocsPage() {
           <SectionEyebrow>Analytics services</SectionEyebrow>
         </div>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
-          Each service is independently deployable and does exactly one job. Run
-          them with the listed{" "}
-          <span className="font-mono text-xs text-foreground">cipher</span>{" "}
-          commands (order and flags in{" "}
-          <span className="font-mono text-xs text-foreground">
-            docs/running-analytics.md
-          </span>
-          ); from a dataset page you can request the ones that haven&apos;t run.
-          Model / code links are placeholders.
+          Each service is independently deployable and does exactly one job. Run them with the listed{" "}
+          <span className="font-mono text-xs text-foreground">cipher</span> commands (order and flags in{" "}
+          <span className="font-mono text-xs text-foreground">docs/running-analytics.md</span>
+          ); from a dataset page you can request the ones that haven&apos;t run. Model / code links are placeholders.
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {ANALYTICS.map((svc) => (
-            <Card
-              key={svc.name}
-              className={cn("ring-white/10", svc.engines && "sm:col-span-2")}
-            >
+            <Card key={svc.name} className={cn("ring-white/10", svc.engines && "sm:col-span-2")}>
               <CardHeader>
                 <div className="flex items-start justify-between gap-2">
-                  <CardTitle className="font-mono text-foreground">
-                    {svc.name}
-                  </CardTitle>
+                  <CardTitle className="font-mono text-foreground">{svc.name}</CardTitle>
                   <Badge
                     className={cn(
                       "font-mono text-[11px] uppercase tracking-wide",
@@ -985,21 +903,15 @@ export default function DocsPage() {
                 </div>
                 {svc.engines && (
                   <div className="flex flex-col gap-2">
-                    <p className="text-xs font-medium text-foreground">
-                      When to use which
-                    </p>
+                    <p className="text-xs font-medium text-foreground">When to use which</p>
                     <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                       {svc.engines.map((engine) => (
                         <div
                           key={engine.name}
                           className="flex flex-col gap-1.5 rounded-md border border-border px-3 py-2.5 text-xs"
                         >
-                          <span className="font-mono text-foreground">
-                            {engine.name}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {engine.runs}
-                          </span>
+                          <span className="font-mono text-foreground">{engine.name}</span>
+                          <span className="text-[11px] text-muted-foreground">{engine.runs}</span>
                           <p className="text-muted-foreground">
                             <span className="text-foreground">Use for: </span>
                             {engine.useFor}
@@ -1012,10 +924,8 @@ export default function DocsPage() {
                       ))}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      Unsure? Run Indra OCR on a sample dataset and read a few
-                      OCR&apos;d files; if text is garbled or tables are
-                      scrambled, use jina-ocr-v1 for that data. Details:
-                      docs/running-analytics.md, “OCR”.
+                      Unsure? Run Indra OCR on a sample dataset and read a few OCR&apos;d files; if text is garbled or
+                      tables are scrambled, use jina-ocr-v1 for that data. Details: docs/running-analytics.md, “OCR”.
                     </p>
                   </div>
                 )}
@@ -1030,20 +940,8 @@ export default function DocsPage() {
                   ))}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {svc.links.model && (
-                    <ServiceLink
-                      href={svc.links.model}
-                      label="Model"
-                      icon={<Box size={12} />}
-                    />
-                  )}
-                  {svc.links.code && (
-                    <ServiceLink
-                      href={svc.links.code}
-                      label="Code"
-                      icon={<Code2 size={12} />}
-                    />
-                  )}
+                  {svc.links.model && <ServiceLink href={svc.links.model} label="Model" icon={<Box size={12} />} />}
+                  {svc.links.code && <ServiceLink href={svc.links.code} label="Code" icon={<Code2 size={12} />} />}
                 </div>
               </CardContent>
             </Card>
@@ -1060,21 +958,16 @@ export default function DocsPage() {
           <SectionEyebrow>Architecture</SectionEyebrow>
         </div>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
-          Staging always runs; every analytic after it is optional and chosen
-          per dataset. Everything lands in one Postgres database that the API
-          and frontend read. Elasticsearch is an optional alternative
-          chunk-search backend (RETRIEVAL__BACKEND), off by default.
+          Staging always runs; every analytic after it is optional and chosen per dataset. Everything lands in one
+          Postgres database that the API and frontend read. Elasticsearch is an optional alternative chunk-search
+          backend (RETRIEVAL__BACKEND), off by default.
         </p>
 
         <Card className="ring-white/10">
           <CardContent className="flex flex-col items-center gap-3 py-6">
             <FlowNode title="Raw data" subtitle="unknown files" />
             <ArrowDown size={14} className="text-muted-foreground" />
-            <FlowNode
-              title="filetyper"
-              subtitle="stage: type + hash"
-              variant="ml"
-            />
+            <FlowNode title="filetyper" subtitle="stage: type + hash" variant="ml" />
 
             <ArrowDown size={14} className="text-muted-foreground" />
 
@@ -1103,31 +996,13 @@ export default function DocsPage() {
                 <span className="text-center text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Datastores
                 </span>
-                <FlowNode
-                  title="Postgres"
-                  subtitle="pgvector · pg_search · PostGIS"
-                  variant="vector"
-                />
-                <FlowNode
-                  title="Elasticsearch"
-                  subtitle="optional, off by default"
-                  variant="muted"
-                  optional
-                />
+                <FlowNode title="Postgres" subtitle="pgvector · pg_search · PostGIS" variant="vector" />
+                <FlowNode title="Elasticsearch" subtitle="optional, off by default" variant="muted" optional />
               </div>
-              <ArrowRight
-                size={16}
-                className="shrink-0 text-muted-foreground"
-              />
+              <ArrowRight size={16} className="shrink-0 text-muted-foreground" />
               <FlowNode title="FastAPI" subtitle="cipher-serve" />
-              <ArrowRight
-                size={16}
-                className="shrink-0 text-muted-foreground"
-              />
-              <FlowNode
-                title="Next.js frontend"
-                subtitle="search · entities · graph · chat"
-              />
+              <ArrowRight size={16} className="shrink-0 text-muted-foreground" />
+              <FlowNode title="Next.js frontend" subtitle="search · entities · graph · chat" />
             </div>
 
             <p className="max-w-md text-center font-mono text-[11px] text-muted-foreground">
@@ -1138,16 +1013,13 @@ export default function DocsPage() {
 
         <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 font-mono text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-sm bg-annotation" /> AI/ML
-            enrichment
+            <span className="h-2 w-2 rounded-sm bg-annotation" /> AI/ML enrichment
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-sm bg-primary" /> relational +
-            vector
+            <span className="h-2 w-2 rounded-sm bg-primary" /> relational + vector
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-3 rounded-sm border border-dashed border-muted-foreground" />{" "}
-            optional
+            <span className="h-2 w-3 rounded-sm border border-dashed border-muted-foreground" /> optional
           </span>
         </div>
       </section>
@@ -1161,34 +1033,23 @@ export default function DocsPage() {
           <SectionEyebrow>Ontology</SectionEyebrow>
         </div>
         <p className="mb-3 max-w-2xl text-sm text-muted-foreground">
-          A dataset is triaged into{" "}
-          <span className="text-foreground">entities</span> and typed{" "}
-          <span className="text-foreground">relationships</span> between them.
-          Every entity is a thin node plus one detail row.
+          A dataset is triaged into <span className="text-foreground">entities</span> and typed{" "}
+          <span className="text-foreground">relationships</span> between them. Every entity is a thin node plus one
+          detail row.
         </p>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
           A{" "}
-          <Badge
-            variant="outline"
-            className="border-annotation/40 bg-annotation/10 text-[11px] text-annotation"
-          >
+          <Badge variant="outline" className="border-annotation/40 bg-annotation/10 text-[11px] text-annotation">
             mention
           </Badge>{" "}
-          is evidence that an entity has one attribute value —{" "}
-          <span className="font-mono text-xs">phone number</span> →{" "}
-          <span className="font-mono text-xs text-foreground">
-            selector.value
-          </span>
-          , <span className="font-mono text-xs">a name</span> →{" "}
-          <span className="font-mono text-xs text-foreground">person.name</span>
-          , <span className="font-mono text-xs">an address</span> →{" "}
-          <span className="font-mono text-xs text-foreground">
-            location.address
-          </span>{" "}
-          — anchored at a span in a document, image, or structured field. Not
-          every mention resolves to an entity: a bare place or facility name
-          with no coordinates stays unresolved until it is geolocated. Full
-          reference:{" "}
+          is evidence that an entity has one attribute value — <span className="font-mono text-xs">phone number</span> →{" "}
+          <span className="font-mono text-xs text-foreground">selector.value</span>,{" "}
+          <span className="font-mono text-xs">a name</span> →{" "}
+          <span className="font-mono text-xs text-foreground">person.name</span>,{" "}
+          <span className="font-mono text-xs">an address</span> →{" "}
+          <span className="font-mono text-xs text-foreground">location.address</span> — anchored at a span in a
+          document, image, or structured field. Not every mention resolves to an entity: a bare place or facility name
+          with no coordinates stays unresolved until it is geolocated. Full reference:{" "}
           <Link href="/docs/ontology" className="text-primary hover:underline">
             ontology
           </Link>
@@ -1197,9 +1058,7 @@ export default function DocsPage() {
 
         <div className="mb-4 rounded-lg border border-border bg-white/[0.02] px-3.5 py-3">
           <span className="font-mono text-[13px] text-foreground">entity</span>
-          <span className="ml-2 text-xs text-muted-foreground">
-            shared node attributes
-          </span>
+          <span className="ml-2 text-xs text-muted-foreground">shared node attributes</span>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {ONTOLOGY_NODE_ATTRS.map((a) => (
               <span
@@ -1218,13 +1077,10 @@ export default function DocsPage() {
         >
           <Share2 size={20} className="shrink-0 text-primary" />
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-semibold text-foreground">
-              Ontology reference
-            </div>
+            <div className="text-sm font-semibold text-foreground">Ontology reference</div>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              Every entity type and relationship type, grouped by meaning, each
-              with a description and a worked example: interaction, affiliation
-              and ownership, identity, family, co-occurrence, places and events.
+              Every entity type and relationship type, grouped by meaning, each with a description and a worked example:
+              interaction, affiliation and ownership, identity, family, co-occurrence, places and events.
             </p>
           </div>
           <ArrowRight
@@ -1243,19 +1099,14 @@ export default function DocsPage() {
           <SectionEyebrow>Resolution workflow</SectionEyebrow>
         </div>
         <p className="mb-4 max-w-2xl text-sm text-muted-foreground">
-          How extracted names become entities, in the words the Entities page
-          uses. <b className="text-foreground">Verify</b> auto-created entities
-          first, then <b className="text-foreground">Resolve</b> names to them.
+          How extracted names become entities, in the words the Entities page uses.{" "}
+          <b className="text-foreground">Verify</b> auto-created entities first, then{" "}
+          <b className="text-foreground">Resolve</b> names to them.
         </p>
         <dl className="max-w-3xl divide-y divide-border/60 rounded-lg border border-border">
           {RESOLUTION_TERMS.map(([term, meaning]) => (
-            <div
-              key={term}
-              className="flex flex-col gap-1 px-3.5 py-2.5 sm:flex-row sm:gap-4"
-            >
-              <dt className="text-sm font-medium text-foreground sm:w-48 sm:shrink-0">
-                {term}
-              </dt>
+            <div key={term} className="flex flex-col gap-1 px-3.5 py-2.5 sm:flex-row sm:gap-4">
+              <dt className="text-sm font-medium text-foreground sm:w-48 sm:shrink-0">{term}</dt>
               <dd className="text-sm text-muted-foreground">{meaning}</dd>
             </div>
           ))}
@@ -1277,13 +1128,9 @@ export default function DocsPage() {
           <SectionEyebrow>Schemas</SectionEyebrow>
         </div>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
-          Every entity in Cipher is a typed Pydantic model shared across every
-          service -- this is the shape a dataset decomposes into. Expand a
-          schema to see its field shape; the{" "}
-          <Badge
-            variant="outline"
-            className="border-annotation/40 bg-annotation/10 text-[11px] text-annotation"
-          >
+          Every entity in Cipher is a typed Pydantic model shared across every service -- this is the shape a dataset
+          decomposes into. Expand a schema to see its field shape; the{" "}
+          <Badge variant="outline" className="border-annotation/40 bg-annotation/10 text-[11px] text-annotation">
             vector
           </Badge>{" "}
           tag marks anything carrying an embedding.
@@ -1294,16 +1141,8 @@ export default function DocsPage() {
             <Collapsible key={schema.name}>
               <div className="rounded-lg border border-border bg-white/[0.02]">
                 <CollapsibleTrigger className="group/trigger flex w-full items-center gap-2.5 px-3.5 py-3 text-left">
-                  <Braces
-                    size={15}
-                    className={cn(
-                      "shrink-0",
-                      schema.vector ? "text-annotation" : "text-primary"
-                    )}
-                  />
-                  <span className="flex-1 font-mono text-[13px] text-foreground">
-                    {schema.name}
-                  </span>
+                  <Braces size={15} className={cn("shrink-0", schema.vector ? "text-annotation" : "text-primary")} />
+                  <span className="flex-1 font-mono text-[13px] text-foreground">{schema.name}</span>
                   {schema.vector && (
                     <Badge
                       variant="outline"
@@ -1322,18 +1161,10 @@ export default function DocsPage() {
                     {schema.fields.map((f) => (
                       <div key={f.key}>
                         <span className="text-foreground">{f.key}</span>:{" "}
-                        <span
-                          className={f.ml ? "text-annotation" : "text-cyan-400"}
-                        >
-                          {f.type}
-                        </span>
+                        <span className={f.ml ? "text-annotation" : "text-cyan-400"}>{f.type}</span>
                       </div>
                     ))}
-                    {schema.extends && (
-                      <div className="mt-1 text-muted-foreground">
-                        &#8627; {schema.extends}
-                      </div>
-                    )}
+                    {schema.extends && <div className="mt-1 text-muted-foreground">&#8627; {schema.extends}</div>}
                   </pre>
                 </CollapsibleContent>
               </div>
@@ -1346,10 +1177,7 @@ export default function DocsPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-2 py-6 font-mono text-[11px] text-muted-foreground">
         <span>cipher/ -- UV workspace monorepo</span>
-        <a
-          href="/faq"
-          className="inline-flex items-center gap-1.5 hover:text-primary"
-        >
+        <a href="/faq" className="inline-flex items-center gap-1.5 hover:text-primary">
           <HelpCircle size={12} />
           More questions? See the FAQ
         </a>

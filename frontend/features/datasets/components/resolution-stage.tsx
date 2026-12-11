@@ -53,9 +53,7 @@ export function ResolutionStage({
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <GitMerge className="size-3 shrink-0 text-muted-foreground" />
           <span className="text-sm text-foreground">Entity resolution</span>
-          <span className="text-[11px] text-muted-foreground">
-            dataset-wide, after extraction
-          </span>
+          <span className="text-[11px] text-muted-foreground">dataset-wide, after extraction</span>
         </span>
         <span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
           {queued ? (
@@ -63,10 +61,8 @@ export function ResolutionStage({
           ) : run ? (
             <>
               {STATUS_LABEL[run.status] ?? run.status}
-              {run.status !== "running" &&
-                ` · ${new Date(run.dateCompleted ?? run.dateStarted).toLocaleString()}`}
-              {run.durationSeconds != null &&
-                ` · ${Math.round(run.durationSeconds / 60)} min`}
+              {run.status !== "running" && ` · ${new Date(run.dateCompleted ?? run.dateStarted).toLocaleString()}`}
+              {run.durationSeconds != null && ` · ${Math.round(run.durationSeconds / 60)} min`}
             </>
           ) : (
             "Not run yet"
@@ -74,11 +70,7 @@ export function ResolutionStage({
           {menu}
         </span>
       </div>
-      {run?.errorMessage && (
-        <p className="mt-1 pl-14 text-[11px] text-destructive">
-          {run.errorMessage}
-        </p>
-      )}
+      {run?.errorMessage && <p className="mt-1 pl-14 text-[11px] text-destructive">{run.errorMessage}</p>}
       {!!run?.steps.length && (
         <ul className="mt-1.5 space-y-2 pl-14">
           {run.steps.map((step) => (
@@ -91,11 +83,7 @@ export function ResolutionStage({
 }
 
 function StepBar({ step }: { step: SweepStep }) {
-  const pct = step.total
-    ? (step.done / step.total) * 100
-    : step.status === "completed"
-      ? 100
-      : 0;
+  const pct = step.total ? (step.done / step.total) * 100 : step.status === "completed" ? 100 : 0;
   return (
     <li>
       <p className="mb-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
@@ -107,18 +95,14 @@ function StepBar({ step }: { step: SweepStep }) {
           </span>
         ) : step.status === "running" ? (
           <span>
-            {formatCompactNumber(step.done)} of{" "}
-            {formatCompactNumber(step.total)}
+            {formatCompactNumber(step.done)} of {formatCompactNumber(step.total)}
           </span>
         ) : (
           <span>Waiting</span>
         )}
       </p>
       <div className="flex h-1 w-full overflow-hidden rounded-full bg-border">
-        <div
-          className="h-full bg-primary transition-all"
-          style={{ width: `${pct}%` }}
-        />
+        <div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} />
       </div>
     </li>
   );

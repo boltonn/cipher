@@ -3,26 +3,14 @@
 import { CopyableId } from "@/components/copyable-id";
 import { Pagination } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useEnrichmentFailures } from "@/features/datasets/api";
 import type { FailedEnrichment } from "@/features/datasets/types";
 import { useFile } from "@/features/files/api";
 import { FileViewerDialog } from "@/features/files/components/file-viewer-dialog";
 import { cn, formatBytes, formatCompactNumber } from "@/lib/utils";
 import { formatDistanceToNow } from "date-fns";
-import {
-  AlertTriangle,
-  Eye,
-  Loader2,
-  Maximize2,
-  Minimize2,
-} from "lucide-react";
+import { AlertTriangle, Eye, Loader2, Maximize2, Minimize2 } from "lucide-react";
 import { useState } from "react";
 
 const PAGE_SIZE = 25;
@@ -36,22 +24,16 @@ interface EnrichmentFailuresDialogProps {
   onClose: () => void;
 }
 
-export function EnrichmentFailuresDialog({
-  datasetId,
-  enrichmentType,
-  label,
-  onClose,
-}: EnrichmentFailuresDialogProps) {
+export function EnrichmentFailuresDialog({ datasetId, enrichmentType, label, onClose }: EnrichmentFailuresDialogProps) {
   const [expanded, setExpanded] = useState(false);
   const [pageState, setPageState] = useState({ enrichmentType, page: 1 });
   const page = pageState.enrichmentType === enrichmentType ? pageState.page : 1;
   const [viewingFileId, setViewingFileId] = useState<string | null>(null);
 
-  const { data, isPending, isFetching, isError } = useEnrichmentFailures(
-    datasetId,
-    enrichmentType,
-    { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }
-  );
+  const { data, isPending, isFetching, isError } = useEnrichmentFailures(datasetId, enrichmentType, {
+    limit: PAGE_SIZE,
+    offset: (page - 1) * PAGE_SIZE,
+  });
   const { data: viewingFile } = useFile(viewingFileId ?? undefined);
 
   return (
@@ -59,9 +41,7 @@ export function EnrichmentFailuresDialog({
       <DialogContent
         className={cn(
           "flex flex-col overflow-hidden border-border bg-card",
-          expanded
-            ? "h-[90vh] w-[calc(100%-2rem)] sm:max-w-[95vw]"
-            : "max-h-[85vh] sm:max-w-3xl"
+          expanded ? "h-[90vh] w-[calc(100%-2rem)] sm:max-w-[95vw]" : "max-h-[85vh] sm:max-w-3xl"
         )}
       >
         <DialogHeader className="pr-16">
@@ -83,9 +63,7 @@ export function EnrichmentFailuresDialog({
           onClick={() => setExpanded((prev) => !prev)}
         >
           {expanded ? <Minimize2 /> : <Maximize2 />}
-          <span className="sr-only">
-            {expanded ? "Collapse dialog" : "Expand dialog"}
-          </span>
+          <span className="sr-only">{expanded ? "Collapse dialog" : "Expand dialog"}</span>
         </Button>
 
         {isPending && (
@@ -100,27 +78,16 @@ export function EnrichmentFailuresDialog({
           </p>
         )}
 
-        {data && data.total === 0 && (
-          <p className="py-8 text-xs text-muted-foreground">
-            No failed rows found.
-          </p>
-        )}
+        {data && data.total === 0 && <p className="py-8 text-xs text-muted-foreground">No failed rows found.</p>}
 
         {data && data.total > 0 && (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
             {data.reasons.length > 1 && (
               <div className="flex max-h-32 min-w-0 shrink-0 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border bg-muted/40 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Reasons
-                </p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Reasons</p>
                 {data.reasons.map((reason, index) => (
-                  <div
-                    key={index}
-                    className="flex min-w-0 items-start gap-2 text-[11px]"
-                  >
-                    <span className="shrink-0 font-mono text-destructive">
-                      {formatCompactNumber(reason.count)}×
-                    </span>
+                  <div key={index} className="flex min-w-0 items-start gap-2 text-[11px]">
+                    <span className="shrink-0 font-mono text-destructive">{formatCompactNumber(reason.count)}×</span>
                     <span className="min-w-0 flex-1 font-mono text-muted-foreground [overflow-wrap:anywhere]">
                       {reason.errorMessage ?? NO_MESSAGE}
                     </span>
@@ -136,11 +103,7 @@ export function EnrichmentFailuresDialog({
               )}
             >
               {data.items.map((item) => (
-                <FailedEnrichmentRow
-                  key={item.id}
-                  item={item}
-                  onView={() => setViewingFileId(item.enrichableId)}
-                />
+                <FailedEnrichmentRow key={item.id} item={item} onView={() => setViewingFileId(item.enrichableId)} />
               ))}
             </div>
 
@@ -153,9 +116,7 @@ export function EnrichmentFailuresDialog({
                   totalItems={data.total}
                   itemsPerPage={PAGE_SIZE}
                   isLoading={isFetching}
-                  onPageChange={(next) =>
-                    setPageState({ enrichmentType, page: next })
-                  }
+                  onPageChange={(next) => setPageState({ enrichmentType, page: next })}
                 />
               )}
             </div>
@@ -172,19 +133,11 @@ export function EnrichmentFailuresDialog({
   );
 }
 
-function FailedEnrichmentRow({
-  item,
-  onView,
-}: {
-  item: FailedEnrichment;
-  onView: () => void;
-}) {
+function FailedEnrichmentRow({ item, onView }: { item: FailedEnrichment; onView: () => void }) {
   return (
     <div className="min-w-0 shrink-0 rounded-lg border border-border bg-muted/30 p-3">
       <div className="flex min-w-0 items-center justify-between gap-3">
-        <span className="min-w-0 truncate font-mono text-xs text-foreground">
-          {item.filename}
-        </span>
+        <span className="min-w-0 truncate font-mono text-xs text-foreground">{item.filename}</span>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-[11px] text-muted-foreground">
             {formatDistanceToNow(new Date(item.dateUpdated), {
@@ -198,10 +151,8 @@ function FailedEnrichmentRow({
         </div>
       </div>
       <p className="mt-0.5 text-[11px] text-muted-foreground">
-        {item.filetype} · {item.filetypeGroup} · {item.mimeType} ·{" "}
-        {formatBytes(item.size)}
-        {item.retryCount > 0 &&
-          ` · ${item.retryCount} retr${item.retryCount === 1 ? "y" : "ies"}`}
+        {item.filetype} · {item.filetypeGroup} · {item.mimeType} · {formatBytes(item.size)}
+        {item.retryCount > 0 && ` · ${item.retryCount} retr${item.retryCount === 1 ? "y" : "ies"}`}
       </p>
       <CopyableId id={item.path} label="Path" className="mt-1 w-full" />
       <CopyableId id={item.enrichableId} label="File ID" className="w-full" />

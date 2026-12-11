@@ -1,13 +1,7 @@
 "use client";
 
 import { Pagination } from "@/components/pagination";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn, formatCompactNumber } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -35,7 +29,8 @@ export function TranslationReviewDialog({ datasetId, open, onOpenChange }: Trans
             {data
               ? `${formatCompactNumber(data.total)} machine translation${data.total === 1 ? "" : "s"} failed a check. `
               : ""}
-            Fix the English or mark it as right; either applies everywhere the passage appears. The most repeated come first.
+            Fix the English or mark it as right; either applies everywhere the passage appears. The most repeated come
+            first.
           </DialogDescription>
         </DialogHeader>
         {isPending && (
@@ -43,9 +38,7 @@ export function TranslationReviewDialog({ datasetId, open, onOpenChange }: Trans
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
           </div>
         )}
-        {data && data.total === 0 && (
-          <p className="py-8 text-xs text-muted-foreground">Nothing to review.</p>
-        )}
+        {data && data.total === 0 && <p className="py-8 text-xs text-muted-foreground">Nothing to review.</p>}
         {data && data.total > 0 && (
           <>
             <ul className={cn("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1", isFetching && "opacity-60")}>

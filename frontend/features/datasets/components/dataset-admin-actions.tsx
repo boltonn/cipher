@@ -23,11 +23,7 @@ function DatasetMemberList({ datasetId }: { datasetId: string }) {
   const { data: members = [], isPending } = useDatasetUsers(datasetId);
   if (isPending) return <p className="px-2 py-1.5 text-xs text-muted-foreground">Loading…</p>;
   if (members.length === 0) {
-    return (
-      <p className="px-2 py-1.5 text-xs text-muted-foreground">
-        No members -- only admins can open it.
-      </p>
-    );
+    return <p className="px-2 py-1.5 text-xs text-muted-foreground">No members -- only admins can open it.</p>;
   }
   return (
     <ul className="max-h-72 overflow-y-auto">
@@ -47,13 +43,7 @@ function DatasetMemberList({ datasetId }: { datasetId: string }) {
 }
 
 /** Admin-only row/card controls: member list and edit. Renders nothing for non-admins. */
-export function DatasetAdminActions({
-  dataset,
-  className,
-}: {
-  dataset: DatasetSummary;
-  className?: string;
-}) {
+export function DatasetAdminActions({ dataset, className }: { dataset: DatasetSummary; className?: string }) {
   const isAdmin = useIsAdmin();
   const [isEditOpen, setIsEditOpen] = useState(false);
   if (!isAdmin) return null;
@@ -74,9 +64,7 @@ export function DatasetAdminActions({
           <TooltipContent>Members (admin only)</TooltipContent>
         </Tooltip>
         <PopoverContent align="end" className="w-72 gap-1 p-1.5">
-          <p className="px-2 pt-1 pb-1.5 text-xs font-medium text-admin">
-            Members of {dataset.name}
-          </p>
+          <p className="px-2 pt-1 pb-1.5 text-xs font-medium text-admin">Members of {dataset.name}</p>
           <DatasetMemberList datasetId={dataset.id} />
         </PopoverContent>
       </Popover>
@@ -107,12 +95,7 @@ export function NewDatasetButton() {
 
   return (
     <>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => setIsOpen(true)}
-        className={cn("h-9 gap-1.5", ADMIN_BUTTON)}
-      >
+      <Button variant="outline" size="sm" onClick={() => setIsOpen(true)} className={cn("h-9 gap-1.5", ADMIN_BUTTON)}>
         <Plus size={14} />
         New dataset
       </Button>

@@ -5,12 +5,7 @@ import type {
   MentionRelationshipDraft,
   MentionRelationshipUpdate,
 } from "@/features/email-signatures/types";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 /** The review queue: emails whose email signature was read. */
@@ -51,17 +46,13 @@ function useRelationshipInvalidation() {
   };
 }
 
-const onError = (error: unknown) =>
-  toast.error(
-    error instanceof Error ? error.message : "Couldn't save that change"
-  );
+const onError = (error: unknown) => toast.error(error instanceof Error ? error.message : "Couldn't save that change");
 
 export function useCreateRelationship(onSuccess?: () => void) {
   const invalidate = useRelationshipInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (draft: MentionRelationshipDraft) =>
-      emailSignaturesService.createRelationship(draft),
+    mutationFn: (draft: MentionRelationshipDraft) => emailSignaturesService.createRelationship(draft),
     onSuccess: () => {
       invalidate();
       onSuccess?.();
@@ -74,13 +65,8 @@ export function useUpdateRelationship(onSuccess?: () => void) {
   const invalidate = useRelationshipInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      id,
-      patch,
-    }: {
-      id: string;
-      patch: MentionRelationshipUpdate;
-    }) => emailSignaturesService.updateRelationship(id, patch),
+    mutationFn: ({ id, patch }: { id: string; patch: MentionRelationshipUpdate }) =>
+      emailSignaturesService.updateRelationship(id, patch),
     onSuccess: () => {
       invalidate();
       onSuccess?.();
@@ -93,13 +79,8 @@ export function useReviewRelationship() {
   const invalidate = useRelationshipInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      id,
-      action,
-    }: {
-      id: string;
-      action: "accept" | "reject" | "reopen";
-    }) => emailSignaturesService.review(id, action),
+    mutationFn: ({ id, action }: { id: string; action: "accept" | "reject" | "reopen" }) =>
+      emailSignaturesService.review(id, action),
     onSuccess: invalidate,
     onError,
   });

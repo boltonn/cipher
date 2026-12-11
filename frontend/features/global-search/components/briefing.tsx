@@ -37,7 +37,10 @@ function RankedList({ entities, onFilter }: { entities: ProfileEntity[]; onFilte
   return (
     <ol className="space-y-0.5">
       {entities.map((entity) => (
-        <li key={entity.entityId} className="group relative flex items-center overflow-hidden rounded-md hover:bg-muted">
+        <li
+          key={entity.entityId}
+          className="group relative flex items-center overflow-hidden rounded-md hover:bg-muted"
+        >
           <span
             aria-hidden
             className="absolute inset-y-1 left-0 rounded-r-[4px] bg-primary/10 group-hover:bg-primary/15"

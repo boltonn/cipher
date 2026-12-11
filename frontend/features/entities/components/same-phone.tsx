@@ -29,9 +29,7 @@ export function SamePhone({ entityId }: { entityId: string }) {
               href={`/entities/${selector.id}`}
               className="flex items-center justify-between px-3 py-2 text-sm hover:bg-muted/40"
             >
-              <span className="font-mono text-foreground">
-                {selector.displayName}
-              </span>
+              <span className="font-mono text-foreground">{selector.displayName}</span>
               <span className="text-[11px] text-muted-foreground">Open</span>
             </Link>
           </li>

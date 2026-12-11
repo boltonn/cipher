@@ -3,10 +3,7 @@
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { Button } from "@/components/ui/button";
 import { facesService } from "@/features/faces/api";
-import {
-  FaceFilterPanel,
-  hasActiveFaceFilters,
-} from "@/features/faces/components/face-filter-panel";
+import { FaceFilterPanel, hasActiveFaceFilters } from "@/features/faces/components/face-filter-panel";
 import { FacePickerDialog } from "@/features/faces/components/face-picker";
 import { FaceFilters } from "@/features/faces/hooks/use-search-controller";
 import { DetectedFace } from "@/features/faces/types";
@@ -91,9 +88,7 @@ export const FaceUploadSearchBar: React.FC<FaceUploadSearchBarProps> = ({
             {uploadedLabel ? (
               <span className="text-annotation">{uploadedLabel}</span>
             ) : (
-              <span className="text-muted-foreground">
-                Upload a photo to find similar faces, or drop one here…
-              </span>
+              <span className="text-muted-foreground">Upload a photo to find similar faces, or drop one here…</span>
             )}
           </button>
 
@@ -116,9 +111,7 @@ export const FaceUploadSearchBar: React.FC<FaceUploadSearchBarProps> = ({
               onClick={onToggleFilters}
               className={cn(
                 "relative h-7 w-7",
-                isFiltersOpen
-                  ? "text-annotation"
-                  : "text-muted-foreground hover:text-annotation"
+                isFiltersOpen ? "text-annotation" : "text-muted-foreground hover:text-annotation"
               )}
             >
               <Filter size={15} strokeWidth={1.5} />
@@ -146,17 +139,11 @@ export const FaceUploadSearchBar: React.FC<FaceUploadSearchBarProps> = ({
       <div
         className={cn(
           "grid transition-all duration-300 ease-in-out overflow-hidden",
-          isFiltersOpen
-            ? "grid-rows-[1fr] opacity-100 mt-3"
-            : "grid-rows-[0fr] opacity-0"
+          isFiltersOpen ? "grid-rows-[1fr] opacity-100 mt-3" : "grid-rows-[0fr] opacity-0"
         )}
       >
         <div className="min-h-0">
-          <FaceFilterPanel
-            params={filters}
-            setParams={setFilters}
-            isSimilarityMode={isSimilarityMode}
-          />
+          <FaceFilterPanel params={filters} setParams={setFilters} isSimilarityMode={isSimilarityMode} />
         </div>
       </div>
 
@@ -167,10 +154,7 @@ export const FaceUploadSearchBar: React.FC<FaceUploadSearchBarProps> = ({
         faces={pickerState?.faces ?? []}
         onConfirm={(index) => {
           if (!pickerState) return;
-          onEmbeddingSelected(
-            pickerState.faces[index].embedding,
-            pickerState.file.name
-          );
+          onEmbeddingSelected(pickerState.faces[index].embedding, pickerState.file.name);
         }}
       />
     </div>

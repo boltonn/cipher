@@ -58,25 +58,17 @@ export function PersonEventsSection({ entityId }: { entityId: string }) {
                 >
                   {e.title}
                 </span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {formatEventStart(e)}
-                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">{formatEventStart(e)}</span>
               </button>
             </li>
           );
         })}
       </ul>
-      <Link
-        href={`/events`}
-        className="mt-2 inline-block text-[11px] text-muted-foreground hover:text-foreground"
-      >
+      <Link href={`/events`} className="mt-2 inline-block text-[11px] text-muted-foreground hover:text-foreground">
         Open the events calendar →
       </Link>
 
-      <EventDetailSheet
-        eventId={selectedId}
-        onOpenChange={(open) => !open && setSelectedId(null)}
-      />
+      <EventDetailSheet eventId={selectedId} onOpenChange={(open) => !open && setSelectedId(null)} />
     </Section>
   );
 }

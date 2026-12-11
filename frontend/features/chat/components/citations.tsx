@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
 import {
   CalendarDays,
@@ -82,14 +78,10 @@ function CitationBody({ citation }: { citation: ChatCitation }) {
         </span>
       )}
       {citation.headingPath && citation.headingPath.length > 0 && (
-        <span className="block truncate text-[11px] text-muted-foreground">
-          {citation.headingPath.join(" › ")}
-        </span>
+        <span className="block truncate text-[11px] text-muted-foreground">{citation.headingPath.join(" › ")}</span>
       )}
       {citation.snippet && (
-        <span className="line-clamp-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-          {citation.snippet}
-        </span>
+        <span className="line-clamp-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">{citation.snippet}</span>
       )}
     </div>
   );
@@ -240,11 +232,7 @@ export function Citations({ citations: all, onOpen, judgments, onJudge }: Citati
             />
           ))}
           {overflow > 0 && !expanded && (
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              className={cn(pillClass, "px-2 font-medium")}
-            >
+            <button type="button" onClick={() => setExpanded(true)} className={cn(pillClass, "px-2 font-medium")}>
               +{overflow}
             </button>
           )}

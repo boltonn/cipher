@@ -10,12 +10,13 @@ import { SearchFiltersBar } from "@/features/search/components/search-filters-ba
 import { SearchScopeSummary } from "@/features/search/components/search-scope-summary";
 import { SearchToolbar } from "@/features/search/components/search-toolbar";
 import { useSearchController } from "@/features/search/hooks/use-search-controller";
+import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-search-params";
 import type { SearchFilters, SearchMode, SearchSelection } from "@/features/search/types";
 import type { PaginationModeType } from "@/types/common";
 import { FileSearch, Waypoints } from "lucide-react";
-import { Suspense, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
-function SearchPageInner() {
+export default function SearchPage({ searchParams }: { searchParams: PageSearchParams }) {
   const [selection, setSelection] = useState<SearchSelection | null>(null);
   const [paginationMode, setPaginationMode] = useState<PaginationModeType>("infinite");
   const [previewExpanded, setPreviewExpanded] = useState(false);
@@ -39,7 +40,7 @@ function SearchPageInner() {
     setFilters,
     datasetIds,
     graphExpandLabel,
-  } = useSearchController(paginationMode);
+  } = useSearchController(paginationMode, usePageSearchParams(searchParams));
 
   // The selected file's group carries both the selected chunk itself and
   // every match for that file, in reading order -- lets the preview pane
@@ -100,7 +101,7 @@ function SearchPageInner() {
               }}
             />
             <PaginationModeToggle
-            mode={paginationMode}
+              mode={paginationMode}
               onToggle={() => setPaginationMode((p) => (p === "infinite" ? "normal" : "infinite"))}
             />
           </>
@@ -176,7 +177,9 @@ function SearchPageInner() {
             // (see FileResultGroup for the matching list-badge rule).
             matches={searchMode !== "text" ? selectedGroup?.chunks : undefined}
             onSelectChunk={
-              searchMode !== "text" && selection ? (chunkId) => setSelection({ fileId: selection.fileId, chunkId }) : undefined
+              searchMode !== "text" && selection
+                ? (chunkId) => setSelection({ fileId: selection.fileId, chunkId })
+                : undefined
             }
             isExpanded={previewExpanded}
             onToggleExpand={() => setPreviewExpanded((current) => !current)}
@@ -186,13 +189,5 @@ function SearchPageInner() {
         </main>
       </div>
     </div>
-  );
-}
-
-export default function SearchPage() {
-  return (
-    <Suspense>
-      <SearchPageInner />
-    </Suspense>
   );
 }

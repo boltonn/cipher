@@ -21,7 +21,7 @@ function computeColumns(width: number, breakpoints: ColumnBreakpoint[]): number 
  */
 export function useResponsiveColumns(breakpoints: ColumnBreakpoint[]): number {
   const [columns, setColumns] = useState(() =>
-    typeof window === "undefined" ? breakpoints[0]?.columns ?? 1 : computeColumns(window.innerWidth, breakpoints)
+    typeof window === "undefined" ? (breakpoints[0]?.columns ?? 1) : computeColumns(window.innerWidth, breakpoints)
   );
 
   useEffect(() => {

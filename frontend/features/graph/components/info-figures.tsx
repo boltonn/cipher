@@ -13,26 +13,13 @@ const A = communityColor(0);
 const B = communityColor(1);
 const LINE = "currentColor";
 
-function Figure({
-  children,
-  caption,
-}: {
-  children: ReactNode;
-  caption: string;
-}) {
+function Figure({ children, caption }: { children: ReactNode; caption: string }) {
   return (
     <figure className="text-muted-foreground">
-      <svg
-        viewBox="0 0 200 84"
-        className="h-auto w-full"
-        role="img"
-        aria-label={caption}
-      >
+      <svg viewBox="0 0 200 84" className="h-auto w-full" role="img" aria-label={caption}>
         {children}
       </svg>
-      <figcaption className="mt-0.5 text-[11px] text-foreground/80">
-        {caption}
-      </figcaption>
+      <figcaption className="mt-0.5 text-[11px] text-foreground/80">{caption}</figcaption>
     </figure>
   );
 }
@@ -51,16 +38,7 @@ const Dot = ({
   ring?: boolean;
 }) => (
   <>
-    {ring && (
-      <circle
-        cx={x}
-        cy={y}
-        r={r + 3}
-        fill="none"
-        className="stroke-annotation"
-        strokeWidth={2}
-      />
-    )}
+    {ring && <circle cx={x} cy={y} r={r + 3} fill="none" className="stroke-annotation" strokeWidth={2} />}
     <circle cx={x} cy={y} r={r} fill={color} />
   </>
 );
@@ -92,15 +70,7 @@ const Line = ({
   />
 );
 
-const Label = ({
-  x,
-  y,
-  children,
-}: {
-  x: number;
-  y: number;
-  children: ReactNode;
-}) => (
+const Label = ({ x, y, children }: { x: number; y: number; children: ReactNode }) => (
   <text x={x} y={y} fontSize={8} fill="currentColor" textAnchor="middle">
     {children}
   </text>
@@ -151,15 +121,7 @@ export function CohesionFigure() {
 export function IntraTiesFigure() {
   return (
     <Figure caption="Ana and Ben email each other most inside the community.">
-      <circle
-        cx={100}
-        cy={42}
-        r={38}
-        fill={A}
-        fillOpacity={0.08}
-        stroke={A}
-        strokeOpacity={0.4}
-      />
+      <circle cx={100} cy={42} r={38} fill={A} fillOpacity={0.08} stroke={A} strokeOpacity={0.4} />
       <Line x1={75} y1={40} x2={125} y2={40} w={5} />
       <Line x1={75} y1={40} x2={100} y2={68} />
       <Line x1={125} y1={40} x2={100} y2={68} />
@@ -182,24 +144,8 @@ export function IntraTiesFigure() {
 export function InterLinksFigure() {
   return (
     <Figure caption="Kim sits in one community but also emails the other.">
-      <circle
-        cx={50}
-        cy={42}
-        r={34}
-        fill={A}
-        fillOpacity={0.08}
-        stroke={A}
-        strokeOpacity={0.4}
-      />
-      <circle
-        cx={155}
-        cy={42}
-        r={34}
-        fill={B}
-        fillOpacity={0.08}
-        stroke={B}
-        strokeOpacity={0.4}
-      />
+      <circle cx={50} cy={42} r={34} fill={A} fillOpacity={0.08} stroke={A} strokeOpacity={0.4} />
+      <circle cx={155} cy={42} r={34} fill={B} fillOpacity={0.08} stroke={B} strokeOpacity={0.4} />
       <Line x1={35} y1={30} x2={75} y2={42} />
       <Line x1={35} y1={60} x2={75} y2={42} />
       <Line x1={75} y1={42} x2={140} y2={28} w={2} />
@@ -298,22 +244,8 @@ export function OutlierFigure() {
 export function CopiedTogetherFigure() {
   return (
     <Figure caption="One email to Ana, Ben and Cy ties all three; a 3-person email counts more than a 200-person one.">
-      <rect
-        x={14}
-        y={30}
-        width={30}
-        height={22}
-        rx={3}
-        fill="none"
-        stroke={LINE}
-        strokeOpacity={0.7}
-      />
-      <path
-        d="M14 32 L29 43 L44 32"
-        fill="none"
-        stroke={LINE}
-        strokeOpacity={0.7}
-      />
+      <rect x={14} y={30} width={30} height={22} rx={3} fill="none" stroke={LINE} strokeOpacity={0.7} />
+      <path d="M14 32 L29 43 L44 32" fill="none" stroke={LINE} strokeOpacity={0.7} />
       {[
         [120, 18],
         [170, 30],
@@ -343,22 +275,9 @@ export function ConsolidateFigure() {
       <Label x={30} y={78}>
         ana@home
       </Label>
-      <path
-        d="M70 42 H110"
-        stroke={LINE}
-        strokeOpacity={0.7}
-        markerEnd="url(#arrow)"
-      />
+      <path d="M70 42 H110" stroke={LINE} strokeOpacity={0.7} markerEnd="url(#arrow)" />
       <defs>
-        <marker
-          id="arrow"
-          viewBox="0 0 6 6"
-          refX="5"
-          refY="3"
-          markerWidth="6"
-          markerHeight="6"
-          orient="auto"
-        >
+        <marker id="arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto">
           <path d="M0 0 L6 3 L0 6 z" fill={LINE} />
         </marker>
       </defs>
@@ -374,25 +293,9 @@ export function ConsolidateFigure() {
 export function AffinityFigure() {
   return (
     <Figure caption="60% of Kim's email goes to the blue community, so Kim sits there.">
-      <rect
-        x={20}
-        y={24}
-        width={160}
-        height={10}
-        rx={5}
-        fill={LINE}
-        fillOpacity={0.15}
-      />
+      <rect x={20} y={24} width={160} height={10} rx={5} fill={LINE} fillOpacity={0.15} />
       <rect x={20} y={24} width={96} height={10} rx={5} fill={A} />
-      <rect
-        x={20}
-        y={48}
-        width={160}
-        height={10}
-        rx={5}
-        fill={LINE}
-        fillOpacity={0.15}
-      />
+      <rect x={20} y={48} width={160} height={10} rx={5} fill={LINE} fillOpacity={0.15} />
       <rect x={20} y={48} width={64} height={10} rx={5} fill={B} />
       <Label x={190} y={33}>
         60%

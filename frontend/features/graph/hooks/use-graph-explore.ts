@@ -10,10 +10,7 @@ import {
   type RelationshipType,
   type TraversalDirection,
 } from "@/features/entities/types";
-import {
-  buildNetwork,
-  neighbourhood,
-} from "@/features/graph/lib/build-network";
+import { buildNetwork, neighbourhood } from "@/features/graph/lib/build-network";
 import { shortestPath } from "@/features/graph/lib/graph-analytics";
 import type { LayoutKind } from "@/features/graph/lib/graph-layouts";
 import { edgeInWindow, toTimeWindow } from "@/features/graph/lib/time-window";
@@ -72,18 +69,9 @@ const NO_IDS: string[] = [];
  * page navigation (localStorage) so opening an entity doesn't lose the canvas.
  */
 export function useGraphExplore(datasetIds: string[]) {
-  const [storedSeedIds, setSeedIds] = useLocalStorageState<string[]>(
-    "graph:seedIds",
-    NO_IDS
-  );
-  const [storedExpandedIds, setExpandedIds] = useLocalStorageState<string[]>(
-    "graph:expandedIds",
-    NO_IDS
-  );
-  const [hiddenList, setHiddenList] = useLocalStorageState<string[]>(
-    "graph:hiddenIds",
-    NO_IDS
-  );
+  const [storedSeedIds, setSeedIds] = useLocalStorageState<string[]>("graph:seedIds", NO_IDS);
+  const [storedExpandedIds, setExpandedIds] = useLocalStorageState<string[]>("graph:expandedIds", NO_IDS);
+  const [hiddenList, setHiddenList] = useLocalStorageState<string[]>("graph:hiddenIds", NO_IDS);
   const hiddenIds = useMemo(() => new Set(hiddenList), [hiddenList]);
   const [filters, setFilters] = useState<GraphFilters>(EMPTY_GRAPH_FILTERS);
 
@@ -99,9 +87,7 @@ export function useGraphExplore(datasetIds: string[]) {
   // Manual node positions. Kept out of the `built` memo deps so a drag doesn't
   // trigger the expensive rebuild, but re-applied by `buildNetwork` after an
   // expand so the user's arrangement survives.
-  const [pinned, setPinned] = useState<Map<string, { x: number; y: number }>>(
-    new Map()
-  );
+  const [pinned, setPinned] = useState<Map<string, { x: number; y: number }>>(new Map());
 
   const fetchIds = useMemo(
     () => Array.from(new Set([...storedSeedIds, ...storedExpandedIds])),
@@ -127,10 +113,7 @@ export function useGraphExplore(datasetIds: string[]) {
           depth: 1,
           direction: filters.direction,
           // every type ticked = no filter (the server also leaves out low-signal ones then)
-          types:
-            filters.relationshipTypes.length === LAYER_TYPES.length
-              ? undefined
-              : filters.relationshipTypes,
+          types: filters.relationshipTypes.length === LAYER_TYPES.length ? undefined : filters.relationshipTypes,
           minWeight: filters.minWeight || undefined,
           limit: HOP_LIMIT,
           rollUp: filters.rollUp,
@@ -148,27 +131,17 @@ export function useGraphExplore(datasetIds: string[]) {
   /** any fetch in flight, first load or refresh */
   const isFetching = results.some((r) => r.isFetching);
   // Remembered ids of entities that no longer exist (deleted, or a rebuilt database) drop off the canvas.
-  const missingKey = fetchIds
-    .filter((_, i) => apiErrorCode(results[i]?.error) === "notFound")
-    .join(",");
+  const missingKey = fetchIds.filter((_, i) => apiErrorCode(results[i]?.error) === "notFound").join(",");
   const seedIds = useMemo(
-    () =>
-      missingKey
-        ? storedSeedIds.filter((id) => !missingKey.split(",").includes(id))
-        : storedSeedIds,
+    () => (missingKey ? storedSeedIds.filter((id) => !missingKey.split(",").includes(id)) : storedSeedIds),
     [storedSeedIds, missingKey]
   );
   const expandedIds = useMemo(
-    () =>
-      missingKey
-        ? storedExpandedIds.filter((id) => !missingKey.split(",").includes(id))
-        : storedExpandedIds,
+    () => (missingKey ? storedExpandedIds.filter((id) => !missingKey.split(",").includes(id)) : storedExpandedIds),
     [storedExpandedIds, missingKey]
   );
   // any other failure: with nothing built the page shows the error rather than "No connections"
-  const isError = results.some(
-    (r) => r.isError && apiErrorCode(r.error) !== "notFound"
-  );
+  const isError = results.some((r) => r.isError && apiErrorCode(r.error) !== "notFound");
   // Stable-ish signature so the expensive merge + layout only re-runs on new data.
   const dataSig = results.map((r) => r.dataUpdatedAt ?? 0).join(",");
 
@@ -213,9 +186,7 @@ export function useGraphExplore(datasetIds: string[]) {
   const addSeed = useCallback(
     (id: string) => {
       setSeedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-      setHiddenList((prev) =>
-        prev.includes(id) ? prev.filter((h) => h !== id) : prev
-      );
+      setHiddenList((prev) => (prev.includes(id) ? prev.filter((h) => h !== id) : prev));
     },
     [setSeedIds, setHiddenList]
   );
@@ -237,8 +208,7 @@ export function useGraphExplore(datasetIds: string[]) {
   );
 
   const expandMany = useCallback(
-    (ids: string[]) =>
-      setExpandedIds((prev) => [...new Set([...prev, ...ids])]),
+    (ids: string[]) => setExpandedIds((prev) => [...new Set([...prev, ...ids])]),
     [setExpandedIds]
   );
   const expand = useCallback((id: string) => expandMany([id]), [expandMany]);
@@ -261,21 +231,16 @@ export function useGraphExplore(datasetIds: string[]) {
   const isolateMany = useCallback(
     (ids: string[]) => {
       if (!built) return;
-      const keep = new Set(
-        ids.flatMap((id) => [...neighbourhood(built.graph, id)])
-      );
+      const keep = new Set(ids.flatMap((id) => [...neighbourhood(built.graph, id)]));
       setHiddenList(built.graph.filterNodes((n) => !keep.has(n)));
     },
     [built, setHiddenList]
   );
   const isolate = useCallback((id: string) => isolateMany([id]), [isolateMany]);
 
-  const pinPosition = useCallback(
-    (id: string, pos: { x: number; y: number }) => {
-      setPinned((prev) => new Map(prev).set(id, pos));
-    },
-    []
-  );
+  const pinPosition = useCallback((id: string, pos: { x: number; y: number }) => {
+    setPinned((prev) => new Map(prev).set(id, pos));
+  }, []);
 
   const setLayout = useCallback((kind: LayoutKind) => {
     setPinned(new Map());
@@ -335,10 +300,7 @@ export function useGraphExplore(datasetIds: string[]) {
     return set;
   }, [built, highlightQuery]);
 
-  const timeWindow = useMemo(
-    () => toTimeWindow(filters.dateFrom, filters.dateTo),
-    [filters.dateFrom, filters.dateTo]
-  );
+  const timeWindow = useMemo(() => toTimeWindow(filters.dateFrom, filters.dateTo), [filters.dateFrom, filters.dateTo]);
 
   // Nodes the time window empties out: every edge they have is dated and falls
   // outside it. Seeds stay so the canvas never loses its anchors.
@@ -361,16 +323,11 @@ export function useGraphExplore(datasetIds: string[]) {
     const shown = (id: string) =>
       !hiddenIds.has(id) &&
       !timeHiddenIds.has(id) &&
-      filters.entityTypes.includes(
-        graph.getNodeAttribute(id, "entityType") as GraphNodeType
-      );
+      filters.entityTypes.includes(graph.getNodeAttribute(id, "entityType") as GraphNodeType);
     return {
       nodes: graph.filterNodes(shown).length,
       edges: graph.filterEdges(
-        (_e, attrs, src, dst) =>
-          shown(src) &&
-          shown(dst) &&
-          (!timeWindow || edgeInWindow(attrs, timeWindow))
+        (_e, attrs, src, dst) => shown(src) && shown(dst) && (!timeWindow || edgeInWindow(attrs, timeWindow))
       ).length,
     };
   }, [built, hiddenIds, timeHiddenIds, timeWindow, filters.entityTypes]);

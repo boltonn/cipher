@@ -10,25 +10,21 @@ import { FaceUploadSearchBar } from "@/features/faces/components/face-upload-sea
 import { FacesContainerInfinite } from "@/features/faces/components/faces-container-infinite";
 import { FacesContainerPaginated } from "@/features/faces/components/faces-container-paginated";
 import { useGridSelection } from "@/hooks/use-grid-selection";
-import {
-  MAX_BULK_FACES,
-  useSearchController,
-} from "@/features/faces/hooks/use-search-controller";
+import { MAX_BULK_FACES, useSearchController } from "@/features/faces/hooks/use-search-controller";
 import type { FacePublic } from "@/features/faces/types";
 import { PaginationModeType } from "@/types/common";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCheck, Loader2, ScanFace, X } from "lucide-react";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-search-params";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
-function FacesPageInner() {
-  const [paginationMode, setPaginationMode] =
-    useState<PaginationModeType>("infinite");
+export default function FacesPage({ searchParams }: { searchParams: PageSearchParams }) {
+  const [paginationMode, setPaginationMode] = useState<PaginationModeType>("infinite");
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
 
-  const searchParams = useSearchParams();
-  const hasProcessedParams = useRef(false);
+  // ?similar=<faceId> deep link (person page, image viewer) seeds the first search.
+  const initialSimilarId = usePageSearchParams(searchParams).get("similar");
 
   const {
     data,
@@ -47,7 +43,9 @@ function FacesPageInner() {
     currentPage,
     queryLabel,
     isSimilarityMode,
-  } = useSearchController(paginationMode);
+  } = useSearchController(paginationMode, {
+    initialSimilarId,
+  });
 
   const queryClient = useQueryClient();
   const retry = () => queryClient.invalidateQueries({ queryKey: ["faces"] });
@@ -65,24 +63,16 @@ function FacesPageInner() {
   }
   const loadedFaces = useMemo<FacePublic[]>(
     () =>
-      paginationMode === "infinite"
-        ? (data?.pages.flatMap((page) => page.data) ?? [])
-        : (paginatedData?.data ?? []),
+      paginationMode === "infinite" ? (data?.pages.flatMap((page) => page.data) ?? []) : (paginatedData?.data ?? []),
     [paginationMode, data, paginatedData]
   );
-  const loadedIds = useMemo(
-    () => loadedFaces.map((face) => face.id),
-    [loadedFaces]
-  );
+  const loadedIds = useMemo(() => loadedFaces.map((face) => face.id), [loadedFaces]);
 
   // Similarity results are bounded by minSimilarity, so "select all" can reach past the loaded pages.
-  const selectAllCount = isSimilarityMode
-    ? Math.min(totalFaces, MAX_BULK_FACES)
-    : loadedIds.length;
+  const selectAllCount = isSimilarityMode ? Math.min(totalFaces, MAX_BULK_FACES) : loadedIds.length;
   const [isSelectingAll, setIsSelectingAll] = useState(false);
   const handleSelectAll = async () => {
-    if (selectAllCount <= loadedIds.length)
-      return selection.selectAll(loadedIds);
+    if (selectAllCount <= loadedIds.length) return selection.selectAll(loadedIds);
     setIsSelectingAll(true);
     try {
       selection.selectAll(await fetchAllIds());
@@ -96,16 +86,6 @@ function FacesPageInner() {
       setIsSelectingAll(false);
     }
   };
-
-  useEffect(() => {
-    if (hasProcessedParams.current) return;
-    const similar = searchParams.get("similar");
-    if (similar) {
-      actions.handleSimilar(similar);
-      window.history.replaceState(null, "", "/faces");
-      hasProcessedParams.current = true;
-    }
-  }, [searchParams, actions]);
 
   return (
     <div className="max-w-400 mx-auto px-6 relative pb-20">
@@ -141,11 +121,7 @@ function FacesPageInner() {
             />
             <PaginationModeToggle
               mode={paginationMode}
-              onToggle={() =>
-                setPaginationMode((p) =>
-                  p === "infinite" ? "normal" : "infinite"
-                )
-              }
+              onToggle={() => setPaginationMode((p) => (p === "infinite" ? "normal" : "infinite"))}
               accentClassName="hover:text-annotation"
             />
           </div>
@@ -173,11 +149,7 @@ function FacesPageInner() {
                 disabled={isSelectingAll}
                 className="h-10 shrink-0 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
               >
-                {isSelectingAll ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <CheckCheck size={13} />
-                )}
+                {isSelectingAll ? <Loader2 size={13} className="animate-spin" /> : <CheckCheck size={13} />}
                 Select all {selectAllCount.toLocaleString()}
               </Button>
             )
@@ -194,12 +166,7 @@ function FacesPageInner() {
             onRetry={retry}
           />
         ) : isPending && !data && !paginatedData ? (
-          <PageLoading
-            icon={ScanFace}
-            label="Loading faces…"
-            accent="annotation"
-            onRetry={retry}
-          />
+          <PageLoading icon={ScanFace} label="Loading faces…" accent="annotation" onRetry={retry} />
         ) : paginationMode === "infinite" ? (
           <FacesContainerInfinite
             data={data}
@@ -235,13 +202,5 @@ function FacesPageInner() {
         />
       </main>
     </div>
-  );
-}
-
-export default function FacesPage() {
-  return (
-    <Suspense>
-      <FacesPageInner />
-    </Suspense>
   );
 }

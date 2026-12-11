@@ -5,24 +5,10 @@ import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type
 import { useEvent } from "@/features/events/api";
 import { EventDetailSheet } from "@/features/events/components/event-detail-sheet";
 import { EVENT_TYPE_META } from "@/features/events/components/event-type-meta";
-import {
-  formatDateRange,
-  formatEventStart,
-} from "@/features/events/lib/format";
-import {
-  INSPECTOR_SHELL,
-  InspectorAction,
-} from "@/features/graph/components/node-inspector";
+import { formatDateRange, formatEventStart } from "@/features/events/lib/format";
+import { INSPECTOR_SHELL, InspectorAction } from "@/features/graph/components/node-inspector";
 import { cn } from "@/lib/utils";
-import {
-  EyeOff,
-  ExternalLink,
-  Focus,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  X,
-} from "lucide-react";
+import { EyeOff, ExternalLink, Focus, Loader2, Maximize2, Minimize2, X } from "lucide-react";
 import { useState } from "react";
 
 interface EventNodeInspectorProps {
@@ -53,9 +39,7 @@ export function EventNodeInspector({
   return (
     <aside className={INSPECTOR_SHELL}>
       <div className="flex items-center justify-between border-b border-border/50 px-3 py-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Event
-        </span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Event</span>
         <button
           type="button"
           onClick={onClose}
@@ -73,9 +57,7 @@ export function EventNodeInspector({
       ) : (
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
           <div className="space-y-2">
-            <h2 className="text-sm font-bold leading-snug text-foreground">
-              {event.title}
-            </h2>
+            <h2 className="text-sm font-bold leading-snug text-foreground">{event.title}</h2>
             <span
               className={cn(
                 "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium",
@@ -97,36 +79,24 @@ export function EventNodeInspector({
 
           <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border">
             <div className="bg-card px-2 py-2 text-center">
-              <div className="text-sm font-semibold text-foreground">
-                {event.participants.length}
-              </div>
-              <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                Participants
-              </div>
+              <div className="text-sm font-semibold text-foreground">{event.participants.length}</div>
+              <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Participants</div>
             </div>
             <div className="bg-card px-2 py-2 text-center">
               <div className="text-sm font-semibold text-foreground">
                 {event.participants.filter((p) => p.entityId).length}
               </div>
-              <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                Resolved
-              </div>
+              <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Resolved</div>
             </div>
           </div>
 
           <div className="flex flex-col gap-1.5">
             {isExpanded ? (
-              <InspectorAction
-                icon={Minimize2}
-                onClick={() => onCollapse(eventId)}
-              >
+              <InspectorAction icon={Minimize2} onClick={() => onCollapse(eventId)}>
                 Collapse participants
               </InspectorAction>
             ) : (
-              <InspectorAction
-                icon={Maximize2}
-                onClick={() => onExpand(eventId)}
-              >
+              <InspectorAction icon={Maximize2} onClick={() => onExpand(eventId)}>
                 Expand participants
               </InspectorAction>
             )}
@@ -150,10 +120,7 @@ export function EventNodeInspector({
         </div>
       )}
 
-      <EventDetailSheet
-        eventId={sheetOpen ? eventId : null}
-        onOpenChange={setSheetOpen}
-      />
+      <EventDetailSheet eventId={sheetOpen ? eventId : null} onOpenChange={setSheetOpen} />
     </aside>
   );
 }

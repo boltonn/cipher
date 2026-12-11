@@ -10,13 +10,7 @@ export function useAssignFace(onSuccess?: () => void) {
 
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      id,
-      assignment,
-    }: {
-      id: string;
-      assignment: FaceAssignment;
-    }) => facesService.assign(id, assignment),
+    mutationFn: ({ id, assignment }: { id: string; assignment: FaceAssignment }) => facesService.assign(id, assignment),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
       onSuccess?.();
@@ -30,25 +24,13 @@ export function useAssignFaces(onSuccess?: () => void) {
 
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      faceIds,
-      personId,
-    }: {
-      faceIds: string[];
-      personId: string;
-      personName?: string;
-    }) =>
+    mutationFn: ({ faceIds, personId }: { faceIds: string[]; personId: string; personName?: string }) =>
       facesService.assignMany(faceIds, {
         personId,
         assignmentMethod: "manual",
       }),
     onSuccess: (updated, { personName }) => {
-      for (const queryKey of [
-        ["faces"],
-        ["face-matches"],
-        ["persons"],
-        ["graph-explore"],
-      ])
+      for (const queryKey of [["faces"], ["face-matches"], ["persons"], ["graph-explore"]])
         queryClient.invalidateQueries({ queryKey });
       toast.success(
         `Assigned ${updated.toLocaleString()} face${updated === 1 ? "" : "s"} to ${personName || "person"}`
@@ -68,14 +50,11 @@ export function useUnassignFaces(onSuccess?: () => void) {
 
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (faceIds: string[]) =>
-      facesService.assignMany(faceIds, { personId: null }),
+    mutationFn: (faceIds: string[]) => facesService.assignMany(faceIds, { personId: null }),
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
       queryClient.invalidateQueries({ queryKey: ["persons"] });
-      toast.success(
-        `Unassigned ${updated.toLocaleString()} face${updated === 1 ? "" : "s"}`
-      );
+      toast.success(`Unassigned ${updated.toLocaleString()} face${updated === 1 ? "" : "s"}`);
       onSuccess?.();
     },
     onError: () => toast.error("Couldn't unassign faces"),

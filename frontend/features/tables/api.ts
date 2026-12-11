@@ -17,9 +17,7 @@ export const tablesService = {
     apiClient.get<TableView>(`${tablesBaseURL}/${sha256}`, { params: { datasetId } }).then((res) => res.data),
 
   updateMapping: (id: string, mapping: TableMapping): Promise<TableMappingDetail> =>
-    apiClient
-      .put<TableMappingDetail>(`${tablesBaseURL}/mappings/${id}`, { mapping })
-      .then((res) => res.data),
+    apiClient.put<TableMappingDetail>(`${tablesBaseURL}/mappings/${id}`, { mapping }).then((res) => res.data),
 
   verifyMapping: (id: string): Promise<TableMappingDetail> =>
     apiClient.post<TableMappingDetail>(`${tablesBaseURL}/mappings/${id}/verify`).then((res) => res.data),

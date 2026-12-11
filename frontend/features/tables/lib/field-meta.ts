@@ -29,7 +29,8 @@ export function fieldIcon(field: FieldTypeOption | undefined): LucideIcon {
  */
 export function chipClass(column: ColumnDecision, field: FieldTypeOption | undefined, isVerified: boolean): string {
   if (column.fieldType === OTHER_FIELD) return "border-dashed border-border text-muted-foreground";
-  if (column.decisionSource === "model" && !isVerified) return "border-dashed border-annotation/50 bg-annotation/10 text-annotation";
+  if (column.decisionSource === "model" && !isVerified)
+    return "border-dashed border-annotation/50 bg-annotation/10 text-annotation";
   const meta = field?.entityType ? ENTITY_TYPE_META[field.entityType as EntityType] : null;
   return meta ? `${meta.bgClass} ${meta.textClass} ${meta.borderClass}` : "border-border bg-muted/60 text-foreground";
 }

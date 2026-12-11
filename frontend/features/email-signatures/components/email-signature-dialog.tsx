@@ -1,13 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmailSignatureWorkspace } from "@/features/email-signatures/components/email-signature-workspace";
 import { useEmailSignature } from "@/features/email-signatures/hooks/use-email-signatures";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
@@ -31,15 +25,9 @@ export function EmailSignatureDialog({
       <DialogContent className="flex max-h-[calc(100vh-3rem)] flex-col gap-3 border-border bg-card sm:max-w-[min(96rem,calc(100vw-3rem))]">
         <DialogHeader className="shrink-0 flex-row items-start gap-3 space-y-0 pr-8">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate">
-              {signature?.subject ?? "Email signature"}
-            </DialogTitle>
+            <DialogTitle className="truncate">{signature?.subject ?? "Email signature"}</DialogTitle>
             <DialogDescription className="truncate text-xs">
-              {[
-                signature?.sender,
-                signature?.dateSent &&
-                  new Date(signature.dateSent).toLocaleDateString(),
-              ]
+              {[signature?.sender, signature?.dateSent && new Date(signature.dateSent).toLocaleDateString()]
                 .filter(Boolean)
                 .join(" · ")}
             </DialogDescription>
@@ -66,12 +54,7 @@ export function EmailSignatureDialog({
               <ChevronRight size={14} />
             </Button>
             {fileId && (
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-              >
+              <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
                 <Link href={`/files/${fileId}`}>
                   Open email <ExternalLink size={12} />
                 </Link>

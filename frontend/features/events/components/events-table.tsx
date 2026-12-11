@@ -2,26 +2,10 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  EVENT_STATUS_LABELS,
-  EVENT_TYPE_META,
-  categoryMeta,
-} from "@/features/events/components/event-type-meta";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EVENT_STATUS_LABELS, EVENT_TYPE_META, categoryMeta } from "@/features/events/components/event-type-meta";
 import { formatEventStart } from "@/features/events/lib/format";
-import type {
-  CipherEvent,
-  EventFilters,
-  EventSortField,
-  SortOrder,
-} from "@/features/events/types";
+import type { CipherEvent, EventFilters, EventSortField, SortOrder } from "@/features/events/types";
 import { cn } from "@/lib/utils";
 import { BadgeCheck, ChevronDown, ChevronsUpDown, ChevronUp, Sparkles } from "lucide-react";
 
@@ -96,13 +80,7 @@ export function EventsTable({
           <TableRow className="bg-muted/40 hover:bg-muted/40">
             <TableHead className="w-9">
               <Checkbox
-                checked={
-                  checkedOnPage === 0
-                    ? false
-                    : checkedOnPage === events.length
-                      ? true
-                      : "indeterminate"
-                }
+                checked={checkedOnPage === 0 ? false : checkedOnPage === events.length ? true : "indeterminate"}
                 onCheckedChange={(checked) =>
                   setChecked(
                     events.map((e) => e.id),
@@ -136,9 +114,7 @@ export function EventsTable({
                     aria-label={`Select ${e.title}`}
                   />
                 </TableCell>
-                <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                  {formatEventStart(e)}
-                </TableCell>
+                <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{formatEventStart(e)}</TableCell>
                 <TableCell>
                   <span
                     className={cn(

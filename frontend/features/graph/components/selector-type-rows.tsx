@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  SELECTOR_TYPE_LABELS,
-  type SelectorType,
-} from "@/features/entities/types";
+import { SELECTOR_TYPE_LABELS, type SelectorType } from "@/features/entities/types";
 import { ToggleRow } from "@/features/graph/components/graph-controls";
 import type Graph from "graphology";
 import {
@@ -80,9 +77,7 @@ export function SelectorTypeRows({
           key={type}
           checked={!hidden.includes(type)}
           disabled={disabled}
-          onCheckedChange={(on) =>
-            onChange(on ? hidden.filter((t) => t !== type) : [...hidden, type])
-          }
+          onCheckedChange={(on) => onChange(on ? hidden.filter((t) => t !== type) : [...hidden, type])}
           icon={SELECTOR_TYPE_ICON[type] ?? Fingerprint}
           label={SELECTOR_TYPE_LABELS[type] ?? type}
           count={count}

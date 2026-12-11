@@ -1,10 +1,7 @@
 "use client";
 
 import { useLocations } from "@/features/locations/api";
-import {
-  LocationDetailPanel,
-  type SelectedLocation,
-} from "@/features/locations/components/location-detail-panel";
+import { LocationDetailPanel, type SelectedLocation } from "@/features/locations/components/location-detail-panel";
 import { LocationsControls } from "@/features/locations/components/locations-controls";
 import { LocationsMap } from "@/features/locations/components/locations-map";
 import { useMarkerPalette } from "@/features/locations/lib/use-marker-palette";
@@ -25,12 +22,7 @@ export default function LocationsPage() {
 
   return (
     <div className="relative h-full w-full">
-      <LocationsMap
-        features={features}
-        palette={palette}
-        onBoundsChange={setBbox}
-        onSelect={setSelected}
-      />
+      <LocationsMap features={features} palette={palette} onBoundsChange={setBbox} onSelect={setSelected} />
       <LocationsControls
         filters={filters}
         onChange={setFilters}

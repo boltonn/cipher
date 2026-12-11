@@ -17,16 +17,15 @@ import { useGridSelection } from "@/hooks/use-grid-selection";
 import { PaginationModeType } from "@/types/common";
 import { useQueryClient } from "@tanstack/react-query";
 import { ImageIcon, PenLine, Search, X } from "lucide-react";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-search-params";
+import { useMemo, useState } from "react";
 
-function ImageSearchPageInner() {
-  const [paginationMode, setPaginationMode] =
-    useState<PaginationModeType>("infinite");
+export default function ImageSearchPage({ searchParams }: { searchParams: PageSearchParams }) {
+  const [paginationMode, setPaginationMode] = useState<PaginationModeType>("infinite");
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
 
-  const searchParams = useSearchParams();
-  const hasProcessedParams = useRef(false);
+  // ?id=<imageId> deep link (location panel, image details) seeds the first similar search.
+  const initialImageId = usePageSearchParams(searchParams).get("id");
 
   const {
     data,
@@ -44,7 +43,7 @@ function ImageSearchPageInner() {
     isSimilarityMode,
     queryLabel,
     textQuery,
-  } = useSearchController(paginationMode);
+  } = useSearchController(paginationMode, { initialImageId });
 
   const queryClient = useQueryClient();
   const retry = () => queryClient.invalidateQueries({ queryKey: ["images"] });
@@ -55,24 +54,16 @@ function ImageSearchPageInner() {
   // filters or the search change, so a bulk action never hits images out of view.
   const selection = useGridSelection();
   const [selectionScope, setSelectionScope] = useState({ filters, queryLabel });
-  if (
-    selectionScope.filters !== filters ||
-    selectionScope.queryLabel !== queryLabel
-  ) {
+  if (selectionScope.filters !== filters || selectionScope.queryLabel !== queryLabel) {
     setSelectionScope({ filters, queryLabel });
     selection.clear();
   }
   const loadedImages = useMemo(
     () =>
-      paginationMode === "infinite"
-        ? (data?.pages.flatMap((page) => page.data) ?? [])
-        : (paginatedData?.data ?? []),
+      paginationMode === "infinite" ? (data?.pages.flatMap((page) => page.data) ?? []) : (paginatedData?.data ?? []),
     [paginationMode, data, paginatedData]
   );
-  const loadedIds = useMemo(
-    () => [...new Set(loadedImages.map((image) => image.id))],
-    [loadedImages]
-  );
+  const loadedIds = useMemo(() => [...new Set(loadedImages.map((image) => image.id))], [loadedImages]);
   const tagFilters = useMemo(() => tagFilterEntries(filters), [filters]);
   const reviewTags = useMemo(() => tagFilters.map((entry) => entry.tag), [tagFilters]);
   const singleTagFilter = tagFilters.length === 1 ? tagFilters[0] : undefined;
@@ -88,25 +79,9 @@ function ImageSearchPageInner() {
   };
 
   const knownTags = useMemo(
-    () =>
-      [
-        ...new Set([
-          ...reviewTags,
-          ...loadedImages.flatMap((image) => image.tags),
-        ]),
-      ].sort(),
+    () => [...new Set([...reviewTags, ...loadedImages.flatMap((image) => image.tags)])].sort(),
     [reviewTags, loadedImages]
   );
-
-  useEffect(() => {
-    if (hasProcessedParams.current) return;
-    const id = searchParams.get("id");
-    if (id) {
-      actions.handleSimilar(id);
-      window.history.replaceState(null, "", "/images");
-      hasProcessedParams.current = true;
-    }
-  }, [searchParams, actions]);
 
   return (
     <div className="max-w-400 mx-auto px-6 relative pb-20">
@@ -211,11 +186,7 @@ function ImageSearchPageInner() {
           />
         )}
         {isAnnotating ? (
-          <ImageAnnotateBar
-            annotation={annotation}
-            loadedImages={loadedImages}
-            onExit={() => setIsAnnotating(false)}
-          />
+          <ImageAnnotateBar annotation={annotation} loadedImages={loadedImages} onExit={() => setIsAnnotating(false)} />
         ) : (
           <ImageSelectionBar
             selection={selection}
@@ -227,13 +198,5 @@ function ImageSearchPageInner() {
         )}
       </main>
     </div>
-  );
-}
-
-export default function ImageSearchPage() {
-  return (
-    <Suspense>
-      <ImageSearchPageInner />
-    </Suspense>
   );
 }

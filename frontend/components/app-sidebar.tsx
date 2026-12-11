@@ -44,13 +44,7 @@ function isParentActive(pathname: string, item: NavigationItem) {
   return !onChild && isItemActive(pathname, item.url);
 }
 
-function MenuItem({
-  item,
-  pathname,
-}: {
-  item: NavigationItem;
-  pathname: string;
-}) {
+function MenuItem({ item, pathname }: { item: NavigationItem; pathname: string }) {
   const isActive = isParentActive(pathname, item);
   const { state } = useSidebar();
   const isCollapsed = state === "collapsed";
@@ -90,9 +84,7 @@ function MenuItem({
               isActive ? "text-primary" : "group-hover/button:text-foreground"
             )}
           />
-          <span className="text-sm group-data-[collapsible=icon]:hidden">
-            {item.title}
-          </span>
+          <span className="text-sm group-data-[collapsible=icon]:hidden">{item.title}</span>
         </a>
       </SidebarMenuButton>
       {hasChildren && (
@@ -155,10 +147,7 @@ export function AppSidebar() {
     <Sidebar className="border-r-0" collapsible="icon">
       {/* Header */}
       <SidebarHeader className="h-14 justify-center border-b border-border px-3 bg-sidebar/85 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
-        <Link
-          href="/"
-          className="flex items-center gap-2.5 group transition-opacity hover:opacity-80"
-        >
+        <Link href="/" className="flex items-center gap-2.5 group transition-opacity hover:opacity-80">
           <div className="relative h-8 w-8 shrink-0">
             <Image
               src="/android-chrome-512x512.png"
@@ -254,12 +243,8 @@ export function AppSidebar() {
               </>
             ) : (
               <>
-                <span className="text-sm font-medium text-foreground truncate">
-                  {user?.name || "Unknown User"}
-                </span>
-                <span className="text-xs text-muted-foreground truncate">
-                  {user?.email || "No email linked"}
-                </span>
+                <span className="text-sm font-medium text-foreground truncate">{user?.name || "Unknown User"}</span>
+                <span className="text-xs text-muted-foreground truncate">{user?.email || "No email linked"}</span>
               </>
             )}
           </div>

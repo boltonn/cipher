@@ -2,13 +2,7 @@
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -114,18 +108,12 @@ function DatasetForm({ dataset, onDone }: { dataset?: Dataset; onDone: () => voi
               Non-members see it listed with a lock, but can&apos;t open, triage or search it.
             </p>
           </div>
-          <Switch
-            id="edit-dataset-discoverable"
-            checked={isDiscoverable}
-            onCheckedChange={setIsDiscoverable}
-          />
+          <Switch id="edit-dataset-discoverable" checked={isDiscoverable} onCheckedChange={setIsDiscoverable} />
         </Field>
 
         {saveDataset.isError && (
           <Alert variant="destructive">
-            <AlertDescription>
-              {(saveDataset.error as Error).message || "Failed to save dataset"}
-            </AlertDescription>
+            <AlertDescription>{(saveDataset.error as Error).message || "Failed to save dataset"}</AlertDescription>
           </Alert>
         )}
       </div>
@@ -134,11 +122,7 @@ function DatasetForm({ dataset, onDone }: { dataset?: Dataset; onDone: () => voi
         <Button variant="ghost" onClick={onDone} className="text-muted-foreground">
           Cancel
         </Button>
-        <Button
-          onClick={handleSubmit}
-          disabled={saveDataset.isPending}
-          className="bg-primary hover:bg-primary gap-2"
-        >
+        <Button onClick={handleSubmit} disabled={saveDataset.isPending} className="bg-primary hover:bg-primary gap-2">
           {saveDataset.isPending && <Loader2 size={14} className="animate-spin" />}
           {dataset ? "Save changes" : "Create dataset"}
         </Button>

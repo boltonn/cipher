@@ -1,10 +1,7 @@
 "use client";
 
 import { DataTable } from "@/components/data-table/data-table";
-import type {
-  DataTableColumn,
-  DataTableSortOrder,
-} from "@/components/data-table/types";
+import type { DataTableColumn, DataTableSortOrder } from "@/components/data-table/types";
 import { useDatasetFileBrowser } from "@/features/files/api";
 import { FileRowActions } from "@/features/files/components/file-row-actions";
 import { FileTreeBrowser } from "@/features/files/components/file-tree-browser";
@@ -34,19 +31,13 @@ type ViewMode = "tree" | "table";
  *   the natural mode when filtering by filetype, since "all PDFs" is a
  *   cross-folder query by nature.
  */
-export function DatasetFileBrowser({
-  datasetId,
-  filetype,
-  filetypeGroup,
-}: DatasetFileBrowserProps) {
+export function DatasetFileBrowser({ datasetId, filetype, filetypeGroup }: DatasetFileBrowserProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("tree");
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [sortBy, setSortBy] = useState<SortField>("filename");
   const [sortOrder, setSortOrder] = useState<DataTableSortOrder>("asc");
-  const [selectedFile, setSelectedFile] = useState<FileBrowserItem | null>(
-    null
-  );
+  const [selectedFile, setSelectedFile] = useState<FileBrowserItem | null>(null);
 
   // Selecting a filetype is inherently a cross-folder query -- nudge into
   // table view when a filter newly becomes active, without locking the user
@@ -64,23 +55,18 @@ export function DatasetFileBrowser({
 
   // Table mode is the only mode driven by this flat query -- Tree mode fetches
   // its own per-folder data internally, so the query is disabled there.
-  const { data, isLoading } = useDatasetFileBrowser(
-    viewMode === "table" ? datasetId : undefined,
-    {
-      path: undefined,
-      page,
-      limit,
-      sortBy,
-      sortOrder,
-      filetype,
-      filetypeGroup,
-    }
-  );
+  const { data, isLoading } = useDatasetFileBrowser(viewMode === "table" ? datasetId : undefined, {
+    path: undefined,
+    page,
+    limit,
+    sortBy,
+    sortOrder,
+    filetype,
+    filetypeGroup,
+  });
 
   const fileRows = data?.data ?? [];
-  const selectedIndex = selectedFile
-    ? fileRows.findIndex((row) => row.id === selectedFile.id)
-    : -1;
+  const selectedIndex = selectedFile ? fileRows.findIndex((row) => row.id === selectedFile.id) : -1;
 
   // When the dialog's next/prev reaches the edge of the current page, cross
   // into the next/previous page instead of just disabling the arrow. Since
@@ -133,8 +119,7 @@ export function DatasetFileBrowser({
       header: "Type",
       type: "text",
       width: "100px",
-      render: (row) =>
-        row.type === "directory" ? "—" : row.filetype.toUpperCase(),
+      render: (row) => (row.type === "directory" ? "—" : row.filetype.toUpperCase()),
     },
     {
       key: "size",
@@ -150,8 +135,7 @@ export function DatasetFileBrowser({
       type: "date",
       sortable: true,
       width: "140px",
-      render: (row) =>
-        row.dateCreated ? new Date(row.dateCreated).toLocaleDateString() : "—",
+      render: (row) => (row.dateCreated ? new Date(row.dateCreated).toLocaleDateString() : "—"),
     },
     {
       key: "actions",
@@ -181,9 +165,7 @@ export function DatasetFileBrowser({
             aria-label="Tree view"
             className={cn(
               "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-              viewMode === "tree"
-                ? "bg-primary text-white"
-                : "text-muted-foreground hover:text-primary"
+              viewMode === "tree" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"
             )}
           >
             <FolderTree size={12} /> Tree
@@ -194,9 +176,7 @@ export function DatasetFileBrowser({
             aria-label="Table view"
             className={cn(
               "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-              viewMode === "table"
-                ? "bg-primary text-white"
-                : "text-muted-foreground hover:text-primary"
+              viewMode === "table" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"
             )}
           >
             <Table2 size={12} /> Table

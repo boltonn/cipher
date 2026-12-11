@@ -1,7 +1,4 @@
-import type {
-  OrganizationSuggestion,
-  SuggestionMethod,
-} from "@/features/organizations/types";
+import type { OrganizationSuggestion, SuggestionMethod } from "@/features/organizations/types";
 
 export const METHOD_LABEL: Record<SuggestionMethod, string> = {
   signature: "email signature",
@@ -12,8 +9,7 @@ export const METHOD_LABEL: Record<SuggestionMethod, string> = {
   manual: "manual",
 };
 
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
 /** One sentence a reviewer can check: why this suggestion exists. */
 export function explainSuggestion(s: OrganizationSuggestion): string {

@@ -31,23 +31,15 @@ interface MergePersonsDialogProps {
 }
 
 /** Fold several selected people into one kept record; the others are deleted. */
-export function MergePersonsDialog({
-  persons,
-  isOpen,
-  onOpenChange,
-  onMerged,
-}: MergePersonsDialogProps) {
+export function MergePersonsDialog({ persons, isOpen, onOpenChange, onMerged }: MergePersonsDialogProps) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-foreground">
-            Merge {persons.length} people
-          </DialogTitle>
+          <DialogTitle className="text-foreground">Merge {persons.length} people</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Choose the record to keep. Faces, matches, events, comments,
-            mentions and connections from the others move onto it, and the
-            others are deleted.
+            Choose the record to keep. Faces, matches, events, comments, mentions and connections from the others move
+            onto it, and the others are deleted.
           </DialogDescription>
         </DialogHeader>
         <MergePersonsForm
@@ -63,16 +55,8 @@ export function MergePersonsDialog({
   );
 }
 
-function MergePersonsForm({
-  persons,
-  onDone,
-}: {
-  persons: Person[];
-  onDone: () => void;
-}) {
-  const [keptId, setKeptId] = useState(
-    () => (persons.find((p) => p.isVerified) ?? persons[0])?.id
-  );
+function MergePersonsForm({ persons, onDone }: { persons: Person[]; onDone: () => void }) {
+  const [keptId, setKeptId] = useState(() => (persons.find((p) => p.isVerified) ?? persons[0])?.id);
   const [mergedIds, setMergedIds] = useState<string[]>([]);
   const [isMerging, setIsMerging] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -80,9 +64,7 @@ function MergePersonsForm({
   const merge = useMergePerson();
 
   const kept = persons.find((p) => p.id === keptId);
-  const removed = persons.filter(
-    (p) => p.id !== keptId && !mergedIds.includes(p.id)
-  );
+  const removed = persons.filter((p) => p.id !== keptId && !mergedIds.includes(p.id));
   const visible = persons.filter((p) => !mergedIds.includes(p.id));
   const merging = kept ? [kept, ...removed] : [];
 
@@ -108,9 +90,7 @@ function MergePersonsForm({
       );
       onDone();
     } catch {
-      setError(
-        "A merge failed partway. People already merged stay merged; try again for the rest."
-      );
+      setError("A merge failed partway. People already merged stay merged; try again for the rest.");
       setIsMerging(false);
     }
   };
@@ -128,31 +108,20 @@ function MergePersonsForm({
               onClick={() => setKeptId(p.id)}
               className={cn(
                 "flex items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors",
-                isKept
-                  ? "border-primary/40 bg-primary/5"
-                  : "border-border bg-muted/40 hover:bg-muted/60"
+                isKept ? "border-primary/40 bg-primary/5" : "border-border bg-muted/40 hover:bg-muted/60"
               )}
             >
               <PersonAvatar person={p} size="md" />
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1 truncate text-sm font-medium text-foreground">
                   {p.name || "Unnamed"}
-                  {p.isVerified && (
-                    <BadgeCheck size={13} className="shrink-0 text-primary" />
-                  )}
+                  {p.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                 </p>
                 {p.aliases.length > 0 && (
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    a.k.a. {p.aliases.join(", ")}
-                  </p>
+                  <p className="truncate text-[11px] text-muted-foreground">a.k.a. {p.aliases.join(", ")}</p>
                 )}
               </div>
-              <span
-                className={cn(
-                  "shrink-0 text-[11px] font-medium",
-                  isKept ? "text-primary" : "text-destructive/80"
-                )}
-              >
+              <span className={cn("shrink-0 text-[11px] font-medium", isKept ? "text-primary" : "text-destructive/80")}>
                 {isKept ? "Keep" : "Merge in"}
               </span>
             </button>
@@ -160,11 +129,7 @@ function MergePersonsForm({
         })}
       </div>
 
-      <MergeConflictChoices
-        people={merging}
-        choices={choices}
-        onChange={setChoices}
-      />
+      <MergeConflictChoices people={merging} choices={choices} onChange={setChoices} />
 
       {error && (
         <Alert variant="destructive">
@@ -175,22 +140,11 @@ function MergePersonsForm({
       <DialogFooter>
         <Button
           onClick={runMerge}
-          disabled={
-            !kept ||
-            removed.length === 0 ||
-            isMerging ||
-            !choicesComplete(merging, choices)
-          }
+          disabled={!kept || removed.length === 0 || isMerging || !choicesComplete(merging, choices)}
           className="gap-1.5"
         >
-          {isMerging ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : (
-            <Merge size={14} />
-          )}
-          {isMerging
-            ? `Merging into ${kept?.name || "kept person"}…`
-            : `Merge into ${kept?.name || "kept person"}`}
+          {isMerging ? <Loader2 size={14} className="animate-spin" /> : <Merge size={14} />}
+          {isMerging ? `Merging into ${kept?.name || "kept person"}…` : `Merge into ${kept?.name || "kept person"}`}
         </Button>
       </DialogFooter>
     </>

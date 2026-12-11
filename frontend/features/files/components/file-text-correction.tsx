@@ -63,9 +63,7 @@ export function FileTextCorrection({
       { content, rerun },
       {
         onSuccess: (summary) => {
-          toast.success(
-            `Text corrected${summary.fileCount > 1 ? ` on ${summary.fileCount} copies` : ""}`
-          );
+          toast.success(`Text corrected${summary.fileCount > 1 ? ` on ${summary.fileCount} copies` : ""}`);
           setReview(null);
           onDone();
         },
@@ -82,12 +80,7 @@ export function FileTextCorrection({
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onDone}>
             Cancel
           </Button>
-          <Button
-            size="sm"
-            className="h-7 text-xs"
-            disabled={!isChanged || correct.isPending}
-            onClick={openReview}
-          >
+          <Button size="sm" className="h-7 text-xs" disabled={!isChanged || correct.isPending} onClick={openReview}>
             {correct.isPending && !review && <Loader2 className="h-3 w-3 animate-spin" />}
             Review changes
           </Button>
@@ -106,24 +99,18 @@ export function FileTextCorrection({
         <DialogContent className="border-border bg-card sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-sm">Save corrected text?</DialogTitle>
-            <DialogDescription className="text-xs">
-              {review && reviewIntro(review)}
-            </DialogDescription>
+            <DialogDescription className="text-xs">{review && reviewIntro(review)}</DialogDescription>
           </DialogHeader>
           {review && <CorrectionReview summary={review} />}
           {review && review.rerunnable.length > 0 && (
             <fieldset className="space-y-1.5 text-xs">
-              <legend className="mb-1.5 font-medium text-foreground">
-                Run again on the corrected text (optional)
-              </legend>
+              <legend className="mb-1.5 font-medium text-foreground">Run again on the corrected text (optional)</legend>
               {review.rerunnable.map((step) => (
                 <label key={step} className="flex items-center gap-2 text-muted-foreground">
                   <Checkbox
                     checked={rerun.includes(step)}
                     onCheckedChange={(checked) =>
-                      setRerun((steps) =>
-                        checked ? [...steps, step] : steps.filter((s) => s !== step)
-                      )
+                      setRerun((steps) => (checked ? [...steps, step] : steps.filter((s) => s !== step)))
                     }
                   />
                   {humanize(step)}
@@ -135,8 +122,8 @@ export function FileTextCorrection({
           {isRunning && review && (
             <Alert variant="destructive">
               <AlertDescription className="text-xs">
-                Can’t save while {review.running.map(humanize).join(", ")} is running on this
-                file. Try again when it finishes.
+                Can’t save while {review.running.map(humanize).join(", ")} is running on this file. Try again when it
+                finishes.
               </AlertDescription>
             </Alert>
           )}

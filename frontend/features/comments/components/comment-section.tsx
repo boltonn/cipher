@@ -2,12 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  useAddComment,
-  useComments,
-  useDeleteComment,
-  useUpdateComment,
-} from "@/features/comments/hooks/use-comments";
+import { useAddComment, useComments, useDeleteComment, useUpdateComment } from "@/features/comments/hooks/use-comments";
 import { CommentableType } from "@/features/comments/types";
 import { formatDistanceToNow } from "date-fns";
 import { Check, Loader2, MessageSquare, Pencil, Trash2, X } from "lucide-react";
@@ -49,10 +44,7 @@ export function CommentSection({ commentableType, commentableId }: CommentSectio
 
   const commitEdit = () => {
     if (!editingId || !editDraft.trim()) return;
-    updateComment.mutate(
-      { id: editingId, content: editDraft.trim() },
-      { onSuccess: () => setEditingId(null) }
-    );
+    updateComment.mutate({ id: editingId, content: editDraft.trim() }, { onSuccess: () => setEditingId(null) });
   };
 
   return (
@@ -107,9 +99,7 @@ export function CommentSection({ commentableType, commentableId }: CommentSectio
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm text-foreground leading-relaxed mt-1 break-words">
-                    {comment.content}
-                  </p>
+                  <p className="text-sm text-foreground leading-relaxed mt-1 break-words">{comment.content}</p>
                 )}
               </div>
               {editingId !== comment.id && (

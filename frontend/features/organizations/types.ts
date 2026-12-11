@@ -1,8 +1,4 @@
-import type {
-  EntitySummary,
-  EntityType,
-  RelationshipType,
-} from "@/features/entities/types";
+import type { EntitySummary, EntityType, RelationshipType } from "@/features/entities/types";
 import type { PaginatedResponse, SortOrderType } from "@/types/common";
 
 /** One unit of a hierarchy, pointing at its `subOrgOf` parent (cipher.schemas.graph.organization). */
@@ -76,13 +72,7 @@ export interface OrganizationPerson {
 
 export type PaginatedOrganizationPeople = PaginatedResponse<OrganizationPerson>;
 
-export type SuggestionMethod =
-  | "coMention"
-  | "llm"
-  | "selectorInference"
-  | "manual"
-  | "signature"
-  | "emailDomain";
+export type SuggestionMethod = "coMention" | "llm" | "selectorInference" | "manual" | "signature" | "emailDomain";
 
 /** The numbers behind an email-domain suggestion (cipher.orchestration.domain_affiliations). */
 export interface EmailDomainExplanation {

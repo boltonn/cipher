@@ -1,9 +1,6 @@
 "use client";
 import { graphService } from "@/features/graph/api";
-import type {
-  RelationshipEvidencePage,
-  RelationshipEvidenceParameters,
-} from "@/features/graph/types";
+import type { RelationshipEvidencePage, RelationshipEvidenceParameters } from "@/features/graph/types";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 /** The files, photos and decisions behind one relationship, newest first. */
@@ -19,8 +16,7 @@ export function useRelationshipEvidence(
         page: pageParam as number,
       }),
     initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? lastPage.page + 1 : undefined,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     enabled,
   });
 }

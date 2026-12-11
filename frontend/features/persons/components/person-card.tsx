@@ -49,12 +49,7 @@ function PersonPortrait({ person }: { person: Person }) {
   );
 }
 
-export function PersonCard({
-  person,
-  isSelected,
-  isSelectionActive,
-  onToggleSelect,
-}: PersonCardProps) {
+export function PersonCard({ person, isSelected, isSelectionActive, onToggleSelect }: PersonCardProps) {
   const isClustered = person.source === "faceClustering";
   const details = [
     person.dateOfBirth && `Born ${new Date(person.dateOfBirth).toLocaleDateString()}`,
@@ -108,9 +103,7 @@ export function PersonCard({
           >
             {person.name || "Unnamed"}
           </span>
-          {person.isVerified && (
-            <BadgeCheck size={14} className="shrink-0 text-primary" aria-label="Verified" />
-          )}
+          {person.isVerified && <BadgeCheck size={14} className="shrink-0 text-primary" aria-label="Verified" />}
         </div>
 
         {person.aliases.length > 0 && (
@@ -118,9 +111,7 @@ export function PersonCard({
             a.k.a. {person.aliases.join(", ")}
           </p>
         )}
-        {details.length > 0 && (
-          <p className="truncate text-[11px] text-muted-foreground">{details.join(" · ")}</p>
-        )}
+        {details.length > 0 && <p className="truncate text-[11px] text-muted-foreground">{details.join(" · ")}</p>}
 
         <div className="mt-auto flex min-w-0 items-center gap-1.5 pt-1.5">
           <span

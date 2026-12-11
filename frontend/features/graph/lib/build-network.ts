@@ -6,14 +6,8 @@ import {
   type RelationshipType,
 } from "@/features/entities/types";
 import { annotateAnalytics } from "@/features/graph/lib/graph-analytics";
-import {
-  applyStaticLayout,
-  type LayoutKind,
-} from "@/features/graph/lib/graph-layouts";
-import {
-  guessSelectorType,
-  nodeIconIndex,
-} from "@/features/graph/lib/node-glyphs";
+import { applyStaticLayout, type LayoutKind } from "@/features/graph/lib/graph-layouts";
+import { guessSelectorType, nodeIconIndex } from "@/features/graph/lib/node-glyphs";
 import Graph from "graphology";
 import { humanize } from "@/lib/utils";
 
@@ -44,9 +38,7 @@ export interface EdgeRelationship {
 }
 
 const relationshipLabel = (r: EdgeRelationship) =>
-  r.weight > 1
-    ? `${humanize(r.relationshipType)} · ${r.weight.toLocaleString()}`
-    : humanize(r.relationshipType);
+  r.weight > 1 ? `${humanize(r.relationshipType)} · ${r.weight.toLocaleString()}` : humanize(r.relationshipType);
 
 export interface BuiltNetwork {
   graph: Graph;
@@ -66,14 +58,7 @@ export interface BuiltNetwork {
  * canvas applies that via sigma reducers so the layout stays put when a control
  * toggles.
  */
-export function buildNetwork({
-  nodes,
-  edges,
-  seedIds,
-  expandedIds,
-  layout,
-  pinned,
-}: NetworkInput): BuiltNetwork {
+export function buildNetwork({ nodes, edges, seedIds, expandedIds, layout, pinned }: NetworkInput): BuiltNetwork {
   const graph = new Graph({ multi: false, type: "directed" });
 
   nodes.forEach((node, i) => {
@@ -82,9 +67,7 @@ export function buildNetwork({
     const angle = (2 * Math.PI * i) / Math.max(1, nodes.length);
     const radius = 8 + i * 0.12;
     const selectorType =
-      node.entityType === "selector"
-        ? (node.selectorType ?? guessSelectorType(node.displayName))
-        : null;
+      node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName)) : null;
     graph.addNode(node.id, {
       label: node.displayName,
       entityType: node.entityType,
@@ -110,14 +93,10 @@ export function buildNetwork({
   const MAX_EXTRA = 4;
   const maxWeight = Math.max(1, ...edges.map((e) => e.weight ?? 1));
   const weightSpan = Math.sqrt(Math.max(1, maxWeight - 1));
-  const bySrcDst = new Map<
-    string,
-    { src: string; dst: string; rels: EdgeRelationship[] }
-  >();
+  const bySrcDst = new Map<string, { src: string; dst: string; rels: EdgeRelationship[] }>();
   edges.forEach((edge) => {
     if (LOW_SIGNAL_RELATIONSHIPS.includes(edge.relationshipType)) return;
-    if (!graph.hasNode(edge.srcEntityId) || !graph.hasNode(edge.dstEntityId))
-      return;
+    if (!graph.hasNode(edge.srcEntityId) || !graph.hasNode(edge.dstEntityId)) return;
     const key = `${edge.srcEntityId} ${edge.dstEntityId}`;
     const group = bySrcDst.get(key) ?? {
       src: edge.srcEntityId,
@@ -130,9 +109,7 @@ export function buildNetwork({
       weight: edge.weight ?? 1,
       source: edge.source,
       attributes: edge.attributes,
-      dateStart: edge.dateObservedStart
-        ? Date.parse(edge.dateObservedStart)
-        : null,
+      dateStart: edge.dateObservedStart ? Date.parse(edge.dateObservedStart) : null,
       dateEnd: edge.dateObservedEnd ? Date.parse(edge.dateObservedEnd) : null,
     });
     bySrcDst.set(key, group);
@@ -146,14 +123,8 @@ export function buildNetwork({
       label: relationships.map(relationshipLabel).join(" + "),
       relationships,
       relationshipType: relationships[0].relationshipType,
-      dateStart: dated
-        ? Math.min(...relationships.map((r) => r.dateStart as number))
-        : null,
-      dateEnd: dated
-        ? Math.max(
-            ...relationships.map((r) => r.dateEnd ?? (r.dateStart as number))
-          )
-        : null,
+      dateStart: dated ? Math.min(...relationships.map((r) => r.dateStart as number)) : null,
+      dateEnd: dated ? Math.max(...relationships.map((r) => r.dateEnd ?? (r.dateStart as number))) : null,
       srcName: graph.getNodeAttribute(src, "label"),
       dstName: graph.getNodeAttribute(dst, "label"),
       weight: w,
@@ -165,17 +136,11 @@ export function buildNetwork({
   const analytics = annotateAnalytics(graph);
 
   graph.forEachNode((id, attrs) => {
-    const byDegree = attrs.isSeed
-      ? SEED_SIZE
-      : Math.min(NODE_MAX, NODE_MIN + Math.sqrt(graph.degree(id)) * 3);
+    const byDegree = attrs.isSeed ? SEED_SIZE : Math.min(NODE_MAX, NODE_MIN + Math.sqrt(graph.degree(id)) * 3);
     const rank = (attrs.pagerank as number) ?? 0;
     const byImportance = attrs.isSeed
       ? SEED_SIZE
-      : NODE_MIN +
-        Math.sqrt(
-          analytics.maxPagerank > 0 ? rank / analytics.maxPagerank : 0
-        ) *
-          (NODE_MAX - NODE_MIN);
+      : NODE_MIN + Math.sqrt(analytics.maxPagerank > 0 ? rank / analytics.maxPagerank : 0) * (NODE_MAX - NODE_MIN);
     graph.mergeNodeAttributes(id, {
       size: byDegree,
       sizeByDegree: byDegree,

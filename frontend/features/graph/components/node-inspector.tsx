@@ -2,15 +2,8 @@
 
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import {
-  useEntity,
-  useEntityProfile,
-} from "@/features/entities/hooks/use-entities";
-import type {
-  GraphNodeType,
-  RelationshipType,
-  SelectorType,
-} from "@/features/entities/types";
+import { useEntity, useEntityProfile } from "@/features/entities/hooks/use-entities";
+import type { GraphNodeType, RelationshipType, SelectorType } from "@/features/entities/types";
 import { HOP_LIMIT } from "@/features/graph/hooks/use-graph-explore";
 import type { EdgeRelationship } from "@/features/graph/lib/build-network";
 import { Button } from "@/components/ui/button";
@@ -35,8 +28,7 @@ import { useState } from "react";
 import { humanize } from "@/lib/utils";
 
 /** Shared shell: the inspectors dock to the right of the canvas, so they never cover nodes. */
-export const INSPECTOR_SHELL =
-  "flex w-72 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card";
+export const INSPECTOR_SHELL = "flex w-72 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card";
 
 const CONNECTIONS_PREVIEW = 6;
 
@@ -83,8 +75,7 @@ export function NodeInspector({
   const { data: entity, isPending } = useEntity(entityId);
   const { data: profile } = useEntityProfile(entityId);
 
-  const selectorType =
-    (profile?.detail?.selectorType as SelectorType | undefined) ?? null;
+  const selectorType = (profile?.detail?.selectorType as SelectorType | undefined) ?? null;
 
   // A selector is found by its value, not by entity mentions, so "files" and
   // "selectors" mean nothing for it -- show how often the value appears instead.
@@ -93,12 +84,7 @@ export function NodeInspector({
       ? [
           {
             label: "Mentions",
-            value:
-              profile &&
-              Object.values(profile.mentionCounts).reduce(
-                (a, b) => a + (b ?? 0),
-                0
-              ),
+            value: profile && Object.values(profile.mentionCounts).reduce((a, b) => a + (b ?? 0), 0),
           },
           { label: "Related", value: profile?.relatedTotal },
         ]
@@ -109,16 +95,13 @@ export function NodeInspector({
         ]
   ).filter((s) => s.value != null);
 
-  const hasPersonPage =
-    entity?.entityType === "person" && !entity.isProvisional;
+  const hasPersonPage = entity?.entityType === "person" && !entity.isProvisional;
   const href = hasPersonPage ? `/persons/${entityId}` : `/entities/${entityId}`;
 
   return (
     <aside className={INSPECTOR_SHELL}>
       <div className="flex items-center justify-between border-b border-border/50 px-3 py-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Node
-        </span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Node</span>
         <button
           type="button"
           onClick={onClose}
@@ -137,21 +120,13 @@ export function NodeInspector({
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
           <div className="space-y-2">
             <div className="flex items-start gap-2">
-              <h2 className="flex-1 text-sm font-bold leading-snug text-foreground">
-                {entity.displayName}
-              </h2>
-              {entity.isVerified && (
-                <BadgeCheck
-                  size={14}
-                  className="mt-0.5 shrink-0 text-primary"
-                />
-              )}
+              <h2 className="flex-1 text-sm font-bold leading-snug text-foreground">{entity.displayName}</h2>
+              {entity.isVerified && <BadgeCheck size={14} className="mt-0.5 shrink-0 text-primary" />}
             </div>
             <EntityTypeBadge type={entity.entityType} detail={selectorType} />
             {selectorCount > 0 && !isUnrolled && (
               <p className="text-[11px] text-muted-foreground">
-                Drawn with its {selectorCount}{" "}
-                {selectorCount === 1 ? "selector" : "selectors"} folded in.
+                Drawn with its {selectorCount} {selectorCount === 1 ? "selector" : "selectors"} folded in.
               </p>
             )}
             {isSeed && (
@@ -164,16 +139,9 @@ export function NodeInspector({
           {stats.length > 0 && (
             <div className="flex gap-px overflow-hidden rounded-lg border border-border bg-border">
               {stats.map((s) => (
-                <div
-                  key={s.label}
-                  className="flex-1 bg-card px-2 py-2 text-center"
-                >
-                  <div className="text-sm font-semibold text-foreground">
-                    {s.value?.toLocaleString()}
-                  </div>
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                    {s.label}
-                  </div>
+                <div key={s.label} className="flex-1 bg-card px-2 py-2 text-center">
+                  <div className="text-sm font-semibold text-foreground">{s.value?.toLocaleString()}</div>
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{s.label}</div>
                 </div>
               ))}
             </div>
@@ -181,40 +149,25 @@ export function NodeInspector({
 
           <div className="flex flex-col gap-1.5">
             {isExpanded ? (
-              <InspectorAction
-                icon={Minimize2}
-                onClick={() => onCollapse(entityId)}
-              >
+              <InspectorAction icon={Minimize2} onClick={() => onCollapse(entityId)}>
                 Collapse neighbours
               </InspectorAction>
             ) : (
-              <InspectorAction
-                icon={Maximize2}
-                onClick={() => onExpand(entityId)}
-              >
+              <InspectorAction icon={Maximize2} onClick={() => onExpand(entityId)}>
                 Expand neighbours
               </InspectorAction>
             )}
             {isSeed ? (
-              <InspectorAction
-                icon={PinOff}
-                onClick={() => onRemoveSeed(entityId)}
-              >
+              <InspectorAction icon={PinOff} onClick={() => onRemoveSeed(entityId)}>
                 Remove seed
               </InspectorAction>
             ) : (
-              <InspectorAction
-                icon={Sparkles}
-                onClick={() => onAddSeed(entityId)}
-              >
+              <InspectorAction icon={Sparkles} onClick={() => onAddSeed(entityId)}>
                 Pin as seed
               </InspectorAction>
             )}
             {(selectorCount > 0 || isUnrolled) && (
-              <InspectorAction
-                icon={isUnrolled ? Combine : Split}
-                onClick={() => onToggleSelectors(entityId)}
-              >
+              <InspectorAction icon={isUnrolled ? Combine : Split} onClick={() => onToggleSelectors(entityId)}>
                 {isUnrolled
                   ? "Consolidate selectors"
                   : `Show ${selectorCount} ${selectorCount === 1 ? "selector" : "selectors"}`}
@@ -230,38 +183,21 @@ export function NodeInspector({
 
           {isTruncated && (
             <p className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-              Showing the {HOP_LIMIT} strongest of{" "}
-              {profile?.relatedTotal?.toLocaleString() ?? "many"} connections.
+              Showing the {HOP_LIMIT} strongest of {profile?.relatedTotal?.toLocaleString() ?? "many"} connections.
               Narrow with Relationships or Narrow down in the Display panel.
             </p>
           )}
 
-          {graph?.hasNode(entityId) && (
-            <Connections
-              graph={graph}
-              entityId={entityId}
-              onSelect={onSelect}
-            />
-          )}
+          {graph?.hasNode(entityId) && <Connections graph={graph} entityId={entityId} onSelect={onSelect} />}
 
           <div className="mt-auto flex flex-col gap-1.5">
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 border-border bg-muted/40 text-xs"
-            >
+            <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 border-border bg-muted/40 text-xs">
               <Link href={`/search/text?entityId=${entityId}`} target="_blank">
                 Search text
                 <FileSearch size={12} />
               </Link>
             </Button>
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 border-border bg-muted/40 text-xs"
-            >
+            <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 border-border bg-muted/40 text-xs">
               <Link href={href} target="_blank">
                 Open {hasPersonPage ? "person" : "entity"}
                 <ExternalLink size={12} />
@@ -306,10 +242,7 @@ function Connections({
         type: rel.relationshipType,
         id: other,
         label: String(graph.getNodeAttribute(other, "label") ?? other),
-        entityType: graph.getNodeAttribute(
-          other,
-          "entityType"
-        ) as GraphNodeType,
+        entityType: graph.getNodeAttribute(other, "entityType") as GraphNodeType,
         sent: 0,
         received: 0,
       };
@@ -327,9 +260,7 @@ function Connections({
   return (
     <div className="space-y-3">
       {[...groups.entries()].map(([type, all]) => {
-        const sorted = all.toSorted(
-          (a, b) => b.sent + b.received - (a.sent + a.received)
-        );
+        const sorted = all.toSorted((a, b) => b.sent + b.received - (a.sent + a.received));
         const open = openGroup === type;
         const shown = open ? sorted : sorted.slice(0, CONNECTIONS_PREVIEW);
         return (

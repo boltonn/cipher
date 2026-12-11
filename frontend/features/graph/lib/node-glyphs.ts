@@ -32,10 +32,7 @@ import {
  * `SELECTOR_ICON` below. Nothing else -- the atlas grows to fit.
  */
 
-type LucideNode = readonly (readonly [
-  string,
-  Record<string, string | number>,
-])[];
+type LucideNode = readonly (readonly [string, Record<string, string | number>])[];
 
 const ENTITY_ICON: Record<GraphNodeType, LucideNode> = {
   event: CalendarDays as LucideNode,
@@ -77,39 +74,21 @@ export function guessSelectorType(displayName: string): SelectorType | null {
   if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return "email";
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) return "ip";
   if (/^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,7}$/i.test(v)) return "ip";
-  if (
-    /^(0x[a-fA-F0-9]{40}|bc1[a-z0-9]{20,80}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|4[0-9AB][0-9A-Za-z]{93})$/.test(
-      v
-    )
-  )
+  if (/^(0x[a-fA-F0-9]{40}|bc1[a-z0-9]{20,80}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|4[0-9AB][0-9A-Za-z]{93})$/.test(v))
     return "cryptoAddress";
   if (/^[A-Z]{2}\d{2}[A-Z0-9]{8,30}$/i.test(v)) return "iban";
   if (/^\d{15}$/.test(v)) return "imei";
   const digits = v.replace(/[\s().+-]/g, "");
-  if (
-    /^\+?[\d\s().-]{6,18}$/.test(v) &&
-    digits.length >= 7 &&
-    digits.length <= 15
-  )
-    return "phone";
+  if (/^\+?[\d\s().-]{6,18}$/.test(v) && digits.length >= 7 && digits.length <= 15) return "phone";
   return null;
 }
 
-const ICONS: readonly LucideNode[] = [...new Set([
-  ...Object.values(ENTITY_ICON),
-  ...Object.values(SELECTOR_ICON),
-])];
+const ICONS: readonly LucideNode[] = [...new Set([...Object.values(ENTITY_ICON), ...Object.values(SELECTOR_ICON)])];
 const INDEX = new Map<LucideNode, number>(ICONS.map((icon, i) => [icon, i]));
 
 /** Atlas slot of an entity node's icon (selectors use their kind when known). */
-export function nodeIconIndex(
-  entityType: GraphNodeType,
-  selectorType?: SelectorType | null
-): number {
-  const icon =
-    entityType === "selector" && selectorType
-      ? SELECTOR_ICON[selectorType]
-      : ENTITY_ICON[entityType];
+export function nodeIconIndex(entityType: GraphNodeType, selectorType?: SelectorType | null): number {
+  const icon = entityType === "selector" && selectorType ? SELECTOR_ICON[selectorType] : ENTITY_ICON[entityType];
   return INDEX.get(icon) ?? -1;
 }
 
@@ -143,9 +122,11 @@ function shapePath(tag: string, a: Record<string, string | number>): Path2D {
       return path;
     case "polyline":
     case "polygon": {
-      const pts = String(a.points).trim().split(/[\s,]+/).map(Number);
-      for (let i = 0; i < pts.length; i += 2)
-        path[i ? "lineTo" : "moveTo"](pts[i], pts[i + 1]);
+      const pts = String(a.points)
+        .trim()
+        .split(/[\s,]+/)
+        .map(Number);
+      for (let i = 0; i < pts.length; i += 2) path[i ? "lineTo" : "moveTo"](pts[i], pts[i + 1]);
       if (tag === "polygon") path.closePath();
       return path;
     }
@@ -173,11 +154,17 @@ export function getIconAtlas(): IconAtlas {
   ICONS.forEach((icon, i) => {
     const paths = icon.map(([tag, attrs]) => shapePath(tag, attrs));
     ctx.setTransform(
-      scale, 0, 0, scale,
+      scale,
+      0,
+      0,
+      scale,
       (i % columns) * CELL + (CELL - 24 * scale) / 2,
       Math.floor(i / columns) * CELL + (CELL - 24 * scale) / 2
     );
-    for (const [stroke, width] of [["#0b0b0f", 3.4], ["#ffffff", 2]] as const) {
+    for (const [stroke, width] of [
+      ["#0b0b0f", 3.4],
+      ["#ffffff", 2],
+    ] as const) {
       ctx.strokeStyle = stroke;
       ctx.lineWidth = width;
       paths.forEach((p) => ctx.stroke(p));

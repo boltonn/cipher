@@ -13,16 +13,12 @@ import { useMemo } from "react";
  * hundreds of them isn't dumped at once.
  */
 export function EntitySelectorsPanel({ entityId }: { entityId: string }) {
-  const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } =
-    useEntityRelatedInfinite(entityId, {
-      entityType: "selector",
-      sort: "name",
-    });
+  const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } = useEntityRelatedInfinite(entityId, {
+    entityType: "selector",
+    sort: "name",
+  });
 
-  const rows = useMemo(
-    () => data?.pages.flatMap((p) => p.data) ?? [],
-    [data]
-  );
+  const rows = useMemo(() => data?.pages.flatMap((p) => p.data) ?? [], [data]);
   const total = data?.pages[0]?.total ?? 0;
 
   const selectors: EntitySummary[] = rows.map((r) => r.entity);
@@ -44,11 +40,7 @@ export function EntitySelectorsPanel({ entityId }: { entityId: string }) {
           Showing {rows.length} of {total}
         </p>
       )}
-      <EntitySelectors
-        entityId={entityId}
-        selectors={selectors}
-        selectorMentions={selectorMentions}
-      />
+      <EntitySelectors entityId={entityId} selectors={selectors} selectorMentions={selectorMentions} />
       {hasNextPage && (
         <div className="flex justify-center">
           <Button
@@ -57,9 +49,7 @@ export function EntitySelectorsPanel({ entityId }: { entityId: string }) {
             disabled={isFetchingNextPage}
             className="text-xs text-primary"
           >
-            {isFetchingNextPage && (
-              <Loader2 size={12} className="mr-2 animate-spin" />
-            )}
+            {isFetchingNextPage && <Loader2 size={12} className="mr-2 animate-spin" />}
             Load more
           </Button>
         </div>

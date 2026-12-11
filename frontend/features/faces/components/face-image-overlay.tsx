@@ -33,13 +33,7 @@ interface FaceImageWithOverlayProps {
  * the actual rendered (object-contain) image area, not the container --
  * the container may be letterboxed and not share the image's aspect ratio.
  */
-export function FaceImageWithOverlay({
-  src,
-  alt,
-  boxes,
-  className,
-  imageClassName,
-}: FaceImageWithOverlayProps) {
+export function FaceImageWithOverlay({ src, alt, boxes, className, imageClassName }: FaceImageWithOverlayProps) {
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const { containerRef, rect } = useContainRect(naturalSize);
 

@@ -10,27 +10,16 @@ const url = "/identity-documents";
 
 export const identityDocumentsService = {
   list: (params: IdentityDocumentListParams) =>
-    apiClient
-      .get<PaginatedResponse<IdentityDocument>>(url, { params })
-      .then((res) => res.data),
+    apiClient.get<PaginatedResponse<IdentityDocument>>(url, { params }).then((res) => res.data),
 
-  get: (id: string) =>
-    apiClient.get<IdentityDocument>(`${url}/${id}`).then((res) => res.data),
+  get: (id: string) => apiClient.get<IdentityDocument>(`${url}/${id}`).then((res) => res.data),
 
   correct: (id: string, correction: IdentityDocumentCorrection) =>
-    apiClient
-      .put<IdentityDocument>(`${url}/${id}`, correction)
-      .then((res) => res.data),
+    apiClient.put<IdentityDocument>(`${url}/${id}`, correction).then((res) => res.data),
 
-  reject: (id: string) =>
-    apiClient
-      .post<IdentityDocument>(`${url}/${id}/reject`)
-      .then((res) => res.data),
+  reject: (id: string) => apiClient.post<IdentityDocument>(`${url}/${id}/reject`).then((res) => res.data),
 
-  restore: (id: string) =>
-    apiClient
-      .delete<IdentityDocument>(`${url}/${id}/reject`)
-      .then((res) => res.data),
+  restore: (id: string) => apiClient.delete<IdentityDocument>(`${url}/${id}/reject`).then((res) => res.data),
 
   /** The image, or the PDF page the document is on, as a JPEG. */
   imageUrl: (id: string, maxDim = 1600) => `${baseURL}${url}/${id}/image?max=${maxDim}`,

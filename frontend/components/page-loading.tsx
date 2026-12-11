@@ -61,25 +61,12 @@ export function PageLoading({
   }, [onRetry, slowAfter]);
 
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center justify-center py-24 text-muted-foreground",
-        className
-      )}
-    >
+    <div className={cn("flex flex-col items-center justify-center py-24 text-muted-foreground", className)}>
       <div className="relative mb-4 flex items-center justify-center">
         <Loader2 className={cn("h-8 w-8 animate-spin", tone.ring)} />
-        {Icon && (
-          <Icon className={cn("absolute h-3.5 w-3.5 animate-pulse", tone.glyph)} />
-        )}
+        {Icon && <Icon className={cn("absolute h-3.5 w-3.5 animate-pulse", tone.glyph)} />}
       </div>
-      {label && (
-        <p
-className="text-xs text-muted-foreground"
-        >
-          {label}
-        </p>
-      )}
+      {label && <p className="text-xs text-muted-foreground">{label}</p>}
       {slow && onRetry && (
         <div className="mt-6 flex flex-col items-center gap-2">
           <p className="text-xs text-muted-foreground">Taking longer than usual.</p>
@@ -132,12 +119,7 @@ export function PageError({
       <p className="text-sm font-medium text-foreground">{title}</p>
       <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">{body}</p>
       {onRetry && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="mt-1 h-8 gap-1.5 text-xs"
-          onClick={onRetry}
-        >
+        <Button variant="outline" size="sm" className="mt-1 h-8 gap-1.5 text-xs" onClick={onRetry}>
           <RotateCw size={13} />
           Retry
         </Button>

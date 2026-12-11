@@ -15,10 +15,8 @@ import { useFileImage } from "../api";
 import type { ImagePublic } from "../types";
 
 function faceMatchLabel(face: FacePublic): string | undefined {
-  if (face.personName)
-    return `${face.personName} · ${face.status === "verified" ? "verified" : "matched"}`;
-  if (face.candidatePersonName)
-    return `${face.candidatePersonName} · potential match`;
+  if (face.personName) return `${face.personName} · ${face.status === "verified" ? "verified" : "matched"}`;
+  if (face.candidatePersonName) return `${face.candidatePersonName} · potential match`;
   return undefined;
 }
 
@@ -49,23 +47,17 @@ export function useImageFaceSelection(
 ): ImageFaceSelection {
   const router = useRouter();
   const { data: faces = [] } = useImageFaces(imageId);
-  const [activeFaceId, setActiveFaceId] = useState<string | undefined>(
-    focusFaceId
-  );
+  const [activeFaceId, setActiveFaceId] = useState<string | undefined>(focusFaceId);
   const [prevFocusFaceId, setPrevFocusFaceId] = useState(focusFaceId);
   if (focusFaceId !== prevFocusFaceId) {
     setPrevFocusFaceId(focusFaceId);
     setActiveFaceId(focusFaceId);
   }
   const activeFace =
-    faces.find((face) => face.id === activeFaceId) ??
-    faces.find((face) => face.id === focusFaceId) ??
-    faces[0];
+    faces.find((face) => face.id === activeFaceId) ?? faces.find((face) => face.id === focusFaceId) ?? faces[0];
 
   const findSimilar = useMemo(
-    () =>
-      onFindSimilarFace ??
-      ((faceId: string) => router.push(`/faces?similar=${faceId}`)),
+    () => onFindSimilarFace ?? ((faceId: string) => router.push(`/faces?similar=${faceId}`)),
     [onFindSimilarFace, router]
   );
 
@@ -75,10 +67,7 @@ export function useImageFaceSelection(
       bbox: face.boundingBox,
       landmarks: face.id === activeFace?.id ? face.landmarks : undefined,
       isSelected: face.id === activeFace?.id,
-      label:
-        face.id === activeFace?.id
-          ? (face.personName ?? face.candidatePersonName ?? undefined)
-          : undefined,
+      label: face.id === activeFace?.id ? (face.personName ?? face.candidatePersonName ?? undefined) : undefined,
       onClick: () => setActiveFaceId(face.id),
       onFindSimilar: () => findSimilar(face.id),
       matchLabel: faceMatchLabel(face),
@@ -108,12 +97,8 @@ export function ImageFacesSection({
     <section className="p-4 rounded-xl bg-black/40 border border-annotation/20 space-y-4">
       <div className="flex items-center gap-2">
         <ScanFace size={14} className="text-annotation" />
-        <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">
-          Faces
-        </h4>
-        <span className="ml-auto text-[11px] font-mono text-muted-foreground">
-          {faces.length} detected
-        </span>
+        <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Faces</h4>
+        <span className="ml-auto text-[11px] font-mono text-muted-foreground">{faces.length} detected</span>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -132,17 +117,11 @@ export function ImageFacesSection({
             }}
             className={cn(
               "group/thumb relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 cursor-pointer",
-              face.id === activeFace?.id
-                ? "border-emerald-400"
-                : "border-border/50 hover:border-annotation/50"
+              face.id === activeFace?.id ? "border-emerald-400" : "border-border/50 hover:border-annotation/50"
             )}
           >
             {/* eslint-disable-next-line @next/next/no-img-element -- tiny same-origin crop, server already downscales */}
-            <img
-              src={facesService.getFaceThumbnailUrl(face.id)}
-              alt=""
-              className="h-full w-full object-cover"
-            />
+            <img src={facesService.getFaceThumbnailUrl(face.id)} alt="" className="h-full w-full object-cover" />
             <span
               role="button"
               tabIndex={-1}
@@ -159,13 +138,7 @@ export function ImageFacesSection({
         ))}
       </div>
 
-      {activeFace && (
-        <FaceTriagePanel
-          face={activeFace}
-          onFindSimilar={findSimilar}
-          onCreatePerson={onCreatePerson}
-        />
-      )}
+      {activeFace && <FaceTriagePanel face={activeFace} onFindSimilar={findSimilar} onCreatePerson={onCreatePerson} />}
     </section>
   );
 }
@@ -175,8 +148,7 @@ export function ImageCameraSection({ image }: { image: ImagePublic }) {
   const details = [
     {
       label: "Camera",
-      value:
-        [image.cameraMake, image.cameraModel].filter(Boolean).join(" ") || null,
+      value: [image.cameraMake, image.cameraModel].filter(Boolean).join(" ") || null,
     },
     { label: "Aperture", value: image.aperture ? `ƒ/${image.aperture}` : null },
     { label: "ISO", value: image.iso?.toString() ?? null },
@@ -186,26 +158,19 @@ export function ImageCameraSection({ image }: { image: ImagePublic }) {
     },
     {
       label: "Date taken",
-      value: image.dateTaken
-        ? new Date(image.dateTaken).toLocaleDateString()
-        : null,
+      value: image.dateTaken ? new Date(image.dateTaken).toLocaleDateString() : null,
     },
     {
       label: "Elevation",
       value: image.gpsAltitude ? `${image.gpsAltitude.toFixed(1)}m` : null,
     },
-  ].filter(
-    (detail): detail is { label: string; value: string } =>
-      detail.value !== null
-  );
+  ].filter((detail): detail is { label: string; value: string } => detail.value !== null);
   if (details.length === 0) return null;
   return (
     <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-4">
       <div className="flex items-center gap-2">
         <Camera size={14} className="text-primary" />
-        <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">
-          Camera
-        </h4>
+        <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Camera</h4>
       </div>
       <div className="grid grid-cols-2 gap-y-4 gap-x-4">
         {details.map((detail) => (
@@ -213,9 +178,7 @@ export function ImageCameraSection({ image }: { image: ImagePublic }) {
             <p className="text-muted-foreground uppercase text-[11px] font-semibold tracking-wide leading-none mb-1">
               {detail.label}
             </p>
-            <p className="text-foreground font-mono text-[11px] truncate leading-none">
-              {detail.value}
-            </p>
+            <p className="text-foreground font-mono text-[11px] truncate leading-none">{detail.value}</p>
           </div>
         ))}
       </div>
@@ -224,33 +187,17 @@ export function ImageCameraSection({ image }: { image: ImagePublic }) {
 }
 
 /** A file's image record (when the images pipeline has processed it) and its face selection. */
-export function useFileImageDetails(file: {
-  id?: string;
-  filetypeGroup: string;
-}) {
-  const { data: image } = useFileImage(
-    file.filetypeGroup === "image" ? file.id : undefined
-  );
+export function useFileImageDetails(file: { id?: string; filetypeGroup: string }) {
+  const { data: image } = useFileImage(file.filetypeGroup === "image" ? file.id : undefined);
   const selection = useImageFaceSelection(image?.id);
   return { image, selection };
 }
 
 /** A file's image analysis: find similar images, its faces, its camera details. */
-export function FileImageDetails({
-  image,
-  selection,
-}: {
-  image: ImagePublic;
-  selection: ImageFaceSelection;
-}) {
+export function FileImageDetails({ image, selection }: { image: ImagePublic; selection: ImageFaceSelection }) {
   return (
     <div className="space-y-4">
-      <Button
-        asChild
-        variant="outline"
-        size="sm"
-        className="h-8 w-full gap-2 text-xs"
-      >
+      <Button asChild variant="outline" size="sm" className="h-8 w-full gap-2 text-xs">
         <Link href={`/images?id=${image.id}`}>
           <ImageIcon size={13} /> Find similar images
         </Link>

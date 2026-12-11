@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  useElementWidth,
-  useInlineThumbnailSidebar,
-} from "@/components/viewers/document-viewer-sidebar";
+import { useElementWidth, useInlineThumbnailSidebar } from "@/components/viewers/document-viewer-sidebar";
 import { cn } from "@/lib/utils";
 import { FileText, Loader2 } from "lucide-react";
 import { filesService, useFile } from "../api";
@@ -35,8 +32,10 @@ export function FileViewer({ fileId, locationTarget, searchQuery, className }: F
 
   const [viewerRef, viewerWidth] = useElementWidth<HTMLDivElement>();
   const sidebarFitsInline = useInlineThumbnailSidebar(viewerWidth);
-  const { textContent, isTextLoading, email, isEmailLoading, table, isTableLoading } =
-    useFileViewerData(browserItem, fileUrl);
+  const { textContent, isTextLoading, email, isEmailLoading, table, isTableLoading } = useFileViewerData(
+    browserItem,
+    fileUrl
+  );
 
   return (
     <div ref={viewerRef} className={cn("relative flex min-h-0 flex-col overflow-hidden bg-black", className)}>

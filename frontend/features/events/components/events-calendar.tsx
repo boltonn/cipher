@@ -1,11 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useEventMonths } from "@/features/events/api";
 import { categoryMeta } from "@/features/events/components/event-type-meta";
 import { formatChipTime } from "@/features/events/lib/format";
@@ -23,31 +19,12 @@ import {
   startOfMonth,
   startOfWeek,
 } from "date-fns";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-} from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useMemo, useState } from "react";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MAX_CHIPS = 3;
-const MONTH_LABELS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
+const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 interface EventsCalendarProps {
   monthStart: Date;
@@ -88,18 +65,9 @@ export function EventsCalendar({
   }, [events]);
 
   return (
-    <div
-      className={cn(
-        "rounded-xl border border-border bg-card/40 transition-opacity",
-        isLoading && "opacity-60"
-      )}
-    >
+    <div className={cn("rounded-xl border border-border bg-card/40 transition-opacity", isLoading && "opacity-60")}>
       <div className="flex items-center justify-between px-4 py-3">
-        <MonthYearPicker
-          monthStart={monthStart}
-          onMonthChange={onMonthChange}
-          datasetIds={datasetIds}
-        />
+        <MonthYearPicker monthStart={monthStart} onMonthChange={onMonthChange} datasetIds={datasetIds} />
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
@@ -176,9 +144,7 @@ export function EventsCalendar({
               <div
                 className={cn(
                   "mb-1 flex h-5 w-5 items-center justify-center rounded-full text-[11px]",
-                  outside
-                    ? "text-muted-foreground/50"
-                    : "text-muted-foreground",
+                  outside ? "text-muted-foreground/50" : "text-muted-foreground",
                   isToday(day) && "bg-primary font-bold text-primary-foreground"
                 )}
               >
@@ -200,21 +166,14 @@ export function EventsCalendar({
                         e.status === "cancelled" && "line-through opacity-60"
                       )}
                     >
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 shrink-0 rounded-full",
-                          cat.dotClass
-                        )}
-                      />
+                      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", cat.dotClass)} />
                       <span className="truncate font-medium">{e.title}</span>
                       {e.recurrenceRule && (
                         <span className="shrink-0 opacity-60" title="Recurring">
                           ↻
                         </span>
                       )}
-                      <span className="ml-auto shrink-0 opacity-60">
-                        {formatChipTime(e)}
-                      </span>
+                      <span className="ml-auto shrink-0 opacity-60">{formatChipTime(e)}</span>
                     </button>
                   );
                 })}
@@ -274,8 +233,7 @@ function MonthYearPicker({
     onMonthChange(startOfMonth(date));
     setIsOpen(false);
   };
-  const jumpToMonthKey = (key: string) =>
-    jumpTo(new Date(`${key}-01T00:00:00`));
+  const jumpToMonthKey = (key: string) => jumpTo(new Date(`${key}-01T00:00:00`));
 
   return (
     <Popover
@@ -286,11 +244,7 @@ function MonthYearPicker({
       }}
     >
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-2 h-8 gap-1.5 px-2 text-sm font-semibold"
-        >
+        <Button variant="ghost" size="sm" className="-ml-2 h-8 gap-1.5 px-2 text-sm font-semibold">
           {format(monthStart, "MMMM yyyy")}
           <ChevronDown size={14} className="text-muted-foreground" />
         </Button>
@@ -327,9 +281,7 @@ function MonthYearPicker({
           {MONTH_LABELS.map((label, i) => {
             const key = `${viewYear}-${String(i + 1).padStart(2, "0")}`;
             const count = countByMonth.get(key) ?? 0;
-            const isCurrent =
-              viewYear === monthStart.getFullYear() &&
-              i === monthStart.getMonth();
+            const isCurrent = viewYear === monthStart.getFullYear() && i === monthStart.getMonth();
             return (
               <button
                 key={key}
@@ -345,12 +297,7 @@ function MonthYearPicker({
                 )}
               >
                 <span className="font-medium">{label}</span>
-                <span
-                  className={cn(
-                    "text-[11px]",
-                    !isCurrent && "text-muted-foreground"
-                  )}
-                >
+                <span className={cn("text-[11px]", !isCurrent && "text-muted-foreground")}>
                   {count > 0 ? count.toLocaleString() : "–"}
                 </span>
               </button>
@@ -360,9 +307,7 @@ function MonthYearPicker({
 
         {countByYear.size > 0 && (
           <div className="space-y-1.5 border-t border-border pt-2">
-            <p className="text-[11px] font-medium text-muted-foreground">
-              Years with events
-            </p>
+            <p className="text-[11px] font-medium text-muted-foreground">Years with events</p>
             <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
               {[...countByYear].map(([year, count]) => (
                 <button
@@ -376,8 +321,7 @@ function MonthYearPicker({
                       : "border-border text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  {year}{" "}
-                  <span className="opacity-60">{count.toLocaleString()}</span>
+                  {year} <span className="opacity-60">{count.toLocaleString()}</span>
                 </button>
               ))}
             </div>

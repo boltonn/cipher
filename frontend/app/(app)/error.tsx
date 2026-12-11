@@ -9,13 +9,7 @@ import { useEffect } from "react";
  * reads go to `not-found.tsx` / `forbidden.tsx` / `unauthorized.tsx` instead) and shows the
  * matching status page. Unexpected errors are logged for developers, never shown.
  */
-export default function AppError({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const code = apiErrorCode(error);
 
   useEffect(() => {

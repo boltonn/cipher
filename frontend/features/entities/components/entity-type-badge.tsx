@@ -1,8 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import {
-  ENTITY_TYPE_META,
-  SELECTOR_TYPE_META,
-} from "@/features/entities/components/entity-type-meta";
+import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import {
   SELECTOR_SUBTYPE_TYPE,
   SELECTOR_SUBTYPES,
@@ -25,32 +22,19 @@ interface EntityTypeBadgeProps {
 }
 
 function asSelectorType(value?: string | null): SelectorType | null {
-  return value && (SELECTOR_TYPES as readonly string[]).includes(value)
-    ? (value as SelectorType)
-    : null;
+  return value && (SELECTOR_TYPES as readonly string[]).includes(value) ? (value as SelectorType) : null;
 }
 
 function asSelectorSubtype(value?: string | null): SelectorSubtype | null {
-  return value && (SELECTOR_SUBTYPES as readonly string[]).includes(value)
-    ? (value as SelectorSubtype)
-    : null;
+  return value && (SELECTOR_SUBTYPES as readonly string[]).includes(value) ? (value as SelectorSubtype) : null;
 }
 
-export function EntityTypeBadge({
-  type,
-  detail,
-  subtype,
-  suggested,
-  className,
-}: EntityTypeBadgeProps) {
+export function EntityTypeBadge({ type, detail, subtype, suggested, className }: EntityTypeBadgeProps) {
   const meta = ENTITY_TYPE_META[type];
 
   const sub = type === "selector" ? asSelectorSubtype(subtype) : null;
   // Icon + label come from the selector type; fall back to a subtype's parent.
-  const kind =
-    type === "selector"
-      ? (asSelectorType(detail) ?? (sub ? SELECTOR_SUBTYPE_TYPE[sub] : null))
-      : null;
+  const kind = type === "selector" ? (asSelectorType(detail) ?? (sub ? SELECTOR_SUBTYPE_TYPE[sub] : null)) : null;
   const kindMeta = kind ? SELECTOR_TYPE_META[kind] : null;
   const Icon = kindMeta?.Icon ?? meta.Icon;
   const label = kindMeta?.label ?? meta.label;
@@ -70,9 +54,7 @@ export function EntityTypeBadge({
     >
       <Icon size={11} />
       {label}
-      {trailing ? (
-        <span className="normal-case tracking-normal opacity-70">· {trailing}</span>
-      ) : null}
+      {trailing ? <span className="normal-case tracking-normal opacity-70">· {trailing}</span> : null}
     </Badge>
   );
 }

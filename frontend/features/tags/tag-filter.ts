@@ -7,18 +7,13 @@ const FIELDS: Record<TagFilterState, keyof TagFilterValue> = {
 };
 
 /** Every filtered tag with its state, in the order positive, negative, predicted. */
-export function tagFilterEntries(
-  value: TagFilterValue
-): { tag: string; state: TagFilterState }[] {
+export function tagFilterEntries(value: TagFilterValue): { tag: string; state: TagFilterState }[] {
   return (Object.keys(FIELDS) as TagFilterState[]).flatMap((state) =>
     (value[FIELDS[state]] ?? []).map((tag) => ({ tag, state }))
   );
 }
 
-export function tagFilterState(
-  value: TagFilterValue,
-  tag: string
-): TagFilterState | undefined {
+export function tagFilterState(value: TagFilterValue, tag: string): TagFilterState | undefined {
   return tagFilterEntries(value).find((entry) => entry.tag === tag)?.state;
 }
 
@@ -29,10 +24,7 @@ export function withTagFilterState(
   state: TagFilterState | undefined
 ): TagFilterValue {
   const next: TagFilterValue = {};
-  for (const [fieldState, field] of Object.entries(FIELDS) as [
-    TagFilterState,
-    keyof TagFilterValue,
-  ][]) {
+  for (const [fieldState, field] of Object.entries(FIELDS) as [TagFilterState, keyof TagFilterValue][]) {
     const tags = (value[field] ?? []).filter((t) => t !== tag);
     if (fieldState === state) tags.push(tag);
     next[field] = tags.length ? tags : undefined;

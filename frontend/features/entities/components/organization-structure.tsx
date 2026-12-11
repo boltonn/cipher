@@ -131,7 +131,9 @@ function Group({
           {entities.map((e) => (
             <li key={e.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
               <EntityLink entity={e} />
-              {notes?.[e.id] && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{notes[e.id]}</span>}
+              {notes?.[e.id] && (
+                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{notes[e.id]}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -143,7 +145,10 @@ function Group({
 function EntityLink({ entity }: { entity: EntitySummary }) {
   const { Icon } = ENTITY_TYPE_META[entity.entityType];
   return (
-    <Link href={`/entities/${entity.id}`} className="inline-flex min-w-0 items-center gap-1 hover:text-primary hover:underline">
+    <Link
+      href={`/entities/${entity.id}`}
+      className="inline-flex min-w-0 items-center gap-1 hover:text-primary hover:underline"
+    >
       <Icon size={12} className="shrink-0" />
       <span className="truncate">{entity.displayName}</span>
     </Link>

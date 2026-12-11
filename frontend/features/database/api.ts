@@ -18,9 +18,7 @@ export function useDatasetDatabaseUsage(datasetId: string) {
   return useQuery({
     queryKey: ["admin", "database", "datasets", datasetId],
     queryFn: async () => {
-      const { data } = await apiClient.get<DatasetDatabaseUsage>(
-        `/admin/database/datasets/${datasetId}`
-      );
+      const { data } = await apiClient.get<DatasetDatabaseUsage>(`/admin/database/datasets/${datasetId}`);
       return data;
     },
   });

@@ -5,20 +5,10 @@ import { Button } from "@/components/ui/button";
 import type { FacePublic } from "@/features/faces/types";
 import { CreatePersonDialog } from "@/features/persons/components/create-person-dialog";
 import { useAssignFaces } from "@/features/faces/hooks/use-assign-face";
-import {
-  useRejectFaces,
-  useUnrejectFaces,
-} from "@/features/faces/hooks/use-reject-faces";
+import { useRejectFaces, useUnrejectFaces } from "@/features/faces/hooks/use-reject-faces";
 import type { GridSelection } from "@/hooks/use-grid-selection";
 import { PersonPicker } from "@/features/persons/components/person-picker";
-import {
-  Ban,
-  Loader2,
-  RotateCcw,
-  UserCheck,
-  UserMinus,
-  UserPlus,
-} from "lucide-react";
+import { Ban, Loader2, RotateCcw, UserCheck, UserMinus, UserPlus } from "lucide-react";
 import { useState } from "react";
 
 interface FaceSelectionBarProps {
@@ -54,14 +44,8 @@ export function FaceSelectionBar({
   const assign = useAssignFaces(selection.clear);
   const ids = [...selection.selectedIds];
   const [isCreatingPerson, setIsCreatingPerson] = useState(false);
-  const referenceFace = faces?.find((face) =>
-    selection.selectedIds.has(face.id)
-  );
-  const isBusy =
-    reject.isPending ||
-    unreject.isPending ||
-    assign.isPending ||
-    !!isUnassigning;
+  const referenceFace = faces?.find((face) => selection.selectedIds.has(face.id));
+  const isBusy = reject.isPending || unreject.isPending || assign.isPending || !!isUnassigning;
 
   return (
     <SelectionBar
@@ -72,17 +56,8 @@ export function FaceSelectionBar({
       isSelectingAll={isSelectingAll}
     >
       {isRejectedView ? (
-        <Button
-          size="sm"
-          className="h-7 gap-1 text-[11px]"
-          disabled={isBusy}
-          onClick={() => unreject.mutate(ids)}
-        >
-          {unreject.isPending ? (
-            <Loader2 size={12} className="animate-spin" />
-          ) : (
-            <RotateCcw size={12} />
-          )}
+        <Button size="sm" className="h-7 gap-1 text-[11px]" disabled={isBusy} onClick={() => unreject.mutate(ids)}>
+          {unreject.isPending ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
           Restore
         </Button>
       ) : (
@@ -101,20 +76,10 @@ export function FaceSelectionBar({
           )}
           <PersonPicker
             withAvatars
-            onSelect={(personId, personName) =>
-              assign.mutate({ faceIds: ids, personId, personName })
-            }
+            onSelect={(personId, personName) => assign.mutate({ faceIds: ids, personId, personName })}
           >
-            <Button
-              size="sm"
-              className="h-7 gap-1 text-[11px]"
-              disabled={isBusy}
-            >
-              {assign.isPending ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <UserCheck size={12} />
-              )}
+            <Button size="sm" className="h-7 gap-1 text-[11px]" disabled={isBusy}>
+              {assign.isPending ? <Loader2 size={12} className="animate-spin" /> : <UserCheck size={12} />}
               Assign to person
             </Button>
           </PersonPicker>
@@ -126,11 +91,7 @@ export function FaceSelectionBar({
               disabled={isBusy}
               onClick={() => onUnassign(ids)}
             >
-              {isUnassigning ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <UserMinus size={12} />
-              )}
+              {isUnassigning ? <Loader2 size={12} className="animate-spin" /> : <UserMinus size={12} />}
               Unassign
             </Button>
           )}
@@ -141,11 +102,7 @@ export function FaceSelectionBar({
             disabled={isBusy}
             onClick={() => reject.mutate(ids)}
           >
-            {reject.isPending ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Ban size={12} />
-            )}
+            {reject.isPending ? <Loader2 size={12} className="animate-spin" /> : <Ban size={12} />}
             Not a face
           </Button>
           <CreatePersonDialog

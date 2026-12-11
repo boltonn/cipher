@@ -22,8 +22,7 @@ export default function OrganizationsPage() {
     limit: LIMIT,
     page: 1,
   });
-  const { data, isPending, isFetching, isError, refetch } =
-    useEntityList(params);
+  const { data, isPending, isFetching, isError, refetch } = useEntityList(params);
   const organizations = data?.data ?? [];
   const total = data?.total ?? 0;
 
@@ -35,10 +34,7 @@ export default function OrganizationsPage() {
       />
 
       <div className="mt-4">
-        <SearchBarShell
-          isActive={isFetching}
-          icon={<Search size={18} strokeWidth={1.5} />}
-        >
+        <SearchBarShell isActive={isFetching} icon={<Search size={18} strokeWidth={1.5} />}>
           <SearchInput
             ariaLabel="Search organizations"
             placeholder="Search by name..."
@@ -62,20 +58,12 @@ export default function OrganizationsPage() {
             onRetry={() => refetch()}
           />
         ) : isPending ? (
-          <PageLoading
-            icon={Building2}
-            label="Loading organizations…"
-            onRetry={() => refetch()}
-          />
+          <PageLoading icon={Building2} label="Loading organizations…" onRetry={() => refetch()} />
         ) : organizations.length === 0 ? (
           <EmptyState
             icon={Building2}
             title="No organizations found"
-            body={
-              params.query
-                ? "No organizations match this search."
-                : "Extract entities or create one manually."
-            }
+            body={params.query ? "No organizations match this search." : "Extract entities or create one manually."}
           />
         ) : (
           <div className="space-y-8">
@@ -87,18 +75,13 @@ export default function OrganizationsPage() {
                   className="group rounded-lg border border-border bg-card px-4 py-3 transition-colors hover:border-primary/50"
                 >
                   <span className="flex items-center gap-1.5 text-sm font-medium text-foreground group-hover:text-primary">
-                    <Building2
-                      size={14}
-                      className="shrink-0 text-muted-foreground"
-                    />
+                    <Building2 size={14} className="shrink-0 text-muted-foreground" />
                     <span className="truncate">{org.displayName}</span>
-                    {org.isVerified && (
-                      <BadgeCheck size={13} className="shrink-0 text-primary" />
-                    )}
+                    {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                   </span>
                   <span className="mt-1 block text-xs tabular-nums text-muted-foreground">
-                    {org.mentionCount.toLocaleString()} mentions ·{" "}
-                    {org.relationshipCount.toLocaleString()} relationships
+                    {org.mentionCount.toLocaleString()} mentions · {org.relationshipCount.toLocaleString()}{" "}
+                    relationships
                   </span>
                 </Link>
               ))}

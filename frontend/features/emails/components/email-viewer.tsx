@@ -1,15 +1,7 @@
 "use client";
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EmailSignatureButton } from "@/features/email-signatures/components/email-signature-button";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -22,8 +14,7 @@ import { AttachmentPane, AttachmentStrip } from "./email-attachments";
 
 const MATCHED_BY: Record<MeaningfulHashSource, string> = {
   messageId: "the same Message-ID header",
-  content:
-    "the same sender, To and Cc addresses, send time, subject and opening text (it has no Message-ID)",
+  content: "the same sender, To and Cc addresses, send time, subject and opening text (it has no Message-ID)",
 };
 
 interface EmailViewerProps {
@@ -41,14 +32,8 @@ interface EmailViewerProps {
  * cited passage (the HTML renders in a sandboxed iframe the page can't scroll or mark). The words
  * themselves, with search marks and entities, are the viewer's Text view.
  */
-export function EmailViewer({
-  email,
-  fileId,
-  locationTarget,
-}: EmailViewerProps) {
-  const [view, setView] = useState<"html" | "plain">(
-    locationTarget || !email.html ? "plain" : "html"
-  );
+export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps) {
+  const [view, setView] = useState<"html" | "plain">(locationTarget || !email.html ? "plain" : "html");
   const markRef = useRef<HTMLElement>(null);
   // citation offsets count code points; the text indexes UTF-16 (an emoji is two units)
   const offsets = textOffsets(email.plain ?? "");
@@ -60,9 +45,7 @@ export function EmailViewer({
   // A new citation target always jumps to plain text, even if the user had
   // switched to HTML for a previous one -- mirrors search's PreviewPane,
   // which re-targets its preview the moment a new chunk is selected.
-  const targetKey = locationTarget
-    ? `${locationTarget.startOffset}-${locationTarget.endOffset}`
-    : undefined;
+  const targetKey = locationTarget ? `${locationTarget.startOffset}-${locationTarget.endOffset}` : undefined;
   const [lastTargetKey, setLastTargetKey] = useState(targetKey);
   const [openAttachmentId, setOpenAttachmentId] = useState<string | null>(null);
   if (targetKey !== lastTargetKey) {
@@ -79,16 +62,11 @@ export function EmailViewer({
   }
 
   const attachments = useEmailAttachments(fileId, email);
-  const openIndex = attachments.findIndex(
-    (attachment) => attachment.id === openAttachmentId
-  );
+  const openIndex = attachments.findIndex((attachment) => attachment.id === openAttachmentId);
 
   const copies =
     email.copyFileIds?.length && email.metadata.meaningfulHashSource ? (
-      <CopiesLink
-        fileIds={email.copyFileIds}
-        matchedBy={MATCHED_BY[email.metadata.meaningfulHashSource]}
-      />
+      <CopiesLink fileIds={email.copyFileIds} matchedBy={MATCHED_BY[email.metadata.meaningfulHashSource]} />
     ) : null;
 
   useEffect(() => {
@@ -101,16 +79,11 @@ export function EmailViewer({
       <div className="flex-1 min-w-0 flex flex-col">
         <div className="shrink-0 border-b border-border bg-muted/30 p-4 text-xs text-foreground space-y-1">
           <div className="flex items-start justify-between gap-4">
-            <p className="font-semibold text-sm">
-              {email.metadata.title ?? "(no subject)"}
-            </p>
-            <div className="flex shrink-0 items-center gap-2">
-              {fileId && <EmailSignatureButton fileId={fileId} />}
-            </div>
+            <p className="font-semibold text-sm">{email.metadata.title ?? "(no subject)"}</p>
+            <div className="flex shrink-0 items-center gap-2">{fileId && <EmailSignatureButton fileId={fileId} />}</div>
           </div>
           <p>
-            <span className="text-muted-foreground">From:</span>{" "}
-            {email.metadata.from.name ?? email.metadata.from.value}
+            <span className="text-muted-foreground">From:</span> {email.metadata.from.name ?? email.metadata.from.value}
           </p>
           <p>
             <span className="text-muted-foreground">To:</span>{" "}
@@ -128,11 +101,7 @@ export function EmailViewer({
               {copies}
             </p>
           )}
-          <AttachmentStrip
-            attachments={attachments}
-            openId={openAttachmentId}
-            onOpen={setOpenAttachmentId}
-          />
+          <AttachmentStrip attachments={attachments} openId={openAttachmentId} onOpen={setOpenAttachmentId} />
         </div>
         <div className="flex-1 min-h-0">
           {openIndex >= 0 ? (
@@ -141,9 +110,7 @@ export function EmailViewer({
               index={openIndex}
               count={attachments.length}
               onBack={() => setOpenAttachmentId(null)}
-              onStep={(offset) =>
-                setOpenAttachmentId(attachments[openIndex + offset]?.id ?? null)
-              }
+              onStep={(offset) => setOpenAttachmentId(attachments[openIndex + offset]?.id ?? null)}
             />
           ) : view === "html" ? (
             <EmailIframe body={email.html || email.plain || ""} />
@@ -162,10 +129,7 @@ export function EmailViewer({
                     {email.plain.slice(target?.end)}
                   </>
                 ) : (
-                  <QuotedPlainText
-                    text={email.plain}
-                    blocks={email.metadata.quotedBlocks ?? []}
-                  />
+                  <QuotedPlainText text={email.plain} blocks={email.metadata.quotedBlocks ?? []} />
                 )
               ) : (
                 "(no plain-text body)"
@@ -186,21 +150,13 @@ const QUOTE_DATE_FORMAT: Intl.DateTimeFormatOptions = {
 
 function quoteLabel(block: QuotedBlock): string {
   const from = block.fromName || block.fromAddress;
-  const date =
-    block.dateSent &&
-    new Date(block.dateSent).toLocaleDateString(undefined, QUOTE_DATE_FORMAT);
+  const date = block.dateSent && new Date(block.dateSent).toLocaleDateString(undefined, QUOTE_DATE_FORMAT);
   const details = [from && `from ${from}`, date].filter(Boolean).join(", ");
   return `${block.kind === "forward" ? "Show forwarded message" : "Show quoted text"}${details ? ` (${details})` : ""}`;
 }
 
 /** Plain text with each quoted block (reply history, forwards) collapsed behind a toggle. */
-function QuotedPlainText({
-  text,
-  blocks,
-}: {
-  text: string;
-  blocks: QuotedBlock[];
-}) {
+function QuotedPlainText({ text, blocks }: { text: string; blocks: QuotedBlock[] }) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const offsets = textOffsets(text);
   const toggle = (index: number) =>
@@ -234,9 +190,7 @@ function QuotedPlainText({
           {isOpen ? "Hide quoted text" : quoteLabel(block)}
         </button>
         {isOpen && (
-          <span className="block border-l-2 border-border pl-3 text-muted-foreground">
-            {text.slice(start, end)}
-          </span>
+          <span className="block border-l-2 border-border pl-3 text-muted-foreground">{text.slice(start, end)}</span>
         )}
       </span>
     );
@@ -247,46 +201,30 @@ function QuotedPlainText({
 }
 
 /** "1 copy" / "3 copies": other files holding this same message. One opens directly; several open a list. */
-function CopiesLink({
-  fileIds,
-  matchedBy,
-}: {
-  fileIds: string[];
-  matchedBy: string;
-}) {
+function CopiesLink({ fileIds, matchedBy }: { fileIds: string[]; matchedBy: string }) {
   const label = `${fileIds.length} ${fileIds.length === 1 ? "copy" : "copies"}`;
   const explanation = `The same message in another file (for example the recipient's inbox and the sender's Sent folder), matched by ${matchedBy}.`;
   if (fileIds.length === 1) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Link
-            href={`/files/${fileIds[0]}`}
-            className="text-primary hover:underline"
-          >
+          <Link href={`/files/${fileIds[0]}`} className="text-primary hover:underline">
             {label}
           </Link>
         </TooltipTrigger>
-        <TooltipContent className="max-w-64 text-xs leading-relaxed">
-          {explanation}
-        </TooltipContent>
+        <TooltipContent className="max-w-64 text-xs leading-relaxed">{explanation}</TooltipContent>
       </Tooltip>
     );
   }
   return (
     <Popover>
-      <PopoverTrigger className="text-primary hover:underline">
-        {label}
-      </PopoverTrigger>
+      <PopoverTrigger className="text-primary hover:underline">{label}</PopoverTrigger>
       <PopoverContent align="start" className="w-64 space-y-2 p-3 text-xs">
         <p className="text-muted-foreground leading-relaxed">{explanation}</p>
         <ul className="space-y-1">
           {fileIds.map((fileId, index) => (
             <li key={fileId}>
-              <Link
-                href={`/files/${fileId}`}
-                className="text-primary hover:underline"
-              >
+              <Link href={`/files/${fileId}`} className="text-primary hover:underline">
                 Copy {index + 1}
               </Link>
             </li>

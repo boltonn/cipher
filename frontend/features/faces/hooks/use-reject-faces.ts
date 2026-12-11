@@ -3,8 +3,7 @@ import { facesService } from "@/features/faces/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * Face state touched by a (un)reject: every face list, person face counts and
@@ -13,12 +12,7 @@ const plural = (n: number, word: string) =>
 function useInvalidateFaceState() {
   const queryClient = useQueryClient();
   return () => {
-    for (const queryKey of [
-      ["faces"],
-      ["face-matches"],
-      ["persons"],
-      ["graph-explore"],
-    ])
+    for (const queryKey of [["faces"], ["face-matches"], ["persons"], ["graph-explore"]])
       queryClient.invalidateQueries({ queryKey });
   };
 }

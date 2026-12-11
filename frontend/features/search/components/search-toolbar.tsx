@@ -58,9 +58,7 @@ export function SearchToolbar({
                   title={SEARCH_MODE_LABELS[mode]}
                   className={cn(
                     "flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors disabled:opacity-40",
-                    isActive
-                      ? "bg-primary text-white hover:bg-primary"
-                      : "text-muted-foreground hover:text-foreground"
+                    isActive ? "bg-primary text-white hover:bg-primary" : "text-muted-foreground hover:text-foreground"
                   )}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />

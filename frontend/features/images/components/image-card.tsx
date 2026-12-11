@@ -3,23 +3,9 @@
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import {
-  Ban,
-  Calendar,
-  Check,
-  Copy,
-  Maximize2,
-  Search,
-  Sparkles,
-  Tag,
-} from "lucide-react";
+import { Ban, Calendar, Check, Copy, Maximize2, Search, Sparkles, Tag } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { imagesService, useUpdateImageTags } from "../api";
@@ -55,20 +41,14 @@ export const ImageCard: React.FC<ImageCardProps> = ({
   const [copied, setCopied] = useState(false);
   const activate = (range: boolean) => {
     if (annotation && onAnnotate) onAnnotate(image, range);
-    else if (onToggleSelect && (isSelectionActive || range))
-      onToggleSelect(image, range);
+    else if (onToggleSelect && (isSelectionActive || range)) onToggleSelect(image, range);
     else onExpand?.(image);
   };
   // Of the filtered tags: the ones this image is explicitly not, and the ones a
   // model predicted that nobody has labelled yet.
-  const rejectedTags = (reviewTags ?? []).filter((tag) =>
-    image.negativeTags.includes(tag)
-  );
+  const rejectedTags = (reviewTags ?? []).filter((tag) => image.negativeTags.includes(tag));
   const predictedTags = (reviewTags ?? []).filter(
-    (tag) =>
-      tag in image.tagScores &&
-      !image.tags.includes(tag) &&
-      !image.negativeTags.includes(tag)
+    (tag) => tag in image.tagScores && !image.tags.includes(tag) && !image.negativeTags.includes(tag)
   );
   const imageUrl = imagesService.getImageUrl(image.id);
   const visibleTags = image.tags.slice(0, 3);
@@ -155,19 +135,9 @@ export const ImageCard: React.FC<ImageCardProps> = ({
                 onClick={() => onFindSimilar?.(image.id)}
               />
               <TagPopoverAction image={image} />
+              <NavAction icon={<Maximize2 size={18} />} label="Expand" onClick={() => onExpand?.(image)} />
               <NavAction
-                icon={<Maximize2 size={18} />}
-                label="Expand"
-                onClick={() => onExpand?.(image)}
-              />
-              <NavAction
-                icon={
-                  copied ? (
-                    <Check size={18} className="text-primary" />
-                  ) : (
-                    <Copy size={18} />
-                  )
-                }
+                icon={copied ? <Check size={18} className="text-primary" /> : <Copy size={18} />}
                 label={copied ? "Copied!" : "Copy ID"}
                 onClick={handleCopyId}
               />
@@ -221,9 +191,7 @@ export const ImageCard: React.FC<ImageCardProps> = ({
               </Badge>
             ))}
             {remainingCount > 0 && (
-              <span className="text-[11px] text-muted-foreground font-bold ml-1">
-                +{remainingCount}
-              </span>
+              <span className="text-[11px] text-muted-foreground font-bold ml-1">+{remainingCount}</span>
             )}
           </div>
         </div>
@@ -283,10 +251,7 @@ const NavAction = ({
         {icon}
       </button>
     </TooltipTrigger>
-    <TooltipContent
-      sideOffset={12}
-      className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-primary"
-    >
+    <TooltipContent sideOffset={12} className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-primary">
       {disabled ? disabledLabel : label}
     </TooltipContent>
   </Tooltip>
@@ -317,10 +282,7 @@ const TagPopoverAction = ({ image }: { image: ImagePublic }) => {
           Tags
         </TooltipContent>
       </Tooltip>
-      <PopoverContent
-        className="w-64 p-3 bg-popover border-border"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <PopoverContent className="w-64 p-3 bg-popover border-border" onClick={(e) => e.stopPropagation()}>
         <ProvenanceTagsInput
           target={{ targetType: "content", targetId: image.id }}
           value={image.tags}

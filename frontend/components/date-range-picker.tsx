@@ -56,9 +56,7 @@ export function DateRangePicker({
           >
             <CalendarIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="flex-1 truncate">{label}</span>
-            {!selected?.from && (
-              <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
-            )}
+            {!selected?.from && <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />}
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0 bg-popover border-border" align="start">

@@ -1,17 +1,8 @@
 "use client";
 
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import {
-  ChevronRightIcon,
-  FileIcon,
-  FolderIcon,
-  FolderOpenIcon,
-} from "lucide-react";
+import { ChevronRightIcon, FileIcon, FolderIcon, FolderOpenIcon } from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { createContext, use, useCallback, useMemo, useState } from "react";
 
@@ -74,14 +65,7 @@ export const FileTree = ({
 
   return (
     <FileTreeContext.Provider value={contextValue}>
-      <div
-        className={cn(
-          "rounded-lg border bg-background font-mono text-sm",
-          className
-        )}
-        role="tree"
-        {...props}
-      >
+      <div className={cn("rounded-lg border bg-background font-mono text-sm", className)} role="tree" {...props}>
         <div className="p-2">{children}</div>
       </div>
     </FileTreeContext.Provider>
@@ -90,11 +74,7 @@ export const FileTree = ({
 
 export type FileTreeIconProps = HTMLAttributes<HTMLSpanElement>;
 
-export const FileTreeIcon = ({
-  className,
-  children,
-  ...props
-}: FileTreeIconProps) => (
+export const FileTreeIcon = ({ className, children, ...props }: FileTreeIconProps) => (
   <span className={cn("shrink-0", className)} {...props}>
     {children}
   </span>
@@ -102,11 +82,7 @@ export const FileTreeIcon = ({
 
 export type FileTreeNameProps = HTMLAttributes<HTMLSpanElement>;
 
-export const FileTreeName = ({
-  className,
-  children,
-  ...props
-}: FileTreeNameProps) => (
+export const FileTreeName = ({ className, children, ...props }: FileTreeNameProps) => (
   <span className={cn("truncate", className)} {...props}>
     {children}
   </span>
@@ -133,17 +109,8 @@ export type FileTreeFolderProps = HTMLAttributes<HTMLDivElement> & {
   actions?: ReactNode;
 };
 
-export const FileTreeFolder = ({
-  path,
-  name,
-  icon,
-  actions,
-  className,
-  children,
-  ...props
-}: FileTreeFolderProps) => {
-  const { expandedPaths, togglePath, selectedPath, onSelect } =
-    use(FileTreeContext);
+export const FileTreeFolder = ({ path, name, icon, actions, className, children, ...props }: FileTreeFolderProps) => {
+  const { expandedPaths, togglePath, selectedPath, onSelect } = use(FileTreeContext);
   const isExpanded = expandedPaths.has(path);
   const isSelected = selectedPath === path;
 
@@ -155,21 +122,12 @@ export const FileTreeFolder = ({
     onSelect?.(path);
   }, [onSelect, path]);
 
-  const folderContextValue = useMemo(
-    () => ({ isExpanded, name, path }),
-    [isExpanded, name, path]
-  );
+  const folderContextValue = useMemo(() => ({ isExpanded, name, path }), [isExpanded, name, path]);
 
   return (
     <FileTreeFolderContext.Provider value={folderContextValue}>
       <Collapsible onOpenChange={handleOpenChange} open={isExpanded}>
-        <div
-          className={cn("", className)}
-          role="treeitem"
-          aria-selected={isSelected}
-          tabIndex={0}
-          {...props}
-        >
+        <div className={cn("", className)} role="treeitem" aria-selected={isSelected} tabIndex={0} {...props}>
           <div
             className={cn(
               "flex w-full items-center gap-1 rounded px-2 py-1 text-left transition-colors hover:bg-muted/50",
@@ -231,14 +189,7 @@ export type FileTreeFileProps = HTMLAttributes<HTMLDivElement> & {
   icon?: ReactNode;
 };
 
-export const FileTreeFile = ({
-  path,
-  name,
-  icon,
-  className,
-  children,
-  ...props
-}: FileTreeFileProps) => {
+export const FileTreeFile = ({ path, name, icon, className, children, ...props }: FileTreeFileProps) => {
   const { selectedPath, onSelect } = use(FileTreeContext);
   const isSelected = selectedPath === path;
 
@@ -276,9 +227,7 @@ export const FileTreeFile = ({
           <>
             {/* Spacer for alignment */}
             <span className="size-4 shrink-0" />
-            <FileTreeIcon>
-              {icon ?? <FileIcon className="size-4 text-muted-foreground" />}
-            </FileTreeIcon>
+            <FileTreeIcon>{icon ?? <FileIcon className="size-4 text-muted-foreground" />}</FileTreeIcon>
             <FileTreeName>{name}</FileTreeName>
           </>
         )}
@@ -291,11 +240,7 @@ export type FileTreeActionsProps = HTMLAttributes<HTMLDivElement>;
 
 const stopPropagation = (e: React.SyntheticEvent) => e.stopPropagation();
 
-export const FileTreeActions = ({
-  className,
-  children,
-  ...props
-}: FileTreeActionsProps) => (
+export const FileTreeActions = ({ className, children, ...props }: FileTreeActionsProps) => (
   <div
     role="toolbar"
     tabIndex={-1}

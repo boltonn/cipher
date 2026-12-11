@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  Autocomplete,
-  AutocompleteContent,
-  AutocompleteInput,
-  AutocompleteItem,
-} from "@/components/ui/autocomplete";
+import { Autocomplete, AutocompleteContent, AutocompleteInput, AutocompleteItem } from "@/components/ui/autocomplete";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,11 +12,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 import { useState } from "react";
@@ -96,9 +87,7 @@ export function TagsInput({
                 key={tag}
                 className={cn(
                   "h-6 animate-in gap-1 rounded-full border-none px-2.5 pr-1.5 text-xs font-medium fade-in zoom-in-95",
-                  about?.isModel
-                    ? "bg-annotation/15 text-annotation"
-                    : "bg-primary/10 text-primary"
+                  about?.isModel ? "bg-annotation/15 text-annotation" : "bg-primary/10 text-primary"
                 )}
               >
                 {tag}
@@ -152,10 +141,7 @@ export function TagsInput({
           </AutocompleteContent>
         )}
       </Autocomplete>
-      <AlertDialog
-        open={pendingRemoval !== null}
-        onOpenChange={(open) => !open && setPendingRemoval(null)}
-      >
+      <AlertDialog open={pendingRemoval !== null} onOpenChange={(open) => !open && setPendingRemoval(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Remove “{pendingRemoval?.tag}”?</AlertDialogTitle>

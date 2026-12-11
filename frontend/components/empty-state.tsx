@@ -27,9 +27,7 @@ export function EmptyState({ icon: Icon, title, body, action, className }: Empty
     >
       <Icon className="size-6 text-muted-foreground/50" />
       <p className="text-sm font-medium text-foreground">{title}</p>
-      {body && (
-        <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">{body}</p>
-      )}
+      {body && <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">{body}</p>}
       {action && <div className="pt-1">{action}</div>}
     </div>
   );

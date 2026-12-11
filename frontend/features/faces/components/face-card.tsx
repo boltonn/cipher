@@ -1,11 +1,7 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { facesService } from "@/features/faces/api";
 import { PersonPicker } from "@/features/persons/components/person-picker";
 import { FacePublic, FaceSimilarityResult } from "@/features/faces/types";
@@ -59,24 +55,19 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
   onToggleSelect,
   isEager,
 }) => {
-  const similarityScore =
-    "similarityScore" in face ? face.similarityScore : undefined;
+  const similarityScore = "similarityScore" in face ? face.similarityScore : undefined;
   const isRejected = face.status === "rejected";
   const isAutoRejected = isRejected && face.rejectionMethod === "automatic";
 
   const activate = (range: boolean) => {
-    if (onToggleSelect && (isSelectionActive || range))
-      onToggleSelect(face, range);
+    if (onToggleSelect && (isSelectionActive || range)) onToggleSelect(face, range);
     else onExpand?.(face);
   };
 
-  const isCandidateOnly =
-    face.status === "matched" && !face.personId && !!face.candidatePersonName;
+  const isCandidateOnly = face.status === "matched" && !face.personId && !!face.candidatePersonName;
   // Name is denormalized onto FacePublic (personName / candidatePersonName), so
   // a grid of cards never fetches a person per card.
-  const displayName = face.personId
-    ? face.personName
-    : face.candidatePersonName;
+  const displayName = face.personId ? face.personName : face.candidatePersonName;
 
   return (
     <div
@@ -138,53 +129,26 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
-            <NavAction
-              icon={<Search size={16} />}
-              label="Find Similar"
-              onClick={() => onFindSimilar?.(face.id)}
-            />
-            <NavAction
-              icon={<Maximize2 size={16} />}
-              label="Expand"
-              onClick={() => onExpand?.(face)}
-            />
+            <NavAction icon={<Search size={16} />} label="Find Similar" onClick={() => onFindSimilar?.(face.id)} />
+            <NavAction icon={<Maximize2 size={16} />} label="Expand" onClick={() => onExpand?.(face)} />
             {!isRejected && onAssign && (
               <PersonPicker
                 value={face.personId ?? undefined}
                 withAvatars
                 allowCreate={false}
-                onSelect={(personId, personName) =>
-                  onAssign(face, personId, personName)
-                }
+                onSelect={(personId, personName) => onAssign(face, personId, personName)}
               >
-                <NavAction
-                  icon={<UserCheck size={16} />}
-                  label="Assign to person"
-                />
+                <NavAction icon={<UserCheck size={16} />} label="Assign to person" />
               </PersonPicker>
             )}
             {!isRejected && (
-              <NavAction
-                icon={<UserPlus size={16} />}
-                label="Create Person"
-                onClick={() => onCreatePerson?.(face)}
-              />
+              <NavAction icon={<UserPlus size={16} />} label="Create Person" onClick={() => onCreatePerson?.(face)} />
             )}
             {isRejected
               ? onRestore && (
-                  <NavAction
-                    icon={<RotateCcw size={16} />}
-                    label="Restore"
-                    onClick={() => onRestore(face)}
-                  />
+                  <NavAction icon={<RotateCcw size={16} />} label="Restore" onClick={() => onRestore(face)} />
                 )
-              : onReject && (
-                  <NavAction
-                    icon={<Ban size={16} />}
-                    label="Not a face"
-                    onClick={() => onReject(face)}
-                  />
-                )}
+              : onReject && <NavAction icon={<Ban size={16} />} label="Not a face" onClick={() => onReject(face)} />}
           </div>
         </div>
 
@@ -200,16 +164,10 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
           <Badge
             className={cn(
               "text-[11px] font-bold uppercase tracking-tight border-none px-1.5 py-0.5 gap-1 w-full justify-start",
-              isAutoRejected
-                ? "bg-annotation/10 text-annotation"
-                : "bg-destructive/10 text-destructive"
+              isAutoRejected ? "bg-annotation/10 text-annotation" : "bg-destructive/10 text-destructive"
             )}
           >
-            {isAutoRejected ? (
-              <Sparkles size={10} className="shrink-0" />
-            ) : (
-              <Ban size={10} className="shrink-0" />
-            )}
+            {isAutoRejected ? <Sparkles size={10} className="shrink-0" /> : <Ban size={10} className="shrink-0" />}
             {isAutoRejected ? "Auto-rejected" : "Not a face"}
           </Badge>
         ) : face.status === "verified" ? (
@@ -221,9 +179,7 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
           <Badge
             className={cn(
               "text-[11px] font-bold uppercase tracking-tight border-none px-1.5 py-0.5 gap-1 w-full justify-start",
-              isCandidateOnly
-                ? "bg-annotation/10 text-annotation"
-                : "bg-primary/10 text-primary"
+              isCandidateOnly ? "bg-annotation/10 text-annotation" : "bg-primary/10 text-primary"
             )}
           >
             {isCandidateOnly ? (
@@ -244,16 +200,10 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
         <p
           className={cn(
             "text-[11px] truncate px-0.5",
-            isCandidateOnly || isAutoRejected
-              ? "text-annotation/80 italic"
-              : "text-muted-foreground"
+            isCandidateOnly || isAutoRejected ? "text-annotation/80 italic" : "text-muted-foreground"
           )}
         >
-          {displayName
-            ? isCandidateOnly
-              ? `(${displayName})`
-              : displayName
-            : " "}
+          {displayName ? (isCandidateOnly ? `(${displayName})` : displayName) : " "}
         </p>
       </div>
     </div>

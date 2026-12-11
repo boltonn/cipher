@@ -1,13 +1,5 @@
 import type { RelationshipType } from "@/features/entities/types";
-import {
-  Fingerprint,
-  Images,
-  MapPin,
-  MessagesSquare,
-  Network,
-  Users,
-  type LucideIcon,
-} from "lucide-react";
+import { Fingerprint, Images, MapPin, MessagesSquare, Network, Users, type LucideIcon } from "lucide-react";
 
 /**
  * Relationship types grouped by what they mean (docs/viewers.md §5): interaction is
@@ -67,6 +59,4 @@ export const RELATIONSHIP_LAYERS: RelationshipLayer[] = [
 ];
 
 /** Every type a layer offers: the graph's relationship checklist, all ticked by default. */
-export const LAYER_TYPES: RelationshipType[] = RELATIONSHIP_LAYERS.flatMap(
-  (layer) => layer.types
-);
+export const LAYER_TYPES: RelationshipType[] = RELATIONSHIP_LAYERS.flatMap((layer) => layer.types);

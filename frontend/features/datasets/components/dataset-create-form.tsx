@@ -5,13 +5,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { GradientButton } from "@/components/ui/gradient-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Stepper,
   StepperIndicator,
@@ -24,11 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Switch } from "@/components/ui/switch";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ANALYTICS,
@@ -41,21 +31,9 @@ import {
   type DatasetRequestResult,
   type EnrichmentType,
 } from "@/features/datasets/request-types";
-import {
-  useDatasetRequestConfig,
-  useRequestDataset,
-} from "@/features/datasets/hooks/use-request-dataset";
+import { useDatasetRequestConfig, useRequestDataset } from "@/features/datasets/hooks/use-request-dataset";
 import { cn } from "@/lib/utils";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpRight,
-  CheckCircle2,
-  Info,
-  Lock,
-  OctagonAlert,
-  Sparkles,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, Info, Lock, OctagonAlert, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 
 const detailsSchema = datasetRequestSchema.pick({
@@ -88,12 +66,7 @@ function buildInitialState(): FormState {
         analytic.type,
         {
           enabled: false,
-          params: Object.fromEntries(
-            analytic.params.map((param) => [
-              param.key,
-              String(param.defaultValue ?? ""),
-            ])
-          ),
+          params: Object.fromEntries(analytic.params.map((param) => [param.key, String(param.defaultValue ?? "")])),
         },
       ])
     ),
@@ -114,9 +87,7 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
   const { data: config } = useDatasetRequestConfig();
   const { mutate, isPending } = useRequestDataset(setResult);
 
-  const enabledCount = ANALYTICS.filter(
-    (a) => form.analytics[a.type].enabled
-  ).length;
+  const enabledCount = ANALYTICS.filter((a) => form.analytics[a.type].enabled).length;
 
   /**
    * Analytics that are only on because something enabled depends on them, mapped
@@ -221,9 +192,7 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
       }
 
       for (const emitType of def.emits ?? [def.type]) {
-        const parsed = paramSchemas[emitType].safeParse(
-          rawByOwner[emitType] ?? {}
-        );
+        const parsed = paramSchemas[emitType].safeParse(rawByOwner[emitType] ?? {});
         if (!parsed.success) {
           setError(`${def.label}: ${parsed.error.issues[0].message}`);
           return;
@@ -283,8 +252,7 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
           <Alert variant="destructive" className="mt-3">
             <OctagonAlert />
             <AlertDescription>
-              Dataset requests aren&apos;t set up on this server (no GitHub
-              integration configured) -- filing will fail.
+              Dataset requests aren&apos;t set up on this server (no GitHub integration configured) -- filing will fail.
             </AlertDescription>
           </Alert>
         )}
@@ -293,9 +261,7 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
           <div className="my-8 space-y-4">
             <Alert variant="success">
               <CheckCircle2 />
-              <AlertTitle>
-                Request filed as issue #{result.issueNumber}
-              </AlertTitle>
+              <AlertTitle>Request filed as issue #{result.issueNumber}</AlertTitle>
               <AlertDescription>
                 <a
                   href={result.issueUrl}
@@ -346,15 +312,11 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
                   <Input
                     id="dr-name"
                     value={form.name}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, name: event.target.value }))
-                    }
+                    onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
                     aria-invalid={!!fieldErrors.name}
                     placeholder="Q2 Communications Dump"
                   />
-                  <FieldError
-                    errors={fieldErrors.name?.map((message) => ({ message }))}
-                  />
+                  <FieldError errors={fieldErrors.name?.map((message) => ({ message }))} />
                 </Field>
 
                 <Field className="mb-4" data-invalid={!!fieldErrors.datasetId}>
@@ -378,13 +340,9 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
                   />
                 </Field>
 
-                <Field
-                  className="mb-2"
-                  data-invalid={!!fieldErrors.description}
-                >
+                <Field className="mb-2" data-invalid={!!fieldErrors.description}>
                   <FieldLabel htmlFor="dr-description">
-                    Description{" "}
-                    <span className="text-muted-foreground">(optional)</span>
+                    Description <span className="text-muted-foreground">(optional)</span>
                   </FieldLabel>
                   <Textarea
                     id="dr-description"
@@ -410,17 +368,14 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
               <div>
                 <div className="mb-1 flex items-center gap-2">
                   <Sparkles size={14} className="text-annotation" />
-                  <span className="text-sm font-medium text-foreground">
-                    Analytics you&apos;ll want
-                  </span>
+                  <span className="text-sm font-medium text-foreground">Analytics you&apos;ll want</span>
                   <span className="ml-auto text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
                     {enabledCount} selected
                   </span>
                 </div>
                 <p className="mb-3 text-xs text-muted-foreground">
-                  A wishlist for whoever ingests this dataset -- not a run
-                  trigger. Time estimates appear on the dataset&apos;s page once
-                  it&apos;s staged.
+                  A wishlist for whoever ingests this dataset -- not a run trigger. Time estimates appear on the
+                  dataset&apos;s page once it&apos;s staged.
                 </p>
 
                 <div className="space-y-2">
@@ -431,12 +386,8 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
                       enabled={form.analytics[analytic.type].enabled}
                       values={form.analytics[analytic.type].params}
                       lockedBy={lockedBy.get(analytic.type)}
-                      onToggle={(enabled) =>
-                        toggleAnalytic(analytic.type, enabled)
-                      }
-                      onParamChange={(key, value) =>
-                        setParam(analytic.type, key, value)
-                      }
+                      onToggle={(enabled) => toggleAnalytic(analytic.type, enabled)}
+                      onParamChange={(key, value) => setParam(analytic.type, key, value)}
                     />
                   ))}
                 </div>
@@ -453,12 +404,7 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
               {step === 1 ? (
                 <>
                   {onClose && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={onClose}
-                      className="h-10 flex-1"
-                    >
+                    <Button type="button" variant="outline" onClick={onClose} className="h-10 flex-1">
                       Cancel
                     </Button>
                   )}
@@ -469,12 +415,7 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
                 </>
               ) : (
                 <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => goToStep(1)}
-                    className="h-10 flex-1"
-                  >
+                  <Button type="button" variant="outline" onClick={() => goToStep(1)} className="h-10 flex-1">
                     <ArrowLeft size={14} className="mr-1.5" />
                     Back
                   </Button>
@@ -507,53 +448,33 @@ interface AnalyticRowProps {
   onParamChange: (key: string, value: string) => void;
 }
 
-function AnalyticRow({
-  analytic,
-  enabled,
-  values,
-  lockedBy,
-  onToggle,
-  onParamChange,
-}: AnalyticRowProps) {
+function AnalyticRow({ analytic, enabled, values, lockedBy, onToggle, onParamChange }: AnalyticRowProps) {
   const locked = !!lockedBy?.length;
 
   return (
     <div
       className={cn(
         "rounded-lg border px-3 py-2.5 transition-colors",
-        enabled
-          ? "border-annotation/40 bg-annotation/5"
-          : "border-border bg-muted/30"
+        enabled ? "border-annotation/40 bg-annotation/5" : "border-border bg-muted/30"
       )}
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm text-foreground">{analytic.label}</p>
-          <p className="text-xs text-muted-foreground">
-            {analytic.description}
-          </p>
+          <p className="text-xs text-muted-foreground">{analytic.description}</p>
           {analytic.dependsOn && analytic.dependsOn.length > 0 && (
             <p className="mt-0.5 text-[11px] text-muted-foreground/70">
-              Needs {analytic.dependsOn.map(analyticLabel).join(", ")} --
-              included automatically
+              Needs {analytic.dependsOn.map(analyticLabel).join(", ")} -- included automatically
             </p>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {locked && (
-            <span
-              className="text-muted-foreground"
-              title={`Required by ${lockedBy.join(", ")}`}
-            >
+            <span className="text-muted-foreground" title={`Required by ${lockedBy.join(", ")}`}>
               <Lock size={11} />
             </span>
           )}
-          <Switch
-            checked={enabled}
-            onCheckedChange={onToggle}
-            disabled={locked}
-            aria-label={analytic.label}
-          />
+          <Switch checked={enabled} onCheckedChange={onToggle} disabled={locked} aria-label={analytic.label} />
         </div>
       </div>
 
@@ -565,10 +486,7 @@ function AnalyticRow({
             return (
               <div key={param.key} className="flex flex-col space-y-1">
                 <div className="flex items-center gap-1">
-                  <Label
-                    htmlFor={`${analytic.type}-${param.key}`}
-                    className="text-xs text-muted-foreground"
-                  >
+                  <Label htmlFor={`${analytic.type}-${param.key}`} className="text-xs text-muted-foreground">
                     {param.label}
                     {param.optional && " (optional)"}
                   </Label>
@@ -579,9 +497,7 @@ function AnalyticRow({
                     <Switch
                       id={`${analytic.type}-${param.key}`}
                       checked={value === "true"}
-                      onCheckedChange={(checked) =>
-                        onParamChange(param.key, String(checked))
-                      }
+                      onCheckedChange={(checked) => onParamChange(param.key, String(checked))}
                     />
                   </div>
                 ) : param.kind === "groups" ? (
@@ -595,19 +511,12 @@ function AnalyticRow({
                     value={values[param.key] || String(param.defaultValue)}
                     onValueChange={(value) => onParamChange(param.key, value)}
                   >
-                    <SelectTrigger
-                      id={`${analytic.type}-${param.key}`}
-                      className="h-8 text-xs"
-                    >
+                    <SelectTrigger id={`${analytic.type}-${param.key}`} className="h-8 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       {param.options?.map((option) => (
-                        <SelectItem
-                          key={option}
-                          value={option}
-                          className="text-xs"
-                        >
+                        <SelectItem key={option} value={option} className="text-xs">
                           {param.optionLabels?.[option] ?? option}
                         </SelectItem>
                       ))}
@@ -623,15 +532,11 @@ function AnalyticRow({
                     step={param.step}
                     placeholder={param.optional ? "default" : undefined}
                     aria-invalid={missing}
-                    onChange={(event) =>
-                      onParamChange(param.key, event.target.value)
-                    }
+                    onChange={(event) => onParamChange(param.key, event.target.value)}
                     className="h-8 text-xs"
                   />
                 )}
-                {missing && (
-                  <span className="text-[11px] text-destructive">Required</span>
-                )}
+                {missing && <span className="text-[11px] text-destructive">Required</span>}
               </div>
             );
           })}
@@ -653,9 +558,7 @@ function InfoHint({ text }: { text: string }) {
           <Info size={11} />
         </button>
       </TooltipTrigger>
-      <TooltipContent className="max-w-64 text-xs leading-relaxed">
-        {text}
-      </TooltipContent>
+      <TooltipContent className="max-w-64 text-xs leading-relaxed">{text}</TooltipContent>
     </Tooltip>
   );
 }

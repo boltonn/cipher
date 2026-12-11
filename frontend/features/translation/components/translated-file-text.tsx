@@ -39,7 +39,9 @@ export function TranslatedFileText({ fileId, filetype, focusOffset }: Translated
     return (
       <Alert variant="destructive" className="m-4 w-auto">
         <AlertTriangle className="h-4 w-4" />
-        <AlertDescription>{error ? humanErrorMessage(error as AxiosError) : "Couldn't translate this file."}</AlertDescription>
+        <AlertDescription>
+          {error ? humanErrorMessage(error as AxiosError) : "Couldn't translate this file."}
+        </AlertDescription>
       </Alert>
     );
   }
@@ -56,8 +58,8 @@ export function TranslatedFileText({ fileId, filetype, focusOffset }: Translated
           <>
             <MachineTranslationLabel model={models.join(", ")} from={sources.map(languageName).join(", ")} />
             <span>
-              {translated.length.toLocaleString()} of {data.segments.length.toLocaleString()} passages translated · click
-              one to see the original or correct it
+              {translated.length.toLocaleString()} of {data.segments.length.toLocaleString()} passages translated ·
+              click one to see the original or correct it
             </span>
           </>
         ) : (
@@ -72,11 +74,7 @@ export function TranslatedFileText({ fileId, filetype, focusOffset }: Translated
         )}
       </div>
       {data.segments.map((segment) => (
-        <SegmentBlock
-          key={segment.startOffset}
-          segment={segment}
-          isFocus={segment === focus}
-        />
+        <SegmentBlock key={segment.startOffset} segment={segment} isFocus={segment === focus} />
       ))}
     </div>
   );

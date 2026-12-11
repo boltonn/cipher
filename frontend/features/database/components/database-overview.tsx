@@ -3,14 +3,7 @@
 import { EmptyState } from "@/components/empty-state";
 import { PageLoading } from "@/components/page-loading";
 import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDatabaseMetrics } from "@/features/database/api";
 import { ShareBar } from "@/features/database/components/share-bar";
 import type { TableScope } from "@/features/database/types";
@@ -59,11 +52,7 @@ export function DatabaseOverview() {
   return (
     <div className="space-y-8">
       <div className="grid gap-4 sm:grid-cols-3">
-        <Stat
-          label="Database"
-          value={formatBytes(databaseSizeBytes)}
-          detail={`${tables.length} tables`}
-        />
+        <Stat label="Database" value={formatBytes(databaseSizeBytes)} detail={`${tables.length} tables`} />
         <Stat
           label="In datasets"
           value={`≈ ${formatBytes(datasetBytes)}`}
@@ -79,8 +68,7 @@ export function DatabaseOverview() {
       <section>
         <h2 className="mb-1 text-sm font-medium text-foreground">By dataset</h2>
         <p className="mb-2 text-xs text-muted-foreground">
-          Sizes are estimates: each dataset&apos;s share of a table&apos;s rows times that
-          table&apos;s size.
+          Sizes are estimates: each dataset&apos;s share of a table&apos;s rows times that table&apos;s size.
         </p>
         <Table>
           <TableHeader>
@@ -100,15 +88,9 @@ export function DatabaseOverview() {
                 className="cursor-pointer"
               >
                 <TableCell>{dataset.datasetName}</TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {formatCompactNumber(dataset.rowCount)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  ≈ {formatBytes(dataset.estimatedIndexBytes)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  ≈ {formatBytes(dataset.estimatedBytes)}
-                </TableCell>
+                <TableCell className="text-right tabular-nums">{formatCompactNumber(dataset.rowCount)}</TableCell>
+                <TableCell className="text-right tabular-nums">≈ {formatBytes(dataset.estimatedIndexBytes)}</TableCell>
+                <TableCell className="text-right tabular-nums">≈ {formatBytes(dataset.estimatedBytes)}</TableCell>
                 <TableCell>
                   <ShareBar value={dataset.estimatedBytes} total={databaseSizeBytes} />
                 </TableCell>
@@ -147,12 +129,8 @@ export function DatabaseOverview() {
                 <TableCell className="text-right tabular-nums">
                   {table.rowCount === null ? "–" : formatCompactNumber(table.rowCount)}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {formatBytes(table.indexBytes)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {formatBytes(table.totalBytes)}
-                </TableCell>
+                <TableCell className="text-right tabular-nums">{formatBytes(table.indexBytes)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatBytes(table.totalBytes)}</TableCell>
                 <TableCell>
                   <ShareBar value={table.totalBytes} total={databaseSizeBytes} />
                 </TableCell>

@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { featureMeta } from "@/features/entities/lib/resolution-features";
 import type { ResolutionFeature } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
@@ -38,15 +34,11 @@ export function FeatureChip({ feature }: { feature: ResolutionFeature }) {
       <TooltipContent className="max-w-xs flex-col items-start gap-1">
         <span className="font-medium capitalize">{meta.label}</span>
         {meta.blurb && <span className="opacity-90">{meta.blurb}</span>}
-        {feature.detail && (
-          <span className="opacity-70">This match: {feature.detail}</span>
-        )}
+        {feature.detail && <span className="opacity-70">This match: {feature.detail}</span>}
         <span className="opacity-70">
           {conflict
             ? "Conflict — vetoes this match."
-            : `Contributes ${sign}${feature.contribution.toFixed(
-                1
-              )} to the score (log-odds).`}
+            : `Contributes ${sign}${feature.contribution.toFixed(1)} to the score (log-odds).`}
         </span>
       </TooltipContent>
     </Tooltip>

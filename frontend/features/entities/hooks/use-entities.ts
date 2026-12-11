@@ -46,8 +46,7 @@ export function useEntitySearch(
   return useQuery({
     queryKey: ["entities", "search", opts],
     queryFn: () => entitiesService.search(opts),
-    enabled:
-      enabled && opts.datasetIds.length > 0 && !!(opts.q || opts.selector),
+    enabled: enabled && opts.datasetIds.length > 0 && !!(opts.q || opts.selector),
     staleTime: 15_000,
     // Keep the previous matches visible while the next query loads so the
     // dropdown doesn't flash "no matches" between keystrokes.
@@ -93,14 +92,10 @@ export function useEntityGraph(
   });
 }
 
-export function useEntityMentions(
-  entityId: string | undefined,
-  fileId?: string
-) {
+export function useEntityMentions(entityId: string | undefined, fileId?: string) {
   return useQuery({
     queryKey: ["entities", entityId, "mentions", fileId ?? null],
-    queryFn: () =>
-      entitiesService.getMentions(entityId as string, { fileId, limit: 200 }),
+    queryFn: () => entitiesService.getMentions(entityId as string, { fileId, limit: 200 }),
     enabled: !!entityId,
   });
 }
@@ -114,13 +109,7 @@ export function useEntityMentionsInfinite(
 ) {
   const { fileId, provenance } = opts ?? {};
   return useInfiniteQuery({
-    queryKey: [
-      "entities",
-      entityId,
-      "mentions-infinite",
-      fileId ?? null,
-      provenance ?? null,
-    ],
+    queryKey: ["entities", entityId, "mentions-infinite", fileId ?? null, provenance ?? null],
     enabled: !!entityId,
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
@@ -130,8 +119,7 @@ export function useEntityMentionsInfinite(
         limit: MENTIONS_PAGE_SIZE,
         page: pageParam,
       }),
-    getNextPageParam: (last) =>
-      last.page * last.limit < last.total ? last.page + 1 : undefined,
+    getNextPageParam: (last) => (last.page * last.limit < last.total ? last.page + 1 : undefined),
   });
 }
 
@@ -149,8 +137,7 @@ const RELATED_PAGE_SIZE = 25;
 export function useRelationshipSuggestions(entityId: string | undefined) {
   return useQuery({
     queryKey: ["entities", entityId, "relationship-suggestions"],
-    queryFn: () =>
-      entitiesService.listRelationshipSuggestions(entityId as string),
+    queryFn: () => entitiesService.listRelationshipSuggestions(entityId as string),
     enabled: !!entityId,
   });
 }
@@ -159,13 +146,8 @@ export function useResolveRelationshipSuggestion() {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      id,
-      status,
-    }: {
-      id: string;
-      status: "confirmed" | "rejected";
-    }) => entitiesService.resolveRelationshipSuggestion(id, status),
+    mutationFn: ({ id, status }: { id: string; status: "confirmed" | "rejected" }) =>
+      entitiesService.resolveRelationshipSuggestion(id, status),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["entities"] }),
   });
 }
@@ -192,8 +174,7 @@ export function useEntityRelatedInfinite(
         limit: pageSize,
         page: pageParam,
       }),
-    getNextPageParam: (last) =>
-      last.page * last.limit < last.total ? last.page + 1 : undefined,
+    getNextPageParam: (last) => (last.page * last.limit < last.total ? last.page + 1 : undefined),
   });
 }
 
@@ -201,8 +182,7 @@ export function useCreateEntity(onSuccess?: (id: string) => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: EntityCreatePayload) =>
-      entitiesService.create(payload),
+    mutationFn: (payload: EntityCreatePayload) => entitiesService.create(payload),
     onSuccess: (entity) => {
       qc.invalidateQueries({ queryKey: ["entities"] });
       onSuccess?.(entity.id);
@@ -214,8 +194,7 @@ export function useCreateGroup() {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: GroupCreatePayload) =>
-      entitiesService.createGroup(payload),
+    mutationFn: (payload: GroupCreatePayload) => entitiesService.createGroup(payload),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["entities"] }),
   });
 }
@@ -224,8 +203,7 @@ export function useUpdateEntity(entityId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: EntityUpdatePayload) =>
-      entitiesService.update(entityId, payload),
+    mutationFn: (payload: EntityUpdatePayload) => entitiesService.update(entityId, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["entities"] });
       onSuccess?.();
@@ -238,13 +216,8 @@ export function useAttachEntities(onSuccess?: (attached: number) => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      entityIds,
-      datasetId,
-    }: {
-      entityIds: string[];
-      datasetId: string;
-    }) => entitiesService.attach(entityIds, datasetId),
+    mutationFn: ({ entityIds, datasetId }: { entityIds: string[]; datasetId: string }) =>
+      entitiesService.attach(entityIds, datasetId),
     onSuccess: ({ attached }) => {
       qc.invalidateQueries({ queryKey: ["entities"] });
       onSuccess?.(attached);
@@ -257,21 +230,16 @@ export function useDetachEntity(entityId: string) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (datasetId: string) =>
-      entitiesService.detach(entityId, datasetId),
+    mutationFn: (datasetId: string) => entitiesService.detach(entityId, datasetId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["entities"] }),
   });
 }
 
-export function useUpdateEntityDetail(
-  entityId: string,
-  onSuccess?: () => void
-) {
+export function useUpdateEntityDetail(entityId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (detail: Record<string, unknown>) =>
-      entitiesService.updateDetail(entityId, detail),
+    mutationFn: (detail: Record<string, unknown>) => entitiesService.updateDetail(entityId, detail),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["entities", entityId] });
       onSuccess?.();
@@ -280,22 +248,15 @@ export function useUpdateEntityDetail(
 }
 
 /** Invalidate every cached view of one entity (profile, graph, relationships, detail). */
-function invalidateEntity(
-  qc: ReturnType<typeof useQueryClient>,
-  entityId: string
-) {
+function invalidateEntity(qc: ReturnType<typeof useQueryClient>, entityId: string) {
   qc.invalidateQueries({ queryKey: ["entities", entityId] });
 }
 
-export function useAttachSelector(
-  entityId: string,
-  onSuccess?: (result: SelectorMention) => void
-) {
+export function useAttachSelector(entityId: string, onSuccess?: (result: SelectorMention) => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (payload: SelectorLinkPayload) =>
-      entitiesService.attachSelector(entityId, payload),
+    mutationFn: (payload: SelectorLinkPayload) => entitiesService.attachSelector(entityId, payload),
     onSuccess: (result) => {
       invalidateEntity(qc, entityId);
       toast.success(
@@ -340,10 +301,7 @@ export function useEntityBreakdown(datasetIds: string[]) {
  * Mentions whose normalized value equals a selector's -- across every dataset and
  * regardless of resolution -- so a linked selector surfaces where it already appears.
  */
-export function useSelectorMentions(
-  normalizedValue: string | null | undefined,
-  selectorType?: string | null
-) {
+export function useSelectorMentions(normalizedValue: string | null | undefined, selectorType?: string | null) {
   return useInfiniteQuery({
     queryKey: ["mentions", "by-value", normalizedValue, selectorType ?? null],
     enabled: !!normalizedValue,
@@ -355,8 +313,7 @@ export function useSelectorMentions(
         limit: SELECTOR_MENTIONS_PAGE_SIZE,
         page: pageParam,
       }),
-    getNextPageParam: (last) =>
-      last.page * last.limit < last.total ? last.page + 1 : undefined,
+    getNextPageParam: (last) => (last.page * last.limit < last.total ? last.page + 1 : undefined),
   });
 }
 
@@ -422,13 +379,7 @@ export function useLinkSelector(
   };
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: async ({
-      selector,
-      moveFrom = [],
-    }: {
-      selector: SelectorEvidence;
-      moveFrom?: string[];
-    }) => {
+    mutationFn: async ({ selector, moveFrom = [] }: { selector: SelectorEvidence; moveFrom?: string[] }) => {
       // Link before detaching so a failure never leaves the address with no owner.
       await entitiesService.linkSelector(entityId, selector.entityId);
       await Promise.all(
@@ -458,26 +409,17 @@ export function useLinkSelector(
       };
       qc.setQueriesData<RelatedPages>(selectorPages, (data) => {
         const [first, ...rest] = data?.pages ?? [];
-        if (
-          !data ||
-          !first ||
-          first.data.some((r) => r.entity.id === row.entity.id)
-        )
-          return data;
+        if (!data || !first || first.data.some((r) => r.entity.id === row.entity.id)) return data;
         return {
           ...data,
-          pages: [
-            { ...first, data: [row, ...first.data], total: first.total + 1 },
-            ...rest,
-          ],
+          pages: [{ ...first, data: [row, ...first.data], total: first.total + 1 }, ...rest],
         };
       });
       onApply?.(selector.entityId);
       return { previous };
     },
     onError: (_error, { selector }, context) => {
-      for (const [key, data] of context?.previous ?? [])
-        qc.setQueryData(key, data);
+      for (const [key, data] of context?.previous ?? []) qc.setQueryData(key, data);
       onRevert?.(selector.entityId);
     },
     onSuccess: (_result, { moveFrom = [] }) => {
@@ -491,18 +433,14 @@ export function useLinkSelector(
 }
 
 function isSelectorListQuery(query: { queryKey: readonly unknown[] }) {
-  return (
-    (query.queryKey[3] as { entityType?: EntityType } | undefined)
-      ?.entityType === "selector"
-  );
+  return (query.queryKey[3] as { entityType?: EntityType } | undefined)?.entityType === "selector";
 }
 
 export function useDetachSelector(entityId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (selectorId: string) =>
-      entitiesService.detachSelector(entityId, selectorId),
+    mutationFn: (selectorId: string) => entitiesService.detachSelector(entityId, selectorId),
     onSuccess: () => {
       invalidateEntity(qc, entityId);
       onSuccess?.();
@@ -518,13 +456,8 @@ export function useDeleteEntity(onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: ({
-      entityId,
-      discardMentions,
-    }: {
-      entityId: string;
-      discardMentions?: boolean;
-    }) => entitiesService.delete(entityId, { discardMentions }),
+    mutationFn: ({ entityId, discardMentions }: { entityId: string; discardMentions?: boolean }) =>
+      entitiesService.delete(entityId, { discardMentions }),
     onSuccess: (_result, { entityId }) => {
       // The dossier page for this entity is often still mounted here (the route
       // change hasn't unmounted it yet) -- excluding its id from the broad
@@ -544,10 +477,7 @@ export function useDeleteEntity(onSuccess?: () => void) {
   });
 }
 
-export function useCreateRelationship(
-  srcEntityId: string,
-  onSuccess?: () => void
-) {
+export function useCreateRelationship(srcEntityId: string, onSuccess?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,

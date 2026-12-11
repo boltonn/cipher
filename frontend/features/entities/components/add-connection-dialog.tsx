@@ -11,18 +11,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
-import {
-  useCreateRelationship,
-  useOntology,
-} from "@/features/entities/hooks/use-entities";
+import { useCreateRelationship, useOntology } from "@/features/entities/hooks/use-entities";
 import type { OntologyRelationship } from "@/features/entities/types";
 import { PersonPicker } from "@/features/persons/components/person-picker";
 import { Loader2 } from "lucide-react";
@@ -47,19 +38,12 @@ interface AddConnectionDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-export function AddConnectionDialog({
-  entityId,
-  entityLabel,
-  isOpen,
-  onOpenChange,
-}: AddConnectionDialogProps) {
+export function AddConnectionDialog({ entityId, entityLabel, isOpen, onOpenChange }: AddConnectionDialogProps) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="border-border bg-card sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-white">
-            Add connection
-          </DialogTitle>
+          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-white">Add connection</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Add a relationship from {entityLabel || "this person"} to another entity.
           </DialogDescription>
@@ -91,9 +75,7 @@ function AddConnectionForm({
   const options = useMemo<OntologyRelationship[]>(
     () =>
       (ontology?.relationships ?? []).filter(
-        (r) =>
-          r.allowedSrc.includes("person") &&
-          !EXCLUDED.has(r.relationshipType)
+        (r) => r.allowedSrc.includes("person") && !EXCLUDED.has(r.relationshipType)
       ),
     [ontology]
   );
@@ -128,9 +110,7 @@ function AddConnectionForm({
     <>
       <FieldGroup>
         <Field>
-          <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
-            Connection
-          </FieldLabel>
+          <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">Connection</FieldLabel>
           <Select
             value={type}
             onValueChange={(v) => {
@@ -151,9 +131,7 @@ function AddConnectionForm({
           </Select>
           {spec && (
             <p className="text-xs text-muted-foreground">
-              {spec.examples[0]
-                ? `e.g. ${spec.examples[0].src} → ${spec.examples[0].dst}. `
-                : ""}
+              {spec.examples[0] ? `e.g. ${spec.examples[0].src} → ${spec.examples[0].dst}. ` : ""}
               <Link
                 href={`/docs/ontology#${spec.relationshipType}`}
                 target="_blank"
@@ -191,9 +169,7 @@ function AddConnectionForm({
               }}
             />
           )}
-          {isSelf && (
-            <p className="text-[11px] text-destructive">Pick a different entity.</p>
-          )}
+          {isSelf && <p className="text-[11px] text-destructive">Pick a different entity.</p>}
         </Field>
 
         {spec && spec.roles.length > 0 && (
@@ -218,9 +194,7 @@ function AddConnectionForm({
 
         {create.isError && (
           <Alert variant="destructive">
-            <AlertDescription>
-              {(create.error as Error)?.message || "Failed to add connection"}
-            </AlertDescription>
+            <AlertDescription>{(create.error as Error)?.message || "Failed to add connection"}</AlertDescription>
           </Alert>
         )}
       </FieldGroup>
@@ -229,11 +203,7 @@ function AddConnectionForm({
         <Button variant="ghost" onClick={onDone} className="text-muted-foreground">
           Cancel
         </Button>
-        <Button
-          onClick={handleSubmit}
-          disabled={!canSubmit}
-          className="gap-2 bg-primary hover:bg-primary"
-        >
+        <Button onClick={handleSubmit} disabled={!canSubmit} className="gap-2 bg-primary hover:bg-primary">
           {create.isPending && <Loader2 size={14} className="animate-spin" />}
           Add connection
         </Button>

@@ -61,9 +61,7 @@ export function LocationDetailPanel({
       <aside className="absolute right-0 top-0 z-30 flex h-full w-96 max-w-[90vw] flex-col border-l bg-popover text-popover-foreground shadow-2xl">
         <div className="flex items-start justify-between gap-2 border-b px-4 py-3">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Location
-            </p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Location</p>
             <p className="flex items-center gap-2 truncate text-sm font-semibold">
               <MarkerIcon
                 field="source"
@@ -112,9 +110,7 @@ export function LocationDetailPanel({
         </div>
       </aside>
 
-      {browserFile && (
-        <FileViewerDialog file={browserFile} isOpen={viewerOpen} onOpenChange={setViewerOpen} />
-      )}
+      {browserFile && <FileViewerDialog file={browserFile} isOpen={viewerOpen} onOpenChange={setViewerOpen} />}
     </>
   );
 }

@@ -1,21 +1,10 @@
 "use client";
 
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
 import type { IconComponent } from "@/types/common";
-import {
-  HelpCircle,
-  MessageSquare,
-  Search as SearchIcon,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { HelpCircle, MessageSquare, Search as SearchIcon, ShieldCheck, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 
 interface FaqEntry {
@@ -130,9 +119,7 @@ export default function FaqPage() {
     return CATEGORIES.map((category) => ({
       ...category,
       items: category.items.filter(
-        (item) =>
-          normalize(item.question).includes(q) ||
-          normalize(item.answer).includes(q)
+        (item) => normalize(item.question).includes(q) || normalize(item.answer).includes(q)
       ),
     })).filter((category) => category.items.length > 0);
   }, [query]);
@@ -146,43 +133,37 @@ export default function FaqPage() {
       />
 
       <div className="w-full max-w-3xl">
-      <div className="mb-10">
-        <Input
-          placeholder="Search the FAQ..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="w-full"
-        />
-      </div>
-
-      {filteredCategories.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No questions match &ldquo;{query}&rdquo;.
-        </p>
-      ) : (
-        <div className="space-y-10">
-          {filteredCategories.map((category) => (
-            <section key={category.title}>
-              <div className="flex items-center gap-2 mb-2 text-foreground">
-                <category.icon className="h-4 w-4 text-primary" />
-                <h2 className="text-sm font-semibold tracking-wide uppercase">
-                  {category.title}
-                </h2>
-              </div>
-              <Accordion type="multiple" className="rounded-lg border border-border bg-sidebar/40 px-4">
-                {category.items.map((item) => (
-                  <AccordionItem key={item.question} value={item.question}>
-                    <AccordionTrigger className="text-foreground">
-                      {item.question}
-                    </AccordionTrigger>
-                    <AccordionContent>{item.answer}</AccordionContent>
-                  </AccordionItem>
-                ))}
-              </Accordion>
-            </section>
-          ))}
+        <div className="mb-10">
+          <Input
+            placeholder="Search the FAQ..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="w-full"
+          />
         </div>
-      )}
+
+        {filteredCategories.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No questions match &ldquo;{query}&rdquo;.</p>
+        ) : (
+          <div className="space-y-10">
+            {filteredCategories.map((category) => (
+              <section key={category.title}>
+                <div className="flex items-center gap-2 mb-2 text-foreground">
+                  <category.icon className="h-4 w-4 text-primary" />
+                  <h2 className="text-sm font-semibold tracking-wide uppercase">{category.title}</h2>
+                </div>
+                <Accordion type="multiple" className="rounded-lg border border-border bg-sidebar/40 px-4">
+                  {category.items.map((item) => (
+                    <AccordionItem key={item.question} value={item.question}>
+                      <AccordionTrigger className="text-foreground">{item.question}</AccordionTrigger>
+                      <AccordionContent>{item.answer}</AccordionContent>
+                    </AccordionItem>
+                  ))}
+                </Accordion>
+              </section>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,16 +1,8 @@
 import { identityDocumentsService } from "@/features/identity-documents/api";
-import type {
-  IdentityDocumentCorrection,
-  IdentityDocumentListParams,
-} from "@/features/identity-documents/types";
+import type { IdentityDocumentCorrection, IdentityDocumentListParams } from "@/features/identity-documents/types";
 import { humanErrorMessage } from "@/lib/api-client";
 import { isAxiosError } from "axios";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 export function useIdentityDocuments(
@@ -41,16 +33,11 @@ export function useIdentityDocumentReview(id: string) {
     toast.success(message);
   };
   const onError = (error: unknown) =>
-    toast.error(
-      isAxiosError(error) ? humanErrorMessage(error) : "Couldn't save that change"
-    );
+    toast.error(isAxiosError(error) ? humanErrorMessage(error) : "Couldn't save that change");
   return {
     correct: useMutation({
-      mutationFn: (correction: IdentityDocumentCorrection) =>
-        identityDocumentsService.correct(id, correction),
-      onSuccess: onSuccess(
-        "Saved. Run resolve-entities to match the corrected values"
-      ),
+      mutationFn: (correction: IdentityDocumentCorrection) => identityDocumentsService.correct(id, correction),
+      onSuccess: onSuccess("Saved. Run resolve-entities to match the corrected values"),
       onError,
     }),
     reject: useMutation({

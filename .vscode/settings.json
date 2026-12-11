@@ -1,5 +1,5 @@
 {
-    "python.defaultInterpreterPath": "${workspaceFolder}/cipher/.venv/bin/python",
+    "python.defaultInterpreterPath": "${workspaceFolder}/backend/.venv/bin/python",
     "python.terminal.activateEnvironment": true,
-    "terminal.integrated.cwd": "${workspaceFolder}/cipher"
+    "terminal.integrated.cwd": "${workspaceFolder}/backend"
 }

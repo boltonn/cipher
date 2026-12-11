@@ -2,13 +2,7 @@
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,11 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
-import {
-  useEntity,
-  useUpdateEntity,
-  useUpdateEntityDetail,
-} from "@/features/entities/hooks/use-entities";
+import { useEntity, useUpdateEntity, useUpdateEntityDetail } from "@/features/entities/hooks/use-entities";
 import type { Entity, EntityDetail } from "@/features/entities/types";
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
@@ -38,12 +28,7 @@ const pick = (d: EntityDetail | null | undefined, key: keyof EntityDetail) => {
   return v != null && v !== "" ? String(v) : "";
 };
 
-export function EditEntityDialog({
-  entity,
-  detail,
-  isOpen,
-  onOpenChange,
-}: EditEntityDialogProps) {
+export function EditEntityDialog({ entity, detail, isOpen, onOpenChange }: EditEntityDialogProps) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto border-border bg-card sm:max-w-lg">
@@ -52,12 +37,7 @@ export function EditEntityDialog({
             Edit {entity.entityType}
           </DialogTitle>
         </DialogHeader>
-        <EditEntityForm
-          key={String(isOpen)}
-          entity={entity}
-          detail={detail}
-          onDone={() => onOpenChange(false)}
-        />
+        <EditEntityForm key={String(isOpen)} entity={entity} detail={detail} onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
@@ -80,15 +60,11 @@ function EditEntityForm({
   // detail fields (org / location / selector)
   const [legalName, setLegalName] = useState(pick(detail, "legalName"));
   const [category, setCategory] = useState(pick(detail, "category"));
-  const [parent, setParent] = useState<{ id: string; name?: string } | null>(
-    () => {
-      const id = pick(detail, "parentId");
-      return id ? { id } : null;
-    }
-  );
-  const { data: parentEntity } = useEntity(
-    parent && !parent.name ? parent.id : undefined
-  );
+  const [parent, setParent] = useState<{ id: string; name?: string } | null>(() => {
+    const id = pick(detail, "parentId");
+    return id ? { id } : null;
+  });
+  const { data: parentEntity } = useEntity(parent && !parent.name ? parent.id : undefined);
   const [country, setCountry] = useState(pick(detail, "country"));
   const [addressText, setAddressText] = useState(pick(detail, "addressText"));
   const [latitude, setLatitude] = useState(pick(detail, "latitude"));
@@ -154,19 +130,11 @@ function EditEntityForm({
     <>
       <div className="space-y-4">
         <FieldRow label="Display name">
-          <Input
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            className="bg-muted/40 text-sm"
-          />
+          <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="bg-muted/40 text-sm" />
         </FieldRow>
 
         <FieldRow label="Tags">
-          <ProvenanceTagsInput
-            target={{ targetType: "entity", targetId: entity.id }}
-            value={tags}
-            onChange={setTags}
-          />
+          <ProvenanceTagsInput target={{ targetType: "entity", targetId: entity.id }} value={tags} onChange={setTags} />
         </FieldRow>
 
         <FieldRow label="Notes">
@@ -181,10 +149,7 @@ function EditEntityForm({
         {entity.entityType === "person" && !entity.isProvisional && (
           <p className="rounded-md border border-border/60 bg-muted/30 p-3 text-[11px] text-muted-foreground">
             Person attributes (date of birth, sex, nationality) are edited in{" "}
-            <Link
-              href={`/persons/${entity.id}`}
-              className="font-semibold text-primary hover:underline"
-            >
+            <Link href={`/persons/${entity.id}`} className="font-semibold text-primary hover:underline">
               Persons
             </Link>
             .
@@ -193,20 +158,15 @@ function EditEntityForm({
 
         {entity.entityType === "person" && entity.isProvisional && (
           <p className="rounded-md border border-border/60 bg-muted/30 p-3 text-[11px] text-muted-foreground">
-            Auto-created person — made by the resolver from a name, not yet
-            verified as a Persons record. Verify it or merge it into a real
-            person on the Entities page’s Verify tab.
+            Auto-created person — made by the resolver from a name, not yet verified as a Persons record. Verify it or
+            merge it into a real person on the Entities page’s Verify tab.
           </p>
         )}
 
         {entity.entityType === "organization" && (
           <>
             <FieldRow label="Legal name">
-              <Input
-                value={legalName}
-                onChange={(e) => setLegalName(e.target.value)}
-                className="bg-muted/40 text-sm"
-              />
+              <Input value={legalName} onChange={(e) => setLegalName(e.target.value)} className="bg-muted/40 text-sm" />
             </FieldRow>
             <div className="grid grid-cols-2 gap-3">
               <FieldRow label="Category">
@@ -218,11 +178,7 @@ function EditEntityForm({
                 />
               </FieldRow>
               <FieldRow label="Country">
-                <Input
-                  value={country}
-                  onChange={(e) => setCountry(e.target.value)}
-                  className="bg-muted/40 text-sm"
-                />
+                <Input value={country} onChange={(e) => setCountry(e.target.value)} className="bg-muted/40 text-sm" />
               </FieldRow>
             </div>
             <FieldRow label="Parent organization">
@@ -232,18 +188,11 @@ function EditEntityForm({
                   valueName={parent?.name ?? parentEntity?.displayName}
                   entityTypes={["organization"]}
                   placeholder="None — top-level organization"
-                  onSelect={(id, name) =>
-                    id !== entity.id && setParent({ id, name })
-                  }
+                  onSelect={(id, name) => id !== entity.id && setParent({ id, name })}
                   className="min-w-0 flex-1"
                 />
                 {parent && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 px-2 text-xs"
-                    onClick={() => setParent(null)}
-                  >
+                  <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setParent(null)}>
                     Clear
                   </Button>
                 )}
@@ -263,11 +212,7 @@ function EditEntityForm({
             </FieldRow>
             <div className="grid grid-cols-2 gap-3">
               <FieldRow label="Latitude">
-                <Input
-                  value={latitude}
-                  onChange={(e) => setLatitude(e.target.value)}
-                  className="bg-muted/40 text-sm"
-                />
+                <Input value={latitude} onChange={(e) => setLatitude(e.target.value)} className="bg-muted/40 text-sm" />
               </FieldRow>
               <FieldRow label="Longitude">
                 <Input
@@ -277,11 +222,7 @@ function EditEntityForm({
                 />
               </FieldRow>
               <FieldRow label="Country">
-                <Input
-                  value={country}
-                  onChange={(e) => setCountry(e.target.value)}
-                  className="bg-muted/40 text-sm"
-                />
+                <Input value={country} onChange={(e) => setCountry(e.target.value)} className="bg-muted/40 text-sm" />
               </FieldRow>
               <FieldRow label="Admin area">
                 <Input
@@ -297,11 +238,7 @@ function EditEntityForm({
         {entity.entityType === "selector" && (
           <div className="grid grid-cols-2 gap-3">
             <FieldRow label="Raw value">
-              <Input
-                value={rawValue}
-                onChange={(e) => setRawValue(e.target.value)}
-                className="bg-muted/40 text-sm"
-              />
+              <Input value={rawValue} onChange={(e) => setRawValue(e.target.value)} className="bg-muted/40 text-sm" />
             </FieldRow>
             <FieldRow label="Region hint">
               <Input
@@ -330,9 +267,7 @@ function EditEntityForm({
                   value={vehicle[key]}
                   inputMode={key === "year" ? "numeric" : undefined}
                   maxLength={key === "vin" ? 17 : undefined}
-                  onChange={(e) =>
-                    setVehicle((v) => ({ ...v, [key]: e.target.value }))
-                  }
+                  onChange={(e) => setVehicle((v) => ({ ...v, [key]: e.target.value }))}
                   className="bg-muted/40 text-sm"
                 />
               </FieldRow>
@@ -341,17 +276,10 @@ function EditEntityForm({
         )}
 
         <div className="flex items-center justify-between">
-          <Label
-            htmlFor="edit-entity-verified"
-            className="text-[12px] font-medium text-muted-foreground"
-          >
+          <Label htmlFor="edit-entity-verified" className="text-[12px] font-medium text-muted-foreground">
             Verified entity
           </Label>
-          <Switch
-            id="edit-entity-verified"
-            checked={isVerified}
-            onCheckedChange={setIsVerified}
-          />
+          <Switch id="edit-entity-verified" checked={isVerified} onCheckedChange={setIsVerified} />
         </div>
 
         {(updateEntity.isError || updateDetail.isError) && (
@@ -362,18 +290,10 @@ function EditEntityForm({
       </div>
 
       <DialogFooter>
-        <Button
-          variant="ghost"
-          onClick={onDone}
-          className="text-muted-foreground"
-        >
+        <Button variant="ghost" onClick={onDone} className="text-muted-foreground">
           Cancel
         </Button>
-        <Button
-          onClick={handleSubmit}
-          disabled={pending}
-          className="gap-2 bg-primary hover:bg-primary"
-        >
+        <Button onClick={handleSubmit} disabled={pending} className="gap-2 bg-primary hover:bg-primary">
           {pending && <Loader2 size={14} className="animate-spin" />}
           Save changes
         </Button>
@@ -382,18 +302,10 @@ function EditEntityForm({
   );
 }
 
-function FieldRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Field>
-      <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
-        {label}
-      </FieldLabel>
+      <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</FieldLabel>
       {children}
     </Field>
   );

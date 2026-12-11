@@ -37,8 +37,7 @@ export const apiClient = axios.create({
 
 /** Server `detail` strings that carry an internal failure verbatim -- an ORM
  *  exception, a driver error, a stack trace. These must never reach a toast. */
-const LEAKED_INTERNALS =
-  /traceback|sqlalchemy|asyncpg|psycopg|\bselect .+ from \b|\bat 0x[0-9a-f]+|\n\s+file "/i;
+const LEAKED_INTERNALS = /traceback|sqlalchemy|asyncpg|psycopg|\bselect .+ from \b|\bat 0x[0-9a-f]+|\n\s+file "/i;
 
 /**
  * Turn an axios error into one short sentence a user can act on. The raw
@@ -52,25 +51,13 @@ export function humanErrorMessage(error: AxiosError): string {
   }
 
   const status = error.response.status;
-  const data = error.response.data as
-    | { detail?: unknown; message?: unknown }
-    | undefined;
-  const raw =
-    typeof data?.detail === "string"
-      ? data.detail
-      : typeof data?.message === "string"
-        ? data.message
-        : "";
+  const data = error.response.data as { detail?: unknown; message?: unknown } | undefined;
+  const raw = typeof data?.detail === "string" ? data.detail : typeof data?.message === "string" ? data.message : "";
 
-  const usable =
-    raw &&
-    raw.length <= 200 &&
-    !raw.includes("\n") &&
-    !LEAKED_INTERNALS.test(raw);
+  const usable = raw && raw.length <= 200 && !raw.includes("\n") && !LEAKED_INTERNALS.test(raw);
 
   if (usable) return raw;
-  if (status >= 500)
-    return "Something went wrong on the server. Try again in a moment.";
+  if (status >= 500) return "Something went wrong on the server. Try again in a moment.";
   if (status === 404) return "Not found.";
   if (status === 403) return "You don’t have access to that.";
   if (status === 401) return "Your session has expired. Sign in again.";

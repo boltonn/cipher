@@ -33,15 +33,7 @@ export type BoundingBox = {
   bottom: number;
 };
 
-export type OcrBlockType =
-  | "heading"
-  | "paragraph"
-  | "list"
-  | "table"
-  | "figure"
-  | "header"
-  | "footer"
-  | "page_number";
+export type OcrBlockType = "heading" | "paragraph" | "list" | "table" | "figure" | "header" | "footer" | "page_number";
 
 export type ParsedOcrBlock = {
   id: string;
@@ -92,19 +84,15 @@ const OCR_MARKDOWN_SCHEMA = {
     ...defaultSchema.attributes,
     figure: [...(defaultSchema.attributes?.figure ?? []), "type"],
   },
-  tagNames: [
-    ...(defaultSchema.tagNames ?? []),
-    "caption",
-    "figcaption",
-    "figure",
-  ],
+  tagNames: [...(defaultSchema.tagNames ?? []), "caption", "figcaption", "figure"],
 };
-const OCR_MARKDOWN_REHYPE_PLUGINS: NonNullable<
-  React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]
-> = [rehypeRaw, [rehypeSanitize, OCR_MARKDOWN_SCHEMA]];
-const OCR_MARKDOWN_REMARK_PLUGINS: NonNullable<
-  React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]
-> = [remarkGfm];
+const OCR_MARKDOWN_REHYPE_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [
+  rehypeRaw,
+  [rehypeSanitize, OCR_MARKDOWN_SCHEMA],
+];
+const OCR_MARKDOWN_REMARK_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]> = [
+  remarkGfm,
+];
 const OCR_MARKDOWN_FIGURE_CAPTION_PATTERN = /<\/?caption>/gi;
 
 function getEstimatedOcrBlockRowHeight(block: OcrBlock) {
@@ -119,15 +107,11 @@ function getEstimatedOcrBlockRowHeight(block: OcrBlock) {
     Math.ceil(plainText.length / OCR_BLOCK_ESTIMATED_CHARS_PER_LINE)
   );
   const contentHeight = Math.max(1, wrappedLineCount) * OCR_BLOCK_LINE_HEIGHT;
-  const typeExtraHeight =
-    block.type === "figure" ? 44 : block.type === "table" ? 28 : 0;
+  const typeExtraHeight = block.type === "figure" ? 44 : block.type === "table" ? 28 : 0;
 
   return Math.max(
     OCR_BLOCK_ROW_MIN_ESTIMATE,
-    OCR_BLOCK_ROW_VERTICAL_CHROME +
-      contentHeight +
-      typeExtraHeight +
-      OCR_BLOCK_ROW_GAP
+    OCR_BLOCK_ROW_VERTICAL_CHROME + contentHeight + typeExtraHeight + OCR_BLOCK_ROW_GAP
   );
 }
 
@@ -373,8 +357,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_1_VxOJIL",
           type: "text",
-          content:
-            "Aidan N. Gomez* * University of Toronto aidan@cs.toronto.edu",
+          content: "Aidan N. Gomez* * University of Toronto aidan@cs.toronto.edu",
           metadata: {
             page: {
               number: 1,
@@ -727,8 +710,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_1_iKp4Ae",
           type: "footer",
-          content:
-            "31st Conference on Neural Information Processing Systems (NIPS 2017), Long Beach, CA, USA.",
+          content: "31st Conference on Neural Information Processing Systems (NIPS 2017), Long Beach, CA, USA.",
           metadata: {
             page: {
               number: 1,
@@ -2447,8 +2429,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_5_zTpvNY",
           type: "text",
-          content:
-            "MultiHead(Q,K,V)=Concat(head1, ... , headh)W\u00ba where head; = Attention(Qw?, KWK,VW)",
+          content: "MultiHead(Q,K,V)=Concat(head1, ... , headh)W\u00ba where head; = Attention(Qw?, KWK,VW)",
           metadata: {
             page: {
               number: 5,
@@ -2606,8 +2587,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_5_b34egv",
           type: "text",
-          content:
-            "The Transformer uses multi-head attention in three different ways:",
+          content: "The Transformer uses multi-head attention in three different ways:",
           metadata: {
             page: {
               number: 5,
@@ -3244,8 +3224,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_6_NG2aN8",
           type: "text",
-          content:
-            "In this work, we use sine and cosine functions of different frequencies:",
+          content: "In this work, we use sine and cosine functions of different frequencies:",
           metadata: {
             page: {
               number: 6,
@@ -3284,8 +3263,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_6_ktOzAP",
           type: "text",
-          content:
-            "PE(pos,2i) = sin(pos/100002i/dmodel ) PE(pos,2i+1) = cos(pos/100002i/dmodel) )",
+          content: "PE(pos,2i) = sin(pos/100002i/dmodel ) PE(pos,2i+1) = cos(pos/100002i/dmodel) )",
           metadata: {
             page: {
               number: 6,
@@ -4081,8 +4059,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_7_qvJczg",
           type: "text",
-          content:
-            "lrate = dmodel . min(step_num-0.5, step_num . warmup_steps-1.5)",
+          content: "lrate = dmodel . min(step_num-0.5, step_num . warmup_steps-1.5)",
           metadata: {
             page: {
               number: 7,
@@ -4798,8 +4775,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_8_6e9VRc",
           type: "text",
-          content:
-            "5We used values of 2.8, 3.7, 6.0 and 9.5 TFLOPS for K80, K40, M40 and P100, respectively.",
+          content: "5We used values of 2.8, 3.7, 6.0 and 9.5 TFLOPS for K80, K40, M40 and P100, respectively.",
           metadata: {
             page: {
               number: 8,
@@ -6564,8 +6540,7 @@ const ATTENTION_OCR_OUTPUT = {
         {
           id: "block_11_nehypx",
           type: "text",
-          content:
-            "[20] Diederik Kingma and Jimmy Ba. Adam: A method for stochastic optimization. In ICLR, 2015.",
+          content: "[20] Diederik Kingma and Jimmy Ba. Adam: A method for stochastic optimization. In ICLR, 2015.",
           metadata: {
             page: {
               number: 11,
@@ -7953,8 +7928,7 @@ const BLOCK_STYLES: Record<
     overlay: "border-violet-500/70 bg-violet-500/10",
     mutedOverlay: "border-violet-500/35 bg-violet-500/5",
     ring: "border-violet-500/60 bg-violet-500/5 text-violet-600",
-    badge:
-      "bg-violet-50 text-violet-600 dark:bg-violet-300/10 dark:text-violet-300",
+    badge: "bg-violet-50 text-violet-600 dark:bg-violet-300/10 dark:text-violet-300",
   },
   paragraph: {
     label: "Paragraph",
@@ -7970,8 +7944,7 @@ const BLOCK_STYLES: Record<
     overlay: "border-emerald-500/70 bg-emerald-500/10",
     mutedOverlay: "border-emerald-500/35 bg-emerald-500/5",
     ring: "border-emerald-500/60 bg-emerald-500/5 text-emerald-600",
-    badge:
-      "bg-emerald-50 text-emerald-600 dark:bg-emerald-300/10 dark:text-emerald-300",
+    badge: "bg-emerald-50 text-emerald-600 dark:bg-emerald-300/10 dark:text-emerald-300",
   },
   table: {
     label: "Table",
@@ -7979,8 +7952,7 @@ const BLOCK_STYLES: Record<
     overlay: "border-amber-500/70 bg-amber-500/10",
     mutedOverlay: "border-amber-500/35 bg-amber-500/5",
     ring: "border-amber-500/60 bg-amber-500/5 text-amber-700",
-    badge:
-      "bg-amber-50 text-amber-600 dark:bg-amber-300/10 dark:text-amber-300",
+    badge: "bg-amber-50 text-amber-600 dark:bg-amber-300/10 dark:text-amber-300",
   },
   figure: {
     label: "Figure",
@@ -8004,8 +7976,7 @@ const BLOCK_STYLES: Record<
     overlay: "border-slate-500/70 bg-slate-500/10",
     mutedOverlay: "border-slate-500/35 bg-slate-500/5",
     ring: "border-slate-500/60 bg-slate-500/5 text-slate-700",
-    badge:
-      "bg-slate-50 text-slate-600 dark:bg-slate-300/10 dark:text-slate-300",
+    badge: "bg-slate-50 text-slate-600 dark:bg-slate-300/10 dark:text-slate-300",
   },
   page_number: {
     label: "Page number",
@@ -8068,10 +8039,7 @@ function getOcrBlocks(output: ParsedOcrOutput): OcrBlock[] {
         page: page.number,
         pageWidth: page.width,
         pageHeight: page.height,
-        confidence:
-          block.metadata.avgOcrConfidence ??
-          block.metadata.minOcrConfidence ??
-          1,
+        confidence: block.metadata.avgOcrConfidence ?? block.metadata.minOcrConfidence ?? 1,
         polygon: block.polygon,
         boundingBox: block.boundingBox,
       };
@@ -8118,48 +8086,28 @@ function OcrBlockMarkdown({ text }: { text: string }) {
         remarkPlugins={OCR_MARKDOWN_REMARK_PLUGINS}
         components={{
           h1: ({ node: _node, children, ...props }) => (
-            <h1
-              className="my-0 text-base leading-5 font-semibold text-foreground"
-              {...props}
-            >
+            <h1 className="my-0 text-base leading-5 font-semibold text-foreground" {...props}>
               {children}
             </h1>
           ),
-          p: ({ node: _node, ...props }) => (
-            <p className="my-0 text-[13px] leading-5" {...props} />
-          ),
-          ol: ({ node: _node, ...props }) => (
-            <ol className="my-0 list-decimal space-y-0.5 pl-4" {...props} />
-          ),
+          p: ({ node: _node, ...props }) => <p className="my-0 text-[13px] leading-5" {...props} />,
+          ol: ({ node: _node, ...props }) => <ol className="my-0 list-decimal space-y-0.5 pl-4" {...props} />,
           table: ({ node: _node, ...props }) => (
             <div className="overflow-hidden rounded-md border bg-background">
               <table className="w-full border-collapse text-xs" {...props} />
             </div>
           ),
           figure: ({ node: _node, ...props }) => (
-            <figure
-              className="my-0 space-y-2 rounded-md border bg-muted/20 p-2 text-[13px]"
-              {...props}
-            />
+            <figure className="my-0 space-y-2 rounded-md border bg-muted/20 p-2 text-[13px]" {...props} />
           ),
           figcaption: ({ node: _node, ...props }) => (
-            <figcaption
-              className="border-t pt-2 text-xs leading-5 text-muted-foreground"
-              {...props}
-            />
+            <figcaption className="border-t pt-2 text-xs leading-5 text-muted-foreground" {...props} />
           ),
           caption: ({ node: _node, ...props }) => (
-            <figcaption
-              className="block border-t pt-2 text-xs leading-5 text-muted-foreground"
-              {...props}
-            />
+            <figcaption className="block border-t pt-2 text-xs leading-5 text-muted-foreground" {...props} />
           ),
-          th: ({ node: _node, ...props }) => (
-            <th className="border-b bg-muted px-2 py-1 text-left" {...props} />
-          ),
-          td: ({ node: _node, ...props }) => (
-            <td className="border-t px-2 py-1" {...props} />
-          ),
+          th: ({ node: _node, ...props }) => <th className="border-b bg-muted px-2 py-1 text-left" {...props} />,
+          td: ({ node: _node, ...props }) => <td className="border-t px-2 py-1" {...props} />,
         }}
       >
         {markdown}
@@ -8201,9 +8149,7 @@ function OcrBlockButton({
               <HugeiconsIcon icon={style.icon} className="size-3.5" />
               {style.label}
             </div>
-            <div className="truncate text-xs text-muted-foreground">
-              {Math.round(block.confidence * 100)}%
-            </div>
+            <div className="truncate text-xs text-muted-foreground">{Math.round(block.confidence * 100)}%</div>
           </div>
           <div className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
             p. {block.page}
@@ -8217,21 +8163,12 @@ function OcrBlockButton({
   );
 }
 
-export function OcrBlockOverlay({
-  block,
-  isActive,
-}: {
-  block: OcrBlock;
-  isActive?: boolean;
-}) {
+export function OcrBlockOverlay({ block, isActive }: { block: OcrBlock; isActive?: boolean }) {
   const style = BLOCK_STYLES[block.type];
 
   return (
     <div
-      className={cn(
-        "pointer-events-none absolute z-10 border",
-        isActive ? style.overlay : style.mutedOverlay
-      )}
+      className={cn("pointer-events-none absolute z-10 border", isActive ? style.overlay : style.mutedOverlay)}
       style={blockToArea(block)}
     />
   );
@@ -8249,19 +8186,14 @@ export function OcrBlocksPanel({
   onBlockFocus?: (block: OcrBlock) => void;
 }) {
   const scrollViewportRef = React.useRef<HTMLDivElement | null>(null);
-  const [localActiveBlockId, setLocalActiveBlockId] = React.useState(
-    activeBlockId ?? blocks[0]?.id
-  );
+  const [localActiveBlockId, setLocalActiveBlockId] = React.useState(activeBlockId ?? blocks[0]?.id);
   const firstBlock = blocks[0];
   const focusedBlockId = activeBlockId ?? localActiveBlockId;
-  const activeBlock =
-    blocks.find((block) => block.id === focusedBlockId) ?? firstBlock;
+  const activeBlock = blocks.find((block) => block.id === focusedBlockId) ?? firstBlock;
   const estimateBlockSize = React.useCallback(
     (index: number) => {
       const block = blocks[index];
-      return block
-        ? getEstimatedOcrBlockRowHeight(block)
-        : OCR_BLOCK_ROW_MIN_ESTIMATE;
+      return block ? getEstimatedOcrBlockRowHeight(block) : OCR_BLOCK_ROW_MIN_ESTIMATE;
     },
     [blocks]
   );
@@ -8283,18 +8215,12 @@ export function OcrBlocksPanel({
     [focusedBlockId, onBlockFocus]
   );
 
-  if (
-    firstBlock &&
-    !activeBlockId &&
-    !blocks.some((block) => block.id === localActiveBlockId)
-  ) {
+  if (firstBlock && !activeBlockId && !blocks.some((block) => block.id === localActiveBlockId)) {
     setLocalActiveBlockId(firstBlock.id);
   }
 
   return (
-    <aside
-      className={cn("flex h-105 min-h-0 flex-col bg-background", className)}
-    >
+    <aside className={cn("flex h-105 min-h-0 flex-col bg-background", className)}>
       <ScrollArea className="min-h-0 flex-1" viewportRef={scrollViewportRef}>
         {blocks.length ? (
           <div
@@ -8314,16 +8240,10 @@ export function OcrBlocksPanel({
                   data-index={virtualRow.index}
                   className="absolute top-0 right-3 left-3 pb-2 contain-[layout_paint]"
                   style={{
-                    transform: `translateY(${
-                      virtualRow.start + OCR_BLOCK_LIST_PADDING
-                    }px)`,
+                    transform: `translateY(${virtualRow.start + OCR_BLOCK_LIST_PADDING}px)`,
                   }}
                 >
-                  <OcrBlockButton
-                    block={block}
-                    isActive={block.id === activeBlock?.id}
-                    onFocusBlock={focusBlock}
-                  />
+                  <OcrBlockButton block={block} isActive={block.id === activeBlock?.id} onFocusBlock={focusBlock} />
                 </div>
               );
             })}
@@ -8341,7 +8261,5 @@ export function OcrBlocksPanel({
 }
 
 export function OcrBlocks() {
-  return (
-    <OcrBlocksPanel blocks={getOcrBlocks(ATTENTION_OCR_OUTPUT).slice(0, 12)} />
-  );
+  return <OcrBlocksPanel blocks={getOcrBlocks(ATTENTION_OCR_OUTPUT).slice(0, 12)} />;
 }

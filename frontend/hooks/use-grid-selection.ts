@@ -14,35 +14,25 @@ export function useGridSelection(): GridSelection {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const anchorRef = useRef<string | null>(null);
 
-  const toggle = useCallback(
-    (id: string, orderedIds: string[], range: boolean) => {
-      const anchorIndex = anchorRef.current
-        ? orderedIds.indexOf(anchorRef.current)
-        : -1;
-      const index = orderedIds.indexOf(id);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        if (range && anchorIndex >= 0 && index >= 0) {
-          const [start, end] =
-            anchorIndex < index ? [anchorIndex, index] : [index, anchorIndex];
-          for (const rangeId of orderedIds.slice(start, end + 1))
-            next.add(rangeId);
-        } else if (next.has(id)) {
-          next.delete(id);
-        } else {
-          next.add(id);
-        }
-        return next;
-      });
-      anchorRef.current = id;
-    },
-    []
-  );
+  const toggle = useCallback((id: string, orderedIds: string[], range: boolean) => {
+    const anchorIndex = anchorRef.current ? orderedIds.indexOf(anchorRef.current) : -1;
+    const index = orderedIds.indexOf(id);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (range && anchorIndex >= 0 && index >= 0) {
+        const [start, end] = anchorIndex < index ? [anchorIndex, index] : [index, anchorIndex];
+        for (const rangeId of orderedIds.slice(start, end + 1)) next.add(rangeId);
+      } else if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+    anchorRef.current = id;
+  }, []);
 
-  const selectAll = useCallback(
-    (ids: string[]) => setSelectedIds(new Set(ids)),
-    []
-  );
+  const selectAll = useCallback((ids: string[]) => setSelectedIds(new Set(ids)), []);
   const clear = useCallback(() => {
     anchorRef.current = null;
     setSelectedIds(new Set());

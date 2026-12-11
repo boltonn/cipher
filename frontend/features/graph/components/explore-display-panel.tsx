@@ -4,11 +4,7 @@ import { Fragment } from "react";
 import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import {
-  GRAPH_NODE_TYPES,
-  type RelationshipType,
-  type TraversalDirection,
-} from "@/features/entities/types";
+import { GRAPH_NODE_TYPES, type RelationshipType, type TraversalDirection } from "@/features/entities/types";
 import {
   ChoiceRow,
   InfoHint,
@@ -19,10 +15,7 @@ import {
   type Choice,
 } from "@/features/graph/components/graph-controls";
 import { ConsolidateFigure } from "@/features/graph/components/info-figures";
-import {
-  countSelectorTypes,
-  SelectorTypeRows,
-} from "@/features/graph/components/selector-type-rows";
+import { countSelectorTypes, SelectorTypeRows } from "@/features/graph/components/selector-type-rows";
 import { RelationshipBullets } from "@/features/graph/components/relationship-bullets";
 import { CommunityLegend } from "@/features/graph/components/graph-legend";
 import type { LabelsMode } from "@/features/graph/components/network-canvas";
@@ -32,27 +25,10 @@ import {
   type GraphFilters,
   type SizeMode,
 } from "@/features/graph/hooks/use-graph-explore";
-import {
-  LAYOUT_KINDS,
-  LAYOUT_LABELS,
-  type LayoutKind,
-} from "@/features/graph/lib/graph-layouts";
-import {
-  LAYER_TYPES,
-  RELATIONSHIP_LAYERS,
-} from "@/features/graph/lib/relationship-layers";
+import { LAYOUT_KINDS, LAYOUT_LABELS, type LayoutKind } from "@/features/graph/lib/graph-layouts";
+import { LAYER_TYPES, RELATIONSHIP_LAYERS } from "@/features/graph/lib/relationship-layers";
 import { humanize } from "@/lib/utils";
-import {
-  CircleDot,
-  Eye,
-  Filter,
-  LayoutGrid,
-  Paintbrush,
-  Play,
-  RotateCw,
-  Spline,
-  X,
-} from "lucide-react";
+import { CircleDot, Eye, Filter, LayoutGrid, Paintbrush, Play, RotateCw, Spline, X } from "lucide-react";
 import type Graph from "graphology";
 
 export const COLOR_OPTIONS: Choice<ColorMode>[] = [
@@ -108,8 +84,7 @@ const DENSITY_OPTIONS: Choice<Density>[] = [
   { value: "some", label: "Some" },
   { value: "many", label: "Many" },
 ];
-const densityChoice = (density: number): Density =>
-  density < 0.55 ? "few" : density < 1.4 ? "some" : "many";
+const densityChoice = (density: number): Density => (density < 0.55 ? "few" : density < 1.4 ? "some" : "many");
 
 const DIRECTIONS: Choice<TraversalDirection>[] = [
   { value: "both", label: "Both" },
@@ -129,9 +104,7 @@ const toggled = <T,>(shown: T[], value: T): T[] =>
   shown.includes(value) ? shown.filter((v) => v !== value) : [...shown, value];
 
 const withAll = <T,>(shown: T[], values: T[], on: boolean): T[] =>
-  on
-    ? [...new Set([...shown, ...values])]
-    : shown.filter((v) => !values.includes(v));
+  on ? [...new Set([...shown, ...values])] : shown.filter((v) => !values.includes(v));
 
 const isShown = <T,>(shown: T[], value: T) => shown.includes(value);
 
@@ -182,11 +155,7 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
 
   return (
     <div>
-      <PanelSection
-        icon={CircleDot}
-        label="Nodes"
-        href="/docs/ontology#entity-types"
-      >
+      <PanelSection icon={CircleDot} label="Nodes" href="/docs/ontology#entity-types">
         <SelectAll
           label="All kinds"
           allOn={
@@ -220,9 +189,7 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
                       ? onFiltersChange({
                           ...filters,
                           includeEvents: on,
-                          entityTypes: on
-                            ? withAll(filters.entityTypes, [type], true)
-                            : filters.entityTypes,
+                          entityTypes: on ? withAll(filters.entityTypes, [type], true) : filters.entityTypes,
                         })
                       : set("entityTypes", toggled(filters.entityTypes, type))
                   }
@@ -247,9 +214,7 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
           <ToggleRow
             control="switch"
             checked={filters.rollUp}
-            onCheckedChange={(on) =>
-              onFiltersChange({ ...filters, rollUp: on, unrolledIds: [] })
-            }
+            onCheckedChange={(on) => onFiltersChange({ ...filters, rollUp: on, unrolledIds: [] })}
             label="Consolidate selectors"
             infoFigure={<ConsolidateFigure />}
             info="Each email address, phone number or account with exactly one owner is drawn as that person or organization, so you see who talks to whom. Shared ones (a family or team mailbox) stay separate. Right-click a node and choose Show selectors to draw one owner's selectors on their own."
@@ -257,9 +222,7 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
           {filters.rollUp && filters.unrolledIds.length > 0 && (
             <div className="flex items-center justify-between gap-2 pl-1 text-[11px] text-muted-foreground">
               {filters.unrolledIds.length}{" "}
-              {filters.unrolledIds.length === 1
-                ? "node shows its selectors"
-                : "nodes show their selectors"}
+              {filters.unrolledIds.length === 1 ? "node shows its selectors" : "nodes show their selectors"}
               <button
                 type="button"
                 onClick={() => set("unrolledIds", [])}
@@ -278,58 +241,32 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
           />
         </div>
         {props.hiddenCount > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={props.onUnhideAll}
-            className="h-7 w-full gap-1.5 text-xs"
-          >
-            <Eye size={12} /> Show {props.hiddenCount} hidden{" "}
-            {props.hiddenCount === 1 ? "node" : "nodes"}
+          <Button variant="outline" size="sm" onClick={props.onUnhideAll} className="h-7 w-full gap-1.5 text-xs">
+            <Eye size={12} /> Show {props.hiddenCount} hidden {props.hiddenCount === 1 ? "node" : "nodes"}
           </Button>
         )}
       </PanelSection>
 
-      <PanelSection
-        icon={Spline}
-        label="Relationships"
-        href="/docs/ontology#relationships"
-        defaultOpen={false}
-      >
+      <PanelSection icon={Spline} label="Relationships" href="/docs/ontology#relationships" defaultOpen={false}>
         <SelectAll
           label="All relationships"
           allOn={filters.relationshipTypes.length === LAYER_TYPES.length}
           noneOn={filters.relationshipTypes.length === 0}
-          onChange={(on) =>
-            set("relationshipTypes", on ? [...LAYER_TYPES] : [])
-          }
+          onChange={(on) => set("relationshipTypes", on ? [...LAYER_TYPES] : [])}
         />
         {RELATIONSHIP_LAYERS.map((layer) => {
-          const shown = layer.types.filter((t) =>
-            isShown(filters.relationshipTypes, t)
-          );
+          const shown = layer.types.filter((t) => isShown(filters.relationshipTypes, t));
           return (
             <div key={layer.id} className="space-y-1.5">
               <ToggleRow
                 checked={shown.length === layer.types.length}
-                indeterminate={
-                  shown.length > 0 && shown.length < layer.types.length
-                }
+                indeterminate={shown.length > 0 && shown.length < layer.types.length}
                 onCheckedChange={(on) =>
-                  set(
-                    "relationshipTypes",
-                    withAll<RelationshipType>(
-                      filters.relationshipTypes,
-                      layer.types,
-                      on
-                    )
-                  )
+                  set("relationshipTypes", withAll<RelationshipType>(filters.relationshipTypes, layer.types, on))
                 }
                 icon={layer.icon}
                 label={<span className="font-medium">{layer.label}</span>}
-                info={
-                  <RelationshipBullets types={layer.types} intro={layer.info} />
-                }
+                info={<RelationshipBullets types={layer.types} intro={layer.info} />}
               />
               <div className="space-y-1.5 pl-6">
                 {layer.types.map((t) => (
@@ -337,10 +274,7 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
                     key={t}
                     checked={isShown(filters.relationshipTypes, t)}
                     onCheckedChange={() =>
-                      set(
-                        "relationshipTypes",
-                        toggled<RelationshipType>(filters.relationshipTypes, t)
-                      )
+                      set("relationshipTypes", toggled<RelationshipType>(filters.relationshipTypes, t))
                     }
                     label={humanize(t)}
                     count={relCounts.get(t)}
@@ -371,12 +305,7 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
             visibleTypes={filters.entityTypes}
           />
         )}
-        <ChoiceRow
-          label="Size by"
-          value={props.sizeMode}
-          options={SIZE_OPTIONS}
-          onChange={props.onSizeModeChange}
-        />
+        <ChoiceRow label="Size by" value={props.sizeMode} options={SIZE_OPTIONS} onChange={props.onSizeModeChange} />
         <ChoiceRow
           label="Labels"
           value={props.labelsMode}
@@ -413,22 +342,13 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
                   : "flex w-full flex-col rounded-md border border-border px-2.5 py-1.5 text-left hover:bg-muted"
               }
             >
-              <span className="text-xs font-medium text-foreground">
-                {LAYOUT_LABELS[kind]}
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                {LAYOUT_INFO[kind]}
-              </span>
+              <span className="text-xs font-medium text-foreground">{LAYOUT_LABELS[kind]}</span>
+              <span className="text-[11px] text-muted-foreground">{LAYOUT_INFO[kind]}</span>
             </button>
           ))}
         </div>
         <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={props.onRelayout}
-            className="h-7 flex-1 gap-1.5 text-xs"
-          >
+          <Button variant="outline" size="sm" onClick={props.onRelayout} className="h-7 flex-1 gap-1.5 text-xs">
             <RotateCw size={12} /> Arrange again
           </Button>
           <Button
@@ -454,11 +374,7 @@ function MoreFilters({
   filters: GraphFilters;
   onFiltersChange: (next: GraphFilters) => void;
 }) {
-  const active =
-    filters.minWeight > 1 ||
-    filters.direction !== "both" ||
-    !!filters.dateFrom ||
-    !!filters.dateTo;
+  const active = filters.minWeight > 1 || filters.direction !== "both" || !!filters.dateFrom || !!filters.dateTo;
 
   return (
     <PanelSection
@@ -484,9 +400,7 @@ function MoreFilters({
           value={Math.max(1, filters.minWeight)}
           min={1}
           max={500}
-          onCommit={(v) =>
-            onFiltersChange({ ...filters, minWeight: v <= 1 ? 0 : v })
-          }
+          onCommit={(v) => onFiltersChange({ ...filters, minWeight: v <= 1 ? 0 : v })}
         />
       </div>
       <div className="space-y-1.5">
@@ -511,8 +425,7 @@ function MoreFilters({
               onFiltersChange({
                 ...filters,
                 // the picked day is inclusive
-                dateTo:
-                  iso && new Date(Date.parse(iso) + 86_399_999).toISOString(),
+                dateTo: iso && new Date(Date.parse(iso) + 86_399_999).toISOString(),
               })
             }
           />

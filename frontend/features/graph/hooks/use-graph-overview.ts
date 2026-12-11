@@ -10,16 +10,13 @@ export function useGraphOverview(params: GraphOverviewParameters | null) {
   return useQuery({
     queryKey: ["graph", "overview", params],
     queryFn: async () => {
-      const overview = await graphService.overview(
-        params as GraphOverviewParameters
-      );
+      const overview = await graphService.overview(params as GraphOverviewParameters);
       return { overview, built: buildOverviewNetwork(overview) };
     },
     enabled: !!params?.datasetId,
     placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
     // while a recompute is queued or running, check back until the new results land
-    refetchInterval: (query) =>
-      query.state.data?.overview.pendingRunStatus ? 15_000 : false,
+    refetchInterval: (query) => (query.state.data?.overview.pendingRunStatus ? 15_000 : false),
   });
 }

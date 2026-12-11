@@ -6,11 +6,7 @@ import type {
   PaginatedImageSimilarityResponse,
 } from "@/features/images/types";
 import { PaginationModeType } from "@/types/common";
-import {
-  useInfiniteQuery,
-  useQuery,
-  type InfiniteData,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { readHandoff } from "@/features/global-search/handoff";
 
@@ -42,14 +38,17 @@ type ImageSearchKeyPaginated = [
 
 /** Predictions are reviewed most-confident first; everything else keeps the default sort. */
 const withSort = (filters: ImageFilters): ImageFilters =>
-  filters.predictedTags?.length ? { ...filters, sortBy: "tagScore" }
-    : filters;
+  filters.predictedTags?.length ? { ...filters, sortBy: "tagScore" } : filters;
 
-export const useSearchController = (mode: PaginationModeType = "infinite") => {
+export const useSearchController = (
+  mode: PaginationModeType = "infinite",
+  { initialImageId = null }: { initialImageId?: string | null } = {}
+) => {
   // "See all" / an image clicked on global search: similar-to-that-image, or the text query.
-  const [handoff] = useState(() => readHandoff("images"));
+  // A deep link (?id=) wins over a handoff.
+  const [handoff] = useState(() => (initialImageId ? null : readHandoff("images")));
   const [file, setFile] = useState<File | null>(null);
-  const [id, setId] = useState<string | null>(() => handoff?.imageId ?? null);
+  const [id, setId] = useState<string | null>(() => initialImageId ?? handoff?.imageId ?? null);
   const [text, setText] = useState<string | null>(() => (handoff && !handoff.imageId && handoff.query) || null);
   const [page, setPage] = useState(1);
 
@@ -73,13 +72,7 @@ export const useSearchController = (mode: PaginationModeType = "infinite") => {
     isFetchingNextPage,
     isFetchingPreviousPage,
     error: infiniteError,
-  } = useInfiniteQuery<
-    ImageQueryResponse,
-    Error,
-    InfiniteData<ImageQueryResponse>,
-    ImageSearchKey,
-    number
-  >({
+  } = useInfiniteQuery<ImageQueryResponse, Error, InfiniteData<ImageQueryResponse>, ImageSearchKey, number>({
     queryKey: ["images", "search", { file: file?.name, id, text, ...filters }],
     queryFn: ({ pageParam = 1 }) => {
       const currentParams: ImageSimilaritySearchParameters = {
@@ -89,8 +82,7 @@ export const useSearchController = (mode: PaginationModeType = "infinite") => {
 
       if (file) return imagesService.searchByUpload(file, currentParams);
       if (id) return imagesService.searchById(id, currentParams);
-      if (text)
-        return imagesService.searchByText({ query: text, ...currentParams });
+      if (text) return imagesService.searchByText({ query: text, ...currentParams });
       return imagesService.searchGeneral(currentParams);
     },
     initialPageParam: 1,
@@ -129,8 +121,7 @@ export const useSearchController = (mode: PaginationModeType = "infinite") => {
 
       if (file) return imagesService.searchByUpload(file, currentParams);
       if (id) return imagesService.searchById(id, currentParams);
-      if (text)
-        return imagesService.searchByText({ query: text, ...currentParams });
+      if (text) return imagesService.searchByText({ query: text, ...currentParams });
       return imagesService.searchGeneral(currentParams);
     },
     enabled: mode === "normal",

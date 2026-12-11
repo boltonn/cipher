@@ -34,9 +34,7 @@ const NARROW_COLUMNS: ColumnBreakpoint[] = [
 ];
 
 interface FacesContainerInfiniteProps {
-  data:
-    | InfiniteData<PaginatedFacesResponse | PaginatedFaceSimilarityResponse>
-    | undefined;
+  data: InfiniteData<PaginatedFacesResponse | PaginatedFaceSimilarityResponse> | undefined;
   onSimilar: (id: string) => void;
   /** Enables multi-select checkboxes on the cards. */
   selection?: GridSelection;
@@ -58,16 +56,11 @@ export function FacesContainerInfinite({
   onToggleFilters,
 }: FacesContainerInfiniteProps) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const [createPersonFace, setCreatePersonFace] = useState<FacePublic | null>(
-    null
-  );
+  const [createPersonFace, setCreatePersonFace] = useState<FacePublic | null>(null);
 
   const faces = useMemo(() => {
     if (!data) return [];
-    return data.pages.flatMap((page) => page.data) as (
-      | FacePublic
-      | FaceSimilarityResult
-    )[];
+    return data.pages.flatMap((page) => page.data) as (FacePublic | FaceSimilarityResult)[];
   }, [data]);
 
   // `handleExpand`/`renderItem` must keep a stable identity across renders --
@@ -81,14 +74,8 @@ export function FacesContainerInfinite({
   }, [faces]);
   const { mutate: rejectFaces } = useRejectFaces();
   const { mutate: unrejectFaces } = useUnrejectFaces();
-  const handleReject = useCallback(
-    (face: FacePublic) => rejectFaces([face.id]),
-    [rejectFaces]
-  );
-  const handleRestore = useCallback(
-    (face: FacePublic) => unrejectFaces([face.id]),
-    [unrejectFaces]
-  );
+  const handleReject = useCallback((face: FacePublic) => rejectFaces([face.id]), [rejectFaces]);
+  const handleRestore = useCallback((face: FacePublic) => unrejectFaces([face.id]), [unrejectFaces]);
   const { mutate: assignFaces } = useAssignFaces();
   const handleAssign = useCallback(
     (face: FacePublic, personId: string, personName?: string) =>
@@ -107,10 +94,7 @@ export function FacesContainerInfinite({
   );
   const selectedIds = selection?.selectedIds;
   const isSelectionActive = !!selectedIds?.size;
-  const handleExpand = useCallback(
-    (face: FacePublic) => setSelectedIndex(facesRef.current.indexOf(face)),
-    []
-  );
+  const handleExpand = useCallback((face: FacePublic) => setSelectedIndex(facesRef.current.indexOf(face)), []);
   const renderItem = useCallback(
     (face: FacePublic | FaceSimilarityResult, index: number) => (
       <FaceCard
@@ -151,9 +135,7 @@ export function FacesContainerInfinite({
   );
 
   const handleNext = useCallback(() => {
-    setSelectedIndex((prev) =>
-      prev !== null && prev < faces.length - 1 ? prev + 1 : prev
-    );
+    setSelectedIndex((prev) => (prev !== null && prev < faces.length - 1 ? prev + 1 : prev));
   }, [faces.length]);
 
   const handlePrev = useCallback(() => {
@@ -163,13 +145,8 @@ export function FacesContainerInfinite({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight")
-        setSelectedIndex((prev) =>
-          prev !== null && prev < faces.length - 1 ? prev + 1 : prev
-        );
-      if (e.key === "ArrowLeft")
-        setSelectedIndex((prev) =>
-          prev !== null && prev > 0 ? prev - 1 : prev
-        );
+        setSelectedIndex((prev) => (prev !== null && prev < faces.length - 1 ? prev + 1 : prev));
+      if (e.key === "ArrowLeft") setSelectedIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -180,8 +157,7 @@ export function FacesContainerInfinite({
       if (!hasNextPage || isFetchingNextPage) return;
       const observer = new IntersectionObserver(
         ([entry]) => {
-          if (entry.isIntersecting && hasNextPage && !isFetchingNextPage)
-            fetchNextPage();
+          if (entry.isIntersecting && hasNextPage && !isFetchingNextPage) fetchNextPage();
         },
         { threshold: 0.5 }
       );
@@ -194,9 +170,7 @@ export function FacesContainerInfinite({
   if (faces.length === 0 && !isFetchingNextPage) {
     return (
       <div className="flex flex-col items-center justify-center py-40 border border-dashed border-border/50 rounded-3xl bg-muted/10">
-        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">
-          No Faces Resolved
-        </p>
+        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">No Faces Resolved</p>
         {isFullWidth && (
           <Button
             variant="ghost"
@@ -240,10 +214,7 @@ export function FacesContainerInfinite({
         sourceFace={createPersonFace ?? undefined}
       />
 
-      <div
-        ref={lastElementRef}
-        className="py-20 flex flex-col items-center gap-4"
-      >
+      <div ref={lastElementRef} className="py-20 flex flex-col items-center gap-4">
         {isFetchingNextPage ? (
           <div className="flex items-center gap-3 text-annotation text-[11px] font-bold uppercase tracking-wide">
             <Loader2 className="h-4 w-4 animate-spin" /> Batching
@@ -251,9 +222,7 @@ export function FacesContainerInfinite({
         ) : hasNextPage ? (
           <div className="h-1 w-12 rounded-full bg-annotation/20 animate-pulse" />
         ) : (
-          <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wide">
-            End of Chain
-          </span>
+          <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wide">End of Chain</span>
         )}
       </div>
     </div>

@@ -4,19 +4,8 @@ import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  SELECTOR_TYPES,
-  type EntityType,
-  type SelectorSubtype,
-  type SelectorType,
-} from "@/features/entities/types";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SELECTOR_TYPES, type EntityType, type SelectorSubtype, type SelectorType } from "@/features/entities/types";
 import { CalendarRange, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
 import { humanize } from "@/lib/utils";
@@ -38,14 +27,7 @@ const ALL = "__all__";
 
 /** Filters that only make sense once an entity type is chosen. */
 function hasTypeScopedFilter(f: EntityFilters) {
-  return (
-    !!f.selectorType ||
-    !!f.selectorSubtype ||
-    !!f.country ||
-    !!f.category ||
-    !!f.dobFrom ||
-    !!f.dobTo
-  );
+  return !!f.selectorType || !!f.selectorSubtype || !!f.country || !!f.category || !!f.dobFrom || !!f.dobTo;
 }
 
 /** Any refinement beyond the bare entity-type scope. */
@@ -72,29 +54,17 @@ interface EntitySearchFiltersProps {
  * so the controls on screen always match what the chosen type can be filtered
  * by. A "Clear filters" action appears only once a query or filter is set.
  */
-export function EntitySearchFilters({
-  value,
-  onChange,
-  queryActive,
-  onClear,
-}: EntitySearchFiltersProps) {
-  const set = (patch: Partial<EntityFilters>) =>
-    onChange({ ...value, ...patch });
+export function EntitySearchFilters({ value, onChange, queryActive, onClear }: EntitySearchFiltersProps) {
+  const set = (patch: Partial<EntityFilters>) => onChange({ ...value, ...patch });
   const type = value.entityType;
   const showClear = queryActive || entityFiltersActive(value);
-  const hasTypeControls =
-    type === "person" ||
-    type === "organization" ||
-    type === "location" ||
-    type === "selector";
+  const hasTypeControls = type === "person" || type === "organization" || type === "location" || type === "selector";
 
   if (!showClear && !hasTypeControls) return null;
 
   return (
     <div className="flex flex-wrap items-end gap-x-3 gap-y-3 rounded-xl border border-border/60 bg-muted/20 px-4 py-3">
-      {type === "person" && (
-        <DobField from={value.dobFrom} to={value.dobTo} onChange={set} />
-      )}
+      {type === "person" && <DobField from={value.dobFrom} to={value.dobTo} onChange={set} />}
 
       {type === "organization" && (
         <>
@@ -132,9 +102,7 @@ export function EntitySearchFilters({
         <Field label="Selector kind" className="w-44">
           <Select
             value={value.selectorType ?? ALL}
-            onValueChange={(v) =>
-              set({ selectorType: v === ALL ? undefined : (v as SelectorType) })
-            }
+            onValueChange={(v) => set({ selectorType: v === ALL ? undefined : (v as SelectorType) })}
           >
             <SelectTrigger className="h-9 w-full bg-muted/40 text-xs">
               <SelectValue placeholder="Any kind" />
@@ -157,9 +125,7 @@ export function EntitySearchFilters({
         <Button
           variant="ghost"
           size="sm"
-          onClick={() =>
-            onClear ? onClear() : onChange({ ...EMPTY_ENTITY_FILTERS })
-          }
+          onClick={() => (onClear ? onClear() : onChange({ ...EMPTY_ENTITY_FILTERS }))}
           className="h-9 gap-1.5 self-end px-2 text-[11px] text-muted-foreground hover:text-foreground"
         >
           <RotateCcw size={12} /> Clear filters
@@ -240,11 +206,7 @@ function Field({
     <div className={className}>
       <Label className="mb-1.5 flex items-baseline gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
         {label}
-        {hint && (
-          <span className="font-normal normal-case tracking-normal text-muted-foreground/60">
-            {hint}
-          </span>
-        )}
+        {hint && <span className="font-normal normal-case tracking-normal text-muted-foreground/60">{hint}</span>}
       </Label>
       {children}
     </div>

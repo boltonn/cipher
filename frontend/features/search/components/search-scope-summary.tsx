@@ -43,8 +43,18 @@ export function SearchScopeSummary({ query, searchMode, filters, about, total }:
       </>
     );
   }
-  if (about) clauses.push(<>about <span className="font-medium text-annotation">{about}</span></>);
-  if (entityIds.length) clauses.push(<>with a passage that mentions <EntityList ids={entityIds} joiner="and" /></>);
+  if (about)
+    clauses.push(
+      <>
+        about <span className="font-medium text-annotation">{about}</span>
+      </>
+    );
+  if (entityIds.length)
+    clauses.push(
+      <>
+        with a passage that mentions <EntityList ids={entityIds} joiner="and" />
+      </>
+    );
   if (mentionValues.length) {
     clauses.push(
       <>
@@ -59,9 +69,24 @@ export function SearchScopeSummary({ query, searchMode, filters, about, total }:
       </>
     );
   }
-  if (sentFrom.length) clauses.push(<>sent by <EntityList ids={sentFrom} joiner="or" /></>);
-  if (sentTo.length) clauses.push(<>sent to <EntityList ids={sentTo} joiner="or" /></>);
-  if (dateFrom && dateTo) clauses.push(<>dated {day(dateFrom)} – {day(dateTo)}</>);
+  if (sentFrom.length)
+    clauses.push(
+      <>
+        sent by <EntityList ids={sentFrom} joiner="or" />
+      </>
+    );
+  if (sentTo.length)
+    clauses.push(
+      <>
+        sent to <EntityList ids={sentTo} joiner="or" />
+      </>
+    );
+  if (dateFrom && dateTo)
+    clauses.push(
+      <>
+        dated {day(dateFrom)} – {day(dateTo)}
+      </>
+    );
   else if (dateFrom) clauses.push(<>dated on or after {day(dateFrom)}</>);
   else if (dateTo) clauses.push(<>dated on or before {day(dateTo)}</>);
   if (filters.languages?.length) clauses.push(<>in {filters.languages.map(languageName).join(" or ")}</>);
@@ -81,10 +106,16 @@ export function SearchScopeSummary({ query, searchMode, filters, about, total }:
         </>
       )}
       {clauses.map((clause, index) => (
-        <Fragment key={index}> {clause}{index < clauses.length - 1 && ","}</Fragment>
+        <Fragment key={index}>
+          {" "}
+          {clause}
+          {index < clauses.length - 1 && ","}
+        </Fragment>
       ))}
       {trimmed ? " — best match first." : " — newest first."}
-      {!trimmed && (entityIds.length > 0 || mentionValues.length > 0 || !!about) && " Type a query to search within them."}
+      {!trimmed &&
+        (entityIds.length > 0 || mentionValues.length > 0 || !!about) &&
+        " Type a query to search within them."}
     </p>
   );
 }

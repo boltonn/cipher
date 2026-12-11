@@ -24,25 +24,22 @@ export interface MapStyleOption {
   style: string | StyleSpecification;
 }
 
+// Every basemap is overridable per network in .env.local (read at build time); unset = the public default.
+// Raster settings are tile URL templates ({z}/{x}/{y}); light/dark are MapLibre style-JSON URLs.
+const MAP_TILES = process.env.NEXT_PUBLIC_MAP_TILES_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const MAP_LIGHT_STYLE =
+  process.env.NEXT_PUBLIC_MAP_LIGHT_STYLE_URL || "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
+const MAP_DARK_STYLE =
+  process.env.NEXT_PUBLIC_MAP_DARK_STYLE_URL || "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
+const MAP_SATELLITE_TILES =
+  process.env.NEXT_PUBLIC_MAP_SATELLITE_TILES_URL ||
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+
 export const MAP_STYLES: MapStyleOption[] = [
-  { id: "map", label: "Map", style: raster(["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]) },
-  {
-    id: "light",
-    label: "Light",
-    style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
-  },
-  {
-    id: "dark",
-    label: "Dark",
-    style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
-  },
-  {
-    id: "satellite",
-    label: "Satellite",
-    style: raster([
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    ]),
-  },
+  { id: "map", label: "Map", style: raster([MAP_TILES]) },
+  { id: "light", label: "Light", style: MAP_LIGHT_STYLE },
+  { id: "dark", label: "Dark", style: MAP_DARK_STYLE },
+  { id: "satellite", label: "Satellite", style: raster([MAP_SATELLITE_TILES]) },
 ];
 
 export function mapStyle(id: string): string | StyleSpecification {
@@ -64,6 +61,6 @@ export const useMapStyleStore = create<MapStyleState>()(
       colorField: "source",
       setColorField: (colorField) => set({ colorField }),
     }),
-    { name: "locations-map-v3" },
-  ),
+    { name: "locations-map-v3" }
+  )
 );

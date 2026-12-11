@@ -13,11 +13,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, ListFilter, Settings2, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { DataTableColumnHeader, isFilterActive } from "./column-header";
-import type {
-  DataTableColumn,
-  DataTableFilters,
-  DataTableSortOrder,
-} from "./types";
+import type { DataTableColumn, DataTableFilters, DataTableSortOrder } from "./types";
 
 interface DataTableProps<T> {
   columns: DataTableColumn<T>[];
@@ -81,16 +77,12 @@ export function DataTable<T>({
   const activeFilterKeys = Object.entries(filters)
     .filter(([, value]) => isFilterActive(value))
     .map(([key]) => key);
-  const isSortedAwayFromDefault =
-    !!defaultSortBy &&
-    (sortBy !== defaultSortBy || sortOrder !== defaultSortOrder);
-  const hasActiveCustomization =
-    activeFilterKeys.length > 0 || isSortedAwayFromDefault;
+  const isSortedAwayFromDefault = !!defaultSortBy && (sortBy !== defaultSortBy || sortOrder !== defaultSortOrder);
+  const hasActiveCustomization = activeFilterKeys.length > 0 || isSortedAwayFromDefault;
 
   const clearAll = () => {
     for (const key of activeFilterKeys) onFilterChange(key, undefined);
-    if (defaultSortBy && defaultSortOrder)
-      onSortChange(defaultSortBy, defaultSortOrder);
+    if (defaultSortBy && defaultSortOrder) onSortChange(defaultSortBy, defaultSortOrder);
   };
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -110,17 +102,10 @@ export function DataTable<T>({
     });
   };
 
-  const gridTemplateColumns = visibleColumns
-    .map((c) => c.width ?? "1fr")
-    .join(" ");
+  const gridTemplateColumns = visibleColumns.map((c) => c.width ?? "1fr").join(" ");
 
   return (
-    <div
-      className={cn(
-        "flex flex-col rounded-lg border border-border/50 overflow-hidden",
-        className
-      )}
-    >
+    <div className={cn("flex flex-col rounded-lg border border-border/50 overflow-hidden", className)}>
       {/* Toolbar */}
       <div className="flex items-center justify-between px-3 py-2 bg-muted/40 border-b border-border/50">
         <div className="flex items-center gap-3">
@@ -145,13 +130,8 @@ export function DataTable<T>({
           )}
           {sortBy && (
             <div className="flex items-center gap-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-              {sortOrder === "asc" ? (
-                <ArrowUp size={10} />
-              ) : (
-                <ArrowDown size={10} />
-              )}
-              Sorted by{" "}
-              {columns.find((c) => c.key === sortBy)?.header ?? sortBy}
+              {sortOrder === "asc" ? <ArrowUp size={10} /> : <ArrowDown size={10} />}
+              Sorted by {columns.find((c) => c.key === sortBy)?.header ?? sortBy}
             </div>
           )}
         </div>
@@ -164,10 +144,7 @@ export function DataTable<T>({
               <Settings2 size={12} /> Columns
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="bg-popover border border-border"
-          >
+          <DropdownMenuContent align="end" className="bg-popover border border-border">
             {columns.map((column) => (
               <DropdownMenuCheckboxItem
                 key={column.key}
@@ -184,10 +161,7 @@ export function DataTable<T>({
       </div>
 
       {/* Header row */}
-      <div
-        className="grid gap-3 px-4 py-3 bg-muted/40 border-b border-border/50"
-        style={{ gridTemplateColumns }}
-      >
+      <div className="grid gap-3 px-4 py-3 bg-muted/40 border-b border-border/50" style={{ gridTemplateColumns }}>
         {visibleColumns.map((column) => (
           <DataTableColumnHeader
             key={column.key}
@@ -203,15 +177,9 @@ export function DataTable<T>({
 
       {/* Body */}
       {data.length === 0 && !isLoading ? (
-        <div className="flex items-center justify-center py-16 text-xs text-muted-foreground">
-          {emptyMessage}
-        </div>
+        <div className="flex items-center justify-center py-16 text-xs text-muted-foreground">{emptyMessage}</div>
       ) : (
-        <div
-          ref={scrollRef}
-          className="overflow-y-auto"
-          style={{ maxHeight: maxBodyHeight }}
-        >
+        <div ref={scrollRef} className="overflow-y-auto" style={{ maxHeight: maxBodyHeight }}>
           <div
             style={{
               height: rowVirtualizer.getTotalSize(),
@@ -245,16 +213,9 @@ export function DataTable<T>({
                   {visibleColumns.map((column) => (
                     <div
                       key={column.key}
-                      className={cn(
-                        "text-sm text-foreground truncate",
-                        column.align === "right" && "text-right"
-                      )}
+                      className={cn("text-sm text-foreground truncate", column.align === "right" && "text-right")}
                     >
-                      {column.render
-                        ? column.render(row)
-                        : String(
-                            (row as Record<string, unknown>)[column.key] ?? ""
-                          )}
+                      {column.render ? column.render(row) : String((row as Record<string, unknown>)[column.key] ?? "")}
                     </div>
                   ))}
                 </div>

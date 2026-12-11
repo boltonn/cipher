@@ -32,9 +32,7 @@ const PageHeaderContext = React.createContext<PageHeaderContextValue | null>(nul
 export function PageHeaderProvider({ children }: { children: React.ReactNode }) {
   const [leftEl, setLeftEl] = React.useState<HTMLElement | null>(null);
   const [rightEl, setRightEl] = React.useState<HTMLElement | null>(null);
-  const [sidebarAccentClassName, setSidebarAccentClassName] = React.useState<
-    string | undefined
-  >(undefined);
+  const [sidebarAccentClassName, setSidebarAccentClassName] = React.useState<string | undefined>(undefined);
 
   const value = React.useMemo<PageHeaderContextValue>(
     () => ({
@@ -120,23 +118,22 @@ export function PageHeader({
 }: PageHeaderProps) {
   const ctx = React.use(PageHeaderContext);
 
-  const left =
-    children ?? (
-      <>
-        {eyebrow && (
-          <div className="flex min-w-0 flex-col leading-tight">
-            <h1 className="truncate text-sm font-semibold text-foreground">{eyebrow}</h1>
-            {value != null && (
-              <div className="flex min-w-0 items-center gap-1.5 [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
-                {icon}
-                <span className={cn("truncate text-xs tabular-nums", accentClassName)}>{value}</span>
-              </div>
-            )}
-          </div>
-        )}
-        {extra}
-      </>
-    );
+  const left = children ?? (
+    <>
+      {eyebrow && (
+        <div className="flex min-w-0 flex-col leading-tight">
+          <h1 className="truncate text-sm font-semibold text-foreground">{eyebrow}</h1>
+          {value != null && (
+            <div className="flex min-w-0 items-center gap-1.5 [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+              {icon}
+              <span className={cn("truncate text-xs tabular-nums", accentClassName)}>{value}</span>
+            </div>
+          )}
+        </div>
+      )}
+      {extra}
+    </>
+  );
 
   const setSidebarAccent = ctx?.setSidebarAccentClassName;
   React.useEffect(() => {

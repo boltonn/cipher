@@ -5,12 +5,7 @@ import { PageHeader } from "@/components/page-header";
 import { PageError } from "@/components/page-loading";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { EdgeInspector } from "@/features/graph/components/edge-inspector";
@@ -18,29 +13,17 @@ import {
   CreateRelationshipDialog,
   type RelationshipEnds,
 } from "@/features/graph/components/create-relationship-dialog";
-import {
-  SaveGroupDialog,
-  type SaveGroupTarget,
-} from "@/features/graph/components/save-group-dialog";
+import { SaveGroupDialog, type SaveGroupTarget } from "@/features/graph/components/save-group-dialog";
 import { EntityBrowseDialog } from "@/features/graph/components/entity-browse-dialog";
 import { EventNodeInspector } from "@/features/graph/components/event-node-inspector";
-import {
-  GraphContextMenu,
-  type ContextTarget,
-} from "@/features/graph/components/graph-context-menu";
+import { GraphContextMenu, type ContextTarget } from "@/features/graph/components/graph-context-menu";
 import { ExploreDisplayPanel } from "@/features/graph/components/explore-display-panel";
-import {
-  GraphSidePanel,
-  LoadingRing,
-} from "@/features/graph/components/graph-controls";
+import { GraphSidePanel, LoadingRing } from "@/features/graph/components/graph-controls";
 import { GraphOverviewView } from "@/features/graph/components/graph-overview-view";
 import { GraphSelectionBar } from "@/features/graph/components/graph-selection-bar";
 import { GraphTimeBar } from "@/features/graph/components/graph-time-bar";
 import { GraphToolbar } from "@/features/graph/components/graph-toolbar";
-import type {
-  EdgePick,
-  LabelsMode,
-} from "@/features/graph/components/network-canvas";
+import type { EdgePick, LabelsMode } from "@/features/graph/components/network-canvas";
 import { NodeInspector } from "@/features/graph/components/node-inspector";
 import { useGraphExplore } from "@/features/graph/hooks/use-graph-explore";
 import { useGraphOverview } from "@/features/graph/hooks/use-graph-overview";
@@ -62,24 +45,18 @@ import {
 import { entitiesService } from "@/features/entities/api";
 import { useQueries } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-search-params";
+import { useEffect, useRef, useState } from "react";
 
 // sigma is browser-only (reads WebGL globals at module scope).
-const NetworkCanvas = dynamic(
-  () =>
-    import("@/features/graph/components/network-canvas").then(
-      (m) => m.NetworkCanvas
-    ),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-full items-center justify-center rounded-xl border border-border bg-background text-xs text-muted-foreground">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading canvas…
-      </div>
-    ),
-  }
-);
+const NetworkCanvas = dynamic(() => import("@/features/graph/components/network-canvas").then((m) => m.NetworkCanvas), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center rounded-xl border border-border bg-background text-xs text-muted-foreground">
+      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading canvas…
+    </div>
+  ),
+});
 
 type GraphView = "explore" | "overview";
 
@@ -124,45 +101,26 @@ function StartingPoints({
     <div className="flex h-full flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-border/60 bg-muted/10 p-8 text-center">
       <Share2 className="size-6 text-muted-foreground/50" />
       <div>
-        <p className="text-sm font-medium text-foreground">
-          Pick where to start
-        </p>
+        <p className="text-sm font-medium text-foreground">Pick where to start</p>
         <p className="mt-1 max-w-md text-xs text-muted-foreground">
-          Search above for a person, organization or address, browse the
-          entities table, or start from one of the most important people below.
-          Double-click any node to pull in its connections.
+          Search above for a person, organization or address, browse the entities table, or start from one of the most
+          important people below. Double-click any node to pull in its connections.
         </p>
       </div>
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-8 gap-1.5 text-xs"
-        onClick={onBrowse}
-      >
+      <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={onBrowse}>
         <Table2 size={13} /> Browse entities
       </Button>
       {top.length > 0 && (
         <div className="flex max-w-xl flex-wrap justify-center gap-1.5">
           {top.map((n) => (
-            <Button
-              key={n.id}
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={() => onPick(n.id)}
-            >
+            <Button key={n.id} variant="outline" size="sm" className="h-7 text-xs" onClick={() => onPick(n.id)}>
               {n.displayName}
             </Button>
           ))}
         </div>
       )}
       {overview?.dateComputed && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="gap-1.5 text-xs"
-          onClick={onOpenOverview}
-        >
+        <Button variant="ghost" size="sm" className="gap-1.5 text-xs" onClick={onOpenOverview}>
           <Network size={13} /> See its communities instead
         </Button>
       )}
@@ -170,16 +128,15 @@ function StartingPoints({
   );
 }
 
-function GraphPageInner() {
-  const searchParams = useSearchParams();
+export default function GraphPage({ searchParams }: { searchParams: PageSearchParams }) {
+  // ?seed=<id,id> deep link: merged into the stored seeds once (localStorage, so an effect).
+  const linkedSeeds = usePageSearchParams(searchParams).get("seed");
   const processed = useRef(false);
 
   const { datasetIds, setDatasetIds } = useDatasetScope();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<EdgePick | null>(null);
-  const [contextTarget, setContextTarget] = useState<ContextTarget | null>(
-    null
-  );
+  const [contextTarget, setContextTarget] = useState<ContextTarget | null>(null);
   const [labelsMode, setLabelsMode] = useState<LabelsMode>("all");
   const [labelDensity, setLabelDensity] = useState(0.6);
   const [liveLayout, setLiveLayout] = useState(false);
@@ -195,24 +152,19 @@ function GraphPageInner() {
   const explore = useGraphExplore(datasetIds);
   const { addSeeds } = explore;
   const { data: overviewData } = useGraphOverview(
-    datasetIds[0]
-      ? { datasetId: datasetIds[0], includePeripheral: false }
-      : null
+    datasetIds[0] ? { datasetId: datasetIds[0], includePeripheral: false } : null
   );
   const overview = overviewData?.overview;
   // Nothing picked yet: open on the whole dataset when it has been computed.
   const view: GraphView =
-    chosenView ??
-    (explore.seedIds.length === 0 && overview?.dateComputed
-      ? "overview"
-      : "explore");
+    chosenView ?? (explore.seedIds.length === 0 && overview?.dateComputed ? "overview" : "explore");
 
   useEffect(() => {
     if (processed.current) return;
-    const qsSeeds = searchParams.get("seed")?.split(",").filter(Boolean);
+    const qsSeeds = linkedSeeds?.split(",").filter(Boolean);
     if (qsSeeds?.length) addSeeds(qsSeeds);
     processed.current = true;
-  }, [searchParams, addSeeds]);
+  }, [linkedSeeds, addSeeds]);
 
   const graph = explore.built?.graph;
   // Names come from the entities themselves, so a chip never waits on the graph fetch.
@@ -229,8 +181,7 @@ function GraphPageInner() {
   const seeds = explore.seedIds.map((id, i) => ({
     id,
     label:
-      seedEntities[i]?.data?.displayName ??
-      (graph?.hasNode(id) ? String(graph.getNodeAttribute(id, "label")) : null),
+      seedEntities[i]?.data?.displayName ?? (graph?.hasNode(id) ? String(graph.getNodeAttribute(id, "label")) : null),
   }));
   const removeSeed = (id: string) => {
     explore.removeSeed(id);
@@ -265,12 +216,7 @@ function GraphPageInner() {
     if (view !== "explore") return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (
-        target?.closest(
-          "input, textarea, [contenteditable=true], [role=dialog]"
-        )
-      )
-        return;
+      if (target?.closest("input, textarea, [contenteditable=true], [role=dialog]")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
         e.preventDefault();
         selectAllVisible();
@@ -282,9 +228,7 @@ function GraphPageInner() {
     return () => window.removeEventListener("keydown", onKey);
   });
   const toggleMulti = (id: string) =>
-    setMultiIds((prev) =>
-      prev.includes(id) ? prev.filter((m) => m !== id) : [...prev, id]
-    );
+    setMultiIds((prev) => (prev.includes(id) ? prev.filter((m) => m !== id) : [...prev, id]));
   const withMulti = (action: (ids: string[]) => void) => () => {
     action(multiIds);
     setMultiIds([]);
@@ -294,18 +238,13 @@ function GraphPageInner() {
     !!selectedId &&
     !!explore.built?.graph.hasNode(selectedId) &&
     explore.built.graph.getNodeAttribute(selectedId, "entityType") === "event";
-  const selectedIsSeed = selectedId
-    ? explore.seedIds.includes(selectedId)
-    : false;
-  const selectedIsExpanded = selectedId
-    ? explore.expandedSet.has(selectedId)
-    : false;
+  const selectedIsSeed = selectedId ? explore.seedIds.includes(selectedId) : false;
+  const selectedIsExpanded = selectedId ? explore.expandedSet.has(selectedId) : false;
   const selectorCountOf = (id: string | null) =>
     id && explore.filters.rollUp && explore.built?.graph.hasNode(id)
       ? Number(explore.built.graph.getNodeAttribute(id, "selectorCount") ?? 0)
       : 0;
-  const isUnrolled = (id: string | null) =>
-    !!id && explore.filters.unrolledIds.includes(id);
+  const isUnrolled = (id: string | null) => !!id && explore.filters.unrolledIds.includes(id);
   const toggleSelectors = (id: string) =>
     explore.setFilters({
       ...explore.filters,
@@ -313,12 +252,8 @@ function GraphPageInner() {
         ? explore.filters.unrolledIds.filter((u) => u !== id)
         : [...explore.filters.unrolledIds, id],
     });
-  const ctxIsSeed = contextTarget
-    ? explore.seedIds.includes(contextTarget.id)
-    : false;
-  const ctxIsExpanded = contextTarget
-    ? explore.expandedSet.has(contextTarget.id)
-    : false;
+  const ctxIsSeed = contextTarget ? explore.seedIds.includes(contextTarget.id) : false;
+  const ctxIsExpanded = contextTarget ? explore.expandedSet.has(contextTarget.id) : false;
 
   const handleSelect = (id: string | null) => {
     if (id && explore.pathMode) {
@@ -351,17 +286,14 @@ function GraphPageInner() {
                         onClick={() => setChosenView(option.value)}
                         className={cn(
                           "h-8 gap-1.5 text-xs",
-                          view === option.value &&
-                            "bg-accent text-accent-foreground"
+                          view === option.value && "bg-accent text-accent-foreground"
                         )}
                       >
                         <option.icon size={13} />
                         {option.label}
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent className="max-w-64 text-xs">
-                      {option.info}
-                    </TooltipContent>
+                    <TooltipContent className="max-w-64 text-xs">{option.info}</TooltipContent>
                   </Tooltip>
                 ))}
               </ButtonGroup>
@@ -401,9 +333,7 @@ function GraphPageInner() {
               onExportPng={() => setExportNonce((n) => n + 1)}
               onSelectAll={selectAllVisible}
               timeBarOpen={timeBarOpen}
-              timeFiltered={
-                !!explore.filters.dateFrom || !!explore.filters.dateTo
-              }
+              timeFiltered={!!explore.filters.dateFrom || !!explore.filters.dateTo}
               onToggleTimeBar={() => setTimeBarOpen((v) => !v)}
               onAddSeed={explore.addSeed}
               onBrowse={() => setBrowseOpen(true)}
@@ -429,9 +359,7 @@ function GraphPageInner() {
               graph={explore.built.graph}
               dateFrom={explore.filters.dateFrom}
               dateTo={explore.filters.dateTo}
-              onChange={(range) =>
-                explore.setFilters({ ...explore.filters, ...range })
-              }
+              onChange={(range) => explore.setFilters({ ...explore.filters, ...range })}
               onClose={() => setTimeBarOpen(false)}
             />
           )}
@@ -553,11 +481,7 @@ function GraphPageInner() {
               ) : (
                 <EmptyState
                   icon={Share2}
-                  title={
-                    explore.filters.relationshipTypes.length === 0
-                      ? "No relationships ticked"
-                      : "No connections"
-                  }
+                  title={explore.filters.relationshipTypes.length === 0 ? "No relationships ticked" : "No connections"}
                   body={
                     explore.filters.relationshipTypes.length === 0
                       ? "Every relationship type is unticked, so there is nothing to draw. Tick some under Relationships in the Display panel, or Select all."
@@ -565,12 +489,7 @@ function GraphPageInner() {
                   }
                 />
               )}
-              {explore.built && (
-                <LoadingRing
-                  active={explore.isFetching}
-                  label="Updating graph"
-                />
-              )}
+              {explore.built && <LoadingRing active={explore.isFetching} label="Updating graph" />}
 
               {multiIds.length > 0 && explore.built && (
                 <GraphSelectionBar
@@ -579,17 +498,12 @@ function GraphPageInner() {
                   onIsolate={withMulti(explore.isolateMany)}
                   onHide={withMulti(explore.hideMany)}
                   onAddSeeds={withMulti(explore.addSeeds)}
-                  onConnect={() =>
-                    setConnectEnds({ srcId: multiIds[0], dstId: multiIds[1] })
-                  }
+                  onConnect={() => setConnectEnds({ srcId: multiIds[0], dstId: multiIds[1] })}
                   onSaveGroup={(() => {
                     const people = multiIds.filter(
                       (id) =>
                         explore.built?.graph.hasNode(id) &&
-                        explore.built.graph.getNodeAttribute(
-                          id,
-                          "entityType"
-                        ) === "person"
+                        explore.built.graph.getNodeAttribute(id, "entityType") === "person"
                     );
                     return people.length && datasetIds[0]
                       ? () =>
@@ -649,25 +563,14 @@ function GraphPageInner() {
             )}
 
             {!selectedId && selectedEdge && (
-              <EdgeInspector
-                key={selectedEdge.id}
-                edge={selectedEdge}
-                onClose={() => setSelectedEdge(null)}
-              />
+              <EdgeInspector key={selectedEdge.id} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
             )}
           </div>
         </>
       )}
 
-      <CreateRelationshipDialog
-        ends={connectEnds}
-        datasetIds={datasetIds}
-        onClose={() => setConnectEnds(null)}
-      />
-      <SaveGroupDialog
-        target={saveTarget}
-        onClose={() => setSaveTarget(null)}
-      />
+      <CreateRelationshipDialog ends={connectEnds} datasetIds={datasetIds} onClose={() => setConnectEnds(null)} />
+      <SaveGroupDialog target={saveTarget} onClose={() => setSaveTarget(null)} />
       <EntityBrowseDialog
         open={browseOpen}
         onOpenChange={setBrowseOpen}
@@ -703,13 +606,5 @@ function GraphPageInner() {
         />
       )}
     </div>
-  );
-}
-
-export default function GraphPage() {
-  return (
-    <Suspense>
-      <GraphPageInner />
-    </Suspense>
   );
 }

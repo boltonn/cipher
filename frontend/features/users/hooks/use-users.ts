@@ -1,9 +1,4 @@
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { userService } from "../api";
 import type { UserCreate, UsersRequest, UserUpdate } from "../types";
 
@@ -20,8 +15,7 @@ export function useUsers(request: UsersRequest) {
     queryKey: userKeys.list({ ...request }),
     queryFn: ({ pageParam = 1 }) => userService.list(request, pageParam),
     initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? lastPage.page + 1 : undefined,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
   });
 }
 
@@ -37,8 +31,7 @@ export function useUserDatasetIds(id: string | undefined) {
 export function useSetUserDatasets(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (datasetIds: string[]) =>
-      userService.setDatasetIds(id, { datasetIds }),
+    mutationFn: (datasetIds: string[]) => userService.setDatasetIds(id, { datasetIds }),
     onSuccess: (datasetIds) => {
       queryClient.setQueryData(userKeys.datasets(id), datasetIds);
       queryClient.invalidateQueries({ queryKey: ["datasets"] });

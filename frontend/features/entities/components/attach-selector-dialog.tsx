@@ -12,20 +12,10 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RegionCombobox } from "@/features/entities/components/region-combobox";
 import { useAttachSelector } from "@/features/entities/hooks/use-entities";
-import {
-  SELECTOR_TYPE_LABELS,
-  SELECTOR_TYPES,
-  type SelectorType,
-} from "@/features/entities/types";
+import { SELECTOR_TYPE_LABELS, SELECTOR_TYPES, type SelectorType } from "@/features/entities/types";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 
@@ -37,41 +27,23 @@ interface AttachSelectorDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-export function AttachSelectorDialog({
-  entityId,
-  entityLabel,
-  isOpen,
-  onOpenChange,
-}: AttachSelectorDialogProps) {
+export function AttachSelectorDialog({ entityId, entityLabel, isOpen, onOpenChange }: AttachSelectorDialogProps) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="border-border bg-card sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-white">
-            Add selector
-          </DialogTitle>
+          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-white">Add selector</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Add a phone, email, handle, or other strong identifier to{" "}
-            {entityLabel || "this person"}.
+            Add a phone, email, handle, or other strong identifier to {entityLabel || "this person"}.
           </DialogDescription>
         </DialogHeader>
-        <AttachSelectorForm
-          key={String(isOpen)}
-          entityId={entityId}
-          onDone={() => onOpenChange(false)}
-        />
+        <AttachSelectorForm key={String(isOpen)} entityId={entityId} onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function AttachSelectorForm({
-  entityId,
-  onDone,
-}: {
-  entityId: string;
-  onDone: () => void;
-}) {
+function AttachSelectorForm({ entityId, onDone }: { entityId: string; onDone: () => void }) {
   const [kind, setKind] = useState<SelectorType>("phone");
   const [rawValue, setRawValue] = useState("");
   const [region, setRegion] = useState<string | undefined>(undefined);
@@ -93,9 +65,7 @@ function AttachSelectorForm({
       <FieldGroup>
         <div className="grid grid-cols-[9rem_1fr] gap-3">
           <Field>
-            <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              Type
-            </FieldLabel>
+            <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">Type</FieldLabel>
             <Select value={kind} onValueChange={(v) => setKind(v as SelectorType)}>
               <SelectTrigger className="w-full border-border bg-muted/40 text-sm data-[size=default]:h-10">
                 <SelectValue />
@@ -111,22 +81,14 @@ function AttachSelectorForm({
           </Field>
 
           <Field>
-            <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              Value
-            </FieldLabel>
+            <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">Value</FieldLabel>
             <Input
               value={rawValue}
               onChange={(e) => setRawValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && canSubmit) handleSubmit();
               }}
-              placeholder={
-                kind === "phone"
-                  ? "+1 202 555 0173"
-                  : kind === "email"
-                    ? "jane@example.com"
-                    : "identifier"
-              }
+              placeholder={kind === "phone" ? "+1 202 555 0173" : kind === "email" ? "jane@example.com" : "identifier"}
               className="border-border bg-muted/40 text-sm"
             />
           </Field>
@@ -134,9 +96,7 @@ function AttachSelectorForm({
 
         {kind === "phone" && (
           <Field>
-            <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              Country
-            </FieldLabel>
+            <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">Country</FieldLabel>
             <RegionCombobox value={region} onChange={setRegion} />
             <FieldDescription className="text-[11px]">
               Normalizes a number written without a country code.
@@ -146,9 +106,7 @@ function AttachSelectorForm({
 
         {attach.isError && (
           <Alert variant="destructive">
-            <AlertDescription>
-              {(attach.error as Error)?.message || "Failed to add selector"}
-            </AlertDescription>
+            <AlertDescription>{(attach.error as Error)?.message || "Failed to add selector"}</AlertDescription>
           </Alert>
         )}
       </FieldGroup>
@@ -157,11 +115,7 @@ function AttachSelectorForm({
         <Button variant="ghost" onClick={onDone} className="text-muted-foreground">
           Cancel
         </Button>
-        <Button
-          onClick={handleSubmit}
-          disabled={!canSubmit}
-          className="gap-2 bg-primary hover:bg-primary"
-        >
+        <Button onClick={handleSubmit} disabled={!canSubmit} className="gap-2 bg-primary hover:bg-primary">
           {attach.isPending && <Loader2 size={14} className="animate-spin" />}
           Add selector
         </Button>

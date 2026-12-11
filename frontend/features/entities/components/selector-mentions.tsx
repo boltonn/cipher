@@ -18,18 +18,12 @@ export function SelectorMentions({
   normalizedValue: string | null;
   selectorType?: string | null;
 }) {
-  const {
-    data,
-    isPending,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-  } = useSelectorMentions(normalizedValue, selectorType);
-
-  const mentions = useMemo(
-    () => data?.pages.flatMap((p) => p.data) ?? [],
-    [data]
+  const { data, isPending, fetchNextPage, hasNextPage, isFetchingNextPage } = useSelectorMentions(
+    normalizedValue,
+    selectorType
   );
+
+  const mentions = useMemo(() => data?.pages.flatMap((p) => p.data) ?? [], [data]);
   const total = data?.pages[0]?.total ?? 0;
 
   if (isPending) {
@@ -43,9 +37,7 @@ export function SelectorMentions({
           ? `${total} mention${total === 1 ? "" : "s"} of this value in the corpus`
           : "This value does not appear in any extracted text or fields yet."}
       </p>
-      {mentions.length > 0 && (
-        <MentionsByFile mentions={mentions} />
-      )}
+      {mentions.length > 0 && <MentionsByFile mentions={mentions} />}
       {hasNextPage && (
         <Button
           variant="ghost"
@@ -54,9 +46,7 @@ export function SelectorMentions({
           disabled={isFetchingNextPage}
           className="text-xs text-primary"
         >
-          {isFetchingNextPage && (
-            <Loader2 size={12} className="mr-2 animate-spin" />
-          )}
+          {isFetchingNextPage && <Loader2 size={12} className="mr-2 animate-spin" />}
           Load more
         </Button>
       )}

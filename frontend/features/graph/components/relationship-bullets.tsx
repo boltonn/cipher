@@ -1,10 +1,7 @@
 "use client";
 
 import { useOntology } from "@/features/entities/hooks/use-entities";
-import {
-  ontologyHref,
-  plainDescription,
-} from "@/features/entities/lib/ontology-text";
+import { ontologyHref, plainDescription } from "@/features/entities/lib/ontology-text";
 import type { RelationshipType } from "@/features/entities/types";
 import { ArrowRight, BookOpen } from "lucide-react";
 import Link from "next/link";
@@ -45,10 +42,7 @@ export function RelationshipBullets({
               >
                 {spec.label}
               </Link>
-              <span className="text-muted-foreground">
-                {" "}
-                — {plainDescription(spec.description)}
-              </span>
+              <span className="text-muted-foreground"> — {plainDescription(spec.description)}</span>
               {example && (
                 <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground/80">
                   e.g. {example.src}

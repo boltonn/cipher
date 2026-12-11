@@ -75,12 +75,7 @@ export function ChatInput({
             />
           )}
           {messages.length > 0 && (
-            <PromptInputButton
-              tooltip={{ content: "Clear chat" }}
-              variant="ghost"
-              type="button"
-              onClick={onClear}
-            >
+            <PromptInputButton tooltip={{ content: "Clear chat" }} variant="ghost" type="button" onClick={onClear}>
               <Trash2Icon size={14} />
             </PromptInputButton>
           )}

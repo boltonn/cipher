@@ -6,10 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import type {
-  PaginatedImagesResponse,
-  PaginatedImageSimilarityResponse,
-} from "../types";
+import type { PaginatedImagesResponse, PaginatedImageSimilarityResponse } from "../types";
 import type { GridSelection } from "@/hooks/use-grid-selection";
 import type { ImageAnnotation } from "../hooks/use-image-annotation";
 import { ImageCard } from "./image-card";
@@ -51,9 +48,7 @@ export function ImagesContainerPaginated({
   const totalAssets = data?.total ?? 0;
 
   const handleNext = useCallback(() => {
-    setSelectedIndex((prev) =>
-      prev !== null && prev < images.length - 1 ? prev + 1 : prev
-    );
+    setSelectedIndex((prev) => (prev !== null && prev < images.length - 1 ? prev + 1 : prev));
   }, [images.length]);
 
   const handlePrev = useCallback(() => {
@@ -63,13 +58,8 @@ export function ImagesContainerPaginated({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight")
-        setSelectedIndex((prev) =>
-          prev !== null && prev < images.length - 1 ? prev + 1 : prev
-        );
-      if (e.key === "ArrowLeft")
-        setSelectedIndex((prev) =>
-          prev !== null && prev > 0 ? prev - 1 : prev
-        );
+        setSelectedIndex((prev) => (prev !== null && prev < images.length - 1 ? prev + 1 : prev));
+      if (e.key === "ArrowLeft") setSelectedIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -78,9 +68,7 @@ export function ImagesContainerPaginated({
   if (images.length === 0 && !isLoading) {
     return (
       <div className="flex flex-col items-center justify-center py-40 border border-dashed border-border/50 rounded-3xl bg-muted/10">
-        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">
-          No Assets Resolved
-        </p>
+        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">No Assets Resolved</p>
         {isFullWidth && (
           <Button
             variant="ghost"

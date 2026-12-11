@@ -6,14 +6,7 @@ import { CommentSection } from "@/features/comments/components/comment-section";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
 import { FileEventsSection } from "@/features/events/components/file-events-section";
 import { cn } from "@/lib/utils";
-import {
-  HardDrive,
-  Loader2,
-  MessageSquare,
-  ScanText,
-  ScrollText,
-  Waypoints,
-} from "lucide-react";
+import { HardDrive, Loader2, MessageSquare, ScanText, ScrollText, Waypoints } from "lucide-react";
 import { useState } from "react";
 import { useFile, useFileText } from "../api";
 import type { FileBrowserItem } from "../types";
@@ -39,10 +32,7 @@ export function FileSidePanel({
   return (
     <Tabs defaultValue="details" className={cn("w-full", className)}>
       <TabsList className="w-full bg-muted/50 border border-border/50 h-10 p-1">
-        <TabsTrigger
-          value="details"
-          className="flex-1 text-xs font-medium data-[state=active]:bg-primary"
-        >
+        <TabsTrigger value="details" className="flex-1 text-xs font-medium data-[state=active]:bg-primary">
           <HardDrive size={12} className="mr-2" /> Details
         </TabsTrigger>
         {showText && (
@@ -83,9 +73,7 @@ export function FileSidePanel({
         {file.id ? (
           <CommentSection commentableType="file" commentableId={file.id} />
         ) : (
-          <p className="text-[11px] text-muted-foreground text-center italic py-4">
-            Comments unavailable.
-          </p>
+          <p className="text-[11px] text-muted-foreground text-center italic py-4">Comments unavailable.</p>
         )}
       </TabsContent>
     </Tabs>
@@ -98,11 +86,7 @@ function FileTextTab({ fileId }: { fileId?: string }) {
   const [showEntities, setShowEntities] = useState(false);
 
   if (!fileId) {
-    return (
-      <p className="text-[11px] text-muted-foreground text-center italic py-4">
-        Text unavailable.
-      </p>
-    );
+    return <p className="text-[11px] text-muted-foreground text-center italic py-4">Text unavailable.</p>;
   }
   if (isPending) {
     return (
@@ -112,11 +96,7 @@ function FileTextTab({ fileId }: { fileId?: string }) {
     );
   }
   if (isError || !data) {
-    return (
-      <p className="text-[11px] text-muted-foreground text-center italic py-4">
-        Not extracted yet.
-      </p>
-    );
+    return <p className="text-[11px] text-muted-foreground text-center italic py-4">Not extracted yet.</p>;
   }
 
   return (
@@ -125,8 +105,7 @@ function FileTextTab({ fileId }: { fileId?: string }) {
         <p className="flex items-center gap-1.5 text-[11px] text-annotation">
           <ScanText size={12} />
           {data.imagePages.length} image-based page
-          {data.imagePages.length === 1 ? "" : "s"} (
-          {data.imagePages.join(", ")}) ·{" "}
+          {data.imagePages.length === 1 ? "" : "s"} ({data.imagePages.join(", ")}) ·{" "}
           {data.ocrModel ? `text by OCR (${data.ocrModel})` : "no OCR text yet"}
         </p>
       )}

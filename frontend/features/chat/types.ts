@@ -55,9 +55,7 @@ export interface ChatCitation {
 }
 
 /** Citations open in-app (viewer dialog) except when they carry an `href`. */
-export function isNavigableCitation(
-  citation: ChatCitation
-): citation is ChatCitation & { href: string } {
+export function isNavigableCitation(citation: ChatCitation): citation is ChatCitation & { href: string } {
   return typeof citation.href === "string" && citation.href.length > 0;
 }
 

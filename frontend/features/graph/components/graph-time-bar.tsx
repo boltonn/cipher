@@ -36,13 +36,7 @@ interface Drag {
  * that slice -- not individual emails. Drag to select a window, drag the window
  * or its edges to adjust, click outside it to clear.
  */
-export function GraphTimeBar({
-  graph,
-  dateFrom,
-  dateTo,
-  onChange,
-  onClose,
-}: GraphTimeBarProps) {
+export function GraphTimeBar({ graph, dateFrom, dateTo, onChange, onClose }: GraphTimeBarProps) {
   const plotRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
   const [hoverBin, setHoverBin] = useState<number | null>(null);
@@ -59,8 +53,7 @@ export function GraphTimeBar({
     return (
       <Shell onClose={onClose}>
         <p className="py-3 text-center text-xs text-muted-foreground">
-          No dated relationships on the canvas yet — only emails and events
-          carry dates.
+          No dated relationships on the canvas yet — only emails and events carry dates.
         </p>
       </Shell>
     );
@@ -99,13 +92,9 @@ export function GraphTimeBar({
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const handle = (e.target as HTMLElement).dataset.handle as
-      | "from"
-      | "to"
-      | undefined;
+    const handle = (e.target as HTMLElement).dataset.handle as "from" | "to" | undefined;
     const at = msAt(e.clientX);
-    const mode =
-      handle ?? (hasSelection && at >= from && at <= to ? "move" : "new");
+    const mode = handle ?? (hasSelection && at >= from && at <= to ? "move" : "new");
     dragRef.current = { mode, anchor: at, from, to };
     setHoverBin(null);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -121,10 +110,7 @@ export function GraphTimeBar({
     else if (drag.mode === "from") commit(at, drag.to);
     else if (drag.mode === "to") commit(drag.from, at);
     else {
-      const delta = Math.min(
-        max - drag.to,
-        Math.max(min - drag.from, at - drag.anchor)
-      );
+      const delta = Math.min(max - drag.to, Math.max(min - drag.from, at - drag.anchor));
       commit(drag.from + delta, drag.to + delta);
     }
   };
@@ -132,16 +118,12 @@ export function GraphTimeBar({
     const drag = dragRef.current;
     dragRef.current = null;
     // a click (no real drag) outside the window clears it
-    if (
-      drag?.mode === "new" &&
-      Math.abs(msAt(e.clientX) - drag.anchor) < binWidth / 4
-    ) {
+    if (drag?.mode === "new" && Math.abs(msAt(e.clientX) - drag.anchor) < binWidth / 4) {
       clear();
     }
   };
   const nudge = (side: "from" | "to") => (e: React.KeyboardEvent) => {
-    const step =
-      e.key === "ArrowLeft" ? -binWidth : e.key === "ArrowRight" ? binWidth : 0;
+    const step = e.key === "ArrowLeft" ? -binWidth : e.key === "ArrowRight" ? binWidth : 0;
     if (!step) return;
     e.preventDefault();
     if (side === "from") commit(from + step, to);
@@ -160,15 +142,9 @@ export function GraphTimeBar({
     <Shell onClose={onClose}>
       <div className="flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
         <span className="font-mono text-foreground">{readout}</span>
-        {undated > 0 && (
-          <span>· {undated.toLocaleString()} undated always shown</span>
-        )}
+        {undated > 0 && <span>· {undated.toLocaleString()} undated always shown</span>}
         {hasSelection ? (
-          <button
-            type="button"
-            onClick={clear}
-            className="ml-auto text-primary hover:underline"
-          >
+          <button type="button" onClick={clear} className="ml-auto text-primary hover:underline">
             Clear window
           </button>
         ) : (
@@ -194,9 +170,7 @@ export function GraphTimeBar({
                 key={i}
                 className={cn(
                   "min-h-px flex-1 rounded-t-sm",
-                  !hasSelection || (mid >= from && mid <= to)
-                    ? "bg-primary"
-                    : "bg-muted-foreground/25",
+                  !hasSelection || (mid >= from && mid <= to) ? "bg-primary" : "bg-muted-foreground/25",
                   hoverBin === i && "opacity-70"
                 )}
                 style={{ height: `${(count / peak) * 100}%` }}
@@ -253,20 +227,12 @@ export function GraphTimeBar({
 /** Year ticks for multi-year domains, month ticks under two years; at most MAX_TICKS. */
 function ticks(min: number, max: number): { ms: number; label: string }[] {
   const first = new Date(min);
-  const months =
-    (new Date(max).getFullYear() - first.getFullYear()) * 12 +
-    new Date(max).getMonth() -
-    first.getMonth();
+  const months = (new Date(max).getFullYear() - first.getFullYear()) * 12 + new Date(max).getMonth() - first.getMonth();
   const byYear = months >= 24;
-  const step = Math.max(
-    1,
-    Math.ceil((byYear ? months / 12 : months) / MAX_TICKS)
-  );
+  const step = Math.max(1, Math.ceil((byYear ? months / 12 : months) / MAX_TICKS));
   const out: { ms: number; label: string }[] = [];
   for (let i = 1; out.length < MAX_TICKS + 1; i += step) {
-    const d = byYear
-      ? new Date(first.getFullYear() + i, 0, 1)
-      : new Date(first.getFullYear(), first.getMonth() + i, 1);
+    const d = byYear ? new Date(first.getFullYear() + i, 0, 1) : new Date(first.getFullYear(), first.getMonth() + i, 1);
     if (d.getTime() > max) break;
     out.push({
       ms: d.getTime(),
@@ -276,13 +242,7 @@ function ticks(min: number, max: number): { ms: number; label: string }[] {
   return out;
 }
 
-function Shell({
-  onClose,
-  children,
-}: {
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
+function Shell({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="mt-2 shrink-0 rounded-xl border border-border bg-muted/30 p-2">
       <div className="flex items-center justify-between px-1 pb-1">

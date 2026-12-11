@@ -5,13 +5,27 @@ import type { ApiErrorCode } from "@/lib/api-errors";
 import { NAV, type NavItem } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import type { IconComponent } from "@/types/common";
-import { ArrowLeft, ArrowRight, CloudOff, DatabaseZap, FileQuestion, House, LogIn, RotateCw, ShieldX, TriangleAlert } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CloudOff,
+  DatabaseZap,
+  FileQuestion,
+  House,
+  LogIn,
+  RotateCw,
+  ShieldX,
+  TriangleAlert,
+} from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 
 export type StatusKind = "notFound" | "forbidden" | "unauthorized" | "notAvailable" | "serverError" | "network";
 
-const STATUS: Record<StatusKind, { label: string; badge: string; icon: IconComponent; title: string; body: string; tone: string }> = {
+const STATUS: Record<
+  StatusKind,
+  { label: string; badge: string; icon: IconComponent; title: string; body: string; tone: string }
+> = {
   notFound: {
     label: "404",
     badge: "Page not found",
@@ -93,7 +107,12 @@ export function StatusPage({ kind, body, onRetry, className }: StatusPageProps) 
   const retry = onRetry ?? (() => window.location.reload());
 
   return (
-    <div className={cn("relative isolate flex h-full min-h-[60vh] flex-col items-center justify-center overflow-y-auto px-4 py-12 text-center", className)}>
+    <div
+      className={cn(
+        "relative isolate flex h-full min-h-[60vh] flex-col items-center justify-center overflow-y-auto px-4 py-12 text-center",
+        className
+      )}
+    >
       <div
         aria-hidden
         className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-size-[44px_44px] opacity-60 mask-[radial-gradient(ellipse_55%_50%_at_50%_45%,black,transparent)]"
@@ -107,7 +126,13 @@ export function StatusPage({ kind, body, onRetry, className }: StatusPageProps) 
         {status.label}
       </motion.p>
 
-      <motion.div {...fadeUp(0.05)} className={cn("-mt-3 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium backdrop-blur", status.tone)}>
+      <motion.div
+        {...fadeUp(0.05)}
+        className={cn(
+          "-mt-3 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium backdrop-blur",
+          status.tone
+        )}
+      >
         <Icon className="size-3.5" />
         {status.badge}
       </motion.div>
@@ -167,7 +192,9 @@ export function StatusPage({ kind, body, onRetry, className }: StatusPageProps) 
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
             Or press{" "}
-            <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">⌘K</kbd>{" "}
+            <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              ⌘K
+            </kbd>{" "}
             to search everything.
           </p>
         </motion.div>

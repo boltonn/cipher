@@ -1,26 +1,13 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { facesService } from "@/features/faces/api";
 import { useSetFaceRepresentative } from "@/features/faces/hooks/use-set-representative";
 import { FacePublic } from "@/features/faces/types";
 import { PersonExampleUploadButton } from "@/features/persons/components/person-example-upload-button";
 import { cn } from "@/lib/utils";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ImagePlus,
-  Loader2,
-  Maximize2,
-  Star,
-  X,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Maximize2, Star, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 const MAX_EXAMPLES = 10;
@@ -36,26 +23,19 @@ interface PersonExamplesGalleryProps {
   isPending?: boolean;
 }
 
-export function PersonExamplesGallery({
-  personId,
-  faces,
-  isPending,
-}: PersonExamplesGalleryProps) {
+export function PersonExamplesGallery({ personId, faces, isPending }: PersonExamplesGalleryProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const setRepresentative = useSetFaceRepresentative();
 
   // Clamp as a derived value instead of correcting state in an effect --
   // `faces` can shrink/grow (add/delete example) out from under a stale index.
-  const safeIndex =
-    faces.length > 0 ? Math.min(selectedIndex, faces.length - 1) : 0;
+  const safeIndex = faces.length > 0 ? Math.min(selectedIndex, faces.length - 1) : 0;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (faces.length <= 1) return;
-      if (e.key === "ArrowRight")
-        setSelectedIndex((i) => (i + 1) % faces.length);
-      if (e.key === "ArrowLeft")
-        setSelectedIndex((i) => (i - 1 + faces.length) % faces.length);
+      if (e.key === "ArrowRight") setSelectedIndex((i) => (i + 1) % faces.length);
+      if (e.key === "ArrowLeft") setSelectedIndex((i) => (i - 1 + faces.length) % faces.length);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -141,9 +121,7 @@ export function PersonExamplesGallery({
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() =>
-                  setSelectedIndex((i) => (i - 1 + faces.length) % faces.length)
-                }
+                onClick={() => setSelectedIndex((i) => (i - 1 + faces.length) % faces.length)}
                 disabled={faces.length <= 1}
                 className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-annotation/20 hover:text-annotation hover:border-annotation/50"
               >

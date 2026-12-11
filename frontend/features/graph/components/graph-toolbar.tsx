@@ -10,23 +10,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
-import {
-  CONTROL_HEIGHT,
-  InfoHint,
-  ToolButton,
-} from "@/features/graph/components/graph-controls";
+import { CONTROL_HEIGHT, InfoHint, ToolButton } from "@/features/graph/components/graph-controls";
 import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
-import {
-  BoxSelect,
-  CalendarRange,
-  Download,
-  MoreHorizontal,
-  RotateCcw,
-  Route,
-  Table2,
-  X,
-} from "lucide-react";
+import { BoxSelect, CalendarRange, Download, MoreHorizontal, RotateCcw, Route, Table2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 interface GraphToolbarProps {
@@ -76,9 +63,7 @@ export function GraphToolbar(props: GraphToolbarProps) {
           datasetIds={props.datasetIds}
           disabled={props.datasetIds.length === 0}
           placeholder={
-            props.datasetIds.length > 0
-              ? "Add a person, organization, address…"
-              : "Pick datasets above first"
+            props.datasetIds.length > 0 ? "Add a person, organization, address…" : "Pick datasets above first"
           }
           onSelect={(entityId) => props.onAddSeed(entityId)}
           onQueryChange={setQ}
@@ -100,9 +85,7 @@ export function GraphToolbar(props: GraphToolbarProps) {
               title="A starting point: its connections are drawn around it"
               className="max-w-48 truncate pl-2.5 pr-1.5 text-foreground hover:text-primary"
             >
-              {seed.label ?? (
-                <Skeleton className="my-1 h-3 w-20 rounded-full" />
-              )}
+              {seed.label ?? <Skeleton className="my-1 h-3 w-20 rounded-full" />}
             </button>
             <button
               type="button"
@@ -143,13 +126,7 @@ export function GraphToolbar(props: GraphToolbarProps) {
   );
 }
 
-function GraphCounts({
-  truncatedCount,
-  visibleNodeCount,
-  nodeCount,
-  visibleEdgeCount,
-  edgeCount,
-}: GraphToolbarProps) {
+function GraphCounts({ truncatedCount, visibleNodeCount, nodeCount, visibleEdgeCount, edgeCount }: GraphToolbarProps) {
   return (
     <span className="ml-auto flex items-center gap-1.5 pr-1 text-[11px] text-muted-foreground">
       {truncatedCount > 0 && (
@@ -159,14 +136,8 @@ function GraphCounts({
           ·
         </span>
       )}
-      {visibleNodeCount === nodeCount
-        ? nodeCount
-        : `${visibleNodeCount} of ${nodeCount}`}{" "}
-      nodes ·{" "}
-      {visibleEdgeCount === edgeCount
-        ? edgeCount
-        : `${visibleEdgeCount} of ${edgeCount}`}{" "}
-      edges
+      {visibleNodeCount === nodeCount ? nodeCount : `${visibleNodeCount} of ${nodeCount}`} nodes ·{" "}
+      {visibleEdgeCount === edgeCount ? edgeCount : `${visibleEdgeCount} of ${edgeCount}`} edges
     </span>
   );
 }
@@ -175,29 +146,19 @@ function MoreMenu({ onExportPng, onReset, onSelectAll }: GraphToolbarProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label="More actions"
-          className={cn(CONTROL_HEIGHT, "px-2")}
-        >
+        <Button variant="outline" size="sm" aria-label="More actions" className={cn(CONTROL_HEIGHT, "px-2")}>
           <MoreHorizontal size={14} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuItem onSelect={onSelectAll} className="text-xs">
           <BoxSelect size={13} /> Select all visible nodes
-          <span className="ml-auto text-[11px] text-muted-foreground">
-            Ctrl+A
-          </span>
+          <span className="ml-auto text-[11px] text-muted-foreground">Ctrl+A</span>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onExportPng} className="text-xs">
           <Download size={13} /> Download as image (PNG)
         </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={onReset}
-          className="text-xs text-destructive"
-        >
+        <DropdownMenuItem onSelect={onReset} className="text-xs text-destructive">
           <RotateCcw size={13} /> Clear the graph
         </DropdownMenuItem>
       </DropdownMenuContent>

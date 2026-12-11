@@ -1,14 +1,8 @@
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import type {
-  BuiltNetwork,
-  EdgeRelationship,
-} from "@/features/graph/lib/build-network";
+import type { BuiltNetwork, EdgeRelationship } from "@/features/graph/lib/build-network";
 import { resolveColor } from "@/features/graph/lib/canvas-helpers";
 import { COMMUNITY_COLORS } from "@/features/graph/lib/graph-analytics";
-import {
-  guessSelectorType,
-  nodeIconIndex,
-} from "@/features/graph/lib/node-glyphs";
+import { guessSelectorType, nodeIconIndex } from "@/features/graph/lib/node-glyphs";
 import type { GraphOverview } from "@/features/graph/types";
 import Graph from "graphology";
 
@@ -21,18 +15,14 @@ const EDGE_EXTRA = 3;
 /** Outlier score at or above which a node counts as an outlier (ringed in the annotation colour). */
 export const OUTLIER_SCORE = 0.8;
 
-export const communityColor = (community: number) =>
-  COMMUNITY_COLORS[community % COMMUNITY_COLORS.length];
+export const communityColor = (community: number) => COMMUNITY_COLORS[community % COMMUNITY_COLORS.length];
 
 /** Node id of a community bubble on the zoomed-out map. */
 export const COMMUNITY_NODE_PREFIX = "community:";
-export const communityNodeId = (community: number) =>
-  `${COMMUNITY_NODE_PREFIX}${community}`;
+export const communityNodeId = (community: number) => `${COMMUNITY_NODE_PREFIX}${community}`;
 /** The community a bubble stands for, or null for an ordinary node. */
 export const communityOfNodeId = (id: string): number | null =>
-  id.startsWith(COMMUNITY_NODE_PREFIX)
-    ? Number(id.slice(COMMUNITY_NODE_PREFIX.length))
-    : null;
+  id.startsWith(COMMUNITY_NODE_PREFIX) ? Number(id.slice(COMMUNITY_NODE_PREFIX.length)) : null;
 
 /**
  * The zoomed-out map: one bubble per community (sized by its members, named after its most
@@ -54,15 +44,9 @@ function buildCommunityNetwork(overview: GraphOverview): BuiltNetwork {
       color: communityColor(c.community),
       x: c.x * POSITION_SCALE,
       y: c.y * POSITION_SCALE,
-      size:
-        NODE_MIN +
-        Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
-      sizeByDegree:
-        NODE_MIN +
-        Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
-      sizeByImportance:
-        NODE_MIN +
-        Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
+      size: NODE_MIN + Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
+      sizeByDegree: NODE_MIN + Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
+      sizeByImportance: NODE_MIN + Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
       community: c.community,
       communityColor: communityColor(c.community),
       isVerified: false,
@@ -70,15 +54,11 @@ function buildCommunityNetwork(overview: GraphOverview): BuiltNetwork {
       isExpanded: false,
     });
   });
-  const maxWeight = Math.max(
-    1,
-    ...overview.communityEdges.map((e) => e.weight)
-  );
+  const maxWeight = Math.max(1, ...overview.communityEdges.map((e) => e.weight));
   overview.communityEdges.forEach((e) => {
     const src = communityNodeId(e.srcCommunity);
     const dst = communityNodeId(e.dstCommunity);
-    if (!graph.hasNode(src) || !graph.hasNode(dst) || graph.hasEdge(src, dst))
-      return;
+    if (!graph.hasNode(src) || !graph.hasNode(dst) || graph.hasEdge(src, dst)) return;
     graph.addEdge(src, dst, {
       label: `Emailed · ${Math.round(e.weight).toLocaleString()}`,
       relationships: [],
@@ -109,29 +89,16 @@ function buildCommunityNetwork(overview: GraphOverview): BuiltNetwork {
 export function buildOverviewNetwork(overview: GraphOverview): BuiltNetwork {
   if (overview.nodes.length === 0) return buildCommunityNetwork(overview);
   const graph = new Graph({ multi: false, type: "directed" });
-  const maxPagerank = Math.max(
-    0,
-    ...overview.nodes.map((n) => n.metrics.pagerank)
-  );
-  const maxDegree = Math.max(
-    1,
-    ...overview.nodes.map((n) => n.metrics.degreeIn + n.metrics.degreeOut)
-  );
+  const maxPagerank = Math.max(0, ...overview.nodes.map((n) => n.metrics.pagerank));
+  const maxDegree = Math.max(1, ...overview.nodes.map((n) => n.metrics.degreeIn + n.metrics.degreeOut));
   const annotation = resolveColor("--annotation", "#f59e0b");
 
   overview.nodes.forEach((node) => {
     const m = node.metrics;
     const selectorType =
-      node.entityType === "selector"
-        ? (node.selectorType ?? guessSelectorType(node.displayName))
-        : null;
-    const byImportance =
-      NODE_MIN +
-      Math.sqrt(maxPagerank > 0 ? m.pagerank / maxPagerank : 0) *
-        (NODE_MAX - NODE_MIN);
-    const byDegree =
-      NODE_MIN +
-      Math.sqrt((m.degreeIn + m.degreeOut) / maxDegree) * (NODE_MAX - NODE_MIN);
+      node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName)) : null;
+    const byImportance = NODE_MIN + Math.sqrt(maxPagerank > 0 ? m.pagerank / maxPagerank : 0) * (NODE_MAX - NODE_MIN);
+    const byDegree = NODE_MIN + Math.sqrt((m.degreeIn + m.degreeOut) / maxDegree) * (NODE_MAX - NODE_MIN);
     graph.addNode(node.id, {
       label: node.displayName,
       entityType: node.entityType,
@@ -177,17 +144,14 @@ export function buildOverviewNetwork(overview: GraphOverview): BuiltNetwork {
       srcName: graph.getNodeAttribute(edge.srcId, "label"),
       dstName: graph.getNodeAttribute(edge.dstId, "label"),
       weight: edge.weight,
-      type: graph.hasDirectedEdge(edge.dstId, edge.srcId)
-        ? "curved"
-        : "straight",
+      type: graph.hasDirectedEdge(edge.dstId, edge.srcId) ? "curved" : "straight",
       curvature: 0.25,
       size: EDGE_BASE + Math.sqrt(edge.weight / maxWeight) * EDGE_EXTRA,
     });
   });
   // the reverse of a reciprocal pair is added first sometimes; curve both ends
   graph.forEachEdge((edge, _attrs, src, dst) => {
-    if (graph.hasDirectedEdge(dst, src))
-      graph.setEdgeAttribute(edge, "type", "curved");
+    if (graph.hasDirectedEdge(dst, src)) graph.setEdgeAttribute(edge, "type", "curved");
   });
 
   return {

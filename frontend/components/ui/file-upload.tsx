@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  FileImageIcon,
-  FileSpreadsheetIcon,
-  FileUploadIcon,
-  Upload01Icon,
-} from "@hugeicons/core-free-icons";
+import { FileImageIcon, FileSpreadsheetIcon, FileUploadIcon, Upload01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { BorderBeam } from "border-beam";
 import * as React from "react";
@@ -67,14 +62,9 @@ function formatBytes(bytes: number) {
   if (bytes === 0) return "0 B";
 
   const units = ["B", "KB", "MB", "GB"];
-  const index = Math.min(
-    Math.floor(Math.log(bytes) / Math.log(1024)),
-    units.length - 1
-  );
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
 
-  return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${
-    units[index]
-  }`;
+  return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
 }
 
 function matchesAccept(file: File, accept?: string) {
@@ -158,9 +148,7 @@ export function FileUpload({
   const inputRef = React.useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const [files, setFiles] = React.useState<FileUploadItem[]>([]);
-  const [rejectionMessage, setRejectionMessage] = React.useState<string | null>(
-    null
-  );
+  const [rejectionMessage, setRejectionMessage] = React.useState<string | null>(null);
 
   const commitFiles = React.useCallback(
     (nextFiles: FileList | File[]) => {
@@ -233,16 +221,11 @@ export function FileUpload({
         }
       }}
     >
-      <UploadIconCluster
-        acceptedFileTypes={acceptedFileTypes}
-        isDragging={isDragging}
-      />
+      <UploadIconCluster acceptedFileTypes={acceptedFileTypes} isDragging={isDragging} />
       <div className="space-y-1">
         <div className="text-sm font-medium">{title}</div>
         <div className="text-xs text-muted-foreground">{description}</div>
-        {rejectionMessage ? (
-          <div className="text-xs text-destructive">{rejectionMessage}</div>
-        ) : null}
+        {rejectionMessage ? <div className="text-xs text-destructive">{rejectionMessage}</div> : null}
       </div>
       <div className="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground">
         <HugeiconsIcon icon={Upload01Icon} className="size-3.5" />
@@ -287,18 +270,13 @@ export function FileUpload({
       {showFileList && files.length > 0 ? (
         <div className="rounded-xl border bg-background">
           {files.map((file) => (
-            <div
-              key={file.id}
-              className="flex items-center gap-3 border-b px-3 py-2.5 last:border-b-0"
-            >
+            <div key={file.id} className="flex items-center gap-3 border-b px-3 py-2.5 last:border-b-0">
               <FileThumbnail
                 file={{
                   name: file.name,
                   type: file.type,
                 }}
-                previewImageUrl={
-                  file.type.startsWith("image/") ? file.url : null
-                }
+                previewImageUrl={file.type.startsWith("image/") ? file.url : null}
                 className="size-10 shrink-0 rounded-lg"
               />
               <div className="min-w-0 flex-1">
@@ -307,9 +285,7 @@ export function FileUpload({
                   {file.type} - {formatBytes(file.size)}
                 </div>
               </div>
-              <div className="rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
-                Ready
-              </div>
+              <div className="rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">Ready</div>
             </div>
           ))}
         </div>

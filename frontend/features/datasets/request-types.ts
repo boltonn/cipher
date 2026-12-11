@@ -27,20 +27,10 @@ export const ENRICHMENT_TYPES = [
 
 export type EnrichmentType = (typeof ENRICHMENT_TYPES)[number];
 
-export type AnalyticParamKind =
-  | "number"
-  | "select"
-  | "text"
-  | "groups"
-  | "boolean";
+export type AnalyticParamKind = "number" | "select" | "text" | "groups" | "boolean";
 
 /** Filetype groups a text analytic can read. Spreadsheets (`table`) are off by default: they're mapped column by column. */
-export const TEXT_GROUP_OPTIONS = [
-  "document",
-  "email",
-  "image",
-  "table",
-] as const;
+export const TEXT_GROUP_OPTIONS = ["document", "email", "image", "table"] as const;
 
 export interface AnalyticParamDef {
   /** camelCase key, matches the backend parameter alias. */
@@ -208,8 +198,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "textExtraction",
     label: "Text extraction",
-    description:
-      "Pull text out of emails and documents. Scanned pages are left to OCR.",
+    description: "Pull text out of emails and documents. Scanned pages are left to OCR.",
     dependsOn: ["archiveExtraction"],
     params: [
       {
@@ -386,8 +375,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "faceDetection",
     label: "Face recognition",
-    description:
-      "Detect faces in images and propose matches against known persons for review.",
+    description: "Detect faces in images and propose matches against known persons for review.",
     dependsOn: ["archiveExtraction"],
     emits: ["faceDetection", "faceMatching"],
     params: [
@@ -434,8 +422,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "faceClustering",
     label: "Face clustering",
-    description:
-      "Group unassigned faces into unnamed person identities. Small clusters stay unassigned.",
+    description: "Group unassigned faces into unnamed person identities. Small clusters stay unassigned.",
     dependsOn: ["faceDetection"],
     params: [
       {
@@ -490,24 +477,21 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "contactExtraction",
     label: "Contact extraction",
-    description:
-      "Turn vCard contacts into names, emails and phone numbers for entity resolution.",
+    description: "Turn vCard contacts into names, emails and phone numbers for entity resolution.",
     dependsOn: ["archiveExtraction"],
     params: [],
   },
   {
     type: "selectorExtraction",
     label: "Selector extraction",
-    description:
-      "Find emails, phones, IPs, IBANs, handles and other identifiers in text and headers.",
+    description: "Find emails, phones, IPs, IBANs, handles and other identifiers in text and headers.",
     dependsOn: ["textExtraction"],
     params: [textGroups("document,email,image")],
   },
   {
     type: "entityExtraction",
     label: "Entity extraction",
-    description:
-      "Find people, organizations and places in text, with the relations between them.",
+    description: "Find people, organizations and places in text, with the relations between them.",
     dependsOn: ["textExtraction"],
     params: [
       {
@@ -669,9 +653,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   },
 ] as const;
 
-const ANALYTIC_BY_TYPE: Record<string, AnalyticDef> = Object.fromEntries(
-  ANALYTICS.map((a) => [a.type, a])
-);
+const ANALYTIC_BY_TYPE: Record<string, AnalyticDef> = Object.fromEntries(ANALYTICS.map((a) => [a.type, a]));
 
 /** `type` plus every analytic it (transitively) `dependsOn`. */
 export function withPrerequisites(type: EnrichmentType): EnrichmentType[] {
@@ -700,8 +682,7 @@ export function dependentsOf(type: EnrichmentType): EnrichmentType[] {
   return [...out];
 }
 
-export const analyticLabel = (type: EnrichmentType): string =>
-  ANALYTIC_BY_TYPE[type]?.label ?? humanize(type);
+export const analyticLabel = (type: EnrichmentType): string => ANALYTIC_BY_TYPE[type]?.label ?? humanize(type);
 
 const groupsSchema = z.array(z.enum(TEXT_GROUP_OPTIONS)).min(1);
 const concurrencySchema = z.number().int().min(1).max(64);
@@ -781,14 +762,9 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     concurrency: concurrencySchema,
   }),
   tableExtraction: z.object({
-    detectors: z
-      .string()
-      .regex(
-        /^(header|validators|gliner|nerd|llm)(,(header|validators|gliner|nerd|llm))*$/,
-        {
-          message: "Comma list of: header, validators, gliner, nerd, llm",
-        }
-      ),
+    detectors: z.string().regex(/^(header|validators|gliner|nerd|llm)(,(header|validators|gliner|nerd|llm))*$/, {
+      message: "Comma list of: header, validators, gliner, nerd, llm",
+    }),
     region: z.string().length(2).optional(),
   }),
   textSummarization: z.object({
@@ -856,10 +832,7 @@ export interface EnrichmentConfig {
 }
 
 /** Every prerequisite of `type`, transitively, from the config's direct-dependency map. */
-export function allPrerequisites(
-  dependencies: Record<string, string[]>,
-  type: string
-): string[] {
+export function allPrerequisites(dependencies: Record<string, string[]>, type: string): string[] {
   const out = new Set<string>();
   const visit = (t: string) => {
     for (const dep of dependencies[t] ?? []) {
@@ -910,11 +883,7 @@ export function formatDuration(seconds: number | null | undefined): string {
 export function sumEstimates(items: EnrichmentEstimate[]): string {
   const seconds = items.reduce((sum, it) => sum + (it.estimateSeconds ?? 0), 0);
   const untimed = items.filter(
-    (it) =>
-      it.estimateSeconds == null &&
-      it.eligible.estimable &&
-      it.eligible.unitCount > 0 &&
-      it.progress < 0.999
+    (it) => it.estimateSeconds == null && it.eligible.estimable && it.eligible.unitCount > 0 && it.progress < 0.999
   ).length;
   if (!untimed) return formatDuration(seconds);
   const note = `${untimed} not yet timed`;
@@ -935,11 +904,7 @@ export const enrichmentRequestSchema = z.object({
       })
     )
     .min(1, "Select at least one analytic"),
-  note: z
-    .string()
-    .trim()
-    .max(5000, "Keep the note under 5000 characters")
-    .optional(),
+  note: z.string().trim().max(5000, "Keep the note under 5000 characters").optional(),
 });
 
 export type EnrichmentRequestInput = z.infer<typeof enrichmentRequestSchema>;

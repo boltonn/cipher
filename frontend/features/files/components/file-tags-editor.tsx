@@ -14,9 +14,7 @@ export function FileTagsEditor({ fileId }: { fileId: string }) {
     <section className="space-y-2 rounded-xl border border-border/50 bg-black/40 p-4">
       <div className="flex items-center gap-2">
         <Tag size={14} className="text-primary" />
-        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-foreground">
-          Tags
-        </h4>
+        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-foreground">Tags</h4>
       </div>
       <ProvenanceTagsInput
         target={{ targetType: "content", targetId: file.sha256 }}

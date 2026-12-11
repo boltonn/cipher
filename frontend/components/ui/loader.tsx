@@ -7,13 +7,7 @@ import { cn } from "@/lib/utils";
  * Concentric counter-rotating rings, tinted with the app's primary accent.
  * Honors reduced-motion via the global MotionConfig in the root layout.
  */
-export const RingSpinner = ({
-  size = 44,
-  className,
-}: {
-  size?: number;
-  className?: string;
-}) => (
+export const RingSpinner = ({ size = 44, className }: { size?: number; className?: string }) => (
   <div
     role="status"
     aria-label="Loading"
@@ -229,11 +223,7 @@ export const LoaderFive = ({ text }: { text: string }) => {
           initial={{ scale: 1, opacity: 0.5 }}
           animate={{
             scale: [1, 1.1, 1],
-            textShadow: [
-              "0 0 0 var(--shadow-color)",
-              "0 0 1px var(--shadow-color)",
-              "0 0 0 var(--shadow-color)",
-            ],
+            textShadow: ["0 0 0 var(--shadow-color)", "0 0 1px var(--shadow-color)", "0 0 0 var(--shadow-color)"],
             opacity: [0.5, 1, 0.5],
           }}
           transition={{

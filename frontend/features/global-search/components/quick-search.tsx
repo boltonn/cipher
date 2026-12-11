@@ -85,7 +85,11 @@ export function QuickSearch() {
               {history.data
                 .filter((record) => record.query)
                 .map((record) => (
-                  <CommandItem key={record.id} value={`recent ${record.query} ${record.id}`} onSelect={() => go(`/search/${record.id}`)}>
+                  <CommandItem
+                    key={record.id}
+                    value={`recent ${record.query} ${record.id}`}
+                    onSelect={() => go(`/search/${record.id}`)}
+                  >
                     <History />
                     <span className="truncate">{record.query}</span>
                   </CommandItem>

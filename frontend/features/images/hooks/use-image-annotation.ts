@@ -15,11 +15,7 @@ interface StagedLabel {
 }
 
 const labelOf = (image: ImagePublic, tag: string): AnnotationLabel =>
-  image.tags.includes(tag)
-    ? "positive"
-    : image.negativeTags.includes(tag)
-      ? "negative"
-      : null;
+  image.tags.includes(tag) ? "positive" : image.negativeTags.includes(tag) ? "negative" : null;
 
 /** Click order on a card: unlabelled -> positive -> negative -> unlabelled. */
 const NEXT: Record<string, AnnotationLabel> = {
@@ -56,9 +52,7 @@ export interface ImageAnnotation {
  */
 export function useImageAnnotation(initialTag = ""): ImageAnnotation {
   const [tag, setTagState] = useState(initialTag);
-  const [staged, setStaged] = useState<Map<string, StagedLabel>>(
-    () => new Map()
-  );
+  const [staged, setStaged] = useState<Map<string, StagedLabel>>(() => new Map());
   const anchorRef = useRef<string | null>(null);
   const annotate = useAnnotateImages(() => setStaged(new Map()));
 
@@ -95,15 +89,8 @@ export function useImageAnnotation(initialTag = ""): ImageAnnotation {
       const index = ordered.findIndex((i) => i.id === image.id);
       const isRange = range && anchorIndex >= 0 && index >= 0;
       // A range copies the last-clicked card's label instead of cycling each card on its own.
-      const label = isRange
-        ? labelFor(ordered[anchorIndex])
-        : NEXT[String(labelFor(image))];
-      const targets = isRange
-        ? ordered.slice(
-            Math.min(anchorIndex, index),
-            Math.max(anchorIndex, index) + 1
-          )
-        : [image];
+      const label = isRange ? labelFor(ordered[anchorIndex]) : NEXT[String(labelFor(image))];
+      const targets = isRange ? ordered.slice(Math.min(anchorIndex, index), Math.max(anchorIndex, index) + 1) : [image];
       stage(targets, () => label);
       anchorRef.current = image.id;
     },
@@ -111,16 +98,12 @@ export function useImageAnnotation(initialTag = ""): ImageAnnotation {
   );
 
   const rest = useCallback(
-    (images: ImagePublic[]) =>
-      images.filter(
-        (image) => !staged.has(image.id) && labelOf(image, tag) === null
-      ),
+    (images: ImagePublic[]) => images.filter((image) => !staged.has(image.id) && labelOf(image, tag) === null),
     [staged, tag]
   );
 
   const labelRest = useCallback(
-    (images: ImagePublic[], label: ModelTagType) =>
-      stage(rest(images), () => label),
+    (images: ImagePublic[], label: ModelTagType) => stage(rest(images), () => label),
     [rest, stage]
   );
 

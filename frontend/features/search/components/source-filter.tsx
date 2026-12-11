@@ -47,20 +47,46 @@ function withState(
   const excluded = (filters[excludeKey] ?? []).filter((other) => other !== value);
   if (state === "include") included.push(value);
   if (state === "exclude") excluded.push(value);
-  return { ...filters, [kind]: included.length ? included : undefined, [excludeKey]: excluded.length ? excluded : undefined };
+  return {
+    ...filters,
+    [kind]: included.length ? included : undefined,
+    [excludeKey]: excluded.length ? excluded : undefined,
+  };
 }
 
 const NEXT_STATE = { off: "include", include: "exclude", exclude: undefined } as const;
 
-function SourceChip({ value, state, onCycle, onRemove }: { value: string; state: SourceFilterState; onCycle: () => void; onRemove: () => void }) {
+function SourceChip({
+  value,
+  state,
+  onCycle,
+  onRemove,
+}: {
+  value: string;
+  state: SourceFilterState;
+  onCycle: () => void;
+  onRemove: () => void;
+}) {
   const Icon = state === "include" ? Check : Ban;
   return (
-    <span className="flex h-7 items-center rounded-md border border-border bg-secondary text-xs font-medium text-secondary-foreground" title={SOURCE_ORIGIN}>
-      <button type="button" onClick={onCycle} className="flex h-full items-center gap-1.5 rounded-l-md pl-2 pr-1 hover:bg-foreground/5">
+    <span
+      className="flex h-7 items-center rounded-md border border-border bg-secondary text-xs font-medium text-secondary-foreground"
+      title={SOURCE_ORIGIN}
+    >
+      <button
+        type="button"
+        onClick={onCycle}
+        className="flex h-full items-center gap-1.5 rounded-l-md pl-2 pr-1 hover:bg-foreground/5"
+      >
         <Icon className="h-3 w-3 shrink-0" />
         {state === "exclude" ? `Not ${value}` : sourceLabel(value)}
       </button>
-      <button type="button" aria-label="Remove filter" onClick={onRemove} className="flex h-full items-center rounded-r-md px-1.5 hover:bg-foreground/5">
+      <button
+        type="button"
+        aria-label="Remove filter"
+        onClick={onRemove}
+        className="flex h-full items-center rounded-r-md px-1.5 hover:bg-foreground/5"
+      >
         <X className="h-3 w-3" />
       </button>
     </span>
@@ -130,17 +156,26 @@ export function SourceFilter({ datasetIds, filters, onFiltersChange }: SourceFil
                       const state = stateOf(filters, kind, value);
                       const Icon = state === "exclude" ? Ban : Check;
                       return (
-                        <CommandItem key={value} value={`${kind}:${value}`} onSelect={() => cycle(kind, value)} className="gap-2 text-xs">
+                        <CommandItem
+                          key={value}
+                          value={`${kind}:${value}`}
+                          onSelect={() => cycle(kind, value)}
+                          className="gap-2 text-xs"
+                        >
                           <span
                             className={cn(
                               "flex size-4 shrink-0 items-center justify-center rounded border",
-                              state ? "border-foreground/30 bg-secondary text-secondary-foreground" : "border-border text-transparent"
+                              state
+                                ? "border-foreground/30 bg-secondary text-secondary-foreground"
+                                : "border-border text-transparent"
                             )}
                           >
                             <Icon className="size-3" />
                           </span>
                           <span className="flex-1 truncate">{sourceLabel(value)}</span>
-                          <span className="text-[11px] tabular-nums text-muted-foreground">{fileCount.toLocaleString()}</span>
+                          <span className="text-[11px] tabular-nums text-muted-foreground">
+                            {fileCount.toLocaleString()}
+                          </span>
                         </CommandItem>
                       );
                     })}

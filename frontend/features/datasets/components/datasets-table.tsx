@@ -1,11 +1,7 @@
 "use client";
 
 import { DataTable } from "@/components/data-table/data-table";
-import type {
-  DataTableColumn,
-  DataTableFilters,
-  DataTableSortOrder,
-} from "@/components/data-table/types";
+import type { DataTableColumn, DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
 import { DatasetAdminActions } from "@/features/datasets/components/dataset-admin-actions";
 import { DatasetLock } from "@/features/datasets/components/dataset-lock";
 import type { DatasetSummary } from "@/features/datasets/types";

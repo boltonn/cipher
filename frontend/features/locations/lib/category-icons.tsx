@@ -241,7 +241,7 @@ export function LocationPin({
       className={cn(
         "flex items-center justify-center rounded-full border-2 border-white",
         "shadow-[0_1px_4px_rgba(0,0,0,0.55)]",
-        className,
+        className
       )}
       style={{ width: size, height: size, backgroundColor: colorFor(field, value) }}
     >

@@ -28,9 +28,9 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
   return (
     <div className="space-y-2">
       <p className="text-[11px] text-muted-foreground">
-        How the evidence refers to {entity.displayName}. Resolving a name points its mentions here; it doesn&apos;t
-        make it an alias. Add real alternate names (a full name, a nickname) — not typos, a bare surname, or
-        greetings. Click a name to review its hits; <b>Unresolve</b> sends a wrong one back to the Resolve queue.
+        How the evidence refers to {entity.displayName}. Resolving a name points its mentions here; it doesn&apos;t make
+        it an alias. Add real alternate names (a full name, a nickname) — not typos, a bare surname, or greetings. Click
+        a name to review its hits; <b>Unresolve</b> sends a wrong one back to the Resolve queue.
       </p>
       <ul className="divide-y divide-border/60 rounded-lg border border-border">
         {names.map((name) => (

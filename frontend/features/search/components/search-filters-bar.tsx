@@ -13,20 +13,9 @@ import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-met
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import { useEntity } from "@/features/entities/hooks/use-entities";
 import { SELECTOR_TYPE_LABELS } from "@/features/entities/types";
-import type {
-  MentionProvenance,
-  SelectorType,
-} from "@/features/entities/types";
+import type { MentionProvenance, SelectorType } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
-import {
-  Ban,
-  ChevronDown,
-  ExternalLink,
-  FileText,
-  Mail,
-  TextQuote,
-  X,
-} from "lucide-react";
+import { Ban, ChevronDown, ExternalLink, FileText, Mail, TextQuote, X } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import type { SearchFilters, SearchFiletypeGroup } from "../types";
@@ -62,8 +51,7 @@ const ENTITY_FILTERS: {
     key: "entityIds",
     label: "Mentions",
     placeholder: "Entity or text",
-    title:
-      "Files that mention every one of these -- an entity, or a mention value like an IP or a name",
+    title: "Files that mention every one of these -- an entity, or a mention value like an IP or a name",
   },
   {
     key: "sentFrom",
@@ -79,20 +67,10 @@ const ENTITY_FILTERS: {
   },
 ];
 
-function FilterGroup({
-  label,
-  title,
-  children,
-}: {
-  label: string;
-  title?: string;
-  children: ReactNode;
-}) {
+function FilterGroup({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5" title={title}>
-      <span className="pr-0.5 text-[11px] font-medium text-muted-foreground/70">
-        {label}
-      </span>
+      <span className="pr-0.5 text-[11px] font-medium text-muted-foreground/70">{label}</span>
       {children}
     </div>
   );
@@ -104,13 +82,7 @@ export function EntityName({ entityId }: { entityId: string }) {
 }
 
 /** An entity filter chip; its menu opens the entity or marks it invalid (junk extractions like "1"). */
-function EntityChip({
-  entityId,
-  onRemove,
-}: {
-  entityId: string;
-  onRemove: () => void;
-}) {
+function EntityChip({ entityId, onRemove }: { entityId: string; onRemove: () => void }) {
   const { data: entity } = useEntity(entityId);
   const [isInvalidateOpen, setInvalidateOpen] = useState(false);
   const meta = entity ? ENTITY_TYPE_META[entity.entityType] : undefined;
@@ -129,18 +101,14 @@ function EntityChip({
               <ExternalLink className="h-3.5 w-3.5" /> Open entity
             </Link>
           </DropdownMenuItem>
-          {entity &&
-            (entity.entityType !== "person" || entity.isProvisional) && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => setInvalidateOpen(true)}
-                >
-                  <Ban className="h-3.5 w-3.5" /> Mark invalid…
-                </DropdownMenuItem>
-              </>
-            )}
+          {entity && (entity.entityType !== "person" || entity.isProvisional) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={() => setInvalidateOpen(true)}>
+                <Ban className="h-3.5 w-3.5" /> Mark invalid…
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <button
@@ -195,20 +163,11 @@ const MENTION_WHERE: {
 ];
 
 export function mentionWhere(provenance: MentionProvenance[] | undefined) {
-  return (
-    MENTION_WHERE.find((w) => w.provenance?.join() === provenance?.join()) ??
-    MENTION_WHERE[0]
-  );
+  return MENTION_WHERE.find((w) => w.provenance?.join() === provenance?.join()) ?? MENTION_WHERE[0];
 }
 
 /** A mention-value filter chip -- every mention of the value, resolved to an entity or not. */
-function MentionValueChip({
-  value,
-  onRemove,
-}: {
-  value: string;
-  onRemove: () => void;
-}) {
+function MentionValueChip({ value, onRemove }: { value: string; onRemove: () => void }) {
   return (
     <span className="flex h-7 items-center gap-1.5 rounded-md border border-dashed border-annotation/50 bg-annotation/10 pl-2 text-xs font-medium text-annotation">
       <TextQuote className="h-3 w-3 shrink-0" />
@@ -226,11 +185,7 @@ function MentionValueChip({
 }
 
 /** Type, entity-mention, sender/recipient, date and from-the-data filters -- all compose with every search mode (and an empty-query browse). */
-export function SearchFiltersBar({
-  datasetIds,
-  filters,
-  onFiltersChange,
-}: SearchFiltersBarProps) {
+export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: SearchFiltersBarProps) {
   const selectorType = filters.selectorTypes?.[0] as SelectorType | undefined;
   const setIds = (key: EntityFilterKey, next: string[]) =>
     onFiltersChange({ ...filters, [key]: next.length ? next : undefined });
@@ -250,9 +205,7 @@ export function SearchFiltersBar({
             <button
               key={label}
               type="button"
-              onClick={() =>
-                onFiltersChange({ ...filters, filetypeGroup: value })
-              }
+              onClick={() => onFiltersChange({ ...filters, filetypeGroup: value })}
               className={cn(
                 "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
                 filters.filetypeGroup === value
@@ -288,11 +241,7 @@ export function SearchFiltersBar({
                 <MentionValueChip
                   key={value}
                   value={value}
-                  onRemove={() =>
-                    setMentionValues(
-                      mentionValues.filter((other) => other !== value)
-                    )
-                  }
+                  onRemove={() => setMentionValues(mentionValues.filter((other) => other !== value))}
                 />
               ))}
             {key === "entityIds" && mentionValues.length > 0 && (
@@ -335,9 +284,7 @@ export function SearchFiltersBar({
               onSelect={(id) => !ids.includes(id) && setIds(key, [...ids, id])}
               onSelectText={
                 key === "entityIds"
-                  ? (text) =>
-                      !mentionValues.includes(text) &&
-                      setMentionValues([...mentionValues, text])
+                  ? (text) => !mentionValues.includes(text) && setMentionValues([...mentionValues, text])
                   : undefined
               }
             />
@@ -350,23 +297,13 @@ export function SearchFiltersBar({
           placeholder="Any date"
           className="h-7 w-52"
           value={{ from: filters.dateFrom, to: filters.dateTo }}
-          onChange={({ from, to }) =>
-            onFiltersChange({ ...filters, dateFrom: from, dateTo: to })
-          }
+          onChange={({ from, to }) => onFiltersChange({ ...filters, dateFrom: from, dateTo: to })}
         />
       </FilterGroup>
 
-      <LanguageFilter
-        datasetIds={datasetIds}
-        filters={filters}
-        onFiltersChange={onFiltersChange}
-      />
+      <LanguageFilter datasetIds={datasetIds} filters={filters} onFiltersChange={onFiltersChange} />
 
-      <SourceFilter
-        datasetIds={datasetIds}
-        filters={filters}
-        onFiltersChange={onFiltersChange}
-      />
+      <SourceFilter datasetIds={datasetIds} filters={filters} onFiltersChange={onFiltersChange} />
 
       {selectorType && (
         <FilterGroup label="Selector">
@@ -375,9 +312,7 @@ export function SearchFiltersBar({
             <button
               type="button"
               aria-label="Remove filter"
-              onClick={() =>
-                onFiltersChange({ ...filters, selectorTypes: undefined })
-              }
+              onClick={() => onFiltersChange({ ...filters, selectorTypes: undefined })}
               className="rounded-sm hover:bg-foreground/10"
             >
               <X className="h-3 w-3" />

@@ -1,10 +1,7 @@
 "use client";
 
 import { CopyableId } from "@/components/copyable-id";
-import {
-  useElementWidth,
-  useInlineThumbnailSidebar,
-} from "@/components/viewers/document-viewer-sidebar";
+import { useElementWidth, useInlineThumbnailSidebar } from "@/components/viewers/document-viewer-sidebar";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
@@ -18,7 +15,21 @@ import { cn } from "@/lib/utils";
 import { useChunkTranslations } from "@/features/translation/api";
 import { TranslatedFilePreview } from "@/features/translation/components/translated-file-preview";
 import { TranslatedFileText } from "@/features/translation/components/translated-file-text";
-import { AlignLeft, ChevronLeft, ChevronRight, Eye, FileText, Info, Languages, Loader2, Maximize2, Minimize2, MousePointerClick, ScanText, Waypoints } from "lucide-react";
+import {
+  AlignLeft,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  FileText,
+  Info,
+  Languages,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  MousePointerClick,
+  ScanText,
+  Waypoints,
+} from "lucide-react";
 import { useState } from "react";
 import { matchTerms } from "../highlight";
 import type { SearchChunk, SearchMode } from "../types";
@@ -110,9 +121,7 @@ export function PreviewPane({
         </div>
         <div>
           <p className="text-sm font-medium text-foreground">Nothing selected</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Pick a result on the left to read it here.
-          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Pick a result on the left to read it here.</p>
         </div>
         <ul className="space-y-1.5 text-left text-[11px] text-muted-foreground">
           <li className="flex items-center gap-2">
@@ -169,11 +178,7 @@ export function PreviewPane({
           title={isExpanded ? "Show results list" : "Expand preview"}
           className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
         >
-          {isExpanded ? (
-            <Minimize2 className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-          )}
+          {isExpanded ? <Minimize2 className="h-3.5 w-3.5 shrink-0" /> : <Maximize2 className="h-3.5 w-3.5 shrink-0" />}
         </button>
       )}
     </>
@@ -297,11 +302,7 @@ export function PreviewPane({
         <MetadataView file={browserItem} />
       ) : inEnglish && fileViewMode === "preview" ? (
         <div className="min-h-0 flex-1">
-          <TranslatedFilePreview
-            file={browserItem}
-            hasEmailHtml={!!email?.html}
-            focusOffset={chunk?.startOffset}
-          />
+          <TranslatedFilePreview file={browserItem} hasEmailHtml={!!email?.html} focusOffset={chunk?.startOffset} />
         </div>
       ) : inEnglish ? (
         <div className="min-h-0 flex-1 overflow-auto">
@@ -333,7 +334,7 @@ export function PreviewPane({
             table={table}
             isTableLoading={isTableLoading}
             sidebarFitsInline={sidebarFitsInline}
-            searchQuery={searchMode === "semantic" ? undefined : query ?? undefined}
+            searchQuery={searchMode === "semantic" ? undefined : (query ?? undefined)}
             pageBlocks={
               showBlocks && blocks.length
                 ? {
@@ -378,9 +379,7 @@ function MetadataView({ file }: { file: FileBrowserItem }) {
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className="mx-auto max-w-2xl">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-white">
-            {file.filename}
-          </span>
+          <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-white">{file.filename}</span>
           <span className="shrink-0 rounded border border-primary/20 bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary">
             {file.filetype.toUpperCase()}
           </span>

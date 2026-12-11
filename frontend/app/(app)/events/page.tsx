@@ -11,33 +11,14 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
-import {
-  useEvents,
-  useEventsCalendar,
-  useMarkEventsInvalid,
-} from "@/features/events/api";
+import { useEvents, useEventsCalendar, useMarkEventsInvalid } from "@/features/events/api";
 import { EventDetailSheet } from "@/features/events/components/event-detail-sheet";
 import { EventFiltersBar } from "@/features/events/components/event-filters";
-import {
-  EventsCalendar,
-  monthGridRange,
-} from "@/features/events/components/events-calendar";
+import { EventsCalendar, monthGridRange } from "@/features/events/components/events-calendar";
 import { EventsTable } from "@/features/events/components/events-table";
-import {
-  EMPTY_EVENT_FILTERS,
-  type EventFilters,
-  type EventSortField,
-  type SortOrder,
-} from "@/features/events/types";
+import { EMPTY_EVENT_FILTERS, type EventFilters, type EventSortField, type SortOrder } from "@/features/events/types";
 import { startOfMonth } from "date-fns";
-import {
-  CalendarDays,
-  CalendarRange,
-  Search,
-  Table2,
-  Trash2,
-  X,
-} from "lucide-react";
+import { CalendarDays, CalendarRange, Search, Table2, Trash2, X } from "lucide-react";
 import { readHandoff } from "@/features/global-search/handoff";
 import { useState } from "react";
 
@@ -96,11 +77,7 @@ export default function EventsPage() {
   }
 
   const changeSort = (by: EventSortField) => {
-    setSort((prev) =>
-      prev.by === by
-        ? { by, order: prev.order === "asc" ? "desc" : "asc" }
-        : { by, order: "asc" }
-    );
+    setSort((prev) => (prev.by === by ? { by, order: prev.order === "asc" ? "desc" : "asc" } : { by, order: "asc" }));
     resetPage();
   };
 
@@ -125,11 +102,7 @@ export default function EventsPage() {
     <div className="relative mx-auto max-w-400 px-6 pb-20">
       <PageHeader
         eyebrow="Events"
-        value={
-          listQuery.data
-            ? `${total.toLocaleString()} ${total === 1 ? "event" : "events"}`
-            : undefined
-        }
+        value={listQuery.data ? `${total.toLocaleString()} ${total === 1 ? "event" : "events"}` : undefined}
         icon={<CalendarDays size={13} className="text-primary/70" />}
         actions={
           <DatasetSelect
@@ -144,11 +117,7 @@ export default function EventsPage() {
       />
 
       <div className="mt-4">
-        <Tabs
-          value={view}
-          onValueChange={(v) => setView(v as "calendar" | "table")}
-          className="gap-4"
-        >
+        <Tabs value={view} onValueChange={(v) => setView(v as "calendar" | "table")} className="gap-4">
           <div className="flex items-center gap-2">
             <div className="flex-1">
               <SearchBarShell
@@ -222,9 +191,7 @@ export default function EventsPage() {
               <>
                 {checkedIds.size > 0 && (
                   <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-[11px]">
-                    <b className="text-foreground">
-                      {checkedIds.size.toLocaleString()} selected
-                    </b>
+                    <b className="text-foreground">{checkedIds.size.toLocaleString()} selected</b>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -280,10 +247,7 @@ export default function EventsPage() {
         </Tabs>
       </div>
 
-      <EventDetailSheet
-        eventId={selectedId}
-        onOpenChange={(open) => !open && setSelectedId(null)}
-      />
+      <EventDetailSheet eventId={selectedId} onOpenChange={(open) => !open && setSelectedId(null)} />
     </div>
   );
 }

@@ -28,18 +28,15 @@ export const RESOLUTION_FEATURE_META: Record<string, FeatureMeta> = {
   },
   nameExact: {
     label: "name exact",
-    blurb:
-      "The two names are identical once case, accents, and punctuation are normalised.",
+    blurb: "The two names are identical once case, accents, and punctuation are normalised.",
   },
   nameTranslit: {
     label: "name transliterated",
-    blurb:
-      "The names match after romanising both to the Latin alphabet — e.g. «Иван Петров» and “Ivan Petrov”.",
+    blurb: "The names match after romanising both to the Latin alphabet — e.g. «Иван Петров» and “Ivan Petrov”.",
   },
   namePhonetic: {
     label: "sounds like",
-    blurb:
-      "The names don't match as text but sound the same — e.g. a typo like “Priya Wexly” for “Priya Wexley”.",
+    blurb: "The names don't match as text but sound the same — e.g. a typo like “Priya Wexly” for “Priya Wexley”.",
   },
   nameTrigram: {
     label: "name similar",
@@ -54,8 +51,7 @@ export const RESOLUTION_FEATURE_META: Record<string, FeatureMeta> = {
   },
   attributeAgreement: {
     label: "attributes",
-    blurb:
-      "A shared date of birth, employer, or nationality. A date-of-birth mismatch vetoes the match.",
+    blurb: "A shared date of birth, employer, or nationality. A date-of-birth mismatch vetoes the match.",
     veto: true,
   },
   coMentionPrior: {

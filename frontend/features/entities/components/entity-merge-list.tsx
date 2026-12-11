@@ -10,11 +10,7 @@ import {
   usePromoteEntity,
   useResolveMatch,
 } from "@/features/entities/hooks/use-entity-matches";
-import type {
-  Entity,
-  EntityMatch,
-  EntityType,
-} from "@/features/entities/types";
+import type { Entity, EntityMatch, EntityType } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { ArrowRight, Ban, BadgeCheck, GitMerge, X } from "lucide-react";
 import Link from "next/link";
@@ -37,13 +33,10 @@ export function EntityMergePanel({ entity }: { entity: Entity }) {
       <div className="rounded-lg border border-annotation/30 bg-annotation/[0.04] p-3">
         <p className="flex items-center gap-2 text-xs font-medium">
           <GitMerge size={13} className="text-annotation" />
-          {pending.length > 0
-            ? "This looks like an existing entity"
-            : "Auto-created entity"}
+          {pending.length > 0 ? "This looks like an existing entity" : "Auto-created entity"}
         </p>
         <p className="mt-1 text-[11px] text-muted-foreground">
-          The resolver created this entity because no canonical match was found
-          at the time.{" "}
+          The resolver created this entity because no canonical match was found at the time.{" "}
           {pending.length > 0
             ? "Merge it into the existing one (its name becomes an alias), or verify it if it's someone new."
             : "Verify it if it's a real, distinct entity."}
@@ -107,11 +100,7 @@ function StubActions({
       >
         <Ban size={11} /> Not an entity
       </Button>
-      <InvalidateEntityDialog
-        entity={entity}
-        open={invalidating}
-        onOpenChange={setInvalidating}
-      />
+      <InvalidateEntityDialog entity={entity} open={invalidating} onOpenChange={setInvalidating} />
     </span>
   );
 }
@@ -127,9 +116,7 @@ function MergeCandidateRow({
   onMerge: () => void;
   onKeep: () => void;
 }) {
-  const meta = match.entityType
-    ? ENTITY_TYPE_META[match.entityType as EntityType]
-    : undefined;
+  const meta = match.entityType ? ENTITY_TYPE_META[match.entityType as EntityType] : undefined;
   const Icon = meta?.Icon;
   const href =
     match.entityType === "person" && match.entityPersonId
@@ -144,11 +131,7 @@ function MergeCandidateRow({
       <div className="flex items-center gap-2 text-xs">
         <ArrowRight size={12} className="shrink-0 text-muted-foreground" />
         {Icon && <Icon size={13} className={cn("shrink-0", meta?.textClass)} />}
-        <Link
-          href={href}
-          className="truncate font-medium hover:underline"
-          title="Open this entity"
-        >
+        <Link href={href} className="truncate font-medium hover:underline" title="Open this entity">
           {match.entityName ?? match.entityId.slice(0, 8)}
         </Link>
         <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground/70">
@@ -174,12 +157,7 @@ function MergeCandidateRow({
       )}
 
       <div className="mt-2 flex items-center gap-1.5">
-        <Button
-          size="sm"
-          disabled={disabled}
-          onClick={onMerge}
-          className="h-6 gap-1 px-2 text-[11px]"
-        >
+        <Button size="sm" disabled={disabled} onClick={onMerge} className="h-6 gap-1 px-2 text-[11px]">
           <GitMerge size={11} /> Merge into this
         </Button>
         <Button

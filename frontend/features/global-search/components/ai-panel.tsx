@@ -58,7 +58,9 @@ export function AiPanel({ overview, onApply }: AiPanelProps) {
   }
   if (isError) {
     return layout.isQuestion ? (
-      <p className="text-xs text-muted-foreground">The AI answer is unavailable right now; the results below are unaffected.</p>
+      <p className="text-xs text-muted-foreground">
+        The AI answer is unavailable right now; the results below are unaffected.
+      </p>
     ) : null;
   }
   const nameChoices = assist.nameChoices ?? [];

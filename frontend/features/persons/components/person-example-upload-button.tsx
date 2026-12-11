@@ -75,7 +75,7 @@ export function PersonExampleUploadButton({
         className={className}
         style={style}
       >
-        {isBusy ? busyIcon ?? <Loader2 size={16} className="animate-spin" /> : children}
+        {isBusy ? (busyIcon ?? <Loader2 size={16} className="animate-spin" />) : children}
       </button>
       <input
         ref={fileInputRef}

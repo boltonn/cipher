@@ -66,13 +66,7 @@ export function MapControls() {
   return (
     <TooltipProvider delayDuration={300}>
       <ButtonGroup orientation="vertical" aria-label="Map display" className="rounded-lg shadow-md">
-        <OptionMenu
-          label="Basemap"
-          icon={Layers}
-          options={MAP_STYLES}
-          value={styleId}
-          onChange={setStyleId}
-        />
+        <OptionMenu label="Basemap" icon={Layers} options={MAP_STYLES} value={styleId} onChange={setStyleId} />
         <OptionMenu
           label="Colour points by"
           icon={Palette}

@@ -39,14 +39,7 @@ import {
 } from "@/features/persons/hooks/use-persons";
 import { Person, PersonMergeSuggestion } from "@/features/persons/types";
 import { cn } from "@/lib/utils";
-import {
-  AlertTriangle,
-  ArrowLeftRight,
-  ArrowRight,
-  Loader2,
-  Sparkles,
-  UserRound,
-} from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, ArrowRight, Loader2, Sparkles, UserRound } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -59,30 +52,18 @@ interface MergePersonDialogProps {
   onMerged?: (keptId: string) => void;
 }
 
-export function MergePersonDialog({
-  person,
-  isOpen,
-  onOpenChange,
-  onMerged,
-}: MergePersonDialogProps) {
+export function MergePersonDialog({ person, isOpen, onOpenChange, onMerged }: MergePersonDialogProps) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">
-            Merge Person
-          </DialogTitle>
+          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Merge Person</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Fold two records of the same person into one. Use the swap button to
-            choose which record is kept; the other is deleted.
+            Fold two records of the same person into one. Use the swap button to choose which record is kept; the other
+            is deleted.
           </DialogDescription>
         </DialogHeader>
-        <MergePersonForm
-          key={String(isOpen)}
-          person={person}
-          onDone={() => onOpenChange(false)}
-          onMerged={onMerged}
-        />
+        <MergePersonForm key={String(isOpen)} person={person} onDone={() => onOpenChange(false)} onMerged={onMerged} />
       </DialogContent>
     </Dialog>
   );
@@ -119,9 +100,7 @@ function PersonPreview({
     <div
       className={cn(
         "flex flex-1 flex-col items-center gap-2 rounded-xl border p-3 text-center",
-        tone === "remove"
-          ? "border-destructive/30 bg-destructive/5"
-          : "border-primary/30 bg-primary/5"
+        tone === "remove" ? "border-destructive/30 bg-destructive/5" : "border-primary/30 bg-primary/5"
       )}
     >
       <span
@@ -134,13 +113,9 @@ function PersonPreview({
       </span>
       <PersonAvatar person={person} size="lg" />
       <div className="min-w-0 w-full">
-        <p className="truncate text-sm font-semibold text-foreground">
-          {person.name || "Unnamed"}
-        </p>
+        <p className="truncate text-sm font-semibold text-foreground">{person.name || "Unnamed"}</p>
         {person.aliases && person.aliases.length > 0 && (
-          <p className="truncate text-[11px] text-muted-foreground">
-            aka {person.aliases.join(", ")}
-          </p>
+          <p className="truncate text-[11px] text-muted-foreground">aka {person.aliases.join(", ")}</p>
         )}
       </div>
       <FaceStrip personId={person.id} />
@@ -170,12 +145,8 @@ function SuggestionChip({
       )}
     >
       <PersonAvatar person={suggestion} size="sm" className="shrink-0" />
-      <span className="max-w-32 truncate font-medium">
-        {suggestion.name || "Unnamed"}
-      </span>
-      <span className="font-mono text-[11px] text-annotation">
-        {Math.round(suggestion.similarityScore * 100)}%
-      </span>
+      <span className="max-w-32 truncate font-medium">{suggestion.name || "Unnamed"}</span>
+      <span className="font-mono text-[11px] text-annotation">{Math.round(suggestion.similarityScore * 100)}%</span>
     </button>
   );
 }
@@ -229,9 +200,7 @@ function MergePersonForm({
           toast.success(
             `Merged into ${keptName} — ${result.facesMoved} face${
               result.facesMoved === 1 ? "" : "s"
-            }, ${result.relationshipsMoved} connection${
-              result.relationshipsMoved === 1 ? "" : "s"
-            } moved`
+            }, ${result.relationshipsMoved} connection${result.relationshipsMoved === 1 ? "" : "s"} moved`
           );
         },
       }
@@ -261,9 +230,7 @@ function MergePersonForm({
         )}
 
         <div className="space-y-1.5">
-          <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">
-            Person to merge in
-          </Label>
+          <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Person to merge in</Label>
           <PersonPicker
             value={sourceId}
             valueName={sourcePreview?.name}
@@ -277,8 +244,7 @@ function MergePersonForm({
               value={idInput}
               onChange={(e) => setIdInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && idInput.trim())
-                  setSourceId(idInput.trim());
+                if (e.key === "Enter" && idInput.trim()) setSourceId(idInput.trim());
               }}
               placeholder="…or paste a person ID"
               className="h-8 bg-muted/40 border-border text-xs font-mono"
@@ -298,9 +264,7 @@ function MergePersonForm({
 
         {samePerson && (
           <Alert variant="destructive">
-            <AlertDescription>
-              Pick a different person than this one.
-            </AlertDescription>
+            <AlertDescription>Pick a different person than this one.</AlertDescription>
           </Alert>
         )}
 
@@ -337,52 +301,32 @@ function MergePersonForm({
           <PersonPreview person={hasSource ? kept : person} tone="keep" />
         </div>
 
-        {hasSource && (
-          <MergeConflictChoices
-            people={merging}
-            choices={choices}
-            onChange={setChoices}
-          />
-        )}
+        {hasSource && <MergeConflictChoices people={merging} choices={choices} onChange={setChoices} />}
 
         <Alert className="border-annotation/30 bg-annotation/5">
           <AlertTriangle size={14} className="text-annotation" />
           <AlertDescription className="text-[11px] leading-relaxed text-muted-foreground">
-            Faces, pending matches, event roles, comments, mentions and
-            connections move onto{" "}
-            <span className="text-foreground">{keptName}</span>. Moved faces
-            lose their exemplar (representative / primary) flags — re-pick them
-            afterward. This cannot be undone.
+            Faces, pending matches, event roles, comments, mentions and connections move onto{" "}
+            <span className="text-foreground">{keptName}</span>. Moved faces lose their exemplar (representative /
+            primary) flags — re-pick them afterward. This cannot be undone.
           </AlertDescription>
         </Alert>
 
         {merge.isError && (
           <Alert variant="destructive">
-            <AlertDescription>
-              {(merge.error as Error)?.message || "Failed to merge person"}
-            </AlertDescription>
+            <AlertDescription>{(merge.error as Error)?.message || "Failed to merge person"}</AlertDescription>
           </Alert>
         )}
       </div>
 
       <DialogFooter>
-        <Button
-          variant="ghost"
-          onClick={onDone}
-          className="text-muted-foreground"
-        >
+        <Button variant="ghost" onClick={onDone} className="text-muted-foreground">
           Cancel
         </Button>
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button
-              disabled={!canMerge || merge.isPending}
-              variant="destructive"
-              className="gap-2"
-            >
-              {merge.isPending && (
-                <Loader2 size={14} className="animate-spin" />
-              )}
+            <Button disabled={!canMerge || merge.isPending} variant="destructive" className="gap-2">
+              {merge.isPending && <Loader2 size={14} className="animate-spin" />}
               Merge…
             </Button>
           </AlertDialogTrigger>
@@ -392,21 +336,14 @@ function MergePersonForm({
                 Merge {removedName} into {keptName}?
               </AlertDialogTitle>
               <AlertDialogDescription>
-                The{" "}
-                <span className="font-medium text-foreground">
-                  {removedName}
-                </span>{" "}
-                record is permanently deleted. Its faces, pending matches, event
-                roles, comments, mentions and connections move onto {keptName}.
-                This can&apos;t be undone.
+                The <span className="font-medium text-foreground">{removedName}</span> record is permanently deleted.
+                Its faces, pending matches, event roles, comments, mentions and connections move onto {keptName}. This
+                can&apos;t be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={runMerge}
-                className="bg-destructive text-white hover:bg-destructive/90"
-              >
+              <AlertDialogAction onClick={runMerge} className="bg-destructive text-white hover:bg-destructive/90">
                 Merge &amp; delete
               </AlertDialogAction>
             </AlertDialogFooter>

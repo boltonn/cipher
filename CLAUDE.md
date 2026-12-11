@@ -16,7 +16,7 @@ at run time, never hardcoded. Machine paths (`/home/<user>/...`) are config, not
 
 
 
-## Python backend (cipher)
+## Python backend (backend/)
 
 This is a UV workspace monorepo for a AI/ML based data triage platform.
 
@@ -29,7 +29,8 @@ analytics/     # ML analytics services (each independently deployable)
   pykreuzberg/ # Rust-based text extraction & OCR
   pyparse/     # Email/document parsing (eml, msg, vcf, docx, prd, etc.)
   setfitcv/    # Image embedding and classification via CLIP
-backend/       # FastAPI REST API (entry: cipher-serve)
+api/           # FastAPI REST API (entry: cipher-serve)
+scripts/       # dev scripts; benchmarks/ = evals and timing runs (analytic-specific scripts live in analytics/<name>/scripts)
 packages/
   cipher-orchestration # Combining analytics applied to data ingestion into a datastore with CLI utilities
   cipher-datastores/  # DB layer: PostgreSQL (pgvector) + Elasticsearch
@@ -57,7 +58,7 @@ packages/
 * if you need to test a new feature with fake data always create a new dataset and name appropriately
 * keep code brief
 
-## Frontend (cipher-frontend)
+## Frontend (frontend/)
 
 This a NextJS for triaging the data.
 
@@ -66,7 +67,6 @@ This a NextJS for triaging the data.
 ```bash
 app/  # NextJS app layout with pages
 components/  # Core components used across the app
-backend/     # FastAPI REST API (entry: cipher-serve)
 features/    # feature based layout where everything aligns with a specific view or schema (commonly aligns with core package schema)
   datasets/     # Dataset (ie. example of a feature)
     components/    # Dataset specific components
