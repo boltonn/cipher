@@ -31,6 +31,7 @@ image-heads = ["setfitcv[train]"]
 exif-location = ["setfitcv"]
 face-detection = ["face[cuda]"]
 plate-detection = ["pyalpr[cuda]", "pyselectors"]
+identity-documents = ["pyiddoc", "pyocr[indra]", "setfitcv"]
 contact-extraction = ["pyparse[contacts]"]
 event-extraction = ["pyparse"]
 gliner = ["pygliner"]
@@ -38,8 +39,9 @@ nerd = ["nerd"]
 table-mapping = ["pytabular"]
 graph-analytics = ["pygraph"]
 graph-store = ["cipher-datastores[neo4j]"]
-language-detection = ["lingua-language-detector"]
-translation = ["lingua-language-detector", "pyvllm", "pyparse[layout]"]
+language-detection = ["fasttext-wheel"]
+language-detection-lingua = ["lingua-language-detector"]
+translation = ["fasttext-wheel", "pyvllm", "pyparse[layout]"]
 # Everything at once (a full dev / all-in-one box).
 cli = ["cipher-orchestration[staging,archive-extraction,text-extraction,ocr,text-embedding,image-embedding,face-detection,contact-extraction,event-extraction,language-detection,translation]"]
 ner = ["cipher-orchestration[gliner,nerd]"]
@@ -65,6 +67,7 @@ pytabular = { workspace = true }
 pygraph = { workspace = true }
 pyprompt = { workspace = true }
 pyocr = { workspace = true }
+pyiddoc = { workspace = true }
 pyvllm = { workspace = true }
 pygliner = { workspace = true }
 nerd = { workspace = true }

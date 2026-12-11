@@ -3,11 +3,11 @@ from cipher.schemas.content.email import MailingList, split_relayed_name
 
 def test_groups_io_list_post():
     found = MailingList.from_headers(
-        {"list-id": "<clevelandpark.groups.io>", "list-post": "<mailto:clevelandpark@groups.io>"}
+        {"list-id": "<oakhillpark.groups.io>", "list-post": "<mailto:oakhillpark@groups.io>"}
     )
     assert found is not None
-    assert found.address == "clevelandpark@groups.io"
-    assert found.key == "clevelandpark.groups.io"
+    assert found.address == "oakhillpark@groups.io"
+    assert found.key == "oakhillpark.groups.io"
 
 
 def test_google_group_from_list_id():
@@ -47,20 +47,21 @@ def test_github_notification_threads_are_not_lists():
         is None
     )
 
+
 def test_relayed_names():
-    assert split_relayed_name("Alex Haag via FXA Sports", address="mailer@leagueapps.com") == (
-        "Alex Haag",
-        "FXA Sports",
+    assert split_relayed_name("Jamie Keller via Tidewater Sports", address="mailer@leagueapps.com") == (
+        "Jamie Keller",
+        "Tidewater Sports",
     )
-    assert split_relayed_name("Martin Goodson (Meetup)", address="list@email.meetup.com") == (
-        "Martin Goodson",
+    assert split_relayed_name("Simon Ashby (Meetup)", address="list@email.meetup.com") == (
+        "Simon Ashby",
         "Meetup",
     )
     assert split_relayed_name("Ann Lee (Legal)", address="ann@firm.com") is None
     assert split_relayed_name("Amazon Web Services (AWS)", address="aws-news@amazon.com") is None
-    assert split_relayed_name("Liz Hughes (liz@gmail.com)", address="liz@gmail.com") is None
-    assert split_relayed_name("Adaire (no reply)", address="noreply@activebuilding.com") is None
-    assert split_relayed_name("Nick Bolton", address="nick@example.com") is None
+    assert split_relayed_name("Bea Norvik (bea@gmail.com)", address="bea@gmail.com") is None
+    assert split_relayed_name("Corvana (no reply)", address="noreply@activebuilding.com") is None
+    assert split_relayed_name("Greg Wexley", address="greg@example.com") is None
 
 
 def test_distribution_list_addresses():
@@ -70,4 +71,4 @@ def test_distribution_list_addresses():
     assert is_distribution_list_address("DL_Portland@corp.com")
     assert not is_distribution_list_address("dlee@corp.com")
     assert not is_distribution_list_address("handle-dl@corp.com")
-    assert not is_distribution_list_address("dl.landis@att.net")  # a person: Darl Landis
+    assert not is_distribution_list_address("dl.ferris@att.net")  # a person: Dana L. Ferris

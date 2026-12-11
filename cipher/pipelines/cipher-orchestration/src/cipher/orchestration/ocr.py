@@ -1,6 +1,7 @@
 """OCR workflow: image-based PDF pages and images -> `ExtractedText`, via a pyocr engine.
 
-jina-ocr-v1 (pyvllm's `ocr` model, GPU) by default, or Indra OCR in-process on CPU (`--engine indra`).
+Indra OCR in-process on CPU by default (keeps each text block's box: `ExtractedText.layout`), or
+jina-ocr-v1 (pyvllm's `ocr` model, GPU, text only) with `--engine jina`.
 
 Runs after `extract-text`. PDFs keep their xberg extraction for pages with a real
 text layer; only pages pdfium finds (near) empty, or with right-to-left text stored backwards
@@ -17,6 +18,7 @@ kept as the file's `tag_scores["has_text"]`, so the cut-off can be reviewed and 
 """
 
 import asyncio
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,6 +46,7 @@ from cipher.schemas.content.extraction import (
     PrechunkedSpan,
     TextExtractor,
 )
+from cipher.schemas.content.layout import PageBlock
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
 from cipher.utils.uri import local_copy
 
@@ -183,6 +186,26 @@ def _page_spans(page_texts: list[tuple[int, str]]) -> tuple[str, list[Prechunked
     return "\n\n".join(parts), spans
 
 
+def _locate_blocks(blocks: list[PageBlock], text: str, offset: int) -> list[PageBlock]:
+    """`blocks` with their offsets in the file's text: each found in its page's `text` (at `offset`) in order.
+
+    Whitespace may differ (the markdown joins a block's lines with spaces); a block not found (a table
+    rewritten as Markdown) keeps no offsets.
+    """
+    located, cursor = [], 0
+    for block in blocks:
+        words = block.text.split()
+        pattern = re.compile(r"\s+".join(re.escape(word) for word in words)) if words else None
+        match = pattern and (pattern.search(text, cursor) or pattern.search(text))
+        if match:
+            cursor = match.end()
+            block = block.model_copy(
+                update={"start_offset": offset + match.start(), "end_offset": offset + match.end()}
+            )
+        located.append(block)
+    return located
+
+
 def _native_page_texts(path: Path) -> dict[int, str]:
     """Per-page text from xberg itself, for the pages of a mixed PDF that weren't OCR'd."""
     from kreuzberg import ExtractionConfig, PageConfig, extract_file_sync
@@ -208,6 +231,15 @@ def build_ocr_extracted_text(
     content, spans = _page_spans(page_texts)
     if not content and existing is None:
         return None
+    span_by_page = {span.first_page: span for span in spans}
+    layout = [
+        block
+        for page in response.pages
+        if page.page_number in span_by_page
+        for block in _locate_blocks(
+            page.blocks, span_by_page[page.page_number].content, span_by_page[page.page_number].start_offset
+        )
+    ]
 
     base = existing.metadata if existing and isinstance(existing.metadata, DocumentMetadata) else None
     base = base or DocumentMetadata(filename=file_resource["filename"])
@@ -243,6 +275,7 @@ def build_ocr_extracted_text(
         extractor=TextExtractor.PYOCR,
         metadata=metadata,
         prechunked=spans or None,
+        layout=layout or None,
     )
 
 
@@ -283,6 +316,7 @@ def _copy_for(
         is_content_corrected=source.is_content_corrected,
         content_corrected_by=source.content_corrected_by,
         corrected_ranges=source.corrected_ranges,
+        layout=source.layout,
         metadata=source.metadata.model_copy(
             update={
                 "filename": file_resource["filename"],

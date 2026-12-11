@@ -6,7 +6,7 @@ from cipher.names.culture import Culture
 
 def test_identical():
     """Same string -> EXACT."""
-    assert compare_names("Nick Bolton", "Nick Bolton").level is Level.EXACT
+    assert compare_names("Greg Wexley", "Greg Wexley").level is Level.EXACT
 
 
 def test_folded_equal():
@@ -21,12 +21,12 @@ def test_cross_script_translit_equal():
 
 def test_nickname_same_surname():
     """Nickname + same surname -> STRONG."""
-    assert compare_names("Bob Bolton", "Robert Bolton").level is Level.STRONG
+    assert compare_names("Bob Wexley", "Robert Wexley").level is Level.STRONG
 
 
 def test_initial_same_surname():
     """Initial vs full given, same surname -> STRONG."""
-    assert compare_names("J. Bolton", "James Bolton").level is Level.STRONG
+    assert compare_names("J. Wexley", "James Wexley").level is Level.STRONG
 
 
 def test_patronymic_dropped_still_matches():
@@ -49,7 +49,7 @@ def test_hispanic_dropped_maternal_surname():
 
 def test_different_surname_and_given_is_conflict():
     """No component agrees -> CONFLICT (a hard veto)."""
-    assert compare_names("Nick Bolton", "Sarah Whitfield").level is Level.CONFLICT
+    assert compare_names("Greg Wexley", "Sarah Whitfield").level is Level.CONFLICT
 
 
 def test_same_given_different_surname_is_weak_not_conflict():
@@ -60,7 +60,7 @@ def test_same_given_different_surname_is_weak_not_conflict():
 
 def test_same_surname_different_given_is_moderate():
     """Same surname, different given (sibling?) -> MODERATE, surfaced not vetoed."""
-    c = compare_names("Nick Bolton", "Cathi Bolton")
+    c = compare_names("Greg Wexley", "Priya Wexley")
     assert c.level is Level.MODERATE
 
 
@@ -71,13 +71,13 @@ def test_missing_surname_one_side():
 
 
 def test_surname_initial_compatible():
-    """'Nick Bolton' vs 'Nick B': given exact + surname initial -> MODERATE, not differ/CONFLICT."""
-    c = compare_names("Nick Bolton", "Nick B")
+    """'Greg Wexley' vs 'Greg W': given exact + surname initial -> MODERATE, not differ/CONFLICT."""
+    c = compare_names("Greg Wexley", "Greg W")
     assert c.components["surname"] == "initial"
     assert c.level is Level.MODERATE
 
 
 def test_surname_initial_without_given_match_is_conflict():
-    """'Vivian Battle' vs 'Nick B': a lone initial is not a surname match -> CONFLICT."""
-    c = compare_names("Vivian Battle", "Nick B")
+    """'Hazel Pemberly' vs 'Greg W': a lone initial is not a surname match -> CONFLICT."""
+    c = compare_names("Hazel Pemberly", "Greg W")
     assert c.level is Level.CONFLICT

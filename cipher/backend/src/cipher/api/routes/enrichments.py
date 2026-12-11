@@ -225,9 +225,10 @@ def _from_run(dataset_id: str, enrichment_type: EnrichmentType, run) -> DatasetE
 
 
 async def _dataset_progress(
-    datastore, run_datastore, dataset_id: str, types: list[EnrichmentType]
+    datastore, run_datastore, dataset_id: str, types: list[EnrichmentType], *, stats: dict | None = None
 ) -> list[DatasetEnrichmentProgress]:
-    stats = await datastore.get_enrichment_stats(dataset_id=dataset_id)
+    if stats is None:
+        stats = await datastore.get_enrichment_stats(dataset_id=dataset_id)
     reasons = await datastore.get_skip_reasons(dataset_id=dataset_id)
     runs = await run_datastore.latest_for_dataset(dataset_id=dataset_id, enrichment_types=types)
     items = []
@@ -276,7 +277,11 @@ async def get_dataset_enrichment_progress(
     """Progress for every analytic that has run against `dataset_id`, in pipeline order (others appended)."""
     stats = await datastore.get_enrichment_stats(dataset_id=dataset_id)
     return await _dataset_progress(
-        datastore, run_datastore, dataset_id, [*PIPELINE_ORDER, *(t for t in stats if t not in PIPELINE_ORDER)]
+        datastore,
+        run_datastore,
+        dataset_id,
+        [*PIPELINE_ORDER, *(t for t in stats if t not in PIPELINE_ORDER)],
+        stats=stats,
     )
 
 

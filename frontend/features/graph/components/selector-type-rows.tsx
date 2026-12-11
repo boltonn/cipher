@@ -37,6 +37,7 @@ const SELECTOR_TYPE_ICON: Record<SelectorType, LucideIcon> = {
   socialHandle: AtSign,
   cryptoAddress: Bitcoin,
   licensePlate: Car,
+  drivingLicence: IdCard,
   domain: Globe,
 };
 

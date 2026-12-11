@@ -24,7 +24,7 @@ export const RESOLUTION_FEATURE_META: Record<string, FeatureMeta> = {
   addressName: {
     label: "address spells name",
     blurb:
-      "An email address on one side spells the other side's name — “nbolton04@” for Nick Bolton. Spelling someone else's name (“cbolton@”) counts against, softly: family mailboxes are shared.",
+      "An email address on one side spells the other side's name — “gwexley04@” for Greg Wexley. Spelling someone else's name (“pwexley@”) counts against, softly: family mailboxes are shared.",
   },
   nameExact: {
     label: "name exact",
@@ -39,7 +39,7 @@ export const RESOLUTION_FEATURE_META: Record<string, FeatureMeta> = {
   namePhonetic: {
     label: "sounds like",
     blurb:
-      "The names don't match as text but sound the same — e.g. a typo like “Cathi Boltn” for “Cathi Bolton”.",
+      "The names don't match as text but sound the same — e.g. a typo like “Priya Wexly” for “Priya Wexley”.",
   },
   nameTrigram: {
     label: "name similar",

@@ -32,6 +32,7 @@ from cipher.datastores.postgres.repositories.file import PostgresFileRepository
 from cipher.datastores.postgres.repositories.graph import PostgresGraphRepository
 from cipher.datastores.postgres.repositories.graph_analytics import PostgresGraphAnalyticsRepository
 from cipher.datastores.postgres.repositories.group import PostgresGroupRepository
+from cipher.datastores.postgres.repositories.identity_document import PostgresIdentityDocumentRepository
 from cipher.datastores.postgres.repositories.image import PostgresImageRepository
 from cipher.datastores.postgres.repositories.location import PostgresLocationRepository
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
@@ -308,6 +309,12 @@ async def get_table_mapping_repository() -> AsyncGenerator[PostgresTableMappingR
         yield PostgresTableMappingRepository(session=session)
 
 
+async def get_identity_document_repository() -> AsyncGenerator[PostgresIdentityDocumentRepository, None]:
+    """Dependency injector for PostgresIdentityDocumentRepository."""
+    async with get_session() as session:
+        yield PostgresIdentityDocumentRepository(session=session)
+
+
 async def get_translation_repository() -> AsyncGenerator[PostgresTranslationRepository, None]:
     """Dependency injector for PostgresTranslationRepository."""
     async with get_session() as session:
@@ -346,6 +353,7 @@ EntityMatchDatastoreDep = Annotated[PostgresEntityMatchRepository, Depends(get_e
 EventDatastoreDep = Annotated[PostgresEventRepository, Depends(get_event_repository)]
 TagDatastoreDep = Annotated[PostgresTagRepository, Depends(get_tag_repository)]
 TableMappingDatastoreDep = Annotated[PostgresTableMappingRepository, Depends(get_table_mapping_repository)]
+IdentityDocumentDatastoreDep = Annotated[PostgresIdentityDocumentRepository, Depends(get_identity_document_repository)]
 
 
 def image_similarity_params_form(

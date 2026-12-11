@@ -11,7 +11,7 @@ from importlib.resources import files
 
 from cipher.names.normalize import fold
 
-__all__ = ["canonical_forms", "share_nickname_root"]
+__all__ = ["canonical_forms", "is_short_form", "known_given_names", "share_nickname_root"]
 
 
 @cache
@@ -42,3 +42,15 @@ def canonical_forms(given: str, *, language: str | None = None) -> frozenset[str
 def share_nickname_root(a: str, *, b: str, language: str | None = None) -> bool:
     """True when two given names resolve to an overlapping set of formal names."""
     return bool(canonical_forms(a, language=language) & canonical_forms(b, language=language))
+
+
+@cache
+def known_given_names() -> frozenset[str]:
+    """Every given name in the nickname table, short and formal (folded): `bob`, `robert`, `sasha`."""
+    return frozenset(_table()) | frozenset(name for formals in _table().values() for name in formals)
+
+
+def is_short_form(given: str) -> bool:
+    """Is `given` a short form of another given name (`nick` of `nicholas`), not a formal name itself?"""
+    key = fold(given)
+    return bool(key) and key in _table() and key not in _table()[key]

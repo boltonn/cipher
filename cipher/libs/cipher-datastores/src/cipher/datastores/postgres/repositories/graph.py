@@ -53,6 +53,27 @@ from cipher.schemas.graph.ontology import (
 _MAX_DEPTH = 3
 _ACTOR_TYPES = (EntityType.PERSON, EntityType.ORGANIZATION)
 _EDGE_INSERT_CHUNK = 2000
+# Name/address pairs from email headers, minus labels a sender stamped on several addresses
+# in one email (a list all named "AC Crusaders"); `is_sender` = the address sent it.
+_HEADER_EVIDENCE_SQL = """
+WITH slot AS (
+    SELECT n.file_id, m.entity_id AS address_id, n.surface_text AS name, n.entity_id AS resolved_id,
+           split_part(n.field_path, '[', 1) = 'header.from' AS is_sender
+    FROM mention n
+    JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path
+        AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL
+    WHERE n.dataset_id = :dataset_id AND n.field_path LIKE 'header.%' AND n.selector_type IS NULL
+),
+list_label AS (
+    SELECT file_id, lower(name) AS name FROM slot GROUP BY 1, 2 HAVING count(DISTINCT address_id) > 1
+)
+SELECT s.address_id, addr.display_name AS address, s.name, s.resolved_id, s.is_sender,
+       count(DISTINCT s.file_id) AS emails
+FROM slot s
+JOIN entity addr ON addr.id = s.address_id
+WHERE NOT EXISTS (SELECT 1 FROM list_label l WHERE l.file_id = s.file_id AND l.name = lower(s.name))
+GROUP BY 1, 2, 3, 4, 5
+"""
 
 # A pair of already-identified people sharing a single photo is a weak signal;
 # an `appears_in_photo_with` edge between two verified faces is only kept once
@@ -697,15 +718,7 @@ class PostgresGraphRepository(GraphRepository):
         # Email headers: one pairing proves little -- decide from all of an address's evidence.
         evidence_rows = (
             await self.session.execute(
-                text(
-                    "SELECT m.entity_id AS address_id, addr.display_name AS address, n.surface_text AS name, "
-                    "n.entity_id AS resolved_id, count(DISTINCT n.file_id) AS emails "
-                    "FROM mention n JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path "
-                    "AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL "
-                    "JOIN entity addr ON addr.id = m.entity_id "
-                    "WHERE n.dataset_id = :dataset_id AND n.field_path LIKE 'header.%' AND n.selector_type IS NULL "
-                    "GROUP BY 1, 2, 3, 4"
-                ),
+                text(_HEADER_EVIDENCE_SQL),
                 {"dataset_id": dataset_id},
             )
         ).all()

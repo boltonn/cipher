@@ -18,6 +18,7 @@ from pyprompt.schemas import (
     LlmEntityOutput,
     LlmEventOutput,
     LlmFileSummary,
+    LlmIdentityDocument,
     LlmSignatureOutput,
     LlmTableColumnsOutput,
 )
@@ -27,6 +28,7 @@ COLUMNS = "columns"
 ENTITIES = "entities"
 EVENTS = "events"
 EXTRACT = "extract"
+IDENTITY_DOCUMENT = "identity_document"
 SIGNATURE = "signature"
 SUMMARIZE = "summarize"
 TRANSLATE = "translate"
@@ -53,6 +55,9 @@ REGISTRY: dict[str, PromptPack] = {
     ENTITIES: PromptPack(task=ENTITIES, relative_path="entities/v1.md", output_model=LlmEntityOutput),
     EVENTS: PromptPack(task=EVENTS, relative_path="events/v1.md", output_model=LlmEventOutput),
     EXTRACT: PromptPack(task=EXTRACT, relative_path="extract/v1.md", output_model=LlmCombinedOutput),
+    IDENTITY_DOCUMENT: PromptPack(
+        task=IDENTITY_DOCUMENT, relative_path="identity_document/v1.md", output_model=LlmIdentityDocument
+    ),
     SIGNATURE: PromptPack(task=SIGNATURE, relative_path="signature/v1.md", output_model=LlmSignatureOutput),
     SUMMARIZE: PromptPack(task=SUMMARIZE, relative_path="summarize/v1.md", output_model=LlmFileSummary),
     TRANSLATE: PromptPack(task=TRANSLATE, relative_path="translate/v1.md", output_model=None, llm="translate"),

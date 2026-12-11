@@ -1,6 +1,6 @@
 """Name-level suggestions: signature / membership relationships whose names are not both settled yet.
 
-A signature says "Toby Jordan-Smith works at Lambda Labs Inc." long before either name
+A signature says "Nina Abbott-Reyes works at Lambda Labs Inc." long before either name
 is resolved to an entity -- most names wait in the Resolve queue. Rather than hide the
 relationship until then, it is offered per *name pair*, with what each name might be:
 the entity it already resolved to, the resolver's best guess, or the person who owns

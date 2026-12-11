@@ -31,7 +31,7 @@ _MAILBOX_SUFFIXES = (("no", "reply"), ("noreply",), ("do", "not", "reply"), ("do
 
 
 def _reading_order(value: str) -> str:
-    """`Strosser, Stephen` -> `Stephen Strosser` -- a person written surname first.
+    """`Lindqvist, Peter` -> `Peter Lindqvist` -- a person written surname first.
 
     Only `Surname, Given [Middle]` shapes: one comma, short sides, no legal form or state
     code after it (`Roku, Inc`, `Newark, NJ` stay as written).
@@ -49,7 +49,7 @@ def _reading_order(value: str) -> str:
 
 
 def _drop_affixes(words: str) -> str:
-    """`the paypal inc` -> `paypal`, `adaire no reply` -> `adaire`; never down to nothing."""
+    """`the paypal inc` -> `paypal`, `corvana no reply` -> `corvana`; never down to nothing."""
     tokens = words.split(" ")
     changed = True
     while changed:
@@ -72,14 +72,14 @@ def normalize_name(value: str) -> str:
     there relies on the name embedding. On top of that, every difference seen not
     to matter in real data is folded away:
 
-    * quotes and brackets anywhere, and a trailing possessive (`"Nick Bolton's"`)
+    * quotes and brackets anywhere, and a trailing possessive (`"Greg Wexley's"`)
     * punctuation and dash variants as word breaks (`Roku, Inc.`, `Asia-Pacific`, `7‐Eleven`, `Yahoo! Mail`)
     * spaced initials joined (`J. K. Rowling` = `J.K. Rowling` = `JK Rowling`)
     * apostrophe glyphs (`O’Reilly` = `O'Reilly`), spacing around `&`
     * invisible format characters and symbols (`Indigo® Mastercard®`, emoji)
     * a trailing legal form or mailbox label and a leading `the` or title (`The PayPal, Inc.` =
-      `PayPal`, `Adaire (no reply)` = `Adaire`, `Mr. Bolton` = `Bolton`)
-    * a person written surname first (`Strosser, Stephen` = `Stephen Strosser`)
+      `PayPal`, `Corvana (no reply)` = `Corvana`, `Mr. Wexley` = `Wexley`)
+    * a person written surname first (`Lindqvist, Peter` = `Peter Lindqvist`)
 
     The key is the resolution unit: everything sharing it is one name, whatever its type.
     """

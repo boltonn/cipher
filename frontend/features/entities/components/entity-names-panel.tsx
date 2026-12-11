@@ -11,7 +11,7 @@ import Link from "next/link";
 /**
  * The names the evidence uses for an entity -- every resolved name group -- next to its
  * curated aliases. Resolving a name points its mentions here but doesn't make it an alias:
- * a typo ("Nick BI"), a bare surname, or "friend" can resolve to Nick without being his
+ * a typo ("Greg BI"), a bare surname, or "friend" can resolve to Greg without being his
  * name. Add only the real alternate names as aliases. Each name links to its hits in search;
  * Unresolve sends a wrong one back to the Resolve queue.
  */

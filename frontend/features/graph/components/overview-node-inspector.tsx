@@ -67,8 +67,10 @@ export function OverviewNodeInspector({
     },
     {
       label: "Importance",
-      value: `#${importanceRank.toLocaleString()}`,
-      hint: `of ${nodeCount.toLocaleString()}`,
+      value: importanceRank ? `#${importanceRank.toLocaleString()}` : "–",
+      hint: importanceRank
+        ? `of ${nodeCount.toLocaleString()} in its community`
+        : "outside this community",
     },
     {
       label: "Bridging",

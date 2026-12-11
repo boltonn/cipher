@@ -8,7 +8,7 @@ read again with context on both sides: a cut placed at a wrong boundary guess
 ("Dr. | Smith") still can't truncate an entity.
 """
 
-# a sentence ends at one of these followed by whitespace (not the "." in megan.e.flick@gmail.com) ...
+# a sentence ends at one of these followed by whitespace (not the "." in diane.k.moyer@gmail.com) ...
 _SENTENCE_END = frozenset(".!?;؟।…")
 # ... or at full-width CJK punctuation, which no space follows
 _CJK_SENTENCE_END = frozenset("。！？；")

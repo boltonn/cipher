@@ -111,8 +111,8 @@ _DEFAULT_WEIGHTS: dict[str, dict[str, float]] = {
     # family mailboxes, role accounts) -- keep it below the level where it alone
     # saturates the score, so a name signal still moves the ranking.
     "selector_overlap": {"exact": 6.0, "none": 0.0},
-    # An email address that spells the name (`nbolton04@` / Nick Bolton) -- or spells someone
-    # else's (`cbolton@` / Nick Bolton). Soft both ways: family mailboxes are shared.
+    # An email address that spells the name (`gwexley04@` / Greg Wexley) -- or spells someone
+    # else's (`pwexley@` / Greg Wexley). Soft both ways: family mailboxes are shared.
     "address_name": {"strong": 2.0, "none": 0.0, "weak": -1.5},
     "type_agreement": {"exact": 0.5, "none": 0.0, "conflict": -30.0},
     "name_exact": {"exact": 4.5, "none": 0.0},
@@ -163,7 +163,7 @@ class EntityResolutionConfig(BaseModel):
         ge=0,
         le=1,
         description="Score ceiling for a candidate with no name evidence at all (only a shared "
-        "address, co-mention, ...) -- 'friend <nbolton04@...>' stays a suggestion, not a near-certain one.",
+        "address, co-mention, ...) -- 'friend <gwexley04@...>' stays a suggestion, not a near-certain one.",
     )
     require_name_agreement_for_auto: bool = Field(
         default=True,

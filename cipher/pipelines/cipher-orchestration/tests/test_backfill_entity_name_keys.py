@@ -6,9 +6,9 @@ from cipher.schemas.graph.ontology import EntityType
 
 def test_person_gets_keyed():
     """A person entity yields blocking-key pairs from its display name."""
-    pairs = _pairs_for(EntityType.PERSON, "Nicholas Bolton", [])
-    assert ("folded", "nicholas bolton") in pairs
-    assert ("surname", "bolton") in pairs
+    pairs = _pairs_for(EntityType.PERSON, "Gregory Wexley", [])
+    assert ("folded", "gregory wexley") in pairs
+    assert ("surname", "wexley") in pairs
 
 
 def test_aliases_contribute_keys():

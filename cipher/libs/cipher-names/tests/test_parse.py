@@ -6,25 +6,25 @@ from cipher.names.parse import parse_name
 
 def test_western_first_last():
     """Generic western: first token given, last token surname."""
-    p = parse_name("Nicholas Bolton")
-    assert p.given == ("nicholas",)
-    assert p.primary_surname == "bolton"
+    p = parse_name("Gregory Wexley")
+    assert p.given == ("gregory",)
+    assert p.primary_surname == "wexley"
 
 
 def test_western_comma_form():
     """'Surname, Given' is reordered."""
-    p = parse_name("Bolton, Nicholas R.")
-    assert p.given_primary == "nicholas"
-    assert p.primary_surname == "bolton"
+    p = parse_name("Wexley, Gregory R.")
+    assert p.given_primary == "gregory"
+    assert p.primary_surname == "wexley"
 
 
 def test_western_honorific_and_suffix_stripped():
     """Honorific prefix and generational suffix are pulled off the body."""
-    p = parse_name("Dr. James Robert Bolton Jr.")
+    p = parse_name("Dr. James Robert Wexley Jr.")
     assert p.prefixes == ("dr",)
     assert p.suffixes == ("jr",)
     assert p.given_primary == "james"
-    assert p.primary_surname == "bolton"
+    assert p.primary_surname == "wexley"
 
 
 def test_western_particle_joins_surname_zone():

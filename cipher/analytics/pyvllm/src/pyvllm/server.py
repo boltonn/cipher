@@ -25,7 +25,7 @@ STATE_DIR = Path.home() / ".local" / "state" / "pyvllm"
 STARTUP_TIMEOUT_SECONDS = 900
 # Triton/FlashInfer JIT paths this box's toolchain can't build; and strict tool calling off: its
 # grammar only accepts arguments in schema order, silently cutting any the model writes out of order
-# (Qwen writes `date_from` before `query`). The tool-call parser itself reads any order.
+# (a model may write `date_from` before `query`). The tool-call parser itself reads any order.
 _VLLM_ENV = {
     "TRITON_ALLOW_NON_CONSTEXPR_GLOBALS": "1",
     "VLLM_USE_FLASHINFER_SAMPLER": "0",

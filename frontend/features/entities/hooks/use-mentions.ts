@@ -64,20 +64,6 @@ export function useValueResolvedEntities(
   });
 }
 
-/** Unresolved mentions in a dataset -- the review queue. */
-export function useUnresolvedMentions(datasetId: string | undefined) {
-  return useQuery({
-    queryKey: ["mentions", "unresolved", datasetId],
-    queryFn: () =>
-      mentionsService.list({
-        datasetId: datasetId as string,
-        resolved: false,
-        limit: 200,
-      }),
-    enabled: !!datasetId,
-  });
-}
-
 /** The Resolve queue: one row per unresolved name group, with its suggested resolutions. */
 export function useUnresolvedNameGroups(params: {
   datasetIds: string[];
@@ -112,11 +98,28 @@ export function useResolveNameGroup(onSuccess?: () => void) {
   });
 }
 
+/** Files of one unresolved name, for deciding per file. */
+export function useNameGroupFiles(
+  params: { datasetId: string; normalizedValue: string; page: number },
+  enabled: boolean
+) {
+  return useQuery({
+    queryKey: ["mentions", "name-group-files", params],
+    queryFn: () => mentionsService.listNameGroupFiles(params),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useDismissNameGroup(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
     meta: KNOWLEDGE_MUTATION,
-    mutationFn: (vars: { datasetId: string; normalizedValue: string }) =>
+    mutationFn: (vars: {
+      datasetId: string;
+      normalizedValue: string;
+      fileIds?: string[];
+    }) =>
       mentionsService.dismissNameGroup(vars),
     onSuccess: () => {
       invalidate();

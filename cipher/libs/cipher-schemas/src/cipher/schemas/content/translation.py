@@ -19,6 +19,18 @@ from cipher.schemas._base.base import BaseModel, StrEnum
 DEFAULT_TARGET_LANGUAGE = "en"
 
 
+class LanguageDetector(StrEnum):
+    """Which model `cipher detect-language` and translation read a text's language with.
+
+    `fasttext` (default) is fastText lid.176 kept to a fixed set of languages, unknown below 0.5 confidence:
+    on CIPHER chunks 0.3% of English or textless chunks came out as another language, against 5% for lingua,
+    and it is several times faster per core. `lingua` is the n-gram detector used before.
+    """
+
+    FASTTEXT = "fasttext"
+    LINGUA = "lingua"
+
+
 class TranslationIssue(StrEnum):
     """An automatic check a translation still failed after its retry. None: it passed them all."""
 
@@ -105,6 +117,13 @@ class FileTranslation(BaseModel):
         return sum(segment.translation is None and segment.needs_translation for segment in self.segments)
 
 
+class FilePage(BaseModel):
+    """Which page of a PDF a passage is on (`/files/{id}/translation/page`): where its English view opens."""
+
+    page: int = Field(ge=1, description="1-indexed page")
+    page_count: int = Field(ge=1)
+
+
 class ChunkTranslationRequest(BaseModel):
     """Translate search hits (`POST /chunks/translate`)."""
 
@@ -116,11 +135,14 @@ class TranslationReviewItem(BaseModel):
     """A translation that failed a check, with its source text, for the review list."""
 
     text_source: str = Field(description="The segment's original text")
+    chunk_count: int = Field(
+        default=0, description="Search chunks that hold this passage (all fixed by one correction)"
+    )
     translation: Translation
 
 
 class TranslationReviewPage(BaseModel):
-    """A page of the review list (`GET /datasets/{id}/translations/review`), most issues first."""
+    """A page of the review list (`GET /datasets/{id}/translations/review`), most repeated first."""
 
     total: int
     page: int
@@ -132,21 +154,6 @@ class TranslationCorrection(BaseModel):
     """An analyst's fix for one translation (`PUT /translations/{id}`)."""
 
     text_translated: str = Field(min_length=1)
-
-
-class QueryTranslationRequest(BaseModel):
-    """Translate a search query into the languages of the datasets searched (`POST /search/query-translations`)."""
-
-    query: str = Field(min_length=1, max_length=500)
-    dataset_ids: list[str] = Field(default_factory=list, description="Empty = every dataset the user can access")
-    max_languages: int = Field(default=3, ge=1, le=5, description="The most common non-English languages, at most")
-
-
-class QueryTranslation(BaseModel):
-    """The query in one of the searched datasets' languages, to pass as a search's `query_variants`."""
-
-    language: str = Field(description="ISO 639-1")
-    text: str
 
 
 class TranslatedEmailBody(BaseModel):

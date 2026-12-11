@@ -5,7 +5,7 @@ from pyprompt.schemas import LlmCombinedOutput, LlmEventOutput
 
 _TWO_EVENTS = (
     '{"events":[{"title":"Flight to Paris","event_type":"travel","date_start":"2013-01-10",'
-    '"participants":[{"name":"Nick","role":"traveler"}]},'
+    '"participants":[{"name":"Greg","role":"traveler"}]},'
     '{"title":"Train to Nantes","event_type":"travel","date_start":"2013-01-12"}]}'
 )
 
@@ -22,7 +22,7 @@ def test_the_event_being_written_is_dropped_not_kept_half_done(cut_inside):
     cut = _TWO_EVENTS[: _TWO_EVENTS.rindex(cut_inside) + len(cut_inside)]
     events = _complete_prefix(LlmEventOutput, cut).events
     assert [e.title for e in events] == ["Flight to Paris"]
-    assert events[0].participants[0].name == "Nick"
+    assert events[0].participants[0].name == "Greg"
 
 
 def test_cut_inside_the_first_event_keeps_nothing():
@@ -32,11 +32,11 @@ def test_cut_inside_the_first_event_keeps_nothing():
 
 def test_earlier_sections_survive_a_cut_in_a_later_one():
     cut = (
-        '{"entities":[{"surface_text":"Nick","label":"person"}],"relations":[],'
+        '{"entities":[{"surface_text":"Greg","label":"person"}],"relations":[],'
         '"events":[{"title":"A","event_type":"travel"},{"title":"B'
     )
     output = _complete_prefix(LlmCombinedOutput, cut)
-    assert [e.surface_text for e in output.entities] == ["Nick"]
+    assert [e.surface_text for e in output.entities] == ["Greg"]
     assert [e.title for e in output.events] == ["A"]
 
 

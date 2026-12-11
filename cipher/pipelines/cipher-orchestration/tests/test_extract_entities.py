@@ -26,14 +26,14 @@ def test_to_mention_maps_org_span():
     assert m.extractor == "gliner"
 
 
-@pytest.mark.parametrize("written", ["Nick Bolton's", '"Nick Bolton"', "«Nick Bolton»", "'Nick Bolton’s'"])
+@pytest.mark.parametrize("written", ["Greg Wexley's", '"Greg Wexley"', "«Greg Wexley»", "'Greg Wexley’s'"])
 def test_to_mention_trims_quotes_and_possessive_into_one_name_group(written):
     content = f"met {written} today"
     span = EntitySpan(surface_text=written, label="person", start_offset=4, end_offset=4 + len(written), score=0.9)
     m = _to_mention(span, dataset_id="d", file_id="f", extracted_id="x", content=content, extractor="g", model="g")
     assert m is not None
-    assert m.surface_text == "Nick Bolton" == content[m.start_offset : m.end_offset]
-    assert m.normalized_value == "nick bolton"
+    assert m.surface_text == "Greg Wexley" == content[m.start_offset : m.end_offset]
+    assert m.normalized_value == "greg wexley"
 
 
 def test_to_mention_skips_selector_and_unknown_labels():
@@ -155,34 +155,34 @@ def test_rescan_keeps_entity_of_the_same_span():
     """A span re-found at the same offsets keeps its entity."""
     from cipher.orchestration.extract_entities import entity_inheritance
 
-    entity_for = entity_inheritance([_old(10, 21, "megan flick", "megan")], {})
-    assert entity_for(_new(10, 21, "megan flick")) == "megan"
+    entity_for = entity_inheritance([_old(10, 21, "diane moyer", "diane")], {})
+    assert entity_for(_new(10, 21, "diane moyer")) == "diane"
 
 
 def test_rescan_repairs_a_fragment_to_the_names_entity():
-    """`n Flick` (unresolved) and `Megan Flick` (resolved) become one whole `Megan Flick` on that entity."""
+    """`n Moyer` (unresolved) and `Diane Moyer` (resolved) become one whole `Diane Moyer` on that entity."""
     from cipher.orchestration.extract_entities import entity_inheritance
 
-    old = [_old(10, 21, "megan flick", "megan"), _old(54, 61, "n flick", None), _old(50, 61, "megan flick", "megan")]
+    old = [_old(10, 21, "diane moyer", "diane"), _old(54, 61, "e moyer", None), _old(50, 61, "diane moyer", "diane")]
     entity_for = entity_inheritance(old, {})
-    assert entity_for(_new(50, 61, "megan flick")) == "megan"
-    assert entity_for(_new(90, 101, "megan flick")) == "megan"  # same name elsewhere in the text
+    assert entity_for(_new(50, 61, "diane moyer")) == "diane"
+    assert entity_for(_new(90, 101, "diane moyer")) == "diane"  # same name elsewhere in the text
 
 
 def test_rescan_falls_back_to_dataset_wide_unambiguous_name():
     """A name new to this text takes the one entity it resolves to dataset-wide; type must match."""
     from cipher.orchestration.extract_entities import entity_inheritance
 
-    entity_for = entity_inheritance([], {("person", "liz hughes"): "liz"})
-    assert entity_for(_new(0, 10, "liz hughes")) == "liz"
-    assert entity_for(_new(0, 10, "liz hughes", entity_type="organization")) is None
-    assert entity_for(_new(0, 5, "dolce")) is None
+    entity_for = entity_inheritance([], {("person", "bea norvik"): "bea"})
+    assert entity_for(_new(0, 10, "bea norvik")) == "bea"
+    assert entity_for(_new(0, 10, "bea norvik", entity_type="organization")) is None
+    assert entity_for(_new(0, 5, "kinsale")) is None
 
 
 def test_address_stops_at_contact_lines():
     """An address span ends before the phone / email lines under it."""
     from cipher.orchestration.extract_entities import address_length
 
-    surface = "3141 Chestnut Street\n\nPhiladelphia, PA 19104\n\nTel: 215.895.2372"
-    assert surface[: address_length(surface)] == "3141 Chestnut Street\n\nPhiladelphia, PA 19104"
+    surface = "4820 Walnut Street\n\nPittsburgh, PA 15213\n\nTel: 412.555.0163"
+    assert surface[: address_length(surface)] == "4820 Walnut Street\n\nPittsburgh, PA 15213"
     assert address_length("Unter den Linden 77\n10117 Berlin") == len("Unter den Linden 77\n10117 Berlin")

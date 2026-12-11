@@ -169,22 +169,32 @@ def normalize_national_id(raw: str) -> str | None:
     return value or None
 
 
-def normalize_passport_mrz(raw: str) -> str | None:
-    """Re-lay a matched MRZ block into fixed-width lines joined by newlines."""
-    compact = re.sub(r"[^A-Z0-9<]", "", raw.upper())
-    for width in (44, 36, 30):
-        if len(compact) % width == 0 and len(compact) // width in (2, 3):
-            n = len(compact) // width
-            return "\n".join(compact[i * width : (i + 1) * width] for i in range(n))
-    return None
+def passport_number_from_mrz(raw: str) -> str | None:
+    """The document number of a passport MRZ (pyiddoc), only when its check digit passes; the MRZ is never the selector."""
+    from pyiddoc import MrzError, parse
+
+    try:
+        result = parse(raw.splitlines())
+    except MrzError:
+        return None
+    passed = {check.check for check in result.checks if check.is_valid}
+    if result.document_code[:1] != "P" or "document_number" not in passed or not result.document_number:
+        return None
+    return result.document_number
 
 
 def normalize_passport(raw: str) -> str | None:
-    """An MRZ block re-laid into fixed-width lines, or a passport number compacted (`45 06 123456` -> `4506123456`)."""
+    """A passport MRZ's checked document number, or a passport number compacted (`45 06 123456` -> `4506123456`)."""
     if "<" in raw:
-        return normalize_passport_mrz(raw)
+        return passport_number_from_mrz(raw)
     value = re.sub(r"[\s.\-№#]", "", raw).upper()
     return value if 6 <= len(value) <= 10 and value.isalnum() and any(c.isdigit() for c in value) else None
+
+
+def normalize_driving_licence(raw: str) -> str | None:
+    """Separators dropped, upper case (`D123-4567-8901` -> `D12345678901`)."""
+    value = re.sub(r"[\s.\-/№#]", "", raw).upper()
+    return value if value.isalnum() else None
 
 
 _PLATE_LOOKALIKES = str.maketrans("АВЕКМНОРСТУХ", "ABEKMHOPCTYX")
@@ -211,6 +221,7 @@ NORMALIZERS = {
     "bank_card": lambda raw, *, country=None, subtype=None: normalize_digits_only(raw),
     "passport": lambda raw, *, country=None, subtype=None: normalize_passport(raw),
     "license_plate": lambda raw, *, country=None, subtype=None: normalize_license_plate(raw),
+    "driving_licence": lambda raw, *, country=None, subtype=None: normalize_driving_licence(raw),
     "mac_address": lambda raw, *, country=None, subtype=None: normalize_mac_address(raw),
     "ip": lambda raw, *, country=None, subtype=None: normalize_ip(raw),
     "national_id": lambda raw, *, country=None, subtype=None: normalize_national_id(raw),

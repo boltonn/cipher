@@ -98,6 +98,7 @@ def scored_chunk(row: dict, meta: dict, score: float, mention_spans: list[Mentio
         is_summary=bool(row.get("is_summary")),
         generated_by=row.get("generated_by"),
         language=row.get("language"),
+        text_translated=row.get("text_translated"),
         date_created=row["date_created"],
         score=score,
         mention_spans=mention_spans,
@@ -196,9 +197,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 await self.session.execute(
                     sa_text(
                         f"CREATE INDEX {_BM25_INDEX} ON chunk USING bm25 "
-                        "(id, text, dataset_id, filetype_group, file_id, language) "
+                        "(id, text, text_translated, dataset_id, filetype_group, file_id, language) "
                         "WITH (key_field='id', text_fields='"
-                        '{"text": {"tokenizer": {"type": "icu"}}}\')'
+                        '{"text": {"tokenizer": {"type": "icu"}}, "text_translated": {"tokenizer": {"type": "icu"}}}\')'
                     )
                 )
                 await self.session.commit()
@@ -258,6 +259,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 # a re-embed keeps the detected language unless the text itself changed
                 "language=CASE WHEN chunk.text = EXCLUDED.text THEN COALESCE(EXCLUDED.language, chunk.language) "
                 "ELSE EXCLUDED.language END, "
+                # ... and its English (built from the old text otherwise; translation re-runs it)
+                "text_translated=CASE WHEN chunk.text = EXCLUDED.text THEN chunk.text_translated END, "
+                "translation_ids=CASE WHEN chunk.text = EXCLUDED.text THEN chunk.translation_ids ELSE '{}' END, "
                 "generated_by=EXCLUDED.generated_by, "
                 "date_content=EXCLUDED.date_content, "
                 "end_offset=EXCLUDED.end_offset, "
@@ -642,12 +646,15 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         return out
 
     def _keyword_predicate(self, p: dict, *, exact: bool) -> str:
-        """Words matched as typed: any of them (BM25-ranked), or all of them in order when `exact`."""
+        """Words matched as typed: any of them (BM25-ranked), or all of them in order when `exact`.
+
+        A chunk's English (`text_translated`) counts too, so an English query finds translated files;
+        under the core ranker it is part of `text_tsv`.
+        """
         if self.text_ranker == "pg_search":
             if exact:
-                return "c.text ### :kw"
-            p["kw_any"] = " ".join([p["kw"], *(p[key] for key in self._variant_keys)])
-            return "c.text ||| :kw_any"
+                return "(c.text ### :kw OR c.text_translated ### :kw)"
+            return "(c.text ||| :kw OR c.text_translated ||| :kw)"
         p["kw_tsq"] = p["kw"]
         return f"c.text_tsv @@ {self._tsquery(exact=exact)}"
 
@@ -656,15 +663,12 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             return "paradedb.score(c.id)"
         return f"ts_rank_cd(c.text_tsv, {self._tsquery(exact=exact)})"
 
-    def _tsquery(self, *, exact: bool) -> str:
-        """The query (and its translations, ORed) as a tsquery; variants use the `simple` config."""
-        query = (
+    @staticmethod
+    def _tsquery(*, exact: bool) -> str:
+        """The query as a tsquery in its language's config (`simple` when unknown)."""
+        return (
             f"{'phraseto' if exact else 'plainto'}_tsquery(coalesce(:kw_lang,'simple')::regconfig, unaccent(:kw_tsq))"
         )
-        variants = [] if exact else self._variant_keys
-        if not variants:
-            return query
-        return "(" + " || ".join([query, *(f"plainto_tsquery('simple', unaccent(:{key}))" for key in variants)]) + ")"
 
     async def _resolve_expand(self, q: RetrievalQuery) -> None:
         """Walk the graph from the seeds, then resolve to the files that involve the expansion.
@@ -770,10 +774,6 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         if has_text:
             p["kw"] = query.text.strip()
             p["kw_lang"] = query.query_language
-            variants = [] if query.exact_match else [v.strip() for v in query.text_variants if v.strip()]
-            for index, variant in enumerate(variants):
-                p[f"kw_v{index}"] = variant
-        self._variant_keys = sorted(key for key in p if key.startswith("kw_v"))
         if has_vec:
             p["qvec"] = str(list(query.embedding))  # pgvector accepts '[...]'::vector via asyncpg
         pool = max(_MIN_POOL, (query.offset + query.limit) * 10)
@@ -866,7 +866,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             f"WITH cand AS ({cand}), "
             f"refined AS (SELECT cand.id, cand.score FROM cand JOIN chunk c ON c.id = cand.id{refine_where}) "
             "SELECT c.id, c.dataset_id, c.file_id, c.sha256, c.duplicate_file_ids, c.filetype_group, "
-            "c.chunk_index, c.start_offset, c.end_offset, c.text, c.is_summary, c.generated_by, c.language, "
+            "c.chunk_index, c.start_offset, c.end_offset, c.text, c.text_translated, c.is_summary, c.generated_by, c.language, "
             "c.date_created, c.date_content, refined.score AS score "
             "FROM refined JOIN chunk c ON c.id = refined.id "
             "ORDER BY refined.score DESC"
@@ -987,7 +987,6 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.KEYWORD,
                 text=request.query,
-                text_variants=request.query_variants,
                 exact_match=request.exact_match,
                 filters=request.filters,
                 graph_expand=request.graph_expand,
@@ -1018,7 +1017,6 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.HYBRID,
                 text=request.query,
-                text_variants=request.query_variants,
                 embedding=list(request.embedding),
                 filters=request.filters,
                 graph_expand=request.graph_expand,

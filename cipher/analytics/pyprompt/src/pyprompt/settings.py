@@ -63,6 +63,11 @@ class Settings(BaseServiceSettings):
         "the enrichment is FAILED and retried on the next run instead",
         alias="PROMPT_CLIENT_RETRIES",
     )
+    max_identity_document_tokens: int = Field(
+        default=600,
+        gt=0,
+        description="Output cap for the identity_document pack: every field of one document is ~150-250 tokens",
+    )
     max_event_tokens: int = Field(
         default=4096,
         gt=0,
@@ -78,3 +83,7 @@ class Settings(BaseServiceSettings):
     )
 
     model_config = SettingsConfigDict(env_file=".env", env_nested_delimiter="__", protected_namespaces=[])
+
+    def llm_for(self, handle: str | None) -> LLMSettings:
+        """The model a pack runs on: its own `pack_llms` entry, else the default `llm`."""
+        return self.pack_llms.get(handle, self.llm) if handle else self.llm

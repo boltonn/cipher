@@ -3,7 +3,7 @@
 Per chunk, not per file: one email can be an English subject, a Russian body and an English
 footer. Feeds the search language filter, a file's language mix, and translation (only chunks in
 a known language other than English, or unknown text in another script, are sent to the model).
-CPU only (lingua), roughly a million characters a second.
+CPU only: fastText lid.176 by default, or lingua (`LanguageDetector`).
 """
 
 from collections import Counter
@@ -16,6 +16,7 @@ from tqdm import tqdm
 from cipher.datastores.postgres.repositories import PostgresEnrichmentRepository
 from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 from cipher.orchestration.language import detect_languages
+from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
     TEXT_NATIVE_GROUPS,
@@ -50,6 +51,7 @@ async def detect_language_workflow(
     filetype_groups: Sequence[str] = DEFAULT_FILETYPE_GROUPS[EnrichmentType.LANGUAGE_DETECTION],
     batch_size: int = 500,
     redetect: bool = False,
+    detector: LanguageDetector | None = None,
 ) -> dict[str, int]:
     """Detect the language of a dataset's chunks, file by file.
 
@@ -59,6 +61,7 @@ async def detect_language_workflow(
         filetype_groups: Which kinds of file to read.
         batch_size: Files per batch.
         redetect: Re-detect every file and chunk, not only new ones (after a detector change).
+        detector: Model to use; `LANGUAGE_DETECTOR` when not given.
     """
     enrichments = PostgresEnrichmentRepository(session=session)
     chunks = PostgresChunkRetrievalRepository(session=session)
@@ -76,7 +79,7 @@ async def detect_language_workflow(
             await enrichments.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
             await session.commit()
             rows = await chunks.texts_for_files([item.resource["id"] for item in batch], missing_language=not redetect)
-            detected = detect_languages([text for _, _, text in rows])
+            detected = detect_languages([text for _, _, text in rows], detector=detector)
             await chunks.set_languages(
                 {chunk_id: language for (_, chunk_id, _), language in zip(rows, detected, strict=False)}
             )

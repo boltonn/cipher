@@ -28,6 +28,7 @@ export const SELECTOR_TYPES = [
   "socialHandle",
   "cryptoAddress",
   "licensePlate",
+  "drivingLicence",
   "domain",
 ] as const;
 export type SelectorType = (typeof SELECTOR_TYPES)[number];
@@ -46,6 +47,7 @@ export const SELECTOR_TYPE_LABELS: Record<SelectorType, string> = {
   socialHandle: "Social handle",
   cryptoAddress: "Crypto address",
   licensePlate: "License plate",
+  drivingLicence: "Driving licence",
   domain: "Website",
 };
 
@@ -76,6 +78,7 @@ export const SELECTOR_SUBTYPES = [
   "ruSnils",
   "cnRic",
   "irCodeMelli",
+  "usSsn",
 ] as const;
 export type SelectorSubtype = (typeof SELECTOR_SUBTYPES)[number];
 
@@ -106,6 +109,7 @@ export const SELECTOR_SUBTYPE_TYPE: Record<SelectorSubtype, SelectorType> = {
   ruSnils: "nationalId",
   cnRic: "nationalId",
   irCodeMelli: "nationalId",
+  usSsn: "nationalId",
 };
 
 export const RELATIONSHIP_TYPES = [
@@ -720,6 +724,26 @@ export interface ResolveNameGroupPayload {
   /** attach to an existing entity; omit to create a new one from the name */
   entityId?: string;
   displayName?: string;
+  /** only the name's mentions in these files (decide per file); all files when omitted */
+  fileIds?: string[];
+}
+
+/** A resolved person named in the same file whose given name or surname is this one-word name. */
+export interface NamedPerson {
+  entityId: string;
+  displayName: string;
+}
+
+/** One file where an unresolved name appears -- the unit of a per-file decision. */
+export interface NameGroupFile {
+  fileId: string;
+  filename?: string | null;
+  mentionCount: number;
+  context?: string | null;
+  /** the name as written in `context` */
+  surface?: string | null;
+  /** full names in this file the one-word name could stand for */
+  namedPeople: NamedPerson[];
 }
 
 export interface NameGroupKey {
@@ -740,6 +764,7 @@ export type PaginatedEntitiesResponse = PaginatedResponse<EntityListItem>;
 export type PaginatedMentionsResponse = PaginatedResponse<Mention>;
 export type PaginatedUnresolvedNamesResponse =
   PaginatedResponse<UnresolvedNameGroup>;
+export type PaginatedNameGroupFilesResponse = PaginatedResponse<NameGroupFile>;
 export type PaginatedRelationshipsResponse =
   PaginatedResponse<EntityRelationship>;
 export type PaginatedRelatedEntitiesResponse = PaginatedResponse<RelatedEntity>;

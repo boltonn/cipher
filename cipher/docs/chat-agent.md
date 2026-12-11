@@ -63,14 +63,15 @@ stored: see [proposals/relevance-judgments.md](proposals/relevance-judgments.md)
 ## 4. Models and serving
 
 The server owns the model key (`LLM__*`); `GET /chat/config` lists selectable models and whether the
-server can run each without a client key. The default local model is pyvllm's `llm` (Qwen3.8-27B).
+server can run each without a client key. The default local model is pyvllm's `llm` (Gemma 4 E4B, the production model; Qwen was dropped 2026-12-10).
 
 Lessons that shaped the setup:
 
 - **vLLM strict tool calling must be off** in pyvllm's `llm` env. With it on, the `qwen_3_coder` grammar
   only accepts parameters in schema order; Qwen writes `date_from` before `query`, so `query` was silently
   cut and the agent looped on empty searches.
-- Thinking is on at medium effort with a 1k-token cap per step, and earlier turns' reasoning is not
+- Thinking is on with a 1k-token cap per step and Google's recommended sampling (temperature 1.0,
+  top_p 0.95, top_k 64), and earlier turns' reasoning is not
   re-sent (`provider.py`).
 - A context budget counts this turn's reasoning and compacts citations (`core.py` `fit_context`); the
   fixed prompt is ~6.4k tokens at the start of a conversation.

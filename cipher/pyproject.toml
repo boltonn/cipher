@@ -63,6 +63,7 @@ members = [
     "backend",
     "analytics/clir",
     "analytics/pyalpr",
+    "analytics/pyiddoc",
     "analytics/face",
     "analytics/filetyper",
     "analytics/nerd",

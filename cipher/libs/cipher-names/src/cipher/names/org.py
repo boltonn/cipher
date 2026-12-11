@@ -16,7 +16,7 @@ from cipher.names.normalize import fold, split_tokens
 from cipher.names.phonetic import phonetic_token
 from cipher.names.translit import to_latin
 
-__all__ = ["compare_org_names", "org_acronym", "org_core", "org_distinctive"]
+__all__ = ["compare_org_names", "has_legal_form", "org_acronym", "org_core", "org_distinctive"]
 
 _LEGAL_FORMS = frozenset(
     [
@@ -58,7 +58,7 @@ _LEGAL_FORMS = frozenset(
         "тов",
     ]
 )
-# mailbox decoration around a sender name: `Adaire (no reply)`, `Udemy - do not reply`
+# mailbox decoration around a sender name: `Corvana (no reply)`, `Udemy - do not reply`
 _MAILBOX_NOISE = frozenset(["no", "reply", "noreply", "donotreply", "do", "not"])
 # Words that appear in thousands of unrelated organization names -- agreement on these alone is not evidence.
 _GENERIC = frozenset(
@@ -178,6 +178,15 @@ def org_core(name: str) -> list[str]:
     return core or tokens
 
 
+def has_legal_form(name: str) -> bool:
+    """Does the name end in a legal form (`DoorDash, Inc`, `Acme GmbH`, `Acme Co. Ltd`)?
+
+    A single letter is an initial (`Gregory C Wexley`), never a legal form on its own.
+    """
+    tokens = split_tokens(fold(to_latin(name)))
+    return len(tokens) > 1 and any(len(t) > 1 and t in _LEGAL_FORMS for t in tokens[-2:])
+
+
 def _acronym(tokens: list[str]) -> str:
     return "".join(t[0] for t in tokens if t not in ("of", "and", "&", "the"))
 
@@ -206,7 +215,7 @@ def compare_org_names(a: str, b: str) -> NameComparison:
 
     * same core (legal form / `the` / `no reply` aside) -> EXACT
     * one is the acronym of the other (`AWS` / `Amazon Web Services`) -> STRONG
-    * one core contains the other's distinctive words (`Adaire` / `Adaire Leasing`) -> MODERATE
+    * one core contains the other's distinctive words (`Corvana` / `Corvana Leasing`) -> MODERATE
     * some distinctive word shared -> WEAK
     * distinctive words on both sides, none even similar -> CONFLICT (a different organization)
     """

@@ -3,7 +3,8 @@ NAME = pyvllm
 VLLM_VENV = .venv-vllm
 VLLM_VERSION ?= 0.30.0
 VLLM_CUDA ?= cu129
-LLM_MODEL ?= RedHatAI/Qwen3.8-27B-INT4
+LLM_MODEL ?= google/gemma-4-E4B-it
+LLM_DIR ?= $(HOME)/models/translation/gemma-4-E4B-it
 OCR_MODEL ?= jinaai/jina-ocr-v1
 
 # vLLM pins its own torch, so it lives in this analytic's own venv, outside uv.lock.
@@ -18,7 +19,7 @@ install:
 		--index-url https://download.pytorch.org/whl/$(VLLM_CUDA)
 
 download:
-	$(VLLM_VENV)/bin/hf download $(LLM_MODEL) --local-dir $(HOME)/models/$(LLM_MODEL)
+	$(VLLM_VENV)/bin/hf download $(LLM_MODEL) --local-dir $(LLM_DIR)
 	$(VLLM_VENV)/bin/hf download $(OCR_MODEL)
 
 up:

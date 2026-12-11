@@ -69,5 +69,7 @@ class ExtractedTextTable(Base):
     )
     # `[start, end)` stretches of `content` a person wrote; re-run extractors only add mentions there.
     corrected_ranges: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # OCR'd pages' text blocks with their boxes (`PageBlock`s); an analyst can fix a block's text or box.
+    layout: Mapped[list | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
 
     file: Mapped["FileTable"] = relationship(back_populates="extracted_text")

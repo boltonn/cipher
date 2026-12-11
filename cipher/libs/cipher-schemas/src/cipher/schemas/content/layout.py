@@ -9,6 +9,7 @@ Used by translation; the same read/write serves anything that rewrites a file's 
 from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel
+from cipher.schemas._base.detection import BoundingBox
 
 
 class SegmentAnchor(BaseModel):
@@ -17,7 +18,7 @@ class SegmentAnchor(BaseModel):
     path: str = Field(description="Format-specific locator, e.g. `word/document.xml#p17` or a DOM path")
     page: int | None = Field(default=None, description="1-based page, for paged formats")
     bbox: tuple[float, float, float, float] | None = Field(
-        default=None, description="(x0, y0, x1, y1) on the page in points, top-left origin"
+        default=None, description="(x0, y0, x1, y1) on the page in points (pixels for an image), top-left origin"
     )
 
 
@@ -34,3 +35,29 @@ class DocumentLayout(BaseModel):
 
     filetype: str
     segments: list[Segment] = Field(default_factory=list)
+
+
+class TextLine(BaseModel):
+    """One line of text read from a page image, with its box."""
+
+    text: str
+    box: BoundingBox = Field(description="Normalized to the page (0-1, top-left origin)")
+
+
+class PageBlock(BaseModel):
+    """A block of text where OCR found it on a page: a paragraph, heading, list, or a diagram label group.
+
+    Stored on the file's extracted text (`ExtractedText.layout`) so the page can be shown with its text
+    regions, a translation drawn in place, and an analyst can fix a block's text or box.
+    """
+
+    page: int = Field(description="1-indexed page (PDF page or image frame)")
+    label: str = Field(default="Text", description="The OCR engine's block type, e.g. Text, Section-Header, Table")
+    text: str = Field(description="The block's text as read, lines joined with newlines")
+    box: BoundingBox = Field(description="Normalized to the page (0-1, top-left origin)")
+    lines: list[TextLine] = Field(default_factory=list, description="The block's lines in reading order")
+    start_offset: int | None = Field(
+        default=None, description="Where the block's text starts in `ExtractedText.content`; None when not found"
+    )
+    end_offset: int | None = Field(default=None)
+    is_corrected: bool = Field(default=False, description="An analyst changed this block's text or box")

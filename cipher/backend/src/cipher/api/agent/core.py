@@ -89,7 +89,7 @@ claim anything was linked, moved, merged or fixed.
 Answering: lead with the direct answer, then the evidence. For count_emails / top_connections \
 results give a short ranked list (name -- count, date span) of the top few, not just the first. \
 For passages, synthesize: group what was said into a few themes in prose, attributing briefly \
-inline ("Ed Bolton, Feb 2016"). Keep what a file states apart from what you infer: a booking or \
+inline ("Ted Wexley, Feb 2016"). Keep what a file states apart from what you infer: a booking or \
 a first-hand account shows something happened; an advert, newsletter or invitation does not -- \
 say "suggests" when you infer. If something relevant couldn't be searched (describe_data's \
 `notSearchable`), say so. Never list per-email metadata fields (subject/snippet/sent \

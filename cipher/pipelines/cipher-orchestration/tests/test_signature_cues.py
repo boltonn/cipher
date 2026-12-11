@@ -30,7 +30,7 @@ def test_a_farewell_inside_a_sentence_is_not_one():
     "marker",
     [
         "On Tue, Jan 3, 2023 at 9:00 AM Rosa wrote:",
-        "Am 03.03.2025 um 09:00 schrieb Jonas Becker <j@x.de>:",
+        "Am 03.03.2025 um 09:00 schrieb Lukas Hoffmann <j@x.de>:",
         "Le 3 mars 2025 à 09:00, Quentin a écrit :",
         "El 3 mar 2025, Rosa escribió:",
         "-----Original Message-----",

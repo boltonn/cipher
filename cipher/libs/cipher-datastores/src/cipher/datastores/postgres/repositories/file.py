@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 
-from sqlalchemy import case, desc, distinct, func, literal, or_, select, tuple_, update
+from sqlalchemy import case, desc, distinct, func, literal, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -34,6 +34,36 @@ def _file_row(file: FileCreate) -> dict:
     row = file.model_dump(exclude={"compression"})
     row["compression"] = file.compression.model_dump(mode="json") if file.compression else None
     return row
+
+
+def _folder(path: str) -> str:
+    """`path` as a `file.folder_path` value (trailing slash; `/` for the root)."""
+    return "/" if path == "/" else path.rstrip("/") + "/"
+
+
+# Skip scan over (dataset_id, folder_path): each step jumps past every folder below the last child
+# found (`chr(1114111)` sorts after any character in C order), so a folder with a million files
+# below it costs one probe per child folder.
+_CHILD_FOLDERS_SQL = """
+WITH RECURSIVE child(name) AS (
+    SELECT split_part(substr(first, length(:prefix) + 1), '/', 1)
+    FROM (
+        SELECT min(folder_path) AS first FROM file
+        WHERE dataset_id = :dataset_id AND folder_path > :prefix AND folder_path < :prefix || chr(1114111)
+    ) s
+    WHERE first IS NOT NULL
+    UNION ALL
+    SELECT split_part(substr(next, length(:prefix) + 1), '/', 1)
+    FROM child c, LATERAL (
+        SELECT min(folder_path) AS next FROM file
+        WHERE dataset_id = :dataset_id
+          AND folder_path > :prefix || c.name || '/' || chr(1114111)
+          AND folder_path < :prefix || chr(1114111)
+    ) s
+    WHERE next IS NOT NULL
+)
+SELECT name FROM child
+"""
 
 
 def _is_file_at(dataset_id: str, path):  # noqa: ANN001, ANN202 -- SQL expressions
@@ -222,14 +252,8 @@ class PostgresFileRepository(FileRepository):
         """Count files in a dataset with optional path filtering and search."""
         stmt = select(func.count(FileTable.id)).where(FileTable.dataset_id == dataset_id)
 
-        # Directory-scoped counting
         if path is not None:
-            prefix = "/" if path == "/" else path.rstrip("/") + "/"
-            relative = func.substring(FileTable.path, func.length(prefix) + 1)
-            is_direct_child = func.strpos(relative, "/") == 0
-
-            stmt = stmt.where(FileTable.path.startswith(prefix, autoescape=True))
-            stmt = stmt.where(is_direct_child)
+            stmt = stmt.where(FileTable.folder_path == _folder(path))
 
         if query:
             stmt = stmt.where(FileTable.filename.ilike(contains_pattern(query)))
@@ -370,68 +394,26 @@ class PostgresFileRepository(FileRepository):
             total=total, page=1, limit=limit, data=[File.model_validate(row) for row in rows.scalars()]
         )
 
-    async def _count_folders(
-        self,
-        dataset_id: str,
-        path: str,
-    ) -> int:
-        """Count folders in a given path within a dataset."""
-        prefix = "/" if path == "/" else path.rstrip("/") + "/"
-
-        # Extract relative path from prefix
-        relative = func.substring(
-            FileTable.path,
-            func.length(prefix) + 1,
+    async def _child_folders(self, dataset_id: str, path: str) -> list[str]:
+        """Names of the folders directly in `path`, in C order, one index probe each (archives excluded)."""
+        prefix = _folder(path)
+        names = list(
+            (await self.session.execute(text(_CHILD_FOLDERS_SQL), {"dataset_id": dataset_id, "prefix": prefix}))
+            .scalars()
+            .all()
         )
-
-        # Get the first component (folder name)
-        folder_name = func.split_part(relative, "/", 1)
-
-        stmt = (
-            select(func.count(distinct(folder_name)))
-            .where(FileTable.dataset_id == dataset_id)
-            .where(FileTable.path.startswith(prefix, autoescape=True))
-            .where(func.strpos(relative, "/") > 0)  # Only paths with subfolders
-            .where(~_is_file_at(dataset_id, prefix + folder_name))  # an archive's members show under the archive
+        if not names:
+            return []
+        archives = set(
+            (
+                await self.session.execute(
+                    select(FileTable.path).where(
+                        FileTable.dataset_id == dataset_id, FileTable.path.in_([prefix + n for n in names])
+                    )
+                )
+            ).scalars()
         )
-
-        result = await self.session.execute(stmt)
-        return result.scalar_one()
-
-    async def _list_folders_slice(
-        self,
-        dataset_id: str,
-        path: str,
-        *,
-        offset: int,
-        limit: int,
-    ) -> list[str]:
-        """List a paginated slice of folders within a given path."""
-        prefix = "/" if path == "/" else path.rstrip("/") + "/"
-
-        # Extract relative path from prefix
-        relative = func.substring(
-            FileTable.path,
-            func.length(prefix) + 1,
-        )
-
-        # Get the first component (folder name)
-        folder_name = func.split_part(relative, "/", 1)
-
-        stmt = (
-            select(folder_name)
-            .where(FileTable.dataset_id == dataset_id)
-            .where(FileTable.path.startswith(prefix, autoescape=True))
-            .where(func.strpos(relative, "/") > 0)  # Only paths with subfolders
-            .where(~_is_file_at(dataset_id, prefix + folder_name))  # an archive's members show under the archive
-            .group_by(folder_name)
-            .order_by(folder_name.collate("C"))
-            .offset(offset)
-            .limit(limit)
-        )
-
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        return [n for n in names if prefix + n not in archives]  # an archive's members show under the archive
 
     async def _list_files_slice(
         self,
@@ -449,17 +431,8 @@ class PostgresFileRepository(FileRepository):
         """List files in a dataset, optionally scoped to a directory."""
         stmt = select(FileTable).where(FileTable.dataset_id == dataset_id)
 
-        # Directory-scoped listing (direct children only)
         if path is not None:
-            prefix = "/" if path == "/" else path.rstrip("/") + "/"
-
-            relative = func.substring(
-                FileTable.path,
-                func.length(prefix) + 1,
-            )
-
-            stmt = stmt.where(FileTable.path.startswith(prefix, autoescape=True))
-            stmt = stmt.where(func.strpos(relative, "/") == 0)  # No subdirectories
+            stmt = stmt.where(FileTable.folder_path == _folder(path))
 
         if query:
             stmt = stmt.where(FileTable.filename.ilike(contains_pattern(query)))
@@ -541,19 +514,13 @@ class PostgresFileRepository(FileRepository):
             )
 
         # Directory listing (folders + files)
-        folder_count = await self._count_folders(dataset_id, req.path)
+        child_folders = await self._child_folders(dataset_id, req.path)
+        folder_count = len(child_folders)
 
         # 1️⃣ Folders
         if offset < folder_count:
-            folder_limit = min(req.limit, folder_count - offset)
-
-            folders = await self._list_folders_slice(
-                dataset_id,
-                req.path,
-                offset=offset,
-                limit=folder_limit,
-            )
-
+            folders = child_folders[offset : offset + req.limit]
+            folder_limit = len(folders)
             entries.extend(folder_browser_item(path=req.path, name=name) for name in folders)
         else:
             folder_limit = 0

@@ -1,7 +1,5 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import {
   Popover,
   PopoverContent,
@@ -13,7 +11,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { EmailSignatureButton } from "@/features/email-signatures/components/email-signature-button";
-import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { EmailBase, MeaningfulHashSource, QuotedBlock } from "../types";
@@ -29,11 +26,6 @@ const MATCHED_BY: Record<MeaningfulHashSource, string> = {
     "the same sender, To and Cc addresses, send time, subject and opening text (it has no Message-ID)",
 };
 
-const VIEWS = [
-  { value: "html", label: "HTML" },
-  { value: "plain", label: "Plain text" },
-] as const;
-
 interface EmailViewerProps {
   email: EmailBase;
   /** The email's file id: shows its conversation beside the message. */
@@ -45,10 +37,9 @@ interface EmailViewerProps {
 }
 
 /**
- * Defaults to the rendered HTML view but lets the user switch to plain text,
- * which renders no iframe/images at all -- useful when offline or on a slow
- * connection, since the HTML view will otherwise sit there trying (and
- * failing) to load every remote image the email references.
+ * The email as sent (its HTML). Plain text is shown instead when it has no HTML part, or to highlight a
+ * cited passage (the HTML renders in a sandboxed iframe the page can't scroll or mark). The words
+ * themselves, with search marks and entities, are the viewer's Text view.
  */
 export function EmailViewer({
   email,
@@ -115,31 +106,6 @@ export function EmailViewer({
             </p>
             <div className="flex shrink-0 items-center gap-2">
               {fileId && <EmailSignatureButton fileId={fileId} />}
-              {email.html && (
-                <ButtonGroup className="shrink-0">
-                  {VIEWS.map((option) => (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      aria-pressed={view === option.value}
-                      onClick={() => {
-                        setView(option.value);
-                        setOpenAttachmentId(null);
-                      }}
-                      className={cn(
-                        "h-7 border-border px-2 text-xs",
-                        view === option.value
-                          ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
-                          : "bg-muted/40 text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      {option.label}
-                    </Button>
-                  ))}
-                </ButtonGroup>
-              )}
             </div>
           </div>
           <p>

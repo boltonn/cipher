@@ -1,6 +1,6 @@
 """Name-suggestion reads the API serves, independent of the backend that stores them.
 
-A signature says "Toby Jordan-Smith works at Lambda Labs Inc." long before either name is resolved
+A signature says "Nina Abbott-Reyes works at Lambda Labs Inc." long before either name is resolved
 to an entity. The relationship is offered per *name pair*, with what each name might be: the entity
 it resolved to, the resolver's best guess, or the person who owns the sending address. Each backend
 fetches the rows; `assemble_suggestions` turns them into suggestions, so both shape them identically.

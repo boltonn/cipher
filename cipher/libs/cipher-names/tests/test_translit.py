@@ -10,7 +10,7 @@ def test_backend_is_known():
 
 def test_ascii_passthrough():
     """Already-Latin input is only lowercased."""
-    assert to_latin("Nick Bolton") == "nick bolton"
+    assert to_latin("Greg Wexley") == "greg wexley"
 
 
 def test_cyrillic():

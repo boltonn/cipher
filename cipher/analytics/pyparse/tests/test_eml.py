@@ -191,27 +191,27 @@ def test_rtf_body_wrapping_html_is_unwrapped():
     r"""Outlook's RTF bodies usually wrap HTML (`\fromhtml1`); the HTML comes back, RTF-only markup doesn't."""
     rtf = (
         rb"{\rtf1\ansi\ansicpg1252\fromhtml1 {\fonttbl{\f0 Arial;}}"
-        rb"{\*\htmltag19 <html>}{\*\htmltag64 <p>}\htmlrtf {\htmlrtf0 Caf\'e9 with Megan\htmlrtf }\htmlrtf0"
+        rb"{\*\htmltag19 <html>}{\*\htmltag64 <p>}\htmlrtf {\htmlrtf0 Caf\'e9 with Diane\htmlrtf }\htmlrtf0"
         rb"{\*\htmltag72 </p>}{\*\htmltag27 </html>}}"
     )
-    assert rtf_to_text(rtf) == "<html><p>Café with Megan</p></html>"
+    assert rtf_to_text(rtf) == "<html><p>Café with Diane</p></html>"
 
 
 def test_plain_rtf_body_is_read_as_text():
     """Control words, font tables and unicode escapes resolve to plain text with line breaks."""
-    rtf = rb"{\rtf1\ansi{\fonttbl{\f0 Calibri;}}\f0 Hello Nick,\par See you \u8212? soon.\par}"
-    assert rtf_to_text(rtf) == "Hello Nick,\nSee you — soon.\n"
+    rtf = rb"{\rtf1\ansi{\fonttbl{\f0 Calibri;}}\f0 Hello Greg,\par See you \u8212? soon.\par}"
+    assert rtf_to_text(rtf) == "Hello Greg,\nSee you — soon.\n"
 
 
 def test_inbox_and_sent_copies_share_a_meaningful_hash_without_message_id():
     """Without a Message-ID, copies match on sender, To/Cc, date, subject and text -- not Bcc, links or tags."""
     sent = (
-        b"From: Megan <megan@x.com>\r\nTo: nick@y.com, ed@z.com\r\nBcc: boss@x.com\r\n"
+        b"From: Diane <diane@x.com>\r\nTo: greg@y.com, ed@z.com\r\nBcc: boss@x.com\r\n"
         b"Date: Mon, 21 Jul 2025 07:28:00 -0400\r\nSubject: Lease\r\n\r\n"
         b"Can we meet Tuesday? https://x.com/lease\r\n"
     )
     inbox = (
-        b"Received: from mx.y.com\r\nDelivered-To: nick@y.com\r\nFrom: megan@x.com\r\nTo: ED@z.com, nick@y.com\r\n"
+        b"Received: from mx.y.com\r\nDelivered-To: greg@y.com\r\nFrom: diane@x.com\r\nTo: ED@z.com, greg@y.com\r\n"
         b"Date: Mon, 21 Jul 2025 11:28:00 +0000\r\nSubject: [EXTERNAL] Lease\r\n\r\n"
         b"Can we meet  Tuesday?\r\nhttps://safelinks.example/?url=x.com%2Flease\r\n"
     )

@@ -51,4 +51,5 @@ Things that will silently go wrong.
 | [scale-architecture.md](scale-architecture.md) | design only |
 | [entity-tables.md](entity-tables.md) | built |
 | [vehicles-and-plates.md](vehicles-and-plates.md) | built |
+| [identity-documents.md](identity-documents.md) | partly built (MRZ reader, Gemma pack, benchmark) |
 | [fixes.md](fixes.md) | small fixes worth porting |

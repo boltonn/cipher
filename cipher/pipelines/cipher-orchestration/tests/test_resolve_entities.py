@@ -2,10 +2,17 @@
 
 from cipher.orchestration.entity_resolution import ScoredCandidate
 from cipher.orchestration.resolve_entities import (
+    _can_create,
+    _decide_name_type,
+    _EntityRow,
+    _group_name,
+    _is_meaningful_name,
+    _keeper,
     _mention_scoring_input,
-    _pick_display_name,
+    _name_words,
     _plan,
     _provenance_for_group,
+    _unit_order,
 )
 from cipher.schemas.graph.entity_match import EntityMatchMethod
 from cipher.schemas.graph.entity_resolution import DEFAULT_RESOLUTION_CONFIG, ResolutionBand
@@ -17,9 +24,9 @@ CFG = DEFAULT_RESOLUTION_CONFIG
 def _group(**kw):
     g = {
         "entity_type": EntityType.PERSON,
-        "normalized_value": "nick bolton",
+        "normalized_value": "greg wexley",
         "mention_ids": ["m1", "m2", "m3"],
-        "surface_texts": ["Nick Bolton", "Nick Bolton", "nick bolton"],
+        "surface_texts": ["Greg Wexley", "Greg Wexley", "greg wexley"],
         "from_structured": False,
     }
     g.update(kw)
@@ -38,9 +45,45 @@ def _sc(score, band, *, vetoed=False, eid="e1"):
     )
 
 
-def test_pick_display_name_is_the_mode():
-    """Most common surface form wins, original casing kept."""
-    assert _pick_display_name(["Nick Bolton", "nick bolton", "Nick Bolton"]) == "Nick Bolton"
+def test_group_name_is_the_best_spelling_not_the_most_common():
+    """Well-formed casing beats frequency; the group's own (header) spelling beats both."""
+    assert _group_name(_group(surface_texts=["greg wexley", "greg wexley", "Greg Wexley"])) == "Greg Wexley"
+    own = _group(surface_texts=["Greg Wexley", "Greg Wexley", "Gregory Wexley"], own_surface_texts=["Gregory Wexley"])
+    assert _group_name(own) == "Gregory Wexley"
+
+
+def test_one_word_given_name_never_creates():
+    """`Daniel` (even tagged an organization) could be any of the Daniels; `Trump` / `Marcie` / `Apple` can."""
+    words = _name_words(["Daniel Park", "Daniel Smith", "Donald Trump", "Ivanka Trump", "Eric Trump"])
+    assert words.given >= {"daniel", "donald"} and "trump" not in words.given
+    assert "daniel" in words.shared_given and "donald" not in words.shared_given
+    many = ["m"] * 50
+    assert not _can_create(_group(normalized_value="daniel", mention_ids=many), CFG, words.given)
+    assert _can_create(_group(normalized_value="trump", mention_ids=many), CFG, words.given)
+    assert _can_create(_group(normalized_value="marcie", mention_ids=many), CFG, words.given)
+    assert not _can_create(_group(normalized_value="daniel", entity_type=EntityType.ORGANIZATION), CFG, words.given)
+    assert _can_create(_group(normalized_value="apple", entity_type=EntityType.ORGANIZATION), CFG, words.given)
+    assert _plan(_group(normalized_value="daniel"), [], CFG, words.given) == "left"
+
+
+def test_unit_order_ignores_arrival_order():
+    """More mentions, then more words, then the key."""
+    groups = [
+        _group(normalized_value="diane moyer", mention_ids=["m"] * 3),
+        _group(normalized_value="medium", mention_ids=["m"] * 9),
+        _group(normalized_value="ann lee", mention_ids=["m"] * 3),
+    ]
+    order = [g["normalized_value"] for g in sorted(groups, key=_unit_order)]
+    assert order == ["medium", "ann lee", "diane moyer"]
+    assert order == [g["normalized_value"] for g in sorted(reversed(groups), key=_unit_order)]
+
+
+def test_keeper_ties_break_by_name_not_row_order():
+    rows = [
+        _EntityRow("b", EntityType.PERSON, "Greg Wexley", "greg wexley", False, 3, None),
+        _EntityRow("a", EntityType.PERSON, "GREG WEXLEY", "greg wexley", False, 3, None),
+    ]
+    assert _keeper(rows).id == _keeper(list(reversed(rows))).id
 
 
 def test_provenance_reflects_structured_flag():
@@ -52,8 +95,8 @@ def test_provenance_reflects_structured_flag():
 def test_scoring_input_carries_group_fields():
     """The scorer input is built straight off the group + precomputed context."""
     mi = _mention_scoring_input(_group(from_structured=True), name_df=5, selector_values=frozenset({"a@b.com"}))
-    assert mi.name == "Nick Bolton"
-    assert mi.normalized_name == "nick bolton"
+    assert mi.name == "Greg Wexley"
+    assert mi.normalized_name == "greg wexley"
     assert mi.entity_type is EntityType.PERSON
     assert mi.provenance == "email_header"
     assert mi.selector_values == frozenset({"a@b.com"})
@@ -96,3 +139,28 @@ def test_plan_respects_no_create():
     """--no-create (create_provisional=False) turns a would-be provisional into left."""
     cfg = CFG.model_copy(update={"create_provisional": False})
     assert _plan(_group(), [_sc(0.2, None)], cfg) == "left"
+
+
+def test_one_type_per_name():
+    """A verified type wins; legal forms and known given names decide; else NER must lean 2:1."""
+    given = frozenset({"yoshua", "kevin", "greg"})
+
+    def decide(key: str, p: int, o: int, v: EntityType | None = None) -> EntityType | None:
+        return _decide_name_type(key, person=p, organization=o, verified=v, given_names=given)
+
+    assert decide("yoshua bengio", 1, 3) == EntityType.PERSON
+    assert decide("kevin oduya", 1, 1) == EntityType.PERSON
+    assert decide("acme inc", 5, 1) == EntityType.ORGANIZATION
+    assert decide("pixel academy", 1, 2) == EntityType.ORGANIZATION
+    assert decide("harris", 2, 2) is None
+    assert decide("harris", 2, 2, EntityType.PERSON) == EntityType.PERSON
+    assert decide("greg wexley", 0, 0) is None
+    group = _group(normalized_value="harris", mention_ids=["m"] * 50, type_undecided=True)
+    assert not _can_create(group, CFG)
+
+
+def test_function_words_are_not_names():
+    assert not _is_meaningful_name("the")
+    assert not _is_meaningful_name("of the")
+    assert _is_meaningful_name("the hague")
+    assert _is_meaningful_name("will")

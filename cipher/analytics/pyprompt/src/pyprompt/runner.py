@@ -27,10 +27,20 @@ from cipher.schemas.graph.event import (
     TravelDetails,
 )
 from cipher.schemas.graph.ontology import default_ner_labels, default_relation_labels
-from cipher.schemas.interaction.llm import LLMProvider
+from cipher.schemas.interaction.llm import LLMProvider, LLMSettings
 from pyprompt.errors import StructuredOutputError
 from pyprompt.offsets import OffsetResolver, find_span
-from pyprompt.prompts.registry import COLUMNS, ENTITIES, EVENTS, EXTRACT, SIGNATURE, SUMMARIZE, TRANSLATE, get_pack
+from pyprompt.prompts.registry import (
+    COLUMNS,
+    ENTITIES,
+    EVENTS,
+    EXTRACT,
+    IDENTITY_DOCUMENT,
+    SIGNATURE,
+    SUMMARIZE,
+    TRANSLATE,
+    get_pack,
+)
 from pyprompt.schemas import (
     CombinedExtraction,
     EntityExtraction,
@@ -38,6 +48,7 @@ from pyprompt.schemas import (
     EventExtraction,
     LlmEventOutput,
     LlmFileSummary,
+    LlmIdentityDocument,
     LlmMembership,
     LlmSignatureOutput,
     LlmTableColumnsOutput,
@@ -50,6 +61,9 @@ from pyprompt.schemas import (
 from pyprompt.settings import Settings
 from pyprompt.templating import render_custom
 from pyprompt.translation import check, protect, strip_format_tags
+
+# Gemma 4 image budget for documents (vLLM `max_soft_tokens`, one of 70/140/280/560/1120).
+IMAGE_TOKENS = 1120
 
 
 def _enum_or[T](default: T, value: str | None, enum_cls: type) -> T:
@@ -228,6 +242,42 @@ class PromptRunner:
             addresses=keep(raw.addresses),
         )
 
+    async def read_identity_document(
+        self,
+        image_url: str,
+        *,
+        ocr_text: str | None = None,
+        mrz_fields: dict[str, str] | None = None,
+        model: str | None = None,
+    ) -> LlmIdentityDocument:
+        """Read one identity document from an image (a `data:` or http URL).
+
+        `ocr_text` is the page's OCR text; `mrz_fields` are values whose MRZ check digits passed.
+
+        A local Gemma 4 gets its largest image budget (1120 tokens, vs 280 by default): small print on a
+        card is unreadable at the default.
+        """
+        pack = get_pack(IDENTITY_DOCUMENT)
+        mrz_lines = "\n".join(f"{name}: {value}" for name, value in (mrz_fields or {}).items())
+        system, user = pack.load().render(ocr_text=ocr_text or "", mrz_fields=mrz_lines)
+        is_local = self._settings.llm_for(pack.llm).provider == LLMProvider.LOCAL
+        try:
+            return await self._structured(
+                system=system,
+                user=user,
+                model_cls=LlmIdentityDocument,
+                model=model,
+                max_tokens=self._settings.max_identity_document_tokens,
+                image_url=image_url,
+                extra_body={"mm_processor_kwargs": {"max_soft_tokens": IMAGE_TOKENS}} if is_local else None,
+            )
+        except StructuredOutputError as error:
+            # Guided decoding: after `"is_identity_document": false` the model wants to stop, but every field
+            # is required, so it pads with whitespace to the cap. Its answer is the first field.
+            if (error.partial or {}).get("is_identity_document") is False:
+                return LlmIdentityDocument.not_a_document()
+            raise
+
     @property
     def model_name(self) -> str:
         """The configured model id (what a stored result records as its model)."""
@@ -266,6 +316,10 @@ class PromptRunner:
         """The model id a registered pack runs on (what a stored result records as its model)."""
         return self._client_for(get_pack(task).llm)[1]
 
+    def pack_llm(self, task: str) -> LLMSettings:
+        """The model settings a registered pack runs on."""
+        return self._settings.llm_for(get_pack(task).llm)
+
     async def translate(
         self,
         text: str,
@@ -288,6 +342,9 @@ class PromptRunner:
         """
         pack = get_pack(TRANSLATE)
         client, model = self._client_for(pack.llm)
+        # vLLM's switch for Gemma thinking; a hosted OpenAI-style API may reject unknown fields.
+        is_local = self._settings.llm_for(pack.llm).provider == LLMProvider.LOCAL
+        extra_body = {"chat_template_kwargs": {"enable_thinking": False}} if is_local else None
         source = protect(text, protected_spans or [])
         system, user = pack.load().render(
             text=source.text, source_language=source_language, target_language=target_language
@@ -299,7 +356,7 @@ class PromptRunner:
                 messages=_messages(system, user),
                 temperature=temperature,
                 max_tokens=256 + len(source.text),
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+                extra_body=extra_body,
             )
             output = (completion.choices[0].message.content or "").strip()
             issues = check(source, output)
@@ -374,7 +431,15 @@ class PromptRunner:
 
     # ---- internals ------------------------------------------------------- #
     async def _structured[M: BaseModel](
-        self, *, system: str, user: str, model_cls: type[M], model: str | None, max_tokens: int | None = None
+        self,
+        *,
+        system: str,
+        user: str,
+        model_cls: type[M],
+        model: str | None,
+        max_tokens: int | None = None,
+        image_url: str | None = None,
+        extra_body: dict | None = None,
     ) -> M:
         """Call the model with `model_cls`'s JSON Schema as the response format, retrying on a schema miss.
 
@@ -385,7 +450,7 @@ class PromptRunner:
         rather than failing -- asking again at temperature 0 would only cut off
         at the same place.
         """
-        messages = _messages(system, user)
+        messages = _messages(system, user, image_url=image_url)
         response_format = {
             "type": "json_schema",
             "json_schema": {"name": model_cls.__name__, "schema": model_cls.model_json_schema(), "strict": False},
@@ -398,6 +463,7 @@ class PromptRunner:
                 temperature=self._settings.temperature,
                 response_format=response_format,
                 max_tokens=max_tokens,
+                extra_body=extra_body,
             )
             choice = completion.choices[0]
             if choice.finish_reason == "length":
@@ -454,7 +520,14 @@ def _complete_prefix[M: BaseModel](model_cls: type[M], content: str) -> M:
                 drop_unfinished(data)
         return model_cls.model_validate(data)
     except (ValueError, ValidationError) as exc:
-        raise StructuredOutputError(f"Output hit the token cap and the finished part is unusable: {exc}") from exc
+        try:
+            partial = from_json(content, allow_partial=True)
+        except ValueError:
+            partial = None
+        raise StructuredOutputError(
+            f"Output hit the token cap and the finished part is unusable: {exc}",
+            partial=partial if isinstance(partial, dict) else None,
+        ) from exc
 
 
 def _verbatim_memberships(memberships: list[LlmMembership], source: str) -> list[LlmMembership]:
@@ -476,11 +549,15 @@ def _verbatim_memberships(memberships: list[LlmMembership], source: str) -> list
     return list(kept.values())
 
 
-def _messages(system: str | None, user: str) -> list[dict[str, str]]:
-    messages: list[dict[str, str]] = []
+def _messages(system: str | None, user: str, *, image_url: str | None = None) -> list[dict]:
+    messages: list[dict] = []
     if system:
         messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": user})
+    if image_url:
+        content = [{"type": "image_url", "image_url": {"url": image_url}}, {"type": "text", "text": user}]
+        messages.append({"role": "user", "content": content})
+    else:
+        messages.append({"role": "user", "content": user})
     return messages
 
 

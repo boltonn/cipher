@@ -20,7 +20,7 @@ def test_transliterated_variants_collapse():
 
 def test_word_order_matters():
     """Phonetic key keeps token order (it is a per-token join)."""
-    assert phonetic_key("Nick Bolton") != phonetic_key("Bolton Nick")
+    assert phonetic_key("Greg Wexley") != phonetic_key("Wexley Greg")
 
 
 def test_cross_script_via_translit():

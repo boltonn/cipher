@@ -150,9 +150,21 @@ def test_passport_mrz_td3():
     text = "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\nL898902C36UTO7408122F1204159ZE184226B<<<<<10"
     (span,) = extract_selectors(text)
     assert span.selector_type is SelectorType.PASSPORT
-    assert span.attributes["document_number"] == "L898902C3"
-    assert span.attributes["issuing_country"] == "UTO"
-    assert span.attributes["mrz_type"] == "TD3"
+    assert span.normalized_value == "L898902C3"
+    assert span.attributes["source"] == "mrz"
+    broken = text.replace("L898902C36", "L898902C35")
+    assert not [s for s in extract_selectors(broken) if s.selector_type is SelectorType.PASSPORT]
+
+
+def test_driving_licence_needs_a_cue():
+    """A licence number is only taken next to a licence cue word."""
+
+    def numbers(text: str) -> list[str]:
+        spans = extract_selectors(text, language="en")
+        return [s.normalized_value for s in spans if s.selector_type is SelectorType.DRIVING_LICENCE]
+
+    assert numbers("Driver License No: D123-4567-8901") == ["D12345678901"]
+    assert numbers("Order D1234567 shipped") == []
 
 
 def test_qq_requires_context():
@@ -203,8 +215,8 @@ def test_social_url_action_paths_rejected():
 
 def test_bare_handle_keeps_hyphens_no_dot_runon():
     """Bare handle keeps hyphens no dot runon."""
-    (span,) = extract_selectors("pay via Venmo (@matt-regan-1) please", language="en")
-    assert span.normalized_value == "matt-regan-1"
+    (span,) = extract_selectors("pay via Venmo (@sam-whitlock-1) please", language="en")
+    assert span.normalized_value == "sam-whitlock-1"
     # a sentence boundary must not glue the next word on (a `.` ends the handle)
     handles = [s.normalized_value for s in extract_selectors("Twitter bot @NYT_first_said.You can see", language="en")]
     assert "nyt_first_said" in handles and not any("you" in h for h in handles)
@@ -220,13 +232,13 @@ def test_domains_reduce_to_registrable_domain():
     """URLs and bare domains become the site's registrable domain; emails and filenames don't."""
     spans = extract_selectors(
         "Visit Udemy.com or https://click.e.target.com/terms?x=1 and www.bbc.co.uk/news. "
-        "Mail nick@dell.com about main.py and report.pdf."
+        "Mail greg@dell.com about main.py and report.pdf."
     )
     assert [(s.selector_type, s.normalized_value) for s in spans] == [
         (SelectorType.DOMAIN, "udemy.com"),
         (SelectorType.DOMAIN, "target.com"),
         (SelectorType.DOMAIN, "bbc.co.uk"),
-        (SelectorType.EMAIL, "nick@dell.com"),
+        (SelectorType.EMAIL, "greg@dell.com"),
     ]
 
 
@@ -279,10 +291,23 @@ def test_phone_label_and_spaced_plus_keep_the_country():
 def test_email_containing_name_spans():
     from pyselectors.domains import email_containing
 
-    text = 'Write to Robert.Palmer@state.de.us or "Central"<dcentral@drexel.edu> today, Robert.'
-    start = text.index("Robert.Palmer")
-    assert email_containing(text, start, start + len("Robert.Palmer")) == "robert.palmer@state.de.us"
+    text = 'Write to Robert.Vance@state.md.us or "Central"<dcentral@carroll.edu> today, Robert.'
+    start = text.index("Robert.Vance")
+    assert email_containing(text, start, start + len("Robert.Vance")) == "robert.vance@state.md.us"
     start = text.index('Central"')
-    assert email_containing(text, start, text.index(">")) == "dcentral@drexel.edu"
+    assert email_containing(text, start, text.index(">")) == "dcentral@carroll.edu"
     start = text.rindex("Robert")
     assert email_containing(text, start, start + 6) is None
+
+
+def test_us_ssn():
+    """US SSN: dashed needs no cue word; a bare 9-digit number needs one; unissuable numbers are rejected."""
+
+    def ssns(text: str) -> list[str]:
+        spans = extract_selectors(text, language="en")
+        return [s.normalized_value for s in spans if s.selector_subtype is SelectorSubtype.US_SSN]
+
+    assert ssns("Number on file 123-45-6789 thanks") == ["123456789"]
+    assert ssns("SOCIAL SECURITY\n123456789\nTHIS NUMBER HAS BEEN ESTABLISHED FOR") == ["123456789"]
+    assert ssns("order 123456789 shipped") == []
+    assert ssns("SSN 666-12-3456 and 900-12-3456") == []

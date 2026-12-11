@@ -66,7 +66,7 @@ def _surname_agreement(a: ParsedName, b: ParsedName) -> str:
     la, lb = _lat(sa), _lat(sb)
     if la == lb:
         return "exact"
-    # One side is a single initial that heads the other ("Bolton" vs "B").
+    # One side is a single initial that heads the other ("Wexley" vs "B").
     if (len(la) == 1 and lb.startswith(la)) or (len(lb) == 1 and la.startswith(lb)):
         return "initial"
     # East-Slavic gendered surname pair: kuznetsov / kuznetsova, ...
@@ -135,7 +135,7 @@ def _surname_overlap(a: ParsedName, b: ParsedName) -> bool:
 
 
 def _lone_word_as_surname(name: ParsedName, surname_words: frozenset[str]) -> ParsedName:
-    """`Bolton` / `Mr. Bolton` alone: a surname, not a given name, when titled or when the data says so."""
+    """`Wexley` / `Mr. Wexley` alone: a surname, not a given name, when titled or when the data says so."""
     if len(name.given) != 1 or name.surnames or name.middle or name.patronymic:
         return name
     word = name.given[0]
@@ -156,7 +156,7 @@ def compare_names(
     """Compare two raw name strings. Pass a shared `culture` when the context knows it.
 
     `surname_words` are words the data uses as surnames far more than as given names, so a
-    lone `Bolton` is compared as a surname. On top of given/surname agreement, a middle name,
+    lone `Wexley` is compared as a surname. On top of given/surname agreement, a middle name,
     a patronymic, Jr/Sr or a Mr/Ms title that disagree mean a different person; a Jr on one
     side only caps the match at moderate (father and son share the rest).
     """

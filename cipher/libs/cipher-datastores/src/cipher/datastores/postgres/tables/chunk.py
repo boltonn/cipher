@@ -13,7 +13,7 @@ from sqlalchemy import (
     func,
     text as sa_text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
@@ -76,6 +76,12 @@ class ChunkTable(Base):
     # default pg_search ICU tokenizer is script-agnostic. Feeds result filtering,
     # the optional per-language stemmer, and display.
     language: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The chunk's paragraphs in English (a copy of their `translation` rows, for keyword search) and the ids of
+    # the translations it was built from, so a correction rewrites every chunk holding that passage.
+    text_translated: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translation_ids: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default=sa_text("'{}'")
+    )
 
     embedding: Mapped[list[float] | None] = mapped_column(Vector(CHUNK_EMBEDDING_DIMENSION), nullable=True)
     # `to_tsvector('simple', unaccent(text))`, writer-populated (and backfilled at startup) whenever
@@ -97,5 +103,6 @@ class ChunkTable(Base):
         Index("ix_chunk_dataset_group_file", "dataset_id", "filetype_group", "file_id"),
         quantized_index("ix_chunk_embedding_bq", column="embedding", dims=CHUNK_EMBEDDING_DIMENSION),
         Index("ix_chunk_text_tsv", "text_tsv", postgresql_using="gin"),
+        Index("ix_chunk_translation_ids", "translation_ids", postgresql_using="gin"),
         Index("ix_chunk_summary_sha256", "sha256", postgresql_where=sa_text("is_summary")),
     )

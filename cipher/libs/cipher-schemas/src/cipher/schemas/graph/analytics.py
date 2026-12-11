@@ -47,6 +47,12 @@ class NodeMetrics(BaseModel):
     fixed_group_id: str | None = Field(
         default=None, description="The saved group that put this node in its community (an analyst's choice)"
     )
+    links: list[tuple[str, float, float]] = Field(
+        default_factory=list,
+        exclude=True,
+        description="(neighbour id, weight to it, weight from it): stored so one community's edges load without "
+        "recomputing the projection; never sent",
+    )
 
 
 class GraphMetricsKey(BaseModel):
@@ -69,6 +75,9 @@ class OverviewNode(BaseModel):
     display_name: str
     is_verified: bool = False
     selector_type: SelectorType | None = Field(default=None, description="Only for selector nodes")
+    is_outside: bool = Field(
+        default=False, description="A neighbour in another community, sent so a community's links out can be named"
+    )
     metrics: NodeMetrics
 
 
@@ -106,7 +115,13 @@ class GraphOverviewParameters(BaseModel):
 
 
 class GraphOverview(BaseModel):
-    """Stored results of the latest `graph-analytics` run for one dataset + projection."""
+    """Stored results of the latest `graph-analytics` run for one dataset + projection.
+
+    Without `community`: the communities and the links between them only (`nodes` / `edges` empty), so
+    the view opens in milliseconds at any size. With `community`: also its members, their edges, and
+    their neighbours elsewhere (`is_outside`). A large community draws only its most important members
+    (`member_count` says how many it has) and the outside neighbours it emails most.
+    """
 
     dataset_id: str
     projection: GraphProjection
@@ -119,5 +134,9 @@ class GraphOverview(BaseModel):
     )
     nodes: list[OverviewNode] = Field(default_factory=list)
     edges: list[OverviewEdge] = Field(default_factory=list)
+    member_count: int = Field(default=0, description="Members of the opened community, drawn or not")
     communities: list[CommunitySummary] = Field(default_factory=list)
     community_edges: list[CommunityEdge] = Field(default_factory=list)
+    outliers: list[OverviewNode] = Field(
+        default_factory=list, description="The dataset's strongest outliers (score >= 0.8, at most 200), any community"
+    )

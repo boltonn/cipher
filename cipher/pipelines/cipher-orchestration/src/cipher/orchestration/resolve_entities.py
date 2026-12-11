@@ -20,7 +20,7 @@ analyst decisions. `reset-entities` clears it all. Design: `docs/entity-resoluti
 """
 
 import asyncio
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import NamedTuple
@@ -35,6 +35,9 @@ from cipher.datastores.postgres.repositories import (
     PostgresMentionRepository,
 )
 from cipher.datastores.postgres.repositories._merge import fold_entity
+from cipher.datastores.postgres.repositories.display_name import refresh_display_names
+from cipher.datastores.postgres.repositories.name_group import refresh_name_groups
+from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.entity_name_key import EntityNameKeyTable
@@ -44,7 +47,17 @@ from cipher.datastores.postgres.tables.mention_relationship import MentionRelati
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.utils import normalize_name
-from cipher.names import entity_keys, fold, parse_name, share_nickname_root, to_latin
+from cipher.names import (
+    entity_keys,
+    fold,
+    has_legal_form,
+    is_function_words,
+    known_given_names,
+    parse_name,
+    pick_display_name,
+    share_nickname_root,
+    to_latin,
+)
 from cipher.orchestration.entity_resolution import (
     CandidateScoringInput,
     MentionScoringInput,
@@ -66,16 +79,84 @@ from cipher.schemas.graph.entity_resolution import (
 )
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntitySource, EntityType, RelationshipType
+from cipher.schemas.interaction.tag import TagTargetType
 
 _NAME_TYPES = [EntityType.PERSON, EntityType.ORGANIZATION]
 _REVIEW_ROWS_PER_GROUP = 5
 _KEY_PROBE_CHUNK = 10000  # single-column key values per IN clause
 
 
-def _pick_display_name(surface_texts: list[str]) -> str:
-    """Most common non-empty surface form, keeping its original casing."""
-    counts = Counter(t.strip() for t in surface_texts if t and t.strip())
-    return counts.most_common(1)[0][0] if counts else surface_texts[0]
+_NAME_KINDS = {EntityType.PERSON: "person", EntityType.ORGANIZATION: "organization"}
+
+
+def _group_name(group: dict) -> str:
+    """The name a group is scored and created under: `pick_display_name` over its spellings."""
+    counts = Counter(t for t in group["surface_texts"] if t and t.strip())
+    if not counts:
+        return group["surface_texts"][0]
+    kind = _NAME_KINDS.get(group["entity_type"], "other")
+    return pick_display_name(counts, kind=kind, own_names=group.get("own_surface_texts") or ())
+
+
+class _NameWords(NamedTuple):
+    """How this dataset's full person names use single words."""
+
+    given: frozenset[str] = frozenset()
+    """Used as a given name more than as a surname (`Daniel`, not `Trump`)."""
+    shared_given: frozenset[str] = frozenset()
+    """The given name of two or more different full names (`Daniel` of Daniel Park and Daniel Smith)."""
+    surnames: frozenset[str] = frozenset()
+    """Seen as a surname at least 3 times and 3x as often as a given name (compared as a surname)."""
+
+
+def _name_words(names: list[str]) -> _NameWords:
+    """Count each distinct full person name's given name and surname."""
+    as_surname: Counter = Counter()
+    as_given: Counter = Counter()
+    for name in {normalize_name(n): n for n in names}.values():
+        parsed = parse_name(name)
+        if parsed.given and parsed.primary_surname:
+            as_surname[fold(to_latin(parsed.primary_surname))] += 1
+            as_given[fold(to_latin(parsed.given_primary))] += 1
+    return _NameWords(
+        given=frozenset(w for w, n in as_given.items() if n > as_surname[w]),
+        shared_given=frozenset(w for w, n in as_given.items() if n >= 2 and n > as_surname[w]),
+        surnames=frozenset(w for w, n in as_surname.items() if n >= 3 and n >= 3 * as_given[w]),
+    )
+
+
+def _word(key: str) -> str:
+    return fold(to_latin(key))
+
+
+def _is_bare_given_name(group: dict, given_words: frozenset[str]) -> bool:
+    """A one-word name the dataset uses as someone's given name (`Daniel`).
+
+    It never becomes an entity of its own -- it could be any of those people. In-document linking
+    attaches it where a full name is in the same file; the rest wait in the Resolve queue. A one-word
+    surname (`Trump`) or a name no full name uses (`Marcie`) can still become an entity. Names NER
+    tagged as an organization count too (`Steve`, `Bill`): a given name is a person far more often.
+    """
+    key = group["normalized_value"]
+    return group["entity_type"] in _NAME_TYPES and " " not in key and _word(key) in given_words
+
+
+def _can_create(group: dict, config: EntityResolutionConfig, given_words: frozenset[str] = frozenset()) -> bool:
+    """Would this group become an auto-created entity when nothing verified matches it?"""
+    trustworthy = group["from_structured"] or len(group["mention_ids"]) >= config.min_mentions
+    return (
+        group["entity_type"] is not None
+        and config.create_provisional
+        and trustworthy
+        and not _is_bare_given_name(group, given_words)
+        and not group.get("type_undecided")
+    )
+
+
+def _unit_order(group: dict) -> tuple:
+    """Most mentions first, then more words, then the key: the same order whatever the arrival order."""
+    key = group["normalized_value"]
+    return (-len(group["mention_ids"]), -len(key.split()), key)
 
 
 def _provenance_for_group(group: dict) -> str:
@@ -84,8 +165,8 @@ def _provenance_for_group(group: dict) -> str:
 
 
 def _is_meaningful_name(normalized_value: str) -> bool:
-    """Reject header 'names' that are only whitespace/punctuation (a parser artefact)."""
-    return any(ch.isalnum() for ch in normalized_value)
+    """Reject 'names' that are only punctuation (a parser artefact) or only function words (`The`)."""
+    return any(ch.isalnum() for ch in normalized_value) and not is_function_words(normalized_value)
 
 
 def _mention_scoring_input(
@@ -98,7 +179,7 @@ def _mention_scoring_input(
     surname_words: frozenset[str] = frozenset(),
 ) -> MentionScoringInput:
     """Build the scorer input for one unresolved name group (pure)."""
-    name = _pick_display_name(group["surface_texts"])
+    name = _group_name(group)
     return MentionScoringInput(
         name=name,
         normalized_name=group["normalized_value"],
@@ -112,17 +193,19 @@ def _mention_scoring_input(
     )
 
 
-def _plan(group: dict, scored: list[ScoredCandidate], config: EntityResolutionConfig) -> str:
+def _plan(
+    group: dict,
+    scored: list[ScoredCandidate],
+    config: EntityResolutionConfig,
+    given_words: frozenset[str] = frozenset(),
+) -> str:
     """Given decided candidates, what the sweep does: auto | review | provisional | left."""
     live = sorted((s for s in scored if not s.vetoed), key=lambda s: s.score, reverse=True)
     if live and live[0].band is ResolutionBand.AUTO:
         return "auto"
     if any(s.band is ResolutionBand.REVIEW for s in live):
         return "review"
-    trustworthy = group["from_structured"] or len(group["mention_ids"]) >= config.min_mentions
-    if group["entity_type"] is not None and config.create_provisional and trustworthy:
-        return "provisional"
-    return "left"
+    return "provisional" if _can_create(group, config, given_words) else "left"
 
 
 async def _entity_name_frequency(session: AsyncSession, dataset_id: str, *, cross_dataset: bool) -> dict[str, int]:
@@ -174,7 +257,7 @@ async def _groups_with_key_signal(session: AsyncSession, groups: list[dict]) -> 
     pairs_by_nv: dict[str, set[tuple[str, str]]] = {}
     all_keys: set[str] = set()
     for group in groups:
-        keys = entity_keys(_pick_display_name(group["surface_texts"]))
+        keys = entity_keys(_group_name(group))
         pairs_by_nv[group["normalized_value"]] = keys
         all_keys |= {k for _, k in keys}
     if not all_keys:
@@ -397,7 +480,7 @@ async def _drop_provisional_if_canonical(
 ) -> list[ScoredCandidate]:
     """Drop provisional-entity candidates when a canonical one is in play (review band or better).
 
-    Otherwise the queue offers `E F Bolton (provisional)` beside `Edmond Bolton` for
+    Otherwise the queue offers `T F Wexley (provisional)` beside `Theodore Wexley` for
     the same name -- that duplication belongs to `dedupe-entities`, not this card.
     A group whose only credible match is provisional keeps it.
     """
@@ -423,13 +506,21 @@ async def _resolve_group(
     name_df: int,
     selector_values: frozenset[str],
     has_key_signal: bool,
+    canonical_only: bool,
     surname_words: frozenset[str] = frozenset(),
+    given_words: frozenset[str] = frozenset(),
     entity_repo: PostgresEntityRepository,
     mention_repo: PostgresMentionRepository,
     ematch_repo: PostgresEntityMatchRepository,
     dataset_id: str,
 ) -> Counter:
-    """Block -> score -> decide -> emit for one unresolved name group."""
+    """Block -> score -> decide -> emit for one unresolved name group.
+
+    `canonical_only` scores the group against verified (non-provisional) entities only. Groups that can
+    become entities run that way, so an auto-created entity made earlier -- in this run or a previous
+    one -- never stops another from being created; the pair becomes a merge suggestion in the entities
+    step instead, whichever arrived first.
+    """
     out: Counter = Counter()
 
     # Skip the candidate queries for a group with no signal at all -- no
@@ -464,6 +555,18 @@ async def _resolve_group(
             limit=config.candidate_limit,
         )
 
+    if canonical_only and candidates:
+        canonical = set(
+            (
+                await session.execute(
+                    select(EntityTable.id).where(
+                        EntityTable.id.in_([c.entity.id for c in candidates]), is_canonical_entity()
+                    )
+                )
+            ).scalars()
+        )
+        candidates = [c for c in candidates if c.entity.id in canonical]
+
     scored: list[ScoredCandidate] = []
     if candidates:
         detail = await _candidate_details(session, [c.entity.id for c in candidates])
@@ -484,7 +587,7 @@ async def _resolve_group(
         decide(scored, config)
         scored = await _drop_provisional_if_canonical(session, scored, config)
 
-    plan = _plan(group, scored, config)
+    plan = _plan(group, scored, config, given_words)
     live = sorted((s for s in scored if not s.vetoed), key=lambda s: s.score, reverse=True)
     runner_up = live[1].score if len(live) > 1 else None
 
@@ -613,19 +716,24 @@ FROM decided d
 WHERE m.dataset_id = :ds AND m.entity_id IS NULL AND m.entity_attribute = 'name'
   AND m.normalized_value = d.normalized_value
   AND (m.entity_type IS NULL OR m.entity_type = d.entity_type)
+  AND NOT (m.normalized_value = ANY(:shared))
 """
 
 
-async def _apply_confirmed_name_groups(session: AsyncSession, dataset_id: str) -> int:
+async def _apply_confirmed_name_groups(
+    session: AsyncSession, dataset_id: str, *, shared_given: frozenset[str] = frozenset()
+) -> int:
     """Attach unresolved name mentions to the entity their name group was already confirmed to.
 
     Group-level decisions are keyed by name, not mention, so they outlive a
     re-extraction (`reset-entities` / a new extractor run) -- without this the
     fresh mentions would sit unresolved, or be re-queued, despite an analyst
     (or an earlier auto pass) having already decided them. A name confirmed to
-    more than one same-typed entity is ambiguous and left to normal scoring.
+    more than one same-typed entity is ambiguous and left to normal scoring. So is a one-word name
+    that is several people's given name (`shared_given`): `Daniel` confirmed as Daniel Park once
+    must not claim every later `Daniel`, which may be Daniel Smith.
     """
-    result = await session.execute(text(_APPLY_CONFIRMED_SQL), {"ds": dataset_id})
+    result = await session.execute(text(_APPLY_CONFIRMED_SQL), {"ds": dataset_id, "shared": sorted(shared_given)})
     await session.commit()
     return result.rowcount or 0
 
@@ -679,25 +787,132 @@ async def _entity_units(session: AsyncSession, dataset_id: str) -> dict[str, lis
     return units
 
 
-def _surname_words(names: list[str]) -> frozenset[str]:
-    """Words this dataset's full person names use as surnames far more than as given names.
+def _decide_name_type(
+    key: str, *, person: int, organization: int, verified: EntityType | None, given_names: frozenset[str]
+) -> EntityType | None:
+    """One type for every mention of a name, whatever order they arrive in (None: leave it to an analyst).
 
-    A lone `Bolton` is then compared as a surname (`compare_names(surname_words=)`): seen as a
-    surname at least 3 times and at least 3x as often as a given name.
+    A verified entity's type wins; then a legal form (`Acme, Inc`) says organization and a known
+    given name beside another word (`Yoshua Bengio`, `Kevin Oduya`) says person; otherwise NER's tags
+    over all the name's mentions decide when one type has at least twice the other.
     """
-    as_surname: Counter = Counter()
-    as_given: Counter = Counter()
-    for name in names:
-        parsed = parse_name(name)
-        if parsed.given and parsed.primary_surname:
-            as_surname[fold(to_latin(parsed.primary_surname))] += 1
-            as_given[fold(to_latin(parsed.given_primary))] += 1
-    return frozenset(w for w, n in as_surname.items() if n >= 3 and n >= 3 * as_given[w])
+    if verified is not None:
+        return verified
+    if not person and not organization:
+        return None
+    if has_legal_form(key):
+        return EntityType.ORGANIZATION
+    words = key.split()
+    if 2 <= len(words) <= 4 and {_word(words[0]), _word(words[-1])} & given_names:
+        return EntityType.PERSON
+    if person >= 2 * organization:
+        return EntityType.PERSON
+    if organization >= 2 * person:
+        return EntityType.ORGANIZATION
+    return None
+
+
+async def _name_types(
+    session: AsyncSession, dataset_id: str, given_names: frozenset[str]
+) -> tuple[dict[str, EntityType], frozenset[str]]:
+    """`(name key -> decided type, keys whose NER tags are split too evenly to decide)` over all of a dataset's names."""
+    tags = await session.execute(
+        text(
+            "SELECT normalized_value, count(*) FILTER (WHERE entity_type = 'PERSON'), "
+            "count(*) FILTER (WHERE entity_type = 'ORGANIZATION') FROM mention "
+            "WHERE dataset_id = :ds AND entity_attribute = 'name' AND normalized_value IS NOT NULL GROUP BY 1"
+        ),
+        {"ds": dataset_id},
+    )
+    verified: dict[str, set[EntityType]] = defaultdict(set)
+    for key, entity_type in await session.execute(
+        select(EntityTable.display_name_normalized, EntityTable.entity_type).where(
+            (EntityTable.dataset_id == dataset_id) | EntityTable.dataset_ids.contains([dataset_id]),
+            EntityTable.is_verified.is_(True),
+            EntityTable.entity_type.in_(_NAME_TYPES),
+        )
+    ):
+        verified[key].add(entity_type)
+    decided: dict[str, EntityType] = {}
+    split: set[str] = set()
+    for key, person, organization in tags:
+        only = verified.get(key)
+        entity_type = _decide_name_type(
+            key,
+            person=person,
+            organization=organization,
+            verified=next(iter(only)) if only and len(only) == 1 else None,
+            given_names=given_names,
+        )
+        if entity_type is not None:
+            decided[key] = entity_type
+        elif person and organization:
+            split.add(key)
+    return decided, frozenset(split)
+
+
+async def _dissolve_wrong_type_entities(session: AsyncSession, dataset_id: str, decided: dict[str, EntityType]) -> int:
+    """Delete auto-created entities whose name was decided to be the other type (`Yoshua Bengio` the organization).
+
+    Their mentions go back to unresolved and attach to the right-typed entity in this run. Verified and
+    analyst-named entities are never touched.
+    """
+    rows = await session.execute(
+        select(EntityTable.id, EntityTable.display_name_normalized, EntityTable.entity_type).where(
+            EntityTable.dataset_id == dataset_id,
+            EntityTable.entity_type.in_(_NAME_TYPES),
+            EntityTable.is_provisional.is_(True),
+            EntityTable.is_verified.is_(False),
+            EntityTable.is_display_name_set.is_(False),
+        )
+    )
+    return await _delete_entities(
+        session, [eid for eid, key, entity_type in rows if decided.get(key, entity_type) != entity_type]
+    )
+
+
+async def _delete_entities(session: AsyncSession, ids: list[str]) -> int:
+    if ids:
+        await session.execute(delete(EntityTable).where(EntityTable.id.in_(ids)))
+        await PostgresTagRepository(session).delete_for_targets(target_type=TagTargetType.ENTITY, target_ids=ids)
+    await session.commit()
+    return len(ids)
+
+
+async def _person_names(session: AsyncSession, dataset_id: str) -> list[str]:
+    """Display names of the dataset's person entities (verified ones included)."""
+    rows = await session.execute(
+        select(EntityTable.display_name).where(
+            EntityTable.entity_type == EntityType.PERSON,
+            (EntityTable.dataset_id == dataset_id) | EntityTable.dataset_ids.contains([dataset_id]),
+        )
+    )
+    return list(rows.scalars())
+
+
+async def _dissolve_given_name_entities(session: AsyncSession, dataset_id: str, given_words: frozenset[str]) -> int:
+    """Delete auto-created one-word person / organization entities whose word has become someone's given name.
+
+    `Daniel` got an entity before any `Daniel …` arrived; now it could be several people, so its
+    mentions go back to unresolved (and to in-document linking) -- the same place a single run over
+    all the data would have put them. Verified entities and analyst-named ones are never touched.
+    """
+    rows = await session.execute(
+        select(EntityTable.id, EntityTable.display_name_normalized).where(
+            EntityTable.dataset_id == dataset_id,
+            EntityTable.entity_type.in_(_NAME_TYPES),
+            EntityTable.is_provisional.is_(True),
+            EntityTable.is_verified.is_(False),
+            EntityTable.is_display_name_set.is_(False),
+            func.strpos(EntityTable.display_name_normalized, " ") == 0,
+        )
+    )
+    return await _delete_entities(session, [eid for eid, key in rows if _word(key) in given_words])
 
 
 def _keeper(rows: list[_EntityRow]) -> _EntityRow:
-    """The entity a unit settles on: a verified one first, then the one with most mentions."""
-    return max(rows, key=lambda r: (r.is_canonical, r.mentions))
+    """The entity a unit settles on: a verified one first, then the one with most mentions, then by name."""
+    return min(rows, key=lambda r: (not r.is_canonical, -r.mentions, r.display_name, r.id))
 
 
 def _same_name_explanation(detail: str) -> dict:
@@ -724,7 +939,7 @@ async def _settle_same_names(
     (one name key) auto-created entities of the keeper's type fold into it, and the unit's
     unresolved names attach to an auto-created keeper when their type agrees. A verified
     entity is defined by its identity, so its same-name mentions are scored, never assumed.
-    Same name but another type (`Adaire` the person vs the organization) is asked on the card.
+    Same name but another type (`Corvana` the person vs the organization) is asked on the card.
     """
     out: Counter = Counter()
     mention_repo = PostgresMentionRepository(session=session)
@@ -796,7 +1011,7 @@ SELECT 'fuller', NULL, file_id, surface_text, entity_id FROM fuller
 
 
 def _short_name_refers_to(short: str, fuller: str) -> bool:
-    """Can `Nick` / `Mr. Bolton` / `Bolton` be this fuller name? First name, nickname or surname."""
+    """Can `Greg` / `Mr. Wexley` / `Wexley` be this fuller name? First name, nickname or surname."""
     s, f = parse_name(short), parse_name(fuller)
     word = fold(to_latin((s.given or s.surnames or ("",))[0]))
     titled = bool(set(s.prefixes) & {"mr", "mrs", "ms", "miss", "dr", "prof"})
@@ -810,11 +1025,11 @@ def _short_name_refers_to(short: str, fuller: str) -> bool:
 
 
 async def _resolve_short_names(session: AsyncSession, dataset_id: str) -> Counter:
-    """Within-document coreference: `Nick` in an email that also names `Nick Bolton` is that Nick Bolton.
+    """Within-document coreference: `Greg` in an email that also names `Greg Wexley` is that Greg Wexley.
 
-    A one-word person mention (or `Mr. Bolton`) -- unresolved, or sitting on a one-word
+    A one-word person mention (or `Mr. Wexley`) -- unresolved, or sitting on a one-word
     auto-created person -- takes the entity of the one fuller, resolved person name in the
-    same file it can stand for. Two candidates (`Nick Bolton`, `Nick Jones`) decide nothing.
+    same file it can stand for. Two candidates (`Greg Wexley`, `Greg Jones`) decide nothing.
     Auto-created entities emptied this way are dropped.
     """
     out: Counter = Counter()
@@ -1025,24 +1240,35 @@ async def resolve_entities_workflow(
             EntityMatchTable.explanation.has_key("group"),
         )
     )
-    decisions_applied = await _apply_confirmed_name_groups(session, dataset_id)
+    person_groups = [
+        g
+        for g in await mention_repo.unresolved_name_groups(dataset_id=dataset_id, entity_types=_NAME_TYPES)
+        if g["entity_type"] != EntityType.ORGANIZATION
+    ]
+    words = _name_words([*(_group_name(g) for g in person_groups), *await _person_names(session, dataset_id)])
+    dissolved = await _dissolve_given_name_entities(session, dataset_id, words.given)
+    name_types, split_types = await _name_types(session, dataset_id, words.given | known_given_names())
+    wrong_type_dissolved = await _dissolve_wrong_type_entities(session, dataset_id, name_types)
+    if dissolved or wrong_type_dissolved:
+        person_groups = await mention_repo.unresolved_name_groups(dataset_id=dataset_id, entity_types=_NAME_TYPES)
+    shared_keys = {g["normalized_value"] for g in person_groups if _word(g["normalized_value"]) in words.shared_given}
+    decisions_applied = await _apply_confirmed_name_groups(session, dataset_id, shared_given=frozenset(shared_keys))
     groups_by_key = {
         g["normalized_value"]: g
         for g in await mention_repo.unresolved_name_groups(dataset_id=dataset_id, entity_types=_NAME_TYPES)
         if _is_meaningful_name(g["normalized_value"])
     }
+    for key, group in groups_by_key.items():
+        if key in name_types:
+            group["entity_type"] = name_types[key]
+        group["type_undecided"] = key in split_types
     entity_units = await _entity_units(session, dataset_id)
     settled = await _settle_same_names(
         session, dataset_id=dataset_id, entity_units=entity_units, groups_by_key=groups_by_key, report=report
     )
 
     groups = list(groups_by_key.values())
-    surname_words = _surname_words(
-        [
-            *(_pick_display_name(g["surface_texts"]) for g in groups if g["entity_type"] != EntityType.ORGANIZATION),
-            *(r.display_name for rows in entity_units.values() for r in rows if r.entity_type == EntityType.PERSON),
-        ]
-    )
+    surname_words = words.surnames
     name_df = await _entity_name_frequency(session, dataset_id, cross_dataset=config.cross_dataset)
     colocated = await _colocated_selector_values(session, dataset_id)
     key_signal = await _groups_with_key_signal(session, groups)
@@ -1056,22 +1282,31 @@ async def resolve_entities_workflow(
             name_df=name_df.get(nv, 0),
             selector_values=frozenset(colocated.get(nv, set())),
             has_key_signal=nv in key_signal,
+            canonical_only=_can_create(group, config, words.given),
             surname_words=surname_words,
+            given_words=words.given,
             entity_repo=PostgresEntityRepository(session=s),
             mention_repo=PostgresMentionRepository(session=s),
             ematch_repo=PostgresEntityMatchRepository(session=s),
             dataset_id=dataset_id,
         )
 
-    names = await _run_units(
-        session,
-        groups,
-        _score_names,
-        concurrency=concurrency,
-        step="names",
-        report=report,
-        label=lambda g: g["normalized_value"],
-    )
+    # Groups that can become entities first (scored against verified entities only, so their order
+    # doesn't matter); then the rest, which only attach or ask, against everything that now exists.
+    groups.sort(key=_unit_order)
+    creators = [g for g in groups if _can_create(g, config, words.given)]
+    others = [g for g in groups if not _can_create(g, config, words.given)]
+    names = Counter()
+    for batch in (creators, others):
+        names += await _run_units(
+            session,
+            batch,
+            _score_names,
+            concurrency=concurrency,
+            step="names",
+            report=report,
+            label=lambda g: g["normalized_value"],
+        )
 
     short = await _resolve_short_names(session, dataset_id)
     await report("short_names", 1, 1)
@@ -1081,9 +1316,7 @@ async def resolve_entities_workflow(
     new_entities = [
         keeper
         for key, keeper in keepers.items()
-        if key not in groups_by_key
-        and not keeper.is_canonical
-        and (entities_since is None or keeper.date_created > entities_since)
+        if not keeper.is_canonical and (entities_since is None or keeper.date_created > entities_since)
     ]
 
     async def _score_entity(s: AsyncSession, row: _EntityRow) -> Counter:
@@ -1106,9 +1339,14 @@ async def resolve_entities_workflow(
         label=lambda r: r.display_name,
     )
 
+    names_repicked = await refresh_display_names(session, dataset_id=dataset_id)
+    await session.commit()
+    name_groups_recounted = await refresh_name_groups(session, dataset_ids=[dataset_id])
+
     counts = {
         "decisions_applied": decisions_applied,
         "units": len(set(groups_by_key) | set(entity_units)),
+        "name_groups_recounted": name_groups_recounted,
         "entities_folded": settled["entities_folded"],
         "names_attached_by_name": settled["names_attached"],
         "same_name_suggestions": settled["same_name_proposed"],
@@ -1121,6 +1359,9 @@ async def resolve_entities_workflow(
         "merge_suggestions": entities["merges_proposed"],
         "short_names_attached": short["mentions_attached"],
         "entities_emptied": short["entities_emptied"],
+        "display_names_repicked": names_repicked,
+        "wrong_type_entities_dissolved": wrong_type_dissolved,
+        "given_name_entities_dissolved": dissolved,
     }
     logger.success(f"Resolved entities for dataset {dataset_id}: {counts}")
     return counts

@@ -50,7 +50,7 @@ place is an entity's detail; only observed points are drawn on the map.
 | `iban` | compact, mod-97 checked | |
 | `bank_card` | digits, Luhn checked | |
 | `passport` | as written (context-gated) | |
-| `national_id` | country-specific | `ru_inn`, `ru_snils`, `cn_ric`, `ir_code_melli` |
+| `national_id` | country-specific | `ru_inn`, `ru_snils`, `cn_ric`, `ir_code_melli`, `us_ssn` |
 | `imei` / `imsi` | digits (IMEI Luhn checked) | |
 | `mac_address` | colon hex | |
 | `social_handle` | `@name` lowercased | `telegram`, `whatsapp`, `signal`, `instagram`, `twitter`, `facebook`, `vk`, `odnoklassniki`, `tiktok`, `douyin`, `weibo`, `wechat`, `qq`, `eitaa`, `rubika`, `soroush`, `bale` |

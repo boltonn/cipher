@@ -14,7 +14,7 @@ DTSTART:20260905T133000Z
 DTEND:20260905T220000Z
 STATUS:CONFIRMED
 ORGANIZER;CN=United Airlines:mailto:noreply@united.com
-ATTENDEE;CN=Nick Bolton:mailto:nick@example.com
+ATTENDEE;CN=Greg Wexley:mailto:greg@example.com
 CATEGORIES:Travel,Personal
 END:VEVENT
 END:VCALENDAR
@@ -51,8 +51,8 @@ def test_parses_utc_event_with_participants_and_categories():
     assert event.status == "CONFIRMED"
     assert event.organizer.name == "United Airlines"
     assert event.organizer.email == "noreply@united.com"
-    assert [a.name for a in event.attendees] == ["Nick Bolton"]
-    assert event.attendees[0].email == "nick@example.com"
+    assert [a.name for a in event.attendees] == ["Greg Wexley"]
+    assert event.attendees[0].email == "greg@example.com"
     assert event.categories == ["Travel", "Personal"]
 
 

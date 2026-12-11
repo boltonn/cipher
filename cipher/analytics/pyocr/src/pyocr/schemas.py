@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field
 
 from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.content.document import ExtractedTableInfo
+from cipher.schemas.content.layout import PageBlock
 
 
 class OcrRegion(BaseModel):
@@ -17,6 +18,9 @@ class OcrPage(BaseModel):
     markdown: str = Field(description="Transcribed page text as markdown; empty when the page has no text")
     tables: list[ExtractedTableInfo] = Field(default_factory=list, description="Tables, also inlined as pipe tables")
     regions: list[OcrRegion] = Field(default_factory=list)
+    blocks: list[PageBlock] = Field(
+        default_factory=list, description="Text blocks with their boxes, from engines that report positions (Indra)"
+    )
     is_truncated: bool = Field(
         default=False,
         description="The model looped on a repeated phrase; the repeats were cut and the page may be incomplete",

@@ -108,7 +108,7 @@ ICU_ANALYZER: dict = {
     "filter": ["icu_normalizer", "icu_folding", "lowercase"],
 }
 
-# Transliterated — any script to Latin ASCII, so "Болтон", "Bólton" and "bolton" share tokens.
+# Transliterated — any script to Latin ASCII, so "Уэксли", "Wéxley" and "wexley" share tokens.
 TRANSLIT_FILTER: dict = {"type": "icu_transform", "id": "Any-Latin; Latin-ASCII"}
 TRANSLIT_ANALYZER: dict = {
     "type": "custom",

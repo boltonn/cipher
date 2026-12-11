@@ -1,9 +1,10 @@
 """Projections out of `entity_relationship` and `graph-analytics` results back onto `entity.graph_metrics`."""
 
+import heapq
 from collections import defaultdict
 from datetime import datetime
 
-from sqlalchemy import bindparam, func, select, text
+from sqlalchemy import bindparam, func, literal, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import String
@@ -31,6 +32,14 @@ from cipher.schemas.graph.ontology import EntityType, RelationshipType, Selector
 
 _WRITE_CHUNK = 5000
 _TOP_MEMBERS = 3
+_OUTLIER_SCORE = 0.8
+_OUTLIERS_KEPT = 200
+# An opened community draws at most this many members (most important first), outside neighbours
+# (most email with it first) and edges (heaviest first): past that a canvas is unreadable and the
+# response stops being sub-second.
+_MEMBERS_DRAWN = 1000
+_OUTSIDE_DRAWN = 300
+_EDGES_DRAWN = 10_000
 
 _COMMUNICATION_SQL = text(
     """
@@ -201,16 +210,27 @@ class PostgresGraphAnalyticsRepository:
                 {
                     "key": key.key,
                     "ids": [entity_id for entity_id, _ in chunk],
-                    "values": [m.model_dump(mode="json", by_alias=False) for _, m in chunk],
+                    "values": [
+                        {**m.model_dump(mode="json", by_alias=False), "links": [list(link) for link in m.links]}
+                        for _, m in chunk
+                    ],
                 },
             )
             written += result.rowcount
         await self.session.commit()
         return written
 
-    async def overview(self, params: GraphOverviewParameters) -> GraphOverview:
-        """Stored nodes (optionally one community), their edges, and the community-level graph."""
-        key = GraphMetricsKey(projection=params.projection, dataset_id=params.dataset_id)
+    async def _nodes(  # noqa: ANN002
+        self, key: GraphMetricsKey, *where, limit: int | None = None, links: bool = True
+    ) -> list[OverviewNode]:
+        """Nodes with stored metrics; with `limit`, only the most important (highest PageRank).
+
+        `links=False` leaves out each node's link list, the bulk of its stored metrics.
+        """
+        metrics = EntityTable.graph_metrics[key.key]
+        if limit is not None:
+            top = select(EntityTable.id).where(*where).order_by(metrics["pagerank"].as_float().desc()).limit(limit)
+            where = (EntityTable.id.in_(top.scalar_subquery()),)
         rows = await self.session.execute(
             select(
                 EntityTable.id,
@@ -221,10 +241,10 @@ class PostgresGraphAnalyticsRepository:
                 .where(SelectorTable.entity_id == EntityTable.id)
                 .limit(1)
                 .scalar_subquery(),
-                EntityTable.graph_metrics[key.key],
-            ).where(EntityTable.graph_metrics.has_key(key.key))
+                metrics if links else metrics.op("-", return_type=JSONB)(literal("links")),
+            ).where(*where)
         )
-        all_nodes = [
+        return [
             OverviewNode(
                 id=entity_id,
                 entity_type=entity_type.value,
@@ -235,29 +255,91 @@ class PostgresGraphAnalyticsRepository:
             )
             for entity_id, entity_type, name, verified, selector_type, metrics in rows.all()
         ]
-        community_of = {n.id: n.metrics.community for n in all_nodes}
+
+    async def _links_from_projection(
+        self, key: GraphMetricsKey, node_ids: set[str]
+    ) -> dict[str, list[tuple[str, float, float]]]:
+        """`NodeMetrics.links` for these nodes, read from the live projection (reads the whole graph)."""
+        weights: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0]))
+        for edge in await self.projection_edges(key=key):
+            if edge.src_id in node_ids:
+                weights[edge.src_id][edge.dst_id][0] += edge.weight
+            if edge.dst_id in node_ids:
+                weights[edge.dst_id][edge.src_id][1] += edge.weight
+        return {node: [(other, to, frm) for other, (to, frm) in others.items()] for node, others in weights.items()}
+
+    async def community_summary(self, key: GraphMetricsKey) -> dict:
+        """Communities and the links between them, from every node and edge (run once per graph-analytics run)."""
+        nodes = await self._nodes(key, EntityTable.graph_metrics.has_key(key.key))
+        community_of = {n.id: n.metrics.community for n in nodes}
         edges = [
             e for e in await self.projection_edges(key=key) if e.src_id in community_of and e.dst_id in community_of
         ]
-        nodes = [
-            n
-            for n in all_nodes
-            if (params.community is None or n.metrics.community == params.community)
-            and (params.include_peripheral or not n.metrics.is_peripheral)
-        ]
-        kept = {n.id for n in nodes}
-        return GraphOverview(
+        outliers = sorted(
+            (n for n in nodes if n.metrics.anomaly_score >= _OUTLIER_SCORE), key=lambda n: -n.metrics.anomaly_score
+        )[:_OUTLIERS_KEPT]
+        return {
+            "communities": [c.model_dump(mode="json") for c in _community_summaries(nodes, edges, community_of)],
+            "community_edges": [c.model_dump(mode="json") for c in _community_edges(edges, community_of)],
+            "outliers": [n.model_dump(mode="json") for n in outliers],
+        }
+
+    async def overview(self, params: GraphOverviewParameters, *, summary: dict | None = None) -> GraphOverview:
+        """The communities and their links; with `params.community`, also its members, edges and outside neighbours.
+
+        `summary` is what the latest run stored (`community_summary`); without it (a run from before it was
+        stored) it is computed, which reads the whole graph.
+        """
+        key = GraphMetricsKey(projection=params.projection, dataset_id=params.dataset_id)
+        summary = summary or await self.community_summary(key)
+        overview = GraphOverview(
             dataset_id=params.dataset_id,
             projection=params.projection,
-            nodes=nodes,
-            edges=[
-                OverviewEdge(src_id=e.src_id, dst_id=e.dst_id, weight=e.weight)
-                for e in edges
-                if e.src_id in kept and e.dst_id in kept and e.weight >= params.min_weight
-            ],
-            communities=_community_summaries(all_nodes, edges, community_of),
-            community_edges=_community_edges(edges, community_of),
+            communities=summary["communities"],
+            community_edges=summary["community_edges"],
+            outliers=summary.get("outliers", []),
         )
+        if params.community is None:
+            return overview
+        in_community = [EntityTable.graph_metrics.contains({key.key: {"community": params.community}})]
+        if not params.include_peripheral:
+            in_community.append(EntityTable.graph_metrics.contains({key.key: {"is_peripheral": False}}))
+        members = await self._nodes(key, *in_community, limit=_MEMBERS_DRAWN)
+        overview.member_count = len(members)
+        if len(members) == _MEMBERS_DRAWN:
+            overview.member_count = (
+                await self.session.execute(select(func.count()).select_from(EntityTable).where(*in_community))
+            ).scalar_one()
+        member_ids = {n.id for n in members}
+        if members and not any(n.metrics.links for n in members):  # a run from before links were stored
+            links = await self._links_from_projection(key, member_ids)
+        else:
+            links = {n.id: n.metrics.links for n in members}
+        edges: list[tuple[float, str, str]] = []
+        outside_weight: dict[str, float] = defaultdict(float)
+        for node in members:
+            for other, weight_to, weight_from in links.get(node.id, []):
+                if other in member_ids:
+                    if weight_to >= params.min_weight:  # each internal edge once, from its source
+                        edges.append((weight_to, node.id, other))
+                    continue
+                if weight_to >= params.min_weight:
+                    edges.append((weight_to, node.id, other))
+                    outside_weight[other] += weight_to
+                if weight_from >= params.min_weight:
+                    edges.append((weight_from, other, node.id))
+                    outside_weight[other] += weight_from
+        outside_ids = set(sorted(outside_weight, key=lambda o: -outside_weight[o])[:_OUTSIDE_DRAWN])
+        outside = [
+            n.model_copy(update={"is_outside": True})
+            for n in (await self._nodes(key, any_of(EntityTable.id, outside_ids), links=False) if outside_ids else [])
+            if params.include_peripheral or not n.metrics.is_peripheral
+        ]
+        kept = member_ids | {n.id for n in outside}
+        overview.nodes = [*members, *outside]
+        heaviest = heapq.nlargest(_EDGES_DRAWN, (e for e in edges if e[1] in kept and e[2] in kept))
+        overview.edges = [OverviewEdge(src_id=src, dst_id=dst, weight=weight) for weight, src, dst in heaviest]
+        return overview
 
 
 def _community_summaries(

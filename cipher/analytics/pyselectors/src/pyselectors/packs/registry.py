@@ -24,6 +24,7 @@ ENABLED_TYPES: tuple[SelectorType, ...] = (
     SelectorType.DOMAIN,
     SelectorType.MAC_ADDRESS,
     SelectorType.LICENSE_PLATE,
+    SelectorType.DRIVING_LICENCE,
 )
 
 

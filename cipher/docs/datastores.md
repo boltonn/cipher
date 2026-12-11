@@ -11,7 +11,7 @@ dropped and rebuilt at any time.
 | Neo4j 5 | can serve graph traversal | only if `graph` is put on it |
 
 Elasticsearch earns its place in large multilingual deployments: ICU folding, per-language analyzers,
-Cyrillic↔Latin transliteration on names ("Николас Болтон" finds "Nicholas C. Bolton"), filtered kNN at
+Cyrillic↔Latin transliteration on names ("Грегори Уэксли" finds "Gregory C. Wexley"), filtered kNN at
 scale and cheap aggregations.
 
 ---

@@ -9,6 +9,7 @@ from cipher.datastores.postgres.config import PostgresConfig
 from cipher.datastores.registry import DatastoreConfig
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE
 from cipher.schemas._base.common import ModelDevice
+from cipher.schemas.content.translation import LanguageDetector
 from cipher.utils.fastapi.settings import BaseServiceSettings
 from cipher.utils.output import OutputStore
 from cipher.utils.retrieval import RetrievalConfig
@@ -45,6 +46,12 @@ class Settings(BaseServiceSettings):
     gliner_model_device: ModelDevice = Field(default=ModelDevice.CPU, alias="GLINER_MODEL_DEVICE")
     nerd_model_dir: str | None = Field(default=None, alias="NERD_MODEL_DIR")
     nerd_model_device: ModelDevice = Field(default=ModelDevice.CPU, alias="NERD_MODEL_DEVICE")
+    language_detector: LanguageDetector = Field(default=LanguageDetector.FASTTEXT, alias="LANGUAGE_DETECTOR")
+    language_model_path: Path = Field(
+        default=Path("~/models/fasttext/lid.176.bin"),
+        alias="LANGUAGE_MODEL_PATH",
+        description="fastText language-ID model (https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin)",
+    )
     pytabular_gliner_url: str | None = Field(default=None, alias="PYTABULAR_GLINER_URL")
     pytabular_nerd_url: str | None = Field(default=None, alias="PYTABULAR_NERD_URL")
     output_uri: str = Field(

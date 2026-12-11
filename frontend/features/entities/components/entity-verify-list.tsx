@@ -347,7 +347,7 @@ function SelectionBar({
 
 const RETYPE_TARGETS: EntityType[] = ["person", "organization", "location"];
 
-/** Retype auto-created entities -- e.g. `Idylwood Towers` minted as a person, `DELAWARE` as an organization. */
+/** Retype auto-created entities -- e.g. `Maplecrest Towers` minted as a person, `DELAWARE` as an organization. */
 function ChangeTypeMenu({
   entities,
   onDone,
@@ -510,7 +510,7 @@ const withArticle = (word: string) =>
   `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
 
 /**
- * Same name minted as two types (`E F Bolton` the person and the organization): pick the
+ * Same name minted as two types (`T F Wexley` the person and the organization): pick the
  * type and the two become one entity of it; "Both" keeps them apart. A verified other
  * entity keeps its type -- change it on its own page.
  */

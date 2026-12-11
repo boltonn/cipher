@@ -6,6 +6,8 @@ import type {
   FileSummary,
   FileTables,
   FileText,
+  NormalizedBox,
+  PageBlock,
   TextCorrectionRequest,
   TextCorrectionSummary,
 } from "@/features/files/types";
@@ -77,6 +79,11 @@ export const filesService = {
   /** Replace an OCR'd text on every copy of the file; `dryRun` only reports what would change. */
   correctText: async (id: string, body: TextCorrectionRequest): Promise<TextCorrectionSummary> => {
     const { data } = await apiClient.put<TextCorrectionSummary>(`/files/${id}/text`, body);
+    return data;
+  },
+  /** Move or resize OCR block `index` of the file's `layout`, on every copy of the file. */
+  correctBlockBox: async (id: string, index: number, box: NormalizedBox): Promise<PageBlock> => {
+    const { data } = await apiClient.put<PageBlock>(`/files/${id}/text/blocks/${index}`, { box });
     return data;
   },
   // A 404 here just means "not extracted yet, or nothing tabular in this file" -- not an error worth toasting.
@@ -152,6 +159,19 @@ export function useCorrectFileText(fileId: string) {
       if (body.dryRun) return;
       qc.invalidateQueries({ queryKey: ["files"] });
       qc.invalidateQueries({ queryKey: ["mentions"] });
+    },
+  });
+}
+
+/** Correct where an OCR block sits; refreshes the file's text and its English version (drawn in the new place). */
+export function useCorrectBlockBox(fileId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ index, box }: { index: number; box: NormalizedBox }) =>
+      filesService.correctBlockBox(fileId, index, box),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["files", fileId] });
+      qc.invalidateQueries({ queryKey: ["translations", "file-preview", fileId] });
     },
   });
 }

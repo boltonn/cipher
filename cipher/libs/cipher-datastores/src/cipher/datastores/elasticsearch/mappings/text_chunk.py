@@ -56,6 +56,7 @@ def build_text_chunk_mapping(
                     "analyzer": f"{text_analyzer}_analyzer",
                     "fields": {"keyword": {"type": "keyword", "ignore_above": 512}},
                 },
+                "text_translated": {"type": "text", "analyzer": f"{text_analyzer}_analyzer"},
                 "embedding": {
                     "type": "dense_vector",
                     "dims": embedding_size,

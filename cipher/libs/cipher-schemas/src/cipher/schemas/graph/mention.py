@@ -235,6 +235,10 @@ class PaginatedMentionsResponse(PaginatedResponse):
     data: list[Mention] = Field(description="List of mentions")
 
 
+HIDEABLE_SOURCE_TAGS: tuple[str, ...] = ("promotions", "updates", "social", "forums")
+"""The mail client's non-personal inbox categories (Gmail tabs) a reviewer may hide from the review queues."""
+
+
 class UnresolvedNameGroup(BaseModel):
     """One distinct unresolved `name` value in one dataset's review queue, with its footprint."""
 
@@ -267,6 +271,9 @@ class ResolveNameGroupRequest(BaseModel):
     display_name: str | None = Field(
         default=None, description="Display name for a new entity (defaults to the surface form)"
     )
+    file_ids: list[str] | None = Field(
+        default=None, description="Only the name's mentions in these files (decide per file); all files when unset"
+    )
     reviewed_by: str | None = Field(default=None)
 
 
@@ -283,6 +290,35 @@ class DismissNameGroupRequest(BaseModel):
 
     dataset_id: str
     normalized_value: str
+    file_ids: list[str] | None = Field(
+        default=None, description="Only the name's mentions in these files; all files when unset"
+    )
+
+
+class NamedPerson(BaseModel):
+    """A resolved person named in the same file whose given name or surname is this one-word name."""
+
+    entity_id: str
+    display_name: str
+
+
+class NameGroupFile(BaseModel):
+    """One file where an unresolved name appears -- the unit of a per-file decision."""
+
+    file_id: str
+    filename: str | None = Field(default=None)
+    mention_count: int = Field(description="Unresolved mentions of the name in this file")
+    context: str | None = Field(default=None, description="Context of the first mention, for display")
+    surface: str | None = Field(default=None, description="The name as written in `context`")
+    named_people: list[NamedPerson] = Field(
+        default_factory=list, description="Full names in this file the one-word name could stand for"
+    )
+
+
+class PaginatedNameGroupFilesResponse(PaginatedResponse):
+    """Files of one unresolved name group, most mentions first."""
+
+    data: list[NameGroupFile]
 
 
 class NameGroupKey(BaseModel):

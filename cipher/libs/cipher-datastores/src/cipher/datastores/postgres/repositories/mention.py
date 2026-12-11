@@ -1,15 +1,17 @@
 import bisect
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import asc, case, delete, desc, func, or_, select, text, update
+from sqlalchemy import asc, case, delete, desc, func, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.mention import MentionRepository
+from cipher.datastores.postgres.repositories.name_group import refresh_name_groups, stale_name_count
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import outside_source_tags
 from cipher.datastores.postgres.tables.mention import MentionTable
+from cipher.datastores.postgres.tables.name_group import NameGroupTable
 from cipher.datastores.postgres.utils import normalize_name, strip_null_bytes
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
@@ -17,6 +19,7 @@ from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, Em
 from cipher.schemas.content.search import CorrespondenceFilters
 from cipher.schemas.graph.entity_match import EntityMatchStatus
 from cipher.schemas.graph.mention import (
+    HIDEABLE_SOURCE_TAGS,
     MANUAL_EXTRACTOR,
     Mention,
     MentionCreate,
@@ -24,9 +27,12 @@ from cipher.schemas.graph.mention import (
     MentionProvenance,
     MentionSearchParameters,
     MentionUpdate,
+    NamedPerson,
     NameGroupCandidate,
+    NameGroupFile,
     NameGroupSummary,
     PaginatedMentionsResponse,
+    PaginatedNameGroupFilesResponse,
     PaginatedUnresolvedNamesResponse,
     ResolvedName,
     UnresolvedNameGroup,
@@ -134,6 +140,62 @@ def correspondence_predicates(
             f"{file_column} IN (SELECT et.file_id FROM extracted_text et WHERE {' AND '.join(date_conditions)})"
         )
     return predicates
+
+
+def _name_group_filter(dataset_id: str, normalized_value: str, file_ids: list[str] | None) -> list:
+    """Unresolved `name` mentions of one value, optionally only in some files."""
+    clauses = [
+        MentionTable.dataset_id == dataset_id,
+        MentionTable.entity_id.is_(None),
+        MentionTable.entity_attribute == "name",
+        MentionTable.normalized_value == normalized_value,
+    ]
+    if file_ids is not None:
+        clauses.append(MentionTable.file_id.in_(file_ids))
+    return clauses
+
+
+_NAME_FILES_BASE = """
+    FROM mention
+    WHERE dataset_id = :ds AND entity_id IS NULL AND entity_attribute = 'name'
+      AND normalized_value = :nv AND file_id IS NOT NULL
+"""
+_NAME_FILES_COUNT_SQL = "SELECT count(DISTINCT file_id)" + _NAME_FILES_BASE
+_NAME_FILES_SQL = f"""
+WITH m AS (SELECT file_id, count(*) AS n, min(id) AS first_id {_NAME_FILES_BASE} GROUP BY file_id)
+SELECT m.file_id, f.filename, m.n, fm.context, fm.surface_text,
+       coalesce((
+           SELECT jsonb_agg(DISTINCT jsonb_build_object('entity_id', e.id, 'display_name', e.display_name))
+           FROM mention om JOIN entity e ON e.id = om.entity_id
+           WHERE om.file_id = m.file_id AND om.entity_attribute = 'name' AND e.entity_type = 'PERSON'
+             AND (e.display_name_normalized LIKE :nv || ' %' OR e.display_name_normalized LIKE '% ' || :nv)
+       ), '[]'::jsonb) AS named
+FROM m JOIN file f ON f.id = m.file_id JOIN mention fm ON fm.id = m.first_id
+ORDER BY m.n DESC, f.filename, m.file_id
+LIMIT :limit OFFSET :offset
+"""
+
+
+_INLINE_RECOUNT_LIMIT = 2000
+"""A queue page recounts up to this many stale names itself (well under a second)."""
+
+
+def _resolution_filters(table, *, has_resolution: bool | None, entity_id: str | None) -> list:  # noqa: ANN001
+    """Pending name-group resolutions for `table`'s (dataset_id, normalized_value): any / none / to one entity."""
+    pending = [
+        EntityMatchTable.dataset_id == table.dataset_id,
+        EntityMatchTable.mention_id.is_(None),
+        EntityMatchTable.normalized_value == table.normalized_value,
+        EntityMatchTable.status == EntityMatchStatus.PENDING,
+    ]
+    out = []
+    if has_resolution is not None:
+        exists = select(EntityMatchTable.id).where(*pending).exists()
+        out.append(exists if has_resolution else ~exists)
+    if entity_id:
+        # only names with a pending resolution to this entity (its "N to resolve" badge)
+        out.append(select(EntityMatchTable.id).where(*pending, EntityMatchTable.entity_id == entity_id).exists())
+    return out
 
 
 class PostgresMentionRepository(MentionRepository):
@@ -268,7 +330,7 @@ class PostgresMentionRepository(MentionRepository):
     ) -> list[str]:
         """Files with a mention of every one of `values` (by `normalized_value`, resolved or not).
 
-        Each value also matches its folded-name form, so a typed "Nick B" finds the "nick b" name group.
+        Each value also matches its folded-name form, so a typed "Greg W" finds the "greg w" name group.
         `provenance` limits which evidence counts -- body text vs email header vs metadata fields.
         """
         params: dict = {
@@ -392,12 +454,13 @@ class PostgresMentionRepository(MentionRepository):
     async def unresolved_name_groups(self, *, dataset_id: str, entity_types: list[EntityType]) -> list[dict]:
         """Group a dataset's unresolved `name` mentions by name key (`normalized_value`) -- the resolution unit.
 
-        Type is not part of the key: `Adaire` tagged person in one email and organization in
+        Type is not part of the key: `Corvana` tagged person in one email and organization in
         another is one name. `entity_type` is the most common type among the group's typed
         mentions (None if none are typed); untyped mentions (an email-header display name)
         are included. `from_structured` flags a group with at least one `structured_field`
-        mention (e.g. an email header). Each dict: `entity_type`, `normalized_value`,
-        `mention_ids`, `surface_texts`, `from_structured`.
+        mention (e.g. an email header), whose spellings are `own_surface_texts`. Each dict:
+        `entity_type`, `normalized_value`, `mention_ids`, `surface_texts`, `from_structured`,
+        `own_surface_texts`.
         """
         stmt = (
             select(
@@ -408,6 +471,9 @@ class PostgresMentionRepository(MentionRepository):
                 func.array_agg(MentionTable.id).label("mention_ids"),
                 func.array_agg(MentionTable.surface_text).label("surface_texts"),
                 func.bool_or(MentionTable.mentioned_type == MentionedType.STRUCTURED_FIELD).label("from_structured"),
+                func.array_agg(MentionTable.surface_text)
+                .filter(MentionTable.mentioned_type == MentionedType.STRUCTURED_FIELD)
+                .label("own_surface_texts"),
             )
             .where(
                 MentionTable.dataset_id == dataset_id,
@@ -426,6 +492,7 @@ class PostgresMentionRepository(MentionRepository):
                 "mention_ids": list(r.mention_ids),
                 "surface_texts": list(r.surface_texts),
                 "from_structured": bool(r.from_structured),
+                "own_surface_texts": list(r.own_surface_texts or []),
             }
             for r in rows
         ]
@@ -449,7 +516,20 @@ class PostgresMentionRepository(MentionRepository):
         header), then most files, then most mentions. `exclude_source_tags`
         counts only mentions in files carrying none of them, so a name seen only in, say,
         `promotions` mail drops out.
+
+        Read from `name_group` (counted ahead of time) unless `exclude_source_tags` is a set other
+        than `HIDEABLE_SOURCE_TAGS`; then counted from the mentions, which takes seconds on millions.
         """
+        if not exclude_source_tags or set(exclude_source_tags) == set(HIDEABLE_SOURCE_TAGS):
+            return await self._counted_name_group_page(
+                dataset_ids=dataset_ids,
+                query=query,
+                has_resolution=has_resolution,
+                entity_id=entity_id,
+                visible=bool(exclude_source_tags),
+                limit=limit,
+                page=page,
+            )
         where = [
             MentionTable.dataset_id.in_(dataset_ids),
             MentionTable.entity_id.is_(None),
@@ -460,56 +540,25 @@ class PostgresMentionRepository(MentionRepository):
             where.append(MentionTable.normalized_value.ilike(f"%{query.strip().lower()}%"))
         if exclude_source_tags:
             where.append(outside_source_tags(MentionTable.file_id, exclude_source_tags))
-        if has_resolution is not None:
-            # a pending name-group resolution (name -> entity) exists for this name
-            pending = (
-                select(EntityMatchTable.id)
-                .where(
-                    EntityMatchTable.dataset_id == MentionTable.dataset_id,
-                    EntityMatchTable.mention_id.is_(None),
-                    EntityMatchTable.normalized_value == MentionTable.normalized_value,
-                    EntityMatchTable.status == EntityMatchStatus.PENDING,
-                )
-                .exists()
-            )
-            where.append(pending if has_resolution else ~pending)
-        if entity_id:
-            # only names with a pending resolution to this entity (its "N to resolve" badge)
-            where.append(
-                select(EntityMatchTable.id)
-                .where(
-                    EntityMatchTable.dataset_id == MentionTable.dataset_id,
-                    EntityMatchTable.mention_id.is_(None),
-                    EntityMatchTable.normalized_value == MentionTable.normalized_value,
-                    EntityMatchTable.status == EntityMatchStatus.PENDING,
-                    EntityMatchTable.entity_id == entity_id,
-                )
-                .exists()
-            )
+        where += _resolution_filters(MentionTable, has_resolution=has_resolution, entity_id=entity_id)
 
-        grouped = (
-            select(
-                MentionTable.dataset_id.label("dataset_id"),
-                MentionTable.normalized_value.label("normalized_value"),
-                func.mode().within_group(MentionTable.surface_text).label("surface"),
-                func.count(MentionTable.id).label("mention_count"),
-                func.count(func.distinct(MentionTable.file_id)).label("file_count"),
-                func.coalesce(func.bool_or(MentionTable.field_path.like("header.%")), False).label("is_correspondent"),
-                func.min(MentionTable.context.collate("C")).label("sample_context"),
-                # the surface of that same snippet's mention, so it can be highlighted in it
-                array_agg(
-                    aggregate_order_by(MentionTable.surface_text, MentionTable.context.collate("C"), MentionTable.id)
-                )[1].label("sample_surface"),
-            )
-            .where(*where)
-            .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
-        )
-
-        total = (await self.session.execute(select(func.count()).select_from(grouped.subquery()))).scalar_one()
-
-        rows = (
+        # One pass ranks every name and counts them (the total rides along as a window count); the
+        # costly display details (most common spelling, a snippet) are only computed for the page.
+        ranked = (
             await self.session.execute(
-                grouped.order_by(
+                select(
+                    MentionTable.dataset_id,
+                    MentionTable.normalized_value,
+                    func.count(MentionTable.id).label("mention_count"),
+                    func.count(func.distinct(MentionTable.file_id)).label("file_count"),
+                    func.coalesce(func.bool_or(MentionTable.field_path.like("header.%")), False).label(
+                        "is_correspondent"
+                    ),
+                    func.count().over().label("total"),
+                )
+                .where(*where)
+                .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
+                .order_by(
                     desc("is_correspondent"),
                     desc("file_count"),
                     desc("mention_count"),
@@ -519,40 +568,173 @@ class PostgresMentionRepository(MentionRepository):
                 .limit(limit)
             )
         ).all()
+        if not ranked:
+            total = 0 if page == 1 else await self._name_group_count(where)
+            return PaginatedUnresolvedNamesResponse(total=total, page=page, limit=limit, data=[])
+        details = {
+            (r.dataset_id, r.normalized_value): r
+            for r in await self.session.execute(
+                select(
+                    MentionTable.dataset_id,
+                    MentionTable.normalized_value,
+                    func.mode().within_group(MentionTable.surface_text).label("surface"),
+                    func.min(MentionTable.context.collate("C")).label("sample_context"),
+                    # the surface of that same snippet's mention, so it can be highlighted in it
+                    array_agg(
+                        aggregate_order_by(
+                            MentionTable.surface_text, MentionTable.context.collate("C"), MentionTable.id
+                        )
+                    )[1].label("sample_surface"),
+                )
+                .where(
+                    *where,
+                    tuple_(MentionTable.dataset_id, MentionTable.normalized_value).in_(
+                        [(r.dataset_id, r.normalized_value) for r in ranked]
+                    ),
+                )
+                .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
+            )
+        }
+        data = []
+        for r in ranked:
+            d = details[(r.dataset_id, r.normalized_value)]
+            data.append(
+                UnresolvedNameGroup(
+                    dataset_id=r.dataset_id,
+                    normalized_value=r.normalized_value,
+                    surface=d.surface,
+                    mention_count=r.mention_count,
+                    file_count=r.file_count,
+                    is_correspondent=r.is_correspondent,
+                    sample_context=d.sample_context,
+                    sample_surface=d.sample_surface,
+                )
+            )
+        return PaginatedUnresolvedNamesResponse(total=ranked[0].total, page=page, limit=limit, data=data)
+
+    async def _counted_name_group_page(
+        self,
+        *,
+        dataset_ids: list[str],
+        query: str | None,
+        has_resolution: bool | None,
+        entity_id: str | None,
+        visible: bool,
+        limit: int,
+        page: int,
+    ) -> PaginatedUnresolvedNamesResponse:
+        """The queue page from `name_group`; recounts first when only a few names are stale (an analyst's edits).
+
+        Many stale names (fresh extraction) wait for the resolution run that follows, so a page never
+        recounts a whole dataset.
+        """
+        if 0 < await stale_name_count(self.session, dataset_ids=dataset_ids) <= _INLINE_RECOUNT_LIMIT:
+            await refresh_name_groups(self.session, dataset_ids=dataset_ids)
+        g = NameGroupTable
+        prefix = "visible_" if visible else ""
+        mention_count, file_count, is_correspondent = (
+            getattr(g, f"{prefix}mention_count"),
+            getattr(g, f"{prefix}file_count"),
+            getattr(g, f"{prefix}is_correspondent"),
+        )
+        where = [g.dataset_id.in_(dataset_ids), mention_count > 0]
+        if query and query.strip():
+            where.append(g.normalized_value.ilike(f"%{query.strip().lower()}%"))
+        where += _resolution_filters(g, has_resolution=has_resolution, entity_id=entity_id)
+        rows = (
+            await self.session.execute(
+                select(
+                    g.dataset_id,
+                    g.normalized_value,
+                    getattr(g, f"{prefix}surface").label("surface"),
+                    mention_count.label("mention_count"),
+                    file_count.label("file_count"),
+                    is_correspondent.label("is_correspondent"),
+                    getattr(g, f"{prefix}sample_context").label("sample_context"),
+                    getattr(g, f"{prefix}sample_surface").label("sample_surface"),
+                    func.count().over().label("total"),
+                )
+                .where(*where)
+                .order_by(
+                    is_correspondent.desc(),
+                    file_count.desc(),
+                    mention_count.desc(),
+                    g.normalized_value.collate("C"),
+                )
+                .offset((page - 1) * limit)
+                .limit(limit)
+            )
+        ).all()
+        total = (
+            rows[0].total
+            if rows
+            else (await self.session.execute(select(func.count()).select_from(g).where(*where))).scalar_one()
+        )
         return PaginatedUnresolvedNamesResponse(
             total=total,
             page=page,
             limit=limit,
-            data=[UnresolvedNameGroup.model_validate(dict(r._mapping)) for r in rows],
+            data=[
+                UnresolvedNameGroup.model_validate({k: v for k, v in r._mapping.items() if k != "total"}) for r in rows
+            ],
         )
 
-    async def attach_names(self, *, dataset_id: str, normalized_value: str, entity_id: str) -> int:
-        """Resolve every unresolved `name` mention of one normalized value to an entity."""
+    async def _name_group_count(self, where: list) -> int:
+        """How many name groups match `where` (for a page past the end)."""
+        grouped = (
+            select(MentionTable.dataset_id)
+            .where(*where)
+            .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
+        )
+        return (await self.session.execute(select(func.count()).select_from(grouped.subquery()))).scalar_one()
+
+    async def attach_names(
+        self, *, dataset_id: str, normalized_value: str, entity_id: str, file_ids: list[str] | None = None
+    ) -> int:
+        """Resolve every unresolved `name` mention of one normalized value (in `file_ids`, if given) to an entity."""
         result = await self.session.execute(
             update(MentionTable)
-            .where(
-                MentionTable.dataset_id == dataset_id,
-                MentionTable.entity_id.is_(None),
-                MentionTable.entity_attribute == "name",
-                MentionTable.normalized_value == normalized_value,
-            )
+            .where(*_name_group_filter(dataset_id, normalized_value, file_ids))
             .values(entity_id=entity_id)
         )
         await self.session.commit()
         return result.rowcount or 0
 
-    async def delete_names(self, *, dataset_id: str, normalized_value: str) -> int:
-        """Discard every unresolved `name` mention of one normalized value (analyst says 'not an entity')."""
+    async def delete_names(self, *, dataset_id: str, normalized_value: str, file_ids: list[str] | None = None) -> int:
+        """Discard every unresolved `name` mention of one value (in `file_ids`, if given): 'not an entity'."""
         result = await self.session.execute(
-            delete(MentionTable).where(
-                MentionTable.dataset_id == dataset_id,
-                MentionTable.entity_id.is_(None),
-                MentionTable.entity_attribute == "name",
-                MentionTable.normalized_value == normalized_value,
-            )
+            delete(MentionTable).where(*_name_group_filter(dataset_id, normalized_value, file_ids))
         )
         await self.session.commit()
         return result.rowcount or 0
+
+    async def name_group_files(
+        self, *, dataset_id: str, normalized_value: str, limit: int = 10, page: int = 1
+    ) -> PaginatedNameGroupFilesResponse:
+        """Files holding a name group's unresolved mentions, most mentions first.
+
+        Each carries the full person names in it that the name could stand for (`Daniel` -> Daniel
+        Park named in that file).
+        """
+        params = {"ds": dataset_id, "nv": normalized_value, "limit": limit, "offset": (page - 1) * limit}
+        total = (await self.session.execute(text(_NAME_FILES_COUNT_SQL), params)).scalar_one()
+        rows = (await self.session.execute(text(_NAME_FILES_SQL), params)).mappings().all()
+        return PaginatedNameGroupFilesResponse(
+            total=total,
+            page=page,
+            limit=limit,
+            data=[
+                NameGroupFile(
+                    file_id=r["file_id"],
+                    filename=r["filename"],
+                    mention_count=r["n"],
+                    context=r["context"],
+                    surface=r["surface_text"],
+                    named_people=[NamedPerson(**p) for p in r["named"]],
+                )
+                for r in rows
+            ],
+        )
 
     async def delete_by_entity(self, entity_id: str) -> int:
         """Discard every mention resolved to one entity (analyst marks the entity invalid)."""
@@ -815,7 +997,7 @@ class PostgresMentionRepository(MentionRepository):
     ) -> list[HeaderAddress]:
         """Email addresses seen in headers under a display name like `name`, with who owns each.
 
-        The review surface for an identity that isn't (fully) resolved: e.g. "Nick Bolton" as the
+        The review surface for an identity that isn't (fully) resolved: e.g. "Greg Wexley" as the
         display name on addresses no entity owns, or that are linked to a different entity.
         Addresses owned by `exclude_owner` (the entity already matched) are left out.
         """

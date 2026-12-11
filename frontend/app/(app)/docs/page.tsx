@@ -77,7 +77,7 @@ const PIPELINE = [
     services: ["cipher-names", "resolve-entities"],
     ml: false,
     description:
-      "One call (resolve-entities) runs the whole stage. Mentions are grouped by name and scored against existing entities (Fellegi-Sunter, explainable per signal): confident matches attach, uncertain ones go to review, unmatched ones become auto-created entities. Places resolve against an offline gazetteer. Every spelling of a name is one unit (Adaire, Adaire's, Adaire (no reply), even tagged person in one email and organization in another): auto-created copies fold, and the unit gets one entity, not one per spelling; possible duplicates wait on the Verify tab. Email headers become directed emailed edges; email-signature and email-domain affiliations become reviewable suggestions (the Entities page's Email signatures tab, and each organization's page).",
+      "One call (resolve-entities) runs the whole stage. Mentions are grouped by name and scored against existing entities (Fellegi-Sunter, explainable per signal): confident matches attach, uncertain ones go to review, unmatched ones become auto-created entities. Places resolve against an offline gazetteer. Every spelling of a name is one unit (Corvana, Corvana's, Corvana (no reply), even tagged person in one email and organization in another): auto-created copies fold, and the unit gets one entity, not one per spelling; possible duplicates wait on the Verify tab. Email headers become directed emailed edges; email-signature and email-domain affiliations become reviewable suggestions (the Entities page's Email signatures tab, and each organization's page).",
   },
   {
     num: "06",

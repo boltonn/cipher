@@ -22,11 +22,14 @@ import {
 } from "lucide";
 
 /**
- * Renders the entity-type glyph as an inline `data:` SVG badge (a filled disc in
- * the type colour with the icon stroked on top). Fed to sigma's WebGL node-image
- * program via each node's `image` attribute, which replaces the old per-node
- * HTML `<span>` overlay -- it scales to any node count and survives pan/zoom for
- * free.
+ * Node icons for the graph canvas. Every icon is painted ONCE per page load into a
+ * single canvas atlas (synchronous `Path2D` strokes, no image decoding), which
+ * the `entity` WebGL program in `graph-programs.ts` samples by index. Nodes carry
+ * `icon: number` (from {@link nodeIconIndex}); the disc colour still comes from
+ * the node's `color`.
+ *
+ * To add an icon: import it from `lucide` and add it to `ENTITY_ICON` or
+ * `SELECTOR_ICON` below. Nothing else -- the atlas grows to fit.
  */
 
 type LucideNode = readonly (readonly [
@@ -58,39 +61,9 @@ const SELECTOR_ICON: Record<SelectorType, LucideNode> = {
   socialHandle: AtSign as LucideNode,
   cryptoAddress: Bitcoin as LucideNode,
   licensePlate: Car as LucideNode,
+  drivingLicence: IdCard as LucideNode,
   domain: Globe as LucideNode,
 };
-
-function iconMarkup(node: LucideNode): string {
-  return node
-    .map(([tag, attrs]) => {
-      const a = Object.entries(attrs)
-        .filter(([k]) => k !== "key")
-        .map(([k, v]) => `${k}="${v}"`)
-        .join(" ");
-      return `<${tag} ${a}/>`;
-    })
-    .join("");
-}
-
-function badge(node: LucideNode): string {
-  // A transparent-background glyph (dark halo + white stroke) so it stays legible
-  // on any disc colour. The disc itself is painted by sigma from the node's
-  // `color` attribute (drawingMode "background"), which the canvas reducer swaps
-  // for the type / community palette -- so the colour is NOT baked in here.
-  // Explicit width/height are required: @sigma/node-image's SVG loader throws
-  // "cannot use `size` if target SVG has no definite dimensions" without them.
-  const paths = iconMarkup(node);
-  const glyph = (stroke: string, w: number) =>
-    `<g transform="translate(22 22) scale(2.33)" fill="none" stroke="${stroke}" ` +
-    `stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${paths}</g>`;
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">` +
-    glyph("#0b0b0f", 3.4) +
-    glyph("#ffffff", 2) +
-    `</svg>`;
-  return `data:image/svg+xml;base64,${btoa(svg)}`;
-}
 
 /**
  * Best-effort selector kind from its display name (the normalized value). The
@@ -122,21 +95,94 @@ export function guessSelectorType(displayName: string): SelectorType | null {
   return null;
 }
 
-const cache = new Map<string, string>();
+const ICONS: readonly LucideNode[] = [...new Set([
+  ...Object.values(ENTITY_ICON),
+  ...Object.values(SELECTOR_ICON),
+])];
+const INDEX = new Map<LucideNode, number>(ICONS.map((icon, i) => [icon, i]));
 
-/** Cached transparent-glyph `data:` SVG URL for an entity node's WebGL image. */
-export function nodeGlyphUrl(
+/** Atlas slot of an entity node's icon (selectors use their kind when known). */
+export function nodeIconIndex(
   entityType: GraphNodeType,
   selectorType?: SelectorType | null
-): string {
-  const key = selectorType ? `${entityType}:${selectorType}` : entityType;
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const node =
+): number {
+  const icon =
     entityType === "selector" && selectorType
       ? SELECTOR_ICON[selectorType]
       : ENTITY_ICON[entityType];
-  const url = badge(node);
-  cache.set(key, url);
-  return url;
+  return INDEX.get(icon) ?? -1;
+}
+
+/** Pixel size of one atlas cell; the icon fills {@link ICON_SCALE} of it. */
+const CELL = 256;
+/** Icon width as a share of the node disc (matches the old 56/100 badge). */
+const ICON_SCALE = 0.56;
+
+export type IconAtlas = { canvas: HTMLCanvasElement; columns: number; rows: number };
+
+let atlas: IconAtlas | null = null;
+
+function shapePath(tag: string, a: Record<string, string | number>): Path2D {
+  const n = (k: string) => Number(a[k] ?? 0);
+  const path = new Path2D();
+  switch (tag) {
+    case "path":
+      return new Path2D(String(a.d));
+    case "circle":
+      path.arc(n("cx"), n("cy"), n("r"), 0, 2 * Math.PI);
+      return path;
+    case "ellipse":
+      path.ellipse(n("cx"), n("cy"), n("rx"), n("ry"), 0, 0, 2 * Math.PI);
+      return path;
+    case "rect":
+      path.roundRect(n("x"), n("y"), n("width"), n("height"), n("rx") || n("ry"));
+      return path;
+    case "line":
+      path.moveTo(n("x1"), n("y1"));
+      path.lineTo(n("x2"), n("y2"));
+      return path;
+    case "polyline":
+    case "polygon": {
+      const pts = String(a.points).trim().split(/[\s,]+/).map(Number);
+      for (let i = 0; i < pts.length; i += 2)
+        path[i ? "lineTo" : "moveTo"](pts[i], pts[i + 1]);
+      if (tag === "polygon") path.closePath();
+      return path;
+    }
+    default:
+      throw new Error(`node-glyphs: unsupported lucide element <${tag}>`);
+  }
+}
+
+/**
+ * The shared icon atlas, built on first use. White strokes over a dark halo so
+ * each glyph reads on any disc colour and in either theme.
+ */
+export function getIconAtlas(): IconAtlas {
+  if (atlas) return atlas;
+  // power-of-two sides so WebGL1 can mipmap it
+  const columns = 2 ** Math.ceil(Math.log2(Math.ceil(Math.sqrt(ICONS.length))));
+  const rows = 2 ** Math.ceil(Math.log2(Math.ceil(ICONS.length / columns)));
+  const canvas = document.createElement("canvas");
+  canvas.width = columns * CELL;
+  canvas.height = rows * CELL;
+  const ctx = canvas.getContext("2d")!;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const scale = (CELL * ICON_SCALE) / 24;
+  ICONS.forEach((icon, i) => {
+    const paths = icon.map(([tag, attrs]) => shapePath(tag, attrs));
+    ctx.setTransform(
+      scale, 0, 0, scale,
+      (i % columns) * CELL + (CELL - 24 * scale) / 2,
+      Math.floor(i / columns) * CELL + (CELL - 24 * scale) / 2
+    );
+    for (const [stroke, width] of [["#0b0b0f", 3.4], ["#ffffff", 2]] as const) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      paths.forEach((p) => ctx.stroke(p));
+    }
+  });
+  atlas = { canvas, columns, rows };
+  return atlas;
 }

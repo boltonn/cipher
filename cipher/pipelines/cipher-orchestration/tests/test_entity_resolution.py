@@ -29,12 +29,12 @@ def _candidate(name, **kw):
 
 def test_selector_plus_exact_name_on_header_is_auto():
     """Shared email + exact name from an email header -> AUTO via the selector rule."""
-    m = _mention("Nick Bolton", provenance="email_header", selector_values=frozenset({"nbolton@gmail.com"}))
+    m = _mention("Greg Wexley", provenance="email_header", selector_values=frozenset({"gwexley@gmail.com"}))
     c = _candidate(
-        "Nicholas Bolton", selector_values=frozenset({"nbolton@gmail.com"}), blocked_by=("selector", "name_exact")
+        "Gregory Wexley", selector_values=frozenset({"gwexley@gmail.com"}), blocked_by=("selector", "name_exact")
     )
     # name_exact needs an exact fold; use the same surface for the exact-name feature.
-    c2 = _candidate("Nick Bolton", selector_values=frozenset({"nbolton@gmail.com"}), blocked_by=("selector",))
+    c2 = _candidate("Greg Wexley", selector_values=frozenset({"gwexley@gmail.com"}), blocked_by=("selector",))
     sc = score_candidate(m, c2, CFG)
     decide([sc], CFG)
     assert sc.band is ResolutionBand.AUTO
@@ -56,7 +56,7 @@ def test_exact_name_text_only_is_review_not_auto():
 
 def test_different_surname_and_given_is_vetoed():
     """name_structure CONFLICT zeroes the score regardless of anything else."""
-    m = _mention("Nick Bolton")
+    m = _mention("Greg Wexley")
     c = _candidate("Sarah Whitfield")
     sc = score_candidate(m, c, CFG)
     assert sc.vetoed and sc.score == 0.0
@@ -82,8 +82,8 @@ def test_dob_conflict_vetoes_exact_name():
 
 def test_same_surname_different_given_is_vetoed():
     """Two fully-spelled, unrelated first names under one surname = a different person."""
-    m = _mention("Nick Bolton")
-    c = _candidate("Cathi Bolton", trigram_score=0.6)
+    m = _mention("Greg Wexley")
+    c = _candidate("Priya Wexley", trigram_score=0.6)
     sc = score_candidate(m, c, CFG)
     decide([sc], CFG)
     assert sc.vetoed
@@ -112,8 +112,8 @@ def test_term_frequency_downweights_common_names():
 
 def test_conflicting_name_overrides_shared_mailbox():
     """A shared family mailbox does not rescue a candidate whose first name conflicts."""
-    m = _mention("Mary Bolton", provenance="email_header", selector_values=frozenset({"bolton213@yahoo.com"}))
-    c = _candidate("Edmond Bolton", selector_values=frozenset({"bolton213@yahoo.com"}), blocked_by=("selector",))
+    m = _mention("Ruth Wexley", provenance="email_header", selector_values=frozenset({"wexley213@yahoo.com"}))
+    c = _candidate("Theodore Wexley", selector_values=frozenset({"wexley213@yahoo.com"}), blocked_by=("selector",))
     sc = score_candidate(m, c, CFG)
     decide([sc], CFG)
     assert sc.vetoed
@@ -122,8 +122,8 @@ def test_conflicting_name_overrides_shared_mailbox():
 
 def test_shared_mailbox_bare_surname_is_review_not_auto():
     """A surname-only mention on a shared address: high score from the selector, but held."""
-    m = _mention("Bolton", provenance="email_header", selector_values=frozenset({"bolton213@yahoo.com"}))
-    c = _candidate("Edmond Bolton", selector_values=frozenset({"bolton213@yahoo.com"}), blocked_by=("selector",))
+    m = _mention("Wexley", provenance="email_header", selector_values=frozenset({"wexley213@yahoo.com"}))
+    c = _candidate("Theodore Wexley", selector_values=frozenset({"wexley213@yahoo.com"}), blocked_by=("selector",))
     sc = score_candidate(m, c, CFG)
     decide([sc], CFG)
     assert not sc.vetoed
@@ -133,8 +133,8 @@ def test_shared_mailbox_bare_surname_is_review_not_auto():
 
 def test_shared_mailbox_with_real_name_match_still_autos():
     """Same address + an actual name match -> auto (the family-mailbox guard doesn't over-block)."""
-    m = _mention("Cathi Bolton", provenance="email_header", selector_values=frozenset({"bolton213@yahoo.com"}))
-    c = _candidate("Cathi Bolton", selector_values=frozenset({"bolton213@yahoo.com"}), blocked_by=("selector",))
+    m = _mention("Priya Wexley", provenance="email_header", selector_values=frozenset({"wexley213@yahoo.com"}))
+    c = _candidate("Priya Wexley", selector_values=frozenset({"wexley213@yahoo.com"}), blocked_by=("selector",))
     sc = score_candidate(m, c, CFG)
     decide([sc], CFG)
     assert sc.band is ResolutionBand.AUTO
@@ -143,28 +143,28 @@ def test_shared_mailbox_with_real_name_match_still_autos():
 def test_name_agreement_guard_can_be_disabled():
     """Lifting the name guard and the no-name-evidence cap restores selector-only auto."""
     cfg = CFG.model_copy(update={"require_name_agreement_for_auto": False, "no_name_evidence_cap": 1.0})
-    m = _mention("Bolton", provenance="email_header", selector_values=frozenset({"x@y.com"}))
-    c = _candidate("Edmond Bolton", selector_values=frozenset({"x@y.com"}), blocked_by=("selector",))
+    m = _mention("Wexley", provenance="email_header", selector_values=frozenset({"x@y.com"}))
+    c = _candidate("Theodore Wexley", selector_values=frozenset({"x@y.com"}), blocked_by=("selector",))
     sc = score_candidate(m, c, cfg)
     decide([sc], cfg)
     assert sc.band is ResolutionBand.AUTO
 
 
 def test_given_name_initial_surname_ranks_above_conflict():
-    """'Nick Bolton' vs 'Nick B' (given exact, surname initial) beats 'Edmond Bolton' (vetoed)."""
-    m = _mention("Nick Bolton", provenance="email_header", selector_values=frozenset({"bolton213@yahoo.com"}))
+    """'Greg Wexley' vs 'Greg W' (given exact, surname initial) beats 'Theodore Wexley' (vetoed)."""
+    m = _mention("Greg Wexley", provenance="email_header", selector_values=frozenset({"wexley213@yahoo.com"}))
     right = _candidate(
-        "Nick B", entity_id="nick-b", selector_values=frozenset({"bolton213@yahoo.com"}), blocked_by=("selector",)
+        "Greg W", entity_id="greg-b", selector_values=frozenset({"wexley213@yahoo.com"}), blocked_by=("selector",)
     )
     wrong = _candidate(
-        "Edmond Bolton", entity_id="ed", selector_values=frozenset({"bolton213@yahoo.com"}), blocked_by=("selector",)
+        "Theodore Wexley", entity_id="ed", selector_values=frozenset({"wexley213@yahoo.com"}), blocked_by=("selector",)
     )
     scored = [score_candidate(m, right, CFG), score_candidate(m, wrong, CFG)]
     decide(scored, CFG)
     by_id = {s.entity_id: s for s in scored}
-    assert not by_id["nick-b"].vetoed
+    assert not by_id["greg-b"].vetoed
     assert by_id["ed"].vetoed
-    assert by_id["nick-b"].score > by_id["ed"].score
+    assert by_id["greg-b"].score > by_id["ed"].score
 
 
 def test_decide_margin_blocks_ambiguous_auto():
@@ -179,8 +179,8 @@ def test_decide_margin_blocks_ambiguous_auto():
 
 def test_build_explanation_shape():
     """The stored explanation carries the non-empty features and the band."""
-    m = _mention("Nick Bolton", provenance="email_header", selector_values=frozenset({"nb@x.com"}))
-    c = _candidate("Nick Bolton", selector_values=frozenset({"nb@x.com"}), blocked_by=("selector",))
+    m = _mention("Greg Wexley", provenance="email_header", selector_values=frozenset({"gw@x.com"}))
+    c = _candidate("Greg Wexley", selector_values=frozenset({"gw@x.com"}), blocked_by=("selector",))
     sc = score_candidate(m, c, CFG)
     decide([sc], CFG)
     exp = build_explanation(sc, candidates_considered=1, runner_up_score=None, config=CFG)
@@ -191,9 +191,9 @@ def test_build_explanation_shape():
 
 
 def test_no_name_evidence_is_capped_but_still_suggested():
-    """'friend <nbolton04@...>' shares Nick's address but says nothing about his name: a weak suggestion."""
-    m = _mention("friend", provenance="email_header", selector_values=frozenset({"nbolton04@gmail.com"}))
-    c = _candidate("Nick B", selector_values=frozenset({"nbolton04@gmail.com"}), blocked_by=("selector",))
+    """'friend <gwexley04@...>' shares Greg's address but says nothing about his name: a weak suggestion."""
+    m = _mention("friend", provenance="email_header", selector_values=frozenset({"gwexley04@gmail.com"}))
+    c = _candidate("Greg W", selector_values=frozenset({"gwexley04@gmail.com"}), blocked_by=("selector",))
     sc = score_candidate(m, c, CFG)
     decide([sc], CFG)
     assert not sc.vetoed

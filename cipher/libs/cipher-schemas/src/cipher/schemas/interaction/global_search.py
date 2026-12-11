@@ -100,7 +100,7 @@ class AssistCitation(BaseModel):
 class SearchSuggestion(BaseModel):
     """A narrower search the AI read out of the wording -- offered, never applied automatically."""
 
-    label: str = Field(description="What it would narrow to, e.g. `email · March 2026 · Megan Flick`")
+    label: str = Field(description="What it would narrow to, e.g. `email · March 2026 · Diane Moyer`")
     request: SearchRequest
 
 
@@ -111,7 +111,7 @@ class NameOption(BaseModel):
     display_name: str
     entity_type: EntityType
     is_provisional: bool = False
-    detail: str | None = Field(default=None, description="e.g. `986 emails · linked to Nick Bolton`")
+    detail: str | None = Field(default=None, description="e.g. `986 emails · linked to Greg Wexley`")
     is_suggested: bool = Field(default=False, description="Ticked by default: very likely the same person")
 
 

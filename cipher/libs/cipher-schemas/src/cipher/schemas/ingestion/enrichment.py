@@ -16,6 +16,7 @@ class EnrichmentType(StrEnum):
     FACE_MATCHING = "face_matching"
     FACE_CLUSTERING = "face_clustering"
     PLATE_DETECTION = "plate_detection"
+    IDENTITY_DOCUMENT = "identity_document"
     TEXT_EXTRACTION = "text_extraction"
     OCR = "ocr"
     TEXT_EMBEDDING = "text_embedding"
@@ -45,6 +46,8 @@ ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
     EnrichmentType.EXIF_LOCATION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.FACE_DETECTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.PLATE_DETECTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
+    # Candidates come from OCR'd text (an MRZ or document words) and CLIP scores on image embeddings.
+    EnrichmentType.IDENTITY_DOCUMENT: (EnrichmentType.OCR, EnrichmentType.IMAGE_EMBEDDING),
     EnrichmentType.CONTACT_EXTRACTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.TABLE_EXTRACTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     # PDFs only: OCR merges scanned pages into the xberg extraction (images need nothing).

@@ -65,8 +65,6 @@ export interface ChunkTextSearchRequest extends BaseChunkSearchParameters {
   graphExpand?: GraphExpand;
   /** Only chunks containing `query` as an exact phrase; always keyword-ranked. */
   exactMatch?: boolean;
-  /** The query in other languages (`/search/query-translations`); a keyword match on any of them counts. */
-  queryVariants?: string[];
   /** Only applied by the semantic/hybrid endpoints -- ignored for BM25 text search, which has no equivalent bounded score to threshold on. */
   minSimilarity?: number;
 }

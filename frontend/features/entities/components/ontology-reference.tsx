@@ -345,9 +345,9 @@ function SelectorRollup() {
         appear connected; shared selectors stay separate.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <NodeChip name="Nick Bolton" type="person" />
+        <NodeChip name="Greg Wexley" type="person" />
         <EdgeArrow label="has selector" symmetric={false} />
-        <NodeChip name="nbolton04@gmail.com" type="selector" />
+        <NodeChip name="gwexley04@gmail.com" type="selector" />
         <EdgeArrow label="emailed" symmetric={false} />
         <NodeChip name="sara@dell.com" type="selector" />
         <span className="font-mono text-[11px] text-muted-foreground">
@@ -356,7 +356,7 @@ function SelectorRollup() {
         <NodeChip name="Sara Karim" type="person" />
       </div>
       <p className="mt-2 text-xs text-muted-foreground">
-        The graph shows this as Nick Bolton → Sara Karim.
+        The graph shows this as Greg Wexley → Sara Karim.
       </p>
     </div>
   );

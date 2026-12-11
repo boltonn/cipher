@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
+from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 
 # Above this a changed block is taken as one replacement: a character diff of a
@@ -269,3 +270,9 @@ class TextCorrectionSummary(BaseModel):
     rerun: list[EnrichmentType] = Field(default=[], description="Steps redone or put back to pending")
     running: list[EnrichmentType] = Field(default=[], description="Steps running on these files now; block saving")
     is_saved: bool = Field(default=False, description="The correction was written")
+
+
+class PageBlockBoxRequest(BaseModel):
+    """Where an OCR text block really sits on its page, set by an analyst (applied to every copy of the content)."""
+
+    box: BoundingBox = Field(description="Normalized to the page (0-1, top-left origin)")

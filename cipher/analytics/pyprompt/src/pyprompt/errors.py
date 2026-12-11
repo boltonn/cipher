@@ -10,4 +10,11 @@ class PromptPackNotFoundError(PromptError):
 
 
 class StructuredOutputError(PromptError):
-    """The model did not return output matching the requested schema after all retries."""
+    """The model did not return output matching the requested schema after all retries.
+
+    `partial` holds what a cut-off output parsed to before anything was dropped, when there is any.
+    """
+
+    def __init__(self, message: str, *, partial: dict | None = None):
+        super().__init__(message)
+        self.partial = partial

@@ -48,7 +48,11 @@ async def graph_overview(
     include_peripheral: Annotated[bool, Query(alias="includePeripheral")] = False,
     min_weight: Annotated[float, Query(alias="minWeight")] = 1.0,
 ) -> GraphOverview:
-    """Empty `nodes` with no `dateComputed` means `cipher graph-analytics` hasn't run on this dataset yet."""
+    """Communities and the links between them; `community` adds that community's members and edges.
+
+    Empty `communities` with no `dateComputed` means `cipher graph-analytics` hasn't run on this dataset yet.
+    """
+    run = await run_datastore.latest_run(dataset_id=dataset_id, enrichment_type=GRAPH_ANALYTICS_RUN, status="completed")
     overview = await datastore.overview(
         GraphOverviewParameters(
             dataset_id=dataset_id,
@@ -56,9 +60,9 @@ async def graph_overview(
             community=community,
             include_peripheral=include_peripheral,
             min_weight=min_weight,
-        )
+        ),
+        summary=((run.progress or {}).get("overview") if run else None),
     )
-    run = await run_datastore.latest_run(dataset_id=dataset_id, enrichment_type=GRAPH_ANALYTICS_RUN, status="completed")
     overview.date_computed = run.date_completed if run else None
     if overview.date_computed:
         overview.changes_since = await datastore.changes_since(dataset_id=dataset_id, since=overview.date_computed)

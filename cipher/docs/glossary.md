@@ -78,14 +78,14 @@ This file is living. Add a term the first time it needs defending in review.
 | **semantic search** | k-NN over chunk embeddings. Matches meaning, not words. |
 | **hybrid search** | Fused keyword + semantic ranking (RRF). The default when neither lexical nor semantic is clearly preferable. |
 | **entity search** / **knowledge-graph search** | Retrieval filtered or expanded by the entity graph — "passages that mention entity X", "… or anyone X communicates with". |
-| **mention value filter** | `mention_values` / UI `?mentionValue=` — files with a mention of a `normalized_value`, resolved or not (an IP, a name group). File-level, so header mentions count; a typed name is also matched in its folded form. `mention_provenance` narrows where the hit counts — body text (`text`/`pattern`) vs `email_header` vs `metadata` — so "mentions Nick in the text" differs from **correspondence filters**' sender/recipient. The sibling of the entity filter for evidence that has no entity. |
+| **mention value filter** | `mention_values` / UI `?mentionValue=` — files with a mention of a `normalized_value`, resolved or not (an IP, a name group). File-level, so header mentions count; a typed name is also matched in its folded form. `mention_provenance` narrows where the hit counts — body text (`text`/`pattern`) vs `email_header` vs `metadata` — so "mentions Greg in the text" differs from **correspondence filters**' sender/recipient. The sibling of the entity filter for evidence that has no entity. |
 | **graph RAG** | Retrieval that starts from a seed entity, expands across relationships (bounded depth/weight), then gathers the evidence passages for that expanded set. |
 | **correspondence filters** | `sent_from` / `sent_to` / `participants` / `date_from` / `date_to` — who sent what to whom, when. Matched against email header mentions; a person matches through its resolved header name and the addresses it `has_selector`. Shared by chunk search and email counts. |
 | **email counts** | `count_emails` — counts of distinct emails (deduped by **meaningful hash**, so a message found in several mailboxes counts once) matching correspondence filters, grouped by `sender` / `recipient` / `correspondent` or by `day` / `month` / `year`. Answers "who does X email the most". |
 | **correspondent** | A name or entity named in an email's from / to / cc header (`field_path` `header.*`) — someone who sent or received the mail, not just someone it talks about. The Verify and Resolve queues list correspondents first, then by distinct files, then by mentions (`sort_by=evidence`). |
 | **content date** | When a file's content was sent or authored: email `date_sent`, else document `date_content_created`. What `date_from`/`date_to` and browse ordering use — not `date_created` (ingest time). |
 | **summary** | An LLM's 2–4 sentence description of one file, written on request (`cipher summarize`, or Summarize in the viewer) and stored as a **summary chunk** (`chunk.is_summary`; the flag also covers future generated whole-file descriptions like image captions) keyed by dataset + content hash, so identical files share it and search finds it. AI output, so shown in amber ("AI summary" on search hits). Never part of a file's text: spans, mentions and text reconstruction read `NOT is_summary` chunks only. |
-| **language** (of a chunk) | `chunk.language`: the ISO 639-1 code `cipher detect-language` (lingua) found for a chunk's text, NULL when unknown (too short, binary, mis-decoded). Per chunk, never per file: one email can be English and Russian. Model output, so the language filter is marked in amber. |
+| **language** (of a chunk) | `chunk.language`: the ISO 639-1 code `cipher detect-language` (fastText lid.176, or lingua) found for a chunk's text, NULL when unknown (too short, binary, mis-decoded). Per chunk, never per file: one email can be English and Russian. Model output, so the language filter is marked in amber. |
 | **segment** | The unit of translation: one block of a file's text (a paragraph, table, list, label) cut at paragraph breaks, located by offsets in the file's extracted text. Translated once per distinct text. |
 | **translation** / **machine translation** | A segment's English, stored once per text and target language (`translation` table, keyed by `sha256(target:normalized text)`), shared by every file and dataset containing that text. AI output, so shown in amber as "Machine translation". **issues** are checks it still failed (`formatting_lost`, `too_short`, `too_long`, `identifier_changed`, `wrong_language`); an analyst **correction** sets `is_corrected` / `corrected_by` and keeps the model's text as `text_machine`. Never "localization". |
 | **federated search** | One search interface spanning multiple `filetype_group`s / stores; a `filetype_group` filter scopes it, its absence searches all. |
@@ -149,15 +149,15 @@ Turning extracted names into entities, in the words the app uses. **Verify** fir
 | **reject** | Say a suggested resolution is wrong. The name group stays unresolved for another decision. |
 | **resolve to another entity** | Pick an existing entity the resolver didn't suggest. |
 | **create new entity** | Make a new person / organization / location entity from the name group and resolve the group to it. |
-| **alias** | A curated alternate name of an entity (Nicholas Bolton, Nick Bolton). Resolving a name group does **not** add it as an alias: typos ("Nick BI"), punctuation variants, a bare surname or "friend" resolve to Nick but aren't his names. Add aliases from the entity page's **Names in the evidence** list. |
+| **alias** | A curated alternate name of an entity (Gregory Wexley, Greg Wexley). Resolving a name group does **not** add it as an alias: typos ("Greg WI"), punctuation variants, a bare surname or "friend" resolve to Greg but aren't his names. Add aliases from the entity page's **Names in the evidence** list. |
 | **names in the evidence** | Every name group resolved to an entity, with mention counts — how the evidence refers to it. The source aliases are picked from. |
 | **not an entity** | Discard the name group (a newsletter slogan, a greeting). Its mentions are dismissed. |
 | **vehicle** | An entity type: a car, truck, motorbike, boat or aircraft. Fields in `vehicle` (make, model, year, colour, body type, VIN); its plate is a `license_plate` selector it `has_selector`; people and organizations `own` or `use` it. |
 | **merge conflict** | Two entities being merged hold different values for a one-value field (date of birth, sex). API: 409 `mergeConflict` listing both; resend the merge with `choices`. |
 | **verify** | On an **auto-created** entity: keep it as a real, canonical entity (API `promote`). Dismisses its possible-duplicate suggestions. |
 | **merge** | Fold a duplicate entity (Dell Inc) into the one it repeats (Dell). Mentions, edges and resolutions move over; the duplicate's name becomes an alias. |
-| **resolution unit** | Everything one name key covers: the unresolved mentions with that `normalized_value` and the person / organization entities whose name has it, whatever their type. `resolve-entities` decides once per unit -- `Adaire`, `Adaire's`, `Adaire (no reply)` and a person `Adaire` are one unit. |
-| **short name in context** | A one-word person mention (`Nick`, `Mr. Bolton`) that `resolve-entities` resolves to the one fuller name in the same file it can stand for -- within-document coreference. |
+| **resolution unit** | Everything one name key covers: the unresolved mentions with that `normalized_value` and the person / organization entities whose name has it, whatever their type. `resolve-entities` decides once per unit -- `Corvana`, `Corvana's`, `Corvana (no reply)` and a person `Corvana` are one unit. |
+| **short name in context** | A one-word person mention (`Greg`, `Mr. Wexley`) that `resolve-entities` resolves to the one fuller name in the same file it can stand for -- within-document coreference. |
 | **patronymic** | A name part built from the father's given name (`Petrovich` ← Pyotr, `bin Khalid`). Two people whose patronymics differ are different people; a patronymic that names someone in the data becomes a `family_of` (parent) suggestion, a shared one a sibling suggestion. |
 | **keep apart** | On a merge suggestion: say the auto-created entity is not the other one. Not suggested again. |
 | **Verify tab** | Auto-created entities, biggest first, each with the entities it may duplicate (**merge** / **keep apart**). Check these before resolving more names to them. |
@@ -171,6 +171,17 @@ Turning extracted names into entities, in the words the app uses. **Verify** fir
 | **normalized_value** | The canonical form after normalization (e.g. E.164 for a phone that states its country, lowercased email, compacted IBAN). A phone written without a country code keeps its national digits (`215.895.2372` → `2158952372`, `number_format = national`): a country is never guessed from the language, the sender's domain or an address. What dedup and cross-file matching key on. |
 | **region_hint** | An ISO-3166-1 alpha-2 country hint that steers selector normalization/validation. |
 | **attributes** | A `dict[str, str]` of validator-derived facts on a selector (phone carrier/geo/timezone, IBAN bank code, crypto network, …). Stored JSONB. |
+
+## Identity documents
+
+| Term | Meaning |
+|---|---|
+| **identity document** | A passport, identity card, residence permit, visa, driving licence or travel document found in an image or PDF page: one `identity_document` row per image (sha256 + page). `cipher read-identity-documents`. `docs/proposals/identity-documents.md`. |
+| **document_type** | What kind of identity document (`passport`, `identity_card`, `residence_permit`, `visa`, `driving_licence`, `travel_document`, `other`). The kinds an MRZ or the printed zone states; a Social Security card is not one (its number is a `national_id` selector, subtype `us_ssn`). |
+| **MRZ** | Machine-readable zone: the 2-3 lines of `A-Z 0-9 <` at the foot of a document (ICAO 9303). Parsed and checked by `analytics/pyiddoc`; never a selector itself. |
+| **MRZ check** | One check digit over part of the MRZ (`document_number`, `date_of_birth`, `date_of_expiry`, `personal_number`, `composite`), stored with where it sits so a failed part can be shown. |
+| **specimen** | A sample document printed SPECIMEN / MUSTER / ОБРАЗЕЦ. Stored, never gives a person. |
+| **name form** | One spelling of a document holder's name: printed Latin, native script, or the MRZ's transliteration. Each becomes an alias of the person. |
 
 ## Tabular mapping
 

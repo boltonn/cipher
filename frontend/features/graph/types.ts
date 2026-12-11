@@ -35,6 +35,8 @@ export interface OverviewNode {
   /** only for selector nodes */
   selectorType?: SelectorType | null;
   isVerified: boolean;
+  /** a neighbour in another community, sent so the open community's links out can be named */
+  isOutside?: boolean;
   metrics: NodeMetrics;
 }
 
@@ -65,7 +67,11 @@ export interface GraphOverview {
   pendingRunStatus: string | null;
   nodes: OverviewNode[];
   edges: OverviewEdge[];
+  /** members of the opened community; a large one draws only its most important */
+  memberCount: number;
   communities: CommunitySummary[];
+  /** the dataset's strongest outliers, any community */
+  outliers: OverviewNode[];
   communityEdges: {
     srcCommunity: number;
     dstCommunity: number;
@@ -75,6 +81,8 @@ export interface GraphOverview {
 
 export interface GraphOverviewParameters {
   datasetId: string;
+  /** load this community's members and edges; without it only the communities come back */
+  community?: number;
   projection?: GraphProjection;
   includePeripheral?: boolean;
   minWeight?: number;

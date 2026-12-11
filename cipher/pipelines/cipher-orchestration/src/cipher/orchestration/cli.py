@@ -96,6 +96,7 @@ if TYPE_CHECKING:
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.content.email import EmailCategory, MessageState
 from cipher.schemas.content.extraction import OcrEngine
+from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN, GraphMetricsKey, GraphProjection
 from cipher.schemas.graph.entity_resolution import EntityResolutionConfig
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
@@ -522,6 +523,99 @@ def detect_plates_cmd(
     asyncio.run(_run())
 
 
+@app.command("read-identity-documents")
+def read_identity_documents_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    clip_model_dir: Annotated[
+        Path | None, typer.Option(help="CLIP model dir for scoring image embeddings (needs embed-images)")
+    ] = settings.image_embedding_model_dir,
+    clip_threshold: Annotated[
+        float, typer.Option(help="CLIP score that makes an image a candidate (an MRZ or document words always do)")
+    ] = 0.5,
+    max_pages: Annotated[int, typer.Option(help="PDF pages read per candidate PDF")] = 10,
+    concurrency: Annotated[int, typer.Option(help="Model calls in flight at once")] = 4,
+    workers: Annotated[int, typer.Option(help="Indra OCR worker processes")] = 4,
+    model: Annotated[str | None, typer.Option(help="Override the configured LLM model id")] = None,
+    limit: Annotated[int | None, typer.Option(help="Only read this many candidates (a trial slice)")] = None,
+    rescan: Annotated[bool, typer.Option(help="Read every candidate again, not only new ones")] = False,
+    rebuild: Annotated[
+        bool,
+        typer.Option(
+            help="Drop this step's documents, people, selectors and links first (analysts' work kept); implies --rescan"
+        ),
+    ] = False,
+):
+    """Find identity documents (passports, ID cards, permits, visas, licences) and read their fields.
+
+    Candidates are images and PDFs whose OCR'd text holds an MRZ or reads like a document, plus images
+    whose CLIP embedding scores as one. Each is OCR'd again (Indra, CPU), its MRZ parsed and checked
+    (pyiddoc), and the local LLM reads the printed fields from the image, the OCR text and the checked
+    MRZ values; checked MRZ values win. Documents are stored with every check; each one (not a specimen)
+    gives a provisional person with every name form as an alias, a passport / national_id selector and
+    the portrait. Analysts' corrections and rejections are never overwritten. Run after `ocr` and `embed-images`.
+    """
+    ensure_stage_env("identity-documents")
+    from pyocr.indra import IndraOcr
+    from pyprompt import PromptRunner, Settings
+
+    from cipher.orchestration.read_identity_documents import (
+        CLIP_NEGATIVE_TAGS,
+        CLIP_TAGS,
+        queue_identity_documents,
+        read_identity_documents,
+        rebuild_identity_documents,
+    )
+
+    clip_filter = None
+    if clip_model_dir is None:
+        logger.warning("No CLIP model dir (IMAGE_EMBEDDING_MODEL_DIR): only OCR'd text finds candidates")
+    else:
+        from setfitcv.model import CLIP
+
+        from cipher.orchestration.ocr import ClipTagFilter
+
+        clip_filter = ClipTagFilter.from_model(
+            model=CLIP(model_dir=clip_model_dir, device="cpu", warmup=False),
+            model_name=f"clip:{Path(clip_model_dir).name}",
+            tags=list(CLIP_TAGS),
+            negative_tags=list(CLIP_NEGATIVE_TAGS),
+            threshold=clip_threshold,
+        )
+
+    async def _run():
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            ocr = IndraOcr(workers=workers)
+            try:
+                async with record_run(
+                    enrichment_type=EnrichmentType.IDENTITY_DOCUMENT,
+                    dataset_id=resolved_id,
+                    device="na",
+                    unit=WorkUnit.LLM_FILE,
+                ) as run:
+                    if rebuild:
+                        await rebuild_identity_documents(session, dataset_id=resolved_id)
+                    await queue_identity_documents(
+                        session, dataset_id=resolved_id, clip_filter=clip_filter, rescan=rescan or rebuild
+                    )
+                    counts = await read_identity_documents(
+                        session,
+                        ocr=ocr,
+                        runner=PromptRunner(Settings()),
+                        dataset_id=resolved_id,
+                        model=model,
+                        max_pages=max_pages,
+                        concurrency=concurrency,
+                        limit=limit,
+                    )
+                    run.units = counts.read
+            finally:
+                await ocr.aclose()
+
+    asyncio.run(_run())
+
+
 async def _unpack(
     session: "AsyncSession",
     dataset_id: str,
@@ -763,10 +857,11 @@ def ocr_cmd(
     engine: Annotated[
         OcrEngine,
         typer.Option(
-            help="jina: jina-ocr-v1 on the GPU (vLLM), best quality. "
-            "indra: Indra OCR in this process on CPU, no server -- fast on clean print. See docs/running-analytics.md"
+            help="indra: Indra OCR in this process on CPU, no server; also records where each text block sits "
+            "(translated previews, box corrections). jina: jina-ocr-v1 on the GPU (vLLM), a little more accurate, "
+            "text only. See docs/running-analytics.md"
         ),
-    ] = OcrEngine.JINA,
+    ] = OcrEngine.INDRA,
     service_url: Annotated[
         list[str] | None,
         typer.Option(
@@ -797,9 +892,10 @@ def ocr_cmd(
 ):
     """OCR image-based PDF pages and images into extracted text (run after extract-text).
 
-    With `--engine jina` (default) the OCR model (pyvllm's `ocr`, jina-ocr-v1) runs locally on a GPU: one
-    already serving is reused, otherwise it is started for this run and stopped afterwards. `--engine indra`
-    reads pages with Indra OCR inside this process on CPU, no server. Images pass a text gate first --
+    By default (`--engine indra`) pages are read with Indra OCR inside this process on CPU, no server, and
+    each text block's place on the page is kept. With `--engine jina` the OCR model (pyvllm's `ocr`,
+    jina-ocr-v1) runs locally on a GPU: one already serving is reused, otherwise it is started for this run
+    and stopped afterwards. Images pass a text gate first --
     zero-shot CLIP tags scored against the embeddings `embed-images` already stored,
     kept as each file's `has_text` tag score -- so only likely text-bearing images
     (screenshots, scans, receipts, signs...) are sent to the model.
@@ -1088,6 +1184,7 @@ def graph_analytics_cmd(
                     exclude_role_addresses=exclude_role_addresses,
                     copied_together_weight=copied_together_weight,
                     max_recipients=max_recipients,
+                    run_id=run.run_id,
                 )
                 run.units = int(counts["nodes"])
             typer.echo(json.dumps(counts, indent=2))
@@ -1614,7 +1711,7 @@ def resolve_entities_cmd(
     """The whole entity-resolution stage, one call: match -> decide -> derive.
 
     One unit per name key (`normalize_name`: formatting, possessive, legal form and type
-    aside -- `Adaire`, `Adaire's`, `Adaire (no reply)` are one unit):
+    aside -- `Corvana`, `Corvana's`, `Corvana (no reply)` are one unit):
 
     1. **Same names**: auto-created entities of one type fold into the unit's keeper; the
        unit's names attach to an auto-created keeper; same name / other type is asked.
@@ -1784,6 +1881,9 @@ def rekey_cmd(
     dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
     names: Annotated[bool, typer.Option("--names", help="Only re-key names (after a `normalize_name` change)")] = False,
+    name_groups: Annotated[
+        bool, typer.Option("--name-groups", help="Only recount the Resolve queue's name groups")
+    ] = False,
     name_keys: Annotated[
         bool,
         typer.Option("--name-keys", help="Only rebuild the resolver's name-key index (after a cipher-names change)"),
@@ -1809,7 +1909,7 @@ def rekey_cmd(
     Follow a names re-key with `resolve-entities`. `--filetypes` (opt-in) re-types files after a
     filetyper change. All datasets when none is given.
     """
-    flags = (names, name_keys, selectors, filetypes)
+    flags = (names, name_groups, name_keys, selectors, filetypes)
     chosen = tuple(part for part, flag in zip(REKEY_PARTS + REKEY_OPT_IN_PARTS, flags, strict=True) if flag)
     chosen = chosen or REKEY_PARTS
     if filetypes:
@@ -2503,9 +2603,16 @@ def detect_language_cmd(
         typer.Option(help="Filetype group to read, repeatable (default: document, email, image)"),
     ] = None,
     redetect: Annotated[bool, typer.Option(help="Also re-detect chunks that already have a language")] = False,
+    detector: Annotated[
+        LanguageDetector | None,
+        typer.Option(help="fasttext (lid.176) or lingua (default: LANGUAGE_DETECTOR, else fasttext)"),
+    ] = None,
 ):
     """Detect the language of every text chunk (CPU). Run after `embed-text`; `translate` needs it."""
-    ensure_stage_env("language-detection")
+    detector = detector or settings.language_detector
+    ensure_stage_env(
+        "language-detection", *(["language-detection-lingua"] if detector == LanguageDetector.LINGUA else [])
+    )
     from cipher.orchestration.detect_language import detect_language_workflow
 
     groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.LANGUAGE_DETECTION])
@@ -2518,9 +2625,11 @@ def detect_language_cmd(
                 dataset_id=resolved_id,
                 device="cpu",
                 unit=WorkUnit.TEXT_FILE,
-                params={"filetype_groups": groups, "redetect": redetect},
+                params={"filetype_groups": groups, "redetect": redetect, "detector": detector},
             ) as run:
-                counts = await detect_language_workflow(session, resolved_id, filetype_groups=groups, redetect=redetect)
+                counts = await detect_language_workflow(
+                    session, resolved_id, filetype_groups=groups, redetect=redetect, detector=detector
+                )
                 run.units = counts["files"]
             typer.echo(json.dumps(counts, indent=2))
 
@@ -2537,31 +2646,51 @@ def translate_cmd(
     ] = None,
     concurrency: Annotated[int, typer.Option(help="Segments sent to the translation model at once")] = 64,
     limit: Annotated[int | None, typer.Option(help="Only translate this many files (a trial slice)")] = None,
+    all_pages: Annotated[
+        bool,
+        typer.Option(
+            help="Also translate every page of each PDF / Word / PowerPoint / Excel file and image for its English "
+            "view, so any page opens with no model call (default: a page is translated when first opened). "
+            "Worth it for a small dataset or idle GPUs"
+        ),
+    ] = False,
 ):
     """Translate a dataset's non-English text into English ahead of time (GPU model; run `detect-language` first).
 
-    Optional: search hits and files are also translated on request. Starts pyvllm's `translate` model for the
-    run if it isn't up. Text translated before -- in any file or dataset -- costs nothing.
+    Optional: search hits and files are also translated on request. With the default local model, starts
+    pyvllm's `translate` model for the run if it isn't up; a hosted one (PACK_LLMS__TRANSLATE__*) is just called.
+    Text translated before -- in any file or dataset -- costs nothing.
     """
     ensure_stage_env("translation")
+    from contextlib import nullcontext
+
+    from pyprompt import Settings
+    from pyprompt.prompts.registry import TRANSLATE, get_pack
     from pyvllm.server import serving
 
     from cipher.orchestration.translate import translate_workflow
+    from cipher.schemas.interaction.llm import LLMProvider
 
     groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TRANSLATION])
+    is_local = Settings().llm_for(get_pack(TRANSLATE).llm).provider == LLMProvider.LOCAL
 
     async def _run():
-        async with get_session_context() as session, serving("translate"):
+        async with get_session_context() as session, serving("translate") if is_local else nullcontext():
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
             async with record_run(
                 enrichment_type=EnrichmentType.TRANSLATION,
                 dataset_id=resolved_id,
-                device="cuda",
+                device="cuda" if is_local else "api",
                 unit=WorkUnit.LLM_FILE,
-                params={"filetype_groups": groups, "concurrency": concurrency},
+                params={"filetype_groups": groups, "concurrency": concurrency, "all_pages": all_pages},
             ) as run:
                 counts = await translate_workflow(
-                    session, resolved_id, filetype_groups=groups, concurrency=concurrency, limit=limit
+                    session,
+                    resolved_id,
+                    filetype_groups=groups,
+                    concurrency=concurrency,
+                    limit=limit,
+                    all_pages=all_pages,
                 )
                 run.units = counts["files_translated"]
             typer.echo(json.dumps(counts, indent=2))

@@ -193,10 +193,10 @@ Message shape: `{"datasetId", "step", "fileIds": [...≤100], "attempt"}`, sent 
 | GPU model services | 6 | clir, nerd, gliner, setfitcv, face (L4, packed 2–3 per GPU); vLLM `translate` = Gemma 4 E4B for events, email signatures + translation (L4); jina `ocr` only on demand; chat uses an enterprise LLM service |
 | Sweepers / CronJobs | 2 | resolution sweeper; one scheduler that runs cluster-faces, graph-analytics, profile-dataset, reconcile-search when due |
 | Front door | 3 | API, frontend, migrate Job |
-| Container images | 6 | `cipher-api`, `cipher-frontend`, `cipher-worker` (also used for jobs), `cipher-sandbox`, `cipher-models`, `cipher-vllm` |
+| Container images | one per analytic + 5 | `cipher-<step>` for every queue worker (one Dockerfile, `--build-arg EXTRA=<uv extra>`, shared base layer), plus `cipher-api`, `cipher-frontend`, `cipher-sandbox`, `cipher-models`, `cipher-vllm` |
 | Stateful | 3 (+1) | RDS Postgres + replica, ECK Elasticsearch, S3 (+ optional Neo4j) |
 
-All of it is about **29 Kubernetes workloads from 6 images**. The images are built from the uv extras that already exist in `pipelines/cipher-orchestration/pyproject.toml`; each pod bakes its extra instead of `ensure_stage_env` at runtime.
+All of it is about **29 Kubernetes workloads**, one image per queue worker plus 5 shared images. The images are built from the uv extras that already exist in `pipelines/cipher-orchestration/pyproject.toml`; each pod bakes its extra instead of `ensure_stage_env` at runtime.
 
 ## 7. Resources
 
@@ -280,14 +280,37 @@ Storage per 100M files: S3 ~0.3 TB of text plus the source data.
 
 ## 8. Containers and workloads
 
+**Images: one per analytic, from one Dockerfile.** Every image is a shared base layer (Python, orchestration, datastores, schemas: ~190 MB after trimming) plus one layer with that analytic's uv extra. The workspace has a single `uv.lock`, so every image carries the same versions; all are built from the same commit and deployed together because they share the database schema. A node running 12 analytics stores the base once, so disk is about the same as one shared image, but each pod pulls only its own layer and CI rebuilds only the small top layers.
+
+Measured dependency size per extra on top of the base (installed, from `uv.lock`, 2026-12-07):
+
+| Analytic | Own deps | Biggest piece |
+|---|---|---|
+| selectors, contacts, events, relationships, the GPU callers | ~0–100 MB | — |
+| staging | ~100 MB | magika + onnxruntime |
+| text extraction | ~180 MB (7.9 GB today) | kreuzberg, PDF libs; today `kreuzberg[easyocr]` adds torch + 5.3 GB CUDA |
+| graph analytics | ~170 MB | scipy, scikit-learn, igraph |
+| language detection | ~150 MB | fastText lid.176 model (131 MB) |
+| tables | ~370 MB | polars + pyarrow |
+| OCR (Indra) | ~2–2.8 GB (8 GB today) | CPU torch |
+
+**Environment changes this needs (slice 1):**
+1. EasyOCR becomes an optional extra in `pyxberg`; extract-text sends scanned pages to the `ocr` queue instead of OCRing them itself.
+2. Base trims: pymorphy3 dictionaries (31 MB, via cipher-places) move to the resolution/places extra, `openai` (via pyprompt) to the LLM steps' extra, and one Postgres driver instead of both psycopg2-binary and asyncpg if Alembic allows.
+3. GPU callers use HTTP clients only and never import clir, setfitcv or GLiNER.
+4. The OCR image installs torch from the CPU-only index.
+
+Further savings to measure first: dropping pyarrow from tables.
+
+
 | Workload | Kind | Image / command | Node group | Scales on | Start size |
 |---|---|---|---|---|---|
 | api | Deployment + HPA + PDB | `cipher-api` / `cipher-serve` | api | CPU, 3–10 | 4 vCPU / 12 GB |
 | frontend | Deployment | `cipher-frontend` | api | 2–4 | 1 vCPU / 1 GB |
-| stager | Deployment + KEDA | `cipher-worker` / `cipher consume ingest` | cpu-workers (Spot) | `cipher-ingest` depth, 1–40 | 2 vCPU / 4 GB |
+| stager | Deployment + KEDA | `cipher-ingest` / `cipher consume ingest` | cpu-workers (Spot) | `cipher-ingest` depth, 1–40 | 2 vCPU / 4 GB |
 | extract-archives | Deployment + KEDA | `cipher-sandbox` / `cipher consume extract-archives` | sandbox (gVisor, egress-denied) | queue depth, 0–20 | 2 vCPU / 8 GB + 100 GB ephemeral |
-| one worker per CPU analytic (extract-text, index-text, ocr, extract-selectors, detect-language, extract-relationships, extract-tables, extract-contacts, extract-locations, match-faces) | Deployment + KEDA each | `cipher-worker` / `cipher consume <step>` | cpu-workers (Spot) | its own queue depth + age | extract-text and ocr 4 vCPU / 8 GB, others 1–2 vCPU / 2–4 GB |
-| one worker per GPU analytic (embed-text, extract-entities, embed-images, detect-faces, extract-events, extract-signatures) | Deployment + KEDA each | `cipher-worker` / `cipher consume <step>`, calling the model service | cpu-workers | its own queue depth | 1 vCPU / 2 GB |
+| one worker per CPU analytic (extract-text, index-text, ocr, extract-selectors, detect-language, extract-relationships, extract-tables, extract-contacts, extract-locations, match-faces) | Deployment + KEDA each | `cipher-<step>` / `cipher consume <step>` | cpu-workers (Spot) | its own queue depth + age | extract-text and ocr 4 vCPU / 8 GB, others 1–2 vCPU / 2–4 GB |
+| one worker per GPU analytic (embed-text, extract-entities, embed-images, detect-faces, extract-events, extract-signatures) | Deployment + KEDA each | `cipher-<step>` / `cipher consume <step>`, calling the model service | cpu-workers | its own queue depth | 1 vCPU / 2 GB |
 | models-text | Deployment + Service | `cipher-models` / `clir-api` + `nerd-api` + `pygliner-api` | gpu (g6.xlarge L4) | in-flight requests, 0–8 | 1 GPU |
 | models-vision | Deployment + Service | `cipher-models` / `setfitcv-api` + `face-api` | gpu (L4) | 0–4 | 1 GPU |
 | vllm-translate (Gemma 4 E4B: events + translation) / vllm-ocr (jina, on demand) | Deployment + Service | `cipher-vllm` | gpu (L4) | in-flight, 0–4 / 0–2 | 1 GPU |
@@ -308,7 +331,7 @@ Storage per 100M files: S3 ~0.3 TB of text plus the source data.
   - **Freshness SLO:** p95 arrival → keyword-searchable < 10 min; → fully enriched < 2 h.
 
 ## 10. Build order
-1. **Containers + infra:** six images, Terraform, Helm, ECK, model weights in S3. Deploy the **static layout** (§7): fixed replicas, no KEDA. Run today's `cipher worker` on EKS as a smoke test.
+1. **Containers + infra:** per-analytic images plus the environment changes in §8, Terraform, Helm, ECK, model weights in S3. Deploy the **static layout** (§7): fixed replicas, no KEDA. Run today's `cipher worker` on EKS as a smoke test.
 2. **Streaming core** (KEDA autoscaling comes after this works on the static layout):
    - `cipher consume`, the outbox + relay, step bitmasks, and a slim `enrichment` table;
    - the stager with S3 events + Inventory;

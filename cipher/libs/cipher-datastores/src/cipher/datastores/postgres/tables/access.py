@@ -8,7 +8,7 @@ Admins and pipelines run as the owning role, which row-level security doesn't ap
 
 Detail tables (person, organization, selector, group, vehicle, name keys, event participants and places)
 follow their entity or event; per-dataset tables (mentions, matches, mention relationships,
-relationship candidates) follow their `dataset_id`. Files, text, chunks and images stay
+relationship candidates, identity documents) follow their `dataset_id`. Files, text, chunks and images stay
 route-guarded: row-level security would stop text search from using its indexes.
 """
 
@@ -70,6 +70,7 @@ VISIBILITY: dict[str, tuple[str, bool]] = {
     "event_place": (_of_event("event_place"), False),
     "location": (f"{_IN_DATASET} OR EXISTS (SELECT 1 FROM entity e WHERE e.location_id = location.id)", False),
     "mention": (_IN_DATASET, True),
+    "identity_document": (_IN_DATASET, True),
     "entity_match": (_IN_DATASET, True),
     "mention_relationship": (_IN_DATASET, True),
     "entity_relationship_candidate": (_IN_DATASET, True),

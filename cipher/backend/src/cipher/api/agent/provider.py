@@ -33,21 +33,22 @@ AVAILABLE_MODELS: tuple[ModelOption, ...] = (
         has_key=False,
     ),
     ModelOption(id="google:gemini-2.5-pro", provider=LLMProvider.GOOGLE, label="Gemini 2.5 Pro", has_key=False),
-    ModelOption(id="local:Qwen/Qwen3.8-27B", provider=LLMProvider.LOCAL, label="Qwen3.8 27B (local)", has_key=True),
+    ModelOption(
+        id="local:google/gemma-4-E4B-it", provider=LLMProvider.LOCAL, label="Gemma 4 E4B (local)", has_key=True
+    ),
 )
 
 
-# The local Qwen (pyvllm `llm`, thinking off server-wide) as a tool-calling agent: Qwen's sampling for
-# precise thinking-mode tasks; the template's default effort ("xhigh") makes every step think at length,
-# so medium with a per-step token cap; earlier turns' reasoning not re-sent (only this turn's tool chain).
-# Callers that want a one-shot reply (search assist) override `extra_body` per run.
+# The local Gemma 4 (pyvllm `llm`, thinking off server-wide) as a tool-calling agent: Google's recommended
+# sampling, thinking on with a per-step token cap; earlier turns' reasoning not re-sent (only this turn's
+# tool chain). Callers that want a one-shot reply (search assist) override `extra_body` per run.
 LOCAL_AGENT_SETTINGS = ModelSettings(
-    temperature=0.6,
+    temperature=1.0,
     top_p=0.95,
     extra_body={
-        "top_k": 20,
+        "top_k": 64,
         "thinking_token_budget": 1024,
-        "chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "medium", "preserve_thinking": False},
+        "chat_template_kwargs": {"enable_thinking": True, "preserve_thinking": False},
     },
 )
 

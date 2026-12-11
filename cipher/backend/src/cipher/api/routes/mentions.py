@@ -27,6 +27,7 @@ from cipher.schemas.graph.mention import (
     MentionSearchParameters,
     MentionUpdate,
     PaginatedMentionsResponse,
+    PaginatedNameGroupFilesResponse,
     ResolveNameGroupRequest,
     ResolveNameGroupResult,
     ResolveNameGroupsRequest,
@@ -116,7 +117,7 @@ async def list_unresolved_names(
 ) -> PaginatedResolveQueueResponse:
     """The Resolve queue: distinct unresolved names, each with its pending resolutions.
 
-    One row per name group (not per mention), so "Nick Bolton" seen in 900 emails is a
+    One row per name group (not per mention), so "Greg Wexley" seen in 900 emails is a
     single item -- per dataset, since resolution runs per dataset. `resolutions` are the entities the resolver proposes the name is, best
     first -- accept or reject them, or create a new entity. `suggestedType` is a
     heuristic guess only.
@@ -149,6 +150,27 @@ async def list_unresolved_names(
             )
             for group in result.data
         ],
+    )
+
+
+@router.get(
+    "/unresolved-names/files",
+    summary="Files of one unresolved name, for deciding per file",
+    response_model=PaginatedNameGroupFilesResponse,
+    **_BY_ALIAS,
+)
+async def list_name_group_files(
+    mentions: MentionDatastoreDep,
+    access: DatasetAccessDep,
+    dataset_id: Annotated[str, Query(alias="datasetId")],
+    normalized_value: Annotated[str, Query(alias="normalizedValue")],
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> PaginatedNameGroupFilesResponse:
+    """Each file holding the name's unresolved mentions, with the full names in it the name could stand for."""
+    access.require(dataset_id)
+    return await mentions.name_group_files(
+        dataset_id=dataset_id, normalized_value=normalized_value, limit=limit, page=page
     )
 
 
@@ -185,7 +207,10 @@ async def resolve_name_group(
         entity_id = created.id
 
     attached = await mentions.attach_names(
-        dataset_id=body.dataset_id, normalized_value=body.normalized_value, entity_id=entity_id
+        dataset_id=body.dataset_id,
+        normalized_value=body.normalized_value,
+        entity_id=entity_id,
+        file_ids=body.file_ids,
     )
     edges = await graph.link_header_selectors(body.dataset_id)
     return ResolveNameGroupResult(entity_id=entity_id, mentions_attached=attached, has_selector_edges=edges)
@@ -195,9 +220,11 @@ async def resolve_name_group(
 async def dismiss_name_group(
     body: DismissNameGroupRequest, access: DatasetAccessDep, mentions: MentionDatastoreDep
 ) -> dict:
-    """Delete every unresolved `name` mention of one value -- 'this isn't an entity'."""
+    """Delete every unresolved `name` mention of one value (in `fileIds`, if given) -- 'this isn't an entity'."""
     access.require(body.dataset_id)
-    deleted = await mentions.delete_names(dataset_id=body.dataset_id, normalized_value=body.normalized_value)
+    deleted = await mentions.delete_names(
+        dataset_id=body.dataset_id, normalized_value=body.normalized_value, file_ids=body.file_ids
+    )
     return {"deleted": deleted}
 
 

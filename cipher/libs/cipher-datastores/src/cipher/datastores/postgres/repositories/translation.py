@@ -3,9 +3,10 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select, text as sa_text
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.translation import TranslationTable
 from cipher.schemas.content.translation import Translation, TranslationReviewItem
 
@@ -81,7 +82,10 @@ class PostgresTranslationRepository:
     async def list_for_review(
         self, *, dataset_ids: list[str] | None, limit: int, offset: int
     ) -> tuple[list[TranslationReviewItem], int]:
-        """Uncorrected translations with issues, in these datasets (None: all), most issues first."""
+        """Uncorrected translations with issues, in these datasets (None: all).
+
+        The passages most chunks hold come first (one correction fixes each of them), then most issues.
+        """
         conditions = [
             TranslationTable.issues != sa_text("'[]'::jsonb"),
             ~TranslationTable.is_corrected,
@@ -90,10 +94,17 @@ class PostgresTranslationRepository:
         if dataset_ids is not None:
             conditions.append(TranslationTable.dataset_ids.overlap(dataset_ids))
         total = await self.session.scalar(select(func.count()).select_from(TranslationTable).where(*conditions))
+        holding = [ChunkTable.translation_ids.contains(array([TranslationTable.id]))]
+        if dataset_ids is not None:
+            holding.append(ChunkTable.dataset_id.in_(dataset_ids))
+        chunk_count = (
+            select(func.count()).select_from(ChunkTable).where(*holding).correlate(TranslationTable).scalar_subquery()
+        )
         rows = await self.session.execute(
-            select(TranslationTable)
+            select(TranslationTable, chunk_count)
             .where(*conditions)
             .order_by(
+                chunk_count.desc(),
                 func.jsonb_array_length(TranslationTable.issues).desc(),
                 func.length(TranslationTable.text_source).desc(),
                 TranslationTable.id,
@@ -102,8 +113,8 @@ class PostgresTranslationRepository:
             .offset(offset)
         )
         items = [
-            TranslationReviewItem(text_source=row.text_source or "", translation=_to_schema(row))
-            for row in rows.scalars()
+            TranslationReviewItem(text_source=row.text_source or "", chunk_count=count, translation=_to_schema(row))
+            for row, count in rows.tuples()
         ]
         return items, total or 0
 
@@ -132,3 +143,28 @@ class PostgresTranslationRepository:
         row.date_corrected = datetime.now(UTC)
         await self.session.flush()
         return _to_schema(row)
+
+    async def write_chunk_english(self, chunks: list[tuple[str, str | None, list[str]]]) -> None:
+        """Copy each chunk's English onto it, for keyword search: (chunk id, English or None, translation ids).
+
+        `text_tsv` (the core keyword ranker's) is rebuilt over both texts where it is in use; under
+        pg_search it stays NULL and the BM25 index reads `text_translated` itself. Caller commits.
+        """
+        if not chunks:
+            return
+        await self.session.execute(
+            sa_text(
+                "UPDATE chunk SET text_translated = :english, translation_ids = CAST(:ids AS varchar[]), "
+                "text_tsv = CASE WHEN text_tsv IS NULL THEN NULL "
+                "ELSE to_tsvector('simple', unaccent(text || ' ' || coalesce(:english, ''))) END "
+                "WHERE id = :id AND text_translated IS DISTINCT FROM :english"
+            ),
+            [{"id": chunk_id, "english": english, "ids": ids} for chunk_id, english, ids in chunks],
+        )
+
+    async def chunks_holding(self, translation_id: str) -> list[str]:
+        """Ids of the chunks whose English was built from this translation (to rewrite after a correction)."""
+        rows = await self.session.execute(
+            sa_text("SELECT id FROM chunk WHERE translation_ids @> ARRAY[CAST(:id AS varchar)]"), {"id": translation_id}
+        )
+        return [row[0] for row in rows]

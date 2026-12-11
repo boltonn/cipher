@@ -26,22 +26,30 @@ import type { CorrectedMention, TextCorrectionSummary } from "../types";
 export function FileTextCorrection({
   fileId,
   text,
+  range,
   onDone,
 }: {
   fileId: string;
   text: string;
+  /** Edit only this `[start, end)` stretch of `text` (code points) -- one OCR block; the rest is kept. */
+  range?: [number, number];
   onDone: () => void;
 }) {
-  const [draft, setDraft] = useState(text);
+  const points = Array.from(text);
+  const [before, original, after] = range
+    ? [points.slice(0, range[0]).join(""), points.slice(range[0], range[1]).join(""), points.slice(range[1]).join("")]
+    : ["", text, ""];
+  const [draft, setDraft] = useState(original);
+  const content = before + draft + after;
   const [review, setReview] = useState<TextCorrectionSummary | null>(null);
   const [rerun, setRerun] = useState<string[]>([]);
   const correct = useCorrectFileText(fileId);
-  const isChanged = draft !== text;
+  const isChanged = draft !== original;
   const isRunning = (review?.running.length ?? 0) > 0;
 
   const openReview = () =>
     correct.mutate(
-      { content: draft, dryRun: true },
+      { content, dryRun: true },
       {
         onSuccess: (summary) => {
           setRerun([]);
@@ -52,7 +60,7 @@ export function FileTextCorrection({
 
   const save = () =>
     correct.mutate(
-      { content: draft, rerun },
+      { content, rerun },
       {
         onSuccess: (summary) => {
           toast.success(
@@ -90,6 +98,7 @@ export function FileTextCorrection({
         onChange={(event) => setDraft(event.target.value)}
         spellCheck={false}
         autoComplete="off"
+        dir="auto"
         aria-label="Extracted text"
         className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-xs leading-relaxed text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
       />

@@ -1,11 +1,12 @@
 """`cipher graph-analytics`: export a projection, run pygraph in-process, file the results on `entity.graph_metrics`."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories import PostgresGraphAnalyticsRepository
+from cipher.datastores.postgres.repositories.enrichment_run import PostgresEnrichmentRunRepository
 from cipher.orchestration.selector_owner_suggestions import suggest_selector_owners
 from cipher.schemas.graph.analytics import GraphMetricsKey
 
@@ -18,8 +19,14 @@ async def graph_analytics_workflow(
     exclude_role_addresses: bool = True,
     copied_together_weight: float = 1.0,
     max_recipients: int = 50,
+    run_id: str | None = None,
 ) -> dict[str, float]:
-    """Recompute one dataset's projection end to end. Returns counts for the CLI to print."""
+    """Recompute one dataset's projection end to end. Returns counts for the CLI to print.
+
+    Each node also keeps its neighbours (`NodeMetrics.links`) and the run keeps the community-level
+    summary (`progress["overview"]`), so the graph page loads communities, then one community, without
+    recomputing the projection.
+    """
     from pygraph import AnalyzeConfig, analyze
 
     repository = PostgresGraphAnalyticsRepository(session=session)
@@ -42,7 +49,16 @@ async def graph_analytics_workflow(
             resolution=resolution, copied_together_weight=copied_together_weight, fixed_groups=fixed_groups
         ),
     )
+    links: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0]))
+    for edge in edges:
+        links[edge.src_id][edge.dst_id][0] += edge.weight
+        links[edge.dst_id][edge.src_id][1] += edge.weight
+    for node_id, node in metrics.items():
+        node.links = [(other, to, back) for other, (to, back) in links.get(node_id, {}).items()]
     written = await repository.replace_metrics(key=key, metrics=metrics)
+    if run_id:
+        summary = await repository.community_summary(key)
+        await PostgresEnrichmentRunRepository(session=session).set_progress(run_id, {"overview": summary})
     owners = await suggest_selector_owners(session, dataset_id=key.dataset_id)
     sizes = Counter(m.community for m in metrics.values())
     return {

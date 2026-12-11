@@ -6,6 +6,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     ColumnElement,
+    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -50,6 +51,11 @@ class FileTable(Base):
     md5: Mapped[str] = mapped_column(String, nullable=False, index=True)
     mime_type: Mapped[str] = mapped_column(String, nullable=False)
     path: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    folder_path: Mapped[str] = mapped_column(
+        String(collation="C"), Computed(r"regexp_replace(path, '[^/]*$', '')", persisted=True)
+    )
+    """The folder a file sits in, with its trailing slash (`/home/kay/inbox/`); C-ordered so the browser
+    jumps from one subfolder to the next instead of reading every file below it."""
     sha256: Mapped[str] = mapped_column(String, nullable=False, index=True)
     size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     uri: Mapped[str] = mapped_column(String, nullable=False, index=True)
@@ -87,6 +93,7 @@ class FileTable(Base):
     __table_args__ = (
         # One row per place a file was found; many rows may share a `uri` (content-addressed blobs).
         UniqueConstraint("dataset_id", "path", name="uq_dataset_path"),
+        Index("ix_file_dataset_folder", "dataset_id", "folder_path"),
         # Index for finding duplicates across datasets
         Index("ix_file_sha256_dataset", "sha256", "dataset_id"),
         Index("ix_file_tags_gin", "tags", postgresql_using="gin"),

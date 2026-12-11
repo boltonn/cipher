@@ -29,6 +29,7 @@ from cipher.api.routes import (
     faces,
     files,
     graph,
+    identity_documents,
     images,
     locations,
     mention_relationships,
@@ -131,6 +132,7 @@ app.include_router(events.router, dependencies=SCOPED)
 app.include_router(comments.router, dependencies=SCOPED)
 app.include_router(tables.router, dependencies=SCOPED)
 app.include_router(translations.router, dependencies=SCOPED)
+app.include_router(identity_documents.router, dependencies=SCOPED)
 static_path = Path(__file__).parent / "assets"
 app.mount(f"/{static_path.name}", StaticFiles(directory=static_path), name="static")
 

@@ -1,6 +1,6 @@
 const EDGE_PUNCT = /^['"`‘’“”.,;:()<>[\]_\- ]+|['"`‘’“”.,;:()<>[\]_\- ]+$/g;
 
-/** Client mirror of the backend's `normalize_name` -- the name-group key a drawn span joins ("Nick B." -> "nick b"). */
+/** Client mirror of the backend's `normalize_name` -- the name-group key a drawn span joins ("Greg W." -> "greg w"). */
 export function foldName(value: string) {
   const folded = value
     .normalize("NFKD")

@@ -5,7 +5,8 @@
    each unit's names are scored against entities, then auto-created entities new since the last
    run are scored against other entities.
 2. **Places** -- location mentions against the offline gazetteer.
-3. **Links and suggestions** -- header identifier links, relationship and email-domain
+3. **Links and suggestions** -- header identifier links, record attributes onto people (and agreeing
+   ones into their detail), birth-date twins, identity documents onto their holders, relationship and email-domain
    suggestions, event participant links, then closing suggestions whose names are resolved.
 
 Recorded as one `enrichment_run` (`entity_resolution`) whose `progress` holds each step's
@@ -24,8 +25,15 @@ from cipher.datastores.postgres.repositories import (
     PostgresGraphRepository,
     PostgresMentionRelationshipRepository,
 )
+from cipher.orchestration.address_twins import merge_address_twins
 from cipher.orchestration.domain_affiliations import propose_domain_affiliations
 from cipher.orchestration.family_links import propose_family_from_patronymics
+from cipher.orchestration.identity_document_links import (
+    attach_record_attributes,
+    fill_person_attributes,
+    link_identity_documents,
+    merge_birth_date_twins,
+)
 from cipher.orchestration.resolve_entities import reconcile_resolved_name_groups, resolve_entities_workflow
 from cipher.orchestration.resolve_event_links import resolve_event_links_workflow
 from cipher.orchestration.resolve_locations import resolve_locations_workflow
@@ -82,6 +90,11 @@ async def _links(
     counts: dict[str, int] = {}
     steps = [
         ("has_selector_edges", lambda: PostgresGraphRepository(session=session).link_header_selectors(dataset_id)),
+        ("record_attributes_attached", lambda: attach_record_attributes(session, dataset_id)),
+        ("person_attributes_filled", lambda: fill_person_attributes(session, dataset_id)),
+        ("birth_date_twins_merged", lambda: merge_birth_date_twins(session, dataset_id)),
+        ("identity_documents_linked", lambda: link_identity_documents(session, dataset_id)),
+        ("address_twins_merged", lambda: merge_address_twins(session, dataset_id)),
         (
             "relationship_suggestions",
             lambda: PostgresMentionRelationshipRepository(session=session).promote_to_candidates(dataset_id),
@@ -92,7 +105,7 @@ async def _links(
         ("suggestions_closed", lambda: reconcile_resolved_name_groups(session, dataset_id)),
     ]
     if not link_selectors:
-        steps = steps[1:]
+        steps = steps[2:]
     for done, (name, run) in enumerate(steps, start=1):
         counts[name] = await run()
         await progress("links", done, len(steps))

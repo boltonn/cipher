@@ -33,9 +33,9 @@ Each command installs the packages it needs on first use ([pipeline.md](pipeline
 | Needed by | Service | How |
 |---|---|---|
 | everything | Postgres (ParadeDB image: pgvector + pg_search + PostGIS) | `.env` `POSTGRES__*` |
-| `ocr` (default `--engine jina`) | pyvllm's `ocr` model (jina-ocr-v1 on vLLM, :8010, GPU) | nothing to start: `cipher ocr` starts and stops it. Once: `make install && make download` in `analytics/pyvllm` |
-| `ocr --engine indra` | Indra OCR weights (~76 MB, CPU) | runs inside `cipher ocr`; once: `make download-indra` in `analytics/pyvllm` |
-| chat, `extract-llm`, `--extractor llm`, `extract-events --llm`, `extract-signatures`, `summarize` | an LLM endpoint | local: `pyvllm up llm` (Qwen3.8-27B, :8008), kept running; `LLM__PROVIDER=local`, `LLM__MODEL`, `LLM__API_KEY`. Hosted providers via `LLM__*` |
+| `ocr` (default `--engine indra`) | Indra OCR weights (~76 MB, CPU) | runs inside `cipher ocr`; once: `make download-indra` in `analytics/pyvllm` |
+| `ocr --engine jina` | pyvllm's `ocr` model (jina-ocr-v1 on vLLM, :8010, GPU) | nothing to start: `cipher ocr` starts and stops it. Once: `make install && make download` in `analytics/pyvllm` |
+| chat, `extract-llm`, `--extractor llm`, `extract-events --llm`, `extract-signatures`, `summarize` | an LLM endpoint | local: `pyvllm up llm` (Gemma 4 E4B, :8008), kept running; `LLM__PROVIDER=local`, `LLM__MODEL`, `LLM__API_KEY`. Hosted providers via `LLM__*` |
 | `translate`, and translation from search hits / the viewer | pyvllm's `translate` model (Gemma 4 E4B, :8012, GPU 0) | `cipher translate` starts and stops it; for on-request translation keep it up with `pyvllm up translate`. It needs most of GPU 0, so it and `ocr` take turns |
 | models | local checkpoints | `TEXT_EMBEDDING_MODEL_DIR`, `IMAGE_EMBEDDING_MODEL_DIR`, `FACE_MODEL_DIR`, `GLINER_MODEL_DIR`, `NERD_MODEL_DIR`, `EASYOCR_MODEL_DIR` |
 | `sync-search` | Elasticsearch | only if a repository is on it ([datastores.md](datastores.md)) |
@@ -103,7 +103,7 @@ run picks it up.
 | 2a | `cipher extract-text --dataset-name rag` | Unpacks archives, parses emails (attachments become child files) and unpacks again until nothing new turns up, then documents (xberg). Records each PDF's **image-based pages** for 2b. |
 | 2b | `cipher ocr --dataset-name rag` (after 3a) | Reads image-based PDF pages and text-bearing images, merging page by page into the extracted text. |
 | 2c | `cipher embed-text --dataset-name rag --model-dir $TEXT_EMBEDDING_MODEL_DIR --device cuda` | Chunks for keyword, semantic and entity search ([search.md](search.md)). `--max-pages N` limits very long documents. |
-| 2d | `cipher detect-language --dataset-name rag` | Language per chunk (CPU, ~2 min for 75k chunks): search's language filter, and what translation sends. |
+| 2d | `cipher detect-language --dataset-name rag` | Language per chunk (CPU, ~2 min for 75k chunks; needs `~/models/fasttext/lid.176.bin`): search's language filter, and what translation sends. |
 | 2e | `cipher translate --dataset-name rag` (optional) | Non-English text into English ahead of time; otherwise hits and files are translated when someone asks ([translation.md](translation.md)). |
 
 ### OCR
@@ -126,17 +126,19 @@ OCR'd once. A page that makes the model loop is cut back to one copy and counted
 
 **Choosing an engine** (`--engine`, request form **OCR → Engine**):
 
-| | `jina` (default) | `indra` |
+| | `indra` (default) | `jina` |
 |---|---|---|
-| Model | jina-ocr-v1, a vision-language model writing markdown | Indra OCR: line detection + small CTC recogniser + reading order, ONNX |
-| Runs | GPU, behind pyvllm's vLLM (:8010), started and stopped by the step; pool `gpu` | CPU, in-process (`--workers`); pool `cpu` |
-| Speed | 5.6 pages/s on one RTX 3090, 10.5 on two (dense scans) | ~5.5 pages/s with `--workers 8` on a 20-thread box |
-| Best at | degraded scans, phone photos of paper, handwriting, complex tables, mixed layouts | clean printed scans and screenshots in Latin, Cyrillic, Greek, CJK, Arabic/Persian/Hebrew, Indic, Thai, Georgian, Armenian, Ethiopic |
-| Weak at | throughput with no free GPU; can loop on a page | handwriting, degraded scans, unruled tables, charts; Syriac, Tibetan, Mongolian |
-| Licence | CC BY-NC 4.0 (non-commercial without a Jina agreement) | code Apache-2.0; weights OpenRAIL-M (free under $20M funding/revenue) |
+| Model | Indra OCR: line detection + small CTC recogniser + reading order, ONNX | jina-ocr-v1, a vision-language model writing markdown |
+| Runs | CPU, in-process (`--workers`); pool `cpu` | GPU, behind pyvllm's vLLM (:8010), started and stopped by the step; pool `gpu` |
+| Speed | ~5.5 pages/s with `--workers 8` on a 20-thread box | 5.6 pages/s on one RTX 3090, 10.5 on two (dense scans) |
+| Accuracy (translation eval, 2026-12-09) | Russian print 3.2% character errors; Russian / Farsi articles 94.5% / 96.6% words right | 1.6%; 97.3% / 96.6% |
+| Where text sits | yes: each block and line with its box (`extracted_text.layout`), so translated previews draw English in place and analysts can fix a block | no: text only |
+| Best at | clean printed scans and screenshots in Latin, Cyrillic, Greek, CJK, Arabic/Persian/Hebrew, Indic, Thai, Georgian, Armenian, Ethiopic | degraded scans, phone photos of paper, handwriting, complex tables, mixed layouts |
+| Weak at | handwriting, degraded scans, unruled tables, charts; Syriac, Tibetan, Mongolian | throughput with no free GPU; can loop on a page |
+| Licence | code Apache-2.0; weights OpenRAIL-M (free under $20M funding/revenue) | CC BY-NC 4.0 (non-commercial without a Jina agreement) |
 
-No free GPU or a pile of clean scans → `indra`. Poor scans, handwriting, tables you'll rely on → `jina`.
-Unsure → run `indra` on a sample and read a few files. A file already OCR'd is not read again by the
+Most data → `indra` (the default). Poor scans, handwriting, tables you'll rely on, and no need for
+translated previews or box corrections → `jina`. A file already OCR'd is not read again by the
 other engine. Last resort without either: `extract-text --ocr-backend easyocr` OCRs image-based pages
 inline (much weaker on poor scans) and you skip `ocr`.
 
@@ -150,6 +152,7 @@ inline (much weaker on poor scans) and you skip `ocr`.
 | 3d | `cipher match-faces --dataset-name rag` | Pending face → person matches. Useful once people exist. |
 | 3e | `cipher cluster-faces --dataset-name rag` | Groups the remaining faces into unnamed persons. |
 | 3f | `cipher detect-plates --dataset-name rag --device cuda --limit 200` | License plates on vehicles (models in `~/models/blackbox`, `PYALPR__*`). Review the sample, then drop `--limit`. |
+| 3g | `cipher read-identity-documents --dataset-name rag` | Identity documents (needs 2b OCR, 3a and the `llm` server; after 3c so portraits link). `--rescan` re-reads after face detection. |
 
 `link-face-cooccurrence` runs after 3d/3e on its own; re-run it after reviewing faces. Image tags:
 label in the app (Annotate), then `train-image-heads` and `score-image-heads`.
@@ -205,6 +208,7 @@ cipher detect-faces  --dataset-name $D --model-dir $FACE_MODEL_DIR --device cuda
 cipher match-faces   --dataset-name $D
 cipher cluster-faces --dataset-name $D
 cipher detect-plates --dataset-name $D --device cuda
+cipher read-identity-documents --dataset-name $D
 cipher extract-selectors --dataset-name $D
 cipher extract-entities  --dataset-name $D --extractor gliner --gliner-model-dir $GLINER_MODEL_DIR --device cuda
 cipher extract-events    --dataset-name $D

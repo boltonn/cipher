@@ -35,7 +35,7 @@ export function TranslationReviewDialog({ datasetId, open, onOpenChange }: Trans
             {data
               ? `${formatCompactNumber(data.total)} machine translation${data.total === 1 ? "" : "s"} failed a check. `
               : ""}
-            Fix the English or mark it as right; either applies everywhere the passage appears.
+            Fix the English or mark it as right; either applies everywhere the passage appears. The most repeated come first.
           </DialogDescription>
         </DialogHeader>
         {isPending && (
@@ -51,6 +51,11 @@ export function TranslationReviewDialog({ datasetId, open, onOpenChange }: Trans
             <ul className={cn("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1", isFetching && "opacity-60")}>
               {data.data.map((item) => (
                 <li key={item.translation.id} className="rounded-lg border border-border p-3">
+                  {item.chunkCount > 1 && (
+                    <p className="mb-2 text-xs text-muted-foreground">
+                      Appears in {item.chunkCount.toLocaleString()} places; one correction fixes them all
+                    </p>
+                  )}
                   <TranslationEditor
                     textSource={item.textSource}
                     sourceLanguage={item.translation.sourceLanguage}

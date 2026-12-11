@@ -12,7 +12,7 @@ sentence, word; never mid-word (`nerd.windows`). They're decoded *once*: each
 token takes its prediction from the window where it has the most context on
 both sides (BERT's "max context" rule), and BIO merging runs over the stitched
 document. A window edge is never a span boundary, so a name straddling it
-can't come back as a fragment (``n Flick`` from a window starting mid-``Megan``).
+can't come back as a fragment (``e Moyer`` from a window starting mid-``Diane``).
 
 Word-level pooling matters because BIO-run merging treats any ``B-`` tag
 preceded by a character gap as the start of a new entity (needed to keep
@@ -198,7 +198,7 @@ class NerdModel:
                 cur_label, cur_scores = None, []
                 continue
             has_gap = cur_label is not None and a > cur_end
-            # a name never runs across a line break ("Melissa" / "Lauren Hard"); an address does
+            # a name never runs across a line break ("Rachel" / "Tessa Lund"); an address does
             line_break = has_gap and "address" not in label and "\n" in text[cur_end:a]
             continues = cur_label == label and not (prefix == "B" and has_gap) and not line_break
             if continues:

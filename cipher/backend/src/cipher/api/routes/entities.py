@@ -628,7 +628,7 @@ def _gazetteer():
 
 @router.post("/retype", summary="Change the type of auto-created entities")
 async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreDep) -> dict:
-    """Person / organization / location for auto-created entities (e.g. `Idylwood Towers` minted as a person).
+    """Person / organization / location for auto-created entities (e.g. `Maplecrest Towers` minted as a person).
 
     Their name mentions follow; edges the new type can't have are removed. One that becomes a
     location the gazetteer knows (`DELAWARE`) is folded into that shared place entity. Verified

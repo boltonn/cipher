@@ -260,41 +260,27 @@ def _v_national_id_ir(value: str, country: str | None) -> dict[str, str]:
     return {"country": "IR", "subtype": "ir_code_melli", "checksum_valid": "true"}
 
 
-def _v_passport_mrz(value: str, country: str | None) -> dict[str, str]:
-    from mrz.checker.td2 import TD2CodeChecker
-    from mrz.checker.td3 import TD3CodeChecker
-
-    lines = value.splitlines()
-    checker_cls = {44: TD3CodeChecker, 36: TD2CodeChecker}.get(len(lines[0]) if lines else 0)
-    if checker_cls is None or not lines[0].startswith("P"):
-        raise SelectorRejected("not a passport MRZ")
-    try:
-        checker = checker_cls(value, check_expiry=False)
-        if not checker:
-            raise SelectorRejected("MRZ check digits failed")
-        f = checker.fields()
-    except SelectorRejected:
-        raise
-    except Exception as exc:  # noqa: BLE001 -- mrz raises assorted errors on malformed input
-        raise SelectorRejected(str(exc)) from exc
-    attrs = {
-        "mrz_type": "TD3" if len(lines[0]) == 44 else "TD2",
-        "document_number": f.document_number.replace("<", ""),
-        "issuing_country": f.country,
-        "nationality": f.nationality,
-        "checksum_valid": "true",
-    }
-    for key, raw in (("birth_date", f.birth_date), ("expiry_date", f.expiry_date), ("sex", f.sex)):
-        if raw and raw.strip("<"):
-            attrs[key] = raw
-    return attrs
+def _v_national_id_us(value: str, country: str | None) -> dict[str, str]:
+    """US Social Security number: AAA-GG-SSSS, no all-zero part, area not 666 or 900-999 (SSA rules)."""
+    digits = "".join(ch for ch in value if ch.isdigit())
+    if len(digits) != 9:
+        raise SelectorRejected("an SSN has 9 digits")
+    area, group, serial = digits[:3], digits[3:5], digits[5:]
+    if area in ("000", "666") or area >= "900" or group == "00" or serial == "0000":
+        raise SelectorRejected("not an issuable SSN")
+    return {"country": "US", "subtype": "us_ssn"}
 
 
 def _v_passport(value: str, country: str | None) -> dict[str, str]:
-    """An MRZ block is checked digit by digit; a bare number only has its shape (the pattern) to go on."""
-    if "\n" in value:
-        return _v_passport_mrz(value, country)
+    """A number only has its shape to go on (an MRZ's number was checked by pyiddoc before this)."""
     return {"format": "number"}
+
+
+def _v_driving_licence(value: str, country: str | None) -> dict[str, str]:
+    """A licence number has digits and is 4-20 characters; formats differ by state and country."""
+    if not 4 <= len(value) <= 20 or not any(c.isdigit() for c in value):
+        raise SelectorRejected("not a licence number shape")
+    return {}
 
 
 def _v_license_plate(value: str, country: str | None) -> dict[str, str]:
@@ -323,6 +309,7 @@ VALIDATORS = {
     "imsi": _v_imsi,
     "bank_card": _v_bank_card,
     "passport": _v_passport,
+    "driving_licence": _v_driving_licence,
     "license_plate": _v_license_plate,
     "mac_address": _v_mac_address,
     "crypto_address": _v_crypto,
@@ -330,6 +317,7 @@ VALIDATORS = {
     "national_id_ru": _v_national_id_ru,
     "national_id_cn": _v_national_id_cn,
     "national_id_ir": _v_national_id_ir,
+    "national_id_us": _v_national_id_us,
 }
 
 

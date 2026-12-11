@@ -63,6 +63,7 @@ class SelectorType(StrEnum):
     SOCIAL_HANDLE = "social_handle"
     CRYPTO_ADDRESS = "crypto_address"
     LICENSE_PLATE = "license_plate"
+    DRIVING_LICENCE = "driving_licence"  # the number on a driving licence (not a vehicle's plate)
     DOMAIN = "domain"  # a website's registrable domain (`target.com`); an organization's, never a name
 
 
@@ -99,6 +100,7 @@ class SelectorSubtype(StrEnum):
     RU_SNILS = "ru_snils"
     CN_RIC = "cn_ric"
     IR_CODE_MELLI = "ir_code_melli"
+    US_SSN = "us_ssn"
 
 
 SELECTOR_SUBTYPES: dict[SelectorType, frozenset[SelectorSubtype]] = {
@@ -137,6 +139,7 @@ SELECTOR_SUBTYPES: dict[SelectorType, frozenset[SelectorSubtype]] = {
             SelectorSubtype.RU_SNILS,
             SelectorSubtype.CN_RIC,
             SelectorSubtype.IR_CODE_MELLI,
+            SelectorSubtype.US_SSN,
         }
     ),
 }
@@ -321,9 +324,10 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
                 SelectorType.BANK_CARD,
                 SelectorType.PASSPORT,
                 SelectorType.NATIONAL_ID,
+                SelectorType.DRIVING_LICENCE,
             }
         ),
-        mention_attributes=frozenset({"name", "date_of_birth", "nationality"}),
+        mention_attributes=frozenset({"name", "date_of_birth", "nationality", "sex", "place_of_birth"}),
     ),
     EntityType.ORGANIZATION: TypeSpec(
         entity_type=EntityType.ORGANIZATION,
@@ -566,11 +570,11 @@ _P, _O, _L, _S, _G, _V, _E = (
 )
 RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, str, GraphNodeType, str | None], ...]] = {
     RelationshipType.HAS_SELECTOR: (
-        ("Nick Bolton", _P, "nbolton04@gmail.com", _S, None),
+        ("Greg Wexley", _P, "gwexley04@gmail.com", _S, None),
         ("White Toyota Hilux", _V, "A123BC77", _S, "the plate it carries"),
         ("Acme Alumni", _G, "alumni@lists.acme.com", _S, "a mailing list is reached at its list address"),
     ),
-    RelationshipType.MEMBER_OF: (("Nick Bolton", _P, "Acme Alumni", _G, "posts to the list"),),
+    RelationshipType.MEMBER_OF: (("Greg Wexley", _P, "Acme Alumni", _G, "posts to the list"),),
     RelationshipType.EMPLOYED_BY: (("Sara Karim", _P, "Dell Technical Division", _O, "role: engineer"),),
     RelationshipType.SUB_ORG_OF: (
         ("Dell Technical Division", _O, "Dell", _O, "category: division"),
@@ -582,27 +586,27 @@ RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, st
     ),
     RelationshipType.OWNS: (
         ("Acme Holdings", _O, "Acme HQ, Sheikh Zayed Rd", _L, "owns the building"),
-        ("Nick Bolton", _P, "Bolton Consulting LLC", _O, "owns the company"),
+        ("Greg Wexley", _P, "Wexley Consulting LLC", _O, "owns the company"),
         ("Sara Karim", _P, "Sara's Range Rover", _V, "registered owner"),
     ),
-    RelationshipType.USES: (("Nick Bolton", _P, "White Toyota Hilux", _V, "drives the company car"),),
-    RelationshipType.EMAILED: (("nbolton04@gmail.com", _S, "sara@dell.com", _S, "40 emails"),),
+    RelationshipType.USES: (("Greg Wexley", _P, "White Toyota Hilux", _V, "drives the company car"),),
+    RelationshipType.EMAILED: (("gwexley04@gmail.com", _S, "sara@dell.com", _S, "40 emails"),),
     RelationshipType.CALLED: (("+971 50 123 4567", _S, "+44 7700 900123", _S, "3 calls"),),
-    RelationshipType.MESSAGED: (("@nbolton", _S, "@skarim", _S, "120 messages"),),
+    RelationshipType.MESSAGED: (("@gwexley", _S, "@skarim", _S, "120 messages"),),
     RelationshipType.PAID: (
         ("DE89 3704 0044 0532 0130 00", _S, "AE07 0331 2345 6789 0123 456", _S, "2 payments, Mar–Apr 2024"),
     ),
-    RelationshipType.FAMILY_OF: (("Nick Bolton", _P, "Cathi Bolton", _P, "role: sibling"),),
-    RelationshipType.APPEARS_IN_PHOTO_WITH: (("Nick Bolton", _P, "Sara Karim", _P, "12 shared photos"),),
+    RelationshipType.FAMILY_OF: (("Greg Wexley", _P, "Priya Wexley", _P, "role: sibling"),),
+    RelationshipType.APPEARS_IN_PHOTO_WITH: (("Greg Wexley", _P, "Sara Karim", _P, "12 shared photos"),),
     RelationshipType.CO_MENTION_OF: (("Acme", _O, "Dubai", _L, "mentioned together in 9 chunks"),),
-    RelationshipType.PARTICIPANT_IN: (("Nick Bolton", _P, "Board meeting, 1 May 2024", _E, "role: attendee"),),
+    RelationshipType.PARTICIPANT_IN: (("Greg Wexley", _P, "Board meeting, 1 May 2024", _E, "role: attendee"),),
 }
 
 ENTITY_EXAMPLES: dict[EntityType, tuple[str, ...]] = {
-    EntityType.PERSON: ("Nick Bolton", "Sara Karim"),
+    EntityType.PERSON: ("Greg Wexley", "Sara Karim"),
     EntityType.ORGANIZATION: ("Dell", "Dell Technical Division", "Dell Financial Services LLC"),
     EntityType.LOCATION: ("Acme HQ, Sheikh Zayed Rd", "Dubai", "25.197, 55.274"),
-    EntityType.SELECTOR: ("nbolton04@gmail.com", "+971 50 123 4567", "DE89 3704 0044 0532 0130 00"),
+    EntityType.SELECTOR: ("gwexley04@gmail.com", "+971 50 123 4567", "DE89 3704 0044 0532 0130 00"),
     EntityType.GROUP: ("Acme Alumni mailing list", "Family WhatsApp group"),
     EntityType.VEHICLE: ("White Toyota Hilux", "Sara's Range Rover"),
 }

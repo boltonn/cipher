@@ -5,7 +5,7 @@ OpenAI-compatible API on localhost; this analytic installs vLLM once and starts 
 
 | Model | Handle | Port | GPU | Used by |
 |---|---|---|---|---|
-| Qwen3.8-27B, 4-bit (`RedHatAI/Qwen3.8-27B-INT4`, Apache-2.0) | `llm` | 8008 | 1 | chat, pyprompt, `extract-llm` |
+| Gemma 4 E4B (`google/gemma-4-E4B-it`, Apache-2.0; the production model) | `llm` | 8008 | 1 | chat, pyprompt, `extract-llm`, identity-document reading |
 | jina-ocr-v1 (CC BY-NC 4.0: non-commercial without a Jina AI agreement) | `ocr` | 8010 | 0 | `cipher ocr --engine jina` via `analytics/pyocr` (started and stopped by the job) |
 | Gemma 4 E4B (`google/gemma-4-E4B-it`, Apache-2.0) | `translate` | 8012 | 0 | pyprompt's `translate` pack: search-result, file and `cipher translate` translation (started by the job, or `pyvllm up translate` for interactive use) |
 

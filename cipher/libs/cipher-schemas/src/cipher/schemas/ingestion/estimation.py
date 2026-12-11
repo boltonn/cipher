@@ -105,6 +105,7 @@ ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.FACE_MATCHING,
     EnrichmentType.FACE_CLUSTERING,
     EnrichmentType.PLATE_DETECTION,
+    EnrichmentType.IDENTITY_DOCUMENT,
     EnrichmentType.CONTACT_EXTRACTION,
     EnrichmentType.SELECTOR_EXTRACTION,
     EnrichmentType.ENTITY_EXTRACTION,
@@ -124,6 +125,8 @@ _ELIGIBLE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     EnrichmentType.EXIF_LOCATION: ("image",),
     EnrichmentType.FACE_DETECTION: ("image",),
     EnrichmentType.PLATE_DETECTION: ("image",),
+    # Upper bound: only candidates (an MRZ, document words or a CLIP score) are read.
+    EnrichmentType.IDENTITY_DOCUMENT: ("image", "document"),
     EnrichmentType.TEXT_EXTRACTION: TEXT_GROUPS,
     # Upper bound: only image-based PDF pages + (optionally CLIP-filtered) images are OCR'd.
     EnrichmentType.OCR: ("document", "image"),
@@ -145,6 +148,7 @@ _UNIT: dict[EnrichmentType, WorkUnit] = {
     EnrichmentType.EXIF_LOCATION: WorkUnit.IMAGE,
     EnrichmentType.FACE_DETECTION: WorkUnit.IMAGE,
     EnrichmentType.PLATE_DETECTION: WorkUnit.IMAGE,
+    EnrichmentType.IDENTITY_DOCUMENT: WorkUnit.LLM_FILE,
     EnrichmentType.FACE_MATCHING: WorkUnit.FACE,
     EnrichmentType.FACE_CLUSTERING: WorkUnit.FACE,
     EnrichmentType.TEXT_EXTRACTION: WorkUnit.TEXT_FILE,

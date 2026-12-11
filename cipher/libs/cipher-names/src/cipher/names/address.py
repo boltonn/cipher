@@ -1,7 +1,7 @@
 """Does an email address's own text agree with a person's name?
 
-People build addresses from their names -- `nbolton04` (Nick Bolton), `efbolton`
-(E. F. Bolton), `nick.bolton`, or a custom domain like `efbolton.net`. That is
+People build addresses from their names -- `gwexley04` (Greg Wexley), `tfwexley`
+(T. F. Wexley), `greg.wexley`, or a custom domain like `tfwexley.net`. That is
 direct evidence for (or against) which of several same-surname people owns the
 address, independent of what display names happen to sit next to it in headers.
 """
@@ -22,7 +22,7 @@ FREEMAIL_LABELS = frozenset(
 )  # fmt: skip
 _MAX_INITIALS = 3
 # Local parts of shared/automated mailboxes: they send under whoever the message is
-# about ("Nick Bolton <info@cvent.com>"), so the display name says nothing about the owner.
+# about ("Greg Wexley <info@cvent.com>"), so the display name says nothing about the owner.
 ROLE_LOCAL_PARTS = frozenset(
     {
         "info", "contact", "hello", "hi", "help", "support", "sales", "billing", "accounts", "admin",
@@ -38,7 +38,7 @@ _NO_REPLY_RE = re.compile(r"^(?:no|do[-_.]?not|dont)[-_.]?reply|noreply|notifica
 class AddressAgreement(StrEnum):
     MATCH = "match"  # the address spells this person's name or initials + surname
     CONFLICT = "conflict"  # it spells the surname with someone else's name/initials
-    NEUTRAL = "neutral"  # no name signal (`bolton213`, `info@`, a company domain, ...)
+    NEUTRAL = "neutral"  # no name signal (`wexley213`, `info@`, a company domain, ...)
 
 
 def is_role_address(address: str) -> bool:
@@ -78,7 +78,7 @@ def _part_agreement(part: str, name: ParsedName) -> AddressAgreement:
     if not letters:
         return AddressAgreement.NEUTRAL
 
-    # A surname known only by its initial ("Nick B"): initials + surname-initial prefix.
+    # A surname known only by its initial ("Greg W"): initials + surname-initial prefix.
     if len(surname) == 1:
         initials = _initials(name)
         if initials and letters.startswith(initials) and letters[len(initials) : len(initials) + 1] == surname:
@@ -86,7 +86,7 @@ def _part_agreement(part: str, name: ParsedName) -> AddressAgreement:
         return AddressAgreement.MATCH if any(_given_agrees(word, name) for word in words) else AddressAgreement.NEUTRAL
 
     if not surname or surname not in letters:
-        # No surname to anchor on; a spelled-out given name still counts ("nick.b@").
+        # No surname to anchor on; a spelled-out given name still counts ("greg.w@").
         return AddressAgreement.MATCH if any(_given_agrees(word, name) for word in words) else AddressAgreement.NEUTRAL
 
     if any(_given_agrees(word, name) for word in words if word != surname):
@@ -96,12 +96,12 @@ def _part_agreement(part: str, name: ParsedName) -> AddressAgreement:
     if prefix:
         if _given_agrees(prefix, name) or (initials and prefix in (initials, initials[0])):
             return AddressAgreement.MATCH
-        # "efbolton" for "Edmond Bolton": extra letters may be middle initials the name omits.
+        # "tfwexley" for "Theodore Wexley": extra letters may be middle initials the name omits.
         if initials and not name.middle and len(prefix) <= _MAX_INITIALS and prefix[0] == initials[0]:
             return AddressAgreement.MATCH
         # A short prefix is someone's initials; a long one is some other word -- no signal.
         return AddressAgreement.CONFLICT if len(prefix) <= _MAX_INITIALS else AddressAgreement.NEUTRAL
-    if suffix and initials and suffix in (initials, initials[0]):  # "boltonn", "boltonef"
+    if suffix and initials and suffix in (initials, initials[0]):  # "wexleyg", "wexleytf"
         return AddressAgreement.MATCH
     return AddressAgreement.NEUTRAL  # surname alone: shared by the whole family
 

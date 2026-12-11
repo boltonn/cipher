@@ -5,9 +5,12 @@ self-reference or duplicate one it already has), then runs the type's own step: 
 face matches, date of birth and sex. Analyst merges, resolution and rekeying all go through it.
 """
 
+from collections import Counter
+
 from sqlalchemy import and_, delete, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.postgres.repositories.display_name import best_name, is_name_locked, name_spellings
 from cipher.datastores.postgres.repositories.entity_name_key import refresh_entity_name_keys
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.comment import CommentTable
@@ -225,8 +228,10 @@ async def fold_entity(
 ) -> dict[str, int]:
     """Fold entity ``source_id`` into ``target_id``: repoint, keep its names and datasets, delete it.
 
-    The source's display name and aliases join the target's aliases and the target is re-keyed, so
-    the next resolution pass matches the old spelling straight to the survivor. Notes are joined
+    The display name is re-picked from both sides' spellings (`cipher.names.pick_display_name`)
+    unless either name is locked (set by an analyst or verified; the target's wins). Every other
+    name joins the aliases and the target is re-keyed, so the next resolution pass matches the old
+    spelling straight to the survivor. Notes are joined
     and `is_verified` is kept if either was. For a person, faces and face matches move and
     `date_of_birth` / `sex` are combined: an empty side takes the other's value; two different
     values need `choices` (an analyst merge) unless `keep_target_on_conflict` (automatic merges,
@@ -264,10 +269,16 @@ async def fold_entity(
         moved |= await _move_faces(session, source_id=source_id, target_id=target_id)
     await session.execute(delete(EntityTable).where(EntityTable.id == source_id))
 
-    display_name = target.display_name
-    if display_name == UNNAMED_PERSON and source_names:
-        display_name, source_names = source_names[0], source_names[1:]
-    aliases = _merged_aliases(display_name, [*(target.aliases or []), *source_names])
+    if is_name_locked(target) or target.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION):
+        display_name = target.display_name
+    elif is_name_locked(source):
+        display_name = source.display_name
+    else:
+        counts, own = (await name_spellings(session, [target_id])).get(target_id, (Counter(), set()))
+        display_name = best_name(target, counts, own, extra_names=tuple(source_names), same_key_only=False)
+    aliases = _merged_aliases(
+        display_name, [n for n in [target.display_name, *(target.aliases or []), *source_names] if n != UNNAMED_PERSON]
+    )
     await session.execute(
         update(EntityTable)
         .where(EntityTable.id == target_id)
@@ -278,6 +289,7 @@ async def fold_entity(
             dataset_ids=list(dict.fromkeys([*target.dataset_ids, *source.dataset_ids])),
             notes="\n\n".join(n for n in [target.notes, source.notes] if n) or None,
             is_verified=target.is_verified or source.is_verified,
+            is_display_name_set=target.is_display_name_set or source.is_display_name_set,
         )
     )
     if person_values:

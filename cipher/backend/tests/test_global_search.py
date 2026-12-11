@@ -20,7 +20,7 @@ from cipher.schemas.interaction.search_record import SearchFilters, SearchReques
 def _lanes(
     entity_score: float | None = None,
     empty: tuple[LaneName, ...] = (),
-    display_name: str = "Nick Bolton",
+    display_name: str = "Greg Wexley",
     visible_images: int = 1,
 ) -> dict[LaneName, Lane]:
     lanes = {name: Lane(items=[object()]) for name in LaneName}
@@ -46,14 +46,14 @@ def _lanes(
 
 def test_plan_selector_query():
     """An email address on its own is a selector query; the entity lane looks up its normalized value."""
-    plan = plan_query("  nbolton04@gmail.com ")
+    plan = plan_query("  gwexley04@gmail.com ")
     assert plan.kind == QueryKind.SELECTOR
-    assert plan.entity_query == "nbolton04@gmail.com"
+    assert plan.entity_query == "gwexley04@gmail.com"
 
 
 def test_plan_selector_inside_words_is_not_a_selector_query():
     """A selector inside a longer phrase leaves the query a topic."""
-    assert plan_query("emails about the merger from nbolton04@gmail.com").kind == QueryKind.TOPIC
+    assert plan_query("emails about the merger from gwexley04@gmail.com").kind == QueryKind.TOPIC
 
 
 def test_plan_image_query_strips_prefix():
@@ -72,7 +72,7 @@ def test_plan_question():
 
 def test_arrange_strong_name_match_becomes_hero():
     """A strong entity-name match upgrades a topic to a name query with the entity card on top."""
-    layout = arrange(plan_query("nick bolton"), _lanes(entity_score=0.9))
+    layout = arrange(plan_query("greg wexley"), _lanes(entity_score=0.9))
     assert layout.query_kind == QueryKind.NAME
     assert layout.hero == LaneName.ENTITIES
     assert layout.lane_order[0] == LaneName.ENTITIES
@@ -80,17 +80,17 @@ def test_arrange_strong_name_match_becomes_hero():
 
 def test_arrange_weak_name_match_stays_topic():
     """A weak name match stays a topic with text first."""
-    layout = arrange(plan_query("nick bolton"), _lanes(entity_score=0.4, display_name="Edmond Bolton"))
+    layout = arrange(plan_query("greg wexley"), _lanes(entity_score=0.4, display_name="Theodore Wexley"))
     assert layout.query_kind == QueryKind.TOPIC
     assert layout.hero is None
     assert layout.lane_order[0] == LaneName.TEXT
 
 
 def test_arrange_person_name_match_by_nickname_becomes_name():
-    """A low trigram score still counts when the person's name matches structurally (Nick ~ Nicholas)."""
-    lanes = _lanes(entity_score=0.5, display_name="Nicholas C. Bolton")
+    """A low trigram score still counts when the person's name matches structurally (Greg ~ Gregory)."""
+    lanes = _lanes(entity_score=0.5, display_name="Gregory C. Wexley")
     lanes[LaneName.FACES] = Lane(items=[object()], total=1)
-    layout = arrange(plan_query("nick bolton"), lanes)
+    layout = arrange(plan_query("greg wexley"), lanes)
     assert layout.query_kind == QueryKind.NAME
     assert layout.lane_order[:2] == [LaneName.ENTITIES, LaneName.FACES]
 
@@ -126,8 +126,8 @@ def test_arrange_hides_empty_lanes_and_keeps_timeouts():
 
 def test_fingerprint_ignores_case_spacing_and_order_but_not_filters():
     """Same question = same record; a different filter or user is a different record."""
-    base = SearchRequest(query="Nick  Bolton", dataset_ids=["b", "a"])
-    assert base.fingerprint(user_id="u") == SearchRequest(query="nick bolton", dataset_ids=["a", "b"]).fingerprint(
+    base = SearchRequest(query="Greg  Wexley", dataset_ids=["b", "a"])
+    assert base.fingerprint(user_id="u") == SearchRequest(query="greg wexley", dataset_ids=["a", "b"]).fingerprint(
         user_id="u"
     )
     narrowed = base.model_copy(update={"filters": SearchFilters(filetype_groups=["email"])})
@@ -172,7 +172,7 @@ def test_read_query_filters_month_without_year_is_the_most_recent():
 
 def test_read_query_filters_names_and_years():
     """Names come out of the topic; a bare year is the whole year; a month needs a preposition or a year."""
-    read = read_query_filters("emails from megan flick in july 2025", today=date(2026, 10, 3), names=["megan flick"])
+    read = read_query_filters("emails from diane moyer in july 2025", today=date(2026, 10, 3), names=["diane moyer"])
     assert (read.date_from, read.date_to, read.topic) == (date(2025, 7, 1), date(2025, 7, 31), "")
     assert read_query_filters("pdfs about the lease 2019", today=date(2026, 10, 3)).filetype_groups == ("document",)
     assert read_query_filters("may the force", today=date(2026, 10, 3)).date_from is None
@@ -189,16 +189,16 @@ def test_suggestion_searches_ticked_name_options_as_one_group():
 
     now = datetime.now(UTC)
     record = SearchRecord(
-        id="s", user_id="u", run_count=1, query="emails from nick", date_created=now, date_last_run=now
+        id="s", user_id="u", run_count=1, query="emails from greg", date_created=now, date_last_run=now
     )
     choice = NameChoice(
-        name="nick",
+        name="greg",
         options=[
-            NameOption(entity_ids=["p1"], display_name="Nicholas C. Bolton", entity_type="person", is_suggested=True),
-            NameOption(entity_ids=["s1", "s2"], display_name="Nick Bolton", entity_type="person", is_suggested=True),
-            NameOption(entity_ids=["a1"], display_name="nick@example.com", entity_type="selector"),
+            NameOption(entity_ids=["p1"], display_name="Gregory C. Wexley", entity_type="person", is_suggested=True),
+            NameOption(entity_ids=["s1", "s2"], display_name="Greg Wexley", entity_type="person", is_suggested=True),
+            NameOption(entity_ids=["a1"], display_name="greg@example.com", entity_type="selector"),
         ],
     )
-    suggestion = _suggestion(record, ["nick"], [choice])
+    suggestion = _suggestion(record, ["greg"], [choice])
     assert suggestion.request.filters.entity_groups == [["p1", "s1", "s2"]]
-    assert "Nicholas C. Bolton" in suggestion.label
+    assert "Gregory C. Wexley" in suggestion.label

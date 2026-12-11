@@ -3,7 +3,8 @@
 Same interface as `pyocr.jina.JinaOcr` (`model`, `health`, `ocr`, `aclose`), so `cipher ocr --engine indra` swaps
 it in. Each page is rendered and read inside a pool of worker processes, one single-threaded Indra
 converter per process -- Indra's own scaling recipe (`indra_ocr.convert_many`). Its markdown
-(tables as HTML) goes through the same `parse_page` as jina-ocr-v1's, so tables come out the same.
+(tables as HTML) goes through the same `parse_page` as jina-ocr-v1's, so tables come out the same; unlike
+jina-ocr it also reports where each text block and line sits (`OcrPage.blocks`).
 
 Weights come from `INDRA_OCR_MODEL_DIR`, else the Hugging Face cache (`make download-indra` in analytics/pyocr).
 """
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cipher.schemas.content.layout import PageBlock
 from pyocr.pages import pages_to_read, render_pages
 from pyocr.parse import parse_page
 from pyocr.schemas import OcrRequest, OcrResponse
@@ -35,11 +37,52 @@ def _start_worker(model_dir: str | None) -> None:
     _converter = indra_ocr.load(model_dir, threads=1, mode="ocr")
 
 
-def _read_page(path: str, page_number: int, max_side: int) -> str:
-    """Markdown of one page, rendered and OCR'd in this worker."""
+def _box(bbox: list[float], width: int, height: int) -> dict[str, float]:
+    x0, y0, x1, y1 = bbox
+    return {
+        "xmin": min(max(x0 / width, 0.0), 1.0),
+        "ymin": min(max(y0 / height, 0.0), 1.0),
+        "xmax": min(max(x1 / width, 0.0), 1.0),
+        "ymax": min(max(y1 / height, 0.0), 1.0),
+    }
+
+
+def _inside(line_box: list[float], block_box: list[float]) -> bool:
+    cx, cy = (line_box[0] + line_box[2]) / 2, (line_box[1] + line_box[3]) / 2
+    return block_box[0] <= cx <= block_box[2] and block_box[1] <= cy <= block_box[3]
+
+
+def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[dict]]:
+    """Markdown of one page and its text blocks with their lines (boxes normalized), read in this worker.
+
+    Blocks are left out when the page was turned to be read: their boxes are on the turned page.
+    """
     _, image = next(render_pages(Path(path), pages=[page_number], max_side=max_side))
     page = _converter.ocr(np.asarray(image.convert("L")))
-    return page.markdown if page.markdown is not None else page.text
+    markdown = page.markdown if page.markdown is not None else page.text
+    width, height = image.size
+    if page.rotation or page.vertical:
+        return markdown, []
+    blocks = []
+    for block in page.blocks:
+        text = (block.get("text") or "").strip()
+        if not text or block["label"] == "Picture":
+            continue
+        lines = [
+            {"text": line.text, "box": _box(line.box, width, height)}
+            for line in page.lines
+            if line.text.strip() and _inside(line.box, block["bbox"])
+        ]
+        blocks.append(
+            {
+                "page": page_number,
+                "label": block["label"],
+                "text": text,
+                "box": _box(block["bbox"], width, height),
+                "lines": lines,
+            }
+        )
+    return markdown, blocks
 
 
 class IndraOcr:
@@ -79,16 +122,15 @@ class IndraOcr:
         total, pages = await asyncio.to_thread(pages_to_read, path, request.pages, request.scanned_only)
         numbers = [page for page in (range(1, total + 1) if pages is None else pages) if 1 <= page <= total]
         loop = asyncio.get_running_loop()
-        markdowns = await asyncio.gather(
+        results = await asyncio.gather(
             *(loop.run_in_executor(self._pool, _read_page, str(path), number, self.max_side) for number in numbers)
         )
-        return OcrResponse(
-            model=self.model,
-            page_count=total,
-            pages=[
-                parse_page(markdown, page_number=number) for number, markdown in zip(numbers, markdowns, strict=True)
-            ],
-        )
+        pages = []
+        for number, (markdown, blocks) in zip(numbers, results, strict=True):
+            page = parse_page(markdown, page_number=number)
+            page.blocks = [PageBlock.model_validate(block) for block in blocks]
+            pages.append(page)
+        return OcrResponse(model=self.model, page_count=total, pages=pages)
 
     async def aclose(self) -> None:
         """Stop the worker processes."""

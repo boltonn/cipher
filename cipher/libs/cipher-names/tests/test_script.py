@@ -5,7 +5,7 @@ from cipher.names.script import Script, dominant_script, script_histogram
 
 def test_latin():
     """Latin name -> LATIN."""
-    assert dominant_script("Nick Bolton") is Script.LATIN
+    assert dominant_script("Greg Wexley") is Script.LATIN
 
 
 def test_cyrillic():

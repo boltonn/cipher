@@ -225,11 +225,11 @@ async def _extract_email_selectors(
 
         if name := (participant.name or "").strip():
             # A display name on an address is an actor name of unknown kind --
-            # "Nick Bolton" and "Medium Daily Digest" are indistinguishable here.
+            # "Greg Wexley" and "Medium Daily Digest" are indistinguishable here.
             # Leave entity_type null so it lands in Review as an untyped name for
             # an analyst (or a later NER pass) to call person vs organization,
             # rather than silently minting a wrong `person`.
-            # A relayed sender ("Alex Haag via FXA Sports") names the poster, but the
+            # A relayed sender ("Jamie Keller via Tidewater Sports") names the poster, but the
             # address is the service's: keep the poster's name, drop the address.
             # Its own field path keeps it from pairing with the address (pairing is by field path).
             address: str | None = participant.value

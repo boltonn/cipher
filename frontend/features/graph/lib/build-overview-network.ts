@@ -7,7 +7,7 @@ import { resolveColor } from "@/features/graph/lib/canvas-helpers";
 import { COMMUNITY_COLORS } from "@/features/graph/lib/graph-analytics";
 import {
   guessSelectorType,
-  nodeGlyphUrl,
+  nodeIconIndex,
 } from "@/features/graph/lib/node-glyphs";
 import type { GraphOverview } from "@/features/graph/types";
 import Graph from "graphology";
@@ -24,12 +24,90 @@ export const OUTLIER_SCORE = 0.8;
 export const communityColor = (community: number) =>
   COMMUNITY_COLORS[community % COMMUNITY_COLORS.length];
 
+/** Node id of a community bubble on the zoomed-out map. */
+export const COMMUNITY_NODE_PREFIX = "community:";
+export const communityNodeId = (community: number) =>
+  `${COMMUNITY_NODE_PREFIX}${community}`;
+/** The community a bubble stands for, or null for an ordinary node. */
+export const communityOfNodeId = (id: string): number | null =>
+  id.startsWith(COMMUNITY_NODE_PREFIX)
+    ? Number(id.slice(COMMUNITY_NODE_PREFIX.length))
+    : null;
+
 /**
- * The whole-dataset graph with the positions, communities and PageRank `graph-analytics`
- * stored -- no layout or metrics run in the browser, so it opens at full size at once.
- * Attributes match {@link buildNetwork}'s, so `NetworkCanvas` draws it unchanged.
+ * The zoomed-out map: one bubble per community (sized by its members, named after its most
+ * central ones) and a line per pair of communities that email each other. Clicking a bubble
+ * opens that community.
+ */
+function buildCommunityNetwork(overview: GraphOverview): BuiltNetwork {
+  const graph = new Graph({ multi: false, type: "undirected" });
+  const shown = overview.communities.filter((c) => c.coreSize > 0);
+  const maxSize = Math.max(1, ...shown.map((c) => c.coreSize));
+  shown.forEach((c) => {
+    const extra = c.coreSize - c.topMembers.length;
+    graph.addNode(communityNodeId(c.community), {
+      label: `${c.topMembers.slice(0, 2).join(", ")}${extra > 0 ? ` +${extra.toLocaleString()}` : ""}`,
+      entityType: "group",
+      type: "entity",
+      selectorType: null,
+      icon: nodeIconIndex("group", null),
+      color: communityColor(c.community),
+      x: c.x * POSITION_SCALE,
+      y: c.y * POSITION_SCALE,
+      size:
+        NODE_MIN +
+        Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
+      sizeByDegree:
+        NODE_MIN +
+        Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
+      sizeByImportance:
+        NODE_MIN +
+        Math.sqrt(c.coreSize / maxSize) * (NODE_MAX * 1.5 - NODE_MIN),
+      community: c.community,
+      communityColor: communityColor(c.community),
+      isVerified: false,
+      isSeed: false,
+      isExpanded: false,
+    });
+  });
+  const maxWeight = Math.max(
+    1,
+    ...overview.communityEdges.map((e) => e.weight)
+  );
+  overview.communityEdges.forEach((e) => {
+    const src = communityNodeId(e.srcCommunity);
+    const dst = communityNodeId(e.dstCommunity);
+    if (!graph.hasNode(src) || !graph.hasNode(dst) || graph.hasEdge(src, dst))
+      return;
+    graph.addEdge(src, dst, {
+      label: `Emailed · ${Math.round(e.weight).toLocaleString()}`,
+      relationships: [],
+      relationshipType: "emailed",
+      dateStart: null,
+      dateEnd: null,
+      srcName: graph.getNodeAttribute(src, "label"),
+      dstName: graph.getNodeAttribute(dst, "label"),
+      weight: e.weight,
+      type: "straight",
+      size: EDGE_BASE + Math.sqrt(e.weight / maxWeight) * EDGE_EXTRA,
+    });
+  });
+  return {
+    graph,
+    nodeCount: graph.order,
+    edgeCount: graph.size,
+    communityCount: shown.length,
+  };
+}
+
+/**
+ * The graph `graph-analytics` stored, with its positions, communities and PageRank -- no layout
+ * or metrics run in the browser. Without an open community it is the community map; with one, the
+ * community's members plus their neighbours elsewhere (drawn small). Attributes match
+ * {@link buildNetwork}'s, so `NetworkCanvas` draws it unchanged.
  */
 export function buildOverviewNetwork(overview: GraphOverview): BuiltNetwork {
+  if (overview.nodes.length === 0) return buildCommunityNetwork(overview);
   const graph = new Graph({ multi: false, type: "directed" });
   const maxPagerank = Math.max(
     0,
@@ -59,13 +137,14 @@ export function buildOverviewNetwork(overview: GraphOverview): BuiltNetwork {
       entityType: node.entityType,
       type: "entity",
       selectorType,
-      image: nodeGlyphUrl(node.entityType, selectorType),
+      icon: nodeIconIndex(node.entityType, selectorType),
       color: GRAPH_NODE_TYPE_META[node.entityType].color,
       x: m.x * POSITION_SCALE,
       y: m.y * POSITION_SCALE,
-      size: byImportance,
-      sizeByDegree: byDegree,
-      sizeByImportance: byImportance,
+      size: node.isOutside ? NODE_MIN : byImportance,
+      sizeByDegree: node.isOutside ? NODE_MIN : byDegree,
+      sizeByImportance: node.isOutside ? NODE_MIN : byImportance,
+      isOutside: !!node.isOutside,
       pagerank: m.pagerank,
       community: m.community,
       communityColor: communityColor(m.community),

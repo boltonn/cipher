@@ -27,6 +27,7 @@ CHANGE_COLUMNS: dict[str, str] = {
     "face": "date_updated",
     "face_match": "date_updated",
     "file": "date_updated",
+    "identity_document": "date_updated",
     "image": "date_updated",
     "location": "date_updated",
     "mention": "date_updated",
@@ -176,6 +177,67 @@ NAME_GROUP_TOUCH_SQL = [
 ]
 
 
+# `name_group` (the Resolve queue counted ahead of time): mark the names a mention write touches stale.
+
+NAME_GROUP_STALE_FUNCTIONS = [
+    """
+CREATE OR REPLACE FUNCTION cipher_name_group_mark(keys jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    INSERT INTO name_group (dataset_id, normalized_value, is_stale, date_marked)
+    SELECT DISTINCT k->>0, k->>1, true, clock_timestamp() FROM jsonb_array_elements(keys) k
+    WHERE EXISTS (SELECT 1 FROM dataset d WHERE d.id = k->>0)  -- a dataset being deleted takes its names with it
+    ON CONFLICT (dataset_id, normalized_value)
+    DO UPDATE SET is_stale = true, date_marked = clock_timestamp();
+END
+$$
+""",
+    """
+CREATE OR REPLACE FUNCTION cipher_name_group_stale() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE keys jsonb;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, normalized_value)) INTO keys FROM cipher_new
+        WHERE entity_attribute = 'name' AND normalized_value IS NOT NULL AND dataset_id IS NOT NULL;
+    ELSIF TG_OP = 'DELETE' THEN
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, normalized_value)) INTO keys FROM cipher_old
+        WHERE entity_attribute = 'name' AND normalized_value IS NOT NULL AND dataset_id IS NOT NULL;
+    ELSE
+        SELECT jsonb_agg(DISTINCT k) INTO keys FROM (
+            SELECT jsonb_build_array(x.dataset_id, x.normalized_value) AS k
+            FROM cipher_new n JOIN cipher_old o USING (id),
+                LATERAL (VALUES (n.dataset_id, n.normalized_value, n.entity_attribute),
+                                (o.dataset_id, o.normalized_value, o.entity_attribute)) x(dataset_id, normalized_value, entity_attribute)
+            WHERE x.entity_attribute = 'name' AND x.normalized_value IS NOT NULL AND x.dataset_id IS NOT NULL
+              AND (n.entity_id IS DISTINCT FROM o.entity_id OR n.normalized_value IS DISTINCT FROM o.normalized_value
+                   OR n.entity_attribute IS DISTINCT FROM o.entity_attribute OR n.dataset_id IS DISTINCT FROM o.dataset_id
+                   OR n.surface_text IS DISTINCT FROM o.surface_text OR n.context IS DISTINCT FROM o.context
+                   OR n.field_path IS DISTINCT FROM o.field_path OR n.file_id IS DISTINCT FROM o.file_id)
+        ) changed;
+    END IF;
+    IF keys IS NOT NULL THEN
+        PERFORM cipher_name_group_mark(keys);
+    END IF;
+    RETURN NULL;
+END
+$$
+""",
+]
+
+NAME_GROUP_STALE_TRIGGERS = [
+    "DROP TRIGGER IF EXISTS cipher_name_group_insert ON mention",
+    "DROP TRIGGER IF EXISTS cipher_name_group_update ON mention",
+    "DROP TRIGGER IF EXISTS cipher_name_group_delete ON mention",
+    "CREATE TRIGGER cipher_name_group_insert AFTER INSERT ON mention REFERENCING NEW TABLE AS cipher_new "
+    "FOR EACH STATEMENT EXECUTE FUNCTION cipher_name_group_stale()",
+    "CREATE TRIGGER cipher_name_group_update AFTER UPDATE ON mention "
+    "REFERENCING OLD TABLE AS cipher_old NEW TABLE AS cipher_new FOR EACH STATEMENT EXECUTE FUNCTION cipher_name_group_stale()",
+    "CREATE TRIGGER cipher_name_group_delete AFTER DELETE ON mention REFERENCING OLD TABLE AS cipher_old "
+    "FOR EACH STATEMENT EXECUTE FUNCTION cipher_name_group_stale()",
+]
+
+
 def install_touch_triggers(metadata: MetaData) -> None:
     """Create the trigger function and triggers whenever `metadata.create_all` builds the schema."""
 
@@ -197,6 +259,9 @@ def install_touch_triggers(metadata: MetaData) -> None:
                     connection.execute(DDL(statement))
         if "mention" in target.tables and not _has_trigger(connection, "mention", "cipher_touch_name_group"):
             for statement in NAME_GROUP_TOUCH_SQL:
+                connection.execute(DDL(statement))
+        if "name_group" in target.tables and not _has_trigger(connection, "mention", "cipher_name_group_insert"):
+            for statement in [*NAME_GROUP_STALE_FUNCTIONS, *NAME_GROUP_STALE_TRIGGERS]:
                 connection.execute(DDL(statement))
 
 

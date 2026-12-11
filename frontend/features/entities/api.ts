@@ -31,6 +31,7 @@ import type {
   PaginatedMentionsResponse,
   PaginatedRelatedEntitiesResponse,
   PaginatedRelationshipsResponse,
+  PaginatedNameGroupFilesResponse,
   PaginatedUnresolvedNamesResponse,
   EntityType,
   RelatedEntitySort,
@@ -552,7 +553,25 @@ export const mentionsService = {
       }>(`${mentionsBaseURL}/resolve-names`, payload)
       .then((res) => res.data),
 
-  dismissNameGroup: (payload: { datasetId: string; normalizedValue: string }) =>
+  /** Files of one unresolved name, most mentions first, for deciding per file. */
+  listNameGroupFiles: (params: {
+    datasetId: string;
+    normalizedValue: string;
+    limit?: number;
+    page?: number;
+  }) =>
+    apiClient
+      .get<PaginatedNameGroupFilesResponse>(
+        `${mentionsBaseURL}/unresolved-names/files`,
+        { params: { limit: 10, page: 1, ...params } }
+      )
+      .then((res) => res.data),
+
+  dismissNameGroup: (payload: {
+    datasetId: string;
+    normalizedValue: string;
+    fileIds?: string[];
+  }) =>
     apiClient
       .post<{ deleted: number }>(`${mentionsBaseURL}/dismiss-names`, payload)
       .then((res) => res.data),

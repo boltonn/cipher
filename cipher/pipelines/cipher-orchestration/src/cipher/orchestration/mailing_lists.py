@@ -7,7 +7,7 @@ For every email that went through a list people post to (`EmailMetadata.mailing_
 - `has_selector` group -> the list address selector, so the `emailed` edges already pointing at
   that address roll up to the group (one edge per message, not one per member);
 - `member_of` person -> group for each sender who posts to it, once their address resolves to
-  one person, or -- when the list relays the post under its own address ("Martin Goodson
+  one person, or -- when the list relays the post under its own address ("Simon Ashby
   (Meetup)") -- once the poster's name mention resolves to a person (re-run after
   `resolve-entities` to add those).
 
@@ -179,7 +179,7 @@ async def _upsert_edges(session: AsyncSession, values: list[dict]) -> None:
 
 
 async def _relayed_names(session: AsyncSession, text_ids: list[str]) -> dict[str, str]:
-    """Text id -> the normalized name of a relayed sender ("Martin Goodson (Meetup)"), resolved or not."""
+    """Text id -> the normalized name of a relayed sender ("Simon Ashby (Meetup)"), resolved or not."""
     rows = await session.execute(
         select(MentionTable.mentioned_id, MentionTable.normalized_value).where(
             MentionTable.mentioned_id.in_(text_ids), MentionTable.field_path == f"header.from{RELAYED_SUFFIX}"

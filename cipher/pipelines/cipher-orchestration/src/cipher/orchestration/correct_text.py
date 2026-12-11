@@ -36,7 +36,9 @@ from cipher.orchestration.embed_text import _build_chunk, _spans_for
 from cipher.orchestration.extract_documents import DEFAULT_CHUNK_SIZE
 from cipher.orchestration.extract_entities import _context
 from cipher.orchestration.restage import REBUILT_IN_PLACE, restage_text_readers, text_change_impact
+from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.content.extraction import ExtractedText, PrechunkedSpan
+from cipher.schemas.content.layout import PageBlock
 from cipher.schemas.content.text_correction import (
     CorrectedMention,
     SpanFate,
@@ -81,6 +83,30 @@ def _carry_prechunked(correction: TextCorrection, spans: list[PrechunkedSpan] | 
         start, end = _carry_piece(correction, span.start_offset, span.end_offset)
         carried.append(
             span.model_copy(update={"start_offset": start, "end_offset": end, "content": correction.new[start:end]})
+        )
+    return carried
+
+
+def _carry_layout(correction: TextCorrection, blocks: list[PageBlock] | None) -> list[PageBlock] | None:
+    """OCR blocks with their offsets moved; a block whose words changed takes the new text and is marked corrected."""
+    if not blocks:
+        return blocks
+    carried = []
+    for block in blocks:
+        if block.start_offset is None or block.end_offset is None:
+            carried.append(block)
+            continue
+        start, end = _carry_piece(correction, block.start_offset, block.end_offset)
+        text = correction.new[start:end]
+        changed = " ".join(text.split()) != " ".join(block.text.split())
+        carried.append(
+            block.model_copy(
+                update={
+                    "start_offset": start,
+                    "end_offset": end,
+                    **({"text": text, "is_corrected": True} if changed else {}),
+                }
+            )
         )
     return carried
 
@@ -172,6 +198,7 @@ async def correct_text(
             update={
                 "content": content,
                 "prechunked": _carry_prechunked(each, text.prechunked),
+                "layout": _carry_layout(each, text.layout),
                 "is_content_corrected": True,
                 "content_corrected_by": corrected_by,
                 "corrected_ranges": each.changed_ranges(text.corrected_ranges),
@@ -187,6 +214,7 @@ async def correct_text(
             .values(
                 content=content,
                 prechunked=[span.model_dump(mode="json") for span in text.prechunked] if text.prechunked else None,
+                layout=[block.model_dump(mode="json") for block in text.layout] if text.layout else None,
                 is_content_corrected=True,
                 content_corrected_by=corrected_by,
                 corrected_ranges=[list(r) for r in text.corrected_ranges],
@@ -310,3 +338,47 @@ async def _assign_chunks(session: "AsyncSession", *, file_ids: list[str]) -> Non
         ),
         {"files": file_ids},
     )
+
+
+def _moved_box(box: BoundingBox, *, old: BoundingBox, new: BoundingBox) -> BoundingBox:
+    """`box` (inside `old`) at the same relative place inside `new`."""
+    width_ratio = (new.xmax - new.xmin) / max(old.xmax - old.xmin, 1e-9)
+    height_ratio = (new.ymax - new.ymin) / max(old.ymax - old.ymin, 1e-9)
+    return BoundingBox(
+        xmin=new.xmin + (box.xmin - old.xmin) * width_ratio,
+        ymin=new.ymin + (box.ymin - old.ymin) * height_ratio,
+        xmax=new.xmin + (box.xmax - old.xmin) * width_ratio,
+        ymax=new.ymin + (box.ymax - old.ymin) * height_ratio,
+    )
+
+
+def move_block(block: PageBlock, box: BoundingBox) -> PageBlock:
+    """The block with a corrected box, its lines moved and scaled along with it."""
+    lines = [line.model_copy(update={"box": _moved_box(line.box, old=block.box, new=box)}) for line in block.lines]
+    return block.model_copy(update={"box": box, "lines": lines, "is_corrected": True})
+
+
+async def correct_block_box(session: "AsyncSession", *, file_id: str, index: int, box: BoundingBox) -> PageBlock:
+    """Set where OCR block `index` of `file_id`'s text sits, on every copy of the file's content. Caller commits.
+
+    Raises `ValueError` when the file has no such block or the box isn't inside the page (0-1).
+    """
+    if not (0 <= box.xmin < box.xmax <= 1 and 0 <= box.ymin < box.ymax <= 1):
+        raise ValueError("The box must lie inside the page (0-1) with a positive width and height")
+    file_repo = PostgresFileRepository(session=session)
+    file = await file_repo.get_file_by_id(file_id=file_id)
+    copies = await file_repo.find_duplicates(sha256=file.sha256)
+    texts = await PostgresExtractedTextRepository(session=session).get_by_file_ids([copy.id for copy in copies])
+    layout = texts[file_id].layout if file_id in texts else None
+    if not layout or not 0 <= index < len(layout):
+        raise ValueError(f"No text block {index} on this file")
+    moved = move_block(layout[index], box)
+    for text in texts.values():
+        if text.layout and len(text.layout) == len(layout):
+            blocks = [moved if number == index else block for number, block in enumerate(text.layout)]
+            await session.execute(
+                update(ExtractedTextTable)
+                .where(ExtractedTextTable.id == text.id)
+                .values(layout=[block.model_dump(mode="json") for block in blocks])
+            )
+    return moved

@@ -70,6 +70,7 @@ import type {
 import {
   OUTLIER_SCORE,
   communityColor,
+  communityOfNodeId,
 } from "@/features/graph/lib/build-overview-network";
 import type {
   CommunitySummary,
@@ -78,6 +79,7 @@ import type {
 } from "@/features/graph/types";
 import { cn } from "@/lib/utils";
 import {
+  ArrowLeft,
   BookOpen,
   CircleDot,
   Loader2,
@@ -91,7 +93,6 @@ import {
   Spline,
   Table2,
   UsersRound,
-  X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Fragment, useRef, useState } from "react";
@@ -118,10 +119,7 @@ const EMPTY = new Set<string>();
 const TABLE_SHARE = { min: 0.15, initial: 0.5, max: 0.85 };
 type TableMode = "split" | "max" | "hidden";
 
-type Focus =
-  | { kind: "community"; community: number }
-  | { kind: "outliers" }
-  | null;
+type Focus = { kind: "outliers" } | null;
 
 interface ViewOptions {
   includePeripheral: boolean;
@@ -143,12 +141,12 @@ function CommunityExplain({
   overview,
   community,
   onSelect,
-  onFocus,
+  onOpen,
 }: {
   overview: GraphOverview;
   community: number;
   onSelect: (id: string) => void;
-  onFocus: (focus: Focus) => void;
+  onOpen: (community: number) => void;
 }) {
   const why = explainCommunity(overview, community);
   const name = (node: OverviewNode) => (
@@ -163,7 +161,7 @@ function CommunityExplain({
   const chip = (c: number) => (
     <button
       type="button"
-      onClick={() => onFocus({ kind: "community", community: c })}
+      onClick={() => onOpen(c)}
       className="inline-flex items-center gap-1 text-annotation hover:underline"
     >
       <span
@@ -257,15 +255,19 @@ function CommunityExplain({
 function CommunityList({
   overview,
   communities,
-  focus,
-  onFocus,
+  open,
+  loaded,
+  onOpen,
   onSave,
   onSelect,
 }: {
   overview: GraphOverview;
   communities: CommunitySummary[];
-  focus: Focus;
-  onFocus: (focus: Focus) => void;
+  /** the community whose members are drawn, if any */
+  open: number | null;
+  /** its members have arrived */
+  loaded: boolean;
+  onOpen: (community: number | null) => void;
   onSave: (community: CommunitySummary) => void;
   onSelect: (id: string) => void;
 }) {
@@ -275,21 +277,16 @@ function CommunityList({
         Groups that mostly email each other.
         <InfoHint
           figure={<CopiedTogetherFigure />}
-          text="Model output (Leiden community detection) over who emails whom and who is copied on the same emails, recomputed every time graph-analytics runs, so membership can shift unless you save a group. Click one to highlight its members. Each is named after its most central members."
+          text="Model output (Leiden community detection) over who emails whom and who is copied on the same emails, recomputed every time graph-analytics runs, so membership can shift unless you save a group. Click one to open it and draw its members. Each is named after its most central members."
         />
       </li>
       {communities.map((c) => {
-        const active =
-          focus?.kind === "community" && focus.community === c.community;
+        const active = open === c.community;
         return (
           <li key={c.community}>
             <button
               type="button"
-              onClick={() =>
-                onFocus(
-                  active ? null : { kind: "community", community: c.community }
-                )
-              }
+              onClick={() => onOpen(active ? null : c.community)}
               className={cn(
                 "flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left hover:bg-muted/50",
                 active && "bg-annotation/10"
@@ -312,13 +309,13 @@ function CommunityList({
                 {c.topMembers.join(", ")}
               </span>
             </button>
-            {active && (
+            {active && loaded && (
               <div className="space-y-2 px-2 pb-1.5 pt-0.5">
                 <CommunityExplain
                   overview={overview}
                   community={c.community}
                   onSelect={onSelect}
-                  onFocus={onFocus}
+                  onOpen={onOpen}
                 />
                 <Button
                   variant="outline"
@@ -344,14 +341,14 @@ function OutlierList({
   nodes: OverviewNode[];
   onSelect: (id: string) => void;
 }) {
-  const ranked = nodes
-    .filter((n) => n.metrics.anomalyScore >= OUTLIER_SCORE)
-    .toSorted((a, b) => b.metrics.anomalyScore - a.metrics.anomalyScore);
+  const ranked = nodes.toSorted(
+    (a, b) => b.metrics.anomalyScore - a.metrics.anomalyScore
+  );
   return (
     <ul className="flex flex-col gap-0.5 p-1.5">
       <li className="flex items-center gap-1 px-2 pb-1 text-[11px] text-muted-foreground">
         Outliers: nodes that behave least like the rest.
-        <InfoHint text="Model output (isolation forest over sending, receiving, bridging and how tight-knit each node's contacts are). A lead to look at, not a finding. Ringed in amber on the canvas." />
+        <InfoHint text="Model output (isolation forest over sending, receiving, bridging and how tight-knit each node's contacts are). A lead to look at, not a finding. Click one to open its community; it is ringed in amber on the canvas." />
       </li>
       {ranked.map((n) => (
         <li key={n.id}>
@@ -411,6 +408,10 @@ function OverviewDisplay({
     {
       swatch: <span className="size-2.5 rounded-full ring-2 ring-annotation" />,
       label: "Amber ring: outlier (see the Outliers tab)",
+    },
+    {
+      swatch: <span className="size-2.5 rounded-full bg-muted-foreground/40" />,
+      label: "Small grey node: in another community, linked to this one",
     },
     {
       swatch: <span className="h-0.5 w-3 bg-muted-foreground" />,
@@ -554,6 +555,7 @@ export function GraphOverviewView({
     hiddenSelectorTypes: [],
   });
   const [focus, setFocus] = useState<Focus>(null);
+  const [openCommunity, setOpenCommunity] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<EdgePick | null>(null);
   const [panelTab, setPanelTab] = useState("communities");
@@ -570,33 +572,37 @@ export function GraphOverviewView({
 
   const { data, isPending, isError, isFetching, refetch } = useGraphOverview(
     datasetId
-      ? { datasetId, includePeripheral: options.includePeripheral }
+      ? {
+          datasetId,
+          includePeripheral: options.includePeripheral,
+          ...(openCommunity === null ? {} : { community: openCommunity }),
+        }
       : null
   );
   const overview = data?.overview;
   const built = data?.built;
 
+  // with `keepPreviousData` the last community stays drawn until the next one arrives
+  const loadedCommunity =
+    openCommunity !== null &&
+    overview?.nodes.some(
+      (n) => !n.isOutside && n.metrics.community === openCommunity
+    )
+      ? openCommunity
+      : null;
   const nodesById = new Map(overview?.nodes.map((n) => [n.id, n]));
+  const members = (overview?.nodes ?? []).filter((n) => !n.isOutside);
   const importanceRank = new Map(
-    overview?.nodes
+    members
       .toSorted((a, b) => b.metrics.pagerank - a.metrics.pagerank)
       .map((n, i) => [n.id, i + 1])
   );
   const outlierIds = new Set(
-    overview?.nodes
+    members
       .filter((n) => n.metrics.anomalyScore >= OUTLIER_SCORE)
       .map((n) => n.id)
   );
-  const highlightIds =
-    focus?.kind === "outliers"
-      ? outlierIds
-      : focus?.kind === "community"
-        ? new Set(
-            overview?.nodes
-              .filter((n) => n.metrics.community === focus.community)
-              .map((n) => n.id)
-          )
-        : EMPTY;
+  const highlightIds = focus?.kind === "outliers" ? outlierIds : EMPTY;
   const communities = (overview?.communities ?? []).filter(
     (c) => c.coreSize > 0
   );
@@ -605,6 +611,14 @@ export function GraphOverviewView({
     setSelectedEdge(null);
     setSelectedId(id);
   };
+  const open = (community: number | null) => {
+    setOpenCommunity(community);
+    setFocus(null);
+    select(null);
+  };
+  const openCommunitySummary = communities.find(
+    (c) => c.community === openCommunity
+  );
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -615,8 +629,7 @@ export function GraphOverviewView({
               value={datasetId}
               onValueChange={(id) => {
                 setPickedId(id);
-                setFocus(null);
-                setSelectedId(null);
+                open(null);
               }}
             >
               <SelectTrigger className="h-8 w-48 text-xs">
@@ -631,19 +644,27 @@ export function GraphOverviewView({
               </SelectContent>
             </Select>
           )}
-          <ToolButton
-            icon={Sparkles}
-            label={`Highlight outliers · ${outlierIds.size.toLocaleString()}`}
-            annotation
-            active={focus?.kind === "outliers"}
-            onClick={() =>
-              setFocus(focus?.kind === "outliers" ? null : { kind: "outliers" })
-            }
-            info="Highlight the outliers: nodes that behave least like the rest (model output). The Outliers tab lists them with reasons."
-          />
+          {loadedCommunity !== null && (
+            <ToolButton
+              icon={Sparkles}
+              label={`Highlight outliers · ${outlierIds.size.toLocaleString()}`}
+              annotation
+              active={focus?.kind === "outliers"}
+              onClick={() =>
+                setFocus(
+                  focus?.kind === "outliers" ? null : { kind: "outliers" }
+                )
+              }
+              info="Highlight this community's outliers: nodes that behave least like the rest (model output). The Outliers tab lists the dataset's strongest ones with reasons."
+            />
+          )}
           <span className="ml-auto flex items-center gap-1.5 pr-1 text-[11px] text-muted-foreground">
             {overview?.dateComputed &&
-              `${overview.nodes.length.toLocaleString()} nodes · ${overview.edges.length.toLocaleString()} edges`}
+              (loadedCommunity === null
+                ? `${communities.length.toLocaleString()} communities`
+                : overview.memberCount > members.length
+                  ? `${members.length.toLocaleString()} most important of ${overview.memberCount.toLocaleString()} members · ${overview.edges.length.toLocaleString()} edges`
+                  : `${members.length.toLocaleString()} members · ${overview.edges.length.toLocaleString()} edges`)}
           </span>
           {overview?.dateComputed && <ComputeStatus overview={overview} />}
         </div>
@@ -678,8 +699,9 @@ export function GraphOverviewView({
                       overview={overview}
                       onSelect={select}
                       communities={communities}
-                      focus={focus}
-                      onFocus={setFocus}
+                      open={openCommunity}
+                      loaded={loadedCommunity !== null}
+                      onOpen={open}
                       onSave={(c) =>
                         datasetId &&
                         setSaveTarget({
@@ -688,7 +710,7 @@ export function GraphOverviewView({
                           sourceLabel:
                             "this community (those drawn on the canvas)",
                           evidence: "saved_community",
-                          personIds: overview.nodes
+                          personIds: members
                             .filter(
                               (n) =>
                                 n.metrics.community === c.community &&
@@ -706,7 +728,15 @@ export function GraphOverviewView({
                   icon: Sparkles,
                   annotation: true,
                   content: (
-                    <OutlierList nodes={overview.nodes} onSelect={select} />
+                    <OutlierList
+                      nodes={overview.outliers}
+                      onSelect={(id) => {
+                        const node = overview.outliers.find((n) => n.id === id);
+                        if (node && node.metrics.community !== openCommunity)
+                          open(node.metrics.community);
+                        select(id);
+                      }}
+                    />
                   ),
                 },
               ]}
@@ -762,7 +792,11 @@ export function GraphOverviewView({
                     pathIds={[]}
                     pathAnchors={[]}
                     exportNonce={0}
-                    onSelect={select}
+                    onSelect={(id) => {
+                      const community = id ? communityOfNodeId(id) : null;
+                      if (community === null) select(id);
+                      else open(community);
+                    }}
                     onToggleMulti={() => {}}
                     onSelectEdge={(e) => {
                       if (e) setSelectedId(null);
@@ -774,17 +808,25 @@ export function GraphOverviewView({
                     controls="communities"
                   />
                   <LoadingRing active={isFetching} label="Updating graph" />
-                  {focus && (
+                  {openCommunity !== null && (
                     <button
                       type="button"
-                      onClick={() => setFocus(null)}
+                      onClick={() => open(null)}
                       className="absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-annotation/40 bg-card px-2 py-1 text-[11px] text-annotation"
                     >
-                      <X size={11} />{" "}
-                      {focus.kind === "outliers"
-                        ? "Showing outliers"
-                        : "Showing one community"}
+                      <ArrowLeft size={11} /> All communities
+                      {openCommunitySummary && (
+                        <span className="text-muted-foreground">
+                          · showing {openCommunitySummary.topMembers[0]}&apos;s
+                          community
+                        </span>
+                      )}
                     </button>
+                  )}
+                  {openCommunity === null && (
+                    <p className="pointer-events-none absolute left-3 top-3 z-10 rounded-md border border-border bg-card/90 px-2 py-1 text-[11px] text-muted-foreground">
+                      Each bubble is a community. Click one to open it.
+                    </p>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2 py-1">
@@ -893,21 +935,15 @@ export function GraphOverviewView({
                       <RelationshipsTable
                         datasetId={datasetId}
                         entityIds={
-                          focus?.kind === "community"
-                            ? overview.nodes
-                                .filter(
-                                  (n) => n.metrics.community === focus.community
-                                )
-                                .map((n) => n.id)
-                            : focus?.kind === "outliers"
-                              ? [...outlierIds]
-                              : []
+                          focus?.kind === "outliers"
+                            ? [...outlierIds]
+                            : members.map((n) => n.id)
                         }
                         scopeLabel={
-                          focus?.kind === "community"
-                            ? "this community"
-                            : focus?.kind === "outliers"
-                              ? "the outliers"
+                          focus?.kind === "outliers"
+                            ? "the outliers"
+                            : loadedCommunity !== null
+                              ? "this community"
                               : "this dataset"
                         }
                         selected={
@@ -917,18 +953,18 @@ export function GraphOverviewView({
                         }
                         onSelect={select}
                       />
+                    ) : loadedCommunity === null ? (
+                      <EmptyState
+                        icon={Table2}
+                        title="Open a community"
+                        body="Pick a community on the map or in the Communities tab to list its members here."
+                      />
                     ) : (
                       <OverviewTable
                         nodes={
-                          focus?.kind === "community"
-                            ? overview.nodes.filter(
-                                (n) => n.metrics.community === focus.community
-                              )
-                            : focus?.kind === "outliers"
-                              ? overview.nodes.filter((n) =>
-                                  outlierIds.has(n.id)
-                                )
-                              : overview.nodes
+                          focus?.kind === "outliers"
+                            ? members.filter((n) => outlierIds.has(n.id))
+                            : members
                         }
                         importanceRank={importanceRank}
                         selectedId={selectedId}
@@ -963,11 +999,9 @@ export function GraphOverviewView({
                 (c) => c.community === selected.metrics.community
               )}
               importanceRank={importanceRank.get(selected.id) ?? 0}
-              nodeCount={overview?.nodes.length ?? 0}
+              nodeCount={members.length}
               onClose={() => setSelectedId(null)}
-              onFocusCommunity={(community) =>
-                setFocus({ kind: "community", community })
-              }
+              onFocusCommunity={open}
               onExplore={onExplore}
               affinity={overview ? nodeAffinity(overview, selected.id) : []}
               datasetIds={datasetId ? [datasetId] : []}

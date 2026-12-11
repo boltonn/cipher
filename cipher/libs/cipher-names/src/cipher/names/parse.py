@@ -84,9 +84,9 @@ class ParsedName:
 
 
 def _spread_initials(raw: str) -> str:
-    """`EF Bolton` -> `E F Bolton`: a 2-3 capital-letter word before the last is run-together initials.
+    """`TF Wexley` -> `T F Wexley`: a 2-3 capital-letter word before the last is run-together initials.
 
-    Not when the whole name is capitals (`NICK BOLTON`), where case says nothing.
+    Not when the whole name is capitals (`GREG WEXLEY`), where case says nothing.
     """
     words = raw.split()
     if len(words) < 2 or all(w.isupper() for w in words if any(c.isalpha() for c in w)):

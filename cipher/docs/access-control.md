@@ -108,7 +108,7 @@ The location gazetteer lives in the open deck **Places gazetteer**. "No datasets
 ## 3. Decks
 
 A **deck** is a dataset that holds curated knowledge instead of files: a collection of entities
-(and their relationships, events, notes) assembled by analysts -- "the Bolton family", "Enron
+(and their relationships, events, notes) assembled by analysts -- "the Wexley family", "Enron
 trading desk", "vendors of interest".
 
 Because a deck **is a dataset**:
@@ -151,8 +151,8 @@ cipher access revoke --email a@x.org --dataset enron
 cipher access show   --email a@x.org                      # datasets and decks they can see, and why
 cipher access members --dataset enron                     # who is a member
 cipher access sync   --file memberships.csv [--dry-run]   # email,dataset columns
-cipher deck create   --name "Bolton family" [--description ...] [--open]
-cipher deck attach   --deck "Bolton family" --entity-id <id> [--entity-id ...]
+cipher deck create   --name "Wexley family" [--description ...] [--open]
+cipher deck attach   --deck "Wexley family" --entity-id <id> [--entity-id ...]
 ```
 
 `sync` is the hook for an external entitlement source: export a CSV with `email,dataset` columns

@@ -59,6 +59,8 @@ class EntityTable(Base):
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     is_provisional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     """Auto-created by the resolver, not yet merged into another entity or promoted."""
+    is_display_name_set: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    """An analyst set the display name; resolution never re-picks it (`cipher.names.pick_display_name`)."""
 
     graph_metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     """`graph-analytics` results per `<projection>:<dataset_id>` (`NodeMetrics`), replaced on each run."""

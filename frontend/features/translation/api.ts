@@ -2,8 +2,8 @@ import { apiClient, baseURL } from "@/lib/api-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ChunkTranslation,
+  FilePage,
   FileTranslation,
-  QueryTranslation,
   TranslatedEmailBody,
   Translation,
   TranslationReviewPage,
@@ -17,10 +17,19 @@ export const translationService = {
     (await apiClient.post<FileTranslation>(`/files/${fileId}/translation`)).data,
   /** The file itself translated in its own layout (Word rewritten, PDF with an English layer). */
   downloadUrl: (fileId: string) => `${baseURL}/files/${fileId}/translation/download`,
+  /** The translated file as a blob, to show in the viewer (built once server-side, then cached); a PDF's `page` alone. */
+  translatedFile: async (fileId: string, page?: number): Promise<Blob> =>
+    (
+      await apiClient.get<Blob>(`/files/${fileId}/translation/download`, {
+        params: { inline: true, page },
+        responseType: "blob",
+      })
+    ).data,
+  /** The PDF page holding the text at `offset` (a search hit), where the English view opens. */
+  filePage: async (fileId: string, offset: number): Promise<FilePage> =>
+    (await apiClient.get<FilePage>(`/files/${fileId}/translation/page`, { params: { offset } })).data,
   translateEmail: async (fileId: string): Promise<TranslatedEmailBody> =>
     (await apiClient.post<TranslatedEmailBody>(`/files/${fileId}/translation/email`)).data,
-  translateQuery: async (query: string, datasetIds: string[]): Promise<QueryTranslation[]> =>
-    (await apiClient.post<QueryTranslation[]>("/search/query-translations", { query, datasetIds })).data,
   review: async (datasetId: string, page: number, limit: number): Promise<TranslationReviewPage> =>
     (
       await apiClient.get<TranslationReviewPage>(`/datasets/${datasetId}/translations/review`, {
@@ -31,14 +40,49 @@ export const translationService = {
     (await apiClient.put<Translation>(`/translations/${id}`, { textTranslated })).data,
 };
 
-/** English for these search hits, in one request; off until `enabled`. */
+/** English for these search hits, in one request; off until `enabled`. Only hits with a translated
+ * paragraph are in the map -- an English hit counts when it holds a paragraph in another language. */
 export function useChunkTranslations(chunkIds: string[], enabled: boolean) {
   return useQuery({
     queryKey: ["translations", "chunks", chunkIds],
     queryFn: () => translationService.translateChunks(chunkIds),
     enabled: enabled && chunkIds.length > 0,
     staleTime: Infinity,
-    select: (rows) => new Map(rows.map((row) => [row.chunkId, row])),
+    select: (rows) =>
+      new Map(
+        rows.flatMap((row) =>
+          row.segments.some((s) => s.translation) ? [[row.chunkId, { ...row, translatedFrom: translatedFrom(row) }] as const] : []
+        )
+      ),
+  });
+}
+
+/** The language a hit's English was translated from: the chunk's own, or its first translated paragraph's. */
+function translatedFrom(row: ChunkTranslation): string | null {
+  if (row.language && row.language !== "en") return row.language;
+  const segment = row.segments.find((s) => s.translation);
+  return segment?.language ?? segment?.translation?.sourceLanguage ?? null;
+}
+
+/** The file itself in English, as an object URL for the viewers; off until `enabled`. */
+export function useTranslatedFile(fileId: string, enabled: boolean, page?: number) {
+  return useQuery({
+    queryKey: ["translations", "file-preview", fileId, page ?? "all"],
+    queryFn: async () => URL.createObjectURL(await translationService.translatedFile(fileId, page)),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** Which page of a PDF its English view opens on, for the text at `offset`; an error means "build it whole". */
+export function useTranslatedFilePage(fileId: string, offset: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["translations", "file-page", fileId, offset],
+    queryFn: () => translationService.filePage(fileId, offset),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
   });
 }
 
@@ -59,17 +103,6 @@ export function useTranslatedEmail(fileId: string, enabled: boolean) {
     queryFn: () => translationService.translateEmail(fileId),
     enabled,
     staleTime: Infinity,
-  });
-}
-
-/** The search query in the searched datasets' most common other languages, for keyword search across them. */
-export function useQueryTranslations(query: string, datasetIds: string[], enabled: boolean) {
-  return useQuery({
-    queryKey: ["translations", "query", query, datasetIds],
-    queryFn: () => translationService.translateQuery(query, datasetIds),
-    enabled: enabled && !!query.trim(),
-    staleTime: Infinity,
-    retry: false,
   });
 }
 

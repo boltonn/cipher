@@ -2,6 +2,18 @@
 
 CIPHER is a project to help a user triage an unknown set of data into defined schemas for search with AI/ML enhancement. 
 
+## No real PII in code
+
+Never copy a real name, email address, phone number, street address, employer, building or other identifier from
+the actual data (or the user's own details) into code, tests, docstrings, comments, docs, UI copy or examples. Use
+a fake that keeps the shape the code cares about (same length when offsets matter, same nickname pairing / address
+spelling when name matching is under test) but is clearly different from the real one -- not a sound-alike or
+one-letter swap (e.g. `Greg Wexley <gwexley04@gmail.com>`, `555-01xx` phone numbers). Check every fake is absent
+from the dev database (person `mention.normalized_value` / `entity.display_name`, email selectors). If you can't
+tell whether a name is real, look it up in Postgres or assume it is real. Public figures and public corpora (Enron,
+paper authors, the ICAO passport specimen) are fine. Tests that run against a live dataset take names from the data
+at run time, never hardcoded. Machine paths (`/home/<user>/...`) are config, not this rule.
+
 
 
 ## Python backend (cipher)

@@ -6,7 +6,6 @@ import type { PaginationModeType } from "@/types/common";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
-import { useQueryTranslations } from "@/features/translation/api";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
@@ -32,7 +31,7 @@ function chunkSearchFilters(filters: SearchFilters): SearchFilters {
   };
 }
 
-/** "Megan Flick or their addresses", "... or anyone within 1 hop" -- what the person filter keeps. */
+/** "Diane Moyer or their addresses", "... or anyone within 1 hop" -- what the person filter keeps. */
 function graphExpandLabel(graphExpand: GraphExpand, label: string | null | undefined): string {
   const hops = graphExpand.maxDepth - 1;
   const reach = hops > 0 ? `, or anyone within ${hops} hop${hops > 1 ? "s" : ""}` : " or their addresses";
@@ -90,21 +89,12 @@ export const useSearchController = (paginationMode: PaginationModeType = "infini
   const [minSimilarity, setMinSimilarity] = useState<number | undefined>(undefined);
   const [exactMatch, setExactMatch] = useState(() => !!handoff?.filters?.exactMatch);
   const [page, setPage] = useState(1);
-  // Keyword search across languages: the query is translated into the datasets' other languages first.
-  const [translateQuery, setTranslateQuery] = useState(false);
 
   const isInfinite = paginationMode === "infinite";
   const datasetIds = scope.datasetIds;
-  const wantsVariants = translateQuery && !!query.trim() && !exactMatch && searchMode !== "semantic";
-  const queryTranslations = useQueryTranslations(query, datasetIds, wantsVariants);
-  const queryVariants = useMemo(
-    () => (wantsVariants ? (queryTranslations.data ?? []).map((translation) => translation.text) : []),
-    [wantsVariants, queryTranslations.data]
-  );
-  const canSearch = (searchMode === "text" || !!query) && !(wantsVariants && queryTranslations.isPending);
+  const canSearch = searchMode === "text" || !!query;
   const queryKeyCore = {
     query,
-    queryVariants,
     searchMode,
     filters,
     datasetIds,
@@ -125,7 +115,6 @@ export const useSearchController = (paginationMode: PaginationModeType = "infini
         page: pageParam,
         limit: DEFAULT_LIMIT,
         query,
-        queryVariants: queryVariants.length ? queryVariants : undefined,
         graphExpand: graphExpand?.value,
         exactMatch: exactMatch || undefined,
         // BM25 text search ignores this server-side; only wired for semantic/hybrid.
@@ -137,7 +126,7 @@ export const useSearchController = (paginationMode: PaginationModeType = "infini
       if (searchMode === "hybrid") return searchService.searchHybrid(request);
       return searchService.searchText(request);
     },
-    [datasetIds, exactMatch, filters, graphExpand, minSimilarity, query, queryVariants, searchMode]
+    [datasetIds, exactMatch, filters, graphExpand, minSimilarity, query, searchMode]
   );
 
   // Single query against the unified /search/* router -- documents and emails
@@ -199,10 +188,6 @@ export const useSearchController = (paginationMode: PaginationModeType = "infini
       setPage(1);
     },
     setMinSimilarity: useCallback((value: number | undefined) => setMinSimilarity(value), []),
-    setTranslateQuery: useCallback((value: boolean) => {
-      setTranslateQuery(value);
-      setPage(1);
-    }, []),
     clearGraphExpand: useCallback(() => {
       setGraphExpand(undefined);
       setPage(1);
@@ -230,8 +215,5 @@ export const useSearchController = (paginationMode: PaginationModeType = "infini
     datasetIds,
     minSimilarity,
     graphExpandLabel: graphExpand?.label,
-    translateQuery,
-    /** What the query was translated to (shown so the analyst sees which words were searched). */
-    queryTranslations: wantsVariants ? queryTranslations : undefined,
   };
 };

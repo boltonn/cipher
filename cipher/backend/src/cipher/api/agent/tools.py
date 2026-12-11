@@ -430,8 +430,8 @@ async def find_entity(
         if name
         else []
     )
-    # An address that spells someone else ("nbolton04" for Edmond) isn't a lead for this name, nor is a
-    # shared mailbox that sends under the recipient's name ("Nick Bolton <info@cvent.com>").
+    # An address that spells someone else ("gwexley04" for Theodore) isn't a lead for this name, nor is a
+    # shared mailbox that sends under the recipient's name ("Greg Wexley <info@cvent.com>").
     other_addresses = [
         row
         for row in other_addresses

@@ -241,6 +241,7 @@ class PostgresEntityRepository(EntityRepository):
         patch = data.model_dump(exclude_unset=True, exclude={"tags"}, by_alias=False)
         if "display_name" in patch and patch["display_name"] is not None:
             patch["display_name_normalized"] = normalize_name(patch["display_name"])
+            patch["is_display_name_set"] = True
         if not patch:
             return await self.get_entity(entity_id)
         stmt = update(EntityTable).where(EntityTable.id == entity_id).values(**patch).returning(EntityTable)

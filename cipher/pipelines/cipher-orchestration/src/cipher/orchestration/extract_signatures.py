@@ -8,7 +8,7 @@ signature. This reads the sender's own signature in three steps (`docs/entities.
    sender wrote, and keep them as a *candidate* only when someone may sign off there
    (a farewell line, the sender's name or address, an NER person) **and** there is
    something to learn (an NER organization, a phone, a website, another email address)
-   -- "Thanks, Nick" alone is never sent. The word lists live in `signature_cues.py`.
+   -- "Thanks, Greg" alone is never sent. The word lists live in `signature_cues.py`.
 2. **Read (LLM).** The candidate goes to the local model (pyprompt `signature` pack),
    which decides whether it really ends in an individual's signature and, if so, copies
    it out verbatim: name, organization chain broadest-first (company -> division ->
@@ -104,7 +104,7 @@ class Cue(StrEnum):
     FAREWELL = "farewell"  # a line is a sign-off phrase from `signature_cues.FAREWELLS`
     SENDER_NAME = "sender_name"  # a line is the sender, by header name or address (`signer_agreement`)
     NER_PERSON = "ner_person"  # NER found a person in the tail
-    # payload: there is something new to learn ("Thanks, Nick" alone has none)
+    # payload: there is something new to learn ("Thanks, Greg" alone has none)
     NER_ORGANIZATION = "ner_organization"  # NER found an organization in the tail
     SELECTOR = "selector"  # a phone number, a website, or an email address other than the sender's
 
@@ -187,7 +187,7 @@ class SignerAgreement(StrEnum):
     """Is a signature's signer the email's sender? Read from the header name and the address."""
 
     MATCH = "match"  # the address spells the signer's name, or the header name agrees (given name included)
-    NEUTRAL = "neutral"  # nothing either way (`NB`, `bolton213@`), or the signals disagree
+    NEUTRAL = "neutral"  # nothing either way (`GW`, `wexley213@`), or the signals disagree
     CONFLICT = "conflict"  # the header or the address names someone else
 
 
@@ -206,7 +206,7 @@ def _header_name_agreement(signer: str, sender_name: str | None) -> SignerAgreem
     if comparison.level >= Level.STRONG or (comparison.level == Level.MODERATE and given not in (None, "differ")):
         return SignerAgreement.MATCH
     # across writing systems a mismatch says little (田中 健二 romanizes to the Chinese reading, not "Tanaka")
-    different_person = comparison.level == Level.CONFLICT or given == "differ"  # Edmond vs Nicholas Bolton
+    different_person = comparison.level == Level.CONFLICT or given == "differ"  # Theodore vs Gregory Wexley
     if different_person and dominant_script(signer) == dominant_script(sender_name):
         return SignerAgreement.CONFLICT
     return SignerAgreement.NEUTRAL
@@ -215,7 +215,7 @@ def _header_name_agreement(signer: str, sender_name: str | None) -> SignerAgreem
 def signer_agreement(signer: str, *, sender_name: str | None, sender_address: str | None) -> SignerAgreement:
     """Whether `signer` is the sender, from the header name and the sending address.
 
-    The address is the stronger signal -- display names are often nicknames ("Nick B", "Coach N") --
+    The address is the stronger signal -- display names are often nicknames ("Greg W", "Coach G") --
     so an address that spells the signer's name wins; a matching header name counts unless the
     address spells someone else (a shared family mailbox).
     """
@@ -285,7 +285,7 @@ def find_candidate(
                     _PHONE.search(tail)
                     or _WEBSITE.search(tail)
                     or other_emails
-                    or any(_DOMAIN_ONLY.match(line.text) for line in lines)  # a bare `fourthbrain.ai` line
+                    or any(_DOMAIN_ONLY.match(line.text) for line in lines)  # a bare `brightpath.ai` line
                 ),
             ),
         )
@@ -346,7 +346,7 @@ def ground(
     units = [
         u
         for u in (_locate(region, o) for o in reading.organizations)
-        # a bare domain (`fourthbrain.ai`) is the website; an emoji or symbol (`🤗`) is a logo, not a name
+        # a bare domain (`brightpath.ai`) is the website; an emoji or symbol (`🤗`) is a logo, not a name
         if u and not _DOMAIN_ONLY.match(u.text) and any(ch.isalnum() for ch in u.text)
     ]
     person = _locate(region, _NAME_DECORATION.sub("", reading.person_name or ""))

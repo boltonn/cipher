@@ -12,10 +12,10 @@ Keys are cheap strings, meant to be indexed and equality-joined.
 | `folded` | same script, same spelling | high |
 | `translit` | cross-script / romanization variants | high |
 | `given_surname` | given + primary surname, patronymic & maternal surname dropped | high |
-| `sorted_tokens` | word-order noise (`Bolton Nick` / `Nick Bolton`, `Last, First`) | high |
+| `sorted_tokens` | word-order noise (`Wexley Greg` / `Greg Wexley`, `Last, First`) | high |
 | `phonetic` | spelling + OCR noise (`Smith`/`Smyth`, `Kowalczuk`/`Kovalchuk`) | medium |
 | `surname` | primary (paternal / family) surname alone | low — pair with another signal |
-| `initials` | `J.R. Bolton` / `James Robert Bolton` (3+ tokens only) | low — pair with another signal |
+| `initials` | `J.R. Wexley` / `James Robert Wexley` (3+ tokens only) | low — pair with another signal |
 
 The low-selectivity keys stay recall-only: the resolution query drops any
 individual key that matches more than a cap of entities in scope, so a name

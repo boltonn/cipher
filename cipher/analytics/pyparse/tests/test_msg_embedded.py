@@ -39,11 +39,11 @@ def test_attached_outlook_item_is_rebuilt_as_an_eml_with_its_own_attachment():
         {
             (*message, "__substg1.0_0037001F"): _unicode("Lease renewal"),
             (*message, "__substg1.0_1000001F"): _unicode("Please sign by Friday"),
-            (*message, "__substg1.0_0C1A001F"): _unicode("Megan Flick"),
-            (*message, "__substg1.0_5D01001F"): _unicode("megan@x.com"),
+            (*message, "__substg1.0_0C1A001F"): _unicode("Diane Moyer"),
+            (*message, "__substg1.0_5D01001F"): _unicode("diane@x.com"),
             (*message, "__properties_version1.0"): b"\x00" * 24 + submit_time,
-            (*recipient, "__substg1.0_3001001F"): _unicode("Nick"),
-            (*recipient, "__substg1.0_39FE001F"): _unicode("nick@y.com"),
+            (*recipient, "__substg1.0_3001001F"): _unicode("Greg"),
+            (*recipient, "__substg1.0_39FE001F"): _unicode("greg@y.com"),
             (*recipient, "__properties_version1.0"): b"\x00" * 8 + cc_type,
             (*attachment, "__substg1.0_3707001F"): _unicode("lease.pdf"),
             (*attachment, "__substg1.0_37010102"): b"%PDF-1.4 lease",
@@ -53,10 +53,10 @@ def test_attached_outlook_item_is_rebuilt_as_an_eml_with_its_own_attachment():
     metadata = email.metadata
     assert (metadata.title, metadata.sent_from.name, metadata.sent_from.value) == (
         "Lease renewal",
-        "Megan Flick",
-        "megan@x.com",
+        "Diane Moyer",
+        "diane@x.com",
     )
-    assert [cc.value for cc in metadata.cc] == ["nick@y.com"]
+    assert [cc.value for cc in metadata.cc] == ["greg@y.com"]
     assert metadata.date_sent.year == 2022
     assert email.plain.strip() == "Please sign by Friday"
     assert [attachment.filename for attachment in email.attachments] == ["lease.pdf"]

@@ -216,6 +216,43 @@ class LlmFileSummary(BaseModel):
     summary: str = Field(default="", description="2-4 sentences: what the file is and what it records")
 
 
+class LlmIdentityDocument(BaseModel):
+    """What the model reads off one photo or scan of an identity document (values as printed).
+
+    Every field is required (null when not printed) so a guided-decoding server makes the model write
+    each one in order instead of stopping after the few it noticed.
+    """
+
+    is_identity_document: bool = Field(
+        description="The image shows a passport, ID card, residence permit, visa or driving licence"
+    )
+    document_type: Literal[
+        "passport", "identity_card", "residence_permit", "visa", "driving_licence", "travel_document", "other"
+    ] = Field(description="`other` when the image is not an identity document")
+    is_specimen: bool = Field(description="Marked SPECIMEN, SAMPLE, MUSTER or similar")
+    issuing_country: str | None = Field(description="Issuing state code as printed (e.g. FRA, D)")
+    issuing_authority: str | None
+    document_number: str | None
+    personal_number: str | None = Field(description="National or personal number, if separate")
+    surname: str | None = Field(description="Surname in Latin letters as printed")
+    given_names: str | None = Field(description="Given names in Latin letters as printed")
+    surname_native: str | None = Field(description="Surname in a non-Latin script, if printed")
+    given_names_native: str | None = Field(description="Given names in a non-Latin script, if printed")
+    nationality: str | None = Field(description="Nationality as printed (code or name)")
+    date_of_birth: str | None = Field(description="YYYY-MM-DD; YYYY-MM or YYYY when parts are unknown")
+    sex: Literal["female", "male", "unspecified"] | None
+    place_of_birth: str | None
+    date_of_issue: str | None = Field(description="YYYY-MM-DD")
+    date_of_expiry: str | None = Field(description="YYYY-MM-DD")
+    address: str | None
+
+    @classmethod
+    def not_a_document(cls) -> LlmIdentityDocument:
+        """The reading for an image the model said is not an identity document."""
+        empty = {name: None for name in cls.model_fields}
+        return cls(**(empty | {"is_identity_document": False, "document_type": "other", "is_specimen": False}))
+
+
 class LlmTableColumn(BaseModel):
     """One column's type and the party it describes."""
 

@@ -21,7 +21,7 @@ import {
 } from "@/features/graph/lib/canvas-helpers";
 import { pathEdgeKeys } from "@/features/graph/lib/graph-analytics";
 import { createLiveLayout } from "@/features/graph/lib/graph-layouts";
-import { makeGraphPrograms } from "@/features/graph/lib/graph-programs";
+import { GRAPH_PROGRAMS } from "@/features/graph/lib/graph-programs";
 import {
   edgeInWindow,
   type TimeWindow,
@@ -377,7 +377,7 @@ export function NetworkCanvas({
       background,
       1
     );
-    const { nodeProgramClasses, edgeProgramClasses } = makeGraphPrograms();
+    const { nodeProgramClasses, edgeProgramClasses } = GRAPH_PROGRAMS;
 
     const nodeVisible = (node: string, attrs: Record<string, unknown>) =>
       isNodeVisible(stateRef.current, node, attrs);
@@ -385,7 +385,6 @@ export function NetworkCanvas({
     const dim = (attrs: Record<string, unknown>) => ({
       ...attrs,
       type: "circle",
-      image: undefined,
       color: dimColor,
       label: "",
       zIndex: 0,
@@ -729,14 +728,7 @@ export function NetworkCanvas({
     sigmaRef.current = renderer;
     setSigmaInstance(renderer);
 
-    // The node-image texture atlas builds async (debounced, see graph-programs);
-    // repaint once it has almost certainly landed so glyphs show without an interaction.
-    const atlasPaint = window.setTimeout(() => {
-      renderer.refresh({ skipIndexation: true });
-    }, 200);
-
     return () => {
-      window.clearTimeout(atlasPaint);
       window.clearTimeout(revealTimer);
       window.clearTimeout(hoverTimer);
       window.removeEventListener("mouseup", drop);

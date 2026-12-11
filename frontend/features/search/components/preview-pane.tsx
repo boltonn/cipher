@@ -9,14 +9,16 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
-import { filesService, useFile } from "@/features/files/api";
+import { filesService, useFile, useCorrectBlockBox, useFileText } from "@/features/files/api";
+import { PageBlockDialog } from "@/features/files/components/page-blocks";
 import { FileSidePanel } from "@/features/files/components/file-side-panel";
 import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
-import type { FileBrowserItem } from "@/features/files/types";
+import type { FileBrowserItem, PageBlock } from "@/features/files/types";
 import { cn } from "@/lib/utils";
-import { TranslatedEmail } from "@/features/translation/components/translated-email";
+import { useChunkTranslations } from "@/features/translation/api";
+import { TranslatedFilePreview } from "@/features/translation/components/translated-file-preview";
 import { TranslatedFileText } from "@/features/translation/components/translated-file-text";
-import { AlignLeft, ChevronLeft, ChevronRight, Eye, FileText, Info, Languages, Loader2, Maximize2, Minimize2, MousePointerClick, Waypoints } from "lucide-react";
+import { AlignLeft, ChevronLeft, ChevronRight, Eye, FileText, Info, Languages, Loader2, Maximize2, Minimize2, MousePointerClick, ScanText, Waypoints } from "lucide-react";
 import { useState } from "react";
 import { matchTerms } from "../highlight";
 import type { SearchChunk, SearchMode } from "../types";
@@ -40,13 +42,14 @@ interface PreviewPaneProps {
   focusMentionValues?: string[];
 }
 
-type FileViewMode = "rendered" | "text" | "english";
+type FileViewMode = "preview" | "text";
 
 /**
- * Rendered file preview or the file's extracted text, toggled in the control
- * bar -- the choice is remembered across results and sessions
- * (`useLocalStorageState`) so switching between hits doesn't keep snapping
- * back. What gets highlighted follows the search mode: a `text` query marks
+ * Two switches, each answering one question: Preview (the file as it looks) or Text (its words, with
+ * search marks and entities), and -- for a hit not in English -- Original or English. Preview + English
+ * is the file itself in English (an email as sent, a PDF / Office file / image with its text replaced in
+ * place). Both choices are remembered across results and sessions (`useLocalStorageState`); the language
+ * one is shared with the results list's Original / English switch. What gets highlighted follows the search mode: a `text` query marks
  * its matched words/phrases (ES highlights, or the raw query) in both the
  * rendered PDF and the text view; a `semantic` query instead block-highlights
  * the selected chunk's whole region in the text view and marks no words --
@@ -67,19 +70,29 @@ export function PreviewPane({
   focusMentionValues,
 }: PreviewPaneProps) {
   const isFocused = !!focusEntityIds?.length || !!focusMentionValues?.length;
-  const [storedViewMode, setFileViewMode] = useLocalStorageState<FileViewMode>("cipher:search:file-view-mode", "rendered");
+  const [storedViewMode, setFileViewMode] = useLocalStorageState<FileViewMode>("cipher:search:view", "preview");
   const [storedShowEntities, setShowEntities] = useLocalStorageState<boolean>("cipher:search:show-entities", false);
   // An entity filter means "review these mentions": start on the annotated text until the user picks a view.
   const [viewOverride, setViewOverride] = useState<FileViewMode | null>(isFocused ? "text" : null);
   const [entitiesOverride, setEntitiesOverride] = useState<boolean | null>(isFocused ? true : null);
-  const isForeign = !!chunk?.language && chunk.language !== "en";
-  const chosenViewMode = viewOverride ?? storedViewMode;
+  const [showEnglish, setShowEnglish] = useLocalStorageState<boolean>("cipher:search:show-english", false);
+  const isLabelledForeign = !!chunk?.language && chunk.language !== "en";
+  // An English hit can hold a paragraph in another language; with results in English, ask (cached server-side).
+  const mixed = useChunkTranslations(chunk ? [chunk.id] : [], showEnglish && !isLabelledForeign);
+  const isForeign = isLabelledForeign || (!!chunk && !!mixed.data?.has(chunk.id));
+  const fileViewMode = viewOverride ?? storedViewMode;
   // English is offered (and remembered) only for hits that aren't in English.
-  const fileViewMode = chosenViewMode === "english" && !isForeign ? "text" : chosenViewMode;
+  const inEnglish = showEnglish && isForeign;
   const showEntities = entitiesOverride ?? storedShowEntities;
   const [highlightChunk, setHighlightChunk] = useState(searchMode !== "text");
   const [showMetadata, setShowMetadata] = useState(false);
   const { data: file, isPending } = useFile(fileId ?? undefined);
+  const { data: fileText } = useFileText(fileId ?? undefined);
+  const [showBlocks, setShowBlocks] = useLocalStorageState<boolean>("cipher:search:show-text-regions", false);
+  const [selectedBlock, setSelectedBlock] = useState<PageBlock | null>(null);
+  const [adjustingBlock, setAdjustingBlock] = useState<PageBlock | null>(null);
+  const correctBlockBox = useCorrectBlockBox(fileId ?? "");
+  const blocks = fileText?.layout ?? [];
   const [viewerRef, viewerWidth] = useElementWidth<HTMLDivElement>();
   const sidebarFitsInline = useInlineThumbnailSidebar(viewerWidth);
   const fileUrl = file?.id ? filesService.getFileUrl(file.id) : undefined;
@@ -108,7 +121,7 @@ export function PreviewPane({
           </li>
           <li className="flex items-center gap-2">
             <Eye className="h-3 w-3 shrink-0 text-primary/60" />
-            Toggle between the rendered file and its extracted text.
+            Switch between the file as it looks and its text.
           </li>
           <li className="flex items-center gap-2">
             <Info className="h-3 w-3 shrink-0 text-primary/60" />
@@ -166,17 +179,22 @@ export function PreviewPane({
     </>
   );
 
-  // The Rendered/Extracted-text toggle stays available whether or not a
-  // chunk is selected -- a selected chunk only changes what the text view
-  // highlights, it shouldn't lock the user out of the rendered file.
+  const switchClass = (isActive: boolean) =>
+    cn(
+      "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
+      isActive ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+    );
+  const isOriginalText = fileViewMode === "text" && !inEnglish && !showMetadata;
+
+  // Both switches stay available whether or not a chunk is selected -- a selected chunk only changes
+  // what the text view highlights, it shouldn't lock the user out of the file itself.
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-0.5 border-b border-border px-4 py-2">
         {(
           [
-            { mode: "rendered", label: "Rendered", Icon: Eye },
-            { mode: "text", label: "Extracted text", Icon: AlignLeft },
-            ...(isForeign ? ([{ mode: "english", label: "English", Icon: Languages }] as const) : []),
+            { mode: "preview", label: "Preview", Icon: Eye },
+            { mode: "text", label: "Text", Icon: AlignLeft },
           ] as const
         ).map(({ mode, label, Icon }) => (
           <button
@@ -187,18 +205,44 @@ export function PreviewPane({
               setViewOverride(null);
               setShowMetadata(false);
             }}
-            className={cn(
-              "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
-              fileViewMode === mode && !showMetadata
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
+            className={switchClass(fileViewMode === mode && !showMetadata)}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" />
             {label}
           </button>
         ))}
-        {chunk && fileViewMode === "text" && !showMetadata && !showEntities && (
+        {isForeign && !showMetadata && (
+          <div className="ml-3 flex items-center gap-0.5 border-l border-border pl-3">
+            {([false, true] as const).map((english) => (
+              <button
+                key={String(english)}
+                type="button"
+                onClick={() => setShowEnglish(english)}
+                className={switchClass(showEnglish === english)}
+              >
+                {english && <Languages className="h-3.5 w-3.5 shrink-0" />}
+                {english ? "English" : "Original"}
+              </button>
+            ))}
+          </div>
+        )}
+        {fileViewMode === "preview" && !inEnglish && !showMetadata && blocks.length > 0 && (
+          <div className="ml-3 flex items-center gap-1 border-l border-border pl-3">
+            <button
+              type="button"
+              onClick={() => setShowBlocks(!showBlocks)}
+              title="Outline the blocks of text OCR read; click one to see or correct it"
+              className={cn(
+                "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
+                showBlocks ? "bg-annotation/15 text-annotation" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <ScanText className="h-3.5 w-3.5 shrink-0" />
+              Text regions
+            </button>
+          </div>
+        )}
+        {chunk && isOriginalText && !showEntities && (
           <div className="ml-3 flex items-center gap-2 border-l border-border pl-3">
             <Switch id="highlight-chunk" checked={highlightChunk} onCheckedChange={setHighlightChunk} />
             <Label htmlFor="highlight-chunk" className="text-xs text-muted-foreground">
@@ -206,7 +250,7 @@ export function PreviewPane({
             </Label>
           </div>
         )}
-        {fileViewMode === "text" && !showMetadata && file?.datasetId && (
+        {isOriginalText && file?.datasetId && (
           <div className="ml-3 flex items-center gap-1 border-l border-border pl-3">
             <button
               type="button"
@@ -224,7 +268,7 @@ export function PreviewPane({
             </button>
           </div>
         )}
-        {hasMultipleMatches && fileViewMode === "text" && !showMetadata && (
+        {hasMultipleMatches && isOriginalText && (
           <div className="ml-3 flex items-center gap-0.5 border-l border-border pl-3">
             <button
               type="button"
@@ -251,11 +295,15 @@ export function PreviewPane({
       </div>
       {showMetadata ? (
         <MetadataView file={browserItem} />
-      ) : fileViewMode === "english" && fileId && email?.html ? (
+      ) : inEnglish && fileViewMode === "preview" ? (
         <div className="min-h-0 flex-1">
-          <TranslatedEmail fileId={fileId} />
+          <TranslatedFilePreview
+            file={browserItem}
+            hasEmailHtml={!!email?.html}
+            focusOffset={chunk?.startOffset}
+          />
         </div>
-      ) : fileViewMode === "english" && fileId ? (
+      ) : inEnglish ? (
         <div className="min-h-0 flex-1 overflow-auto">
           <TranslatedFileText fileId={fileId} filetype={file?.filetype} focusOffset={chunk?.startOffset} />
         </div>
@@ -286,8 +334,40 @@ export function PreviewPane({
             isTableLoading={isTableLoading}
             sidebarFitsInline={sidebarFitsInline}
             searchQuery={searchMode === "semantic" ? undefined : query ?? undefined}
+            pageBlocks={
+              showBlocks && blocks.length
+                ? {
+                    blocks,
+                    onSelect: setSelectedBlock,
+                    editing: adjustingBlock
+                      ? {
+                          block: adjustingBlock,
+                          isSaving: correctBlockBox.isPending,
+                          onSave: (box) =>
+                            correctBlockBox.mutate(
+                              { index: blocks.indexOf(adjustingBlock), box },
+                              { onSuccess: () => setAdjustingBlock(null) }
+                            ),
+                          onCancel: () => setAdjustingBlock(null),
+                        }
+                      : undefined,
+                  }
+                : undefined
+            }
           />
         </div>
+      )}
+      {fileText && (
+        <PageBlockDialog
+          fileId={fileId}
+          fileText={fileText.text}
+          block={selectedBlock}
+          onClose={() => setSelectedBlock(null)}
+          onAdjustBox={(block) => {
+            setSelectedBlock(null);
+            setAdjustingBlock(block);
+          }}
+        />
       )}
     </div>
   );

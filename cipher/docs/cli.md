@@ -34,11 +34,11 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | Command | What it does | Notable options |
 |---|---|---|
 | `extract-text` | Unpacks archives, then text and structure from each eligible file (emails and unpacking loop until nothing new turns up, then documents); records image-based pages for `ocr`. | `--filetype-group`, `--no-archives`, `--no-inline-images` (don't save images email bodies show), `--ocr-backend easyocr` (no GPU), `--chunker`, `--chunk-size` |
-| `ocr` | Read image-based PDF pages and text-bearing images: `--engine jina` (default) uses pyvllm's `ocr` model on a GPU (it starts and stops the model); `--engine indra` uses Indra OCR in-process on CPU. Images pass a CLIP "has text" gate first. | `--engine`, `--workers` (indra), `--all-images`, `--clip-threshold`, `--force`, `--concurrency` |
+| `ocr` | Read image-based PDF pages and text-bearing images: `--engine indra` (default) uses Indra OCR in-process on CPU and keeps where each text block sits; `--engine jina` uses pyvllm's `ocr` model on a GPU (it starts and stops the model), text only. Images pass a CLIP "has text" gate first. | `--engine`, `--workers` (indra), `--all-images`, `--clip-threshold`, `--force`, `--concurrency` |
 | `embed-text` | Chunk and embed extracted text into the search store. Finishes by anchoring mentions to their chunks (`mention.chunk_id`). | `--chunk-size`, `--chunk-overlap`, `--max-pages`, `--skip-email-state`, `--device` |
 | `summarize` | Short AI summary per file. Opt-in: one LLM call per file. | `--filetype-group`, `--limit`, `--language` |
-| `detect-language` | Language of every chunk (`chunk.language`, lingua on CPU): the search language filter and what `translate` sends. Run after `embed-text`. | `--filetype-group`, `--redetect` |
-| `translate` | Translate non-English text into English ahead of time (Gemma 4 on pyvllm's `translate` model, started for the run if it isn't up). Optional: hits and files are also translated on request. Cached by passage, so repeats and earlier translations cost nothing. | `--filetype-group`, `--concurrency`, `--limit` |
+| `detect-language` | Language of every chunk (`chunk.language`, fastText lid.176 on CPU; `--detector lingua` for lingua): the search language filter and what `translate` sends. Run after `embed-text`. | `--filetype-group`, `--redetect`, `--detector` |
+| `translate` | Translate non-English text into English ahead of time (Gemma 4 on pyvllm's `translate` model, started for the run if it isn't up). Optional: hits and files are also translated on request. Cached by passage, so repeats and earlier translations cost nothing. `--all-pages` also translates every page of each file's English view (otherwise a page is translated when first opened). | `--filetype-group`, `--concurrency`, `--limit`, `--all-pages` |
 
 ### Images and faces
 
@@ -50,6 +50,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `extract-locations` | EXIF GPS → map points. No model. | |
 | `detect-faces` | Face detection, embedding and quality score. | `--min-image-side`, `--device` |
 | `detect-plates` | License plates on vehicles in photos (pyalpr): confident reads become `license_plate` selectors, the rest stay as suggestions. Check a `--limit` sample first. | `--device`, `--min-image-side`, `--limit` |
+| `read-identity-documents` | Passports, ID cards, permits, visas and licences in images and PDFs: candidates by MRZ, document words or CLIP score; Indra OCR + pyiddoc MRZ checks + the local LLM read the fields (checked MRZ values win). Stores `identity_document` rows; each document (not a specimen) gives a provisional person, a `passport` / `national_id` selector and the portrait. Run after `ocr`, `embed-images` and `detect-faces`. | `--clip-threshold`, `--max-pages`, `--concurrency`, `--workers`, `--model`, `--limit`, `--rescan`, `--rebuild` |
 | `match-faces` | Propose face → person matches from each person's best faces. | `--similarity`, `--verified-only`, `--reset` |
 | `reject-similar-faces` | Auto-reject faces that look like ones an analyst marked "not a face". Re-run after review. | `--similarity` |
 | `cluster-faces` | Group unassigned faces into unnamed persons. | `--similarity`, `--min-faces`, `--reset`, `--reset-verified` |
@@ -66,7 +67,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `extract-contact-entities` | vCards → contacts → resolver-ready mentions. | |
 | `extract-signatures` | Each sender's **email signature**: person, organization → unit chain, role, address (with its city from the gazetteer), phones / emails / website, plus the relationships between them. Reviewed on the Entities page's *Email signatures* tab. | `--rebuild`, `--include-bulk`, `--limit`, `--concurrency` |
 | `extract-relationships` | Directed `emailed` edges between email address selectors, then mailing-list `group` entities (`has_selector` to the list address, `member_of` from posters; re-run after `resolve-entities` to add members), and distribution-list groups for `dl-…` addresses (members unknown). | `--rebuild` |
-| `graph-analytics` | Communities, PageRank, betweenness, layout and outlier scores for a dataset's graph, filed on `entity.graph_metrics`, plus owner suggestions for unowned addresses from shared contacts; shown on `/graph` → Whole dataset. Run after `extract-relationships` and `resolve-entities`. | `--projection`, `--resolution`, `--no-exclude-role-addresses`, `--copied-together-weight` (0 = direct email only), `--max-recipients` |
+| `graph-analytics` | Communities, PageRank, betweenness, layout and outlier scores for a dataset's graph, filed on `entity.graph_metrics`, plus owner suggestions for unowned addresses from shared contacts; shown on `/graph` → Communities (each run also stores the community summary and top outliers that page opens on). Run after `extract-relationships` and `resolve-entities`. | `--projection`, `--resolution`, `--no-exclude-role-addresses`, `--copied-together-weight` (0 = direct email only), `--max-recipients` |
 | `sync-graph` | Copy entities and relationships into the optional Neo4j read model (needs `NEO4J__*`). | `--rebuild` |
 
 ### Tables
@@ -97,11 +98,12 @@ dataset stands.
 Names, the resolver's name-key index and selector values are stored already normalized.
 After changing the code that normalizes them, `rekey` brings existing rows in line with
 what a fresh extraction would write, so old and new spellings of one thing still meet.
-It runs the first three parts unless you narrow it (`--filetypes` only when asked), and is idempotent.
+It runs the first four parts unless you narrow it (`--filetypes` only when asked), and is idempotent.
 
 | Part | Run after changing | What it does |
 |---|---|---|
 | `--names` | `normalize_name` (`cipher.datastores.postgres.utils`) | Re-keys name mentions, entity display keys and name-group resolutions; trims quotes and possessives off name spans. **Follow with `resolve-entities`** so duplicates the old keys made get folded. |
+| `--name-groups` | `name_group` triggers or the Resolve queue's counts (`repositories/name_group.py`) | Recounts every name group (the Resolve queue's precounted rows) from its mentions. Normally unneeded: a trigger on `mention` marks touched names stale and each resolution run recounts them. |
 | `--name-keys` | cipher-names (`entity_keys`) | Rebuilds the `entity_name_key` index. Add `--purge-name-keys` (all datasets only) after a `KEYS_VERSION` bump. Entity writes keep it current otherwise. |
 | `--selectors` | pyselectors (packs, normalizers, validators) | Refreshes each selector's attributes (merged over the stored ones); a value that now normalizes differently is re-keyed with its mentions, folding into the selector that already has the new value. Values that no longer validate are reported, never deleted. |
 | `--filetypes` (opt-in, reads every file) | filetyper (registry, heuristics, compression look-inside) | Re-types files: type fields, `is_encrypted`, plus `compression` for a file found compressed (`report.csv.gz` → csv, `logs.tar.gz` → tar). Hashes untouched. Not part of the default run. |

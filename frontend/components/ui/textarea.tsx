@@ -1,31 +1,11 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { motion, useMotionTemplate, useMotionValue } from "motion/react";
 import * as React from "react";
 
 function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
-  const radius = 100;
-  const [visible, setVisible] = React.useState(false);
-  const mouseX = useMotionValue(0);
-  const mouseY = useMotionValue(0);
-
-  function handleMouseMove({ currentTarget, clientX, clientY }: React.MouseEvent<HTMLDivElement>) {
-    const { left, top } = (currentTarget as HTMLDivElement).getBoundingClientRect();
-    mouseX.set(clientX - left);
-    mouseY.set(clientY - top);
-  }
-
   return (
-    <motion.div
-      style={{
-        background: useMotionTemplate`radial-gradient(${visible ? radius + "px" : "0px"} circle at ${mouseX}px ${mouseY}px, color-mix(in oklch, var(--primary) 33%, transparent), transparent 70%)`,
-      }}
-      onMouseMove={handleMouseMove}
-      onMouseEnter={() => setVisible(true)}
-      onMouseLeave={() => setVisible(false)}
-      className="group/input w-full rounded-lg p-px transition duration-300"
-    >
+    <div className="group/input w-full rounded-lg p-px">
       <textarea
         data-slot="textarea"
         className={cn(
@@ -35,7 +15,7 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
         autoComplete="off"
         {...props}
       />
-    </motion.div>
+    </div>
   );
 }
 

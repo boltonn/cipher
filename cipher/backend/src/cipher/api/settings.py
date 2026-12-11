@@ -66,5 +66,10 @@ class Settings(BaseServiceSettings):
         description="Local directory where uploaded person reference photos are stored",
         alias="PERSON_REFERENCE_DIR",
     )
+    translation_cache_uri: str = Field(
+        default=str(Path.home() / ".cache" / "cipher" / "translations"),
+        description="Folder or bucket prefix (s3://...) where translated files are kept once built",
+        alias="TRANSLATION_CACHE_URI",
+    )
 
     model_config = SettingsConfigDict(env_file=".env", extra="allow")

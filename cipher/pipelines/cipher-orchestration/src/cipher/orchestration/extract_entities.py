@@ -218,7 +218,7 @@ def _to_mention(
     surface, start_offset, end_offset = span.surface_text.strip(), span.start_offset, span.end_offset
     if not surface:
         return None
-    # `"Nick Bolton's"` -> `Nick Bolton`: quotes and a possessive aren't part of the name
+    # `"Greg Wexley's"` -> `Greg Wexley`: quotes and a possessive aren't part of the name
     if target.attribute == "name" and end_offset - start_offset == len(span.surface_text):
         lead, trail = trim_name_span(span.surface_text)
         surface, start_offset, end_offset = span.surface_text[lead:trail], start_offset + lead, start_offset + trail
@@ -230,7 +230,7 @@ def _to_mention(
     # selector (the pattern pass records it), never a person/organization name
     if target.attribute == "name" and web_host_containing(content, start_offset, end_offset):
         return None
-    # `Robert.Palmer@state.de.us` tagged as a person: an email address is a selector (the
+    # `Robert.Vance@state.md.us` tagged as a person: an email address is a selector (the
     # pattern pass records it), never a person/organization name
     if target.attribute == "name" and email_containing(content, start_offset, end_offset):
         return None

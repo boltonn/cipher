@@ -140,6 +140,7 @@ export const SELECTOR_TYPE_META: Record<
   socialHandle: { label: SELECTOR_TYPE_LABELS.socialHandle, Icon: AtSign },
   cryptoAddress: { label: SELECTOR_TYPE_LABELS.cryptoAddress, Icon: Bitcoin },
   licensePlate: { label: SELECTOR_TYPE_LABELS.licensePlate, Icon: Car },
+  drivingLicence: { label: SELECTOR_TYPE_LABELS.drivingLicence, Icon: IdCard },
   domain: { label: SELECTOR_TYPE_LABELS.domain, Icon: Globe },
 };
 

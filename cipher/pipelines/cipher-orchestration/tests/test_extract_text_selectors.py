@@ -95,9 +95,9 @@ async def _run_text_pass(content: str, skip_offsets=None):
 
 async def test_every_repeat_of_an_address_is_kept():
     """A reply chain quoting one address 12 times marks all 12, not the first few."""
-    content = "".join(f"On Fri, Jul {day}, 2025 Megan Flick <megan.e.flick@gmail.com> wrote:\n" for day in range(12))
+    content = "".join(f"On Fri, Jul {day}, 2025 Diane Moyer <diane.k.moyer@gmail.com> wrote:\n" for day in range(12))
     written = await _run_text_pass(content)
-    assert len([m for m in written if m.normalized_value == "megan.e.flick@gmail.com"]) == 12
+    assert len([m for m in written if m.normalized_value == "diane.k.moyer@gmail.com"]) == 12
 
 
 async def test_rescan_only_adds_missing_spans():

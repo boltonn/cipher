@@ -1,47 +1,14 @@
 // Input component extends from shadcnui - https://ui.shadcn.com/docs/components/input
 "use client";
 import { cn } from "@/lib/utils";
-import { motion, useMotionTemplate, useMotionValue } from "motion/react";
 import * as React from "react";
 
 export type InputProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, type, ...props }, ref) => {
-    const radius = 100; // change this to increase the rdaius of the hover effect
-    const [visible, setVisible] = React.useState(false);
-
-    const mouseX = useMotionValue(0);
-    const mouseY = useMotionValue(0);
-
-    function handleMouseMove({
-      currentTarget,
-      clientX,
-      clientY,
-    }: React.MouseEvent<HTMLDivElement>) {
-      const { left, top } = (
-        currentTarget as HTMLDivElement
-      ).getBoundingClientRect();
-
-      mouseX.set(clientX - left);
-      mouseY.set(clientY - top);
-    }
     return (
-      <motion.div
-        style={{
-          background: useMotionTemplate`
-        radial-gradient(
-          ${visible ? radius + "px" : "0px"} circle at ${mouseX}px ${mouseY}px,
-          color-mix(in oklch, var(--primary) 33%, transparent),
-          transparent 70%
-        )
-      `,
-        }}
-        onMouseMove={handleMouseMove}
-        onMouseEnter={() => setVisible(true)}
-        onMouseLeave={() => setVisible(false)}
-        className="group/input rounded-lg p-px transition duration-300"
-      >
+      <div className="group/input rounded-lg p-px">
         <input
           type={type}
           className={cn(
@@ -55,7 +22,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           autoComplete="off"
           {...props}
         />
-      </motion.div>
+      </div>
     );
   }
 );

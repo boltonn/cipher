@@ -4,22 +4,24 @@ Segments are translated by pyprompt's `translate` pack on pyvllm's `translate` m
 content (`translation` table), so these calls mostly read. See docs/translation.md.
 """
 
+from contextlib import suppress
 from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import ChunkRetrievalRepositoryDep
 from cipher.api.deps.postgres import FileDatastoreDep, TranslationDatastoreDep
 from cipher.api.routes.files import get_accessible_file
+from cipher.api.settings import Settings
 from cipher.api.utils import download_uri
 from cipher.orchestration.translate import (
     TranslationUnavailableError,
     assemble,
     file_segments,
+    page_at_offset,
+    rewrite_chunk_english,
     translate_chunks as translate_chunk_texts,
-    translate_query,
     translated_document,
     translated_email_html,
 )
@@ -27,9 +29,8 @@ from cipher.schemas.content.translation import (
     DEFAULT_TARGET_LANGUAGE,
     ChunkTranslation,
     ChunkTranslationRequest,
+    FilePage,
     FileTranslation,
-    QueryTranslation,
-    QueryTranslationRequest,
     TranslatedEmailBody,
     Translation,
     TranslationCorrection,
@@ -37,9 +38,7 @@ from cipher.schemas.content.translation import (
 )
 
 router = APIRouter(tags=["translations"])
-
-# A language with fewer files than this share of the most common foreign language's is likely a misdetection.
-MIN_LANGUAGE_SHARE = 0.1
+settings = Settings()
 
 _translation_runner = None
 
@@ -168,10 +167,16 @@ async def download_translated_file(
     access: DatasetAccessDep,
     datastore: FileDatastoreDep,
     target_language: Annotated[str, Query(alias="targetLanguage")] = DEFAULT_TARGET_LANGUAGE,
+    inline: Annotated[bool, Query(description="Show it in the browser (viewer preview) rather than download")] = False,
+    page: Annotated[int | None, Query(ge=1, description="PDFs: just this page, as a one-page PDF")] = None,
 ) -> Response:
-    """The file in English: Word keeps layout, tables and formatting; PDFs get English over the original pages.
+    """The file in English with its layout.
 
-    Pages OCR read stay as they are. 422 for other formats.
+    Word, PowerPoint and Excel are rewritten in place; PDFs and images get English drawn over the original
+    (OCR'd pages and images where OCR recorded where text sits). With `page`, a PDF is translated and
+    built for that page only (the viewer's page-at-a-time view). Built once and kept
+    (`TRANSLATION_CACHE_URI`) until a correction changes its English. 422 for other formats, an image OCR
+    gave no positions for, or a page past the end.
     """
     file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
@@ -184,44 +189,48 @@ async def download_translated_file(
             filetype=file.filetype,
             file_id=file.id,
             target_language=target_language,
+            cache_uri=settings.translation_cache_uri,
+            pages=[page] if page else None,
         )
     except TranslationUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if data is None:
-        raise HTTPException(status_code=422, detail=f"A translated {file.filetype.upper()} can't be downloaded yet")
+        raise HTTPException(status_code=422, detail=f"A translated {file.filetype.upper()} can't be built")
     stem = file.filename.rsplit(".", 1)[0]
+    disposition = "inline" if inline else "attachment"
     return Response(
         content=data,
         media_type=file.mime_type,
-        headers={"Content-Disposition": f'attachment; filename="{stem}.{target_language}.{file.filetype}"'},
+        headers={"Content-Disposition": f'{disposition}; filename="{stem}.{target_language}.{file.filetype}"'},
     )
 
 
-@router.post(
-    "/search/query-translations",
-    summary="A search query in the searched datasets' languages",
-    response_model=list[QueryTranslation],
+@router.get(
+    "/files/{id}/translation/page",
+    summary="The PDF page a passage is on",
+    response_model=FilePage,
 )
-async def query_translations(
-    request: Annotated[QueryTranslationRequest, Body(...)],
+async def translated_file_page(
+    id: str,
     access: DatasetAccessDep,
-    chunks: ChunkRetrievalRepositoryDep,
     datastore: FileDatastoreDep,
-) -> list[QueryTranslation]:
-    """The query in the most common non-English languages of the datasets (from `cipher detect-language`).
+    offset: Annotated[int, Query(ge=0, description="Start of the passage in the file's extracted text")] = 0,
+) -> FilePage:
+    """Where a PDF's English view opens for a search hit: the page holding the text at `offset`.
 
-    Pass them as a search's `queryVariants` so keyword search also finds passages in those languages.
-    503 when the translation model isn't running.
+    422 for non-PDFs and PDFs that can't be opened page by page (the viewer then builds the whole file).
     """
-    facets = await chunks.language_facets(dataset_ids=access.scope(request.dataset_ids or None))
-    foreign = [facet for facet in facets if facet.value != DEFAULT_TARGET_LANGUAGE]
-    floor = max((facet.file_count for facet in foreign), default=0) * MIN_LANGUAGE_SHARE
-    languages = [facet.value for facet in foreign if facet.file_count >= floor][: request.max_languages]
+    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    if file.uri is None:
+        raise HTTPException(status_code=404, detail=f"File not found: {id}")
+    if file.filetype != "pdf":
+        raise HTTPException(status_code=422, detail="Only PDFs are viewed a page at a time")
     try:
-        pairs = await translate_query(datastore.session, _runner(), request.query, languages=languages)
-    except TranslationUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return [QueryTranslation(language=language, text=text) for language, text in pairs]
+        return await page_at_offset(datastore.session, download_uri(file.uri), file_id=file.id, offset=offset)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get(
@@ -236,7 +245,7 @@ async def translations_to_review(
     page: Annotated[int, Query(ge=1)] = 1,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> TranslationReviewPage:
-    """The dataset's uncorrected translations with issues, most issues first, to correct or accept."""
+    """The dataset's uncorrected translations with issues to correct or accept: most repeated, then most issues."""
     access.require_read(id)
     items, total = await translations.list_for_review(dataset_ids=[id], limit=limit, offset=(page - 1) * limit)
     return TranslationReviewPage(total=total, page=page, limit=limit, data=items)
@@ -252,6 +261,8 @@ async def correct_translation(
 ) -> Translation:
     """An analyst's fix, applied everywhere the same source text appears; the model's text is kept as `textMachine`.
 
+    The English copy on every chunk holding the passage (for keyword search) is rewritten too.
+
     Sending the machine text unchanged accepts it as correct. The user must be able to read a dataset the
     text was translated for.
     """
@@ -264,4 +275,8 @@ async def correct_translation(
     if corrected is None:
         raise HTTPException(status_code=404, detail="Translation not found")
     await translations.session.commit()
+    # The chunks' searchable English copy. Other passages in them are cached, so no model call; one never
+    # translated (model down) leaves its chunk to be rewritten when it is.
+    with suppress(TranslationUnavailableError):
+        await rewrite_chunk_english(translations.session, _runner(), id)
     return corrected

@@ -48,7 +48,7 @@ LLM__API_KEY=...                # falls back to OPENAI_API_KEY
 
 # pyvllm's local `llm` server (`pyvllm up llm` in analytics/pyvllm)
 LLM__PROVIDER=local
-LLM__MODEL=Qwen/Qwen3.8-27B
+LLM__MODEL=google/gemma-4-E4B-it
 # LLM__BASE_URL defaults to http://localhost:8008/v1; LLM__API_KEY only if VLLM_API_KEY is set
 
 PROMPT_TEMPERATURE=0.0

@@ -141,7 +141,7 @@ export function OverviewResults({ overview, isVisual, onAddFilters, onSeeAll }: 
     text: () => (
       <LaneSection
         key="text"
-        title="Emails & documents"
+        title="Text"
         icon={<FileText className="size-4" />}
         lane={overview.text}
         onSeeAll={() => onSeeAll("text")}

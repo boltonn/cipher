@@ -51,11 +51,16 @@ export function ResultsList({
 }: ResultsListProps) {
   const [showEnglish, setShowEnglish] = useLocalStorageState<boolean>("cipher:search:show-english", false);
   const topChunks = groupedResults.map((group) => group.chunks.find((c) => c.id === group.topChunkId) ?? group.chunks[0]);
-  const foreign = topChunks.filter((chunk) => chunk?.language && chunk.language !== "en");
+  // Every hit is sent: an English hit can hold a paragraph in another language (a French notice in an English email).
   const translations = useChunkTranslations(
-    foreign.map((chunk) => chunk.id),
+    topChunks.map((chunk) => chunk.id),
     showEnglish
   );
+  const foreignLanguages = topChunks.flatMap((chunk) => {
+    const from = translations.data?.get(chunk.id)?.translatedFrom;
+    if (showEnglish && translations.data?.has(chunk.id)) return [from ?? null];
+    return chunk.language && chunk.language !== "en" ? [chunk.language] : [];
+  });
 
   if (isPending) {
     return (
@@ -75,12 +80,12 @@ export function ResultsList({
 
   return (
     <div>
-      {foreign.length > 0 && (
+      {foreignLanguages.length > 0 && (
         <div className="flex items-center gap-2 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground">
           <Languages className="h-3.5 w-3.5 text-annotation" />
           <span className="flex-1 truncate">
-            {foreign.length} of {groupedResults.length} in{" "}
-            {[...new Set(foreign.map((chunk) => languageName(chunk.language!)))].join(", ")}
+            {foreignLanguages.length} of {groupedResults.length} in{" "}
+            {[...new Set(foreignLanguages.map((code) => (code ? languageName(code) : "other languages")))].join(", ")}
           </span>
           {translations.isFetching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           <div className="flex rounded-md border border-border p-0.5">

@@ -22,7 +22,7 @@ const ENTITY_FILTERS = [
   ["participants", "between"],
 ] as const;
 
-/** "Nick Bolton" / "entity +2": one identity plus however many extra ids were passed with it. */
+/** "Greg Wexley" / "entity +2": one identity plus however many extra ids were passed with it. */
 function describeIds(value: unknown): string | undefined {
   const ids = (Array.isArray(value) ? value : [value]).map(str).filter(Boolean);
   if (ids.length === 0) return undefined;

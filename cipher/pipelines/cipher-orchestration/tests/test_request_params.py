@@ -6,13 +6,14 @@ import pytest
 
 from cipher.orchestration.cli import app
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE
+from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.ingestion.dataset_request import ANALYTIC_COMMANDS, ANALYTIC_PARAM_MODELS
 from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS
 
 COMMANDS = {info.name: info.callback for info in app.registered_commands}
 
 # CLI defaults read from .env (or None until resolved in the body) -> the value they stand for.
-RESOLVED_DEFAULTS = {"min_image_side": DEFAULT_MIN_IMAGE_SIDE}
+RESOLVED_DEFAULTS = {"min_image_side": DEFAULT_MIN_IMAGE_SIDE, "detector": LanguageDetector.FASTTEXT}
 
 
 @pytest.mark.parametrize("enrichment_type", list(ANALYTIC_COMMANDS))

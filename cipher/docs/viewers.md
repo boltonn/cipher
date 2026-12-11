@@ -17,6 +17,7 @@ and Graph.
 | Viewer | Where | Shows |
 |---|---|---|
 | **File viewer** | dialog from any list, `/files/{id}` | the file in its own format, chosen by `filetype` in `features/files/components/file-viewer-content.tsx`: PDF (pages, thumbnails, search hits), DOCX, PPTX, XLSX, csv/tsv (`TabularViewer`), code and text (Shiki), email (below), image (with face boxes; HEIC via the server's preview). Anything else, or over the preview cap (50 MB; 10 MB for text and code), offers a download. |
+| **Text regions** | search preview → Preview + Original → Text regions | the blocks OCR read (Indra), outlined on the PDF page or image; click one to see its text, admins correct it or move / resize its box in place ([translation.md](translation.md)). |
 | **Text view** | `/files/{id}` → Text | the extracted text with mention chips: draw, relabel and delete mentions and relation labels ([entities.md](entities.md) §2). Admins can **Correct text** on OCR'd pages ([pipeline.md](pipeline.md) §6). |
 | **Side panel** | `/files/{id}` | details (metadata, tags, the archive or email it was found in), text, comments |
 | **File tree** | `/datasets/{id}` | folders built from `path`, so an unpacked archive opens like a folder |
@@ -41,7 +42,7 @@ the open one highlighted, a click switches the message; header "Conversation · 
   (`quoted_copies.py`, the test NER uses to skip quoted copies). A shared subject alone never links.
   Such a list is labelled "linked by quoted text".
 
-Nothing is stored, so there's no backfill. Quoted blocks collapse to "Show quoted text (from Megan,
+Nothing is stored, so there's no backfill. Quoted blocks collapse to "Show quoted text (from Diane,
 3 Mar)" in the plain-text view. On `rag`, 16 of 30 sampled orphaned replies were linked; median 40 ms per
 open.
 
@@ -83,7 +84,7 @@ sample, so feedback is instant.
 | `/organizations/{id}` | org chart (parent chain, sub-units, locations), its people, suggestions from email signatures and email domains |
 | `/locations` | MapLibre map of place entities and photo / table points, filtered by source and category; zoom in or filter past the server cap |
 | `/events` | month calendar (chips by category, cancelled struck through) and a table over one filter bar; a detail sheet with participants, places, provenance and **Mark verified** ([entities.md](entities.md) §5) |
-| `/graph` | **Explore**: seed entities, expand neighbours, find paths, inspect edges (Sigma v3 + graphology, layout in the browser). **Whole dataset**: communities as nodes, then a community's members at their stored positions; admins can **Recompute**. Selectors fold into their owner by default (**Show selectors** per owner); edge types are grouped into legend layers (interaction, affiliation, identity, family, co-occurrence, places and events). |
+| `/graph` | **Explore**: seed entities, expand neighbours, find paths, inspect edges (Sigma v3 + graphology, layout in the browser). **Communities**: opens on the community map (one bubble per community, drawn from the summary graph-analytics stored, so it loads in milliseconds at any size); click one to draw its members at their stored positions plus the outside neighbours they email most. A large community draws its 1,000 most important members, 300 outside neighbours and 10,000 heaviest edges, and the header says so. Outliers list the dataset's strongest; picking one opens its community. Admins can **Recompute**. Selectors fold into their owner by default (**Show selectors** per owner); edge types are grouped into legend layers (interaction, affiliation, identity, family, co-occurrence, places and events). |
 
 The graph renders on the viewer's GPU (WebGL), never the server's; JSON tops out around 100k nodes.
 

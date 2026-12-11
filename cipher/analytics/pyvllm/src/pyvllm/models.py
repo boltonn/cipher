@@ -36,33 +36,37 @@ class ModelSpec:
 
 
 MODELS: dict[str, ModelSpec] = {
-    # Always-on assistant for chat, pyprompt and extract-llm. The 4-bit build fits one 3090
-    # with ~25k tokens of KV cache, so one request may use 24k (agent runs of 6+ tool calls
-    # overflowed 16k). Its checkpoint asks for an fp8 KV cache, which Ampere can't run
-    # (FlashAttention needs SM90+, FlashInfer's JIT needs a newer nvcc), hence bf16 KV.
+    # Always-on assistant for chat, pyprompt and extract-llm: Gemma 4 E4B, the production model (the same
+    # weights as `translate`, on the other GPU). bf16 weights are 15 GB; its KV cache is small (2 KV heads,
+    # 512-token sliding window), so one request may use 24k (agent runs of 6+ tool calls overflowed 16k).
+    # Gemma multimodal on Ampere needs TRITON_ATTN; one image per request for document reading.
     "llm": ModelSpec(
         name="llm",
-        model="/home/boltonn/models/RedHatAI/Qwen3.8-27B-INT4",
-        served_name="Qwen/Qwen3.8-27B",
+        model="/home/boltonn/models/translation/gemma-4-E4B-it",
+        served_name="google/gemma-4-E4B-it",
         port=8008,
         gpu=1,
-        gpu_memory_utilization=0.93,
+        gpu_memory_utilization=0.9,
         args=[
+            "--dtype",
+            "bfloat16",
             "--max-model-len",
             "24576",
             "--max-num-seqs",
             "16",
             "--attention-backend",
-            "FLASH_ATTN",
-            "--kv-cache-dtype",
-            "bfloat16",
+            "TRITON_ATTN",
+            "--generation-config",
+            "vllm",
             "--enable-auto-tool-choice",
             "--tool-call-parser",
-            "qwen3_xml",
+            "gemma4",
             "--reasoning-parser",
-            "qwen3",
+            "gemma4",
             "--default-chat-template-kwargs",
             json.dumps({"enable_thinking": False}),
+            "--limit-mm-per-prompt",
+            json.dumps({"image": 1, "audio": 0}),
         ],
     ),
     # Page OCR, started on demand by `cipher ocr`; leaves room on its GPU for the other analytics.

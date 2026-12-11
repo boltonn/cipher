@@ -12,7 +12,7 @@ import {
 } from "@/features/graph/lib/graph-layouts";
 import {
   guessSelectorType,
-  nodeGlyphUrl,
+  nodeIconIndex,
 } from "@/features/graph/lib/node-glyphs";
 import Graph from "graphology";
 import { humanize } from "@/lib/utils";
@@ -90,7 +90,7 @@ export function buildNetwork({
       entityType: node.entityType,
       type: "entity",
       selectorType,
-      image: nodeGlyphUrl(node.entityType, selectorType),
+      icon: nodeIconIndex(node.entityType, selectorType),
       color: meta.color,
       x: Math.cos(angle) * radius,
       y: Math.sin(angle) * radius,

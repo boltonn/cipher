@@ -4,7 +4,11 @@ import { Switch } from "@/components/ui/switch";
 import { SOURCE_ORIGIN } from "@/features/search/components/source-filter";
 import { useSourceFacets } from "@/features/search/hooks/use-source-facets";
 
-/** The mail client's non-personal inbox categories (Gmail tabs) a reviewer may want out of the way. */
+/**
+ * The mail client's non-personal inbox categories (Gmail tabs) a reviewer may want out of the way.
+ * Always sent whole (matches the backend's `HIDEABLE_SOURCE_TAGS`), so the Resolve queue reads its
+ * precounted figures; the label names only the ones present.
+ */
 const HIDEABLE_SOURCE_TAGS = ["promotions", "updates", "social", "forums"];
 
 /**
@@ -35,7 +39,9 @@ export function SourceTagsToggle({
       <Switch
         size="sm"
         checked={!!value?.length}
-        onCheckedChange={(checked) => onChange(checked ? present : undefined)}
+        onCheckedChange={(checked) =>
+          onChange(checked ? HIDEABLE_SOURCE_TAGS : undefined)
+        }
       />
       Hide {present.join(", ")}
     </label>

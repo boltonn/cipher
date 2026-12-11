@@ -2,7 +2,7 @@
 
 A reply carries its thread's history; when those earlier messages are in the dataset
 too, extracting from the quoted copies counts every name once per reply (the 13k
-"Megan Flick" mentions). Those blocks are blanked char-for-char before extraction, so
+"Diane Moyer" mentions). Those blocks are blanked char-for-char before extraction, so
 offsets stay valid. A quoted message with no file of its own is the only copy and is
 always extracted.
 

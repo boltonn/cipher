@@ -67,7 +67,7 @@ class MentionScoringInput:
     attributes: dict[str, str] = field(default_factory=dict)  # date_of_birth | nationality | employer
     neighbor_entity_ids: frozenset[str] = frozenset()
     name_df: int = 1  # entities sharing this normalized name in scope (term-frequency)
-    surname_words: frozenset[str] = frozenset()  # words the dataset uses as surnames (`Bolton` alone)
+    surname_words: frozenset[str] = frozenset()  # words the dataset uses as surnames (`Wexley` alone)
 
 
 @dataclass(frozen=True, slots=True)

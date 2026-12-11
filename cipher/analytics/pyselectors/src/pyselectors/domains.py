@@ -78,7 +78,7 @@ def web_host_containing(content: str, start: int, end: int) -> str | None:
 def email_containing(content: str, start: int, end: int) -> str | None:
     """The email address ``content[start:end]`` overlaps, else None.
 
-    `Robert.Palmer` (or all of `Robert.Palmer@state.de.us`) inside `Robert.Palmer@state.de.us`
+    `Robert.Vance` (or all of `Robert.Vance@state.md.us`) inside `Robert.Vance@state.md.us`
     -> that address: a name recognizer's span over an address is a selector, never a name.
     """
     from cipher.schemas.graph.ontology import SelectorType

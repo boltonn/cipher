@@ -42,6 +42,8 @@ export interface FileTranslation {
 
 export interface TranslationReviewItem {
   textSource: string;
+  /** Search chunks holding this passage; one correction fixes them all. */
+  chunkCount: number;
   translation: Translation;
 }
 
@@ -60,13 +62,13 @@ export const ISSUE_LABELS: Record<TranslationIssue, string> = {
   wrongLanguage: "Not fully translated",
 };
 
-/** The query in one of the searched datasets' languages (`POST /search/query-translations`). */
-export interface QueryTranslation {
-  language: string;
-  text: string;
+/** An email's rendered body in English (`POST /files/{id}/translation/email`). */
+/** Which page of a PDF a passage is on (`/files/{id}/translation/page`). */
+export interface FilePage {
+  page: number;
+  pageCount: number;
 }
 
-/** An email's rendered body in English (`POST /files/{id}/translation/email`). */
 export interface TranslatedEmailBody {
   fileId: string;
   html: string | null;

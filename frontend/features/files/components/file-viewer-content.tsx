@@ -3,7 +3,7 @@
 import { CodeBlock } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
 import { DocxViewerPreview } from "@/components/viewers/docx-viewer";
-import { PDFViewer, type PDFViewerHandle } from "@/components/viewers/pdf-viewer";
+import { PDFViewer, type PDFViewerHandle, type PDFViewerPageOverlayProps } from "@/components/viewers/pdf-viewer";
 import { PptxViewerPreview } from "@/components/viewers/pptx-viewer";
 import {
   parseDelimitedText,
@@ -23,6 +23,7 @@ import type { BundledLanguage } from "shiki";
 import { filesService, useFileTable } from "../api";
 import { getMaxPreviewBytes } from "../file-preview-limits";
 import type { FileBrowserItem, FileLocationTarget } from "../types";
+import { ImageWithBlocks, PageBlocksLayer, type PageBlocksControl } from "./page-blocks";
 
 /** Backend-extracted (or, for csv/tsv, client-parsed as a fallback) tabular preview. */
 export const TABULAR_TYPES = new Set(["csv", "tsv", "json", "jsonl"]);
@@ -94,6 +95,8 @@ interface FileViewerContentProps {
   locationTarget?: FileLocationTarget;
   /** Face boxes to draw on an analysed image. */
   imageOverlayBoxes?: OverlayBox[];
+  /** OCR text blocks to outline on PDF pages and images; clicking one calls `onSelect`. */
+  pageBlocks?: PageBlocksControl;
 }
 
 export function FileViewerContent({
@@ -109,6 +112,7 @@ export function FileViewerContent({
   searchQuery,
   locationTarget,
   imageOverlayBoxes,
+  pageBlocks,
 }: FileViewerContentProps) {
   // Only files the images pipeline has actually processed have an Image
   // record; most files won't, so this resolves to `undefined` and the plain
@@ -129,6 +133,16 @@ export function FileViewerContent({
         sidebarFitsInline={sidebarFitsInline}
         searchQuery={searchQuery}
         locationTarget={locationTarget}
+        renderPageOverlay={
+          pageBlocks
+            ? ({ pageNumber }) => (
+                <PageBlocksLayer
+                  {...pageBlocks}
+                  blocks={pageBlocks.blocks.filter((block) => block.page === pageNumber)}
+                />
+              )
+            : undefined
+        }
       />
     );
   }
@@ -223,6 +237,15 @@ export function FileViewerContent({
   }
 
   if (file.filetypeGroup === "image") {
+    if (pageBlocks && file.id) {
+      return (
+        <ImageWithBlocks
+          src={filesService.getPreviewUrl(file.id)}
+          alt={file.filename}
+          {...pageBlocks}
+        />
+      );
+    }
     if (image) {
       return <ImageViewerContent image={image} overlayBoxes={imageOverlayBoxes} className="h-full" />;
     }
@@ -249,11 +272,13 @@ function PdfWithThumbnails({
   sidebarFitsInline,
   searchQuery,
   locationTarget,
+  renderPageOverlay,
 }: {
   fileUrl: string;
   sidebarFitsInline: boolean;
   searchQuery?: string;
   locationTarget?: FileLocationTarget;
+  renderPageOverlay?: (props: PDFViewerPageOverlayProps) => React.ReactNode;
 }) {
   const [numPages, setNumPages] = useState<number | null>(null);
   const showThumbnails = numPages !== null && numPages > 1 && sidebarFitsInline;
@@ -285,6 +310,7 @@ function PdfWithThumbnails({
       onDocumentLoadSuccess={setNumPages}
       searchQuery={searchQuery}
       showUpload={false}
+      renderPageOverlay={renderPageOverlay}
     />
   );
 }

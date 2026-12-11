@@ -162,9 +162,9 @@ class NamedParticipant(BaseModel):
     @field_validator("name", mode="before")
     @classmethod
     def _clean_name(cls, name: str | None) -> str | None:
-        """Strip wrapping quotes (Outlook's `'Nick Bolton'`); none when the name is just an address.
+        """Strip wrapping quotes (Outlook's `'Greg Wexley'`); none when the name is just an address.
 
-        `"bolton213@yahoo.com" <bolton213@yahoo.com>` carries no name.
+        `"wexley213@yahoo.com" <wexley213@yahoo.com>` carries no name.
         """
         name = " ".join((name or "").split()).strip("'\"`").strip()
         return None if not name or ("@" in name and " " not in name) else name
@@ -204,7 +204,7 @@ class QuotedBlock(BaseModel):
     """An earlier message carried inside this email's text -- a reply's quoted history or a forward.
 
     Offsets index the extracted text; the block runs from its attribution
-    ("On Mon, Megan <m@x.com> wrote:", "-----Original Message-----", "От: ...")
+    ("On Mon, Diane <m@x.com> wrote:", "-----Original Message-----", "От: ...")
     to where the next quoted message starts or the quote ends.
     """
 
@@ -243,8 +243,8 @@ def split_relayed_name(name: str, *, address: str) -> tuple[str, str] | None:
     """`(poster, service)` when a display name says someone else's message was relayed.
 
     Services that send on a person's behalf put the person in the display name and their own
-    address in the header: `"Alex Haag via FXA Sports" <mailer@leagueapps.com>`,
-    `"Martin Goodson (Meetup)" <list@email.meetup.com>`. A parenthetical counts only when it
+    address in the header: `"Jamie Keller via Tidewater Sports" <mailer@leagueapps.com>`,
+    `"Simon Ashby (Meetup)" <list@email.meetup.com>`. A parenthetical counts only when it
     is a label of the sending domain, so `"Ann Lee (Legal)" <ann@firm.com>` and
     `"Amazon Web Services (AWS)" <aws@amazon.com>` stay plain names. The
     address belongs to the service, never to the poster.

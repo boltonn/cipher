@@ -8,9 +8,9 @@ from cipher.names.compare import Level
     ("a", "b", "level"),
     [
         ("Amazon Web Services, Inc", "Amazon Web Services", Level.EXACT),
-        ("Adaire (no reply)", "Adaire's", Level.EXACT),
+        ("Corvana (no reply)", "Corvana's", Level.EXACT),
         ("AWS", "Amazon Web Services", Level.STRONG),
-        ("Adaire", "Adaire Leasing", Level.MODERATE),
+        ("Corvana", "Corvana Leasing", Level.MODERATE),
         ("Amazn Web Services", "Amazon Web Services", Level.MODERATE),
         ("Digital Services", "Web Services", Level.NONE),
         ("Amazon Web Services, Inc", "HBO Digital Services, Inc", Level.CONFLICT),

@@ -141,7 +141,7 @@ A **group** is an entity type: a set of participants with somewhere to send to
 
 | Source | Kind | How |
 |---|---|---|
-| `List-Id` / `List-Post` / Google Groups headers | `mailing_list` | `extract-relationships`: one group per normalized `List-Id`, `has_selector` → the list address, `member_of` from posters who resolve to one person. Relayed senders (`"Alex via FXA Sports" <mailer@…>`) are credited to the poster's name. |
+| `List-Id` / `List-Post` / Google Groups headers | `mailing_list` | `extract-relationships`: one group per normalized `List-Id`, `has_selector` → the list address, `member_of` from posters who resolve to one person. Relayed senders (`"Alex via Tidewater Sports" <mailer@…>`) are credited to the poster's name. |
 | `dl-…` / `dl_…` addresses (Exchange naming) | `distribution_list` | `extract-relationships`, named after the display name senders used; members unknown |
 | an analyst's selection or a community | `analyst_set` | **Save as group** on the graph page (`POST /entities/groups`); steers the next communities run |
 
@@ -280,7 +280,7 @@ already holds, so a thread's names count once.
 
 **LLM passes are slow.** `extract-llm` (entities + events in one call per email) runs
 `--concurrency` calls at once, warns past ~8 h projected, refuses more than `--max-files` (15,000)
-without `--yes`, and stops if a whole batch fails. Run a `--limit` slice first. With the local Qwen on
+without `--yes`, and stops if a whole batch fails. Run a `--limit` slice first. With the local LLM on
 one GPU, a full mailbox is an overnight job.
 
 ### Email signatures (`extract-signatures`)
@@ -294,7 +294,7 @@ about** (cheap, recall-first); the LLM decides **whether there is an email signa
    forums; `--include-bulk` reads it). Cut at the first reply/forward marker (`REPLY_MARKERS`), take the
    last 15 non-blank lines, and keep the email only if someone may sign off there (a `FAREWELLS` line,
    the sender's name, or an NER person) **and** there is something to learn (an NER organization, a
-   phone, a website, another address). "Thanks,\nNick" never reaches the model. On `rag` ~5% of emails
+   phone, a website, another address). "Thanks,\nGreg" never reaches the model. On `rag` ~5% of emails
    pass.
 2. **Read (pyprompt `signature` pack).** The tail plus the sender header. The model answers
    `is_signature` (false for newsletter footers and brand/team sign-offs) and copies out, never

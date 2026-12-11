@@ -7,7 +7,7 @@ import type { LaneName } from "../types";
 import { GlobalSearchBar } from "./global-search-bar";
 
 const LANE_CHIPS: { lane: LaneName; label: string }[] = [
-  { lane: "text", label: "Emails & documents" },
+  { lane: "text", label: "Text" },
   { lane: "entities", label: "People & organizations" },
   { lane: "images", label: "Images" },
   { lane: "faces", label: "Faces" },

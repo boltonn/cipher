@@ -76,7 +76,7 @@ function DeckForm({ onDone }: { onDone: () => void }) {
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
             aria-invalid={nameErrors.length > 0}
-            placeholder="e.g. Bolton family"
+            placeholder="e.g. Wexley family"
             className="border-border bg-muted/40 text-sm"
           />
           <FieldError errors={nameErrors.map((message) => ({ message }))} />

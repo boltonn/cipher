@@ -12,17 +12,17 @@ from cipher.schemas.content.text_correction import (
 from cipher.schemas.ingestion.enrichment import EnrichmentType, affected_by_text_change
 
 TICKET = (
-    "City & County of Philadelphia\n"
+    "City & County of Pittsburgh\n"
     "| Location |  | Meter Number |\n"
     "| 1400 BLK |  | 14F009 |\n"
-    "| WOOD ST SS |  |  |\n"
-    "observed in the City of Philadelphia, Pennsylvania\n"
+    "| PINE ST SS |  |  |\n"
+    "observed in the City of Pittsburgh, Pennsylvania\n"
 )
 FIXED = (
-    "City & County of Philadelphia\n"
+    "City & County of Pittsburgh\n"
     "| Location |  | Meter Number |\n"
-    "| 1400 BLK WOOD ST SS |  | 14F009 |\n"
-    "observed in the City of Philadelphia, Pennsylvania\n"
+    "| 1400 BLK PINE ST SS |  | 14F009 |\n"
+    "observed in the City of Pittsburgh, Pennsylvania\n"
 )
 
 
@@ -46,22 +46,22 @@ def test_unchanged_text_moves_nothing():
 
 def test_ticket_join_keeps_every_untouched_mention_on_its_words():
     correction = TextCorrection(TICKET, FIXED)
-    assert moved_text(correction, "Philadelphia") == (SpanFate.MOVED, "Philadelphia")
-    assert moved_text(correction, "Philadelphia", occurrence=1) == (SpanFate.MOVED, "Philadelphia")
+    assert moved_text(correction, "Pittsburgh") == (SpanFate.MOVED, "Pittsburgh")
+    assert moved_text(correction, "Pittsburgh", occurrence=1) == (SpanFate.MOVED, "Pittsburgh")
     assert moved_text(correction, "Pennsylvania") == (SpanFate.MOVED, "Pennsylvania")
-    assert moved_text(correction, "WOOD ST SS")[1] == "WOOD ST SS"
+    assert moved_text(correction, "PINE ST SS")[1] == "PINE ST SS"
 
 
 def test_text_inserted_at_a_span_edge_stays_outside_it():
-    correction = TextCorrection("call Nick now", "call Mr Nick Bolton now")
-    assert moved_text(correction, "Nick") == (SpanFate.MOVED, "Nick")
+    correction = TextCorrection("call Greg now", "call Sir Greg Wexley now")
+    assert moved_text(correction, "Greg") == (SpanFate.MOVED, "Greg")
 
 
 def test_letters_typed_onto_a_name_extend_it():
     correction = TextCorrection("Officer Tangradi, M badge 172", "Officer Tangradi, Mark badge 172")
     assert moved_text(correction, "Tangradi, M") == (SpanFate.EDITED, "Tangradi, Mark")
-    correction = TextCorrection("call olton now", "call Bolton now")
-    assert moved_text(correction, "olton") == (SpanFate.EDITED, "Bolton")
+    correction = TextCorrection("call exley now", "call Wexley now")
+    assert moved_text(correction, "exley") == (SpanFate.EDITED, "Wexley")
 
 
 def test_correction_filter_only_adds_inside_corrected_text_and_never_over_a_mention():
@@ -73,18 +73,18 @@ def test_correction_filter_only_adds_inside_corrected_text_and_never_over_a_ment
 
 
 def test_typo_fixed_inside_a_name_keeps_the_span_and_takes_the_new_spelling():
-    correction = TextCorrection("in Philadelpia today", "in Philadelphia today")
-    assert moved_text(correction, "Philadelpia") == (SpanFate.EDITED, "Philadelphia")
+    correction = TextCorrection("in Philadelpia today", "in Pittsburgh today")
+    assert moved_text(correction, "Philadelpia") == (SpanFate.EDITED, "Pittsburgh")
 
 
 def test_deleted_name_is_lost():
-    correction = TextCorrection("paid by Nick Bolton on Monday", "paid on Monday")
-    assert moved_text(correction, "Nick Bolton") == (SpanFate.LOST, None)
+    correction = TextCorrection("paid by Greg Wexley on Monday", "paid on Monday")
+    assert moved_text(correction, "Greg Wexley") == (SpanFate.LOST, None)
 
 
 def test_text_trimmed_beside_a_name_only_moves_it():
-    correction = TextCorrection("xxNick Boltonyy and more", "Nick Bolton and more")
-    assert moved_text(correction, "Nick Bolton") == (SpanFate.MOVED, "Nick Bolton")
+    correction = TextCorrection("xxGreg Wexleyyy and more", "Greg Wexley and more")
+    assert moved_text(correction, "Greg Wexley") == (SpanFate.MOVED, "Greg Wexley")
 
 
 def test_name_moved_within_rewritten_lines_is_found_again():
@@ -93,9 +93,9 @@ def test_name_moved_within_rewritten_lines_is_found_again():
 
 
 def test_relocation_never_jumps_to_the_same_name_elsewhere():
-    old = "Nick Bolton wrote.\nLater: zzNick Boltonzz signed."
-    correction = TextCorrection(old, "Nick Bolton wrote.\nLater: someone signed.")
-    assert moved_text(correction, "Nick Bolton", occurrence=1) == (SpanFate.LOST, None)
+    old = "Greg Wexley wrote.\nLater: zzGreg Wexleyzz signed."
+    correction = TextCorrection(old, "Greg Wexley wrote.\nLater: someone signed.")
+    assert moved_text(correction, "Greg Wexley", occurrence=1) == (SpanFate.LOST, None)
 
 
 def test_changed_ranges_carry_earlier_corrections_forward():
@@ -116,7 +116,7 @@ def test_ranges_merge_and_touch():
 @pytest.mark.parametrize("seed", range(200))
 def test_random_edits_never_place_a_span_on_other_words(seed: int):
     rng = random.Random(seed)
-    words = ["Nick", "Bolton", "Philadelphia", "|", "WOOD", "ST", "1400", "\n", "BLK", "the", "of"]
+    words = ["Greg", "Wexley", "Pittsburgh", "|", "PINE", "ST", "1400", "\n", "BLK", "the", "of"]
     old = " ".join(rng.choice(words) for _ in range(60))
     new = list(old)
     for _ in range(rng.randint(1, 6)):

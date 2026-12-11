@@ -68,7 +68,7 @@ Review stays built into each page; `/me` would only summarise it.
 ## Knowledge
 
 - **Resolution coverage** — share of mentions resolved per dataset and the
-  largest unresolved name groups (the "nick bolton" case), linking to Resolve.
+  largest unresolved name groups (the "greg wexley" case), linking to Resolve.
 - **Weekly digest** — an AI-written summary of what changed in your datasets
   (new people, busy threads, new events), built from the dataset profile like
   the dataset summary.

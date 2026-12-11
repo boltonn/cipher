@@ -69,6 +69,30 @@ export interface FileText {
   contentCorrectedBy: string | null;
   /** `[start, end)` stretches (code points) a person wrote; zero-width where text was only deleted. */
   correctedRanges: [number, number][];
+  /** OCR'd pages' text blocks with their boxes (Indra OCR; jina-ocr records none). */
+  layout: PageBlock[];
+}
+
+/** A box normalized to its page (0-1, top-left origin). Mirrors `cipher.schemas._base.detection.BoundingBox`. */
+export interface NormalizedBox {
+  xmin: number;
+  ymin: number;
+  xmax: number;
+  ymax: number;
+}
+
+/** A block of text where OCR found it on a page. Mirrors `cipher.schemas.content.layout.PageBlock`. */
+export interface PageBlock {
+  page: number;
+  /** The OCR engine's block type, e.g. "Text", "Section-Header". */
+  label: string;
+  text: string;
+  box: NormalizedBox;
+  lines: { text: string; box: NormalizedBox }[];
+  /** Where the block's text sits in the file's text (code points); null when it wasn't found. */
+  startOffset: number | null;
+  endOffset: number | null;
+  isCorrected: boolean;
 }
 
 /** A file's corrected text, applied to every copy of the same content. */

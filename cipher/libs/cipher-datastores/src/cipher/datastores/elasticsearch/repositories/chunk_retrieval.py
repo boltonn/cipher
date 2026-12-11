@@ -59,6 +59,7 @@ CHUNKS = IndexSpec(
     analyzers=TEXT_ANALYZERS,
     properties={
         "text": TEXT_FIELD,
+        "text_translated": TEXT_FIELD,
         "title": TEXT_FIELD,
         "embedding": vector(CHUNK_EMBEDDING_DIMENSION),
         "chunk_index": {"type": "integer"},
@@ -353,7 +354,7 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             limit=query.limit,
             sort_order=query.sort_order,
         )
-        text = " ".join([query.text or "", *([] if query.exact_match else query.text_variants)]).strip()
+        text = (query.text or "").strip()
         if mode == RetrievalMode.SEMANTIC and has_vec:
             request = ChunkSemanticSearchRequest(
                 embedding=query.embedding, min_similarity=query.min_similarity, **common
@@ -389,7 +390,6 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.KEYWORD,
                 text=request.query,
-                text_variants=request.query_variants,
                 exact_match=request.exact_match,
                 filters=request.filters,
                 graph_expand=request.graph_expand,
@@ -420,7 +420,6 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             RetrievalQuery(
                 mode=RetrievalMode.HYBRID,
                 text=request.query,
-                text_variants=request.query_variants,
                 embedding=list(request.embedding),
                 filters=request.filters,
                 graph_expand=request.graph_expand,

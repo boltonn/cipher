@@ -10,7 +10,7 @@ def test_diacritics_stripped_latin():
 
 def test_case_and_whitespace():
     """Casefold and whitespace collapse."""
-    assert fold("  Nick   BOLTON ") == "nick bolton"
+    assert fold("  Greg   WEXLEY ") == "greg wexley"
 
 
 def test_non_latin_scripts_pass_through():
@@ -20,16 +20,16 @@ def test_non_latin_scripts_pass_through():
 
 def test_format_characters_removed():
     """Zero-width and bidi-control characters are dropped."""
-    assert fold("Nick​Bolton‎") == "nickbolton"
+    assert fold("Greg​Wexley‎") == "gregwexley"
 
 
 def test_nfkc_ligatures_and_fullwidth():
     """Compatibility forms are normalized."""
     assert fold("ﬁnn") == "finn"
-    assert fold("ＮＩＣＫ") == "nick"
+    assert fold("ＧＲＥＧ") == "greg"
 
 
 def test_tokens_split_on_punctuation():
     """Tokenizer breaks on commas, dots, hyphens, apostrophes."""
-    assert tokens("Bolton, Nick R.") == ["bolton", "nick", "r"]
+    assert tokens("Wexley, Greg R.") == ["wexley", "greg", "r"]
     assert tokens("Anne-Marie O'Brien") == ["anne", "marie", "o", "brien"]

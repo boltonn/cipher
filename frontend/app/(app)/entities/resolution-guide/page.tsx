@@ -112,7 +112,7 @@ const SLIDES: { title: string; body: ReactNode }[] = [
         <p>
           Every mention of the same spelling is bucketed into a{" "}
           <b className="text-foreground">name group</b>:{" "}
-          <NameChip>Nick Bolton</NameChip> across 4,493 emails is <i>one</i>{" "}
+          <NameChip>Greg Wexley</NameChip> across 4,493 emails is <i>one</i>{" "}
           group.
         </p>
         <p>
@@ -128,10 +128,10 @@ const SLIDES: { title: string; body: ReactNode }[] = [
             mentions
           </span>
           <ArrowRight size={12} className="text-muted-foreground/50" />
-          <NameChip>Nick Bolton</NameChip>
+          <NameChip>Greg Wexley</NameChip>
           <ArrowRight size={12} className="text-muted-foreground/50" />
           <span className="flex items-center gap-1 text-[11px]">
-            <User size={12} className="text-sky-400" /> entity “Nick B”
+            <User size={12} className="text-sky-400" /> entity “Greg W”
           </span>
         </div>
       </div>
@@ -154,10 +154,10 @@ const SLIDES: { title: string; body: ReactNode }[] = [
           genuinely ambiguous between the two.
         </p>
         <div className="rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11px] text-muted-foreground">
-          From: &quot;Nick Bolton&quot; &lt;bolton213@yahoo.com&gt;
+          From: &quot;Greg Wexley&quot; &lt;wexley213@yahoo.com&gt;
           <div className="mt-1 flex flex-wrap gap-1.5">
-            <Chip>name mention · “Nick Bolton”</Chip>
-            <Chip>selector · bolton213@yahoo.com</Chip>
+            <Chip>name mention · “Greg Wexley”</Chip>
+            <Chip>selector · wexley213@yahoo.com</Chip>
           </div>
         </div>
       </div>
@@ -236,8 +236,8 @@ const SLIDES: { title: string; body: ReactNode }[] = [
     body: (
       <div className="space-y-3 text-xs leading-relaxed text-muted-foreground">
         <p>
-          The data spells the same thing many ways — “Adaire”, “Adaire&apos;s”,
-          “Adaire (no reply)”, “Adaire, Inc.”, and the language model may call
+          The data spells the same thing many ways — “Corvana”, “Corvana&apos;s”,
+          “Corvana (no reply)”, “Corvana, Inc.”, and the language model may call
           it a person in one email and an organization in the next. The resolver
           treats all of these as <b className="text-foreground">one name</b> and
           decides once:
@@ -279,15 +279,15 @@ const SLIDES: { title: string; body: ReactNode }[] = [
           </li>
           <li>
             <b className="text-foreground">May be the same as …</b> — the
-            resolver found another entity it may repeat (“Matt Regan” / “Matthew
-            Regan”).{" "}
+            resolver found another entity it may repeat (“Sam Whitlock” / “Samuel
+            Whitlock”).{" "}
             <b className="text-foreground">Merge</b> folds it in — its mentions
             move over and its name becomes an alias;{" "}
             <b className="text-foreground">Keep apart</b> says they differ.
           </li>
           <li>
             <b className="text-foreground">Also auto-created as …</b> — the same
-            name was made as two types (“Adaire” the person and the
+            name was made as two types (“Corvana” the person and the
             organization). Pick the type it really is and the two become one
             entity of that type; <b className="text-foreground">Both</b> says
             the name really is shared.
@@ -308,14 +308,14 @@ const SLIDES: { title: string; body: ReactNode }[] = [
         </p>
         <div className="rounded-xl border border-border p-3">
           <div className="mb-2 flex items-center gap-2">
-            <NameChip>Nick Bolton</NameChip>
+            <NameChip>Greg Wexley</NameChip>
             <span className="text-[11px] text-muted-foreground">
               14,856 mentions · 4,493 files
             </span>
           </div>
           <div className="space-y-1.5">
             <MiniCandidate
-              name="Nick B"
+              name="Greg W"
               score="0.99"
               Icon={User}
               chips={[
@@ -325,7 +325,7 @@ const SLIDES: { title: string; body: ReactNode }[] = [
               ]}
             />
             <MiniCandidate
-              name="Edmond Bolton"
+              name="Theodore Wexley"
               score="—"
               Icon={User}
               dim
@@ -341,7 +341,7 @@ const SLIDES: { title: string; body: ReactNode }[] = [
             <span className="inline-flex items-center gap-1 font-medium text-foreground">
               <Check size={11} /> Accept
             </span>{" "}
-            → resolves <i>every</i> mention of “Nick Bolton” to that entity.
+            → resolves <i>every</i> mention of “Greg Wexley” to that entity.
           </li>
           <li>
             <span className="inline-flex items-center gap-1 font-medium text-foreground">

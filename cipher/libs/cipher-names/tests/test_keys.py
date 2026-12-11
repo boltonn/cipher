@@ -6,24 +6,24 @@ from cipher.names.keys import blocking_keys, entity_keys
 
 def test_latin_name_keys():
     """A plain Latin name yields the core keys."""
-    k = blocking_keys("Nicholas Bolton")
-    assert k["folded"] == "nicholas bolton"
-    assert k["translit"] == "nicholas bolton"
-    assert k["sorted_tokens"] == "bolton nicholas"
-    assert k["surname"] == "bolton"
-    assert k["given_surname"] == "nicholas bolton"
+    k = blocking_keys("Gregory Wexley")
+    assert k["folded"] == "gregory wexley"
+    assert k["translit"] == "gregory wexley"
+    assert k["sorted_tokens"] == "gregory wexley"
+    assert k["surname"] == "wexley"
+    assert k["given_surname"] == "gregory wexley"
 
 
 def test_initials_only_for_three_or_more_tokens():
     """A 2-token name is too common on initials to index; a 3-token one is not."""
-    assert "initials" not in blocking_keys("Nick Bolton")
-    assert blocking_keys("James Robert Bolton")["initials"] == "jrb"
+    assert "initials" not in blocking_keys("Greg Wexley")
+    assert blocking_keys("James Robert Wexley")["initials"] == "jrw"
 
 
 def test_word_order_shares_sorted_tokens_key():
-    """'Bolton Nick' and 'Nick Bolton' collide on sorted_tokens."""
-    a = blocking_keys("Nick Bolton")
-    b = blocking_keys("Bolton, Nick")
+    """'Wexley Greg' and 'Greg Wexley' collide on sorted_tokens."""
+    a = blocking_keys("Greg Wexley")
+    b = blocking_keys("Wexley, Greg")
     assert a["sorted_tokens"] == b["sorted_tokens"]
 
 
@@ -61,9 +61,9 @@ def test_empty_name_yields_no_keys():
 
 def test_entity_keys_is_pair_set():
     """entity_keys returns a set of (key_type, key) tuples for the display name."""
-    keys = entity_keys("Nicholas Bolton")
-    assert ("folded", "nicholas bolton") in keys
-    assert ("surname", "bolton") in keys
+    keys = entity_keys("Gregory Wexley")
+    assert ("folded", "gregory wexley") in keys
+    assert ("surname", "wexley") in keys
     assert all(isinstance(p, tuple) and len(p) == 2 for p in keys)
 
 
@@ -76,8 +76,8 @@ def test_entity_keys_merges_aliases():
 
 def test_entity_keys_dedups_and_ignores_blank_aliases():
     """Repeated/blank aliases don't multiply the set."""
-    plain = entity_keys("Nick Bolton")
-    with_dupes = entity_keys("Nick Bolton", ["Nick Bolton", "", "  "])
+    plain = entity_keys("Greg Wexley")
+    with_dupes = entity_keys("Greg Wexley", ["Greg Wexley", "", "  "])
     assert plain == with_dupes
 
 

@@ -5,6 +5,7 @@ from pydantic import Field
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import EmailMetadata
+from cipher.schemas.content.layout import PageBlock
 
 
 class ExtractionContentFormat(StrEnum):
@@ -27,8 +28,9 @@ class TextExtractor(StrEnum):
 class OcrEngine(StrEnum):
     """Which OCR model `cipher ocr` reads pages with (see docs/running-analytics.md, "OCR").
 
-    `jina` is jina-ocr-v1 on the GPU (pyvllm's `ocr` vLLM server); `indra` is Datalab's Indra OCR,
-    run in-process on CPU with no server.
+    `indra` (default) is Datalab's Indra OCR, run in-process on CPU with no server; it also reports where
+    each text block sits (`ExtractedText.layout`). `jina` is jina-ocr-v1 on the GPU (pyvllm's `ocr` vLLM
+    server): slightly more accurate (1.6% vs 3.2% character errors on Russian print), text only.
     """
 
     JINA = "jina"
@@ -81,6 +83,10 @@ class ExtractedTextBase(BaseModel):
     content_corrected_by: str | None = Field(default=None, description="User who last corrected the text")
     corrected_ranges: list[tuple[int, int]] | None = Field(
         default=None, description="`[start, end)` stretches of `content` a person wrote (zero-width: a deletion)"
+    )
+    layout: list[PageBlock] | None = Field(
+        default=None,
+        description="Text blocks with their boxes on OCR'd pages (pages with a text layer get theirs from the file)",
     )
 
     def source_tags(self) -> list[str]:

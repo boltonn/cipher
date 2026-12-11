@@ -159,6 +159,7 @@ def step_requirements(step_type: str, parameters: dict[str, Any]) -> StepRequire
         EnrichmentType.SIGNATURE_EXTRACTION.value,
         EnrichmentType.TEXT_SUMMARIZATION.value,
         EnrichmentType.TRANSLATION.value,
+        EnrichmentType.IDENTITY_DOCUMENT.value,
     }
     match step_type:
         case EnrichmentType.ENTITY_EXTRACTION.value:

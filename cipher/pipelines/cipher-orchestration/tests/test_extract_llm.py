@@ -170,18 +170,18 @@ async def test_a_batch_failing_whole_requeues_it_and_stops(monkeypatch):
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("Sender", ("cathi bolton", "cathi@example.com")),
-        ("we", ("cathi bolton", "cathi@example.com")),
+        ("Sender", ("priya wexley", "priya@example.com")),
+        ("we", ("priya wexley", "priya@example.com")),
         ("Recipient", (None, None)),
         ("You", (None, None)),
-        ("Cathi", ("Cathi", None)),
+        ("Priya", ("Priya", None)),
     ],
 )
 def test_stand_in_participants_become_the_author_or_nobody(name, expected):
     from cipher.orchestration.extract_events import _llm_participant_identity
     from cipher.schemas.content.email import EmailAddress
 
-    author = EmailAddress(name="cathi bolton", value="cathi@example.com")
+    author = EmailAddress(name="priya wexley", value="priya@example.com")
     assert _llm_participant_identity(name, author) == expected
 
 

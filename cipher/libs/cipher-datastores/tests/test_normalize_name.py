@@ -6,9 +6,9 @@ from cipher.datastores.postgres.utils import normalize_name, trim_name_span
 @pytest.mark.parametrize(
     "variants",
     [
-        ["Nick Bolton", "Nick Bolton's", "nick bolton’s", '"Nick Bolton"', "«Nick Bolton»", "'Nick Bolton'"],
+        ["Greg Wexley", "Greg Wexley's", "greg wexley’s", '"Greg Wexley"', "«Greg Wexley»", "'Greg Wexley'"],
         ["Roku, Inc.", "roku inc", "Roku Inc"],
-        ["E. F. Bolton", "E.F. Bolton", "e f bolton", "EF Bolton"],
+        ["T. F. Wexley", "T.F. Wexley", "t f wexley", "TF Wexley"],
         ["O’Reilly", "O'Reilly", "O`Reilly"],
         ["Asia-Pacific", "Asia Pacific", "Asia–Pacific"],
         ["7-Eleven", "7‐Eleven"],
@@ -16,11 +16,11 @@ from cipher.datastores.postgres.utils import normalize_name, trim_name_span
         ["Indigo® Mastercard®", "Indigo Mastercard"],
         ["Simon&Schuster", "Simon & Schuster"],
         ["Acme Inc.'s", "Acme Inc", "Acme", "The Acme Corporation"],
-        ["Adaire (no reply)", "Adaire", "Adaire - Do Not Reply"],
+        ["Corvana (no reply)", "Corvana", "Corvana - Do Not Reply"],
         ["ООО «Балтийская Логистика»", "Балтийская Логистика"],
-        ["Strosser, Stephen", "Stephen Strosser"],
-        ["Bolton, Nick E.", "Nick E Bolton"],
-        ["Mr. Bolton", "Bolton"],
+        ["Lindqvist, Peter", "Peter Lindqvist"],
+        ["Wexley, Greg E.", "Greg E Wexley"],
+        ["Mr. Wexley", "Wexley"],
         ["insuri\U000e001dfy", "Insurify", "insuri\U000e0050fy"],
         ["Optima Tax Relief឴឴", "Optima Tax Relief"],
     ],
@@ -29,14 +29,14 @@ def test_formatting_variants_share_a_name_group(variants):
     assert len({normalize_name(v) for v in variants}) == 1
 
 
-@pytest.mark.parametrize("name", ["Ник Болтон", "王小明", "O'Neil", "Nick B", "Inc", "The", "Smith & Co", "Mr"])
+@pytest.mark.parametrize("name", ["Ник Уэксли", "王小明", "O'Neil", "Greg W", "Inc", "The", "Smith & Co", "Mr"])
 def test_distinct_names_keep_their_letters(name):
     assert normalize_name(name).replace("'", "").replace(" ", "") == name.casefold().replace("'", "").replace(" ", "")
 
 
 @pytest.mark.parametrize(
     ("surface", "kept"),
-    [("Nick Bolton's", "Nick Bolton"), ('"Acme Inc."', "Acme Inc."), ("«Ник»", "Ник"), ("Nick B.", "Nick B.")],
+    [("Greg Wexley's", "Greg Wexley"), ('"Acme Inc."', "Acme Inc."), ("«Ник»", "Ник"), ("Greg W.", "Greg W.")],
 )
 def test_trim_name_span_keeps_the_name_as_written(surface, kept):
     start, end = trim_name_span(surface)
@@ -45,9 +45,7 @@ def test_trim_name_span_keeps_the_name_as_written(surface, kept):
 
 def test_line_breaks_are_word_breaks():
     """A name or address split over lines keeps its words apart."""
-    assert (
-        normalize_name("3141 Chestnut Street\n\nPhiladelphia, PA 19104") == "3141 chestnut street philadelphia pa 19104"
-    )
+    assert normalize_name("4820 Walnut Street\n\nPittsburgh, PA 15213") == "4820 walnut street pittsburgh pa 15213"
     assert normalize_name("Acme\tCorp") == normalize_name("Acme Corp")
 
 

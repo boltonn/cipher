@@ -44,6 +44,19 @@ def test_registered_packs_load_and_render(task):
 
 
 def test_registry_covers_expected_tasks():
-    from pyprompt.prompts.registry import COLUMNS, EXTRACT, SIGNATURE, SUMMARIZE, TRANSLATE
+    from pyprompt.prompts.registry import COLUMNS, EXTRACT, IDENTITY_DOCUMENT, SIGNATURE, SUMMARIZE, TRANSLATE
 
-    assert set(REGISTRY) == {COLUMNS, ENTITIES, EVENTS, EXTRACT, SIGNATURE, SUMMARIZE, TRANSLATE}
+    assert set(REGISTRY) == {COLUMNS, ENTITIES, EVENTS, EXTRACT, IDENTITY_DOCUMENT, SIGNATURE, SUMMARIZE, TRANSLATE}
+
+
+def test_cut_off_not_a_document_is_kept():
+    """Whitespace padding after `is_identity_document: false` still answers the question."""
+    import pytest
+    from pyprompt.errors import StructuredOutputError
+    from pyprompt.runner import _complete_prefix
+    from pyprompt.schemas import LlmIdentityDocument
+
+    with pytest.raises(StructuredOutputError) as caught:
+        _complete_prefix(LlmIdentityDocument, '{\n  "is_identity_document": false\n' + "  \n" * 50)
+    assert caught.value.partial == {"is_identity_document": False}
+    assert LlmIdentityDocument.not_a_document().is_identity_document is False

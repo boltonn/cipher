@@ -1,0 +1,110 @@
+{
+  "selector_type": "driving_licence",
+  "priority": 60,
+  "base_confidence": 0.4,
+  "max_confidence": 0.95,
+  "normalizer": "driving_licence",
+  "validator": "driving_licence",
+  "patterns": [
+    {
+      "name": "letter_digits",
+      "regex": "(?<![\\w-])[A-Z]{1,2}[ \\t-]?\\d{4,14}(?![\\w-])",
+      "requires_context": true
+    },
+    {
+      "name": "digits",
+      "regex": "(?<![\\w-])\\d{6,14}(?![\\w-])",
+      "requires_context": true,
+      "base_confidence": 0.3
+    },
+    {
+      "name": "grouped",
+      "regex": "(?<![\\w-])[A-Z0-9]{3,5}(?:[ -][A-Z0-9]{3,5}){2,3}(?![\\w-])",
+      "requires_context": true
+    }
+  ],
+  "context": {
+    "window_before": 40,
+    "window_after": 8,
+    "terms": {
+      "en": [
+        {
+          "term": "driver license",
+          "weight": 0.4
+        },
+        {
+          "term": "driver's license",
+          "weight": 0.4
+        },
+        {
+          "term": "drivers license",
+          "weight": 0.4
+        },
+        {
+          "term": "driving licence",
+          "weight": 0.4
+        },
+        {
+          "term": "dl no",
+          "weight": 0.4
+        },
+        {
+          "term": "dl#",
+          "weight": 0.4
+        },
+        {
+          "term": "license no",
+          "weight": 0.25
+        },
+        {
+          "term": "licence number",
+          "weight": 0.3
+        }
+      ],
+      "ru": [
+        {
+          "term": "водительское удостоверение",
+          "weight": 0.4
+        },
+        {
+          "term": "в/у",
+          "weight": 0.35
+        }
+      ],
+      "uk": [
+        {
+          "term": "посвідчення водія",
+          "weight": 0.4
+        }
+      ],
+      "fr": [
+        {
+          "term": "permis de conduire",
+          "weight": 0.4
+        }
+      ],
+      "es": [
+        {
+          "term": "licencia de conducir",
+          "weight": 0.4
+        },
+        {
+          "term": "permiso de conducción",
+          "weight": 0.4
+        }
+      ],
+      "zh": [
+        {
+          "term": "驾驶证",
+          "weight": 0.4
+        }
+      ],
+      "fa": [
+        {
+          "term": "گواهینامه",
+          "weight": 0.35
+        }
+      ]
+    }
+  }
+}

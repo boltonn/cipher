@@ -1,0 +1,20 @@
+{
+  "base_confidence": 0.4,
+  "validator": "national_id_us",
+  "patterns": [
+    {"name": "ssn_dashed", "regex": "(?<![\\d-])\\d{3}-\\d{2}-\\d{4}(?![\\d-])", "subtype": "us_ssn", "base_confidence": 0.5},
+    {"name": "ssn_spaced", "regex": "(?<![\\d])\\d{3}[ \\t]\\d{2}[ \\t]\\d{4}(?![\\d])", "subtype": "us_ssn", "requires_context": true},
+    {"name": "ssn_bare", "regex": "(?<![\\d])\\d{9}(?![\\d])", "subtype": "us_ssn", "requires_context": true}
+  ],
+  "context": {
+    "window_before": 60,
+    "terms": {
+      "en": [
+        {"term": "social security", "weight": 0.45},
+        {"term": "ssn", "weight": 0.45},
+        {"term": "soc sec", "weight": 0.4},
+        {"term": "ss#", "weight": 0.4}
+      ]
+    }
+  }
+}

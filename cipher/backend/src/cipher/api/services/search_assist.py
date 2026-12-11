@@ -114,14 +114,14 @@ _briefer = Agent(output_type=_Brief, instructions=_BRIEF_INSTRUCTIONS)
 async def _run[T](agent: Agent[None, T], prompt: str, output_type: type[T]) -> tuple[T, str]:
     """Run a one-shot structured call; local models get JSON-schema decoding instead of tool calls.
 
-    vLLM's Qwen tool-call parser can leak markup (`</summary> <parameter ...>`) into string fields;
-    constrained JSON output can't.
+    vLLM tool-call parsers can leak markup (`</summary> <parameter ...>`) into string fields; constrained
+    JSON output can't.
     """
     llm = resolve_llm_settings(settings.llm, None)
     model_settings = ModelSettings(temperature=0)
     output = output_type
     if llm.provider == LLMProvider.LOCAL:
-        # Thinking models (Qwen3) otherwise reason for seconds before a short structured reply.
+        # Thinking models otherwise reason for seconds before a short structured reply.
         model_settings["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
         output = NativeOutput(output_type)
     result = await agent.run(prompt, model=build_model(llm), model_settings=model_settings, output_type=output)
@@ -196,7 +196,7 @@ async def assist(
 
 
 def _spellings(name: str) -> list[str]:
-    """The name plus its given-name nickname forms: `nick bolton` -> also `nicholas bolton`."""
+    """The name plus its given-name nickname forms: `greg wexley` -> also `gregory wexley`."""
     first, _, rest = name.strip().partition(" ")
     return list(dict.fromkeys([name, *(f"{form} {rest}".strip() for form in canonical_forms(first))]))
 

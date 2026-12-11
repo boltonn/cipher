@@ -2,8 +2,6 @@
 
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
-import { motion, useMotionTemplate, useMotionValue } from "motion/react";
-import { useState } from "react";
 
 export type SearchBarAccent = "indigo" | "annotation";
 
@@ -15,11 +13,6 @@ const ACTIVE_CLASSES: Record<SearchBarAccent, string> = {
 const SPINNER_CLASSES: Record<SearchBarAccent, string> = {
   indigo: "text-primary",
   annotation: "text-annotation",
-};
-
-const SPOTLIGHT_COLOR: Record<SearchBarAccent, string> = {
-  indigo: "var(--primary)",
-  annotation: "var(--annotation)",
 };
 
 interface SearchBarShellProps {
@@ -36,15 +29,8 @@ interface SearchBarShellProps {
 
 /**
  * Shared compact (h-10, matches form `Input`) shell for every search bar in the app (Images, Faces,
- * Persons, Datasets). Bakes in the "active" glow state (loading/dragging)
- * and the same mouse-tracking radial spotlight the app's form `Input`
- * component shows on hover -- previously each page hand-rolled this
- * container and gradually diverged in padding, radius, and shadow.
- *
- * Structure mirrors Input: an outer layer paints the spotlight gradient,
- * a 1px inset inner layer paints the actual pill (solid background, icon,
- * content) on top -- so the spotlight only ever shows as a thin glowing
- * edge, never replacing the pill's own background.
+ * Persons, Datasets). Bakes in the "active" state (loading/dragging) -- previously each page
+ * hand-rolled this container and gradually diverged in padding, radius, and shadow.
  */
 export function SearchBarShell({
   isActive,
@@ -56,26 +42,9 @@ export function SearchBarShell({
   onDrop,
   className,
 }: SearchBarShellProps) {
-  const radius = 150;
-  const [visible, setVisible] = useState(false);
-  const mouseX = useMotionValue(0);
-  const mouseY = useMotionValue(0);
-
-  const handleMouseMove = ({ currentTarget, clientX, clientY }: React.MouseEvent<HTMLDivElement>) => {
-    const { left, top } = currentTarget.getBoundingClientRect();
-    mouseX.set(clientX - left);
-    mouseY.set(clientY - top);
-  };
-
   return (
-    <motion.div
-      onMouseMove={handleMouseMove}
-      onMouseEnter={() => setVisible(true)}
-      onMouseLeave={() => setVisible(false)}
-      style={{
-        background: useMotionTemplate`radial-gradient(${visible ? radius + "px" : "0px"} circle at ${mouseX}px ${mouseY}px, color-mix(in oklch, ${SPOTLIGHT_COLOR[accent]} 33%, transparent), transparent 70%)`,
-      }}
-      className={cn("group w-full rounded-lg p-px transition duration-300", className)}
+    <div
+      className={cn("group w-full rounded-lg p-px", className)}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -91,6 +60,6 @@ export function SearchBarShell({
         </div>
         {children}
       </div>
-    </motion.div>
+    </div>
   );
 }

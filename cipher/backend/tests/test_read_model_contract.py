@@ -225,9 +225,10 @@ async def test_entities(backends):
         await elasticsearch.owned_selectors(owners), key=key
     )
     named = await _named_dataset(session)
-    found = {r.id for r in await postgres.search_by_name(dataset_id=named, query="bolton", limit=10)}
+    surname = (await _top_person_name(session, named)).split()[-1]
+    found = {r.id for r in await postgres.search_by_name(dataset_id=named, query=surname, limit=10)}
     assert (
-        len(found & {r.id for r in await elasticsearch.search_by_name(dataset_id=named, query="bolton", limit=20)})
+        len(found & {r.id for r in await elasticsearch.search_by_name(dataset_id=named, query=surname, limit=20)})
         >= len(found) // 2
     )
 
@@ -246,7 +247,8 @@ async def test_mentions(backends):
         {"dataset_ids": [dataset_id], "provenance": "email_header"},
     ):
         await _same(pair, "list_mentions", request=MentionSearchParameters(limit=30, **params))
-    for params in ({}, {"exclude_source_tags": ["promotions", "spam"]}, {"has_resolution": True}, {"query": "bolton"}):
+    surname = (await _top_person_name(session, dataset_id)).split()[-1]
+    for params in ({}, {"exclude_source_tags": ["promotions", "spam"]}, {"has_resolution": True}, {"query": surname}):
         await _same(pair, "unresolved_name_group_page", dataset_ids=[dataset_id], limit=25, **params)
     await _same(pair, "names_for_entity", entity_id=top)
     names = [
@@ -260,7 +262,7 @@ async def test_mentions(backends):
             )
         ).all()
     ]
-    for name in [*names, "bolton", "no such name zz"]:
+    for name in [*names, surname, "no such name zz"]:
         await _same(pair, "name_group", name=name, dataset_id=None)
         await _same(pair, "name_group", name=name, dataset_id=dataset_id)
 
@@ -707,6 +709,16 @@ async def _named_dataset(session) -> str:
     return dataset_id
 
 
+async def _top_person_name(session, dataset_id: str) -> str:
+    """The dataset's most-mentioned two-word person name -- tests never hardcode names from real data."""
+    (name,) = await _one(
+        session,
+        f"SELECT normalized_value FROM mention WHERE dataset_id = '{dataset_id}' AND entity_type = 'PERSON' "
+        "AND normalized_value LIKE '% %' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
+    )
+    return name
+
+
 async def test_entity_dossier_and_organizations(backends):
     from cipher.schemas.graph.entity import RelatedEntitySearchParameters, RelatedEntitySort
     from cipher.schemas.graph.organization import OrganizationPeopleParameters, OrganizationPeopleSortField
@@ -778,7 +790,7 @@ async def test_mention_evidence_and_email_counts(backends):
         .all()
     )
     await _same(pair, "selector_evidence", selector_ids=selectors)
-    for name in ("nick bolton", "amazon"):
+    for name in (await _top_person_name(session, dataset_id), "amazon"):
         await _same(pair, "header_addresses_for_name", name=name, dataset_id=dataset_id)
     (sender,) = await _one(
         session,
@@ -812,7 +824,7 @@ async def test_chunk_filters(backends):
         {"entity_groups": [[entity_id]]},
         {"sent_from": [entity_id]},
         {"exclude_source_tags": ["promotions"]},
-        {"mention_values": ["bolton"]},
+        {"mention_values": [(await _top_person_name(session, dataset_id)).split()[-1]]},
         {"filetype_group": "email", "message_states": ["sent"]},
     ):
         query = RetrievalQuery(

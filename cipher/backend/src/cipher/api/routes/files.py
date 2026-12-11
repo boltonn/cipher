@@ -38,8 +38,9 @@ from cipher.schemas.content.email import (
     EmailMetadata,
 )
 from cipher.schemas.content.image import ImagePublic
+from cipher.schemas.content.layout import PageBlock
 from cipher.schemas.content.search import FileSummary
-from cipher.schemas.content.text_correction import TextCorrectionRequest, TextCorrectionSummary
+from cipher.schemas.content.text_correction import PageBlockBoxRequest, TextCorrectionRequest, TextCorrectionSummary
 from cipher.schemas.ingestion.file import File, FilesTagRequest
 from cipher.schemas.interaction.tag import TagSource
 
@@ -423,6 +424,9 @@ class FileText(BaseModel):
     is_content_corrected: bool = Field(default=False, description="An analyst corrected this text")
     content_corrected_by: str | None = Field(default=None, description="Who last corrected it")
     corrected_ranges: list[tuple[int, int]] = Field(default=[], description="Stretches of the text a person wrote")
+    layout: list[PageBlock] = Field(
+        default=[], description="OCR'd pages' text blocks with their boxes (engines that report positions)"
+    )
 
 
 @router.get(
@@ -461,6 +465,7 @@ async def get_file_text(
         is_content_corrected=extracted.is_content_corrected,
         content_corrected_by=extracted.content_corrected_by,
         corrected_ranges=extracted.corrected_ranges or [],
+        layout=extracted.layout or [],
     )
 
 
@@ -513,6 +518,36 @@ async def correct_file_text(
         running = ", ".join(step.value.replace("_", " ") for step in summary.running)
         raise HTTPException(status_code=409, detail=f"Not saved: {running} is running on this file; try again after")
     return summary
+
+
+@router.put(
+    "/{id}/text/blocks/{index}",
+    summary="Correct where an OCR text block sits",
+    response_model=PageBlock,
+    dependencies=[AdminOnly],
+)
+async def correct_block_box(
+    id: str,
+    index: int,
+    body: Annotated[PageBlockBoxRequest, Body(...)],
+    access: DatasetAccessDep,
+    datastore: FileDatastoreDep,
+    extracted_text_datastore: ExtractedTextDatastoreDep,
+) -> PageBlock:
+    """Admin: move or resize OCR block `index` (in `GET /files/{id}/text`'s `layout`) on every copy of the content.
+
+    Its lines move with it; the English drawn over the file is rebuilt in the new place.
+    """
+    from cipher.orchestration.correct_text import correct_block_box as move
+
+    await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    session = extracted_text_datastore.session
+    try:
+        block = await move(session, file_id=id, index=index, box=body.box)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    await session.commit()
+    return block
 
 
 # Caps the rows returned per sheet regardless of how large the underlying table

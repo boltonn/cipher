@@ -107,7 +107,7 @@ def _sort_clause(sort_by: ChunkSortField, sort_order: str) -> list[dict] | None:
 
 
 def _bm25_text_query(query: str) -> dict:
-    """BM25 match against a chunk's own text, or its file's title on the file's first chunk (`chunk_index` 0) only.
+    """BM25 match against a chunk's text, its English (`text_translated`), or its file's title (first chunk only).
 
     `title` is denormalized identically onto every chunk of a file (for
     display), so matching it the same way as `text` would make a title match
@@ -120,6 +120,7 @@ def _bm25_text_query(query: str) -> dict:
         "bool": {
             "should": [
                 {"match": {"text": query}},
+                {"match": {"text_translated": query}},
                 {"bool": {"must": [{"match": {"title": query}}, {"term": {"chunk_index": 0}}]}},
             ],
             "minimum_should_match": 1,
@@ -153,7 +154,7 @@ def _knn_clause(
 # The `text`/`title` highlight clause both BM25-backed searches attach --
 # fragments come back with the matched terms wrapped in these tags, which
 # `_matched_terms` then extracts so callers get bare words/phrases.
-_HIGHLIGHT_CLAUSE = {"fields": {"text": {}, "title": {}}}
+_HIGHLIGHT_CLAUSE = {"fields": {"text": {}, "text_translated": {}, "title": {}}}
 _HIGHLIGHT_TAG_RE = re.compile(r"<em>(.*?)</em>")
 
 

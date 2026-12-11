@@ -23,6 +23,10 @@ _RTL_WORD_RE = re.compile(r"[\u0590-\u05FF\u0600-\u065F\u066E-\u06EF\u06FA-\u08F
 # A page with at least this many right-to-left words, this share of them stored left to right, is unreadable.
 MIN_RTL_WORDS = 10
 MAX_REVERSED_RTL_SHARE = 0.2
+# A text layer from a font with no character map reads as symbols (`!! # $ %`): under this share of its
+# non-space characters are letters or digits (real pages, tables included, measure 0.6 and up).
+MIN_ALNUM_SHARE = 0.5
+MIN_INK_CHARS = 100
 # pdfium is not thread-safe; page rendering runs in worker threads.
 _PDFIUM_LOCK = threading.Lock()
 
@@ -89,8 +93,31 @@ def reversed_rtl_share(textpage: pdfium.PdfTextPage) -> tuple[int, float]:
     return total, reversed_words / total if total else 0.0
 
 
+def swapped_lam_alef(textpage: pdfium.PdfTextPage) -> int:
+    """How many lam-alef ligatures the text layer spells alef-lam (`العالجية` for `العلاجية`).
+
+    Both letters of a ligature come from one glyph, so they share a box; a real alef-lam is two glyphs.
+    """
+    text = textpage.get_text_range()
+    if len(text) != textpage.count_chars():
+        return 0
+    return sum(
+        textpage.get_charbox(match.start()) == textpage.get_charbox(match.start() + 1)
+        for match in re.finditer("\u0627\u0644", text)
+    )
+
+
+def is_garbled(text: str) -> bool:
+    """Whether a page's text layer is glyph codes rather than words (a font with no character map)."""
+    ink = [char for char in text if not char.isspace()]
+    return len(ink) >= MIN_INK_CHARS and sum(char.isalnum() for char in ink) / len(ink) < MIN_ALNUM_SHARE
+
+
 def unreadable_pages(source: Source, min_chars: int = DEFAULT_MIN_CHARS) -> list[int]:
-    """1-indexed PDF pages worth OCR: a (near) empty text layer, or right-to-left text stored backwards.
+    """1-indexed PDF pages worth OCR: an unusable text layer.
+
+    That is a (near) empty or garbled layer, right-to-left words stored backwards, or lam-alef ligatures
+    spelled alef-lam.
 
     Reading the text layer is milliseconds per page, so this runs before any
     rendering or model call. Non-PDF sources are all image, so every frame counts.
@@ -103,11 +130,13 @@ def unreadable_pages(source: Source, min_chars: int = DEFAULT_MIN_CHARS) -> list
         try:
             for index, page in enumerate(pdf, start=1):
                 textpage = page.get_textpage()
-                if len(_WORD_CHAR_RE.findall(textpage.get_text_range())) < min_chars:
+                text = textpage.get_text_range()
+                if len(_WORD_CHAR_RE.findall(text)) < min_chars or is_garbled(text):
                     pages.append(index)
                     continue
                 rtl_words, reversed_share = reversed_rtl_share(textpage)
-                if rtl_words >= MIN_RTL_WORDS and reversed_share >= MAX_REVERSED_RTL_SHARE:
+                letters_backwards = rtl_words >= MIN_RTL_WORDS and reversed_share >= MAX_REVERSED_RTL_SHARE
+                if letters_backwards or swapped_lam_alef(textpage):
                     pages.append(index)
         finally:
             pdf.close()

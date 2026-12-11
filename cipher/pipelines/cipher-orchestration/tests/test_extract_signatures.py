@@ -43,29 +43,29 @@ def test_candidate_is_the_tail_with_the_cues_that_fired():
 
 
 def test_a_sign_off_with_nothing_to_learn_is_skipped():
-    """'Thanks, Nick' names the sender but says nothing new -- no organization, no selector."""
-    body = "Sounds good, see you Tuesday.\n\nThanks,\nNick Bolton\n"
-    assert find_candidate(body, sender_name="Nick Bolton", sender_address="nbolton04@gmail.com") is None
+    """'Thanks, Greg' names the sender but says nothing new -- no organization, no selector."""
+    body = "Sounds good, see you Tuesday.\n\nThanks,\nGreg Wexley\n"
+    assert find_candidate(body, sender_name="Greg Wexley", sender_address="gwexley04@gmail.com") is None
 
 
 def test_the_senders_own_address_is_not_new():
     """An email address in the tail only counts as a payload when it isn't the sender's."""
-    body = "Thanks,\nNick Bolton\nnbolton04@gmail.com\n"
-    assert find_candidate(body, sender_name="Nick Bolton", sender_address="nbolton04@gmail.com") is None
+    body = "Thanks,\nGreg Wexley\ngwexley04@gmail.com\n"
+    assert find_candidate(body, sender_name="Greg Wexley", sender_address="gwexley04@gmail.com") is None
 
 
 def test_no_cue_no_candidate():
     """A note with no farewell, no sender name and no NER hits is never sent to the model."""
     body = "Stop being a narcissist.\nYou've had over 3 months.\n"
-    assert find_candidate(body, sender_name="Megan Flick", sender_address="megan.e.flick@gmail.com") is None
+    assert find_candidate(body, sender_name="Diane Moyer", sender_address="diane.k.moyer@gmail.com") is None
 
 
 def test_ner_person_and_org_are_a_signer_and_a_payload():
     """No farewell and an unmatched header name: an NER person (signer) and organization (payload) suffice."""
-    body = "See attached.\n\nDonte Booker\nOffice Coordinator, Idylwood Towers\n"
-    spans = [(EntityType.PERSON, body.index("Donte")), (EntityType.ORGANIZATION, body.index("Idylwood"))]
+    body = "See attached.\n\nTerrell Hooper\nOffice Coordinator, Maplecrest Towers\n"
+    spans = [(EntityType.PERSON, body.index("Terrell")), (EntityType.ORGANIZATION, body.index("Maplecrest"))]
     candidate = find_candidate(
-        body, sender_name="Idylwood Towers", sender_address="notify@buildinglink.com", ner_spans=spans
+        body, sender_name="Maplecrest Towers", sender_address="notify@buildinglink.com", ner_spans=spans
     )
     assert candidate is not None and set(candidate.cues) == {Cue.NER_PERSON, Cue.NER_ORGANIZATION}
 
@@ -110,7 +110,7 @@ def test_quoted_replies_are_cut_in_several_languages():
     """English and German reply markers end the sender's text."""
     body = "Sounds good.\n\nOn Tue, Jan 3, 2023 at 9:00 AM Rosa Lindqvist wrote:\n> Rosa Lindqvist\n> Halcyon Maritime Group\n"
     assert authored_text(body).strip() == "Sounds good."
-    german = "Passt.\n\nAm 03.03.2025 um 09:00 schrieb Jonas Becker <j@x.de>:\n> Jonas Becker\n"
+    german = "Passt.\n\nAm 03.03.2025 um 09:00 schrieb Lukas Hoffmann <j@x.de>:\n> Lukas Hoffmann\n"
     assert authored_text(german).strip() == "Passt."
 
 
@@ -138,24 +138,24 @@ def test_organization_signers_are_not_people():
 
 
 def test_a_bare_domain_is_not_an_organization_name():
-    """`fourthbrain.ai` is the website; the named company stays."""
-    body = "Thanks\n\nMolly Larkin\nDirector of Operations\nFourthBrain\nfourthbrain.ai\n"
-    candidate = find_candidate(body, sender_name="Molly Larkin")
-    reading = _reading(person_name="Molly Larkin", organizations=["fourthbrain.ai", "FourthBrain"])
-    assert [u.text for u in ground(candidate, reading, sender_name="Molly Larkin").units] == ["FourthBrain"]
+    """`brightpath.ai` is the website; the named company stays."""
+    body = "Thanks\n\nTessa Morrow\nDirector of Operations\nBrightPath\nbrightpath.ai\n"
+    candidate = find_candidate(body, sender_name="Tessa Morrow")
+    reading = _reading(person_name="Tessa Morrow", organizations=["brightpath.ai", "BrightPath"])
+    assert [u.text for u in ground(candidate, reading, sender_name="Tessa Morrow").units] == ["BrightPath"]
 
 
 def test_signer_is_the_sender_by_address_even_with_a_nickname_header():
-    """`Nick B <nbolton04@gmail.com>` signs as `Nicholas C. Bolton`: the address spells him."""
+    """`Greg W <gwexley04@gmail.com>` signs as `Gregory C. Wexley`: the address spells him."""
 
     def agree(name, address):
-        return signer_agreement("Nicholas C. Bolton", sender_name=name, sender_address=address)
+        return signer_agreement("Gregory C. Wexley", sender_name=name, sender_address=address)
 
-    assert agree("Nick B", "nbolton04@gmail.com") == SignerAgreement.MATCH
-    assert agree("Coach N", "nick.bolton@acme.com") == SignerAgreement.MATCH
-    assert agree("Nick Bolton", "bolton213@yahoo.com") == SignerAgreement.MATCH
-    assert agree("NB", "nb@acme.com") == SignerAgreement.NEUTRAL
-    assert agree("Edmond Bolton", "efbolton@x.net") == SignerAgreement.CONFLICT
+    assert agree("Greg W", "gwexley04@gmail.com") == SignerAgreement.MATCH
+    assert agree("Coach G", "greg.wexley@acme.com") == SignerAgreement.MATCH
+    assert agree("Greg Wexley", "wexley213@yahoo.com") == SignerAgreement.MATCH
+    assert agree("GW", "gw@acme.com") == SignerAgreement.NEUTRAL
+    assert agree("Theodore Wexley", "tfwexley@x.net") == SignerAgreement.CONFLICT
     assert agree("Jane Smith", "jsmith@acme.com") == SignerAgreement.CONFLICT
 
 
@@ -164,6 +164,6 @@ def test_a_cross_script_name_mismatch_is_not_a_conflict():
     assert signer_agreement("田中 健二", sender_name="Kenji Tanaka", sender_address="k@tokai-kaiun.co.jp") == (
         SignerAgreement.NEUTRAL
     )
-    assert signer_agreement("Edmond Bolton", sender_name="Nicholas Bolton", sender_address=None) == (
+    assert signer_agreement("Theodore Wexley", sender_name="Gregory Wexley", sender_address=None) == (
         SignerAgreement.CONFLICT
     )

@@ -53,7 +53,7 @@ def _tar(path: Path, members: list[tuple[str, bytes]], mode: str = "w:gz", links
 def test_member_names_are_normalized() -> None:
     assert normalize_member_name("../../etc/passwd") == "etc/passwd"
     assert normalize_member_name("/abs/x.txt") == "abs/x.txt"
-    assert normalize_member_name("C:\\Users\\nick\\a.txt") == "Users/nick/a.txt"
+    assert normalize_member_name("C:\\Users\\greg\\a.txt") == "Users/greg/a.txt"
     assert normalize_member_name("a/./b\x00/c") == "a/b/c"
     assert normalize_member_name("../..") == ""
 

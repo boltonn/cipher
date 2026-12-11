@@ -27,6 +27,7 @@ import {
   Database,
   GitMerge,
   HelpCircle,
+  IdCard,
   Info,
   Network,
   Share2,
@@ -37,6 +38,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { readHandoff } from "@/features/global-search/handoff";
 import { useState } from "react";
+import { IdentityDocumentsQueue } from "@/features/identity-documents/components/identity-documents-queue";
 import { EmailSignaturesQueue } from "@/features/email-signatures/components/email-signatures-queue";
 
 
@@ -141,6 +143,13 @@ export default function EntitiesPage() {
                   <PenLine size={13} />
                   Email signatures
                 </TabsTrigger>
+                <TabsTrigger
+                  value="identityDocuments"
+                  className="gap-1.5 px-3 text-xs"
+                >
+                  <IdCard size={13} />
+                  Identity documents
+                </TabsTrigger>
                 <TabsTrigger value="resolve" className="gap-1.5 px-3 text-xs">
                   <GitMerge size={13} />
                   Resolve
@@ -192,6 +201,10 @@ export default function EntitiesPage() {
               <EmailSignaturesQueue datasetIds={datasetIds} />
             </TabsContent>
 
+            <TabsContent value="identityDocuments">
+              <IdentityDocumentsQueue datasetIds={datasetIds} />
+            </TabsContent>
+
             <TabsContent value="resolve">
               <NameResolutionQueue
                 key={resolveFocus?.id ?? "all"}
@@ -241,6 +254,7 @@ type EntityTab =
   | "table"
   | "verify"
   | "emailSignatures"
+  | "identityDocuments"
   | "resolve";
 
 const TAB_EXPLAINERS: Record<EntityTab, { question: string; body: string }> = {
@@ -255,6 +269,10 @@ const TAB_EXPLAINERS: Record<EntityTab, { question: string; body: string }> = {
   emailSignatures: {
     question: "Who works where?",
     body: "Emails whose sender’s email signature was read: the person, their organization and units, role, address and contact details, and the relationships proposed between them. Fix the labels in the text, then accept, correct or reject each relationship — or add one it missed.",
+  },
+  identityDocuments: {
+    question: "Whose documents are these?",
+    body: "Passports, identity cards, visas and driving licences read from the datasets’ images and PDFs. Amber values were read by machine — the MRZ (with its check digits) or the model reading the printed page. Correct a field and the next resolution matches the corrected name, number and date of birth; mark a false find “not an identity document”.",
   },
   resolve: {
     question: "Which entity is this name?",

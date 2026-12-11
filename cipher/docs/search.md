@@ -194,7 +194,7 @@ so it is access-gated. Several datasets merge in the API (counts sum, top lists 
 **Salience, not frequency.** Counted over raw files, bulk mail dominates "key people" (Medium, Quora,
 Google). So people and organizations are counted over **non-bulk files only**: files without
 `promotions` / `updates` / `social` / `forums` source tags or the `spam` state. A dataset with no source
-categories falls back to all files. Unresolved spellings ("Nick", "Nick B") appear as separate rows,
+categories falls back to all files. Unresolved spellings ("Greg", "Greg W") appear as separate rows,
 which is a resolution backlog linked to the Resolve tab, not merged here.
 
 ## 8. Search records

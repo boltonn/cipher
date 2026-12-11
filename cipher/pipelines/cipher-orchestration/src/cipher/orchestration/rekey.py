@@ -7,7 +7,7 @@ thing stop meeting. Three parts, each idempotent (a re-run finds nothing to chan
 
 * **names** -- `normalize_name` (`cipher.datastores.postgres.utils`): re-keys name
   mentions, entity display keys and name-group resolutions, and trims quotes / a
-  possessive off extracted name spans (`"Nick Bolton's"` -> `Nick Bolton`). Name-group
+  possessive off extracted name spans (`"Greg Wexley's"` -> `Greg Wexley`). Name-group
   resolutions that now collide keep the decided one (confirmed, then rejected, then the
   best-scoring pending). Follow with `resolve-entities`, whose same-names step folds
   auto-created duplicates the old keys made.
@@ -40,10 +40,12 @@ from cipher.datastores.postgres.repositories.entity_name_key import (
     EntityKeyInput,
     PostgresEntityNameKeyRepository,
 )
+from cipher.datastores.postgres.repositories.name_group import refresh_name_groups
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.mention import MentionTable
+from cipher.datastores.postgres.tables.name_group import NameGroupTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.utils import normalize_name, trim_name_span
 from cipher.schemas.graph.ontology import EntitySource, EntityType, SelectorType
@@ -440,7 +442,45 @@ def _retype(file_typer: "FileTyper", row) -> dict:  # noqa: ANN001 -- a selected
     return {key: value for key, value in fresh.items() if getattr(row, key) != value}
 
 
-REKEY_PARTS = ("names", "name_keys", "selectors")
+async def rekey_name_groups(
+    session: "AsyncSession", *, dataset_id: str | None = None, dry_run: bool = False
+) -> dict[str, int]:
+    """Recount every name group (the Resolve queue's precounted rows) from its mentions."""
+    keys = (
+        select(MentionTable.dataset_id, MentionTable.normalized_value)
+        .where(
+            MentionTable.entity_id.is_(None),
+            MentionTable.entity_attribute == "name",
+            MentionTable.normalized_value.is_not(None),
+            MentionTable.dataset_id.is_not(None),
+            *([MentionTable.dataset_id == dataset_id] if dataset_id else []),
+        )
+        .distinct()
+    )
+    if dry_run:
+        return {"name_groups": (await session.execute(select(func.count()).select_from(keys.subquery()))).scalar_one()}
+    await session.execute(
+        text(
+            "INSERT INTO name_group (dataset_id, normalized_value) SELECT DISTINCT dataset_id, normalized_value "
+            "FROM mention WHERE entity_id IS NULL AND entity_attribute = 'name' AND normalized_value IS NOT NULL "
+            "AND dataset_id IS NOT NULL AND (CAST(:dataset_id AS text) IS NULL OR dataset_id = :dataset_id) "
+            "ON CONFLICT (dataset_id, normalized_value) DO NOTHING"
+        ),
+        {"dataset_id": dataset_id},
+    )
+    await session.execute(
+        update(NameGroupTable)
+        .where(*([NameGroupTable.dataset_id == dataset_id] if dataset_id else []))
+        .values(is_stale=True, date_marked=func.clock_timestamp())
+    )
+    await session.commit()
+    dataset_ids = list(
+        (await session.execute(select(NameGroupTable.dataset_id).where(NameGroupTable.is_stale).distinct())).scalars()
+    )
+    return {"name_groups": await refresh_name_groups(session, dataset_ids=dataset_ids)}
+
+
+REKEY_PARTS = ("names", "name_groups", "name_keys", "selectors")
 REKEY_OPT_IN_PARTS = ("filetypes",)
 
 
@@ -456,6 +496,8 @@ async def rekey_workflow(
     out: dict[str, dict[str, int]] = {}
     if "names" in parts:
         out["names"] = await rekey_names(session, dataset_id=dataset_id, dry_run=dry_run)
+    if "name_groups" in parts:
+        out["name_groups"] = await rekey_name_groups(session, dataset_id=dataset_id, dry_run=dry_run)
     if "name_keys" in parts:
         out["name_keys"] = await rekey_name_keys(session, dataset_id=dataset_id, purge=purge_name_keys, dry_run=dry_run)
     if "selectors" in parts:

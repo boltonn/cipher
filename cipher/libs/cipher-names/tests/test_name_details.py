@@ -7,15 +7,15 @@ from cipher.names.compare import Level
 @pytest.mark.parametrize(
     ("a", "b", "level"),
     [
-        ("EF Bolton", "Edmond F Bolton", Level.EXACT),
-        ("Austin C Wells", "Austin D Wells", Level.CONFLICT),
-        ("Nick C Bolton", "Nicholas C Bolton", Level.EXACT),
+        ("TF Wexley", "Theodore F Wexley", Level.EXACT),
+        ("Owen C Tolliver", "Owen D Tolliver", Level.CONFLICT),
+        ("Greg C Wexley", "Gregory C Wexley", Level.EXACT),
         ("Donald Trump Jr", "Donald Trump", Level.MODERATE),
         ("Donald Trump Jr", "Donald Trump Sr", Level.CONFLICT),
         ("Ivan Petrovich Sidorov", "Ivan Sergeyevich Sidorov", Level.CONFLICT),
         ("Ivan Petrovich Sidorov", "Ivan Sidorov", Level.EXACT),
-        ("Mr. Bolton", "Nick Bolton", Level.MODERATE),
-        ("Mr. Bolton", "Ms. Bolton", Level.CONFLICT),
+        ("Mr. Wexley", "Greg Wexley", Level.MODERATE),
+        ("Mr. Wexley", "Ms. Wexley", Level.CONFLICT),
         ("Mary Smith-Jones", "Mary Smith", Level.STRONG),
     ],
 )
@@ -24,18 +24,18 @@ def test_name_details(a, b, level):
 
 
 def test_lone_word_is_a_surname_when_the_data_says_so():
-    assert compare_names("Bolton", "Nick Bolton").level == Level.NONE
-    assert compare_names("Bolton", "Nick Bolton", surname_words=frozenset({"bolton"})).level == Level.MODERATE
+    assert compare_names("Wexley", "Greg Wexley").level == Level.NONE
+    assert compare_names("Wexley", "Greg Wexley", surname_words=frozenset({"wexley"})).level == Level.MODERATE
 
 
 @pytest.mark.parametrize(
     ("name", "given", "patronymic", "surname"),
     [
-        ("EF Bolton", ("e",), None, "bolton"),
-        ("NICK BOLTON", ("nick",), None, "bolton"),
+        ("TF Wexley", ("t",), None, "wexley"),
+        ("GREG WEXLEY", ("greg",), None, "wexley"),
         ("Ahmed bin Khalid Al-Saud", ("ahmed",), "khalid", "saud"),
         ("Sidorov Ivan Petrovich", ("ivan",), "petrovich", "sidorov"),
-        ("Hans Dietrich Bolton", ("hans",), None, "bolton"),
+        ("Hans Dietrich Wexley", ("hans",), None, "wexley"),
     ],
 )
 def test_parse_shapes(name, given, patronymic, surname):

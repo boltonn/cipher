@@ -33,6 +33,7 @@ import {
   useDismissNameGroup,
   useDismissNameGroups,
   useResolveNameGroup,
+  useNameGroupFiles,
   useResolveNameGroups,
   useUnresolvedNameGroups,
 } from "@/features/entities/hooks/use-mentions";
@@ -47,6 +48,7 @@ import { cn } from "@/lib/utils";
 import {
   Building2,
   Check,
+  Files,
   HelpCircle,
   Loader2,
   MapPin,
@@ -364,6 +366,7 @@ function NameGroupCard({
   const create = useResolveNameGroup();
   const dismiss = useDismissNameGroup();
   const busy = decide.isPending || create.isPending || dismiss.isPending;
+  const [perFile, setPerFile] = useState(false);
   const suggestedType =
     (group.resolutions[0]?.entityType as EntityType | undefined) ??
     group.suggestedType;
@@ -397,9 +400,26 @@ function NameGroupCard({
             looks like {group.suggestedType}
           </span>
         )}
+        {group.fileCount > 1 && (
+          <button
+            type="button"
+            onClick={() => setPerFile((open) => !open)}
+            aria-expanded={perFile}
+            className={cn(
+              "ml-auto flex items-center gap-1 text-[11px] hover:text-foreground",
+              perFile ? "text-foreground" : "text-muted-foreground"
+            )}
+            title="Decide file by file -- for a name that may mean different people in different files"
+          >
+            <Files size={11} /> Decide per file
+          </button>
+        )}
         <Link
           href={mentionSearchHref(group.normalizedValue, datasetId)}
-          className="ml-auto flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+          className={cn(
+            "flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground",
+            group.fileCount > 1 ? "" : "ml-auto"
+          )}
           title="Open every mention of this name in its text -- fix spans or resolve one by one"
         >
           <TextSearch size={11} /> Review in text
@@ -436,7 +456,14 @@ function NameGroupCard({
         </>
       )}
 
+      {perFile && <NameGroupFiles group={group} onDecided={onDecided} />}
+
       <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+        {perFile && (
+          <span className="w-full text-[11px] text-muted-foreground">
+            For every remaining file at once:
+          </span>
+        )}
         <span className="text-[11px] text-muted-foreground">
           {group.resolutions.length ? "Or create a new" : "Create a new"}
         </span>
@@ -499,6 +526,159 @@ function NameGroupCard({
         </Button>
       </div>
     </li>
+  );
+}
+
+const FILES_PAGE_SIZE = 10;
+
+/**
+ * Per-file decisions for one name: each file says which entity the name means *there*. A first
+ * name like `Daniel` can be Daniel Park in one email and Daniel Smith in the next; full names
+ * already resolved in the file are offered first. Each choice touches only that file's mentions
+ * and is never applied to later files automatically.
+ */
+function NameGroupFiles({
+  group,
+  onDecided,
+}: {
+  group: UnresolvedNameGroup;
+  onDecided?: () => void;
+}) {
+  const [page, setPage] = useState(1);
+  const params = {
+    datasetId: group.datasetId,
+    normalizedValue: group.normalizedValue,
+    page,
+  };
+  const { data, isFetching, isLoading } = useNameGroupFiles(params, true);
+  const attach = useResolveNameGroup(onDecided);
+  const dismiss = useDismissNameGroup(onDecided);
+  const busy = attach.isPending || dismiss.isPending;
+  const suggested = group.resolutions.map((r) => ({
+    entityId: r.entityId,
+    displayName: r.entityName ?? r.entityId.slice(0, 8),
+    entityType: (r.entityType as EntityType | undefined) ?? "person",
+  }));
+
+  const resolveFile = (
+    fileId: string,
+    entityId: string,
+    entityType: EntityType
+  ) =>
+    attach.mutate({
+      datasetId: group.datasetId,
+      normalizedValue: group.normalizedValue,
+      entityType,
+      entityId,
+      fileIds: [fileId],
+    });
+
+  if (isLoading) {
+    return (
+      <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <Loader2 size={11} className="animate-spin" /> Loading files…
+      </p>
+    );
+  }
+  if (!data?.data.length) return null;
+
+  return (
+    <div className="mt-2 rounded-md border border-border/60 bg-muted/20 p-2">
+      <p className="text-[11px] text-muted-foreground">
+        Each choice applies to that file only. Full names already resolved in
+        a file are offered first.
+      </p>
+      <ul className="mt-1.5 divide-y divide-border/50">
+        {data.data.map((file) => {
+          const named = new Set(file.namedPeople.map((p) => p.entityId));
+          const others = suggested.filter((s) => !named.has(s.entityId));
+          return (
+            <li key={file.fileId} className="py-1.5">
+              <p className="flex items-center gap-2 text-[11px]">
+                <Link
+                  href={`/files/${file.fileId}`}
+                  className="truncate font-medium text-foreground hover:underline"
+                >
+                  {file.filename ?? file.fileId.slice(0, 8)}
+                </Link>
+                {file.mentionCount > 1 && (
+                  <span className="shrink-0 text-muted-foreground">
+                    {file.mentionCount} mentions
+                  </span>
+                )}
+              </p>
+              {file.context && (
+                <SampleContext
+                  context={file.context}
+                  names={[file.surface, group.surface]}
+                />
+              )}
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {file.namedPeople.map((p) => (
+                  <Button
+                    key={p.entityId}
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => resolveFile(file.fileId, p.entityId, "person")}
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    title="Named in full in this file"
+                  >
+                    <Check size={11} /> {p.displayName}
+                  </Button>
+                ))}
+                {others.map((s) => (
+                  <Button
+                    key={s.entityId}
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      resolveFile(file.fileId, s.entityId, s.entityType)
+                    }
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    {s.displayName}
+                  </Button>
+                ))}
+                <ResolveToExisting
+                  datasetId={group.datasetId}
+                  surface={group.surface}
+                  disabled={busy}
+                  label="Other…"
+                  onPick={(entityId, entityType) =>
+                    resolveFile(file.fileId, entityId, entityType)
+                  }
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() =>
+                    dismiss.mutate({
+                      datasetId: group.datasetId,
+                      normalizedValue: group.normalizedValue,
+                      fileIds: [file.fileId],
+                    })
+                  }
+                  className="ml-auto h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+                >
+                  <X size={11} /> Not an entity here
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {data.total > FILES_PAGE_SIZE && (
+        <Pagination
+          currentPage={page}
+          totalItems={data.total}
+          itemsPerPage={FILES_PAGE_SIZE}
+          onPageChange={setPage}
+          isLoading={isFetching}
+        />
+      )}
+    </div>
   );
 }
 

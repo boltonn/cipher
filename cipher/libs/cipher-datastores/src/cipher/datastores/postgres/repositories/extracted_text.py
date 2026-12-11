@@ -159,6 +159,7 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
                 "is_content_corrected": stmt.excluded.is_content_corrected,
                 "content_corrected_by": stmt.excluded.content_corrected_by,
                 "corrected_ranges": stmt.excluded.corrected_ranges,
+                "layout": stmt.excluded.layout,
             },
             where=ExtractedTextTable.is_content_corrected.is_(False),
         ).returning(ExtractedTextTable)

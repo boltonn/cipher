@@ -101,7 +101,7 @@ function mentionTypeLabel(value: MentionTypeValue) {
 
 /**
  * Label a span of extracted text: draw a new mention, move an existing one's
- * boundaries ("Nick B |" -> "Nick B"), retype it, and resolve it -- to the
+ * boundaries ("Greg W |" -> "Greg W"), retype it, and resolve it -- to the
  * resolver's suggestions, to whatever the same value already resolves to
  * elsewhere, to a searched entity, or to a new one. An unresolved mention can
  * resolve its whole name group at once.

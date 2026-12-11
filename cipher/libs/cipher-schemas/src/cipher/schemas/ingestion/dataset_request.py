@@ -16,6 +16,7 @@ from pydantic.alias_generators import to_camel
 
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.content.extraction import OcrEngine
+from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType
 from cipher.schemas.ingestion.file import ArchiveSandbox
@@ -83,8 +84,9 @@ class OcrParams(_AnalyticParams):
     """`cipher ocr`."""
 
     engine: OcrEngine = Field(
-        OcrEngine.JINA,
-        description="jina: jina-ocr-v1 on a GPU, best quality; indra: Indra OCR on CPU, fast on clean print",
+        OcrEngine.INDRA,
+        description="indra: Indra OCR on CPU, no server, and where each block sits (translated previews, "
+        "box corrections); jina: jina-ocr-v1 on a GPU, a little more accurate, text only",
     )
     all_images: bool = Field(False, description="Skip the CLIP text gate and OCR every image")
     clip_threshold: float = Field(0.5, ge=0.0, le=1.0, description="Text-gate score an image needs to be OCR'd")
@@ -123,6 +125,19 @@ class PlateDetectionParams(_AnalyticParams):
     """`cipher detect-plates`."""
 
     min_image_side: int = Field(64, ge=1, description="Skip images smaller than this (px)")
+
+
+class IdentityDocumentParams(_AnalyticParams):
+    """`cipher read-identity-documents`."""
+
+    clip_threshold: float = Field(
+        0.5,
+        ge=0.0,
+        le=1.0,
+        description="CLIP score that makes an image a candidate (an MRZ or document words always do)",
+    )
+    max_pages: int = Field(10, ge=1, description="PDF pages read per candidate PDF")
+    concurrency: int = Field(4, ge=1, le=64, description="Model calls in flight at once")
 
 
 class FaceMatchingParams(_AnalyticParams):
@@ -205,6 +220,11 @@ class LanguageDetectionParams(_AnalyticParams):
     """`cipher detect-language`."""
 
     filetype_groups: list[str] = _groups_field(EnrichmentType.LANGUAGE_DETECTION, "Filetype groups to detect")
+    detector: LanguageDetector = Field(
+        LanguageDetector.FASTTEXT,
+        description="fasttext: fastText lid.176, fast and rarely mistakes lists or code for a language; "
+        "lingua: the n-gram detector used before",
+    )
 
 
 class TranslationParams(_AnalyticParams):
@@ -224,6 +244,7 @@ ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
     EnrichmentType.FACE_MATCHING: FaceMatchingParams,
     EnrichmentType.FACE_CLUSTERING: FaceClusteringParams,
     EnrichmentType.PLATE_DETECTION: PlateDetectionParams,
+    EnrichmentType.IDENTITY_DOCUMENT: IdentityDocumentParams,
     EnrichmentType.SELECTOR_EXTRACTION: SelectorExtractionParams,
     EnrichmentType.ENTITY_EXTRACTION: EntityExtractionParams,
     EnrichmentType.EVENT_EXTRACTION: EventExtractionParams,
@@ -246,6 +267,7 @@ ANALYTIC_COMMANDS: dict[EnrichmentType, str] = {
     EnrichmentType.FACE_MATCHING: "match-faces",
     EnrichmentType.FACE_CLUSTERING: "cluster-faces",
     EnrichmentType.PLATE_DETECTION: "detect-plates",
+    EnrichmentType.IDENTITY_DOCUMENT: "read-identity-documents",
     EnrichmentType.CONTACT_EXTRACTION: "extract-contact-entities",
     EnrichmentType.SELECTOR_EXTRACTION: "extract-selectors",
     EnrichmentType.ENTITY_EXTRACTION: "extract-entities",

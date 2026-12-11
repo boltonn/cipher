@@ -1,7 +1,7 @@
 """Relayed senders: header name mentions keep only the poster's name.
 
-`"Alex Haag via FXA Sports" <mailer@leagueapps.com>` used to become the name mention
-"Alex Haag via FXA Sports" paired with the service's address. Now it is "Alex Haag" on
+`"Jamie Keller via Tidewater Sports" <mailer@leagueapps.com>` used to become the name mention
+"Jamie Keller via Tidewater Sports" paired with the service's address. Now it is "Jamie Keller" on
 `header.from.relayed` (so it no longer pairs with that address) with no address context.
 Same rule as `split_relayed_name`; relayed names that are themselves addresses are dropped.
 
