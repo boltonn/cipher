@@ -3,7 +3,7 @@
 import { facesService } from "@/features/faces/api";
 import { usePersonRepresentativeFaces } from "@/features/persons/hooks/use-persons";
 import { Person } from "@/features/persons/types";
-import { cn } from "@/lib/utils";
+import { cn, formatCalendarDate } from "@/lib/utils";
 import { BadgeCheck, Check, ScanFace, UserRound, UserRoundPen } from "lucide-react";
 import Link from "next/link";
 
@@ -52,7 +52,7 @@ function PersonPortrait({ person }: { person: Person }) {
 export function PersonCard({ person, isSelected, isSelectionActive, onToggleSelect }: PersonCardProps) {
   const isClustered = person.source === "faceClustering";
   const details = [
-    person.dateOfBirth && `Born ${new Date(person.dateOfBirth).toLocaleDateString()}`,
+    person.dateOfBirth && `Born ${formatCalendarDate(person.dateOfBirth)}`,
     person.sex && person.sex[0].toUpperCase() + person.sex.slice(1),
   ].filter(Boolean);
 

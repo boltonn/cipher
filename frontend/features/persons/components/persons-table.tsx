@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PersonAvatar } from "@/features/persons/components/person-avatar";
 import type { Person } from "@/features/persons/types";
 import type { GridSelection } from "@/hooks/use-grid-selection";
-import { cn, humanize } from "@/lib/utils";
+import { cn, humanize, formatCalendarDate } from "@/lib/utils";
 import { BadgeCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -77,7 +77,7 @@ export function PersonsTable({ persons, selection }: { persons: Person[]; select
                 </TableCell>
                 <TableCell className="text-muted-foreground">{aka}</TableCell>
                 <TableCell className="text-muted-foreground">
-                  {p.dateOfBirth ? new Date(p.dateOfBirth).toLocaleDateString() : "—"}
+                  {p.dateOfBirth ? formatCalendarDate(p.dateOfBirth) : "—"}
                 </TableCell>
                 <TableCell className="capitalize text-muted-foreground">{humanize(p.source)}</TableCell>
                 <TableCell>

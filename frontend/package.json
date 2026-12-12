@@ -100,5 +100,6 @@
   },
   "allowScripts": {
     "unrs-resolver": false
-  }
+  },
+  "packageManager": "pnpm@12.29.0"
 }

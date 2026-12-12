@@ -40,7 +40,7 @@ export function EntityDatasets({
 
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
-      <span className="mr-1 text-xs text-muted-foreground">In</span>
+      <span className="mr-1 text-xs text-muted-foreground">Datasets:</span>
       {datasetIds.map((datasetId) => (
         <DatasetChip
           key={datasetId}

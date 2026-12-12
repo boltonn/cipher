@@ -102,6 +102,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # pdf.js only fetches byte ranges when it can read these cross-origin (GET /files/{id}/view)
+    expose_headers=["Accept-Ranges", "Content-Range", "Content-Length", "Content-Disposition"],
 )
 
 # Every route runs with the caller's dataset access applied to its Postgres transactions

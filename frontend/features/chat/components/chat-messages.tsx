@@ -1,65 +1,35 @@
 "use client";
 
 import { Confirmation, ConfirmationRequest, ConfirmationTitle } from "@/components/ai-elements/confirmation";
-import {
-  Conversation,
-  ConversationContent,
-  ConversationEmptyState,
-  ConversationScrollButton,
-} from "@/components/ai-elements/conversation";
+import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Source, Sources, SourcesContent, SourcesTrigger } from "@/components/ai-elements/sources";
-import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput, type ToolPart } from "@/components/ai-elements/tool";
+import type { ToolPart } from "@/components/ai-elements/tool";
 import type { UIMessage, UIMessagePart, UIDataTypes, UITools } from "ai";
-import { SparklesIcon } from "lucide-react";
-import { AskUserCard, type AskUserInput } from "./ask-user-card";
-import { describeToolCall } from "../lib/tool-labels";
-import { summarizeToolPayload } from "../lib/summarize-tool-payload";
+import { ArrowUpRightIcon } from "lucide-react";
+import { AskUserCard, type AskUserAnswer, type AskUserInput } from "./ask-user-card";
+import { asCitationList } from "../lib/tool-output";
+import { AgentActivity, toolNameOf, type ActivityPart } from "./agent-activity";
+import { PlanCard, type PlanAnswer } from "./plan-card";
+import { CitedAnswer } from "./cited-answer";
 import { citationKey, type ChatCitation, type Relevance } from "../types";
-import { AssistantAvatar } from "./assistant-avatar";
 import { SearchSummary, type SearchRun } from "./search-summary";
 import { ChatMessageActions } from "./chat-message-actions";
 import { Citations } from "./citations";
-import { ThinkingIndicator } from "./thinking-indicator";
-
-/** A tool output is a citation list if it's a non-empty array of citation-shaped objects,
- * or an object carrying one under `citations` (e.g. `count_emails` totals + people). */
-function asCitationList(output: unknown): ChatCitation[] | null {
-  if (typeof output === "object" && output !== null && "citations" in output) {
-    return asCitationList(output.citations);
-  }
-  if (!Array.isArray(output) || output.length === 0) return null;
-  const first = output[0];
-  if (typeof first !== "object" || first === null) return null;
-  if (!("displayName" in first) || !("kind" in first)) return null;
-  return output as ChatCitation[];
-}
-
-/** A tool's output for its trace card. Citation lists (already shown as the message's
- * Sources) collapse to a count + names instead of their full JSON. */
-function summarizeToolOutput(output: unknown): unknown {
-  const citations = asCitationList(output);
-  if (!citations) return summarizeToolPayload(output);
-  const sources = citations.map((c) => c.displayName);
-  if (Array.isArray(output)) return { results: citations.length, sources };
-  const rest = Object.fromEntries(
-    Object.entries(output as Record<string, unknown>).filter(([key]) => key !== "citations")
-  );
-  return { ...(summarizeToolPayload(rest) as object), results: citations.length, sources };
-}
 
 interface ChatMessagesProps {
   messages: UIMessage[];
   onRegenerate: () => void;
   /** Called when a citation card is clicked -- opens the cited file at that location. */
   onOpenCitation: (citation: ChatCitation) => void;
-  /** Renders the "thinking" indicator at the end of the thread. */
+  /** Renders the "thinking" indicator at the end of the thread (before the reply has started). */
   showThinking?: boolean;
+  /** The agent is working on the last message. */
+  running?: boolean;
   /** Send one of the starter prompts shown on the empty thread. */
   onExamplePrompt?: (text: string) => void;
-  /** Answer the agent's `ask_user` question; the run resumes with it. */
-  onAnswerQuestion: (toolCallId: string, answer: string) => void;
+  /** Answer a tool that waits for the analyst (`ask_user`, `plan`); the run resumes with it. */
+  onAnswerTool: (tool: "ask_user" | "plan", toolCallId: string, answer: AskUserAnswer | PlanAnswer) => void;
   /** The analyst's judgments on sources, by `citationKey`. */
   judgments: Record<string, Relevance>;
   onJudge: (citation: ChatCitation, relevance: Relevance | null) => void;
@@ -76,10 +46,39 @@ function isToolPart(part: UIMessagePart<UIDataTypes, UITools>): part is ToolPart
 }
 
 /** Tools whose citations are lookup candidates, not evidence -- shown only when nothing else cited. */
-const LOOKUP_TOOLS = new Set(["find_entity", "describe_data"]);
+const LOOKUP_TOOLS = new Set(["search_entity", "describe_data"]);
 
-function toolName(part: ToolPart): string {
-  return part.type === "dynamic-tool" ? part.toolName : part.type.replace(/^tool-/, "");
+type MessagePart = UIMessagePart<UIDataTypes, UITools>;
+
+/** Tools that wait for the analyst get their own card rather than a row in the activity list. */
+const STANDALONE_TOOLS = new Set(["ask_user", "plan"]);
+
+/** A run of tool calls and reasoning shown as one list, or a part shown on its own. */
+type Segment =
+  | { kind: "activity"; start: number; parts: ActivityPart[] }
+  | { kind: "part"; index: number; part: MessagePart };
+
+/** Tool calls and reasoning go in the activity list; questions and approvals stand on their own. */
+function isActivity(part: MessagePart): part is ActivityPart {
+  if (part.type === "reasoning") return true;
+  return isToolPart(part) && !STANDALONE_TOOLS.has(toolNameOf(part)) && part.state !== "approval-requested";
+}
+
+function segmentParts(parts: MessagePart[]): Segment[] {
+  const segments: Segment[] = [];
+  parts.forEach((part, index) => {
+    if (part.type === "step-start" || (part.type === "text" && part.text.length === 0)) return;
+    const last = segments.at(-1);
+    if (!isActivity(part)) segments.push({ kind: "part", index, part });
+    else if (last?.kind === "activity") last.parts.push(part);
+    else segments.push({ kind: "activity", start: index, parts: [part] });
+  });
+  return segments;
+}
+
+function endsWithText(message: UIMessage): boolean {
+  const last = message.parts.at(-1);
+  return last?.type === "text" && last.text.length > 0;
 }
 
 /** Every citation the message's tool calls returned, de-duplicated, in call order. */
@@ -87,11 +86,11 @@ function collectCitations(message: UIMessage): ChatCitation[] {
   const toolParts = message.parts.filter(
     (part): part is ToolPart => isToolPart(part) && part.state === "output-available"
   );
-  const hasEvidence = toolParts.some((part) => !LOOKUP_TOOLS.has(toolName(part)) && asCitationList(part.output));
+  const hasEvidence = toolParts.some((part) => !LOOKUP_TOOLS.has(toolNameOf(part)) && asCitationList(part.output));
   const seen = new Set<string>();
   const out: ChatCitation[] = [];
   for (const part of toolParts) {
-    if (hasEvidence && LOOKUP_TOOLS.has(toolName(part))) continue;
+    if (hasEvidence && LOOKUP_TOOLS.has(toolNameOf(part))) continue;
     const list = asCitationList(part.output);
     if (!list) continue;
     for (const citation of list) {
@@ -112,8 +111,8 @@ function collectSearches(message: UIMessage): { searches: SearchRun[]; filesRead
     if (!isToolPart(part) || part.state !== "output-available") continue;
     const output = part.output as Record<string, unknown> | null;
     if (!output || typeof output !== "object") continue;
-    const name = toolName(part);
-    if (name === "search_passages" && output.openAll && output.searched) {
+    const name = toolNameOf(part);
+    if (name === "search_text" && output.openAll && output.searched) {
       const searched = output.searched as { query: string | null; mode: string; promotionsAndSpamHidden?: boolean };
       searches.push({
         query: searched.query,
@@ -133,8 +132,9 @@ export function ChatMessages({
   onRegenerate,
   onOpenCitation,
   showThinking = false,
+  running = false,
   onExamplePrompt,
-  onAnswerQuestion,
+  onAnswerTool,
   judgments,
   onJudge,
 }: ChatMessagesProps) {
@@ -142,29 +142,29 @@ export function ChatMessages({
     return (
       <Conversation className="h-full">
         <ConversationContent className="mx-auto w-full max-w-3xl px-4 py-6">
-          <ConversationEmptyState
-            icon={
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-linear-to-br from-primary to-purple-600 text-white">
-                <SparklesIcon className="h-6 w-6" />
-              </div>
-            }
-            title="Ask Cipher anything"
-            description="Ask questions across your datasets in plain language. Answers stay grounded in retrieved sources, with citations you can open."
-          />
-          {onExamplePrompt && (
-            <div className="mx-auto mt-5 flex max-w-md flex-wrap justify-center gap-2">
-              {EXAMPLE_PROMPTS.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  onClick={() => onExamplePrompt(prompt)}
-                  className="rounded-full border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-                >
-                  {prompt}
-                </button>
-              ))}
+          <div className="flex w-full flex-col gap-6 pt-[18vh]">
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-medium text-foreground">Ask about your data</h2>
+              <p className="text-sm text-muted-foreground">
+                The assistant searches the selected datasets and cites every file it uses.
+              </p>
             </div>
-          )}
+            {onExamplePrompt && (
+              <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                {EXAMPLE_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => onExamplePrompt(prompt)}
+                    className="group flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+                  >
+                    {prompt}
+                    <ArrowUpRightIcon className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </ConversationContent>
       </Conversation>
     );
@@ -181,23 +181,25 @@ export function ChatMessages({
             ? message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
             : "";
           const citations = isAssistant ? collectCitations(message) : [];
+          const numberedSources = citations.filter((citation) => citation.kind !== "action");
           const searchSummary = isAssistant ? collectSearches(message) : null;
+          const segments = segmentParts(message.parts);
 
           return (
-            <div key={message.id} className="flex w-full items-start gap-3">
-              {isAssistant && <AssistantAvatar />}
+            <div key={message.id} className="flex w-full">
               <div className="flex min-w-0 flex-1 flex-col gap-2">
-                {message.parts.map((part, i) => {
-                  const key = `${message.id}-${i}`;
-
-                  if (part.type === "reasoning") {
+                {segments.map((segment, s) => {
+                  if (segment.kind === "activity") {
                     return (
-                      <Reasoning key={key}>
-                        <ReasoningTrigger />
-                        <ReasoningContent>{part.text}</ReasoningContent>
-                      </Reasoning>
+                      <AgentActivity
+                        key={`${message.id}-a${segment.start}`}
+                        parts={segment.parts}
+                        live={isLast && running && s === segments.length - 1}
+                      />
                     );
                   }
+                  const { part, index } = segment;
+                  const key = `${message.id}-${index}`;
 
                   if (part.type === "source-url") {
                     return (
@@ -214,67 +216,55 @@ export function ChatMessages({
                     return (
                       <Message key={key} from={message.role}>
                         <MessageContent>
-                          <MessageResponse>{part.text}</MessageResponse>
+                          {isAssistant ? (
+                            <CitedAnswer text={part.text} sources={numberedSources} onOpen={onOpenCitation} />
+                          ) : (
+                            <MessageResponse>{part.text}</MessageResponse>
+                          )}
                         </MessageContent>
                       </Message>
                     );
                   }
 
-                  if (isToolPart(part)) {
-                    const toolLabel = part.type === "dynamic-tool" ? part.toolName : part.type.replace(/^tool-/, "");
-
-                    if (toolLabel === "ask_user") {
-                      const output = part.state === "output-available" ? (part.output as { answer?: string }) : null;
-                      return (
-                        <AskUserCard
-                          key={key}
-                          input={part.input as AskUserInput | undefined}
-                          answer={output?.answer}
-                          onAnswer={(answer) => onAnswerQuestion(part.toolCallId, answer)}
-                        />
-                      );
-                    }
-
-                    if (part.state === "approval-requested") {
-                      return (
-                        <Confirmation key={key} state={part.state} approval={part.approval}>
-                          <ConfirmationRequest>
-                            <ConfirmationTitle>{toolLabel} needs approval</ConfirmationTitle>
-                          </ConfirmationRequest>
-                        </Confirmation>
-                      );
-                    }
-
-                    const toolTitle = describeToolCall(
-                      toolLabel,
-                      "input" in part ? part.input : undefined,
-                      part.state === "output-available" ? part.output : undefined
-                    );
-
+                  if (isToolPart(part) && toolNameOf(part) === "ask_user") {
+                    const output = part.state === "output-available" ? (part.output as AskUserAnswer) : null;
                     return (
-                      <Tool key={key}>
-                        {part.type === "dynamic-tool" ? (
-                          <ToolHeader type={part.type} state={part.state} toolName={part.toolName} title={toolTitle} />
-                        ) : (
-                          <ToolHeader type={part.type} state={part.state} title={toolTitle} />
-                        )}
-                        <ToolContent>
-                          {part.input != null &&
-                            typeof part.input === "object" &&
-                            Object.keys(part.input as object).length > 0 && (
-                              <ToolInput input={summarizeToolPayload(part.input)} />
-                            )}
-                          <ToolOutput
-                            output={"output" in part ? summarizeToolOutput(part.output) : undefined}
-                            errorText={part.errorText}
-                          />
-                        </ToolContent>
-                      </Tool>
+                      <AskUserCard
+                        key={key}
+                        input={part.input as AskUserInput | undefined}
+                        answer={output}
+                        onAnswer={(answer) => onAnswerTool("ask_user", part.toolCallId, answer)}
+                      />
+                    );
+                  }
+
+                  if (isToolPart(part) && toolNameOf(part) === "plan") {
+                    return (
+                      <PlanCard
+                        key={key}
+                        part={part}
+                        later={message.parts.slice(index + 1).filter(isToolPart)}
+                        live={isLast && running}
+                        onAnswer={(answer) => onAnswerTool("plan", part.toolCallId, answer)}
+                      />
+                    );
+                  }
+
+                  if (isToolPart(part) && part.state === "approval-requested") {
+                    return (
+                      <Confirmation key={key} state={part.state} approval={part.approval}>
+                        <ConfirmationRequest>
+                          <ConfirmationTitle>{toolNameOf(part)} needs approval</ConfirmationTitle>
+                        </ConfirmationRequest>
+                      </Confirmation>
                     );
                   }
 
                   return null;
                 })}
+                {isLast && running && isAssistant && segments.at(-1)?.kind !== "activity" && !endsWithText(message) && (
+                  <AgentActivity parts={[]} live />
+                )}
 
                 {isAssistant && assistantText && searchSummary && (
                   <SearchSummary searches={searchSummary.searches} filesRead={searchSummary.filesRead} />
@@ -296,7 +286,7 @@ export function ChatMessages({
             </div>
           );
         })}
-        {showThinking && <ThinkingIndicator />}
+        {showThinking && <AgentActivity parts={[]} live />}
       </ConversationContent>
       <ConversationScrollButton />
     </Conversation>

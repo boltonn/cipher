@@ -5,10 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { identityDocumentsService } from "@/features/identity-documents/api";
 import {
   useIdentityDocument,
   useIdentityDocumentReview,
+  useMrzCheck,
 } from "@/features/identity-documents/hooks/use-identity-documents";
 import {
   IDENTITY_DOCUMENT_TYPE_LABELS,
@@ -16,11 +18,13 @@ import {
   type DocumentField,
   type IdentityDocument,
   type IdentityDocumentFields,
+  type MrzCheck,
+  type MrzCheckResult,
 } from "@/features/identity-documents/types";
-import { cn } from "@/lib/utils";
+import { cn, humanize } from "@/lib/utils";
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Undo2, X } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 
 type TextField = Exclude<keyof IdentityDocumentFields, "documentType" | "sex" | "isSpecimen" | "details">;
 
@@ -71,6 +75,26 @@ function SourceTag({ field }: { field?: DocumentField }) {
   );
 }
 
+/** The field's value against the MRZ check digit covering it, re-checked as it is edited. */
+function FieldCheck({ check, mrzValue, value }: { check?: MrzCheck; mrzValue?: string; value: string }) {
+  if (!check) return null;
+  const differs = !!mrzValue && mrzValue.replace(/\s/g, "").toUpperCase() !== value.replace(/\s/g, "").toUpperCase();
+  return (
+    <span className={cn("text-[11px]", check.isValid ? "text-muted-foreground" : "text-destructive")}>
+      {check.isValid ? (
+        <span className="inline-flex items-center gap-0.5">
+          <Check size={11} /> MRZ check digit {check.digit} matches
+        </span>
+      ) : check.computed ? (
+        `MRZ check digit is ${check.digit}, this value gives ${check.computed}`
+      ) : (
+        "Can't be written in an MRZ"
+      )}
+      {differs && <span className="text-muted-foreground"> · MRZ reads {mrzValue}</span>}
+    </span>
+  );
+}
+
 function FieldInput({
   label,
   type,
@@ -78,6 +102,8 @@ function FieldInput({
   field,
   isEdited,
   onChange,
+  check,
+  mrzValue,
 }: {
   label: string;
   type?: "date";
@@ -85,6 +111,8 @@ function FieldInput({
   field?: DocumentField;
   isEdited: boolean;
   onChange: (value: string) => void;
+  check?: MrzCheck;
+  mrzValue?: string;
 }) {
   const isMachine = !!field && field.source !== "user" && !isEdited;
   return (
@@ -103,42 +131,83 @@ function FieldInput({
       {field?.otherValue && !isEdited && (
         <span className="text-[11px] text-muted-foreground">Also read: {field.otherValue}</span>
       )}
+      <FieldCheck check={check} mrzValue={mrzValue} value={value} />
     </label>
   );
 }
 
-/** The MRZ lines as read, with each check digit's result and any characters repaired. */
-function MrzPanel({ document }: { document: IdentityDocument }) {
-  if (!document.mrz) return null;
+/** The MRZ lines, editable, with every check digit re-checked as they change and any characters repaired. */
+function MrzPanel({
+  text,
+  isEdited,
+  checked,
+  canApply,
+  onChange,
+  onApply,
+}: {
+  text: string;
+  isEdited: boolean;
+  checked?: MrzCheckResult;
+  canApply: boolean;
+  onChange: (text: string) => void;
+  onApply: () => void;
+}) {
+  const failed = checked?.mrzChecks.filter((c) => !c.isValid).length ?? 0;
   return (
     <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
       <div className="flex items-center gap-2 text-xs font-medium text-foreground">
-        MRZ {document.mrzFormat && <span className="text-muted-foreground">· {document.mrzFormat}</span>}
-        {document.isMrzValid ? (
+        MRZ {checked?.mrzFormat && <span className="text-muted-foreground">· {checked.mrzFormat.toUpperCase()}</span>}
+        {checked?.error ? (
+          <Badge className="h-5 bg-destructive/15 text-[11px] text-destructive">Can&apos;t be read</Badge>
+        ) : checked?.isMrzValid ? (
           <Badge className="h-5 bg-primary/15 text-[11px] text-primary">Every check passes</Badge>
         ) : (
-          <Badge className="h-5 bg-destructive/15 text-[11px] text-destructive">Checks failed</Badge>
+          checked && (
+            <Badge className="h-5 bg-destructive/15 text-[11px] text-destructive">
+              {failed} {failed === 1 ? "check fails" : "checks fail"}
+            </Badge>
+          )
+        )}
+        {isEdited && <span className="text-[11px] font-normal text-primary">Edited</span>}
+        {canApply && (
+          <Button variant="outline" size="sm" className="ml-auto h-6 px-2 text-[11px]" onClick={onApply}>
+            Use MRZ values
+          </Button>
         )}
       </div>
-      <pre className="overflow-x-auto font-mono text-[12px] leading-5 text-foreground">{document.mrz}</pre>
-      <div className="flex flex-wrap gap-1.5">
-        {document.mrzChecks.map((check) => (
-          <span
-            key={check.check}
-            className={cn(
-              "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
-              check.isValid ? "border-border text-muted-foreground" : "border-destructive/40 text-destructive"
-            )}
-          >
-            {check.isValid ? <Check size={11} /> : <X size={11} />}
-            {check.check.replaceAll("_", " ")}
-          </span>
-        ))}
-      </div>
-      {document.mrzRepairs.length > 0 && (
+      <Textarea
+        value={text}
+        onChange={(e) => onChange(e.target.value)}
+        rows={Math.max(2, text.split("\n").length)}
+        spellCheck={false}
+        autoComplete="off"
+        aria-label="MRZ lines"
+        placeholder="Type or paste the MRZ lines"
+        className="min-h-0 resize-none bg-card font-mono text-[12px] leading-5 uppercase"
+      />
+      {checked?.error && <p className="text-[11px] text-destructive">{checked.error}</p>}
+      {checked && !checked.error && (
+        <div className="flex flex-wrap gap-1.5">
+          {checked.mrzChecks.map((check) => (
+            <span
+              key={check.check}
+              title={`Line ${check.line ?? "?"}, check digit at position ${(check.digitPosition ?? 0) + 1}`}
+              className={cn(
+                "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
+                check.isValid ? "border-border text-muted-foreground" : "border-destructive/40 text-destructive"
+              )}
+            >
+              {check.isValid ? <Check size={11} /> : <X size={11} />}
+              {humanize(check.check)}
+              {!check.isValid && ` · printed ${check.digit}, should be ${check.computed}`}
+            </span>
+          ))}
+        </div>
+      )}
+      {checked && checked.mrzRepairs.length > 0 && (
         <p className="text-[11px] text-annotation">
           Repaired:{" "}
-          {document.mrzRepairs
+          {checked.mrzRepairs
             .map((r) => `line ${r.line} position ${r.position + 1} ${r.read}→${r.repaired}`)
             .join(", ")}
         </p>
@@ -146,6 +215,19 @@ function MrzPanel({ document }: { document: IdentityDocument }) {
     </div>
   );
 }
+
+const CHECKED_FIELDS = ["documentNumber", "personalNumber", "dateOfBirth", "dateOfExpiry"] as const;
+const MRZ_FIELDS = [
+  "documentNumber",
+  "personalNumber",
+  "issuingCountry",
+  "nationality",
+  "surnameMrz",
+  "givenNamesMrz",
+  "dateOfBirth",
+  "dateOfExpiry",
+  "sex",
+] as const;
 
 function DocumentReview({ document }: { document: IdentityDocument }) {
   const [edits, setEdits] = useState<Partial<IdentityDocumentFields>>({});
@@ -156,6 +238,28 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
     setEdits((prev) => ({ ...prev, [name]: value }));
   const changed = Object.keys(edits) as (keyof IdentityDocumentFields)[];
   const isBusy = correct.isPending || reject.isPending || restore.isPending;
+
+  const [mrzText, setMrzText] = useState(document.mrz ?? "");
+  const isMrzEdited = mrzText !== (document.mrz ?? "");
+  const checkRequest = useDeferredValue({
+    mrz: mrzText,
+    fields: {
+      documentType: current.documentType,
+      isSpecimen: current.isSpecimen,
+      details: {},
+      ...Object.fromEntries(CHECKED_FIELDS.map((name) => [name, current[name] || null])),
+    },
+  });
+  const { data: liveCheck } = useMrzCheck(checkRequest);
+  const checked = mrzText.trim() ? liveCheck : undefined;
+  const mrzValues = checked && !checked.error ? checked.values : {};
+  const differing = MRZ_FIELDS.filter((name) => mrzValues[name] && mrzValues[name] !== (current[name] ?? ""));
+  const applyMrzValues = () =>
+    setEdits((prev) => ({ ...prev, ...Object.fromEntries(differing.map((name) => [name, mrzValues[name]])) }));
+  const discard = () => {
+    setEdits({});
+    setMrzText(document.mrz ?? "");
+  };
 
   const save = () => {
     const { documentType, isSpecimen, details, sex } = current;
@@ -168,7 +272,15 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
     for (const { name } of [...DOCUMENT_FIELDS, ...HOLDER_FIELDS]) {
       fields[name] = current[name] || null;
     }
-    correct.mutate({ fields, changed }, { onSuccess: () => setEdits({}) });
+    correct.mutate(
+      { fields, changed, mrz: isMrzEdited ? mrzText : undefined },
+      {
+        onSuccess: (saved) => {
+          setEdits({});
+          setMrzText(saved.mrz ?? "");
+        },
+      }
+    );
   };
 
   const textInputs = (specs: typeof DOCUMENT_FIELDS) =>
@@ -181,6 +293,8 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
         field={document.fields[name]}
         isEdited={isEdited(name)}
         onChange={(value) => set(name, value)}
+        check={checked?.fieldChecks[name]}
+        mrzValue={mrzValues[name]}
       />
     ));
 
@@ -270,7 +384,14 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
           </section>
         )}
 
-        <MrzPanel document={document} />
+        <MrzPanel
+          text={mrzText}
+          isEdited={isMrzEdited}
+          checked={checked}
+          canApply={differing.length > 0}
+          onChange={setMrzText}
+          onApply={applyMrzValues}
+        />
 
         <div className="sticky bottom-0 flex items-center gap-2 border-t border-border bg-card pt-3">
           {document.dateRejected ? (
@@ -283,12 +404,12 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
             </Button>
           )}
           <span className="ml-auto flex items-center gap-2">
-            {changed.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={() => setEdits({})}>
+            {(changed.length > 0 || isMrzEdited) && (
+              <Button variant="ghost" size="sm" onClick={discard}>
                 Discard
               </Button>
             )}
-            <Button size="sm" disabled={!changed.length || isBusy} onClick={save}>
+            <Button size="sm" disabled={(!changed.length && !isMrzEdited) || isBusy} onClick={save}>
               Save corrections
             </Button>
           </span>

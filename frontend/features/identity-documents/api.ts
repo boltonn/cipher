@@ -4,6 +4,8 @@ import type {
   IdentityDocument,
   IdentityDocumentCorrection,
   IdentityDocumentListParams,
+  MrzCheckRequest,
+  MrzCheckResult,
 } from "@/features/identity-documents/types";
 
 const url = "/identity-documents";
@@ -16,6 +18,9 @@ export const identityDocumentsService = {
 
   correct: (id: string, correction: IdentityDocumentCorrection) =>
     apiClient.put<IdentityDocument>(`${url}/${id}`, correction).then((res) => res.data),
+
+  checkMrz: (request: MrzCheckRequest) =>
+    apiClient.post<MrzCheckResult>(`${url}/check-mrz`, request).then((res) => res.data),
 
   reject: (id: string) => apiClient.post<IdentityDocument>(`${url}/${id}/reject`).then((res) => res.data),
 

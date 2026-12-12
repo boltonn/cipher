@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from pydantic import Field, computed_field
@@ -38,7 +38,7 @@ class PersonBase(BaseModel):
     aliases: list[str] = Field(default_factory=list, description="Known alternate names")
     notes: str | None = Field(default=None, description="Analyst notes")
     tags: list[str] = Field(default_factory=list, description="Free-form tags")
-    date_of_birth: datetime | None = Field(default=None, description="Date of birth, if known")
+    date_of_birth: date | None = Field(default=None, description="Date of birth, if known")
     sex: Sex | None = Field(default=None, description="Sex of the person, if known")
     is_verified: bool = Field(
         default=False,
@@ -70,7 +70,7 @@ class PersonUpdate(BaseModel):
     aliases: list[str] | None = Field(default=None)
     notes: str | None = Field(default=None)
     tags: list[str] | None = Field(default=None)
-    date_of_birth: datetime | None = Field(default=None)
+    date_of_birth: date | None = Field(default=None)
     sex: Sex | None = Field(default=None)
     is_verified: bool | None = Field(default=None)
 

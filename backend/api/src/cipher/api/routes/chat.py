@@ -37,7 +37,6 @@ from cipher.api.deps.datastores import (
     GraphRepositoryDep,
     ImageRepositoryDep,
     MentionRepositoryDep,
-    PersonRepositoryDep,
 )
 from cipher.api.deps.postgres import (
     DatasetDatastoreDep,
@@ -126,7 +125,6 @@ async def chat(
     chunks: ChunkRetrievalRepositoryDep,
     embedding_model: TextEmbeddingModelDep,
     image_model: ImageEmbeddingModelDep,
-    persons: PersonRepositoryDep,
     datasets: DatasetDatastoreDep,
     dataset_profiles: DatasetProfileDatastoreDep,
     images: ImageRepositoryDep,
@@ -171,7 +169,6 @@ async def chat(
         chunks=chunks,
         embedding_model=embedding_model,
         image_model=image_model,
-        persons=persons,
         datasets=datasets,
         dataset_profiles=dataset_profiles,
         images=images,

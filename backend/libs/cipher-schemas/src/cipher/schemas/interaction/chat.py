@@ -45,7 +45,7 @@ class ChatCitation(BaseModel):
     sent_from: str | None = Field(default=None, description="Email-only: sender, 'Name <address>'")
     sent_to: list[str] | None = Field(default=None, description="Email-only: to / cc recipients")
     date_sent: datetime | None = Field(default=None, description="Email-only: when it was sent")
-    count: int | None = Field(default=None, description="For a counted party (count_emails): its email count")
+    count: int | None = Field(default=None, description="For a counted party (search_graph over a period): its email count")
 
     # Record citations (kind in {person, dataset, entity}).
     target_id: str | None = Field(default=None, description="Id of the linked record")

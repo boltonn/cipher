@@ -1,5 +1,5 @@
 import pytest
-from pyiddoc import DocumentType, MrzError, MrzFormat, Sex, check_digit, find, parse
+from pyiddoc import DocumentType, MrzError, MrzFormat, Sex, check_digit, field_check_digit, find, parse
 from pyiddoc.mrz import clean_line
 
 # ICAO Doc 9303 specimens (fictional state UTO) and the French pre-2021 ID card example.
@@ -168,3 +168,11 @@ def test_country_code():
     assert country_code("XXA") == "XXA"
     assert country_code("Atlantis") is None
     assert country_code("ABC") is None
+
+
+def test_field_check_digit_matches_the_specimen():
+    assert field_check_digit("document_number", "l898 902c3") == "6"
+    assert field_check_digit("date_of_birth", "1974-08-12") == "2"
+    assert field_check_digit("date_of_expiry", "2012-04-15") == "9"
+    assert field_check_digit("date_of_birth", "1974-13-12") is None
+    assert field_check_digit("document_number", "L898-902") is None

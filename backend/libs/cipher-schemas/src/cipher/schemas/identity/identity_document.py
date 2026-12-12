@@ -176,6 +176,31 @@ class IdentityDocumentCorrection(BaseModel):
 
     fields: IdentityDocumentFields
     changed: list[DocumentFieldName] = Field(description="The fields the analyst edited")
+    mrz: str | None = Field(default=None, description="Corrected MRZ lines, re-parsed and re-checked; empty clears it")
+
+
+class MrzCheckRequest(BaseModel):
+    """MRZ text as an analyst edits it, and the field values to test against its check digits."""
+
+    mrz: str = Field(description="The MRZ lines, one per line")
+    fields: IdentityDocumentFields | None = Field(default=None)
+
+
+class MrzCheckResult(BaseModel):
+    """A parsed MRZ: every check and repair, the values it states, and each given field against its check digit."""
+
+    mrz: str | None = Field(default=None, description="The lines as parsed (look-alike characters repaired)")
+    mrz_format: MrzFormat | None = Field(default=None)
+    is_mrz_valid: bool | None = Field(default=None)
+    is_name_truncated: bool = Field(default=False)
+    mrz_checks: list[MrzCheck] = Field(default_factory=list)
+    mrz_repairs: list[MrzRepair] = Field(default_factory=list)
+    values: dict[DocumentFieldName, str] = Field(default_factory=dict, description="What the MRZ states, by field")
+    field_checks: dict[DocumentFieldName, MrzCheck] = Field(
+        default_factory=dict,
+        description="Each given field's value against the MRZ's printed check digit (`computed` from the field)",
+    )
+    error: str | None = Field(default=None, description="Why the text is not a readable MRZ")
 
 
 class IdentityDocumentPublic(IdentityDocument):

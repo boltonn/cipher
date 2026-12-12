@@ -278,7 +278,7 @@ export function CreatePersonDialog({
 
               <Field>
                 <FieldLabel className={FIELD_LABEL}>Date of birth</FieldLabel>
-                <DatePicker value={dateOfBirth} onChange={setDateOfBirth} />
+                <DatePicker value={dateOfBirth} onChange={setDateOfBirth} isCalendarDate />
               </Field>
             </div>
 

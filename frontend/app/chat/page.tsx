@@ -6,6 +6,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { useAgentConfig } from "@/features/chat/api";
 import { ApiKeyDialog } from "@/features/chat/components/api-key-dialog";
 import { ChatInput } from "@/features/chat/components/chat-input";
+import type { AskUserAnswer } from "@/features/chat/components/ask-user-card";
+import type { PlanAnswer } from "@/features/chat/components/plan-card";
 import { ChatMessages } from "@/features/chat/components/chat-messages";
 import { RelevantSourcesBar } from "@/features/chat/components/relevant-sources-bar";
 import { sessionChat, useRelevanceJudgments } from "@/features/chat/hooks/use-session-chat";
@@ -113,9 +115,7 @@ export default function ChatPage() {
 
   const isLoading = status === "submitted" || status === "streaming";
   const lastMessage = messages[messages.length - 1];
-  const lastMessageHasText =
-    lastMessage?.role === "assistant" && lastMessage.parts.some((part) => part.type === "text" && part.text.length > 0);
-  const showLoadingIndicator = isLoading && !(status === "streaming" && lastMessageHasText);
+  const showLoadingIndicator = isLoading && lastMessage?.role !== "assistant";
 
   const requestOptions = () => ({
     headers: outgoingApiKey ? { "x-api-key": outgoingApiKey } : undefined,
@@ -136,8 +136,8 @@ export default function ChatPage() {
 
   // An answered `ask_user` completes the turn's tool calls: send it back (with this page's
   // settings) so the agent resumes.
-  const answerQuestion = async (toolCallId: string, answer: string) => {
-    await addToolOutput({ tool: "ask_user", toolCallId, output: { answer } });
+  const answerTool = async (tool: "ask_user" | "plan", toolCallId: string, answer: AskUserAnswer | PlanAnswer) => {
+    await addToolOutput({ tool, toolCallId, output: answer });
     sendMessage(undefined, requestOptions());
   };
 
@@ -205,8 +205,9 @@ export default function ChatPage() {
           onRegenerate={handleRegenerate}
           onOpenCitation={handleOpenCitation}
           showThinking={showLoadingIndicator}
+          running={isLoading}
           onExamplePrompt={(text) => handleSubmit({ text, files: [] })}
-          onAnswerQuestion={answerQuestion}
+          onAnswerTool={answerTool}
           judgments={Object.fromEntries(Object.entries(judgments).map(([key, source]) => [key, source.relevance]))}
           onJudge={judge}
         />

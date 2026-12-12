@@ -61,6 +61,13 @@ class Settings(BaseServiceSettings):
     access_cache_seconds: float = Field(
         30, description="How long a user and their dataset memberships are cached per process (0 disables)"
     )
+    file_presign_seconds: int = Field(
+        default=0,
+        description=(
+            "When > 0, GET /files/{id}/view redirects S3 files to a presigned url of this lifetime so the "
+            "browser reads the bucket directly (bucket CORS must allow Range); 0 streams through the API"
+        ),
+    )
     person_reference_dir: Path = Field(
         ...,
         description="Local directory where uploaded person reference photos are stored",

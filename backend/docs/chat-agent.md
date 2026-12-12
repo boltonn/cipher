@@ -21,23 +21,26 @@ Principles:
 
 ## 1. Tools
 
+Named by what they search or open:
+
 | Tool | Does |
 |---|---|
-| `describe_data` | orientation: file kinds, what isn't searchable yet (no text, OCR pending, archives not unpacked), content dates, top people, mail flows, places, identifiers |
-| `browse_folders`, `find_files` | folder tree with counts; files by name, folder, kind, extension, date |
-| `search_passages` | keyword / semantic / hybrid search with entity, correspondence and date filters. An empty query browses newest first. Promotions / social / forums mail and spam are left out by default (`include_promotions_and_spam`); Gmail's "updates" tab stays in (bills, itineraries, security codes). Returns `openAll` |
-| `read_file` | a file's text, or the window relevant to a query |
-| `count_emails` | distinct-message counts by sender, recipient, correspondent or period |
-| `find_entity`, `find_person`, `entity_profile`, `entity_mentions`, `related_entities`, `top_connections` | the knowledge graph |
-| `explain_entity_resolution` | why a mention resolved (or didn't) |
-| `find_events`, `search_images` | events by date, participant, type, title; CLIP image search |
-| `propose_selector_links`, `propose_entity_merge` | pending suggestions for an analyst |
-| `ask_user` | a check-in question, answered in the browser |
-| `list_datasets` | the datasets in scope |
+| `describe_data` | orientation: datasets, file kinds, what isn't searchable yet (no text, OCR pending, archives not unpacked), content dates, top people, mail flows, places, identifiers |
+| `search_text` | what documents and emails say: keyword / semantic / hybrid, with people, correspondence, date and tag filters. An empty query browses newest first. Promotions / social / forums mail and spam are left out by default (`include_promotions_and_spam`); Gmail's "updates" tab stays in (bills, itineraries, security codes). Returns `openAll` |
+| `search_files` | files by name, folder, kind, extension, file date; with a folder (or nothing) also that folder's subfolders with counts |
+| `search_entity` | people, orgs, places and identifiers by name or value, with the name as written (`nameGroup`) and unlinked addresses. Several different entities with the name → `choices` for `ask_user`; one entity split in two (nearly the same name twice) → `sameEntityIds`, used together, with a merge offered |
+| `search_graph` | from entities: strongest connections (all-time weights), who emails whom in a period (distinct-message counts), or unweighted links (`member_of`, `participant_in`, ...) as nodes and edges |
+| `search_events`, `search_images` | events by date, participant, type, title; CLIP image search |
+| `read_file`, `read_entity` | a file's text (or a span); an entity's profile with top mentions |
+| `timeline` | emails or events per day / month / year, with people, direction, type and date filters (the data behind charts, see [proposals/agent-ui.md](proposals/agent-ui.md)) |
+| `propose` | a merge or an address link, filed for the analyst to review; changes nothing |
+| `ask_user` | a question answered in the browser: plain next steps, or `{label, detail, id}` choices (one or several) whose `ids` come back to the agent |
 
 **Tools follow the data.** The dataset profile is loaded once per turn and tools that can't return
-anything are hidden (no email → no `count_emails`; no images; no events). Entity follow-up tools appear
-once an entity has turned up. Enum docstrings are stripped from tool schemas to save context.
+anything are hidden (no images → no `search_images`; no events → no `search_events`; neither email nor
+events → no `timeline`). Enum docstrings are stripped from tool schemas to save context. Keep
+`cipher profile-dataset` current: `describe_data` and the routing eval read the profile, and a stale one
+cites entities that resolution has since removed.
 
 The conversation's dataset scope applies to every read, including knowledge
 ([access-control.md](access-control.md)).
@@ -46,10 +49,11 @@ The conversation's dataset scope applies to every read, including knowledge
 
 A toggle by the input sends `autonomy`:
 
-- **Guided** (default): when the first search of a turn matches more than ~50 files, the tool returns a
-  check-in note and every tool except `ask_user` pauses until the agent asks the analyst how to go on
-  (read the top few, narrow, or open the list in search). Prompting alone wasn't enough; the pause is
-  enforced in the tools. An answered `ask_user` resumes with the page's settings (scope, model, marks).
+- **Guided** (default): when the first search of a turn matches more than ~50 files, or a name matches
+  several different entities, the tool returns a check-in note and every tool except `ask_user` pauses
+  until the agent asks the analyst how to go on (read the top few, narrow, open the list in search, or
+  which person they mean). Prompting alone wasn't enough; the pause is enforced in the tools. An answered
+  `ask_user` resumes with the page's settings (scope, model, marks). One check-in per turn.
 - **Auto**: asks only when two readings would give different answers (e.g. two people behind one name).
 
 ## 3. Relevance judgments
@@ -83,6 +87,11 @@ records the tool trace, latency, repeat-guard hits and crashes. Questions are wr
 kept apart from the prompt. Covered so far: orientation, broad sweeps ("anything about loans"), needles
 (credentials), periods ("trips in 2015"), structure ("most important people"), on `rag` plus the
 synthetic `org-chart-demo` and `signatures-demo`.
+
+`scripts/benchmarks/eval_agent_routing.py --dataset <id> [--model <model>]` checks that 15 question kinds
+reach the right tool with the right arguments. Names, an address and a year are filled in at run time from
+the dataset's profile, never written in the script. 2026-12-12 on `rag` with Gemma 4 E4B: 14/15 (the miss
+reaches connected people through `search_graph` then `search_text` instead of `connected_hops`).
 
 ## 6. Not built
 

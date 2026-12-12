@@ -52,4 +52,6 @@ Things that will silently go wrong.
 | [entity-tables.md](entity-tables.md) | built |
 | [vehicles-and-plates.md](vehicles-and-plates.md) | built |
 | [identity-documents.md](identity-documents.md) | partly built (MRZ reader, Gemma pack, benchmark) |
+| [chat-agent-tools.md](chat-agent-tools.md) | built |
+| [file-range-serving.md](file-range-serving.md) | built |
 | [fixes.md](fixes.md) | small fixes worth porting |

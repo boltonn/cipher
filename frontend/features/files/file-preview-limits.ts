@@ -12,6 +12,10 @@ export const MAX_PREVIEW_BYTES_BY_GROUP: Record<string, number> = {
   code: 10 * 1024 * 1024,
 };
 
-export function getMaxPreviewBytes(filetypeGroup: string): number {
+/** PDFs past a few MB are read in byte ranges (only the pages drawn), so size barely affects the tab. */
+export const MAX_PDF_PREVIEW_BYTES = 2 * 1024 * 1024 * 1024;
+
+export function getMaxPreviewBytes(filetypeGroup: string, filetype?: string): number {
+  if (filetype === "pdf") return MAX_PDF_PREVIEW_BYTES;
   return MAX_PREVIEW_BYTES_BY_GROUP[filetypeGroup] ?? DEFAULT_MAX_PREVIEW_BYTES;
 }

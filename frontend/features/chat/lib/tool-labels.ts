@@ -47,27 +47,22 @@ function describeHops(value: unknown): string | undefined {
   return typeof value === "number" && value > 0 ? `+${value} hop${value > 1 ? "s" : ""}` : undefined;
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  describe_data: "Describing the data",
-  browse_folders: "Browsing folders",
-  find_files: "Finding files",
-  find_events: "Finding events",
-  search_images: "Searching images",
-  search_passages: "Search",
-  count_emails: "Counting emails",
-  find_person: "Looking up person",
-  list_datasets: "Listing datasets",
-  find_entity: "Resolving entity",
-  entity_profile: "Entity profile",
-  entity_mentions: "Entity mentions",
-  related_entities: "Graph traversal",
-  explain_entity_resolution: "Explaining resolution",
-  propose_selector_links: "Proposing address links (needs your review)",
-  propose_entity_merge: "Proposing a merge (needs your review)",
-  read_file: "Reading file",
+/** What each step says while it runs, and once it's done. */
+const TOOL_LABELS: Record<string, { running: string; done: string }> = {
+  describe_data: { running: "Describing the data", done: "Described the data" },
+  search_text: { running: "Searching text", done: "Searched text" },
+  search_files: { running: "Searching files", done: "Searched files" },
+  search_entity: { running: "Looking up", done: "Looked up" },
+  search_graph: { running: "Searching connections", done: "Searched connections" },
+  search_events: { running: "Searching events", done: "Searched events" },
+  search_images: { running: "Searching images", done: "Searched images" },
+  read_file: { running: "Reading a file", done: "Read a file" },
+  read_entity: { running: "Opening an entity", done: "Opened an entity" },
+  timeline: { running: "Counting over time", done: "Counted over time" },
+  propose: { running: "Proposing a change", done: "Proposed a change for your review" },
 };
 
-/** What `search_passages` actually ranked by -- the tool reports it, since it may differ from the args. */
+/** What `search_text` actually ranked by -- the tool reports it, since it may differ from the args. */
 function searched(output: unknown): Record<string, unknown> | undefined {
   return isRecord(output) && isRecord(output.searched) ? output.searched : undefined;
 }
@@ -91,16 +86,12 @@ function describeSearch(input: Record<string, unknown>, output: unknown): string
 }
 
 const TOOL_DETAILS: Record<string, (input: Record<string, unknown>, output: unknown) => string | undefined> = {
-  search_passages: describeSearch,
-  count_emails: (input) => [str(input.group_by), describeFilters(input)].filter(Boolean).join(" · ") || undefined,
-  find_person: (input) => str(input.name),
-  find_entity: (input) => str(input.name) ?? str(input.selector_value),
-  entity_profile: (input) => str(input.entity_id),
-  entity_mentions: (input) => str(input.entity_id),
-  related_entities: (input) =>
-    [str(input.entity_id), str(input.relationship_type)].filter(Boolean).join(" · ") || undefined,
-  browse_folders: (input) => str(input.path),
-  find_files: (input) =>
+  search_text: describeSearch,
+  search_entity: (input) => str(input.name) ?? str(input.selector_value),
+  search_graph: (input) =>
+    [str(input.relationship_type), str(input.direction), describeFilters(input)].filter(Boolean).join(" · ") ||
+    undefined,
+  search_files: (input) =>
     [
       str(input.name),
       str(input.folder),
@@ -110,16 +101,50 @@ const TOOL_DETAILS: Record<string, (input: Record<string, unknown>, output: unkn
     ]
       .filter(Boolean)
       .join(" · ") || undefined,
-  find_events: (input) =>
+  search_events: (input) =>
     [str(input.query), str(input.event_type), describeIds(input.names), describeFilters(input)]
       .filter(Boolean)
       .join(" · ") || undefined,
   search_images: (input) => [str(input.query), describeFilters(input)].filter(Boolean).join(" · ") || undefined,
+  read_entity: (input) => str(input.entity_id),
+  timeline: (input) =>
+    [str(input.of) ?? "emails", `by ${str(input.period) ?? "month"}`, describeIds(input.people), describeFilters(input)]
+      .filter(Boolean)
+      .join(" · "),
+  propose: (input) => (input.change === "merge" ? "merge" : "address links"),
 };
 
-/** A `Label: detail` string for a tool call, falling back to the raw name. */
-export function describeToolCall(toolName: string, input: unknown, output?: unknown): string {
-  const label = TOOL_LABELS[toolName] ?? toolName.replace(/_/g, " ");
-  const detail = isRecord(input) ? TOOL_DETAILS[toolName]?.(input, output) : undefined;
-  return detail ? `${label}: ${detail}` : label;
+export interface ToolStep {
+  label: string;
+  detail?: string;
+  /** A short result once it's done, e.g. "221 matches". */
+  result?: string;
+}
+
+function plural(count: number, noun: string): string {
+  const many = /(s|x|ch|sh)$/.test(noun) ? `${noun}es` : `${noun}s`;
+  return `${count.toLocaleString()} ${count === 1 ? noun : many}`;
+}
+
+/** The result in a few words, from the counts every tool returns. */
+function describeResult(toolName: string, output: unknown): string | undefined {
+  if (!isRecord(output)) return undefined;
+  if (Array.isArray(output.choices)) return plural(output.choices.length, "match");
+  if (Array.isArray(output.sameEntityIds)) return "1 person, several entries";
+  if (typeof output.total === "number") return plural(output.total, toolName === "timeline" ? "item" : "match");
+  if (Array.isArray(output.citations)) return plural(output.citations.length, "result");
+  if (Array.isArray(output.nodes)) return plural(output.nodes.length, "connection");
+  if (Array.isArray(output.folders)) return plural(output.folders.length, "folder");
+  return undefined;
+}
+
+/** A tool call as one step: what it does, its main arguments, and (when done) its result. */
+export function describeToolStep(toolName: string, input: unknown, output?: unknown, done = false): ToolStep {
+  const labels = TOOL_LABELS[toolName];
+  const fallback = toolName.replace(/_/g, " ");
+  return {
+    label: (done ? labels?.done : labels?.running) ?? fallback,
+    detail: isRecord(input) ? TOOL_DETAILS[toolName]?.(input, output) : undefined,
+    result: done ? describeResult(toolName, output) : undefined,
+  };
 }

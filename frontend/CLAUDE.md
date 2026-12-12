@@ -5,9 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-npm run dev      # Start dev server (localhost:3000)
-npm run build    # Production build
-npm run lint     # ESLint check
+pnpm dev         # Start dev server (localhost:3000)
+pnpm build       # Production build
+pnpm lint        # ESLint check
 ```
 
 No test suite is configured.

@@ -72,6 +72,39 @@ def open_binary(uri: "str | Path | UPath") -> BinaryIO:
     return to_uri(uri).open("rb")
 
 
+def file_size(uri: "str | Path | UPath") -> int:
+    """A file's size in bytes (one HEAD on S3)."""
+    return to_uri(uri).stat().st_size
+
+
+def iter_range(uri: "str | Path | UPath", *, start: int, end: int, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+    """Bytes `start`..`end` (inclusive) of a file in chunks; on S3 only that range is fetched.
+
+    Args:
+        uri: The file.
+        start: First byte.
+        end: Last byte, inclusive.
+        chunk_size: Most bytes per chunk yielded.
+    """
+    remaining = end - start + 1
+    found = to_uri(uri)
+    # s3fs reads ahead one block per request: cap it at the range so a small range costs a small GET
+    options = {} if is_local(found) else {"block_size": min(remaining, 8 << 20)}
+    with found.open("rb", **options) as source:
+        source.seek(start)
+        while remaining > 0 and (data := source.read(min(chunk_size, remaining))):
+            remaining -= len(data)
+            yield data
+
+
+def presigned_url(uri: "str | Path | UPath", *, expires_seconds: int) -> str | None:
+    """A time-limited https url that reads the file straight from S3, or None for a local file."""
+    found = to_uri(uri)
+    if is_local(found):
+        return None
+    return found.fs.sign(found.path, expiration=expires_seconds)
+
+
 @contextmanager
 def local_copy(uri: "str | Path | UPath", *, suffix: str = "") -> Iterator[Path]:
     """A local path to read the file by: the file itself when local, else a temp copy deleted on exit.

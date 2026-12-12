@@ -9,7 +9,7 @@ from typing import Any
 from loguru import logger
 from pydantic_ai import Agent, CallDeferred, ModelRetry, RunContext
 from pydantic_ai.capabilities import PrepareTools, ProcessHistory
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ThinkingPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ThinkingPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.tools import ToolDefinition, ToolPrepareFunc
 
 from cipher.api.agent.deps import ChatDeps
@@ -17,24 +17,19 @@ from cipher.api.agent.tools import (
     STOP_REPEATING,
     ask_user,
     awaiting_check_in,
-    browse_folders,
-    count_emails,
     describe_data,
-    entity_mentions,
-    entity_profile,
-    explain_entity_resolution,
-    find_entity,
-    find_events,
-    find_files,
-    find_person,
-    list_datasets,
-    propose_entity_merge,
-    propose_selector_links,
+    plan,
+    propose,
+    read_entity,
     read_file,
-    related_entities,
+    search_entity,
+    search_events,
+    search_files,
+    search_graph,
     search_images,
-    search_passages,
-    top_connections,
+    search_text,
+    this_turn,
+    timeline,
 )
 from cipher.schemas.graph.ontology import ontology_summary_for_llm
 from cipher.schemas.interaction.chat import ChatAutonomy
@@ -52,41 +47,41 @@ result is a citation the user can open -- never invent file names, people, or id
 Most data is NOT tagged and its people are NOT fully resolved, so text is your main evidence: \
 search it, read it, reason over it. Work like an analyst:
 1. Orient when the question is broad ("what is this", "where do I start", "who matters") or you \
-don't know what the data holds: describe_data, and browse_folders for how files are organised.
-2. Who/what is it about? For a person, org, address or phone, call find_entity once. Resolved \
+don't know what the data holds: describe_data, and search_files (no arguments) for how files are organised.
+2. Who/what is it about? For a person, org, address or phone, call search_entity once. Resolved \
 or not, you can now filter by `entity_ids` (the best match) and/or `names` (its \
 `nameGroup.value`, the name as written). Missing resolution never blocks a search.
-3. Search the content with search_passages. `query` = words that would appear in or near the \
+3. Search the content with search_text. `query` = words that would appear in or near the \
 answer -- the topic and its synonyms, never just the person's name (people go in filters). \
 Search more than one angle before concluding: different wordings ("loan", "owe", "pay back", \
 "borrowed"), mode "keyword" for exact words / names / codes, "semantic" for the \
 idea, "hybrid" when unsure. An empty `query` browses what the filters match, newest first. A \
 person filter only keeps text that names them or mail from/to their known addresses, and \
 resolution is usually incomplete -- so also run the topic search without it and judge from the \
-text who it involves. Other evidence: files by name, folder or type -> find_files; dated \
-events -> find_events; photos -> search_images.
+text who it involves. Other evidence: files by name, folder or type -> search_files; dated \
+events -> search_events; photos -> search_images.
 4. Read: snippets are excerpts. Before answering, read_file the hits that look most relevant \
 when the snippet doesn't settle it, and follow leads (a new name -> search it).
-5. Structure: who connects to whom, how often, how many -> top_connections / count_emails / \
-related_entities (never estimate counts from search results). These also give leads to search on.
+5. Structure: who connects to whom and how strongly -> search_graph; activity over time -> timeline \
+(never estimate counts from search results). These also give leads to search on.
 6. Stop when the evidence answers the question; never repeat an identical search.
 
 Use the filters the question implies (people, senders, dates -- turn "last March" into \
 YYYY-MM-DD). Only call the tools you were given.
 
-Identities: find_entity's `otherAddresses` are addresses used under that name that don't \
+Identities: search_entity's `otherAddresses` are addresses used under that name that don't \
 belong to the best match (unlinked, or linked to someone else). Answer first, then list them \
 and offer to include them; flag any linked to a different person as a possible resolution \
 error. Besides the check-ins below, call ask_user only when the answer depends on a choice you can't \
-make from the data (two different people behind one name, say); never just to confirm. When the user confirms, \
+make from the data (two different people behind one name: offer search_entity's `choices`); never just to confirm. When the user confirms, \
 pass the chosen addresses' `entityId`s alongside the entity (entity_ids / sent_from / sent_to) \
 -- for this conversation only. To make it permanent, or when the user says an address is \
-wrongly linked, call propose_selector_links; when the user states which addresses are whose, \
-look the owner up and propose exactly those -- don't ask again. When the user says two \
-entities are the same, look both up and call propose_entity_merge. Both only propose: never \
+wrongly linked, call propose(change="link_addresses"); when the user states which addresses are \
+whose, look the owner up and propose exactly those -- don't ask again. When the user says two \
+entities are the same, look both up and call propose(change="merge"). It only proposes: never \
 claim anything was linked, moved, merged or fixed.
 
-Answering: lead with the direct answer, then the evidence. For count_emails / top_connections \
+Answering: lead with the direct answer, then the evidence. For search_graph / timeline \
 results give a short ranked list (name -- count, date span) of the top few, not just the first. \
 For passages, synthesize: group what was said into a few themes in prose, attributing briefly \
 inline ("Ted Wexley, Feb 2016"). Keep what a file states apart from what you infer: a booking or \
@@ -101,11 +96,10 @@ render below your answer as links.
 
 
 _GUIDED = (
-    "Check-ins (the analyst steers this triage): when a broad question's search matches more than ~50 files, "
-    "call ask_user before reading through them, offering 2-4 concrete next steps drawn from the results -- e.g. "
-    "read the top 10, narrow to a period / person / folder you saw in them, or open the full list (the analyst "
-    "can open any search in full below your answer). Also ask before proposing changes to more than 3 items. "
-    "Otherwise proceed and say what you assumed."
+    "Check-ins (the analyst steers this triage): before running two or more searches, and whenever a search "
+    "matches more than ~50 files, call plan with the searches you mean to run and wait; then run the approved "
+    "ones with their words. Ask (ask_user) before proposing changes to more than 3 items. Otherwise proceed and "
+    "say what you assumed."
 )
 _AUTO = "The analyst wants answers without check-ins: proceed on your best reading and say what you assumed."
 
@@ -204,11 +198,25 @@ async def _unless_looping(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -
     return None if stops >= 2 else tool_def
 
 
+_WAITS_FOR_ANALYST = frozenset({"plan", "ask_user"})
+
+
+def _asked_this_step(ctx: RunContext[ChatDeps]) -> bool:
+    """Whether the model's latest step also asked the analyst, so its other calls should wait for the answer."""
+    step = next((m for m in reversed(ctx.messages) if isinstance(m, ModelResponse)), None)
+    return step is not None and any(
+        isinstance(part, ToolCallPart) and part.tool_name in _WAITS_FOR_ANALYST for part in step.parts
+    )
+
+
 def _resilient[**P](tool: Callable[P, Awaitable[Any]]) -> Callable[P, Awaitable[Any]]:
     """A tool that reports an unexpected failure to the model instead of ending the analyst's whole turn."""
 
     @functools.wraps(tool)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
+        ctx = next((arg for arg in args if isinstance(arg, RunContext)), None)
+        if ctx is not None and tool.__name__ not in _WAITS_FOR_ANALYST and _asked_this_step(ctx):
+            return {"note": "Not run: you asked the analyst in this same step. Wait for their answer."}
         try:
             return await tool(*args, **kwargs)
         except (ModelRetry, CallDeferred):
@@ -219,7 +227,6 @@ def _resilient[**P](tool: Callable[P, Awaitable[Any]]) -> Callable[P, Awaitable[
                 "note": f"{tool.__name__} failed ({type(exc).__name__}). Use another tool or answer from what you have."
             }
         finally:
-            ctx = next((arg for arg in args if isinstance(arg, RunContext)), None)
             if ctx is not None:
                 await ctx.deps.release()
 
@@ -246,10 +253,10 @@ async def _without_type_docs(ctx: RunContext[ChatDeps], tool_defs: list[ToolDefi
 
 
 def _paused_for_check_in(then: ToolPrepareFunc[ChatDeps] | None) -> ToolPrepareFunc[ChatDeps]:
-    """Hold every tool but ask_user while a guided check-in waits for the analyst, then apply `then`."""
+    """Hold every tool but ask_user and plan while a guided check-in waits for the analyst, then apply `then`."""
 
     async def prepare(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
-        if tool_def.name != "ask_user" and awaiting_check_in(ctx):
+        if tool_def.name not in ("ask_user", "plan") and awaiting_check_in(ctx):
             return None
         return await then(ctx, tool_def) if then else tool_def
 
@@ -265,8 +272,42 @@ def _only_if(holds: Callable[[ChatDeps], Awaitable[bool]]) -> ToolPrepareFunc[Ch
     return prepare
 
 
-async def _has_email(deps: ChatDeps) -> bool:
-    return await deps.file_count("email") > 0
+async def _guided_only(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
+    """Proposing searches is for guided chats, once per turn; in auto the agent just runs them."""
+    answered = any(
+        isinstance(part, ToolReturnPart) and part.tool_name == "plan"
+        for message in this_turn(ctx)
+        for part in message.parts
+    )
+    return tool_def if ctx.deps.autonomy == ChatAutonomy.GUIDED and not answered else None
+
+
+def explain_plan_answers(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """Spell out the analyst's answer to a plan, which the browser sends back as bare data."""
+    return [
+        replace(
+            m, parts=[_explained(p) if isinstance(p, ToolReturnPart) and p.tool_name == "plan" else p for p in m.parts]
+        )
+        if isinstance(m, ModelRequest)
+        else m
+        for m in messages
+    ]
+
+
+def _explained(part: ToolReturnPart) -> ToolReturnPart:
+    answer = part.content if isinstance(part.content, dict) else {}
+    if answer.get("instead"):
+        note = f"The analyst doesn't want these searches. Instead: {answer['instead']}"
+    else:
+        note = (
+            "The analyst approved these searches (possibly edited). Run each one now with search_text, using "
+            "exactly these words and filters, then answer. Don't propose another plan."
+        )
+    return replace(part, content={"searches": answer.get("searches", []), "note": note})
+
+
+async def _has_email_or_events(deps: ChatDeps) -> bool:
+    return await deps.file_count("email") > 0 or await _has_events(deps)
 
 
 async def _has_images(deps: ChatDeps) -> bool:
@@ -277,25 +318,14 @@ async def _has_events(deps: ChatDeps) -> bool:
     return (await deps.contents())[1] > 0
 
 
-async def _after_an_entity(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
-    """Offer the entity follow-up tools once a lookup has returned an entity id to follow up on."""
-    found = any(
-        isinstance(part, ToolReturnPart) and '"targetId"' in part.model_response_str()
-        for message in ctx.messages
-        if isinstance(message, ModelRequest)
-        for part in message.parts
-    )
-    return tool_def if found else None
-
-
 def build_agent(*, filter_tools: bool = False) -> Agent[ChatDeps, str]:
     """Construct the chat agent.
 
-    `filter_tools` hides the follow-up entity/graph/read tools behind pydantic-ai's built-in
+    `filter_tools` hides the follow-up entity tools (`read_entity`, `propose`) behind pydantic-ai's built-in
     tool search (`defer_loading=True`) instead of sending every schema up front --
     for a context-constrained model. A deferred tool is still reachable: the model
     calls the framework's own tool search to discover it, at the cost of one round
-    trip. Off by default; search, counting and entity lookup are always sent.
+    trip. Off by default; the search tools are always sent.
     """
     agent: Agent[ChatDeps, str] = Agent(
         # "openai-chat:" (not bare "openai:") keeps this on the Chat Completions API;
@@ -305,7 +335,11 @@ def build_agent(*, filter_tools: bool = False) -> Agent[ChatDeps, str]:
         defer_model_check=True,
         # Smaller models occasionally return an empty turn or a bad tool arg; give them a few tries.
         retries=3,
-        capabilities=[ProcessHistory(processor=fit_context), PrepareTools(_without_type_docs)],
+        capabilities=[
+            ProcessHistory(processor=explain_plan_answers),
+            ProcessHistory(processor=fit_context),
+            PrepareTools(_without_type_docs),
+        ],
     )
 
     # One instructions function, not static + dynamic parts: those become separate system
@@ -328,23 +362,15 @@ def build_agent(*, filter_tools: bool = False) -> Agent[ChatDeps, str]:
         agent.tool(sequential=True, prepare=_paused_for_check_in(prepare), **options)(_resilient(tool))
 
     register(describe_data)
-    register(browse_folders)
-    register(find_files)
-    register(search_passages, prepare=_unless_looping)
-    register(count_emails, prepare=_only_if(_has_email))
-    register(find_events, prepare=_only_if(_has_events))
+    register(search_files)
+    register(search_text, prepare=_unless_looping)
+    register(search_events, prepare=_only_if(_has_events))
     register(search_images, prepare=_only_if(_has_images))
-    for tool in (top_connections, find_entity, find_person, list_datasets, ask_user, read_file):
+    register(timeline, prepare=_only_if(_has_email_or_events))
+    register(plan, prepare=_guided_only)
+    for tool in (search_entity, search_graph, ask_user, read_file):
         register(tool)
-    # Follow-up tools, offered once an entity has turned up; deferrable behind tool search too.
-    for tool in (
-        entity_profile,
-        entity_mentions,
-        related_entities,
-        explain_entity_resolution,
-        propose_selector_links,
-        propose_entity_merge,
-    ):
-        register(tool, defer_loading=filter_tools, prepare=_after_an_entity)
+    for tool in (read_entity, propose):
+        register(tool, defer_loading=filter_tools)
 
     return agent

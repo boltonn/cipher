@@ -182,6 +182,14 @@ re-reads the row) and re-writes the document's record, so the next `resolve-enti
 corrected name, number and date of birth. "Not an identity document" removes the record and unlinks the
 person; Restore writes it again. Person and entity pages show the person's documents.
 
+The MRZ is editable in the same dialog and re-checked as it is typed (`POST /identity-documents/check-mrz`,
+pure: pyiddoc parse, nothing stored). Each check shows its printed digit and the one it should be, and
+the number and date fields show whether their value gives the MRZ's printed check digit (a field that
+gives it while the MRZ check fails means the MRZ was mis-read, not the field). **Use MRZ values** copies
+only what the MRZ vouches for: a checked field whose check passes; country, sex and the MRZ name spelling
+only when every check passes. Saving stores the corrected MRZ (`mrz` in the correction) with its checks
+and re-checks every field, so the result shows straight after saving.
+
 ## 6. Benchmark: Gemma 4 structured output vs OCR + parsing
 
 Gemma reads only the printed fields. Asked to copy the MRZ, Gemma 4 E4B loops on `<` until it hits the

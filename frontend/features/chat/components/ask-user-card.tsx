@@ -1,26 +1,64 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { MessageCircleQuestion } from "lucide-react";
 import { useState } from "react";
 
+/** One thing to pick, e.g. one of several people with the same name (backend `AskChoice`). */
+export interface AskChoice {
+  label: string;
+  detail?: string | null;
+  id?: string | null;
+}
+
 export interface AskUserInput {
   question?: string;
-  options?: string[];
+  options?: (AskChoice | string)[];
+  multiple?: boolean;
+}
+
+/** What goes back to the agent: the picked labels (or typed text) and the picked options' ids. */
+export interface AskUserAnswer {
+  answer: string;
+  ids?: string[];
 }
 
 interface AskUserCardProps {
   input: AskUserInput | undefined;
-  /** The user's pick once answered; the card then shows it instead of the choices. */
-  answer?: string;
-  onAnswer: (answer: string) => void;
+  /** The answer once given; the card then shows it instead of the choices. */
+  answer?: AskUserAnswer | null;
+  onAnswer: (answer: AskUserAnswer) => void;
 }
 
-/** The agent's `ask_user` question: pick an option or write your own, and the run resumes. */
+function asChoice(option: AskChoice | string): AskChoice {
+  return typeof option === "string" ? { label: option } : option;
+}
+
+function answerFor(choices: AskChoice[]): AskUserAnswer {
+  const ids = choices.flatMap((choice) => (choice.id ? [choice.id] : []));
+  return { answer: choices.map((choice) => choice.label).join("; "), ids: ids.length ? ids : undefined };
+}
+
+/**
+ * The agent's `ask_user` question. Plain options (next steps) answer in one click; options carrying
+ * an id (people, files) show their detail line, and with `multiple` the analyst ticks several.
+ * There's always room to write something else.
+ */
 export function AskUserCard({ input, answer, onAnswer }: AskUserCardProps) {
   const [other, setOther] = useState("");
-  const submitOther = () => other.trim() && onAnswer(other.trim());
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
+  const choices = (input?.options ?? []).map(asChoice);
+  const detailed = choices.some((choice) => choice.detail || choice.id);
+  const multiple = !!input?.multiple;
+  const submitOther = () => other.trim() && onAnswer({ answer: other.trim() });
+  const toggle = (index: number) =>
+    setPicked((current) => {
+      const next = new Set(current);
+      if (!next.delete(index)) next.add(index);
+      return next;
+    });
 
   return (
     <div className="rounded-lg border border-border bg-muted/40 p-3 text-sm">
@@ -28,25 +66,59 @@ export function AskUserCard({ input, answer, onAnswer }: AskUserCardProps) {
         <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-primary" />
         {input?.question ?? "The assistant has a question"}
       </p>
-      {answer !== undefined ? (
+      {answer ? (
         <p className="mt-2 pl-6 text-muted-foreground">
-          You chose: <span className="text-foreground">{answer}</span>
+          You chose: <span className="text-foreground">{answer.answer}</span>
         </p>
       ) : (
         <div className="mt-3 space-y-2 pl-6">
-          <div className="flex flex-wrap gap-1.5">
-            {(input?.options ?? []).map((option) => (
-              <Button
-                key={option}
-                size="sm"
-                variant="outline"
-                onClick={() => onAnswer(option)}
-                className="h-auto max-w-full whitespace-normal py-1.5 text-left"
-              >
-                {option}
-              </Button>
-            ))}
-          </div>
+          {detailed ? (
+            <div className="space-y-1.5">
+              {choices.map((choice, index) =>
+                multiple ? (
+                  <label
+                    key={`${choice.id ?? choice.label}-${index}`}
+                    className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-background px-3 py-2 hover:bg-accent has-data-checked:border-primary"
+                  >
+                    <Checkbox checked={picked.has(index)} onCheckedChange={() => toggle(index)} className="mt-0.5" />
+                    <ChoiceText choice={choice} />
+                  </label>
+                ) : (
+                  <button
+                    key={`${choice.id ?? choice.label}-${index}`}
+                    type="button"
+                    onClick={() => onAnswer(answerFor([choice]))}
+                    className="flex w-full items-start rounded-md border border-border bg-background px-3 py-2 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                  >
+                    <ChoiceText choice={choice} />
+                  </button>
+                )
+              )}
+              {multiple && (
+                <Button
+                  size="sm"
+                  disabled={picked.size === 0}
+                  onClick={() => onAnswer(answerFor(choices.filter((_, index) => picked.has(index))))}
+                >
+                  {picked.size > 1 ? `Answer with these ${picked.size}` : "Answer"}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {choices.map((choice, index) => (
+                <Button
+                  key={`${choice.label}-${index}`}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onAnswer(answerFor([choice]))}
+                  className="h-auto max-w-full whitespace-normal py-1.5 text-left"
+                >
+                  {choice.label}
+                </Button>
+              ))}
+            </div>
+          )}
           <div className="flex gap-1.5">
             <Input
               value={other}
@@ -63,5 +135,14 @@ export function AskUserCard({ input, answer, onAnswer }: AskUserCardProps) {
         </div>
       )}
     </div>
+  );
+}
+
+function ChoiceText({ choice }: { choice: AskChoice }) {
+  return (
+    <span className="min-w-0">
+      <span className="block font-medium text-foreground">{choice.label}</span>
+      {choice.detail && <span className="block truncate text-xs text-muted-foreground">{choice.detail}</span>}
+    </span>
   );
 }

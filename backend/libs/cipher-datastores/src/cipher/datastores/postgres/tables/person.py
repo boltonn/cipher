@@ -1,7 +1,7 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String
+from sqlalchemy import Date, DateTime, Enum, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cipher.datastores.postgres.tables.base import Base
@@ -24,7 +24,7 @@ class PersonTable(Base):
 
     id: Mapped[str] = mapped_column(String, ForeignKey("entity.id", ondelete="CASCADE"), primary_key=True)
 
-    date_of_birth: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     sex: Mapped[Sex | None] = mapped_column(Enum(Sex, native_enum=False), nullable=True)
 
     date_created: Mapped[datetime] = mapped_column(

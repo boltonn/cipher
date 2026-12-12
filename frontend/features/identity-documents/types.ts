@@ -115,4 +115,25 @@ export interface IdentityDocumentCorrection {
   fields: IdentityDocumentFields;
   /** camelCase names of the edited fields */
   changed: (keyof IdentityDocumentFields)[];
+  /** corrected MRZ lines, re-parsed and re-checked; empty clears it */
+  mrz?: string | null;
+}
+
+export interface MrzCheckRequest {
+  mrz: string;
+  fields?: IdentityDocumentFields | null;
+}
+
+/** A parsed MRZ: checks, repairs, what it states, and each given field against its printed check digit. */
+export interface MrzCheckResult {
+  mrz?: string | null;
+  mrzFormat?: string | null;
+  isMrzValid?: boolean | null;
+  isNameTruncated: boolean;
+  mrzChecks: MrzCheck[];
+  mrzRepairs: MrzRepair[];
+  values: Partial<Record<keyof IdentityDocumentFields, string>>;
+  /** `digit` is printed in the MRZ, `computed` comes from the field's value */
+  fieldChecks: Partial<Record<keyof IdentityDocumentFields, MrzCheck>>;
+  error?: string | null;
 }

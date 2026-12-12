@@ -45,7 +45,7 @@ export interface ChatCitation {
   sentTo?: string[];
   /** Email-only: ISO datetime it was sent. */
   dateSent?: string;
-  /** For a counted party (`count_emails`): its email count. */
+  /** For a counted party (`search_graph` over a period): its email count. */
   count?: number;
 
   // Record citations (kind in {person, dataset, entity}).

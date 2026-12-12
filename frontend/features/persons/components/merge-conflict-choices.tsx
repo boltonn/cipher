@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import type { Person, SexType } from "@/features/persons/types";
-import { cn } from "@/lib/utils";
+import { cn, formatCalendarDate } from "@/lib/utils";
 import { TriangleAlert } from "lucide-react";
 
 /** Values to keep for one-value fields the merging people disagree on (sent as the merge's `choices`). */
@@ -22,7 +22,7 @@ const FIELD_LABELS: Record<ChoiceField, string> = {
 
 function valueLabel(field: ChoiceField, value: string): string {
   if (field === "dateOfBirth") {
-    return new Date(value).toLocaleDateString(undefined, { timeZone: "UTC" });
+    return formatCalendarDate(value);
   }
   return value.charAt(0).toUpperCase() + value.slice(1);
 }

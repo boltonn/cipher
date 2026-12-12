@@ -1,24 +1,33 @@
 """Tools the chat agent can call to retrieve and cite from the triaged data.
 
 Each tool is a plain async function taking `RunContext[ChatDeps]`; `core.py`
-registers them on the agent. `search_passages` returns a list of `ChatCitation`
-wire dicts (rendered as source cards by the frontend); the entity/graph/count
-tools return structured dicts the model chains into follow-up calls.
+registers them on the agent. They are named by what they search (`search_text`,
+`search_files`, `search_entity`, `search_graph`, `search_events`, `search_images`) or
+open (`read_file`, `read_entity`); results carry `ChatCitation` wire dicts the frontend
+renders as source cards, plus fields the model chains into follow-up calls.
 """
 
 import re
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
+from pydantic import BaseModel, BeforeValidator, Field
 from pydantic_ai import CallDeferred, ModelRetry, RunContext
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryPromptPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_core import to_jsonable_python
 from pyselectors.extract import extract_selectors
 
 from cipher.api.agent.citations import (
     chunk_citation,
     connection_citation,
-    dataset_citation,
     email_count_citation,
     entity_citation,
     event_citation,
@@ -26,14 +35,13 @@ from cipher.api.agent.citations import (
     image_citation,
     mention_citation,
     merge_proposal_citation,
-    person_citation,
     profile_entity_citation,
     selector_link_proposal_citation,
     top_chunk,
 )
 from cipher.api.agent.deps import ChatDeps
 from cipher.api.services.global_search import images_matching_text
-from cipher.names import AddressAgreement, address_name_agreement, is_role_address
+from cipher.names import AddressAgreement, Level, address_name_agreement, compare_names, is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.content.email import EmailCategory, EmailCountGroupBy, EmailCountRequest, MessageState
@@ -42,10 +50,8 @@ from cipher.schemas.content.search import ChunkFilters, ChunkSortField, GraphExp
 from cipher.schemas.graph.entity import Entity
 from cipher.schemas.graph.entity_match import EntityMatchCreate, EntityMatchMethod
 from cipher.schemas.graph.entity_relationship import TopConnectionsRequest, TraversalDirection
-from cipher.schemas.graph.event import EventSearchParameters, EventType
-from cipher.schemas.graph.mention import MentionSearchParameters
+from cipher.schemas.graph.event import Event, EventSearchParameters, EventType
 from cipher.schemas.graph.ontology import EntityType, RelationshipType, SelectorType, WeightedRelationshipType
-from cipher.schemas.identity.person import PersonSearchParameters
 from cipher.schemas.ingestion.dataset import DatasetsRequest
 from cipher.schemas.interaction.chat import ChatAutonomy
 
@@ -74,14 +80,14 @@ async def _entity_ref(ctx: RunContext[ChatDeps], ref: str) -> str:
         entity = await ctx.deps.entities.search_by_selector(dataset_id=ctx.deps.dataset_id, normalized_value=candidate)
         if entity is not None:
             return entity.id
-    raise ModelRetry(f"{ref!r} is not a known entity id or selector value. Look it up with `find_entity` first.")
+    raise ModelRetry(f"{ref!r} is not a known entity id or selector value. Look it up with `search_entity` first.")
 
 
 async def _entity_refs(ctx: RunContext[ChatDeps], refs: list[str] | None) -> list[str] | None:
     return [await _entity_ref(ctx, r) for r in refs] if refs else None
 
 
-async def search_passages(
+async def search_text(
     ctx: RunContext[ChatDeps],
     query: str = "",
     mode: RetrievalMode = RetrievalMode.HYBRID,
@@ -100,7 +106,7 @@ async def search_passages(
     sort_by: ChunkSortField = ChunkSortField.SCORE,
     limit: int = 8,
 ) -> dict:
-    """Find document and email passages: rank by `query`, narrow by people, addresses, dates and tags.
+    """Search what documents and emails say: rank passages by `query`, narrow by people, addresses, dates and tags.
 
     All filters combine (AND). Returns `searched`, the number of matching files (`total`) and the
     best passages as `citations` (long `snippet`s; `read_file` one for its full text).
@@ -110,9 +116,9 @@ async def search_passages(
       match, newest first ("latest emails from X").
     - `mode` -- "keyword" (exact words, names, codes, ids), "semantic" (the idea, paraphrase),
       "hybrid" (both; default). `sort_by="date_created"` = newest first even with a `query`.
-    - `entity_ids` -- ONE person/org/place/selector (id from find_entity, or a raw email/phone) plus
+    - `entity_ids` -- ONE person/org/place/selector (id from search_entity, or a raw email/phone) plus
       addresses the user confirmed are theirs: text naming it, or mail it sent/received.
-    - `names` -- find_entity's `nameGroup.value`; matches the name as written, resolved or not.
+    - `names` -- search_entity's `nameGroup.value`; matches the name as written, resolved or not.
     - `connected_hops` (0-3) -- widen `entity_ids` to everyone within N relationship hops.
     - `selector_type` -- only text containing that kind of identifier (phone, crypto_address...).
     - `sent_from` / `sent_to` (to/cc/bcc) / `participants` (all of them on the email) -- entity
@@ -121,7 +127,7 @@ async def search_passages(
     - `include_promotions_and_spam` -- promotions / social / forums mail and spam are left out unless true: set
       it for questions about marketing, vendors, newsletters or spam, or when nothing else turns up.
 
-    Passages, not totals: for "how many" / "who most" use count_emails or top_connections.
+    Passages, not totals: "who most" -> search_graph; activity over time -> timeline.
     """
     seed_ids = await _entity_refs(ctx, entity_ids) or []
     text = query.strip()
@@ -208,14 +214,14 @@ async def search_passages(
     elif result.total > CHECK_IN_FILES and ctx.deps.autonomy == ChatAutonomy.GUIDED and not _checked_in(ctx):
         out["note"] = (
             f"{CHECK_IN}: {result.total} files match -- more than you can read, so the analyst decides how to go "
-            "on. Call ask_user now (other tools are paused until they answer) with 2-4 concrete next steps drawn "
-            "from these results: narrow to a period, person, sender or folder you see in them; search a sharper "
-            "angle; and always 'Answer from the best matches'. They can also open the full list below your answer."
+            "on. Call plan now (other tools are paused until they answer) with 2-4 narrower searches drawn from "
+            "these results: a sharper angle, or the words of a period, person, sender or subject you see in them. "
+            "They can approve, edit or drop each one, and can also open the full list below your answer."
         )
     return out
 
 
-def _this_turn(ctx: RunContext[ChatDeps]) -> list[ModelMessage]:
+def this_turn(ctx: RunContext[ChatDeps]) -> list[ModelMessage]:
     """The messages since the analyst's latest prompt."""
     starts = [
         index
@@ -227,20 +233,29 @@ def _this_turn(ctx: RunContext[ChatDeps]) -> list[ModelMessage]:
 
 def awaiting_check_in(ctx: RunContext[ChatDeps]) -> bool:
     """Whether the agent was told to check in this turn and the analyst hasn't been asked yet."""
+    messages = this_turn(ctx)
+    rejected = {
+        part.tool_call_id for message in messages for part in message.parts if isinstance(part, RetryPromptPart)
+    }
     raised = asked = False
-    for message in _this_turn(ctx):
+    for message in messages:
         for part in message.parts:
             raised |= isinstance(part, ToolReturnPart) and CHECK_IN in part.model_response_str()
-            asked |= raised and isinstance(part, ToolCallPart) and part.tool_name == "ask_user"
+            asked |= (
+                raised
+                and isinstance(part, ToolCallPart)
+                and part.tool_name in ("ask_user", "plan")
+                and part.tool_call_id not in rejected
+            )
     return raised and not asked
 
 
 def _checked_in(ctx: RunContext[ChatDeps]) -> bool:
     """Whether this turn already asked the analyst, or was already told to (one check-in per turn)."""
     return any(
-        (isinstance(part, ToolCallPart) and part.tool_name == "ask_user")
+        (isinstance(part, ToolCallPart) and part.tool_name in ("ask_user", "plan"))
         or (isinstance(part, ToolReturnPart) and CHECK_IN in part.model_response_str())
-        for message in _this_turn(ctx)
+        for message in this_turn(ctx)
         for part in message.parts
     )
 
@@ -303,108 +318,178 @@ async def _without_filtered_names(
     return stripped if re.search(r"\w", stripped) else text
 
 
-async def count_emails(
+def _span(first: datetime | date | str | None, last: datetime | date | str | None) -> str | None:
+    """`first → last` as days (months stay as given); a single value when both are the same."""
+    days = [
+        d.date().isoformat() if isinstance(d, datetime) else d if isinstance(d, str) else d.isoformat()
+        for d in (first, last)
+        if d
+    ]
+    return " → ".join(dict.fromkeys(days)) or None
+
+
+def _day_range(date_from: date | None, date_to: date | None) -> tuple[datetime | None, datetime | None]:
+    """Inclusive days as UTC datetimes, `to` exclusive (the start of the day after `date_to`)."""
+    start = datetime.combine(date_from, time.min, tzinfo=UTC) if date_from else None
+    end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=UTC) if date_to else None
+    return start, end
+
+
+async def describe_data(ctx: RunContext[ChatDeps]) -> dict:
+    """What this collection holds: datasets, kinds of files, what can't be searched, dates, people, places, mail flows.
+
+    Dates are both when content was written or sent and when photos were taken.
+    Call it first for broad questions ("what is this", "where do I start", "who matters") or when you
+    don't yet know whether the data is mail, documents, photos or a mix. The collection may be one
+    person's account, many mailboxes from a server, a hard drive or a document share -- describe it
+    from these facts, never assume an owner. `notSearchable` lists files text search can't reach
+    (no extracted text: archives, audio, images without OCR...). For how files are organised, use
+    `search_files` with no arguments.
+    """
+    profile = await ctx.deps.dataset_profiles.get_merged(dataset_ids=ctx.deps.dataset_ids)
+    coverage, event_count = await ctx.deps.contents()
+    photos = (
+        await ctx.deps.images.capture_months(datasets=ctx.deps.dataset_ids)
+        if await ctx.deps.file_count("image")
+        else CaptureMonths()
+    )
+    datasets = await ctx.deps.datasets.get_datasets(
+        DatasetsRequest(limit=100), accessible_ids=ctx.deps.access.dataset_ids
+    )
+    months = sorted(profile.date_histogram, key=lambda bucket: -bucket.files)
+    out: dict = {
+        "datasets": [dataset.name for dataset in datasets.data if dataset.has_access],
+        "files": {group.filetype_group: group.file_count for group in coverage},
+        "notSearchable": [
+            f"{group.file_count - group.searchable_count} of {group.file_count} {group.filetype_group} files"
+            for group in coverage
+            if group.searchable_count < group.file_count
+        ],
+        "contentDates": _span(
+            *(
+                (profile.date_histogram[0].month, profile.date_histogram[-1].month)
+                if profile.date_histogram
+                else (None, None)
+            )
+        ),
+        "busiestMonths": [f"{bucket.month}: {bucket.files} files" for bucket in months[:6]],
+        "events": event_count,
+        "photosTaken": {
+            "span": _span(photos.months[0].month, photos.months[-1].month),
+            "busiestMonths": [f"{m.month}: {m.files}" for m in sorted(photos.months, key=lambda m: -m.files)[:6]],
+            "withoutCaptureDate": photos.undated,
+        }
+        if photos.months
+        else None,
+        "topMailFlows": [f"{c.src_name} -> {c.dst_name}: {c.emails} emails" for c in profile.top_correspondents[:10]],
+        "topPlaces": [f"{p.display_name} ({p.files} files)" for p in profile.top_places[:8]],
+        "topIdentifiers": [f"{s.display_name} ({s.files} files)" for s in profile.top_selectors[:8]],
+        "citations": [profile_entity_citation(entity) for entity in profile.top_people_orgs[:12]],
+        "note": "People and orgs are ranked in `citations` (snippet = files mentioning them, promotions and spam excluded). "
+        "Don't call anyone the owner; say whose data it appears to be only from evidence such as most mail "
+        "being sent from one address. Mention what can't be searched if it matters to the question.",
+    }
+    if profile.unprofiled_dataset_ids:
+        out["note"] += (
+            f" {len(profile.unprofiled_dataset_ids)} dataset(s) have no profile yet, so the lists are partial."
+        )
+    return out
+
+
+async def _folders(ctx: RunContext[ChatDeps], path: str | None) -> dict:
+    """The subfolders of `path`, largest first; from the top, skips lone folders down to where the files branch."""
+    current = await ctx.deps.absolute(path or "/")
+    for _ in range(16):
+        listing = await ctx.deps.files.folder_summary(dataset_ids=ctx.deps.dataset_ids, path=current)
+        folders, folder_count, loose = listing.folders, listing.folder_count, listing.loose_files
+        if path or folder_count != 1 or loose:
+            break
+        current = folders[0].path
+    out: dict = {
+        "path": await ctx.deps.relative(current.rstrip("/") + "/"),
+        "folders": [
+            {
+                "path": await ctx.deps.relative(folder.path),
+                "files": folder.file_count,
+                "kinds": folder.filetype_group_counts,
+                "fileDates": _span(folder.date_first, folder.date_last),
+            }
+            for folder in folders
+        ],
+        "filesDirectlyHere": loose,
+    }
+    if folder_count > len(folders):
+        out["foldersNote"] = f"Showing the {len(folders)} largest of {folder_count} folders."
+    return out
+
+
+async def search_files(
     ctx: RunContext[ChatDeps],
-    group_by: EmailCountGroupBy,
-    sent_from: list[str] | None = None,
-    sent_to: list[str] | None = None,
-    participants: list[str] | None = None,
+    name: str | None = None,
+    folder: str | None = None,
+    filetype_group: str | None = None,
+    extensions: list[str] | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     limit: int = 15,
 ) -> dict:
-    """Count emails -- who emails whom most, and when. Returns totals, not passages.
+    """Search files by what they are, not what they say: name, folder, kind or extension, and file date.
 
-    Filters are the same as `search_passages` (entity ids or raw email addresses; a
-    person matches through their addresses). `group_by`:
-    - "recipient" -- with `sent_from=[X]`: who X emails most.
-    - "sender" -- with `sent_to=[X]`: who emails X most.
-    - "correspondent" -- with `participants=[X]`: X's top contacts either direction.
-    - "day" / "month" / "year" -- volume over time for the filtered emails.
-
-    `totalEmails` is the count for the filters overall. People come back as entity
-    `citations` (`targetId` = entity id, `score` = email count, `snippet` = count, date
-    span and addresses used); periods come back as `periods`. Each message is counted
-    once even if it appears in several mailboxes.
+    - `name` -- text anywhere in the filename or folder path ("lease", "passport", "backup", "password").
+    - `folder` -- only files under this folder (a path from `folders`, starting at "/").
+    - `filetype_group` -- e.g. "document", "email", "image", "table", "archive", "video", "audio", "code".
+    - `extensions` -- e.g. ["xlsx", "csv"], ["kdbx"], ["pst", "ost"].
+    - `date_from` / `date_to` -- the file's own timestamp (YYYY-MM-DD, inclusive), not when an email was sent.
+    Returns how many match (`total`) and the newest as `citations` (`fileId` works with `read_file` when
+    the file has text). With a `folder`, or no arguments at all, it also lists that folder's subfolders
+    (`folders`, largest first): folder names often say what a collection is (a mailbox per person,
+    "Taxes", a phone's DCIM, a trash folder). Paths start at the collection's top folder ("/"). To search
+    what files say, use `search_text`.
     """
-    counts = await ctx.deps.mentions.count_emails(
-        ctx.deps.access.scoped(
-            EmailCountRequest(
-                dataset_id=ctx.deps.dataset_id,
-                sent_from=await _entity_refs(ctx, sent_from),
-                sent_to=await _entity_refs(ctx, sent_to),
-                participants=await _entity_refs(ctx, participants),
-                date_from=date_from,
-                date_to=date_to,
-                group_by=group_by,
-                limit=max(1, min(limit, 100)),
-            )
-        )
+    start, end = _day_range(date_from, date_to)
+    found = await ctx.deps.files.find_files(
+        dataset_ids=ctx.deps.dataset_ids,
+        name=name.strip() if name else None,
+        path_prefix=await ctx.deps.absolute(folder) if folder else None,
+        filetype_groups=[filetype_group] if filetype_group else None,
+        filetypes=[extension.lstrip(".") for extension in extensions] if extensions else None,
+        date_from=start,
+        date_to=end,
+        limit=max(1, min(limit, 30)),
     )
     out: dict = {
-        "totalEmails": counts.total_emails,
-        "groupBy": counts.group_by,
-        "note": "Answer with the top 3-5 of THESE citations as a ranked list: name -- email count "
-        "(date span). List nothing that isn't in this result.",
+        "total": found.total,
+        "citations": [file_citation(file, path=await ctx.deps.relative(file.path)) for file in found.data],
     }
-    if group_by in (EmailCountGroupBy.SENDER, EmailCountGroupBy.RECIPIENT, EmailCountGroupBy.CORRESPONDENT):
-        out["citations"] = [email_count_citation(b) for b in counts.buckets]
-    else:
-        out["periods"] = [
-            {"period": b.key, "emailCount": b.email_count, "dateFirst": b.date_first, "dateLast": b.date_last}
-            for b in counts.buckets
-        ]
-    return to_jsonable_python(out)
+    if folder or not (name or filetype_group or extensions or date_from or date_to):
+        out |= await _folders(ctx, folder)
+    if not found.data:
+        out["note"] = "No files matched. Try a shorter name, another spelling, a folder from the top, or drop a filter."
+    return out
 
 
-async def find_person(ctx: RunContext[ChatDeps], name: str, limit: int = 5) -> list[dict]:
-    """Look up people in the case by name, alias, or note text.
-
-    Returns person records that link to their profile page. Use for "who is X",
-    "show me people named Y". This is the analyst-curated `Person` table (faces,
-    manual identities) -- distinct from `find_entity`, which covers names
-    extracted from document text.
-    """
-    result = await ctx.deps.persons.search_persons(PersonSearchParameters(query=name, limit=limit))
-    return [person_citation(p) for p in result.data]
-
-
-async def list_datasets(ctx: RunContext[ChatDeps]) -> list[dict]:
-    """List the datasets this conversation can read, each linking to its page.
-
-    Use when the user asks what data exists. Only the datasets the chat is scoped to
-    are listed; the user picks them in the chat's dataset selector.
-    """
-    result = await ctx.deps.datasets.get_datasets(
-        DatasetsRequest(limit=100), accessible_ids=ctx.deps.access.dataset_ids
-    )
-    return [dataset_citation(d) for d in result.data if d.has_access]
-
-
-async def find_entity(
+async def search_entity(
     ctx: RunContext[ChatDeps],
     name: str | None = None,
     selector_value: str | None = None,
     entity_type: EntityType | None = None,
     limit: int = 5,
 ) -> dict:
-    """Resolve a name or an identifier to knowledge-graph entities.
+    """Search people, organizations, places and identifiers by name or value.
 
-    `name` fuzzy-matches people, organizations, locations and selectors by display
-    name. `selector_value` is an email / phone / handle / crypto address / passport /
-    ... as written -- it is normalized for you (phones match best in +E.164). Each
-    `citations` item's `targetId` is the entity id for `search_passages`, `count_emails`,
-    `top_connections`, `entity_profile`, `entity_mentions` or `related_entities`. Searches the selected
-    dataset, or every dataset when none is selected.
+    `name` fuzzy-matches display names and aliases. `selector_value` is an email / phone / handle /
+    crypto address / passport / ... as written -- it is normalized for you (phones match best in
+    +E.164). Each `citations` item's `targetId` is the entity id for the other tools' `entity_ids`,
+    `sent_from`, `sent_to` and for `read_entity` / `search_graph`. For "who is X", follow with
+    `read_entity` on the best match: these results are only names and types.
 
     For a `name`, `nameGroup` is how that name is written across the data, resolved or not:
-    `value` (pass it to search_passages' `names`), `mentions`, `files`, `unresolvedMentions`,
-    and `pendingCandidates` (entities the resolver proposed, still awaiting review).
-
-    For a `name`, `otherAddresses` lists email addresses seen in headers under a similar
-    display name that don't belong to the best match (the first citation): `entityId`,
-    `address`, `names`, `emailCount`, `linkedTo` (owning entity, or null if unlinked). The
-    person may not be fully resolved yet, or may be resolved to the wrong entity.
+    `value` (pass it to search_text's `names`), `mentions`, `files`, `unresolvedMentions`, and
+    `pendingCandidates` (entities the resolver proposed, still awaiting review). `otherAddresses`
+    lists addresses seen in headers under a similar name that don't belong to the best match
+    (`entityId`, `address`, `names`, `emailCount`, `linkedTo`). When several different entities
+    match the name, `choices` are ready to pass to `ask_user`; when one entity looks split in two
+    (nearly the same name twice), `sameEntityIds` lists them to use together.
     """
     if not name and not selector_value:
         raise ModelRetry("Provide either `name` or `selector_value`.")
@@ -447,6 +532,27 @@ async def find_entity(
     }
     # Small models follow an in-result hint far more reliably than the system prompt.
     notes = []
+    groups = _same_name_groups(name, unique) if name else []
+    if len(groups) >= 2:
+        out["choices"] = await _choices(ctx, [entity for group in groups for entity in group])
+        if ctx.deps.autonomy == ChatAutonomy.GUIDED and not _checked_in(ctx):
+            notes.append(
+                f"{CHECK_IN}: {len(groups)} different entities are named {name!r}. Unless the question already says "
+                "which, call ask_user now with these `choices` as the options (multiple=true if the analyst might "
+                "mean more than one); other tools are paused until they answer."
+            )
+        else:
+            notes.append(
+                f"{len(groups)} different entities are named {name!r}. If the question doesn't say which, answer for "
+                "the best match and name the others, or ask_user with these `choices` if the answer would differ."
+            )
+    elif groups and len(groups[0]) > 1:
+        out["sameEntityIds"] = [entity.id for entity in groups[0]]
+        notes.append(
+            f"{len(groups[0])} entities carry nearly the same name -- probably one {groups[0][0].entity_type} split "
+            "in two. Don't ask which: pass all of `sameEntityIds` together as the filter, and after answering offer "
+            "to propose(change='merge') them."
+        )
     if name_group and name_group.unresolved_mentions:
         notes.append(
             f"{name_group.unresolved_mentions} mentions of {name_group.value!r} aren't resolved to one entity "
@@ -457,37 +563,389 @@ async def find_entity(
         notes.append(
             "If the user already said which addresses belong to whom, just do that -- don't ask about these. "
             "Otherwise answer first, then list otherAddresses (address, email count, linked to) and offer to include "
-            "them; flag any linked to a different person as a possible resolution error. Use ask_user only if the "
-            "answer would be wrong without knowing. If the user says one is theirs for good, use "
-            "propose_selector_links (it only proposes)."
+            "them; flag any linked to a different person as a possible resolution error. If the user says one is "
+            "theirs for good, use propose(change='link_addresses') (it only proposes)."
         )
     if notes:
         out["note"] = " ".join(notes)
     return out
 
 
-async def propose_selector_links(
-    ctx: RunContext[ChatDeps], entity_id: str, address_ids: list[str], reason: str
-) -> dict:
-    """Suggest that email addresses (or other selectors) belong to an entity. Changes NOTHING.
+def _same_name_groups(name: str, entities: list[Entity]) -> list[list[Entity]]:
+    """People/orgs carrying every word of `name`, grouped by how strongly their names agree.
 
-    Returns a review link to the entity's page, where the analyst sees each address's
-    evidence (email count, names used, who it's linked to now) and confirms or dismisses
-    it. Use it after the user agrees an address is someone's -- e.g. `otherAddresses`
-    from `find_entity` -- or asks to fix a wrong link. `address_ids` are the addresses'
-    entity ids (or raw addresses); `reason` is one sentence of evidence for the analyst.
+    Names that agree strongly ("Greg T. Wexley" / "Greg T Wexley": likely one entity split in two) share a
+    group; different groups are different names.
     """
+    words = set(re.findall(r"\w+", name.lower()))
+    groups: list[list[Entity]] = []
+    for entity in entities:
+        if entity.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION):
+            continue
+        if not words <= set(re.findall(r"\w+", " ".join([entity.display_name, *entity.aliases]).lower())):
+            continue
+        group = next(
+            (
+                g
+                for g in groups
+                if g[0].entity_type == entity.entity_type
+                and compare_names(g[0].display_name, entity.display_name).level >= Level.STRONG
+            ),
+            None,
+        )
+        if group is None:
+            groups.append([entity])
+        else:
+            group.append(entity)
+    return groups
+
+
+async def _choices(ctx: RunContext[ChatDeps], entities: list[Entity]) -> list[dict]:
+    """Ask-ready options: each entity's name with its type, a couple of addresses and aliases."""
+    addresses: dict[str, list[str]] = {}
+    for owned in await ctx.deps.entities.owned_selectors([entity.id for entity in entities]):
+        addresses.setdefault(owned.owner_id, []).append(owned.display_name)
+    return [
+        {
+            "id": entity.id,
+            "label": entity.display_name,
+            "detail": " · ".join(
+                part
+                for part in (
+                    str(entity.entity_type),
+                    ", ".join(addresses.get(entity.id, [])[:2]),
+                    ", ".join(entity.aliases[:2]),
+                )
+                if part
+            ),
+        }
+        for entity in entities
+    ]
+
+
+async def search_graph(
+    ctx: RunContext[ChatDeps],
+    entity_ids: list[str],
+    relationship_type: RelationshipType | None = None,
+    direction: TraversalDirection = TraversalDirection.BOTH,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    depth: int = 1,
+    limit: int = 15,
+) -> dict:
+    """Search the knowledge graph from some entities: who/what they connect to, strongest first.
+
+    `entity_ids`: ids from `search_entity`, or raw emails / phones / handles -- it works before entity
+    resolution, and a person includes their resolved addresses.
+    - Who someone emails / talks to / deals with most: leave `relationship_type` empty to rank every
+      kind of link, or pick one (the ontology in your instructions marks each with what its [weight]
+      counts and whether it is directed ->). `direction` for directed links: "out" = the seeds are
+      the source (who X emails), "in" = the target (who emails X), "both" = either.
+    - With `date_from` / `date_to` (YYYY-MM-DD) it ranks by emails in that period instead of all-time
+      totals (`relationship_type` emailed or empty).
+    - Links without a weight (employed_by, member_of, participant_in, ...) come back as `nodes` and
+      `edges`; `depth` 2-3 walks further out (participant_in with depth 2 = everyone at the same events).
+    Ranked results are `citations` (`score` = weight or email count). For activity over time use `timeline`.
+    """
+    seeds = await _entity_refs(ctx, entity_ids) or []
+    if not seeds:
+        raise ModelRetry("Pass at least one entity id or address in `entity_ids`.")
+    limit = max(1, min(limit, 100))
+    if (date_from or date_to) and relationship_type in (None, RelationshipType.EMAILED):
+        group_by, people = {
+            TraversalDirection.OUT: (EmailCountGroupBy.RECIPIENT, {"sent_from": seeds}),
+            TraversalDirection.IN: (EmailCountGroupBy.SENDER, {"sent_to": seeds}),
+            TraversalDirection.BOTH: (EmailCountGroupBy.CORRESPONDENT, {"participants": seeds}),
+        }[direction]
+        counts = await ctx.deps.mentions.count_emails(
+            ctx.deps.access.scoped(
+                EmailCountRequest(
+                    dataset_id=ctx.deps.dataset_id,
+                    date_from=date_from,
+                    date_to=date_to,
+                    group_by=group_by,
+                    limit=limit,
+                    **people,
+                )
+            )
+        )
+        return to_jsonable_python(
+            {
+                "totalEmails": counts.total_emails,
+                "citations": [email_count_citation(bucket) for bucket in counts.buckets],
+                "note": "Answer with the top 3-5 as a ranked list: name -- email count (date span). Each message "
+                "is counted once even if it is in several mailboxes.",
+            }
+        )
+    if relationship_type is None or relationship_type in set(WeightedRelationshipType):
+        result = await ctx.deps.graph.top_connections(
+            TopConnectionsRequest(
+                entity_ids=seeds,
+                relationship_types=[relationship_type] if relationship_type else None,
+                direction=direction,
+                dataset_id=ctx.deps.dataset_id,
+                limit=limit,
+            )
+        )
+        return to_jsonable_python(
+            {
+                "seeds": [seed.display_name for seed in result.seeds],
+                "citations": [connection_citation(connection) for connection in result.connections],
+                "edgesWithoutDirection": result.edges_without_direction,
+                "note": "Answer with the top few as a ranked list: name -- weight. Weights are all-time totals.",
+            }
+        )
+    depth = max(1, min(depth, _MAX_HOPS))
+    graphs = [
+        await ctx.deps.graph.neighbors(entity_id=seed, relationship_types=[relationship_type])
+        if depth == 1
+        else await ctx.deps.graph.traverse(
+            start_entity_id=seed, max_depth=depth, relationship_types=[relationship_type]
+        )
+        for seed in seeds
+    ]
+    nodes = {node.id: node for graph in graphs for node in graph.nodes}
+    edges = {edge.id: edge for graph in graphs for edge in graph.edges}
+    return to_jsonable_python(
+        {"nodes": list(nodes.values())[: limit * 4], "edges": list(edges.values())}, by_alias=True
+    )
+
+
+async def search_events(
+    ctx: RunContext[ChatDeps],
+    query: str | None = None,
+    entity_ids: list[str] | None = None,
+    names: list[str] | None = None,
+    event_type: EventType | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = 15,
+) -> dict:
+    """Search dated events extracted from the data (trips, bookings, meetings, gatherings, deliveries), in date order.
+
+    For "what happened when", trips and who met whom. `query` matches words in the title;
+    `entity_ids` / `names` keep events a person or org took part in; `event_type` is one of travel,
+    lodging, reservation, meeting, gathering, delivery, other. Events were extracted by a model and
+    are incomplete: back them up with `search_text`. Their source files show as cards under your answer;
+    never write ids in it.
+    """
+    start, end = _day_range(date_from, date_to)
+    result = await ctx.deps.events.list_events(
+        EventSearchParameters(
+            dataset_ids=ctx.deps.dataset_ids,
+            query=query or None,
+            participant_entity_ids=await _entity_refs(ctx, entity_ids),
+            participant_names=names or None,
+            event_type=event_type,
+            date_from=start,
+            date_to=end,
+            sort_order=SortOrder.ASC,
+            limit=max(1, min(limit, 30)),
+        )
+    )
+    out: dict = {"total": result.total, "citations": [event_citation(event) for event in result.data]}
+    if not result.data:
+        out["note"] = "No extracted events matched -- that doesn't mean nothing happened. Search the text too."
+    return out
+
+
+async def search_images(
+    ctx: RunContext[ChatDeps],
+    query: str,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    tags: list[str] | None = None,
+    limit: int = 12,
+) -> dict:
+    """Search photos and images by what they show ("a boat", "a passport", "a receipt", "people at a beach").
+
+    `query` describes the picture in plain English. Only images that clearly match come back, so an
+    empty result means nothing looked like it. `date_from` / `date_to` filter on when the photo was
+    taken; `tags` on labels an analyst or model gave. Each citation's snippet has its tags, camera
+    and GPS when known.
+    """
+    start, end = _day_range(date_from, date_to)
+    images = await images_matching_text(
+        text=query,
+        images=ctx.deps.images,
+        image_model=ctx.deps.image_model,
+        dataset_ids=ctx.deps.dataset_ids,
+        date_from=start,
+        date_to=end,
+        tags=tags or None,
+    )
+    if images is None:
+        return {"note": "Image search is unavailable right now (the image model isn't loaded)."}
+    out: dict = {"total": len(images), "citations": [image_citation(image) for image in images[: max(1, limit)]]}
+    if not images:
+        out["note"] = "No image clearly showed that. Try a simpler description."
+    return out
+
+
+async def read_file(
+    ctx: RunContext[ChatDeps],
+    file_id: str,
+    start_offset: int | None = None,
+    end_offset: int | None = None,
+) -> dict:
+    """Read a file's extracted text, optionally just the span [start_offset, end_offset).
+
+    Use after a search or a mention citation to see the full surrounding context
+    rather than only the retrieved snippet. Long reads are truncated.
+    """
+    # Notes rather than ModelRetry: a turn that runs out of retries on one bad read loses everything else.
+    if _earlier_identical_calls(ctx):
+        return {"note": "You already read this exact span above. Use what you learned, read another span, or answer."}
+    file = await ctx.deps.files.get_file_by_id(file_id=file_id)
+    if file is None or not ctx.deps.access.allows(file.dataset_id):
+        return {"note": f"No file {file_id!r} in the datasets this chat can read. Use a `fileId` from a result."}
+    extracted = await ctx.deps.extracted_text.get_by_file_id(file_id)
+    if extracted is None:
+        return {"note": f"File {file_id!r} has no extracted text (an image, archive or binary). Skip it."}
+    content = extracted.content
+    span_start = start_offset if start_offset is not None else 0
+    span_end = end_offset if end_offset is not None else len(content)
+    text = content[span_start:span_end]
+    truncated = len(text) > _MAX_FILE_CHARS
+    return {
+        "fileId": file_id,
+        "startOffset": span_start,
+        "endOffset": min(span_end, span_start + _MAX_FILE_CHARS),
+        "totalChars": len(content),
+        "truncated": truncated,
+        "text": text[:_MAX_FILE_CHARS],
+    }
+
+
+async def read_entity(ctx: RunContext[ChatDeps], entity_id: str) -> dict:
+    """Open one entity: attributes, linked identifiers, mention counts, direct relationships and top mentions.
+
+    Each `topMentions` item cites the file it was found in.
+    """
+    profile = await ctx.deps.entities.get_profile(entity_id)
+    if profile is None:
+        raise ModelRetry(f"No entity found with id {entity_id!r}. Use `search_entity` to look one up.")
+    top_mentions = [
+        c for m in profile.top_mentions if ctx.deps.access.allows(m.dataset_id) and (c := mention_citation(m))
+    ]
+    # Face ids are for the profile page, not the model (it has no face tool): a count, not 100+ uuids.
+    return to_jsonable_python(
+        profile.model_copy(update={"top_mentions": [], "face_ids": []}), by_alias=True, exclude_none=True
+    ) | {"topMentions": top_mentions, "faceCount": len(profile.face_ids)}
+
+
+TimelineOf = Literal["emails", "events"]
+TimelinePeriod = Literal["day", "month", "year"]
+
+
+def _period_key(moment: datetime, period: TimelinePeriod) -> str:
+    return {"day": moment.date().isoformat(), "month": moment.strftime("%Y-%m"), "year": str(moment.year)}[period]
+
+
+async def timeline(
+    ctx: RunContext[ChatDeps],
+    of: TimelineOf = "emails",
+    period: TimelinePeriod = "month",
+    people: list[str] | None = None,
+    sent_from: list[str] | None = None,
+    sent_to: list[str] | None = None,
+    event_type: EventType | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    """Activity over time: how many emails or events per day, month or year.
+
+    For "when", "how often", "busiest", "did it stop" and trends. `people` keeps emails a person is on
+    (any of from/to/cc) or events they took part in; `sent_from` / `sent_to` narrow emails by direction;
+    `event_type` narrows events. Ids from `search_entity`, or raw addresses. `date_from` / `date_to` are
+    inclusive YYYY-MM-DD. Returns `periods` (`period`, `count`) in date order and the overall `total`.
+    """
+    if of == "emails":
+        counts = await ctx.deps.mentions.count_emails(
+            ctx.deps.access.scoped(
+                EmailCountRequest(
+                    dataset_id=ctx.deps.dataset_id,
+                    sent_from=await _entity_refs(ctx, sent_from),
+                    sent_to=await _entity_refs(ctx, sent_to),
+                    participants=await _entity_refs(ctx, people),
+                    date_from=date_from,
+                    date_to=date_to,
+                    group_by=EmailCountGroupBy(period),
+                    limit=500,
+                )
+            )
+        )
+        periods = sorted(((bucket.key, bucket.email_count) for bucket in counts.buckets), key=lambda kv: kv[0])
+        total, capped = counts.total_emails, len(periods) >= 500
+    else:
+        start, end = _day_range(date_from, date_to)
+        events: list[Event] = await ctx.deps.events.calendar_events(
+            EventSearchParameters(
+                dataset_ids=ctx.deps.dataset_ids,
+                participant_entity_ids=await _entity_refs(ctx, people),
+                event_type=event_type,
+                date_from=start,
+                date_to=end,
+            )
+        )
+        tally: dict[str, int] = {}
+        for event in events:
+            key = _period_key(event.date_start, period)
+            tally[key] = tally.get(key, 0) + 1
+        periods, total, capped = sorted(tally.items()), len(events), len(events) >= 2000
+    out: dict = {
+        "of": of,
+        "period": period,
+        "total": total,
+        "periods": [{"period": key, "count": count} for key, count in periods],
+    }
+    if not periods:
+        out["note"] = f"No {of} matched these filters."
+    elif capped:
+        out["note"] = (
+            "Only the first 2000 events were counted" if of == "events" else "Only the first 500 periods are listed"
+        ) + "; narrow the dates (or use a longer period) for the full picture."
+    return out
+
+
+async def propose(
+    ctx: RunContext[ChatDeps],
+    change: Literal["merge", "link_addresses"],
+    entity_id: str,
+    other_ids: list[str],
+    reason: str,
+) -> dict:
+    """Suggest a correction for the analyst to review. Changes NOTHING.
+
+    - change="merge": `entity_id` and the one entity in `other_ids` are the same real person/org. The
+      curated one (verified or a Persons record) is kept and the other folds into it.
+    - change="link_addresses": the addresses in `other_ids` (address entity ids, or raw addresses --
+      e.g. `otherAddresses` from search_entity) belong to the person/org `entity_id`.
+    `reason` is one sentence of evidence for the analyst. Use it when the user says two are the same, or
+    agrees an address is someone's / is wrongly linked. Returns a review button for the analyst.
+    """
+    if change == "merge":
+        if len(other_ids) != 1:
+            raise ModelRetry("A merge takes exactly one entity in `other_ids`.")
+        return await _propose_merge(ctx, entity_a=entity_id, entity_b=other_ids[0], reason=reason)
+    return await _propose_address_links(ctx, entity_id=entity_id, address_ids=other_ids, reason=reason)
+
+
+async def _propose_address_links(
+    ctx: RunContext[ChatDeps], *, entity_id: str, address_ids: list[str], reason: str
+) -> dict:
+    """File the selector-link suggestion: a review link to the entity's page, nothing changed."""
     entity = await ctx.deps.entities.get_entity(await _entity_ref(ctx, entity_id))
     if entity is None:
-        raise ModelRetry(f"No entity {entity_id!r}. Look it up with `find_entity` first.")
+        raise ModelRetry(f"No entity {entity_id!r}. Look it up with `search_entity` first.")
     if entity.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION):
         raise ModelRetry(
             f"`entity_id` must be the person or organization that owns the addresses, not a "
-            f"{entity.entity_type} ({entity.display_name}). Find the owner with find_entity(name=...) first."
+            f"{entity.entity_type} ({entity.display_name}). Find the owner with search_entity(name=...) first."
         )
     selector_ids = await _entity_refs(ctx, address_ids) or []
     if not selector_ids:
-        raise ModelRetry("Pass at least one address id in `address_ids`.")
+        raise ModelRetry("Pass at least one address id in `other_ids`.")
     return {
         "citations": [selector_link_proposal_citation(entity, selector_ids, reason)],
         "note": "Nothing has been changed. Tell the user to use the 'Review & confirm' button below your "
@@ -500,18 +958,12 @@ def _is_curated(entity: Entity) -> bool:
     return bool(not entity.is_provisional or entity.is_verified or entity.dataset_id is None)
 
 
-async def propose_entity_merge(ctx: RunContext[ChatDeps], entity_a: str, entity_b: str, reason: str) -> dict:
-    """Suggest that two entities are the same real-world person/org. Changes NOTHING.
-
-    Files (or finds) a pending merge proposal and returns a review link to the duplicate's
-    page, where the analyst merges it or keeps them separate. The curated entity (verified
-    or a Persons record) is kept and the other folds into it. Pass entity ids from
-    `find_entity`; `reason` is one sentence of evidence for the analyst.
-    """
+async def _propose_merge(ctx: RunContext[ChatDeps], *, entity_a: str, entity_b: str, reason: str) -> dict:
+    """File (or find) a pending merge match: a review link to the duplicate's page, nothing changed."""
     a = await ctx.deps.entities.get_entity(await _entity_ref(ctx, entity_a))
     b = await ctx.deps.entities.get_entity(await _entity_ref(ctx, entity_b))
     if a is None or b is None:
-        raise ModelRetry("Both entities must exist -- look them up with `find_entity` first.")
+        raise ModelRetry("Both entities must exist -- look them up with `search_entity` first.")
     if a.id == b.id:
         raise ModelRetry("Those are the same entity already.")
     if a.entity_type != b.entity_type or a.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION):
@@ -553,406 +1005,70 @@ async def propose_entity_merge(ctx: RunContext[ChatDeps], entity_a: str, entity_
     }
 
 
-async def entity_profile(ctx: RunContext[ChatDeps], entity_id: str) -> dict:
-    """Full dossier for one entity.
+class PlannedSearch(BaseModel):
+    """One search_text search the agent means to run, for the analyst to approve or edit first."""
 
-    Attributes, linked selectors, mention counts, directly-related entities, and
-    a few representative mentions.
-    """
-    profile = await ctx.deps.entities.get_profile(entity_id)
-    if profile is None:
-        raise ModelRetry(f"No entity found with id {entity_id!r}. Use `find_entity` to look one up.")
-    top_mentions = [
-        c for m in profile.top_mentions if ctx.deps.access.allows(m.dataset_id) and (c := mention_citation(m))
-    ]
-    # Face ids are for the profile page, not the model (it has no face tool): a count, not 100+ uuids.
-    return to_jsonable_python(
-        profile.model_copy(update={"top_mentions": [], "face_ids": []}), by_alias=True, exclude_none=True
-    ) | {"topMentions": top_mentions, "faceCount": len(profile.face_ids)}
-
-
-async def entity_mentions(ctx: RunContext[ChatDeps], entity_id: str, limit: int = 10) -> list[dict]:
-    """The evidence spans that mention an entity, as citations back to each file.
-
-    Use this to ground a claim about an entity in specific passages the user can
-    open.
-    """
-    result = await ctx.deps.mentions.list_mentions(
-        ctx.deps.access.scoped(MentionSearchParameters(entity_id=entity_id, resolved=True, limit=limit))
+    query: str = Field(description="Plain words, exactly as you will search them (no AND/OR, no quotes)")
+    names: Annotated[list[str] | None, BeforeValidator(lambda value: [value] if isinstance(value, str) else value)] = (
+        None
     )
-    return [c for m in result.data if (c := mention_citation(m)) is not None]
+    filetype_group: Literal["document", "email"] | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    why: str | None = Field(default=None, description="A few words on what it should turn up")
 
 
-async def related_entities(
-    ctx: RunContext[ChatDeps],
-    entity_id: str,
-    relationship_type: RelationshipType | None = None,
-    depth: int = 1,
+async def plan(ctx: RunContext[ChatDeps], goal: str, searches: list[PlannedSearch]) -> dict:
+    """Propose the search_text searches you mean to run and wait for the analyst to approve or edit them.
+
+    Call it when a question needs two or more searches, or when a search result says to check
+    in; skip it for a single lookup. 2-5 searches, in the order you'll run them, each written as
+    the search_text arguments you'll use. The result is `{"searches": [...], "instead": "..."}`:
+    run exactly the approved searches with their words and filters (the analyst may have edited
+    or dropped some); when `instead` is set, do that instead.
+    """
+    if not 2 <= len(searches) <= 5:
+        raise ModelRetry("Propose 2-5 searches, or skip plan and search directly.")
+    raise CallDeferred
+
+
+class AskChoice(BaseModel):
+    """One option the analyst can pick, e.g. one of several entities with the same name."""
+
+    label: str = Field(description="What the analyst sees, e.g. a name")
+    detail: str | None = Field(default=None, description="A short line that tells it apart from the others")
+    id: str | None = Field(
+        default=None, description="Only an entity or file id from a tool result (else leave empty); returned in `ids`"
+    )
+
+
+async def ask_user(
+    ctx: RunContext[ChatDeps], question: str, options: list[AskChoice | str], multiple: bool = False
 ) -> dict:
-    """Traverse the knowledge graph from an entity.
+    """Ask the analyst to pick from options (or type their own) and wait for the answer.
 
-    Answers who it communicates with, works for, is a member of, shares an
-    identifier with, or which events (meetings, trips, calls) it took part in.
-    `depth=1` returns direct neighbours; up to 3 walks further out. Filter with
-    `relationship_type` (any type in the ontology in your instructions, e.g. `emailed`,
-    `employed_by`, `member_of`, `participant_in`). With `participant_in` and `depth=2`
-    the event nodes lead on to everyone else who attended them. Returns `{nodes, edges}`. To rank
-    the strongest connections ("who does X talk to most"), use `top_connections`.
+    When the answer would be wrong without their choice (several entities share a name -- pass
+    search_entity's `choices` as the options), or when a tool result says to check in. Otherwise
+    answer with your best reading and say what you assumed. 2-6 options: plain strings for next
+    steps, or {label, detail, id} for things to pick. `multiple=true` lets them pick several. The
+    result is `{"answer": "...", "ids": [...]}` (`ids` = the picked options' ids).
     """
-    types = [relationship_type] if relationship_type else None
-    if depth <= 1:
-        graph = await ctx.deps.graph.neighbors(entity_id=entity_id, relationship_types=types)
-    else:
-        graph = await ctx.deps.graph.traverse(start_entity_id=entity_id, max_depth=depth, relationship_types=types)
-    return to_jsonable_python(graph, by_alias=True)
-
-
-async def top_connections(
-    ctx: RunContext[ChatDeps],
-    entity_ids: list[str],
-    relationship_type: WeightedRelationshipType | None = None,
-    direction: TraversalDirection = TraversalDirection.BOTH,
-    limit: int = 15,
-) -> dict:
-    """Rank who/what is most strongly connected to some nodes, by edge weight -- the generic "most" question.
-
-    `entity_ids`: ids from `find_entity`/`find_person`, or raw emails / phones / handles. Pass a
-    person (their resolved addresses are included) and/or the bare selectors themselves -- it
-    works before entity resolution. `relationship_type` picks one of the rankable types -- the
-    ontology in your instructions marks each with what its [weight] counts and whether it is
-    directed (->); omit it to rank all of them together. `direction` applies to directed types:
-    "out" = the seeds are the source, "in" = the destination, "both" = either. A neighbour's
-    addresses are merged into the one person/org that owns them when known (`via` lists them).
-    Weights are all-time totals -- for date ranges or volume over time use `count_emails`.
-    """
-    result = await ctx.deps.graph.top_connections(
-        TopConnectionsRequest(
-            entity_ids=await _entity_refs(ctx, entity_ids) or [],
-            relationship_types=[RelationshipType(relationship_type)] if relationship_type else None,
-            direction=direction,
-            dataset_id=ctx.deps.dataset_id,
-            limit=max(1, min(limit, 100)),
-        )
-    )
-    return to_jsonable_python(
-        {
-            "seeds": [s.display_name for s in result.seeds],
-            "citations": [connection_citation(c) for c in result.connections],
-            "edgesWithoutDirection": result.edges_without_direction,
-        }
-    )
-
-
-async def explain_entity_resolution(ctx: RunContext[ChatDeps], mention_id: str) -> dict:
-    """Why a mention did or didn't resolve to an entity.
-
-    Returns the scored candidates for the mention's name group with the
-    per-feature breakdown (shared selector, name structure, trigram, any
-    conflict that vetoed a look-alike) and the decision band. An empty
-    `candidates` list means nothing blocked or nothing cleared the review floor.
-    """
-    mention = await ctx.deps.mentions.get_mention(mention_id)
-    if mention is None or not ctx.deps.access.allows(mention.dataset_id):
-        raise ModelRetry(f"No mention {mention_id!r} in the datasets this chat can read.")
-    candidates = []
-    if mention.normalized_value:
-        rows = await ctx.deps.entity_matches.list_for_name_group(
-            dataset_id=mention.dataset_id, normalized_value=mention.normalized_value
-        )
-        candidates = [to_jsonable_python(r, by_alias=True) for r in rows]
-    return {
-        "mentionId": mention_id,
-        "normalizedValue": mention.normalized_value,
-        "resolvedEntityId": mention.entity_id,
-        "candidates": candidates,
-    }
-
-
-async def read_file(
-    ctx: RunContext[ChatDeps],
-    file_id: str,
-    start_offset: int | None = None,
-    end_offset: int | None = None,
-) -> dict:
-    """Read a file's extracted text, optionally just the span [start_offset, end_offset).
-
-    Use after a search or a mention citation to see the full surrounding context
-    rather than only the retrieved snippet. Long reads are truncated.
-    """
-    # Notes rather than ModelRetry: a turn that runs out of retries on one bad read loses everything else.
-    if _earlier_identical_calls(ctx):
-        return {"note": "You already read this exact span above. Use what you learned, read another span, or answer."}
-    file = await ctx.deps.files.get_file_by_id(file_id=file_id)
-    if file is None or not ctx.deps.access.allows(file.dataset_id):
-        return {"note": f"No file {file_id!r} in the datasets this chat can read. Use a `fileId` from a result."}
-    extracted = await ctx.deps.extracted_text.get_by_file_id(file_id)
-    if extracted is None:
-        return {"note": f"File {file_id!r} has no extracted text (an image, archive or binary). Skip it."}
-    content = extracted.content
-    span_start = start_offset if start_offset is not None else 0
-    span_end = end_offset if end_offset is not None else len(content)
-    text = content[span_start:span_end]
-    truncated = len(text) > _MAX_FILE_CHARS
-    return {
-        "fileId": file_id,
-        "startOffset": span_start,
-        "endOffset": min(span_end, span_start + _MAX_FILE_CHARS),
-        "totalChars": len(content),
-        "truncated": truncated,
-        "text": text[:_MAX_FILE_CHARS],
-    }
-
-
-def _span(first: datetime | date | str | None, last: datetime | date | str | None) -> str | None:
-    """`first → last` as days (months stay as given); a single value when both are the same."""
-    days = [
-        d.date().isoformat() if isinstance(d, datetime) else d if isinstance(d, str) else d.isoformat()
-        for d in (first, last)
-        if d
-    ]
-    return " → ".join(dict.fromkeys(days)) or None
-
-
-def _day_range(date_from: date | None, date_to: date | None) -> tuple[datetime | None, datetime | None]:
-    """Inclusive days as UTC datetimes, `to` exclusive (the start of the day after `date_to`)."""
-    start = datetime.combine(date_from, time.min, tzinfo=UTC) if date_from else None
-    end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=UTC) if date_to else None
-    return start, end
-
-
-async def describe_data(ctx: RunContext[ChatDeps]) -> dict:
-    """What this collection holds: kinds of files, what can't be searched, dates, people, places, mail flows.
-
-    Dates are both when content was written or sent and when photos were taken.
-    Call it first for broad questions ("what is this", "where do I start", "who matters") or when you
-    don't yet know whether the data is mail, documents, photos or a mix. The collection may be one
-    person's account, many mailboxes from a server, a hard drive or a document share -- describe it
-    from these facts, never assume an owner. `notSearchable` lists files text search can't reach
-    (no extracted text: archives, audio, images without OCR...).
-    """
-    profile = await ctx.deps.dataset_profiles.get_merged(dataset_ids=ctx.deps.dataset_ids)
-    coverage, event_count = await ctx.deps.contents()
-    photos = (
-        await ctx.deps.images.capture_months(datasets=ctx.deps.dataset_ids)
-        if await ctx.deps.file_count("image")
-        else CaptureMonths()
-    )
-    months = sorted(profile.date_histogram, key=lambda bucket: -bucket.files)
-    out: dict = {
-        "files": {group.filetype_group: group.file_count for group in coverage},
-        "notSearchable": [
-            f"{group.file_count - group.searchable_count} of {group.file_count} {group.filetype_group} files"
-            for group in coverage
-            if group.searchable_count < group.file_count
-        ],
-        "contentDates": _span(
-            *(
-                (profile.date_histogram[0].month, profile.date_histogram[-1].month)
-                if profile.date_histogram
-                else (None, None)
-            )
-        ),
-        "busiestMonths": [f"{bucket.month}: {bucket.files} files" for bucket in months[:6]],
-        "events": event_count,
-        "photosTaken": {
-            "span": _span(photos.months[0].month, photos.months[-1].month),
-            "busiestMonths": [f"{m.month}: {m.files}" for m in sorted(photos.months, key=lambda m: -m.files)[:6]],
-            "withoutCaptureDate": photos.undated,
-        }
-        if photos.months
-        else None,
-        "topMailFlows": [f"{c.src_name} -> {c.dst_name}: {c.emails} emails" for c in profile.top_correspondents[:10]],
-        "topPlaces": [f"{p.display_name} ({p.files} files)" for p in profile.top_places[:8]],
-        "topIdentifiers": [f"{s.display_name} ({s.files} files)" for s in profile.top_selectors[:8]],
-        "citations": [profile_entity_citation(entity) for entity in profile.top_people_orgs[:12]],
-        "note": "People and orgs are ranked in `citations` (snippet = files mentioning them, promotions and spam excluded). "
-        "Don't call anyone the owner; say whose data it appears to be only from evidence such as most mail "
-        "being sent from one address. Mention what can't be searched if it matters to the question.",
-    }
-    if profile.unprofiled_dataset_ids:
-        out["note"] += (
-            f" {len(profile.unprofiled_dataset_ids)} dataset(s) have no profile yet, so the lists are partial."
-        )
-    return out
-
-
-async def browse_folders(ctx: RunContext[ChatDeps], path: str | None = None) -> dict:
-    """How the files are organised: the subfolders of `path`, largest first, with file kinds and dates.
-
-    Paths start at the collection's top folder ("/"); where it was loaded from on disk is left out and
-    says nothing about whose data it is. Leave `path` empty to start at the top. Folder names often
-    say what a collection is (a mailbox per person, "Documents", "Taxes", a phone's DCIM, a trash
-    folder). Go deeper by passing a folder's `path`; list or filter its files with
-    `find_files(folder=...)`. Dates are the files' own timestamps, not when an email was sent.
-    """
-    current = await ctx.deps.absolute(path or "/")
-    for _ in range(16):
-        listing = await ctx.deps.files.folder_summary(dataset_ids=ctx.deps.dataset_ids, path=current)
-        folders, folder_count, loose = listing.folders, listing.folder_count, listing.loose_files
-        if path or folder_count != 1 or loose:
-            break
-        current = folders[0].path  # one lone subfolder: skip to where the collection actually branches
-    out: dict = {
-        "path": await ctx.deps.relative(current.rstrip("/") + "/"),
-        "folders": [
-            {
-                "path": await ctx.deps.relative(folder.path),
-                "files": folder.file_count,
-                "kinds": folder.filetype_group_counts,
-                "fileDates": _span(folder.date_first, folder.date_last),
-            }
-            for folder in folders
-        ],
-        "filesDirectlyHere": loose,
-    }
-    if folder_count > len(folders):
-        out["note"] = f"Showing the {len(folders)} largest of {folder_count} folders."
-    if not folders and not loose:
-        out["note"] = "No files under that path. Start from the top with no `path`."
-    return out
-
-
-async def find_files(
-    ctx: RunContext[ChatDeps],
-    name: str | None = None,
-    folder: str | None = None,
-    filetype_group: str | None = None,
-    extensions: list[str] | None = None,
-    date_from: date | None = None,
-    date_to: date | None = None,
-    limit: int = 15,
-) -> dict:
-    """Find files by what they are, not what they say: name, folder, kind or extension, and file date.
-
-    - `name` -- text anywhere in the filename or folder path ("lease", "passport", "backup", "password").
-    - `folder` -- only files under this folder (a path from `browse_folders`, starting at "/").
-    - `filetype_group` -- e.g. "document", "email", "image", "table", "archive", "video", "audio", "code".
-    - `extensions` -- e.g. ["xlsx", "csv"], ["kdbx"], ["pst", "ost"].
-    - `date_from` / `date_to` -- the file's own timestamp (YYYY-MM-DD, inclusive).
-    Returns how many match (`total`) and the newest as `citations` (`fileId` works with `read_file`
-    when the file has text). To search what files say, use `search_passages`.
-    """
-    start, end = _day_range(date_from, date_to)
-    found = await ctx.deps.files.find_files(
-        dataset_ids=ctx.deps.dataset_ids,
-        name=name.strip() if name else None,
-        path_prefix=await ctx.deps.absolute(folder) if folder else None,
-        filetype_groups=[filetype_group] if filetype_group else None,
-        filetypes=[extension.lstrip(".") for extension in extensions] if extensions else None,
-        date_from=start,
-        date_to=end,
-        limit=max(1, min(limit, 30)),
-    )
-    out: dict = {
-        "total": found.total,
-        "citations": [file_citation(file, path=await ctx.deps.relative(file.path)) for file in found.data],
-    }
-    if not found.data:
-        out["note"] = "No files matched. Try a shorter name, another spelling, or drop a filter."
-    return out
-
-
-async def find_events(
-    ctx: RunContext[ChatDeps],
-    query: str | None = None,
-    entity_ids: list[str] | None = None,
-    names: list[str] | None = None,
-    event_type: EventType | None = None,
-    date_from: date | None = None,
-    date_to: date | None = None,
-    limit: int = 15,
-) -> dict:
-    """Dated events extracted from the data (trips, bookings, meetings, gatherings, deliveries), in date order.
-
-    For "what happened when", timelines, trips and who met whom. `query` matches words in the
-    title; `entity_ids` / `names` keep events a person or org took part in; `event_type` is one of
-    travel, lodging, reservation, meeting, gathering, delivery, other. Events were extracted by a
-    model and are incomplete: back them up with `search_passages` and cite the source file (each
-    citation's `fileId`).
-    """
-    start, end = _day_range(date_from, date_to)
-    result = await ctx.deps.events.list_events(
-        EventSearchParameters(
-            dataset_ids=ctx.deps.dataset_ids,
-            query=query or None,
-            participant_entity_ids=await _entity_refs(ctx, entity_ids),
-            participant_names=names or None,
-            event_type=event_type,
-            date_from=start,
-            date_to=end,
-            sort_order=SortOrder.ASC,
-            limit=max(1, min(limit, 30)),
-        )
-    )
-    out: dict = {"total": result.total, "citations": [event_citation(event) for event in result.data]}
-    if not result.data:
-        out["note"] = "No extracted events matched -- that doesn't mean nothing happened. Search the text too."
-    return out
-
-
-async def search_images(
-    ctx: RunContext[ChatDeps],
-    query: str,
-    date_from: date | None = None,
-    date_to: date | None = None,
-    tags: list[str] | None = None,
-    limit: int = 12,
-) -> dict:
-    """Find photos and images by what they show ("a boat", "a passport", "a receipt", "people at a beach").
-
-    `query` describes the picture in plain English. Only images that clearly match come back, so an
-    empty result means nothing looked like it. `date_from` / `date_to` filter on when the photo was
-    taken; `tags` on labels an analyst or model gave. Each citation's snippet has its tags, camera
-    and GPS when known.
-    """
-    start, end = _day_range(date_from, date_to)
-    images = await images_matching_text(
-        text=query,
-        images=ctx.deps.images,
-        image_model=ctx.deps.image_model,
-        dataset_ids=ctx.deps.dataset_ids,
-        date_from=start,
-        date_to=end,
-        tags=tags or None,
-    )
-    if images is None:
-        return {"note": "Image search is unavailable right now (the image model isn't loaded)."}
-    out: dict = {"total": len(images), "citations": [image_citation(image) for image in images[: max(1, limit)]]}
-    if not images:
-        out["note"] = "No image clearly showed that. Try a simpler description."
-    return out
+    if not 2 <= len(options) <= 6:
+        raise ModelRetry("Give 2-6 options.")
+    raise CallDeferred
 
 
 ALL_TOOLS = (
+    plan,
     describe_data,
-    browse_folders,
-    find_files,
-    find_events,
+    search_text,
+    search_files,
+    search_entity,
+    search_graph,
+    search_events,
     search_images,
-    search_passages,
-    count_emails,
-    find_person,
-    list_datasets,
-    find_entity,
-    entity_profile,
-    entity_mentions,
-    related_entities,
-    top_connections,
-    explain_entity_resolution,
-    propose_selector_links,
-    propose_entity_merge,
     read_file,
+    read_entity,
+    timeline,
+    propose,
 )
-
-
-async def ask_user(ctx: RunContext[ChatDeps], question: str, options: list[str]) -> dict:
-    """Ask the user to pick one option (or type their own) and wait for the answer.
-
-    When the answer would be wrong without their choice (two different people share the name
-    and the results differ), or when a tool result says to check in. Otherwise answer with
-    your best reading and say what you assumed. 2-5 short, concrete `options`; the user can
-    always write something else. The result is `{"answer": "..."}`.
-    """
-    if not 2 <= len(options) <= 5:
-        raise ModelRetry("Give 2-5 options.")
-    raise CallDeferred

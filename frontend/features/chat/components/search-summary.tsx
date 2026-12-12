@@ -11,7 +11,7 @@ import { handOff, type ChunkSearchHandoff } from "@/features/global-search/hando
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-/** What `search_passages` reports about one search (see backend `agent/tools.py`). */
+/** What `search_text` reports about one search (see backend `agent/tools.py`). */
 export interface SearchRun {
   query: string | null;
   mode: string;

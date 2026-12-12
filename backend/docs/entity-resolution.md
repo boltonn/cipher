@@ -144,8 +144,9 @@ beside a name — date of birth, nationality, sex, place of birth. Once the name
 attribute mentions take its entity (they stay claims, nothing is copied). An empty
 `person.date_of_birth` / `sex` is filled only when every claim on the person agrees; disagreeing claims
 fill nothing and stay visible. Then auto-created people with the same full date of birth and agreeing
-names merge (birth-date twins, like address twins; verified people are only merged into, a sex
-disagreement keeps them apart), and identity documents are linked to the person their name resolved
+names merge (birth-date twins, like address twins; every person belonging to the dataset takes part,
+including a verified one found in another dataset, which is only merged into; a name agrees with any of
+the keeper's names, also with given names left out in order; a sex disagreement keeps them apart), and identity documents are linked to the person their name resolved
 to, with their other name forms as aliases and the portrait (`identity_document_links.py`).
 
 ### Progress

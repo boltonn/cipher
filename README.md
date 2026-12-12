@@ -52,7 +52,8 @@ assets/            offline install artifacts (Postgres extensions, model downloa
 <details>
 <summary><b>Setup</b></summary>
 
-Requires [uv](https://docs.astral.sh/uv/), Python 3.12, Node 20.9+ (Next 16) and Docker (or a
+Requires [uv](https://docs.astral.sh/uv/), Python 3.12, Node 22.13+ with [pnpm](https://pnpm.io) (`corepack enable pnpm`;
+on Node 25+ first `npm install -g corepack`) and Docker (or a
 Postgres 18 you manage with the extensions in [assets/README.md](assets/README.md)).
 
 ```bash
@@ -76,7 +77,7 @@ uv run --package cipher-orchestration cipher create-tables --stamp-head
 make start
 
 # 4. Frontend on http://localhost:3000
-cd ../frontend && npm install && npm run dev
+cd ../frontend && pnpm install && pnpm dev
 ```
 
 In development, requests without an `X-User-Id` header run as the seeded **Dev Admin**.
@@ -119,6 +120,7 @@ required.
 | `CIPHER_GAZETTEER_PATH` | bundled `places.json.gz` | the offline place gazetteer |
 | `CIPHER_AUTO_ENV`, `CIPHER_STAGE_ENV_ISOLATED` | on, off | per-step environments |
 | `ACCESS_CACHE_SECONDS` | 30 | how long the API caches a user's memberships (0 disables) |
+| `FILE_PRESIGN_SECONDS` | 0 | when > 0, file views of S3 files redirect to a presigned url of this lifetime (bucket CORS must allow `Range`); 0 streams through the API |
 | `GITHUB__REPO`, `GITHUB__TOKEN`, `GITHUB__LABELS` | — | where dataset requests are filed as issues |
 | `PERSON_REFERENCE_DIR` | — | reference face images |
 | `LOG__LEVEL`, `LOG__TO_JSON`, `LOG__FILE`, `RELOAD`, `HOST`, `PORT` | `info`, off, —, on, `0.0.0.0`, 8000 | API server |
@@ -136,7 +138,7 @@ cd backend
 make test                         # all tests; one file: uv run pytest api/tests/test_chat.py
 make style && make lint           # ruff format / check
 make typecheck                    # ty
-cd ../frontend && npx tsc --noEmit && npm run lint
+cd ../frontend && pnpm exec tsc --noEmit && pnpm lint
 ```
 
 **Migrations** (Alembic, in `backend/libs/cipher-datastores`) read `ALEMBIC_DATABASE_URL` or the

@@ -15,8 +15,6 @@ from cipher.schemas.graph.entity import Entity
 from cipher.schemas.graph.entity_relationship import TopConnection
 from cipher.schemas.graph.event import Event
 from cipher.schemas.graph.mention import Mention
-from cipher.schemas.identity.person import Person
-from cipher.schemas.ingestion.dataset import Dataset
 from cipher.schemas.ingestion.dataset_profile import ProfileEntity
 from cipher.schemas.ingestion.file import File
 from cipher.schemas.interaction.chat import ChatCitation
@@ -85,32 +83,6 @@ def mention_citation(mention: Mention) -> dict | None:
     )
 
 
-def person_citation(person: Person) -> dict:
-    """A person record -- navigates to its detail page."""
-    return _dump(
-        ChatCitation(
-            kind="person",
-            target_id=person.id,
-            href=f"/persons/{person.id}",
-            display_name=person.name or "(unnamed person)",
-            snippet=person.notes or (", ".join(person.aliases) if person.aliases else ""),
-        )
-    )
-
-
-def dataset_citation(dataset: Dataset) -> dict:
-    """A dataset record -- navigates to its detail page."""
-    return _dump(
-        ChatCitation(
-            kind="dataset",
-            target_id=dataset.id,
-            href=f"/datasets/{dataset.id}",
-            display_name=dataset.name,
-            snippet=dataset.description or "",
-        )
-    )
-
-
 def entity_citation(entity: Entity) -> dict:
     """An entity node -- navigates to its dossier page."""
     return _dump(
@@ -152,7 +124,7 @@ def merge_proposal_citation(duplicate: Entity, keep: Entity, reason: str) -> dic
 
 
 def email_count_citation(bucket: EmailCountBucket) -> dict:
-    """A sender / recipient / correspondent from `count_emails` -- navigates to its dossier page."""
+    """A sender / recipient / correspondent counted by `search_graph` over a period -- navigates to its dossier page."""
     span = " → ".join(d.date().isoformat() for d in (bucket.date_first, bucket.date_last) if d)
     return _dump(
         ChatCitation(
@@ -168,7 +140,7 @@ def email_count_citation(bucket: EmailCountBucket) -> dict:
 
 
 def connection_citation(connection: TopConnection) -> dict:
-    """A ranked neighbour from `top_connections` -- navigates to its dossier page."""
+    """A ranked neighbour from `search_graph` -- navigates to its dossier page."""
     entity = connection.entity
     span = " → ".join(d.date().isoformat() for d in (connection.date_first, connection.date_last) if d)
     return _dump(

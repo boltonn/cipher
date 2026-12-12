@@ -15,7 +15,6 @@ from cipher.datastores.base.file import FileRepository
 from cipher.datastores.base.graph import GraphRepository
 from cipher.datastores.base.image import ImageRepository
 from cipher.datastores.base.mention import MentionRepository
-from cipher.datastores.base.person import PersonRepository
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
 from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
@@ -40,7 +39,6 @@ class ChatDeps:
     chunks: ChunkRetrievalRepository
     embedding_model: AsyncTextEmbeddingModel
     image_model: AsyncImageEmbeddingModel
-    persons: PersonRepository
     datasets: PostgresDatasetRepository
     dataset_profiles: PostgresDatasetProfileRepository
     files: FileRepository
@@ -93,7 +91,6 @@ class ChatDeps:
         """End every repository's transaction, so none is held while the model thinks."""
         await end_transactions(
             self.chunks,
-            self.persons,
             self.datasets,
             self.dataset_profiles,
             self.files,

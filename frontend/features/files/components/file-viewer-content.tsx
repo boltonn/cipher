@@ -117,7 +117,7 @@ export function FileViewerContent({
 
   if (!fileUrl) return null;
 
-  const maxPreviewBytes = getMaxPreviewBytes(file.filetypeGroup);
+  const maxPreviewBytes = getMaxPreviewBytes(file.filetypeGroup, file.filetype);
   if (file.size > maxPreviewBytes) {
     return <FileTooLarge file={file} fileUrl={fileUrl} maxBytes={maxPreviewBytes} />;
   }
@@ -126,6 +126,7 @@ export function FileViewerContent({
     return (
       <PdfWithThumbnails
         fileUrl={fileUrl}
+        loadOnDemand={file.size > LOAD_PDF_ON_DEMAND_BYTES}
         sidebarFitsInline={sidebarFitsInline}
         searchQuery={searchQuery}
         locationTarget={locationTarget}
@@ -244,29 +245,26 @@ export function FileViewerContent({
   return <ViewerFallback file={file} fileUrl={fileUrl} />;
 }
 
-/**
- * `PDFViewer`'s thumbnail sidebar only accepts a mount-time default (no
- * controlled open state), so it can't be toggled after render once we learn
- * the page count from `onDocumentLoadSuccess`. Instead, remount once via a
- * `key` change the first time we learn the doc is multi-page and there's
- * enough width to show the sidebar inline (not as a content-covering overlay,
- * mirroring the same width threshold the component uses internally).
- */
+/** A PDF that opens its thumbnail sidebar on load when it has several pages and the sidebar fits inline. */
+/** Above this, a PDF is read in byte ranges (only the pages drawn) rather than downloaded whole. */
+const LOAD_PDF_ON_DEMAND_BYTES = 4 * 1024 * 1024;
+
 function PdfWithThumbnails({
   fileUrl,
+  loadOnDemand,
   sidebarFitsInline,
   searchQuery,
   locationTarget,
   renderPageOverlay,
 }: {
   fileUrl: string;
+  loadOnDemand: boolean;
   sidebarFitsInline: boolean;
   searchQuery?: string;
   locationTarget?: FileLocationTarget;
   renderPageOverlay?: (props: PDFViewerPageOverlayProps) => React.ReactNode;
 }) {
   const [numPages, setNumPages] = useState<number | null>(null);
-  const showThumbnails = numPages !== null && numPages > 1 && sidebarFitsInline;
   const viewerRef = useRef<PDFViewerHandle>(null);
   const { pageNumber, boundingBox } = locationTarget ?? {};
 
@@ -288,10 +286,10 @@ function PdfWithThumbnails({
   return (
     <PDFViewer
       ref={viewerRef}
-      key={showThumbnails ? "with-sidebar" : "no-sidebar"}
       file={fileUrl}
       className="h-full"
-      defaultThumbnailSidebarOpen={showThumbnails}
+      autoOpenThumbnailSidebar={sidebarFitsInline}
+      loadOnDemand={loadOnDemand}
       onDocumentLoadSuccess={setNumPages}
       searchQuery={searchQuery}
       showUpload={false}

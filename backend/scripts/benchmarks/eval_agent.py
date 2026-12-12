@@ -23,30 +23,27 @@ from unittest.mock import MagicMock
 
 from clir.api.deps import AsyncTextEmbeddingModel
 from clir.settings import Settings as TextModelSettings
-from pydantic_ai import DeferredToolRequests, capture_run_messages
+from pydantic_ai import DeferredToolRequests, DeferredToolResults, capture_run_messages
 from pydantic_ai.messages import ModelResponse, ThinkingPart, ToolCallPart, ToolReturnPart
 from setfitcv.api.deps import AsyncImageEmbeddingModel
 from setfitcv.settings import Settings as ImageModelSettings
 
 from cipher.api.agent import ChatDeps, build_agent, build_model, resolve_llm_settings
 from cipher.api.deps.access import DatasetAccess
-from cipher.api.deps.elasticsearch import get_text_chunk_repository
+from cipher.api.deps.datastores import chunk_retrieval_repository, graph_repository
 from cipher.api.deps.postgres import get_session
 from cipher.api.settings import Settings
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
 from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.repositories.entity_match import PostgresEntityMatchRepository
-from cipher.datastores.postgres.repositories.entity_relationship import PostgresGraphRepository
 from cipher.datastores.postgres.repositories.event import PostgresEventRepository
 from cipher.datastores.postgres.repositories.extracted_text import PostgresExtractedTextRepository
 from cipher.datastores.postgres.repositories.file import PostgresFileRepository
 from cipher.datastores.postgres.repositories.image import PostgresImageRepository
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
-from cipher.datastores.postgres.repositories.person import PostgresPersonRepository
 
 REPOSITORIES = {
-    "persons": PostgresPersonRepository,
     "datasets": PostgresDatasetRepository,
     "dataset_profiles": PostgresDatasetProfileRepository,
     "files": PostgresFileRepository,
@@ -55,23 +52,42 @@ REPOSITORIES = {
     "entities": PostgresEntityRepository,
     "entity_matches": PostgresEntityMatchRepository,
     "mentions": PostgresMentionRepository,
-    "graph": PostgresGraphRepository,
     "extracted_text": PostgresExtractedTextRepository,
 }
 
 
-async def run_question(question: str, *, dataset_ids: list[str], models: dict) -> dict:
+_MAX_PLANS = 2
+
+
+def _approve_plans(output: object) -> DeferredToolResults | None:
+    """Stand in for the analyst: approve every proposed search as written.
+
+    None when the run stopped for anything else (an answer, or a question only a person can answer).
+    """
+    if not isinstance(output, DeferredToolRequests) or not output.calls:
+        return None
+    if any(call.tool_name != "plan" for call in output.calls):
+        return None
+    return DeferredToolResults(
+        calls={
+            call.tool_call_id: {"searches": call.args_as_dict().get("searches", []), "instead": None}
+            for call in output.calls
+        }
+    )
+
+
+async def run_question(question: str, *, dataset_ids: list[str], models: dict, model_id: str | None = None) -> dict:
     """One agent run on a fresh set of sessions (one per repository, as the API route does)."""
     agent = build_agent()
-    model = build_model(resolve_llm_settings(Settings().llm, None))
+    model = build_model(resolve_llm_settings(Settings().llm, model_id))
     async with AsyncExitStack() as stack:
-        chunk_repositories = get_text_chunk_repository(MagicMock())
-        chunks = await chunk_repositories.__anext__()
-        stack.push_async_callback(chunk_repositories.aclose)
+        chunks = chunk_retrieval_repository(
+            session=await stack.enter_async_context(get_session()), request_app=MagicMock()
+        )
         repositories = {
             name: repository(session=await stack.enter_async_context(get_session()))
             for name, repository in REPOSITORIES.items()
-        }
+        } | {"graph": graph_repository(session=await stack.enter_async_context(get_session()))}
         deps = ChatDeps(
             access=DatasetAccess(user=MagicMock(), dataset_ids=frozenset(dataset_ids)),
             chunks=chunks,
@@ -80,13 +96,28 @@ async def run_question(question: str, *, dataset_ids: list[str], models: dict) -
             **repositories,
         )
         started = time.perf_counter()
-        error, output = None, ""
-        with capture_run_messages() as messages:
+        error, output, messages = None, "", []
+        history, approved = None, None
+        with capture_run_messages() as captured:
             try:
-                result = await agent.run(question, model=model, deps=deps, output_type=[str, DeferredToolRequests])
+                for _ in range(_MAX_PLANS + 1):
+                    result = await agent.run(
+                        None if history else question,
+                        model=model,
+                        deps=deps,
+                        output_type=[str, DeferredToolRequests],
+                        message_history=history,
+                        deferred_tool_results=approved,
+                    )
+                    messages = result.all_messages()
+                    approved = _approve_plans(result.output)
+                    if approved is None:
+                        break
+                    history = messages
                 output = result.output if isinstance(result.output, str) else repr(result.output)
             except Exception as exc:  # noqa: BLE001 -- a failed run is a result
                 error = f"{type(exc).__name__}: {exc}"[:300]
+        messages = messages or captured
     responses = [m for m in messages if isinstance(m, ModelResponse)]
     calls = [p for m in responses for p in m.parts if isinstance(p, ToolCallPart)]
     trace = [
@@ -105,7 +136,7 @@ async def run_question(question: str, *, dataset_ids: list[str], models: dict) -
         "steps": len(responses),
         "tools": [p.tool_name for p in calls],
         "searches_without_words": sum(
-            p.tool_name == "search_passages" and not (p.args_as_dict().get("query") or "").strip() for p in calls
+            p.tool_name == "search_text" and not (p.args_as_dict().get("query") or "").strip() for p in calls
         ),
         "peak_prompt_tokens": max((m.usage.input_tokens for m in responses if m.usage), default=0),
         "error": error,

@@ -13,13 +13,18 @@ interface DatePickerProps {
   /** ISO date string */
   value?: string;
   onChange: (isoDate: string | undefined) => void;
+  /** a calendar date (a birthday), read and sent as `yyyy-MM-dd` so no time zone can move it a day */
+  isCalendarDate?: boolean;
   placeholder?: string;
   className?: string;
   /** small text, and the placeholder (e.g. "From") shown in the field instead of MM/DD/YYYY */
   compact?: boolean;
 }
 
-const formatValue = (value?: string) => (value ? format(new Date(value), "MM/dd/yyyy") : "");
+const toDate = (value: string, isCalendarDate: boolean) =>
+  isCalendarDate ? parse(value.slice(0, 10), "yyyy-MM-dd", new Date()) : new Date(value);
+const fromDate = (date: Date, isCalendarDate: boolean) =>
+  isCalendarDate ? format(date, "yyyy-MM-dd") : date.toISOString();
 
 /**
  * Fast date picker: type a date directly (MM/DD/YYYY) or use the calendar,
@@ -33,7 +38,9 @@ export function DatePicker({
   placeholder = "Pick a date",
   className,
   compact = false,
+  isCalendarDate = false,
 }: DatePickerProps) {
+  const formatValue = (v?: string) => (v ? format(toDate(v, isCalendarDate), "MM/dd/yyyy") : "");
   const [open, setOpen] = useState(false);
   const [inputValue, setInputValue] = useState(formatValue(value));
 
@@ -54,7 +61,7 @@ export function DatePicker({
     }
     const parsed = parse(trimmed, "MM/dd/yyyy", new Date());
     if (isValid(parsed)) {
-      onChange(parsed.toISOString());
+      onChange(fromDate(parsed, isCalendarDate));
     } else {
       setInputValue(formatValue(value));
     }
@@ -92,9 +99,9 @@ export function DatePicker({
           <Calendar
             mode="single"
             captionLayout="dropdown"
-            selected={value ? new Date(value) : undefined}
+            selected={value ? toDate(value, isCalendarDate) : undefined}
             onSelect={(d) => {
-              onChange(d?.toISOString());
+              onChange(d && fromDate(d, isCalendarDate));
               setOpen(false);
             }}
             className="rounded-md border-none"

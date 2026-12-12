@@ -159,12 +159,12 @@ function DobField({
   return (
     <div className="flex items-end gap-2">
       <Field label={range ? "Born from" : "Date of birth"} className="w-40">
-        <DatePicker value={from} onChange={(d) => onChange({ dobFrom: d })} />
+        <DatePicker value={from} onChange={(d) => onChange({ dobFrom: d })} isCalendarDate />
       </Field>
       {range ? (
         <>
           <Field label="Born to" className="w-40">
-            <DatePicker value={to} onChange={(d) => onChange({ dobTo: d })} />
+            <DatePicker value={to} onChange={(d) => onChange({ dobTo: d })} isCalendarDate />
           </Field>
           <button
             type="button"

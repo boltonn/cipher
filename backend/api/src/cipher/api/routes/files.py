@@ -3,7 +3,8 @@ from io import BytesIO
 from typing import Annotated
 
 from clir.api.deps import TextEmbeddingModelDep
-from fastapi import APIRouter, Body, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from filetyper.models.magic import MagicNumberFilterTyper
 from pydantic import Field
 from pyparse.parsers.email import SUPPORTED_FILETYPES as SUPPORTED_EMAIL_FILETYPES, EmailOptions, parse_email
@@ -23,7 +24,8 @@ from cipher.api.deps.postgres import (
     ExtractedTextDatastoreDep,
     FileDatastoreDep,
 )
-from cipher.api.utils import download_uri
+from cipher.api.settings import Settings as ApiSettings
+from cipher.api.utils import download_uri, file_response
 from cipher.datastores.base.file import FileRepository
 from cipher.orchestration.quoted_copies import QuotingEmail, linked_by_quotes, quoting_email
 from cipher.schemas._base.base import BaseModel
@@ -43,6 +45,8 @@ from cipher.schemas.content.search import FileSummary
 from cipher.schemas.content.text_correction import PageBlockBoxRequest, TextCorrectionRequest, TextCorrectionSummary
 from cipher.schemas.ingestion.file import File, FilesTagRequest
 from cipher.schemas.interaction.tag import TagSource
+
+_settings = ApiSettings()
 
 router = APIRouter(
     prefix="/files",
@@ -210,16 +214,23 @@ async def set_file_filetype(
 
 
 @router.get("/{id}/view", summary="Download file by ID")
-async def download_file_by_id(id: str, access: DatasetAccessDep, datastore: FileRepositoryDep):
-    """Download a single file's raw bytes by its ID."""
+async def download_file_by_id(
+    id: str,
+    access: DatasetAccessDep,
+    datastore: FileRepositoryDep,
+    range_header: Annotated[str | None, Header(alias="Range", include_in_schema=False)] = None,
+) -> Response:
+    """A file's raw bytes, honouring `Range` so viewers fetch only the pages they draw."""
     file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
         raise HTTPException(status_code=404, detail=f"File not found: {id}")
-    file_bytes = download_uri(file.uri)
-    return Response(
-        content=file_bytes,
+    return await run_in_threadpool(
+        file_response,
+        uri=file.uri,
         media_type=file.mime_type,
-        headers={"Content-Disposition": f"attachment; filename={file.filename}"},
+        filename=file.filename,
+        range_header=range_header,
+        presign_seconds=_settings.file_presign_seconds,
     )
 
 

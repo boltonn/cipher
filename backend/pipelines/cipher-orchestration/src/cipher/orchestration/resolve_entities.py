@@ -349,7 +349,7 @@ async def _candidate_details(session: AsyncSession, entity_ids: list[str]) -> di
             .where(EntityTable.id.in_(entity_ids), PersonTable.date_of_birth.is_not(None))
         )
     ).all()
-    dob = {eid: value.date().isoformat() for eid, value in dob_rows}
+    dob = {eid: value.isoformat() for eid, value in dob_rows}
 
     def attributes(eid: str) -> dict[str, str]:
         out = _settled(record_attrs.get(eid))

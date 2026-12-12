@@ -19,7 +19,7 @@ export interface SearchHandoff {
   at: number;
 }
 
-/** One of the chat assistant's searches, as `search_passages` reports it in `openAll`. */
+/** One of the chat assistant's searches, as `search_text` reports it in `openAll`. */
 export interface ChunkSearchHandoff {
   mode: "keyword" | "semantic" | "hybrid";
   filters: SearchFilters;

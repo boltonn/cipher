@@ -88,7 +88,7 @@ function EditPersonForm({ person, onDone }: { person: Person; onDone: () => void
 
           <div className="space-y-1.5">
             <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Date of birth</Label>
-            <DatePicker value={dateOfBirth} onChange={setDateOfBirth} />
+            <DatePicker value={dateOfBirth} onChange={setDateOfBirth} isCalendarDate />
           </div>
         </div>
 

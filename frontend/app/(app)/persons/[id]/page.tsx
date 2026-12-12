@@ -61,7 +61,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useMemo, useState } from "react";
-import { humanize } from "@/lib/utils";
+import { humanize, formatCalendarDate } from "@/lib/utils";
 
 const SOURCE_LABELS: Record<PersonSourceType, string> = {
   manual: "Added manually",
@@ -213,7 +213,7 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
                   {person.dateOfBirth && (
                     <span className="flex items-center gap-1.5">
                       <Cake size={14} />
-                      {new Date(person.dateOfBirth).toLocaleDateString()}
+                      {formatCalendarDate(person.dateOfBirth)}
                     </span>
                   )}
                   <span>{SOURCE_LABELS[person.source]}</span>

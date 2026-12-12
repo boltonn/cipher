@@ -1,5 +1,9 @@
 import { identityDocumentsService } from "@/features/identity-documents/api";
-import type { IdentityDocumentCorrection, IdentityDocumentListParams } from "@/features/identity-documents/types";
+import type {
+  IdentityDocumentCorrection,
+  IdentityDocumentListParams,
+  MrzCheckRequest,
+} from "@/features/identity-documents/types";
 import { humanErrorMessage } from "@/lib/api-client";
 import { isAxiosError } from "axios";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +26,17 @@ export function useIdentityDocument(id: string | null) {
     queryKey: ["identity-documents", "detail", id],
     queryFn: () => identityDocumentsService.get(id as string),
     enabled: !!id,
+  });
+}
+
+/** Live MRZ check while an analyst edits the lines or a checked field; stores nothing. */
+export function useMrzCheck(request: MrzCheckRequest) {
+  return useQuery({
+    queryKey: ["identity-documents", "check-mrz", request],
+    queryFn: () => identityDocumentsService.checkMrz(request),
+    placeholderData: keepPreviousData,
+    enabled: !!request.mrz.trim(),
+    staleTime: Infinity,
   });
 }
 

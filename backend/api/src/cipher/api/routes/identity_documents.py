@@ -15,6 +15,7 @@ from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.postgres import FileDatastoreDep, IdentityDocumentDatastoreDep
 from cipher.api.routes.files import get_accessible_file
 from cipher.api.utils import download_uri
+from cipher.orchestration.identity_document_checks import check_mrz
 from cipher.orchestration.identity_document_records import DocumentRecorder
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.identity.identity_document import (
@@ -22,6 +23,8 @@ from cipher.schemas.identity.identity_document import (
     IdentityDocumentListParams,
     IdentityDocumentPublic,
     IdentityDocumentType,
+    MrzCheckRequest,
+    MrzCheckResult,
 )
 
 router = APIRouter(prefix="/identity-documents", tags=["identity documents"])
@@ -60,6 +63,12 @@ async def list_identity_documents(
     )
     found = await datastore.list_documents(params)
     return PaginatedResponse(total=found.total, page=page, limit=limit, data=found.items)
+
+
+@router.post("/check-mrz", summary="Check MRZ text and field values", response_model=MrzCheckResult)
+async def check_mrz_text(request: MrzCheckRequest) -> MrzCheckResult:
+    """Every check digit and repair of the lines, and each field against the check digit covering it; stores nothing."""
+    return check_mrz(request.mrz, fields=request.fields)
 
 
 @router.get("/{id}", summary="One identity document", response_model=IdentityDocumentPublic)
@@ -109,8 +118,17 @@ async def correct_identity_document(
     user: CurrentUserDep,
     datastore: IdentityDocumentDatastoreDep,
 ) -> IdentityDocumentPublic:
-    """Edited fields become the analyst's (`source: user`); the record is re-written for the next resolution."""
+    """Edited fields become the analyst's (`source: user`), the MRZ (when sent) is re-parsed, every check re-run.
+
+    The record is re-written for the next resolution.
+    """
+    if correction.mrz is not None and (error := check_mrz(correction.mrz).error):
+        raise HTTPException(status_code=422, detail=f"The MRZ can't be read: {error}")
     await datastore.correct(document.id, correction, user_id=user.id)
+    await datastore.session.flush()
+    stored = await datastore.get(document.id)
+    mrz = correction.mrz if correction.mrz is not None else stored.mrz
+    await datastore.apply_mrz_check(document.id, check_mrz(mrz, fields=stored), replace_mrz=correction.mrz is not None)
     await datastore.session.flush()
     stored = await datastore.get(document.id)
     await DocumentRecorder(datastore.session).record(stored, file_id=document.file_id)

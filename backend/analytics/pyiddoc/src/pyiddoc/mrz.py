@@ -45,6 +45,19 @@ def check_digit(text: str) -> str:
     return str(sum(char_value(c) * _WEIGHTS[i % 3] for i, c in enumerate(text)) % 10)
 
 
+def field_check_digit(name: str, value: str) -> str | None:
+    """The check digit `value` would carry in the MRZ field `name`, or None if it can't be written in an MRZ.
+
+    Dates (ISO) are written YYMMDD; numbers upper-cased without spaces.
+    """
+    try:
+        if name.startswith("date_"):
+            return check_digit(date.fromisoformat(value[:10]).strftime("%y%m%d"))
+        return check_digit("".join(value.upper().split()))
+    except (ValueError, MrzError):
+        return None
+
+
 def clean_line(line: str) -> str:
     """Upper-case, filler look-alikes to `<`, markdown escapes (a backslash before `<`) and whitespace removed."""
     return re.sub(r"[\s\\]+", "", line.upper().translate(_FILLER_LOOKALIKES))
@@ -56,7 +69,7 @@ def detect_format(lines: list[str]) -> MrzFormat:
     if len(lines) == 3:
         return MrzFormat.TD1
     if len(lines) != 2:
-        raise MrzError(f"{len(lines)} lines")
+        raise MrzError(f"{len(lines)} line{'s' if len(lines) != 1 else ''}; an MRZ has 2 (passport, visa) or 3 (ID card)")
     long = abs(width - 44) < abs(width - 36)
     if lines[0].startswith("V"):
         return MrzFormat.MRV_A if long else MrzFormat.MRV_B

@@ -10,15 +10,17 @@ Runs in `resolve-entities`' links step (`resolution._links`), after selector lin
    resolved to the person agrees and the column is empty. Disagreeing claims fill nothing: the entity
    page shows each value with its files (docs/proposals/knowledge-model.md §2).
 3. **Birth-date twins merge.** Auto-created people with the same full date of birth whose names agree
-   (`Nicholas Christopher Bolton` on a passport, `Nicholas C Bolton` on a licence) are one person, like
-   people sharing a personal address (`address_twins`). Verified people are only merged into.
+   (`Thomas Gregory Wexley` on a passport, `Thomas G Wexley` on a licence, or `Gregory Wexley` with
+   the first given name dropped) are one person, like people sharing a personal address
+   (`address_twins`). Every person belonging to the dataset (`dataset_ids`) takes part, so a verified
+   person found in another dataset is merged into; any of its aliases may agree.
 4. **Documents meet their holders.** Each identity document records the person its name resolved to;
    the document's other name forms (native script, MRZ spelling) become aliases, and the largest
    unassigned face on the image becomes the person's portrait.
 """
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import date
 
 from loguru import logger
 from sqlalchemy import select, text, update
@@ -65,10 +67,11 @@ GROUP BY m.entity_id, m.entity_attribute
 """
 
 _TWINS = """
-SELECT e.id, e.display_name, e.is_verified, e.is_provisional, p.date_of_birth, p.sex,
+SELECT e.id, e.display_name, e.aliases, e.is_verified, e.is_provisional, p.date_of_birth, p.sex,
        (SELECT count(*) FROM mention m WHERE m.entity_id = e.id) AS mentions
 FROM entity e JOIN person p ON p.id = e.person_id
-WHERE e.dataset_id = :dataset_id AND e.entity_type = 'PERSON' AND p.date_of_birth IS NOT NULL
+WHERE e.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND e.entity_type = 'PERSON'
+  AND p.date_of_birth IS NOT NULL
 """
 
 
@@ -81,9 +84,9 @@ async def attach_record_attributes(session: AsyncSession, dataset_id: str) -> in
     return result.rowcount or 0
 
 
-def _as_date(value: str) -> datetime | None:
+def _as_date(value: str) -> date | None:
     try:
-        return datetime.fromisoformat(value).replace(tzinfo=UTC) if len(value) == 10 else None
+        return date.fromisoformat(value) if len(value) == 10 else None
     except ValueError:
         return None
 
@@ -110,11 +113,39 @@ async def fill_person_attributes(session: AsyncSession, dataset_id: str) -> int:
     return changed
 
 
+def _forenames(name: str) -> tuple[str | None, list[str]]:
+    parsed = parse_name(name)
+    surname = fold(parsed.primary_surname) if parsed.primary_surname else None
+    return surname, [fold(word) for word in (*parsed.given, *parsed.middle)]
+
+
+def _drops_given_names(a: str, b: str) -> bool:
+    """One name is the other with given names left out, in order (`Gregory A Wexley` ~ `Thomas Gregory Alan Wexley`).
+
+    A word matches a whole word, or the start of one when it is an initial or 3+ letters.
+    """
+    (surname_a, words_a), (surname_b, words_b) = _forenames(a), _forenames(b)
+    if not surname_a or surname_a != surname_b or not words_a or not words_b or len(words_a) == len(words_b):
+        return False
+    short, long = sorted((words_a, words_b), key=len)
+    remaining = iter(long)
+    return all(
+        any(word == other or (len(word) != 2 and other.startswith(word)) for other in remaining) for word in short
+    )
+
+
+def _names_agree(name: str, keeper_names: list[str], *, surname_words: frozenset[str]) -> bool:
+    return any(
+        same_person(name, other, surname_words=surname_words) or _drops_given_names(name, other)
+        for other in keeper_names
+    )
+
+
 async def merge_birth_date_twins(session: AsyncSession, dataset_id: str) -> int:
     """Fold auto-created people into one with the same full date of birth and an agreeing name. Returns merged."""
-    by_date: dict[object, list] = defaultdict(list)
+    by_date: dict[date, list] = defaultdict(list)
     for row in await session.execute(text(_TWINS), {"dataset_id": dataset_id}):
-        by_date[row.date_of_birth.date()].append(row)
+        by_date[row.date_of_birth].append(row)
     merged = 0
     for rows in by_date.values():
         if len(rows) < 2:
@@ -128,7 +159,9 @@ async def merge_birth_date_twins(session: AsyncSession, dataset_id: str) -> int:
                 continue
             if row.sex and keeper.sex and row.sex != keeper.sex:
                 continue
-            if not same_person(row.display_name, keeper.display_name, surname_words=surnames):
+            if not _names_agree(
+                row.display_name, [keeper.display_name, *(keeper.aliases or [])], surname_words=surnames
+            ):
                 continue
             try:
                 await fold_entity(session, source_id=row.id, target_id=keeper.id)

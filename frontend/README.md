@@ -9,8 +9,9 @@ data files are copied from `node_modules` into `public/pdfjs` by `scripts/copy-p
 ## Setup
 
 - Node 26 LTS (`.nvmrc`; at least 22.13): `nvm use`.
-- `npm install`, then `npm run dev` (http://localhost:3000) or `npm run build && npm start`.
-- `npm run lint`, `npm run format` (Prettier, 120 columns like the Python code).
+- `pnpm install`, then `pnpm dev` (http://localhost:3000) or `pnpm build && pnpm start`. pnpm's version is pinned in
+  `packageManager`; `corepack enable pnpm` picks it up.
+- `pnpm lint`, `pnpm format` (Prettier, 120 columns like the Python code).
 
 ## Settings (`.env.local`, read at build time)
 

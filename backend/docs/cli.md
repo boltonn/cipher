@@ -169,8 +169,7 @@ For deciding whether a change made things better. No dataset writes except where
 | `eval-table-typing` | Compare column-typing detectors on labelled or synthetic messy tables. |
 
 Evaluation scripts outside the CLI live in `scripts/`. `eval_signatures.py` scores
-`extract-signatures` on a synthetic multilingual set; `eval_email_text.py` audits email
-text extraction; `bench_global_search.py` and `make_scale_bench.py` time global search;
+`extract-signatures` on a synthetic multilingual set; `bench_global_search.py` and `make_scale_bench.py` time global search;
 `make_signature_demo_emails.py` and `seed_org_chart_demo.py` build synthetic demo
 datasets.
 

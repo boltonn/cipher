@@ -7,7 +7,8 @@ became structured records that `resolve-entities` matches (no person creation in
 resolution steps (record attributes, agreeing date of birth / sex, birth-date twins, document links),
 the `driving_licence` selector, country names to ICAO codes, MRZs in text parsed by pyiddoc, and the
 review API + UI (Entities → Identity documents, person pages). Not built: barcodes (a separate feature),
-an "also seen" view of conflicting attribute values. Design:
+an "also seen" view of conflicting attribute values. 2026-12-12: live MRZ checking and MRZ correction,
+birth-date twins across dataset membership, `person.date_of_birth` as a date. Design:
 [proposals/identity-documents.md](../proposals/identity-documents.md).
 
 ## What it adds
@@ -28,7 +29,9 @@ an "also seen" view of conflicting attribute values. Design:
   entity its name resolved to; any structured record, not only documents), `person_attributes_filled`
   (empty `person.date_of_birth` / `sex` filled only when every claim agrees; disagreement fills nothing),
   `birth_date_twins_merged` (auto-created people with the same full date of birth and agreeing names,
-  like address twins; never a verified one, never across a sex disagreement),
+  like address twins; every person in the dataset's membership `dataset_ids` takes part, so a verified
+  person found elsewhere is merged into; names agree by `same_person` against any of the keeper's names
+  or with given names dropped in order; never a verified one merged away, never across a sex disagreement),
   `identity_documents_linked` (`identity_document.person_id`, the other name forms as aliases, the
   largest unassigned face as an AUTOMATIC portrait).
 - pyselectors: `driving_licence` selector type (needs a licence cue word; separators dropped);
@@ -126,6 +129,26 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
 - **Docs**: `cli.md`, `running-analytics.md`, `glossary.md` (identity documents section), `ontology.md` (`us_ssn`).
 - `.env`: `LLM__MODEL=google/gemma-4-E4B-it`.
 
+- **2026-12-12**:
+  - pyiddoc `mrz.py`: `field_check_digit(name, value)` (exported); line-count error reads as a sentence;
+    test in `tests/test_mrz.py`.
+  - new `pipelines/.../identity_document_checks.py`: `check_mrz(mrz, *, fields)`, `CHECKED_BY`,
+    `mrz_values` (moved out of `read_identity_documents.py`, which imports them); pyiddoc only, so the API
+    can use it. Tests `tests/test_identity_document_checks.py`.
+  - schemas: `MrzCheckRequest`, `MrzCheckResult`; `IdentityDocumentCorrection.mrz`.
+  - repository: `apply_mrz_check(document_id, checked, *, replace_mrz)`.
+  - route: `POST /identity-documents/check-mrz`; `PUT /{id}` re-parses a sent MRZ (422 when unreadable)
+    and re-checks every field after each save.
+  - `identity_document_links.py`: `_TWINS` filters on `dataset_ids` (was `dataset_id`, which missed
+    global/verified people), `_drops_given_names`, `_names_agree` (keeper aliases); tests
+    `tests/test_birth_date_twins.py`.
+  - `0086_person_birth_date.py`: `person.date_of_birth` `timestamptz` → `date` (UTC calendar date kept).
+    Schemas `PersonBase` / `PersonUpdate` `date`; `resolve_entities._candidate_details` no `.date()`.
+  - frontend: `identity-document-dialog.tsx` (editable `MrzPanel`, `FieldCheck`, Use MRZ values), `api.ts`
+    `checkMrz`, hook `useMrzCheck`, `types.ts`; `components/date-picker.tsx` `isCalendarDate` (sends
+    `yyyy-MM-dd`), used by the person dialogs and the DOB filters; `lib/utils.ts` `formatCalendarDate`
+    for every DOB display.
+
 ## Config, services, dependencies
 - pyiddoc depends only on pydantic.
 - The pack sends `mm_processor_kwargs.max_soft_tokens=1120`, and only to a local provider.
@@ -152,6 +175,9 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
   `identity_documents_linked`; documents get `person_id`, the number a `has_selector` edge.
   `--rebuild` then gives the same rows.
 - `GET /identity-documents?datasetIds=<d>` returns camelCase keys including `fields` (`givenNames`).
+- `POST /identity-documents/check-mrz` with the ICAO TD3 specimen returns `isMrzValid: true`; change one
+  date digit and that check fails with `digit` / `computed`.
+- `uv run pytest pipelines/cipher-orchestration/tests/test_identity_document_checks.py tests/test_birth_date_twins.py`
 
 ## How a field is chosen
 1. An MRZ value whose own check and the composite check pass wins. The model's different value is
@@ -169,6 +195,9 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
 - Two documents with the same name but different dates of birth stay one person if the names resolved
   together; the person's date of birth is then left empty and both claims are visible. Correct the
   wrong document (often a model-read licence date) in the review dialog.
+- Before 0086 a date of birth typed in the browser was stored at local midnight (`05:00 UTC`) and never
+  equalled the same date read from a document, so merges raised `MergeConflictError` and twins stayed
+  apart. Apply 0086 before relying on twin merges.
 - A portrait that already belongs to someone else is not moved (logged; the document still links).
 - Several files with the same image share one row (sha256 + page); each file gets its own mentions.
 - Guided decoding with every field required: after `"is_identity_document": false`, Gemma pads with

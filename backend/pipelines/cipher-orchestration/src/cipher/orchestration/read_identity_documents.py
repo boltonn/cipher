@@ -39,6 +39,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.repositories.identity_document import PostgresIdentityDocumentRepository
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
+from cipher.orchestration.identity_document_checks import CHECKED_BY, mrz_values
 from cipher.orchestration.identity_document_records import EXTRACTOR, DocumentRecorder
 from cipher.schemas.identity.identity_document import (
     DocumentField,
@@ -88,12 +89,6 @@ CLIP_NEGATIVE_TAGS = (
     "a photo of a car",
 )
 
-_CHECKED_BY = {
-    "document_number": "document_number",
-    "date_of_birth": "date_of_birth",
-    "date_of_expiry": "date_of_expiry",
-    "personal_number": "personal_number",
-}
 _MRZ_ONLY_WHEN_VALID = ("issuing_country", "nationality", "sex")
 _LLM_FIELDS = (
     "issuing_country",
@@ -295,21 +290,6 @@ def _same(a: str | None, b: str | None) -> bool:
     return fold(a) == fold(b)
 
 
-def _mrz_values(zone: MrzResult) -> dict[str, str]:
-    values = {
-        "issuing_country": zone.issuing_country,
-        "document_number": zone.document_number,
-        "personal_number": zone.personal_number,
-        "surname": zone.surname or None,
-        "given_names": zone.given_names or None,
-        "nationality": zone.nationality,
-        "sex": zone.sex.value if zone.sex else None,
-        "date_of_birth": zone.date_of_birth.iso() if zone.date_of_birth else None,
-        "date_of_expiry": zone.date_of_expiry.iso() if zone.date_of_expiry else None,
-    }
-    return {name: value for name, value in values.items() if value}
-
-
 def _printed_values(printed: PrintedFields) -> dict[str, str]:
     values = {name: value for name, value in printed.values.items() if not name.startswith("date_")}
     if "sex" in values:
@@ -333,7 +313,7 @@ def _is_repaired(zone: MrzResult, check_name: str | None) -> bool:
 def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[str, DocumentField]]:
     """Each field's value and provenance: checked MRZ, then the model, then failed MRZ, then printed captions."""
     zone = page.zone
-    mrz = _mrz_values(zone) if zone else {}
+    mrz = mrz_values(zone) if zone else {}
     checks = {check.check: check.is_valid for check in zone.checks} if zone else {}
     model = (
         {name: getattr(page.reading, name) for name in _LLM_FIELDS if getattr(page.reading, name, None)}
@@ -344,14 +324,14 @@ def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[str, DocumentF
     values: dict[str, str] = {}
     fields: dict[str, DocumentField] = {}
     for name in _LLM_FIELDS:
-        covering = [check for check in (_CHECKED_BY.get(name), "composite") if check and check in checks]
-        if name not in _CHECKED_BY:
+        covering = [check for check in (CHECKED_BY.get(name), "composite") if check and check in checks]
+        if name not in CHECKED_BY:
             covering = []
         is_valid = all(checks[check] for check in covering) if covering else None
         mrz_value, model_value = mrz.get(name), model.get(name)
         trusted = mrz_value and (is_valid or (name in _MRZ_ONLY_WHEN_VALID and zone and zone.is_valid))
         # A repair can land on another number that passes its checks too: the model's reading decides then.
-        if trusted and model_value and not _same(model_value, mrz_value) and _is_repaired(zone, _CHECKED_BY.get(name)):
+        if trusted and model_value and not _same(model_value, mrz_value) and _is_repaired(zone, CHECKED_BY.get(name)):
             trusted, is_valid = False, None
         if trusted:
             value, source = mrz_value, FieldSource.MRZ

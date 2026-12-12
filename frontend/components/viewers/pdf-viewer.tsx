@@ -85,6 +85,10 @@ export type PDFViewerProps = {
   className?: string;
   documentOptions?: ReactPdf.DocumentProps["options"];
   defaultThumbnailSidebarOpen?: boolean;
+  /** Open the thumbnail sidebar once a multi-page document loads (no remount, so the PDF is fetched once). */
+  autoOpenThumbnailSidebar?: boolean;
+  /** Fetch only the parts of the file the drawn pages need (HTTP Range) instead of the whole file -- for large PDFs. */
+  loadOnDemand?: boolean;
   defaultZoom?: number;
   pageWidth?: number;
   pageHeight?: number;
@@ -146,13 +150,16 @@ function areNumberSetsEqual(left: Set<number>, right: Set<number>) {
 const PDFJS_ASSETS = "/pdfjs";
 const PDF_WORKER_URL = `${PDFJS_ASSETS}/pdf.worker.min.mjs`;
 
-function getDefaultPdfDocumentOptions(): ReactPdf.DocumentProps["options"] {
+function getDefaultPdfDocumentOptions(loadOnDemand: boolean): ReactPdf.DocumentProps["options"] {
   return {
     cMapPacked: true,
     cMapUrl: `${PDFJS_ASSETS}/cmaps/`,
     standardFontDataUrl: `${PDFJS_ASSETS}/standard_fonts/`,
     wasmUrl: `${PDFJS_ASSETS}/wasm/`,
     iccUrl: `${PDFJS_ASSETS}/iccs/`,
+    // On demand: fetch only the byte ranges the drawn pages and thumbnails need (the server must honour Range);
+    // otherwise stream the whole file, which is quicker for small files (one request instead of several).
+    ...(loadOnDemand ? { disableAutoFetch: true, disableStream: true, rangeChunkSize: 256 * 1024 } : {}),
   };
 }
 
@@ -560,6 +567,8 @@ export function PDFViewer({
   className,
   documentOptions,
   defaultThumbnailSidebarOpen = false,
+  autoOpenThumbnailSidebar = false,
+  loadOnDemand = false,
   defaultZoom = DEFAULT_ZOOM,
   pageWidth = DEFAULT_PAGE_WIDTH,
   pageHeight = DEFAULT_PAGE_HEIGHT,
@@ -811,8 +820,8 @@ export function PDFViewer({
     [downloadFileName, pdfFile]
   );
   const defaultDocumentOptions = React.useMemo(
-    () => (reactPdf ? getDefaultPdfDocumentOptions() : undefined),
-    [reactPdf]
+    () => (reactPdf ? getDefaultPdfDocumentOptions(loadOnDemand) : undefined),
+    [reactPdf, loadOnDemand]
   );
   const resolvedDocumentOptions = documentOptions ?? defaultDocumentOptions;
   const hasPdfFile = Boolean(pdfFile);
@@ -1232,6 +1241,7 @@ export function PDFViewer({
       setActivePage(1);
       onActivePageChange?.(1);
       onDocumentLoadSuccess?.(nextNumPages);
+      if (autoOpenThumbnailSidebar && nextNumPages > 1) setSidebarOpen(true);
       setSearchQuery("");
       setSearchDraft("");
       viewportRef.current?.scrollTo({ top: 0, left: 0 });
@@ -1249,7 +1259,7 @@ export function PDFViewer({
         setIsDocumentLoading(false);
       }
     },
-    [onActivePageChange, onDocumentLoadSuccess, pageNumbers]
+    [autoOpenThumbnailSidebar, onActivePageChange, onDocumentLoadSuccess, pageNumbers]
   );
 
   const handleLoadError = React.useCallback(() => {

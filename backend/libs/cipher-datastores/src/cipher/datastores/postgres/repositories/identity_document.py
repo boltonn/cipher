@@ -21,6 +21,7 @@ from cipher.schemas.identity.identity_document import (
     IdentityDocumentListParams,
     IdentityDocumentPage,
     IdentityDocumentPublic,
+    MrzCheckResult,
 )
 
 
@@ -142,6 +143,24 @@ class PostgresIdentityDocumentRepository:
             ).model_dump(mode="json")
         row.fields = fields
         row.is_corrected, row.corrected_by, row.date_corrected = True, user_id, datetime.now(UTC)
+
+    async def apply_mrz_check(self, document_id: str, checked: MrzCheckResult, *, replace_mrz: bool) -> None:
+        """Store a re-checked MRZ (`replace_mrz`) and each field's result against its check digit."""
+        row = await self.session.get(IdentityDocumentTable, document_id)
+        if replace_mrz:
+            row.mrz, row.is_mrz_valid, row.is_name_truncated = (
+                checked.mrz,
+                checked.is_mrz_valid,
+                checked.is_name_truncated,
+            )
+            row.mrz_format = checked.mrz_format.value if checked.mrz_format else None
+            row.mrz_checks = [check.model_dump(mode="json") for check in checked.mrz_checks]
+            row.mrz_repairs = [repair.model_dump(mode="json") for repair in checked.mrz_repairs]
+        fields = dict(row.fields or {})
+        for name, check in checked.field_checks.items():
+            if name in fields:
+                fields[name] = fields[name] | {"checks": [check.check], "is_valid": check.is_valid}
+        row.fields = fields
 
     async def set_rejected(self, document_id: str, *, user_id: str | None) -> None:
         """Mark as not an identity document (`user_id` given) or restore it (None)."""
