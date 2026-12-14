@@ -22,7 +22,7 @@ import {
   type MrzCheckResult,
 } from "@/features/identity-documents/types";
 import { cn, humanize } from "@/lib/utils";
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, RotateCcw, RotateCw, Undo2, X } from "lucide-react";
 import Link from "next/link";
 import { useDeferredValue, useState } from "react";
 
@@ -240,6 +240,7 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
   const isBusy = correct.isPending || reject.isPending || restore.isPending;
 
   const [mrzText, setMrzText] = useState(document.mrz ?? "");
+  const [turn, setTurn] = useState(0);
   const isMrzEdited = mrzText !== (document.mrz ?? "");
   const checkRequest = useDeferredValue({
     mrz: mrzText,
@@ -300,13 +301,36 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
 
   return (
     <div className="grid min-h-0 flex-1 gap-4 overflow-hidden md:grid-cols-[minmax(0,1fr)_26rem]">
-      <div className="flex min-h-0 items-center justify-center overflow-auto rounded-lg border border-border bg-muted/30">
+      <div className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30">
         {/* eslint-disable-next-line @next/next/no-img-element -- authenticated API image */}
         <img
           src={identityDocumentsService.imageUrl(document.id)}
           alt={IDENTITY_DOCUMENT_TYPE_LABELS[document.documentType]}
-          className="max-h-full max-w-full object-contain"
+          className="max-h-full max-w-full object-contain transition-transform"
+          style={{ transform: `rotate(${turn}deg)${turn % 180 ? " scale(0.7)" : ""}` }}
         />
+        <div className="absolute right-2 top-2 flex gap-1">
+          <Button
+            size="icon"
+            variant="secondary"
+            className="size-7"
+            aria-label="Rotate left"
+            title="Rotate left"
+            onClick={() => setTurn((value) => (value + 270) % 360)}
+          >
+            <RotateCcw size={14} />
+          </Button>
+          <Button
+            size="icon"
+            variant="secondary"
+            className="size-7"
+            aria-label="Rotate right"
+            title="Rotate right"
+            onClick={() => setTurn((value) => (value + 90) % 360)}
+          >
+            <RotateCw size={14} />
+          </Button>
+        </div>
       </div>
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1">
         <div className="grid grid-cols-2 gap-3">

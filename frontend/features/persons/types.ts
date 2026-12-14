@@ -13,6 +13,10 @@ export interface Person {
   tags: string[];
   dateOfBirth?: string;
   sex?: SexType;
+  /** as a document states it */
+  placeOfBirth?: string | null;
+  /** ISO 3166 alpha-3 codes; a person may hold two */
+  nationalities: string[];
   isVerified: boolean;
   source: PersonSourceType;
   dateCreated: string;
@@ -26,6 +30,8 @@ export interface PersonCreate {
   tags?: string[];
   dateOfBirth?: string;
   sex?: SexType;
+  placeOfBirth?: string | null;
+  nationalities?: string[];
   isVerified?: boolean;
 }
 
@@ -36,6 +42,8 @@ export interface PersonUpdate {
   tags?: string[];
   dateOfBirth?: string;
   sex?: SexType;
+  placeOfBirth?: string | null;
+  nationalities?: string[];
   isVerified?: boolean;
 }
 
@@ -51,9 +59,19 @@ export interface PersonMergeResult {
   entityMatchesMoved: number;
 }
 
-/** A person whose representative faces resemble another person's -- a merge lead. */
+/** Why a person may be the same identity as another. */
+export type MergeReason = "sameDateOfBirth" | "facesLookAlike";
+
+export const MERGE_REASON_LABELS: Record<MergeReason, string> = {
+  sameDateOfBirth: "same date of birth",
+  facesLookAlike: "faces look alike",
+};
+
+/** A person who may be the same identity as another -- a merge lead, with what agrees. */
 export interface PersonMergeSuggestion extends Person {
-  similarityScore: number;
+  /** Best representative-face similarity; null when the faces weren't what matched. */
+  similarityScore: number | null;
+  reasons: MergeReason[];
 }
 
 export interface PersonSearchParameters {

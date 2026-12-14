@@ -40,6 +40,8 @@ class PersonBase(BaseModel):
     tags: list[str] = Field(default_factory=list, description="Free-form tags")
     date_of_birth: date | None = Field(default=None, description="Date of birth, if known")
     sex: Sex | None = Field(default=None, description="Sex of the person, if known")
+    place_of_birth: str | None = Field(default=None, description="Place of birth as a document states it")
+    nationalities: list[str] = Field(default_factory=list, description="Nationalities (ISO 3166-1 alpha-2 codes)")
     is_verified: bool = Field(
         default=False,
         description="Whether an analyst has confirmed this as a distinct identity",
@@ -72,6 +74,8 @@ class PersonUpdate(BaseModel):
     tags: list[str] | None = Field(default=None)
     date_of_birth: date | None = Field(default=None)
     sex: Sex | None = Field(default=None)
+    place_of_birth: str | None = Field(default=None)
+    nationalities: list[str] | None = Field(default=None)
     is_verified: bool | None = Field(default=None)
 
     @computed_field
@@ -95,14 +99,14 @@ class PersonMerge(BaseModel):
     source_id: str = Field(description="ID of the person to merge in and then delete")
     choices: dict[str, Any] = Field(
         default_factory=dict,
-        description="Value to keep per conflicting field (`dateOfBirth`, `sex`), after a 409 `mergeConflict`",
+        description="Value to keep per conflicting field (`dateOfBirth`, `sex`, `placeOfBirth`), after a 409 `mergeConflict`",
     )
 
 
 def merge_choices(choices: dict[str, Any]) -> dict[str, Any]:
-    """A merge's chosen values (`dateOfBirth` / `date_of_birth`, `sex`), parsed to the stored types."""
+    """A merge's chosen values (`dateOfBirth` / `date_of_birth`, `sex`, `placeOfBirth`), parsed to the stored types."""
     parsed = PersonUpdate.model_validate(choices)
-    return parsed.model_dump(include={"date_of_birth", "sex"}, exclude_unset=True)
+    return parsed.model_dump(include={"date_of_birth", "sex", "place_of_birth"}, exclude_unset=True)
 
 
 class PersonMergeResult(BaseModel):
@@ -122,9 +126,9 @@ class PersonMergeResult(BaseModel):
 class Person(PersonBase):
     """Person model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {
         "from_attributes": True,
@@ -174,14 +178,21 @@ class PaginatedPersonsResponse(PaginatedResponse):
     data: list[Person] = Field(description="List of persons")
 
 
-class PersonMergeSuggestion(Person):
-    """Another person whose representative faces look like a given person's.
+class MergeReason(StrEnum):
+    """Why a person may be the same identity as another."""
 
-    `similarity_score` is the strongest match between any representative face
-    of this person and any representative face of the reference person -- i.e.
-    how likely they are the same identity and should be merged.
+    SAME_DATE_OF_BIRTH = "same_date_of_birth"
+    FACES_LOOK_ALIKE = "faces_look_alike"
+
+
+class PersonMergeSuggestion(Person):
+    """Another person who may be the same identity as a given person, and why.
+
+    `similarity_score` is the strongest match between any representative face of this person and any
+    of the reference person's (null when the faces weren't what matched). `reasons` says what agrees.
     """
 
-    similarity_score: float = Field(
-        ge=0, le=1, description="Best representative-face similarity to the reference person"
+    similarity_score: float | None = Field(
+        default=None, ge=0, le=1, description="Best representative-face similarity to the reference person"
     )
+    reasons: list[MergeReason] = Field(default_factory=list, description="What agrees, strongest first")

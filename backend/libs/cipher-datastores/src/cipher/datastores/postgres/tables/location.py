@@ -34,9 +34,9 @@ class LocationTable(Base):
         String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
     )
 
-    geom: Mapped[Any] = mapped_column(Geometry(geometry_type="GEOMETRY", srid=4326), nullable=False)
-    latitude: Mapped[float] = mapped_column(Float, nullable=False)
-    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    geom: Mapped[Any] = mapped_column(Geometry(geometry_type="GEOMETRY", srid=4326), nullable=True)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     altitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     geohash: Mapped[str | None] = mapped_column(String(12), nullable=True, index=True)
     precision_m: Mapped[float | None] = mapped_column(Float, nullable=True)

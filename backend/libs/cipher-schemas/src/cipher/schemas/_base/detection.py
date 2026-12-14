@@ -10,7 +10,7 @@ class BoundingBox(BaseModel):
     this class directly.
     """
 
-    xmin: float = Field(ge=0, le=1)
-    ymin: float = Field(ge=0, le=1)
-    xmax: float = Field(ge=0, le=1)
-    ymax: float = Field(ge=0, le=1)
+    xmin: float = Field(ge=0, le=1, description="Left edge (0-1 of the image width)")
+    ymin: float = Field(ge=0, le=1, description="Top edge (0-1 of the image height)")
+    xmax: float = Field(ge=0, le=1, description="Right edge (0-1 of the image width)")
+    ymax: float = Field(ge=0, le=1, description="Bottom edge (0-1 of the image height)")

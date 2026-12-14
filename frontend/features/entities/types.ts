@@ -1,11 +1,12 @@
 import { PaginatedResponse, SortOrderType } from "@/types/common";
 
-export const ENTITY_TYPES = ["person", "organization", "location", "selector", "group", "vehicle"] as const;
+/** `event`: an event an analyst added to the graph (an entity sharing the event's id); other events aren't nodes. */
+export const ENTITY_TYPES = ["person", "organization", "location", "selector", "group", "vehicle", "event"] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
-/** A graph node's kind: every entity type, plus `event` (reached through a `participantIn` edge). */
-export const GRAPH_NODE_TYPES = [...ENTITY_TYPES, "event"] as const;
-export type GraphNodeType = (typeof GRAPH_NODE_TYPES)[number];
+/** A graph node's kind: every node is an entity. Mirrors backend `GraphNodeType = EntityType`. */
+export const GRAPH_NODE_TYPES = ENTITY_TYPES;
+export type GraphNodeType = EntityType;
 
 export const SELECTOR_TYPES = [
   "phone",
@@ -111,6 +112,7 @@ export const RELATIONSHIP_TYPES = [
   "employedBy",
   "subOrgOf",
   "locatedIn",
+  "livesAt",
   "emailed",
   "called",
   "messaged",
@@ -268,6 +270,8 @@ export interface EntityListItem extends Entity {
   /** named in an email's from / to / cc header */
   isCorrespondent: boolean;
   relationshipCount: number;
+  /** Organizations: units directly below this one. */
+  subUnitCount: number;
   /** pending Resolve-queue candidates + merge candidates naming this entity */
   pendingMatchCount: number;
   /** entities this auto-created entity may duplicate, best first (Verify list only) */
@@ -306,6 +310,16 @@ export interface EntitySummary {
   isVerified: boolean;
 }
 
+/** GET /entities/search: a name (`q`) and/or an exact selector value. */
+export interface EntitySearchOptions {
+  datasetIds: string[];
+  q?: string;
+  selector?: string;
+  limit?: number;
+  /** name matches among people, organizations, ... only -- never an email or phone */
+  excludeSelectors?: boolean;
+}
+
 export interface EntitySearchResult extends EntitySummary {
   /** Auto-created by the resolver, not yet verified or merged. */
   isProvisional?: boolean;
@@ -313,13 +327,22 @@ export interface EntitySearchResult extends EntitySummary {
   score: number;
 }
 
+/** What a person's phone is for, as the data labels it (`Home phone:`, `Cell`, `Fax`). */
+export type PhoneKind = "home" | "work" | "mobile" | "fax";
+export const PHONE_KINDS: PhoneKind[] = ["home", "work", "mobile", "fax"];
+
 export interface RelatedEntity {
+  /** the stored edge, for editing it */
+  relationshipId?: string | null;
   relationshipType: RelationshipType;
   direction: "out" | "in";
   attributes: Record<string, unknown>;
   entity: EntitySummary;
   /** edge weight -- for emailed, the emails sent that way */
   weight?: number | null;
+  /** earliest / latest date the evidence (or an analyst) shows it holding -- for livesAt, when they lived there */
+  dateObservedStart?: string | null;
+  dateObservedEnd?: string | null;
   /** for selector neighbours: mentions carrying the selector's normalized value */
   mentionCount?: number | null;
   selectorType?: SelectorType | null;
@@ -331,13 +354,11 @@ export type RelatedEntitySort = "weight" | "recent" | "name";
 
 /** Type-specific detail row (organization / location / selector / person), camelCase. */
 export interface EntityDetail {
-  legalName?: string;
-  /** Organization: free-text kind (company, agency, division, office…), like a location's category. */
+  /** Location: what kind of place (address, city, airport…). */
   category?: string;
-  /** Organization: the entity id of the organization this one is part of. */
-  parentId?: string | null;
   country?: string;
-  addressText?: string;
+  address?: string;
+  city?: string;
   latitude?: number;
   longitude?: number;
   adminArea?: string;
@@ -441,6 +462,15 @@ export interface SelectorMention {
 export interface SelectorRegion {
   code: string;
   callingCode: number;
+}
+
+/** One page of the selectors linked to an entity, with each one's usage counts (`PaginatedLinkedSelectorsResponse`). */
+export interface PaginatedLinkedSelectorsResponse {
+  data: EntitySummary[];
+  selectorMentions: SelectorMention[];
+  total: number;
+  page: number;
+  limit: number;
 }
 
 export interface EntityProfile {
@@ -550,8 +580,13 @@ export interface EntitySearchParameters {
   provisional?: boolean;
   /** Only entities with a mention in a file carrying none of these source tags. */
   excludeSourceTags?: string[];
+  /** Only entities with at least this many mentions. */
+  minMentions?: number;
+  /** Only entities found by any of these extractors (`mention.extractor`). */
+  extractors?: string[];
   country?: string;
-  category?: string;
+  /** Organizations: true = no parent unit within `datasetIds`, false = only units of another. */
+  isTopLevel?: boolean;
   dateOfBirthFrom?: string;
   dateOfBirthTo?: string;
   limit: number;
@@ -565,6 +600,8 @@ export type EntitySortKey =
   | "dateCreated"
   | "dateUpdated"
   | "mentionCount"
+  /** most files, then most mentions */
+  | "fileCount"
   /** correspondents first, then most files, then most mentions */
   | "evidence"
   | "relevance";
@@ -593,6 +630,10 @@ export interface ResolvedName {
   surface: string;
   mentionCount: number;
   isAlias: boolean;
+  /** The rule that merged this name group automatically; null when a person decided */
+  mergeRule: string | null;
+  /** When this spelling came along in an automatic merge: the name the rule matched */
+  mergedWith: string | null;
 }
 
 /** An entity a selector is linked to by `hasSelector`, and how (`manual`, `selectorInference`, ...). */
@@ -734,6 +775,23 @@ export interface ResolveNameGroupsPayload {
 
 export type PaginatedEntitiesResponse = PaginatedResponse<EntityListItem>;
 export type PaginatedMentionsResponse = PaginatedResponse<Mention>;
+
+/** One file holding evidence for an entity, whatever found it. Mirrors `EntitySourceFile`. */
+export interface EntitySourceFile {
+  fileId: string;
+  datasetId: string;
+  filename: string;
+  filetypeGroup: string;
+  /** email subject or document title */
+  title?: string | null;
+  dateContent?: string | null;
+  /** what found the evidence: `nerd`, `selectors`, `email_headers`, `iddoc`, `alpr`, `signature`, ... */
+  extractors: string[];
+  mentionCount: number;
+  /** first text offset of the evidence, when any is a span in the file's text */
+  focusOffset?: number | null;
+}
+export type PaginatedEntitySourceFilesResponse = PaginatedResponse<EntitySourceFile>;
 export type PaginatedUnresolvedNamesResponse = PaginatedResponse<UnresolvedNameGroup>;
 export type PaginatedNameGroupFilesResponse = PaginatedResponse<NameGroupFile>;
 export type PaginatedRelationshipsResponse = PaginatedResponse<EntityRelationship>;
@@ -747,11 +805,33 @@ export interface OrganizationMember {
   role?: string | null;
 }
 
-/** GET /entities/{id}/structure -- an organization's hierarchy, locations and people (from edges). */
+/** GET /organizations/{id}/structure -- an organization's hierarchy, locations and people (from edges). */
 export interface OrganizationStructure {
   /** Parent first, then its parent, … */
   ancestors: EntitySummary[];
   children: EntitySummary[];
   locations: EntitySummary[];
   members: OrganizationMember[];
+}
+
+/** One value the data gives an entity attribute, and the evidence for it (`AttributeValue`). */
+export interface AttributeValue {
+  value: string;
+  mentionCount: number;
+  fileCount: number;
+  /** Up to 5 files holding it. */
+  files: { id: string; path: string }[];
+  extractors: string[];
+}
+
+/** Every value the data gives one attribute of an entity, most evidence first (`EntityAttributeValues`). */
+export interface EntityAttributeValues {
+  attribute: string;
+  values: AttributeValue[];
+  /** The entity's stored value(s): a person's date of birth, sex, place of birth or nationalities. */
+  chosen: string[];
+  /** A real entity has only one. */
+  isOneValue: boolean;
+  /** A one-value attribute with more than one value in the data and none stored (a stored value settles it). */
+  isConflicting: boolean;
 }

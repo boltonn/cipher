@@ -59,7 +59,7 @@ class GraphMetricsKey(BaseModel):
     """Where a run's results are filed on `entity.graph_metrics`."""
 
     projection: GraphProjection
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
 
     @property
     def key(self) -> str:
@@ -70,7 +70,7 @@ class GraphMetricsKey(BaseModel):
 class OverviewNode(BaseModel):
     """A node of the whole-dataset view, with its stored position and metrics."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     entity_type: GraphNodeType
     display_name: str
     is_verified: bool = False
@@ -107,7 +107,7 @@ class CommunityEdge(BaseModel):
 
 
 class GraphOverviewParameters(BaseModel):
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     projection: GraphProjection = Field(default=GraphProjection.COMMUNICATION)
     community: int | None = Field(default=None, description="Only this community's nodes and edges")
     include_peripheral: bool = Field(default=False, description="Also return one-contact nodes")
@@ -123,7 +123,7 @@ class GraphOverview(BaseModel):
     (`member_count` says how many it has) and the outside neighbours it emails most.
     """
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     projection: GraphProjection
     date_computed: datetime | None = Field(default=None)
     changes_since: int = Field(

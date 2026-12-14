@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, PrimaryKeyConstraint, String, Text, func, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
@@ -33,6 +34,14 @@ class NameGroupTable(Base):
     visible_is_correspondent: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     visible_sample_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     visible_sample_surface: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_ambiguous: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    """Could be several entities (`Wexley`: two people): kept out of the queue, its suggestions kept."""
+    ambiguity_reviewed_by: Mapped[str | None] = mapped_column(
+        String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    """The analyst who marked it ambiguous or reopened it; None when resolution decided (and may again)."""
+    extractors: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default=text("'{}'"))
+    """The extractors that found its mentions (`mention.extractor`: email_headers, signature, nerd...)."""
     is_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     date_computed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     date_marked: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -40,6 +49,7 @@ class NameGroupTable(Base):
     __table_args__ = (
         PrimaryKeyConstraint("dataset_id", "normalized_value", name="pk_name_group"),
         Index("ix_name_group_stale", "dataset_id", postgresql_where="is_stale"),
+        Index("ix_name_group_extractors", "extractors", postgresql_using="gin"),
         Index(
             "ix_name_group_rank",
             "dataset_id",

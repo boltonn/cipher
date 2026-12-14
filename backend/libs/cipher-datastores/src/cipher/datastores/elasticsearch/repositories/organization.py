@@ -5,6 +5,7 @@ and `cipher-relationship-candidates` (pending suggestions), in the order Postgre
 return, and entities come from `cipher-entities`.
 """
 
+from cipher.datastores.base.entity import scope_tree
 from cipher.datastores.elasticsearch.read_model import bool_query, distinct_count, mget_sources, scan_sources, terms
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.entity import EntitySummary
@@ -54,6 +55,21 @@ def _summary(entity: dict) -> EntitySummary:
 
 async def _edges(client: AsyncElasticsearch, index: str, filters: list[dict]) -> list[dict]:
     return [doc async for doc in scan_sources(client, index, query=bool_query(filters=filters), includes=["*"])]
+
+
+def _in_datasets(source: dict | None, dataset_ids: list[str]) -> bool:
+    return bool(set(dataset_ids) & set((source or {}).get("dataset_ids") or []))
+
+
+async def sub_org_links(client: AsyncElasticsearch, *, dataset_ids: list[str] | None) -> list[tuple[str, str]]:
+    """Confirmed `sub_org_of` edges `(child_id, parent_id)`, both units in `dataset_ids` when given."""
+    entities, relationships, _, _ = _indices()
+    edges = await _edges(client, relationships, [{"term": {"relationship_type": _SUB_ORG_OF}}])
+    links = [(e["src_entity_id"], e["dst_entity_id"]) for e in edges]
+    if not dataset_ids:
+        return links
+    found = await mget_sources(client, entities, sorted({unit for link in links for unit in link}))
+    return [link for link in links if all(_in_datasets(found.get(unit), dataset_ids) for unit in link)]
 
 
 async def _parent(client: AsyncElasticsearch, relationships: str, entities: str, child_id: str) -> dict | None:
@@ -149,8 +165,13 @@ async def _subtree(client: AsyncElasticsearch, root_id: str, *, include_suggeste
     return sorted(rows, key=lambda r: (r[0], r[1] or "", r[2] or ""))
 
 
-async def _person_edges(client: AsyncElasticsearch, unit_ids: list[str]) -> list[tuple[dict, str, str]]:
-    """Every person<->organization edge touching `unit_ids`, either direction: `(edge, person_id, unit_id)`."""
+async def _person_edges(
+    client: AsyncElasticsearch, unit_ids: list[str], *, dataset_ids: list[str] | None = None
+) -> list[tuple[dict, str, str]]:
+    """Every person<->organization edge touching `unit_ids`, either direction: `(edge, person_id, unit_id)`.
+
+    With `dataset_ids`, only edges found there, or analyst-made ones (no datasets) on a person who is in them.
+    """
     entities, relationships, _, _ = _indices()
     out = [
         (e, e["src_entity_id"], e["dst_entity_id"])
@@ -160,11 +181,19 @@ async def _person_edges(client: AsyncElasticsearch, unit_ids: list[str]) -> list
         for e in await _edges(client, relationships, terms("src_entity_id", unit_ids))
     ]
     people = await mget_sources(client, entities, sorted({person for _, person, _ in out}))
-    return [row for row in out if people.get(row[1], {}).get("entity_type") == EntityType.PERSON.value]
+    rows = [row for row in out if people.get(row[1], {}).get("entity_type") == EntityType.PERSON.value]
+    if not dataset_ids:
+        return rows
+    return [
+        (edge, person, unit)
+        for edge, person, unit in rows
+        if _in_datasets(edge, dataset_ids)
+        or (not edge.get("dataset_ids") and _in_datasets(people[person], dataset_ids))
+    ]
 
 
-async def tree(client: AsyncElasticsearch, entity_id: str) -> OrganizationTree:
-    """The whole hierarchy `entity_id` belongs to, rooted at its top-most ancestor, with people counts per unit."""
+async def tree(client: AsyncElasticsearch, entity_id: str, *, dataset_ids: list[str] | None = None) -> OrganizationTree:
+    """The hierarchy `entity_id` belongs to, rooted at its top-most ancestor, with people counts per unit."""
     entities, relationships, _, _ = _indices()
     root_id = await _top(client, relationships, entity_id)
     rows = await _subtree(client, root_id, include_suggested=True)
@@ -174,7 +203,7 @@ async def tree(client: AsyncElasticsearch, entity_id: str) -> OrganizationTree:
         key=lambda r: (r[2] is not None, _normalized(found[r[0]]), r[0], (r[1] or "").encode(), (r[2] or "").encode()),
     )
     counts: dict[str, tuple[set, set]] = {}
-    for edge, person, unit in await _person_edges(client, sorted({r[0] for r in rows})):
+    for edge, person, unit in await _person_edges(client, sorted({r[0] for r in rows}), dataset_ids=dataset_ids):
         members, connected = counts.setdefault(unit, (set(), set()))
         (members if edge["relationship_type"] in _MEMBERSHIP else connected).add(person)
     seen: set[str] = set()
@@ -183,19 +212,22 @@ async def tree(client: AsyncElasticsearch, entity_id: str) -> OrganizationTree:
         if unit_id in seen:
             continue
         seen.add(unit_id)
-        detail = found[unit_id]["search"].get("detail") or {}
         members, connected = counts.get(unit_id, (set(), set()))
         nodes.append(
             OrganizationTreeNode(
                 entity=_summary(found[unit_id]),
                 parent_id=parent_id,
                 suggestion_id=suggestion_id,
-                category=detail.get("category"),
+                tags=found[unit_id].get("tags") or [],
                 member_count=len(members),
                 connected_count=len(connected),
             )
         )
-    return OrganizationTree(root_id=root_id, nodes=nodes)
+    result = OrganizationTree(root_id=root_id, nodes=nodes)
+    if not dataset_ids:
+        return result
+    in_scope = {node.entity.id for node in nodes if _in_datasets(found[node.entity.id], dataset_ids)}
+    return scope_tree(result, in_scope=in_scope, entity_id=entity_id)
 
 
 def _contains(value: str | None, needle: str) -> bool:
@@ -212,7 +244,7 @@ async def people(
         if request.include_sub_units
         else [entity_id]
     )
-    rows = await _person_edges(client, units)
+    rows = await _person_edges(client, units, dataset_ids=request.dataset_ids)
     found = await mget_sources(client, entities, sorted({p for _, p, _ in rows} | {u for _, _, u in rows}))
     kept = []
     for edge, person_id, unit_id in rows:
@@ -240,7 +272,7 @@ async def people(
         kept.append((edge, person, unit, role, is_member))
     activity: dict[str, tuple[int, int]] = {}
     for person_id in sorted({person["id"] for _, person, _, _, _ in kept}):
-        query = {"term": {"entity_id": person_id}}
+        query = bool_query(filters=[{"term": {"entity_id": person_id}}, *terms("dataset_id", request.dataset_ids)])
         count = (await client.count(index=mentions, query=query))["count"]
         activity[person_id] = (count, await distinct_count(client, mentions, query=query, field_name="file_id"))
 
@@ -282,11 +314,17 @@ async def people(
     return PaginatedOrganizationPeople(total=len(kept), page=request.page, limit=request.limit, data=data)
 
 
-async def suggestions(client: AsyncElasticsearch, entity_id: str, *, limit: int = 100) -> list[OrganizationSuggestion]:
+async def suggestions(
+    client: AsyncElasticsearch, entity_id: str, *, dataset_ids: list[str] | None = None, limit: int = 100
+) -> list[OrganizationSuggestion]:
     """Pending suggestions on this unit or anything below it (suggested units included), most confident first."""
     entities, _, candidates, _ = _indices()
     scope = sorted({r[0] for r in await _subtree(client, entity_id, include_suggested=True)})
-    pending = await _edges(client, candidates, [{"term": {"status": "pending"}}, *terms("dst_entity_id", scope)])
+    pending = await _edges(
+        client,
+        candidates,
+        [{"term": {"status": "pending"}}, *terms("dst_entity_id", scope), *terms("dataset_id", dataset_ids)],
+    )
     found = await mget_sources(
         client, entities, [c["src_entity_id"] for c in pending] + [c["dst_entity_id"] for c in pending]
     )

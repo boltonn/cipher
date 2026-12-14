@@ -175,11 +175,11 @@ function UnitCard({
           </span>
           {node.entity.isVerified && <BadgeCheck size={12} className="shrink-0 text-primary" />}
         </span>
-        <span className="mt-0.5 block truncate text-[11px] capitalize text-muted-foreground">
+        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground first-letter:uppercase">
           {node.suggestionId ? (
             <span className="normal-case text-annotation">suggested · review below</span>
           ) : (
-            (node.category ?? "organization")
+            node.tags.join(", ") || "organization"
           )}
         </span>
         <span className="mt-1.5 flex items-center gap-1 text-[11px] tabular-nums text-muted-foreground">

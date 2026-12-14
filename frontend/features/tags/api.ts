@@ -1,5 +1,14 @@
 import { apiClient } from "@/lib/api-client";
-import type { Tag, TagStats, TagTarget, TagTargetType, TagTrainingReadiness } from "./types";
+import type {
+  Tag,
+  TagDefinition,
+  TagDefinitionCreate,
+  TagStats,
+  TagStepStatus,
+  TagTarget,
+  TagTargetType,
+  TagTrainingReadiness,
+} from "./types";
 
 export const tagService = {
   /** Every user's and model's decision on a target's tags, newest first. */
@@ -14,6 +23,21 @@ export const tagService = {
     const { data } = await apiClient.get<string[]>("/tags/names", {
       params: { targetType, limit },
     });
+    return data;
+  },
+  /** The tag vocabulary for a kind of target, with descriptions, most used first. */
+  definitions: async (targetType: TagTargetType): Promise<TagDefinition[]> => {
+    const { data } = await apiClient.get<TagDefinition[]>("/tags/definitions", { params: { targetType } });
+    return data;
+  },
+  /** Add a described tag (409 when the name is taken). */
+  define: async (payload: TagDefinitionCreate): Promise<TagDefinition> => {
+    const { data } = await apiClient.post<TagDefinition>("/tags/definitions", payload);
+    return data;
+  },
+  /** Where the steps a target's tags start stand on it (e.g. identity document reading). */
+  steps: async (target: TagTarget): Promise<TagStepStatus[]> => {
+    const { data } = await apiClient.get<TagStepStatus[]>("/tags/steps", { params: target });
     return data;
   },
   /** Per tag and target kind: analyst labels, model coverage, and yours. */

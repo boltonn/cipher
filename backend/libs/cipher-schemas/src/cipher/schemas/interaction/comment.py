@@ -29,7 +29,7 @@ class CommentBase(BaseModel):
 class CommentCreate(CommentBase):
     """Comment creation schema."""
 
-    user_id: str
+    user_id: str = Field(description="Author of the comment")
 
 
 class CommentUpdate(BaseModel):
@@ -47,10 +47,10 @@ class CommentUpdate(BaseModel):
 class Comment(CommentBase):
     """Comment model for API responses."""
 
-    id: str
-    user_id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    user_id: str = Field(description="Author of the comment")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {
         "from_attributes": True,

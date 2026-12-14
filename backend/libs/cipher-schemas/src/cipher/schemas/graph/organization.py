@@ -18,13 +18,6 @@ class OrganizationBase(BaseModel):
     """Base organization detail schema."""
 
     entity_id: str = Field(description="The entity node this detail belongs to")
-    legal_name: str | None = Field(default=None, description="Registered/legal name, if known")
-    category: str | None = Field(
-        default=None, description="What kind of organization, e.g. company, agency, ngo, division, office, branch"
-    )
-    parent_id: str | None = Field(
-        default=None, description="Entity id of the organization this one is a unit of (mirrored as a sub_org_of edge)"
-    )
     country: str | None = Field(default=None)
 
 
@@ -35,20 +28,17 @@ class OrganizationCreate(OrganizationBase):
 
 
 class OrganizationUpdate(BaseModel):
-    """Organization detail update schema."""
+    """Organization detail update schema. The parent is set through `/organizations/{id}/sub-units`, not here."""
 
-    legal_name: str | None = Field(default=None)
-    category: str | None = Field(default=None)
-    parent_id: str | None = Field(default=None)
     country: str | None = Field(default=None)
 
 
 class Organization(OrganizationBase):
     """Organization detail model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {"from_attributes": True}
 
@@ -70,6 +60,22 @@ class OrganizationStructure(BaseModel):
     members: list[OrganizationMember] = Field(default_factory=list, description="People employed by / members of it")
 
 
+class SubUnitsRequest(BaseModel):
+    """Organizations to put under one parent (each keeps one parent: an earlier one is replaced)."""
+
+    unit_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class SubUnitSkipped(BaseModel):
+    entity_id: str
+    reason: str = Field(description="Why it can't go under this parent, e.g. the parent already sits below it")
+
+
+class SubUnitsResult(BaseModel):
+    moved: int = Field(description="Units now under the parent")
+    skipped: list[SubUnitSkipped] = Field(default_factory=list)
+
+
 class OrganizationTreeNode(BaseModel):
     """One organization in a hierarchy, pointing at its parent (`sub_org_of`)."""
 
@@ -78,7 +84,7 @@ class OrganizationTreeNode(BaseModel):
     suggestion_id: str | None = Field(
         default=None, description="Pending `sub_org_of` suggestion that would attach this unit; None once confirmed"
     )
-    category: str | None = Field(default=None)
+    tags: list[str] = Field(default_factory=list, description="The unit's entity tags (company, division, office...)")
     member_count: int = Field(default=0, description="People employed by / members of this unit directly")
     connected_count: int = Field(default=0, description="People tied to this unit by any other edge")
 
@@ -112,6 +118,7 @@ class OrganizationPeopleParameters(PageParams):
     """Filters for the people within / connected to an organization unit."""
 
     include_sub_units: bool = Field(default=True, description="Also include people on every unit below this one")
+    dataset_ids: list[str] | None = Field(default=None, description="Only edges found in these datasets")
     affiliation: OrganizationAffiliation | None = Field(default=None, description="None returns both")
     relationship_types: list[RelationshipType] | None = Field(default=None)
     sources: list[RelationshipSource] | None = Field(default=None)
@@ -184,7 +191,7 @@ class NameSuggestionSide(BaseModel):
 class NameSuggestion(BaseModel):
     """A signature / membership relationship whose names are not both settled yet (one row per name pair)."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     extractor: str = Field(description="What produced it: `signature` or `membership`")
     relationship_type: RelationshipType
     source: NameSuggestionSide
@@ -206,7 +213,7 @@ class NameSuggestionChoice(BaseModel):
 class NameSuggestionAccept(BaseModel):
     """Accept a name-level suggestion: settle both names, confirm the entities, and add the edge."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     relationship_type: RelationshipType
     source: NameSuggestionChoice
     target: NameSuggestionChoice

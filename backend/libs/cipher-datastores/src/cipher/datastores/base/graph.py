@@ -48,7 +48,6 @@ class GraphRepository(ABC):
         min_weight: float = 0,
         roll_up: bool = False,
         unrolled_ids: list[str] | None = None,
-        include_events: bool = True,
         hide_role_addresses: bool = False,
     ) -> GraphResponse:
         """Return the bounded subgraph reachable from a starting node.
@@ -57,8 +56,7 @@ class GraphRepository(ABC):
         while always keeping unweighted typed edges. `roll_up` draws each
         selector with a sole owner as that owner, except the selectors of
         `unrolled_ids` (drawn as their own nodes, joined to the owner by
-        `has_selector`); nodes carry `selector_count`; `include_events=False`
-        leaves out event participation; `hide_role_addresses` drops
+        `has_selector`); nodes carry `selector_count`; `hide_role_addresses` drops
         unowned `noreply@` / `info@` style addresses.
         """
 

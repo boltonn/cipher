@@ -104,6 +104,7 @@ types/      # common schemas
 * keep most data out of the URL unless its an ID specific page
 * search / filter text inputs commit on Enter (and blur), never on every keystroke -- use the shared `SearchInput` (`components/search-input.tsx`), no debounced-refetch-as-you-type
 * never rely on native HTML autocomplete / `datalist` for suggestion-driven fields (browser autofill covers the menu); use the `Autocomplete` primitive (`components/ui/autocomplete.tsx`) -- cmdk + portaled popover, free-text value, opts out of autofill
+* never change the mouse cursor for hints (no `cursor-help` / question-mark cursor); a tooltip or dotted underline is enough
 * Annotation for AI/ML should be a first-class citizen but should be denoted with a specific color
 * consistent terminology with the backend where appropriate with the exception of casing per above
 * only ever send camelCase to the backend (params and bodies) and never send a reviewer/user id -- the backend takes it from the session

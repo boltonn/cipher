@@ -67,7 +67,7 @@ export function EntityBrowser({
     selectorType: filters.selectorType,
     selectorSubtype: filters.selectorSubtype,
     country: filters.country,
-    category: filters.category,
+    tags: filters.tags,
     dateOfBirthFrom: filters.dobFrom?.slice(0, 10),
     dateOfBirthTo: filters.dobTo?.slice(0, 10),
     sortBy: sort.by,
@@ -101,7 +101,7 @@ export function EntityBrowser({
       selectorType: undefined,
       selectorSubtype: undefined,
       country: undefined,
-      category: undefined,
+      tags: undefined,
       dobFrom: undefined,
       dobTo: undefined,
     });

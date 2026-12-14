@@ -52,6 +52,8 @@ export interface PlanRun {
   unitCount: number;
   progress: Record<string, unknown> | null;
   errorMessage: string | null;
+  /** The last lines the step printed, refreshed by its worker while it runs. */
+  logTail: string | null;
   dateHeartbeat: string | null;
   dateStarted: string | null;
   dateCompleted: string | null;

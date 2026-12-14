@@ -24,8 +24,13 @@ class LocationBase(BaseModel):
     file_id: str | None = Field(default=None, description="Source file this point was extracted from")
     dataset_id: str | None = Field(default=None, description="Dataset the source belongs to")
 
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
+    latitude: float | None = Field(
+        default=None,
+        ge=-90,
+        le=90,
+        description="Latitude in decimal degrees (WGS 84); none for an address not on a map",
+    )
+    longitude: float | None = Field(default=None, ge=-180, le=180, description="Longitude in decimal degrees (WGS 84)")
     altitude: float | None = Field(default=None, description="Metres above sea level")
     geo_json: Geometry | None = Field(default=None, description="Full geometry; set on read, optional on write")
     geohash: str | None = Field(default=None, max_length=12, description="Geohash of lat/lon, for coarse matching")
@@ -41,9 +46,9 @@ class LocationBase(BaseModel):
     name: str | None = Field(default=None, description="Human-readable place or facility name")
     category: str | None = Field(default=None, description="Semantic kind, e.g. 'home', 'camera', 'park'")
     address: str | None = Field(default=None, description="Free-text address or place description")
-    city: str | None = Field(default=None)
+    city: str | None = Field(default=None, description="City, from the gazetteer or the source")
     admin_area: str | None = Field(default=None, description="State/province/region")
-    country: str | None = Field(default=None)
+    country: str | None = Field(default=None, description="Country")
     tags: list[str] = Field(
         default_factory=list,
         description="Mirror of the location entity's tags (set them on the entity -- they carry provenance there)",
@@ -71,8 +76,8 @@ class LocationCreate(LocationBase):
 class LocationUpdate(BaseModel):
     """Location update schema."""
 
-    latitude: float | None = Field(default=None, ge=-90, le=90)
-    longitude: float | None = Field(default=None, ge=-180, le=180)
+    latitude: float | None = Field(default=None, ge=-90, le=90, description="Latitude in decimal degrees (WGS 84)")
+    longitude: float | None = Field(default=None, ge=-180, le=180, description="Longitude in decimal degrees (WGS 84)")
     altitude: float | None = Field(default=None)
     geohash: str | None = Field(default=None, max_length=12)
     precision_m: float | None = Field(default=None, ge=0)
@@ -85,9 +90,9 @@ class LocationUpdate(BaseModel):
     name: str | None = Field(default=None)
     category: str | None = Field(default=None)
     address: str | None = Field(default=None)
-    city: str | None = Field(default=None)
+    city: str | None = Field(default=None, description="City, from the gazetteer or the source")
     admin_area: str | None = Field(default=None)
-    country: str | None = Field(default=None)
+    country: str | None = Field(default=None, description="Country")
     attributes: dict[str, Any] | None = Field(default=None)
     source: LocationSource | None = Field(default=None)
     source_id: str | None = Field(default=None)
@@ -98,11 +103,19 @@ class LocationUpdate(BaseModel):
 class Location(LocationBase):
     """Location model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {"from_attributes": True}
+
+
+class Country(BaseModel):
+    """A country as the app offers it: stored as `code`, shown by `name`."""
+
+    code: str = Field(description="ISO 3166-1 alpha-2, the form every country field stores")
+    code3: str | None = Field(default=None, description="ISO 3166-1 alpha-3")
+    name: str
 
 
 class LocationQuery(BaseModel):

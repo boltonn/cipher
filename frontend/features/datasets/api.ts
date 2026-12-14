@@ -7,6 +7,8 @@ import type {
   DatasetStatsResponse,
   DatasetSummary,
   DatasetUpdate,
+  DatasetUpload,
+  DatasetUploadResult,
   DeckCreate,
   EnrichmentProgress,
   SweepRun,
@@ -58,6 +60,21 @@ const datasetService = {
   },
   createDeck: async (payload: DeckCreate): Promise<Dataset> => {
     const { data } = await apiClient.post<Dataset>("/datasets/decks", payload);
+    return data;
+  },
+  uploadDataset: async (
+    payload: DatasetUpload & { files: File[] },
+    onProgress?: (fraction: number) => void
+  ): Promise<DatasetUploadResult> => {
+    const form = new FormData();
+    form.append("name", payload.name);
+    if (payload.description) form.append("description", payload.description);
+    for (const file of payload.files) form.append("files", file, file.name);
+    const { data } = await apiClient.post<DatasetUploadResult>("/datasets/uploads", form, {
+      headers: { "Content-Type": "multipart/form-data" },
+      suppressErrorToast: true,
+      onUploadProgress: (event) => event.total && onProgress?.(event.loaded / event.total),
+    });
     return data;
   },
   getUsers: async (id: string): Promise<User[]> => {
@@ -264,6 +281,18 @@ export function useDatasetProfile(datasetIds: string[]) {
 }
 
 /** Create a deck; you become its first member. */
+/** Upload files as a new dataset (you become its first member) and queue their staging. */
+export function useUploadDataset(onProgress?: (fraction: number) => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: DatasetUpload & { files: File[] }) => datasetService.uploadDataset(payload, onProgress),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["datasets"] });
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+    },
+  });
+}
+
 export function useCreateDeck(onSuccess?: (deck: Dataset) => void) {
   const queryClient = useQueryClient();
   return useMutation({

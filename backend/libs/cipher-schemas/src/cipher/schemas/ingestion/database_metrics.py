@@ -33,7 +33,7 @@ class DatasetTableUsage(BaseModel):
 class DatasetDatabaseUsage(BaseModel):
     """How much of the database one dataset accounts for."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     dataset_name: str
     row_count: int
     estimated_bytes: int

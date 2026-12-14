@@ -19,7 +19,7 @@ export function FileTagsEditor({ fileId }: { fileId: string }) {
       <ProvenanceTagsInput
         target={{ targetType: "content", targetId: file.sha256 }}
         value={file.tags}
-        onChange={(tags) => setTags.mutate(tags)}
+        onChange={(tags) => setTags.mutateAsync(tags)}
         placeholder="Add a tag…"
       />
     </section>

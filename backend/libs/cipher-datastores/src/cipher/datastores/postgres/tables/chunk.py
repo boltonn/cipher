@@ -104,5 +104,11 @@ class ChunkTable(Base):
         quantized_index("ix_chunk_embedding_bq", column="embedding", dims=CHUNK_EMBEDDING_DIMENSION),
         Index("ix_chunk_text_tsv", "text_tsv", postgresql_using="gin"),
         Index("ix_chunk_translation_ids", "translation_ids", postgresql_using="gin"),
+        Index(
+            "ix_chunk_duplicate_file_ids",
+            "duplicate_file_ids",
+            postgresql_using="gin",
+            postgresql_ops={"duplicate_file_ids": "jsonb_path_ops"},
+        ),
         Index("ix_chunk_summary_sha256", "sha256", postgresql_where=sa_text("is_summary")),
     )

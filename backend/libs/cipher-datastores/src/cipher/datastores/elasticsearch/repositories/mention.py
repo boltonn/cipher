@@ -37,11 +37,15 @@ from cipher.datastores.postgres.utils import normalize_name
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountRequest, EmailCounts
+from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.mention import (
+    EntitySourceFile,
     Mention,
+    MentionedType,
     MentionSearchParameters,
     NameGroupCandidate,
     NameGroupSummary,
+    PaginatedEntitySourceFilesResponse,
     PaginatedMentionsResponse,
     PaginatedUnresolvedNamesResponse,
     ResolvedName,
@@ -119,6 +123,9 @@ NAME_GROUPS = IndexSpec(
     name="name-groups",
     properties={
         "normalized_value": KEYWORD,
+        "is_ambiguous": {"type": "boolean"},
+        "mention_count": {"type": "integer"},
+        "extractors": KEYWORD,
         "search": {
             "properties": {
                 "evidence": {
@@ -151,13 +158,21 @@ GROUP BY 1, 2, 3, 4
 """
 _GROUP_TOTALS = f"""
 SELECT {_GROUP_KEY} AS key, mode() WITHIN GROUP (ORDER BY m.surface_text) AS surface, min(m.context COLLATE "C") AS sample_context,
-       (array_agg(m.surface_text ORDER BY m.context COLLATE "C", m.id))[1] AS sample_surface
+       (array_agg(m.surface_text ORDER BY m.context COLLATE "C", m.id))[1] AS sample_surface,
+       coalesce(array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL), '{{}}') AS extractors
 FROM mention m WHERE {_UNRESOLVED_NAME} AND {_GROUP_KEY} = ANY(:ids) GROUP BY 1
+"""
+
+
+_GROUP_AMBIGUOUS = """
+SELECT g.dataset_id || '|' || g.normalized_value AS key FROM name_group g
+WHERE g.is_ambiguous AND g.dataset_id || '|' || g.normalized_value = ANY(:ids)
 """
 
 
 async def _build_groups(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
     totals = {row["key"]: row for row in (await session.execute(text(_GROUP_TOTALS), {"ids": ids})).mappings()}
+    ambiguous = set((await session.execute(text(_GROUP_AMBIGUOUS), {"ids": ids})).scalars())
     groups: dict[str, dict] = {}
     for row in (await session.execute(text(_GROUP_ROWS), {"ids": ids})).mappings():
         total = totals[row["key"]]
@@ -169,9 +184,13 @@ async def _build_groups(session: AsyncSession, ids: list[str]) -> list[tuple[str
                 "surface": total["surface"],
                 "sample_context": total["sample_context"],
                 "sample_surface": total["sample_surface"],
+                "is_ambiguous": row["key"] in ambiguous,
+                "mention_count": 0,
+                "extractors": total["extractors"],
                 "search": {"evidence": []},
             },
         )
+        group["mention_count"] += row["mention_count"]
         group["search"]["evidence"].append(
             {
                 k: row[k]
@@ -199,8 +218,9 @@ NAME_GROUP_PROJECTION = Projection(
         f"SELECT DISTINCT {_GROUP_KEY} FROM mention m WHERE m.normalized_value IS NOT NULL AND m.date_updated > :since",
         f"SELECT DISTINCT {_GROUP_KEY} FROM mention m JOIN file f ON f.id = m.file_id "
         "WHERE m.normalized_value IS NOT NULL AND f.date_updated > :since",
+        "SELECT dataset_id || '|' || normalized_value FROM name_group WHERE date_computed > :since",
     ),
-    tables=frozenset({"mention", "file"}),
+    tables=frozenset({"mention", "file", "name_group"}),
 )
 
 
@@ -261,6 +281,88 @@ class ElasticsearchMentionRepository(MentionRepository):
         )
 
     @override
+    async def entity_sources(
+        self, entity_id: str, *, dataset_ids: list[str] | None, page: int = 1, limit: int = 25
+    ) -> PaginatedEntitySourceFilesResponse:
+        from cipher.datastores.elasticsearch.repositories.extracted_text import TEXTS
+        from cipher.datastores.elasticsearch.repositories.file import FILES
+
+        query = bool_query(
+            filters=[
+                {"term": {"entity_id": entity_id}},
+                {"exists": {"field": "file_id"}},
+                *terms("dataset_id", dataset_ids),
+            ]
+        )
+        buckets, after = [], None
+        while True:
+            response = await self.client.search(
+                index=self.index,
+                query=query,
+                size=0,
+                aggs={
+                    "files": {
+                        "composite": {
+                            "sources": [{"file_id": {"terms": {"field": "file_id"}}}],
+                            "size": 10_000,
+                            **({"after": after} if after else {}),
+                        },
+                        "aggs": {
+                            "extractors": {"terms": {"field": "extractor", "size": 50}},
+                            "in_text": {
+                                "filter": {"term": {"mentioned_type": MentionedType.EXTRACTED_TEXT.value}},
+                                "aggs": {"focus": {"min": {"field": "start_offset"}}},
+                            },
+                        },
+                    }
+                },
+            )
+            agg = response["aggregations"]["files"]
+            buckets += agg["buckets"]
+            after = agg.get("after_key")
+            if not agg["buckets"] or after is None:
+                break
+        metadata: dict[str, dict] = {}
+        file_ids = [b["key"]["file_id"] for b in buckets]
+        for start in range(0, len(file_ids), 5_000):
+            texts = await self.client.mget(
+                index=TEXTS.alias,
+                ids=file_ids[start : start + 5_000],
+                source_includes=["metadata.title", "metadata.date_sent", "metadata.date_content_created"],
+            )
+            metadata |= {d["_id"]: d["_source"].get("metadata") or {} for d in texts["docs"] if d.get("found")}
+
+        def content_date(file_id: str) -> str:
+            meta = metadata.get(file_id, {})
+            return meta.get("date_sent") or meta.get("date_content_created") or ""
+
+        ordered = sorted(buckets, key=lambda b: b["key"]["file_id"])
+        ordered.sort(key=lambda b: content_date(b["key"]["file_id"]), reverse=True)
+        page_buckets = ordered[(page - 1) * limit : page * limit]
+        files = await mget_sources(self.client, FILES.alias, [b["key"]["file_id"] for b in page_buckets])
+        data = []
+        for bucket in page_buckets:
+            file_id = bucket["key"]["file_id"]
+            if (file := files.get(file_id)) is None:
+                continue
+            meta = metadata.get(file_id, {})
+            focus = bucket["in_text"]["focus"]["value"]
+            data.append(
+                EntitySourceFile(
+                    file_id=file_id,
+                    dataset_id=file["dataset_id"],
+                    filename=file["filename"],
+                    filetype_group=file["filetype_group"],
+                    title=meta.get("title"),
+                    date_content=content_date(file_id) or None,
+                    extractors=sorted(b["key"] for b in bucket["extractors"]["buckets"]),
+                    mention_count=bucket["doc_count"],
+                    focus_offset=None if focus is None else int(focus),
+                )
+            )
+        return PaginatedEntitySourceFilesResponse(total=len(buckets), page=page, limit=limit, data=data)
+
+    @override
     async def unresolved_name_group_page(
         self,
         *,
@@ -269,6 +371,10 @@ class ElasticsearchMentionRepository(MentionRepository):
         has_resolution: bool | None = None,
         entity_id: str | None = None,
         exclude_source_tags: list[str] | None = None,
+        ambiguous: bool = False,
+        min_mentions: int = 1,
+        extractors: list[str] | None = None,
+        sort_by: EntitySortField = EntitySortField.EVIDENCE,
         limit: int = 25,
         page: int = 1,
     ) -> PaginatedUnresolvedNamesResponse:
@@ -276,6 +382,10 @@ class ElasticsearchMentionRepository(MentionRepository):
 
         filters = [*terms("dataset_id", dataset_ids)]
         must_not: list[dict] = []
+        (filters if ambiguous else must_not).append({"term": {"is_ambiguous": True}})
+        if min_mentions > 1:
+            filters.append({"range": {"mention_count": {"gte": min_mentions}}})
+        filters += terms("extractors", extractors)
         if query and query.strip():
             filters.append({"wildcard": {"normalized_value": {"value": f"*{query.strip().lower()}*"}}})
         if entity_id or has_resolution is not None:
@@ -289,9 +399,23 @@ class ElasticsearchMentionRepository(MentionRepository):
             index=NAME_GROUPS.alias,
             query=bool_query(filters=filters, must_not=must_not),
             sort=[
-                {"search.evidence.is_correspondent": {"order": "desc", "mode": "max", "nested": nested}},
-                {"search.evidence.file_count": {"order": "desc", "mode": "sum", "nested": nested}},
-                {"search.evidence.mention_count": {"order": "desc", "mode": "sum", "nested": nested}},
+                *{
+                    EntitySortField.MENTION_COUNT: [
+                        {"search.evidence.mention_count": {"order": "desc", "mode": "sum", "nested": nested}}
+                    ],
+                    EntitySortField.FILE_COUNT: [
+                        {"search.evidence.file_count": {"order": "desc", "mode": "sum", "nested": nested}},
+                        {"search.evidence.mention_count": {"order": "desc", "mode": "sum", "nested": nested}},
+                    ],
+                    EntitySortField.DISPLAY_NAME: [],
+                }.get(
+                    sort_by,
+                    [
+                        {"search.evidence.is_correspondent": {"order": "desc", "mode": "max", "nested": nested}},
+                        {"search.evidence.file_count": {"order": "desc", "mode": "sum", "nested": nested}},
+                        {"search.evidence.mention_count": {"order": "desc", "mode": "sum", "nested": nested}},
+                    ],
+                ),
                 {"normalized_value": "asc"},
             ],
             from_=(page - 1) * limit,

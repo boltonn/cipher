@@ -1,6 +1,18 @@
 from collections.abc import Iterable
+from io import BytesIO
 
 import numpy as np
+from PIL import Image, ImageOps
+
+from cipher.schemas.identity.face import FaceAnnotation
+
+
+def open_upright(data: bytes) -> Image.Image:
+    """Decode an image as a viewer shows it: EXIF orientation applied, RGB.
+
+    Face boxes are stored against this orientation, so detection and every crop must open images this way.
+    """
+    return ImageOps.exif_transpose(Image.open(BytesIO(data))).convert("RGB")
 
 
 def check_min_size(bbox: Iterable[float | int], min_size: int) -> bool:
@@ -149,3 +161,36 @@ def zoom_bbox(
     xmax = min(width, xmax + buffer_x * zoom_sign)
     ymax = min(height, ymax + buffer_y * zoom_sign)
     return xmin, ymin, xmax, ymax
+
+
+def unrotate_point(x: float, y: float, *, angle: int) -> tuple[float, float]:
+    """A normalized point on the image turned `angle` degrees counter-clockwise, on the original image."""
+    match angle % 360:
+        case 0:
+            return x, y
+        case 90:
+            return 1 - y, x
+        case 180:
+            return 1 - x, 1 - y
+        case 270:
+            return y, 1 - x
+    raise ValueError(f"angle must be a multiple of 90, got {angle}")
+
+
+def unrotate(face: FaceAnnotation, *, angle: int) -> FaceAnnotation:
+    """A face found on the turned image, with its box and landmarks on the original image."""
+    if angle % 360 == 0:
+        return face
+    box = face["bbox"]
+    corners = [unrotate_point(x, y, angle=angle) for x, y in ((box["xmin"], box["ymin"]), (box["xmax"], box["ymax"]))]
+    xs, ys = [x for x, _ in corners], [y for _, y in corners]
+    landmarks = dict(face["landmarks"])
+    for name in {key[:-2] for key in landmarks}:
+        landmarks[f"{name}_x"], landmarks[f"{name}_y"] = unrotate_point(
+            face["landmarks"][f"{name}_x"], face["landmarks"][f"{name}_y"], angle=angle
+        )
+    return {
+        **face,
+        "bbox": {"xmin": min(xs), "ymin": min(ys), "xmax": max(xs), "ymax": max(ys)},
+        "landmarks": landmarks,
+    }

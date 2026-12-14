@@ -25,11 +25,21 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from loguru import logger
-from pyiddoc import MrzResult, PrintedFields, country_code, find, looks_like_document, read_printed
+from pyiddoc import (
+    MONTH_FIRST_COUNTRIES,
+    MrzResult,
+    PrintedFields,
+    country_code,
+    find,
+    looks_like_document,
+    parse_date,
+    printed_order,
+    read_printed,
+)
 from pyocr.capabilities import IMAGE_FILETYPES, PDF_FILETYPES
 from pyocr.pages import render_pages
 from pyocr.schemas import OcrRequest
-from sqlalchemy import select, text
+from sqlalchemy import bindparam, select, text
 from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import (
@@ -37,10 +47,12 @@ from cipher.datastores.postgres.repositories import (
     PostgresFileRepository,
     PostgresImageRepository,
 )
+from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
 from cipher.datastores.postgres.repositories.identity_document import PostgresIdentityDocumentRepository
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.orchestration.identity_document_checks import CHECKED_BY, mrz_values
 from cipher.orchestration.identity_document_records import EXTRACTOR, DocumentRecorder
+from cipher.schemas.identity.face import face_annotation_to_face_create
 from cipher.schemas.identity.identity_document import (
     DocumentField,
     DocumentSex,
@@ -52,9 +64,11 @@ from cipher.schemas.identity.identity_document import (
     MrzRepair,
 )
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
+from cipher.schemas.interaction.tag import IDENTITY_DOCUMENT_TAG
 from cipher.utils.uri import read_bytes
 
 if TYPE_CHECKING:
+    from face.api.deps import AsyncInsightFaceModel
     from PIL.Image import Image
     from pyocr.indra import IndraOcr
     from pyprompt import PromptRunner
@@ -63,8 +77,10 @@ if TYPE_CHECKING:
 
     from cipher.orchestration.ocr import ClipTagFilter
 
-TAG = "identity_document"
+TAG = IDENTITY_DOCUMENT_TAG
 MAX_IMAGE_SIDE = 2048
+# Same model as detect-faces, so the faces match against everyone else's.
+PORTRAIT_DETECTOR = "insightface-buffalo_l"
 CLIP_TAGS = (
     "a photo of a passport data page",
     "a photo of an open passport with a portrait photo",
@@ -158,7 +174,10 @@ class Counts:
 async def find_candidates(
     session: "AsyncSession", *, dataset_id: str, clip_filter: "ClipTagFilter | None"
 ) -> dict[str, list[str]]:
-    """`file_id -> why it is a candidate` (`mrz`, `words`, `clip`) for a dataset's images and PDFs."""
+    """`file_id -> why it is a candidate` (`mrz`, `words`, `tag`, `clip`) for a dataset's images and PDFs.
+
+    `tag`: an analyst labelled the content `identity_document`.
+    """
     reasons: dict[str, list[str]] = {}
     rows = await session.execute(
         text(
@@ -173,6 +192,17 @@ async def find_candidates(
             reasons.setdefault(file_id, []).append("mrz")
         elif looks_like_document(content):
             reasons.setdefault(file_id, []).append("words")
+
+    labelled = await session.execute(
+        text(
+            """SELECT f.id FROM file f WHERE f.dataset_id = :dataset_id AND f.filetype = ANY(:filetypes)
+               AND f.sha256 IN (SELECT target_id FROM tag WHERE target_type = 'CONTENT' AND tag = :tag
+                                AND source_type = 'USER' AND label = 'POSITIVE')"""
+        ),
+        {"dataset_id": dataset_id, "filetypes": sorted(IMAGE_FILETYPES | PDF_FILETYPES), "tag": TAG},
+    )
+    for file_id in labelled.scalars():
+        reasons.setdefault(file_id, []).append("tag")
 
     if clip_filter is not None:
         images = (
@@ -290,11 +320,19 @@ def _same(a: str | None, b: str | None) -> bool:
     return fold(a) == fold(b)
 
 
-def _printed_values(printed: PrintedFields) -> dict[str, str]:
+def _printed_values(printed: PrintedFields, *, month_first: bool) -> dict[str, str]:
     values = {name: value for name, value in printed.values.items() if not name.startswith("date_")}
     if "sex" in values:
         values["sex"] = _PRINTED_SEX.get(values["sex"].upper()[:1], "unspecified")
-    return values | printed.dates
+    dates = {name: parse_date(value, month_first=month_first) for name, value in printed.values.items()}
+    return values | {name: iso for name, iso in dates.items() if name.startswith("date_") and iso}
+
+
+def _is_month_first(page: PageReading, *, zone_country: str | None) -> bool:
+    country = (
+        zone_country or (page.reading and page.reading.issuing_country) or page.printed.values.get("issuing_country")
+    )
+    return (country_code(country) or country) in MONTH_FIRST_COUNTRIES
 
 
 def _is_repaired(zone: MrzResult, check_name: str | None) -> bool:
@@ -320,7 +358,11 @@ def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[str, DocumentF
         if page.reading
         else {}
     )
-    printed = _printed_values(page.printed)
+    month_first = _is_month_first(page, zone_country=mrz.get("issuing_country"))
+    for name in ("date_of_birth", "date_of_issue", "date_of_expiry"):
+        if model.get(name):
+            model[name] = printed_order(model[name], text=page.ocr_text, month_first=month_first)
+    printed = _printed_values(page.printed, month_first=month_first)
     values: dict[str, str] = {}
     fields: dict[str, DocumentField] = {}
     for name in _LLM_FIELDS:
@@ -426,11 +468,13 @@ async def read_file(
     max_pages: int,
     llm_slots: asyncio.Semaphore,
     stored_text: str = "",
+    is_labelled: bool = False,
 ) -> FileReading:
     """OCR, MRZ and model reading of a candidate's pages.
 
     When the fresh OCR misses an MRZ that `stored_text` (the file's OCR'd text) has, that one is used,
-    for an image or a one-page PDF only, so it can't be put on the wrong page.
+    for an image or a one-page PDF only, so it can't be put on the wrong page. `is_labelled` (an analyst
+    labelled the content `identity_document`) keeps an image's page even when the model says it isn't one.
     """
     data = await asyncio.to_thread(read_bytes, resource["uri"])
     is_pdf = resource["filetype"] in PDF_FILETYPES
@@ -460,7 +504,11 @@ async def read_file(
                 page.error = str(error)
                 logger.warning(f"Model reading failed for {resource['id']} page {number}: {error}")
         result.pages.append(page)
-        is_document = (page.reading and page.reading.is_identity_document) or (zone is not None and zone.is_valid)
+        is_document = (
+            (page.reading and page.reading.is_identity_document)
+            or (zone is not None and zone.is_valid)
+            or (is_labelled and not is_pdf)
+        )
         if page.error and not is_document:
             result.errors.append(f"page {number}: {page.error}")
         if is_document:
@@ -517,6 +565,17 @@ async def read_identity_documents(
                     )
                 ).all()
             )
+            labelled = set(
+                (
+                    await session.execute(
+                        text(
+                            """SELECT target_id FROM tag WHERE target_type = 'CONTENT' AND tag = :tag
+                               AND source_type = 'USER' AND label = 'POSITIVE' AND target_id = ANY(:sha256s)"""
+                        ),
+                        {"tag": TAG, "sha256s": [item.resource["sha256"] for item in batch]},
+                    )
+                ).scalars()
+            )
             for item in batch:
                 sha = item.resource["sha256"]
                 if sha not in cache:
@@ -529,6 +588,7 @@ async def read_identity_documents(
                             max_pages=max_pages,
                             llm_slots=llm_slots,
                             stored_text=unescape(stored_texts.get(item.resource["id"]) or ""),
+                            is_labelled=sha in labelled,
                         )
                     )
             completed, failed = [], {}
@@ -566,3 +626,43 @@ async def read_identity_documents(
         f"{counts.selectors} new selectors, {counts.failed} failed. Run `resolve-entities` to match and link the people"
     )
     return counts
+
+
+async def find_missing_portraits(session: "AsyncSession", *, model: "AsyncInsightFaceModel", dataset_id: str) -> int:
+    """Look again, turned and closer, for the portrait on document photos where face detection found no face.
+
+    Image documents only (page 1); new faces are stored like `detect-faces` stores them, so `resolve-entities`
+    links the portrait. Returns how many documents got a face.
+    """
+    rows = await session.execute(
+        text(
+            """SELECT DISTINCT ON (d.sha256) d.sha256, f.uri FROM identity_document d
+               JOIN file f ON f.sha256 = d.sha256 AND f.dataset_id = d.dataset_id
+               JOIN image i ON i.id = d.sha256
+               WHERE d.dataset_id = :dataset_id AND d.page_number = 1 AND d.date_rejected IS NULL
+                 AND f.filetype IN :images
+                 AND NOT EXISTS (SELECT 1 FROM face x WHERE x.image_id = d.sha256 AND x.date_rejected IS NULL)"""
+        ).bindparams(bindparam("images", expanding=True)),
+        {"dataset_id": dataset_id, "images": list(IMAGE_FILETYPES)},
+    )
+    faces = PostgresFaceRepository(session=session)
+    found = 0
+    from face.utils.detection import open_upright
+
+    for sha256, uri in rows.all():
+        image = await asyncio.to_thread(lambda uri=uri: open_upright(read_bytes(uri)))
+        annotations = await asyncio.to_thread(model.find_portrait, image)
+        if not annotations:
+            continue
+        await faces.add_faces_batch(
+            [
+                face_annotation_to_face_create(
+                    annotation, image_id=sha256, detector_model=PORTRAIT_DETECTOR, embedding_model=PORTRAIT_DETECTOR
+                )
+                for annotation in annotations
+            ]
+        )
+        await session.commit()
+        found += 1
+    logger.info(f"Portraits: {found} of the document photos with no face had one when looked at again")
+    return found

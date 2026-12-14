@@ -2,10 +2,11 @@
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useAgentConfig } from "@/features/chat/api";
 import { ApiKeyDialog } from "@/features/chat/components/api-key-dialog";
+import AIStackTrace from "@/components/kokonutui/ai-stack-trace";
 import { ChatInput } from "@/features/chat/components/chat-input";
+import { parsePythonTraceback } from "@/features/chat/lib/traceback";
 import type { AskUserAnswer } from "@/features/chat/components/ask-user-card";
 import type { PlanAnswer } from "@/features/chat/components/plan-card";
 import { ChatMessages } from "@/features/chat/components/chat-messages";
@@ -20,9 +21,9 @@ import type { FileBrowserItem, FileLocationTarget } from "@/features/files/types
 import { useModelOptions } from "@/features/chat/hooks/use-model-options";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useChat } from "@ai-sdk/react";
-import type { UIMessage } from "ai";
+import type { FileUIPart, UIMessage } from "ai";
 import { readHandoff, type SearchHandoff } from "@/features/global-search/handoff";
-import { ChevronDownIcon, MessageSquareIcon } from "lucide-react";
+import { MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 
 // Matches the backend's TRACE_MARKER in api/routes/chat.py -- splits a message's short
@@ -71,6 +72,7 @@ export default function ChatPage() {
   const isStoreHydrated = useChatStoreHydrated(); // Reusable hydration state
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   const [openCitation, setOpenCitation] = useState<ChatCitation | null>(null);
+  const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   // Navigable citations (person/dataset/entity) are <Link>s that route on their own;
   // this only ever receives passage citations, which open the file viewer at the span.
   const handleOpenCitation = (citation: ChatCitation) => {
@@ -145,7 +147,7 @@ export default function ChatPage() {
     if (needsClientKey) return;
     clearError();
 
-    sendMessage({ text: message.text }, requestOptions());
+    sendMessage({ text: message.text, files: message.files }, requestOptions());
   };
 
   const handleRegenerate = () => {
@@ -159,13 +161,14 @@ export default function ChatPage() {
       .filter((p): p is { type: "text"; text: string } => p.type === "text")
       .map((p) => p.text)
       .join("");
+    const files = userMessage.parts.filter((p): p is FileUIPart => p.type === "file");
 
-    if (!text) return;
+    if (!text && files.length === 0) return;
 
     clearError();
     // Drop the last user message too -- sendMessage re-appends it.
     setMessages(messages.slice(0, messages.length - lastUserIndex - 1));
-    sendMessage({ text }, requestOptions());
+    sendMessage({ text, files }, requestOptions());
   };
 
   const handleClear = () => {
@@ -206,7 +209,11 @@ export default function ChatPage() {
           onOpenCitation={handleOpenCitation}
           showThinking={showLoadingIndicator}
           running={isLoading}
-          onExamplePrompt={(text) => handleSubmit({ text, files: [] })}
+          onExamplePrompt={(text) => {
+            setPreviewPrompt(null);
+            handleSubmit({ text, files: [] });
+          }}
+          onPreviewPrompt={setPreviewPrompt}
           onAnswerTool={answerTool}
           judgments={Object.fromEntries(Object.entries(judgments).map(([key, source]) => [key, source.relevance]))}
           onJudge={judge}
@@ -235,35 +242,16 @@ export default function ChatPage() {
         {error &&
           (() => {
             const { summary, trace } = splitErrorTrace(error.message ?? "Something went wrong.");
+            const parsed = trace ? parsePythonTraceback(trace) : { frames: [] };
             return (
-              <Alert variant="destructive" className="mb-2 mt-4">
-                <AlertDescription className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between">
-                    <span>{summary}</span>
-                    <div className="flex items-center gap-3 shrink-0 ml-4">
-                      <button type="button" onClick={handleRegenerate} className="underline hover:no-underline text-xs">
-                        Retry
-                      </button>
-                      <button type="button" onClick={clearError} className="text-xs opacity-60 hover:opacity-100">
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                  {trace && (
-                    <Collapsible className="group">
-                      <CollapsibleTrigger className="flex w-fit items-center gap-1 text-xs text-destructive/80 hover:text-destructive">
-                        Show traceback
-                        <ChevronDownIcon className="h-3 w-3 transition-transform group-data-[state=open]:rotate-180" />
-                      </CollapsibleTrigger>
-                      <CollapsibleContent className="mt-1.5">
-                        <pre className="max-h-64 overflow-auto rounded-md bg-black/30 p-2 text-[11px] whitespace-pre-wrap">
-                          {trace}
-                        </pre>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  )}
-                </AlertDescription>
-              </Alert>
+              <AIStackTrace
+                className="mt-4 mb-2 max-w-none"
+                title="The assistant stopped"
+                error={{ name: parsed.name ?? "Error", message: summary }}
+                frames={parsed.frames}
+                onRetry={handleRegenerate}
+                onDismiss={clearError}
+              />
             );
           })()}
 
@@ -283,6 +271,7 @@ export default function ChatPage() {
         <RelevantSourcesBar sources={relevantSources} onClear={() => setJudgments(() => ({}))} />
         <ChatInput
           status={status}
+          preview={messages.length === 0 ? previewPrompt : null}
           onSubmit={handleSubmit}
           onStop={stop}
           onClear={handleClear}

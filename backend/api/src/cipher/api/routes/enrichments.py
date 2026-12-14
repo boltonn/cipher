@@ -4,7 +4,12 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from loguru import logger
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdQueryDep
-from cipher.api.deps.postgres import EnrichmentDatastoreDep, EnrichmentRunDatastoreDep, get_session
+from cipher.api.deps.postgres import (
+    EnrichmentDatastoreDep,
+    EnrichmentRunDatastoreDep,
+    EntityMatchDatastoreDep,
+    get_session,
+)
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.graph.event import EVENT_FILE_TAG
 from cipher.schemas.ingestion.enrichment import (
@@ -287,9 +292,12 @@ async def get_dataset_enrichment_progress(
 
 @router.get("/resolution", response_model=SweepRun | None, response_model_by_alias=True)
 async def get_resolution_run(
-    run_datastore: EnrichmentRunDatastoreDep, dataset_id: DatasetIdQueryDep
+    run_datastore: EnrichmentRunDatastoreDep, matches: EntityMatchDatastoreDep, dataset_id: DatasetIdQueryDep
 ) -> SweepRun | None:
-    """The latest entity-resolution run on a dataset (`cipher resolve-entities`) with each step's progress."""
+    """The latest entity-resolution run on a dataset (`cipher resolve-entities`) and its rules' merges.
+
+    Each step's progress, plus each automatic-merge rule's name groups still merged vs. unmerged by a person.
+    """
     run = await run_datastore.latest_run(dataset_id=dataset_id, enrichment_type=RESOLUTION_RUN)
     if run is None:
         return None
@@ -300,6 +308,7 @@ async def get_resolution_run(
         duration_seconds=run.duration_seconds,
         error_message=run.error_message,
         steps=(run.progress or {}).get("steps", []),
+        merge_rules=await matches.merge_rule_counts(dataset_id=dataset_id),
     )
 
 

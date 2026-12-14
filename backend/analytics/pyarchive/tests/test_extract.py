@@ -145,7 +145,7 @@ def test_tar_family(tmp_path: Path, store: OutputStore, mode: str, compression: 
 
 
 def test_tar_zstd(tmp_path: Path, store: OutputStore) -> None:
-    from backports import zstd
+    zstd = pytest.importorskip("backports.zstd", reason="needs the zstd extra: uv sync --extra zstd")
 
     plain = _tar(tmp_path / "x.tar", [("a.txt", b"zstd member")], mode="w")
     path = tmp_path / "x.tar.zst"

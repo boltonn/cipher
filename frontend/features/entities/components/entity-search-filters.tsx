@@ -2,9 +2,10 @@
 
 import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { CountrySelect } from "@/features/locations/components/country-select";
+import { TagFilter } from "@/features/tags/components/tag-filter";
 import { SELECTOR_TYPES, type EntityType, type SelectorSubtype, type SelectorType } from "@/features/entities/types";
 import { CalendarRange, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
@@ -16,7 +17,7 @@ export interface EntityFilters {
   /** set via a deep link from the dataset breakdown; no dropdown for it yet */
   selectorSubtype?: SelectorSubtype;
   country?: string;
-  category?: string;
+  tags?: string[];
   dobFrom?: string;
   dobTo?: string;
 }
@@ -27,7 +28,7 @@ const ALL = "__all__";
 
 /** Filters that only make sense once an entity type is chosen. */
 function hasTypeScopedFilter(f: EntityFilters) {
-  return !!f.selectorType || !!f.selectorSubtype || !!f.country || !!f.category || !!f.dobFrom || !!f.dobTo;
+  return !!f.selectorType || !!f.selectorSubtype || !!f.country || !!f.tags?.length || !!f.dobFrom || !!f.dobTo;
 }
 
 /** Any refinement beyond the bare entity-type scope. */
@@ -68,33 +69,22 @@ export function EntitySearchFilters({ value, onChange, queryActive, onClear }: E
 
       {type === "organization" && (
         <>
-          <Field label="Category" className="w-40">
-            <Input
-              value={value.category ?? ""}
-              onChange={(e) => set({ category: e.target.value || undefined })}
-              placeholder="e.g. company"
-              className="h-9 bg-muted/40 text-xs"
+          <Field label="Tags" className="w-64">
+            <TagFilter
+              targetType="entity"
+              value={value.tags ?? []}
+              onChange={(tags) => set({ tags: tags.length ? tags : undefined })}
             />
           </Field>
-          <Field label="Country" className="w-28">
-            <Input
-              value={value.country ?? ""}
-              onChange={(e) => set({ country: e.target.value || undefined })}
-              placeholder="US"
-              className="h-9 bg-muted/40 text-xs"
-            />
+          <Field label="Country" className="w-52">
+            <CountrySelect value={value.country} onChange={(country) => set({ country })} />
           </Field>
         </>
       )}
 
       {type === "location" && (
-        <Field label="Country" className="w-28">
-          <Input
-            value={value.country ?? ""}
-            onChange={(e) => set({ country: e.target.value || undefined })}
-            placeholder="US"
-            className="h-9 bg-muted/40 text-xs"
-          />
+        <Field label="Country" className="w-52">
+          <CountrySelect value={value.country} onChange={(country) => set({ country })} />
         </Field>
       )}
 

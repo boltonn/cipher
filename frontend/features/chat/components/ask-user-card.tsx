@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { MessageCircleQuestion } from "lucide-react";
+import { ExternalLink, MessageCircleQuestion } from "lucide-react";
 import { useState } from "react";
 
 /** One thing to pick, e.g. one of several people with the same name (backend `AskChoice`). */
@@ -11,6 +11,8 @@ export interface AskChoice {
   label: string;
   detail?: string | null;
   id?: string | null;
+  /** The record's page, so the analyst can check it in a new tab before picking. */
+  href?: string | null;
 }
 
 export interface AskUserInput {
@@ -74,26 +76,36 @@ export function AskUserCard({ input, answer, onAnswer }: AskUserCardProps) {
         <div className="mt-3 space-y-2 pl-6">
           {detailed ? (
             <div className="space-y-1.5">
-              {choices.map((choice, index) =>
-                multiple ? (
-                  <label
-                    key={`${choice.id ?? choice.label}-${index}`}
-                    className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-background px-3 py-2 hover:bg-accent has-data-checked:border-primary"
-                  >
-                    <Checkbox checked={picked.has(index)} onCheckedChange={() => toggle(index)} className="mt-0.5" />
-                    <ChoiceText choice={choice} />
-                  </label>
-                ) : (
-                  <button
-                    key={`${choice.id ?? choice.label}-${index}`}
-                    type="button"
-                    onClick={() => onAnswer(answerFor([choice]))}
-                    className="flex w-full items-start rounded-md border border-border bg-background px-3 py-2 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-                  >
-                    <ChoiceText choice={choice} />
-                  </button>
-                )
-              )}
+              {choices.map((choice, index) => (
+                <div key={`${choice.id ?? choice.label}-${index}`} className="flex items-stretch gap-1.5">
+                  {multiple ? (
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-md border border-border bg-background px-3 py-2 hover:bg-accent has-data-checked:border-primary">
+                      <Checkbox checked={picked.has(index)} onCheckedChange={() => toggle(index)} className="mt-0.5" />
+                      <ChoiceText choice={choice} />
+                    </label>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onAnswer(answerFor([choice]))}
+                      className="flex min-w-0 flex-1 items-start rounded-md border border-border bg-background px-3 py-2 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                    >
+                      <ChoiceText choice={choice} />
+                    </button>
+                  )}
+                  {choice.href && (
+                    <a
+                      href={choice.href}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Open ${choice.label} in a new tab`}
+                      title="Open in a new tab"
+                      className="flex w-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                    >
+                      <ExternalLink className="size-3.5" />
+                    </a>
+                  )}
+                </div>
+              ))}
               {multiple && (
                 <Button
                   size="sm"

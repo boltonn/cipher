@@ -15,6 +15,7 @@ from cipher.schemas.graph.entity import Entity
 from cipher.schemas.graph.entity_relationship import TopConnection
 from cipher.schemas.graph.event import Event
 from cipher.schemas.graph.mention import Mention
+from cipher.schemas.identity.face import FaceSimilarityResult
 from cipher.schemas.ingestion.dataset_profile import ProfileEntity
 from cipher.schemas.ingestion.file import File
 from cipher.schemas.interaction.chat import ChatCitation
@@ -209,6 +210,24 @@ def image_citation(image: ImagePublic) -> dict:
             href=f"/files/{image.file_id}" if image.file_id else None,
             display_name=f"Photo {_day(image.date_taken)}" if image.date_taken else "Image",
             snippet=" · ".join(filter(None, [", ".join(image.tags), camera, place])),
+        )
+    )
+
+
+def face_citation(match: FaceSimilarityResult, *, face_number: int, file_id: str | None) -> dict:
+    """A photo in the data with the same face as face `face_number` of an attached photo -- opens the file holding it.
+
+    No target id: the image's content hash means nothing to the model or the reader.
+    """
+    who = match.person_name or "an unnamed person"
+    return _dump(
+        ChatCitation(
+            kind="image",
+            file_id=file_id,
+            href=f"/files/{file_id}" if file_id else None,
+            display_name=f"Face {face_number}: {who}",
+            snippet=f"{match.similarity_score:.0%} alike",
+            score=match.similarity_score,
         )
     )
 

@@ -6,6 +6,8 @@ from typing import Any
 from sqlalchemy import ColumnElement, String, any_, literal
 from sqlalchemy.dialects.postgresql import ARRAY
 
+from cipher.names import strip_copy_marker
+
 _WS_RE = re.compile(r"\s+")
 _QUOTES = "'\"`\u2018\u2019\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a"
 _POSSESSIVE_RE = re.compile(r"(?<=[\w.])['\u2019\u02bc][sS]$")
@@ -80,11 +82,12 @@ def normalize_name(value: str) -> str:
     * a trailing legal form or mailbox label and a leading `the` or title (`The PayPal, Inc.` =
       `PayPal`, `Corvana (no reply)` = `Corvana`, `Mr. Wexley` = `Wexley`)
     * a person written surname first (`Lindqvist, Peter` = `Peter Lindqvist`)
+    * a list or footnote counter glued on by extraction (`Greg Wexley(2` = `Greg Wexley`)
 
     The key is the resolution unit: everything sharing it is one name, whatever its type.
     """
     # whitespace first: a line break or tab is a word break, not a control character to drop
-    spaced = _WS_RE.sub(" ", value)
+    spaced = strip_copy_marker(_WS_RE.sub(" ", value))
     decomposed = unicodedata.normalize("NFKD", _reading_order(_INVISIBLE_RE.sub("", spaced)).translate(_APOSTROPHES))
     kept = "".join(
         ch for ch in decomposed if not unicodedata.combining(ch) and unicodedata.category(ch) not in _DROPPED_CATEGORIES

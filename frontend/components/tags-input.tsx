@@ -14,7 +14,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { useState } from "react";
 
 interface TagsInputProps {
@@ -23,12 +23,18 @@ interface TagsInputProps {
   placeholder?: string;
   className?: string;
   /**
-   * Existing tags to offer below the input, most-relevant first. Pair with
-   * `onQueryChange` (typically backed by a debounced query) for a live
-   * search-as-you-type dropdown; omit both for a plain chip input.
+   * Existing tags to offer below the input, most-relevant first. Filtered here by what is typed,
+   * unless `onQueryChange` is given (server-side matching). Omit for a plain chip input.
    */
   suggestions?: string[];
   onQueryChange?: (query: string) => void;
+  /** A line under a suggestion saying what the tag means. */
+  describeSuggestion?: (tag: string) => string | undefined;
+  /**
+   * Called instead of adding a name that isn't among `suggestions` (e.g. to ask for a description
+   * first); the dropdown also offers "Create tag". Omit to add any typed name at once.
+   */
+  onCreateTag?: (name: string) => void;
   isLoadingSuggestions?: boolean;
   /** Who/what set a tag, shown on hover; `isModel` paints the chip in the AI/ML annotation color. */
   describeTag?: (tag: string) => { label: string; isModel?: boolean } | undefined;
@@ -38,9 +44,10 @@ interface TagsInputProps {
 
 /**
  * Chip-based tag input: type + Enter/comma to add a tag, click the x or hit
- * Backspace on an empty input to remove the last one. With `suggestions` +
- * `onQueryChange` wired up it doubles as a type-ahead over existing tags, so
- * an analyst reuses "pycon" instead of minting "PyCon" / "py-con" duplicates.
+ * Backspace on an empty input to remove the last one. With `suggestions` it
+ * doubles as a dropdown over existing tags, so an analyst reuses "pycon"
+ * instead of minting "PyCon" / "py-con" duplicates; `onCreateTag` sends new
+ * names through a create step instead of adding them straight away.
  */
 export function TagsInput({
   value,
@@ -50,6 +57,8 @@ export function TagsInput({
   suggestions,
   onQueryChange,
   isLoadingSuggestions,
+  describeSuggestion,
+  onCreateTag,
   describeTag,
   confirmRemove,
 }: TagsInputProps) {
@@ -58,13 +67,18 @@ export function TagsInput({
     tag: string;
     message: string;
   } | null>(null);
-  const suggesting = !!onQueryChange;
+  const suggesting = !!suggestions || !!onQueryChange;
+  const query = draft.trim();
+  const known = (name: string) => suggestions?.find((s) => s.toLowerCase() === name.toLowerCase());
 
   const add = (raw: string) => {
-    const tag = raw.trim();
-    if (tag && !value.includes(tag)) onChange([...value, tag]);
+    const typed = raw.trim();
+    const tag = known(typed) ?? typed;
     setDraft("");
     onQueryChange?.("");
+    if (!tag || value.includes(tag)) return;
+    if (onCreateTag && !known(tag)) onCreateTag(tag);
+    else onChange([...value, tag]);
   };
 
   const removeNow = (tag: string) => onChange(value.filter((t) => t !== tag));
@@ -74,7 +88,10 @@ export function TagsInput({
     else removeNow(tag);
   };
 
-  const options = (suggestions ?? []).filter((s) => !value.includes(s));
+  const options = (suggestions ?? []).filter(
+    (s) => !value.includes(s) && (onQueryChange || !query || s.toLowerCase().includes(query.toLowerCase()))
+  );
+  const canCreate = !!onCreateTag && !!query && !known(query);
 
   return (
     <div className={cn("space-y-1.5", className)}>
@@ -132,12 +149,29 @@ export function TagsInput({
           }}
         />
         {suggesting && (
-          <AutocompleteContent isLoading={isLoadingSuggestions} emptyMessage="No matching tags">
-            {options.map((tag) => (
-              <AutocompleteItem key={tag} value={tag} onSelect={() => add(tag)}>
-                {tag}
+          <AutocompleteContent
+            isLoading={isLoadingSuggestions}
+            emptyMessage={onCreateTag ? "Type a name to create a tag" : "No matching tags"}
+          >
+            {options.map((tag) => {
+              const description = describeSuggestion?.(tag);
+              return (
+                <AutocompleteItem key={tag} value={tag} onSelect={() => add(tag)} className="items-start">
+                  <div className="min-w-0">
+                    <div>{tag}</div>
+                    {description && (
+                      <div className="line-clamp-2 text-[11px] text-muted-foreground">{description}</div>
+                    )}
+                  </div>
+                </AutocompleteItem>
+              );
+            })}
+            {canCreate && (
+              <AutocompleteItem value={`create:${query}`} onSelect={() => add(query)}>
+                <Plus className="text-primary" />
+                Create tag “{query}”…
               </AutocompleteItem>
-            ))}
+            )}
           </AutocompleteContent>
         )}
       </Autocomplete>

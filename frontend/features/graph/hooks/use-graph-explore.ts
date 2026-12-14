@@ -34,7 +34,6 @@ export interface GraphFilters {
   rollUp: boolean;
   /** with rollUp: owners whose own selectors are drawn separately anyway */
   unrolledIds: string[];
-  includeEvents: boolean;
   /** show unowned noreply@ / info@ style addresses */
   showAutomated: boolean;
 }
@@ -49,7 +48,6 @@ export const EMPTY_GRAPH_FILTERS: GraphFilters = {
   dateTo: undefined,
   rollUp: true,
   unrolledIds: [],
-  includeEvents: false,
   showAutomated: false,
 };
 
@@ -105,7 +103,6 @@ export function useGraphExplore(datasetIds: string[]) {
         filters.minWeight,
         filters.rollUp,
         filters.unrolledIds.join(","),
-        filters.includeEvents,
         filters.showAutomated,
       ] as const,
       queryFn: () =>
@@ -118,7 +115,6 @@ export function useGraphExplore(datasetIds: string[]) {
           limit: HOP_LIMIT,
           rollUp: filters.rollUp,
           unrolledIds: filters.rollUp ? filters.unrolledIds : undefined,
-          includeEvents: filters.includeEvents,
           hideRoleAddresses: !filters.showAutomated,
         }),
       // nothing ticked: nothing to draw, so nothing to fetch

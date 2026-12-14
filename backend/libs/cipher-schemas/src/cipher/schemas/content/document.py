@@ -33,7 +33,7 @@ class DocumentStructureNode(BaseModel):
     downstream needs the other node kinds' extra fields yet.
     """
 
-    id: str
+    id: str = Field(description="Unique identifier")
     node_type: str
     text: str | None = None
     parent: int | None = None

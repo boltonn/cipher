@@ -18,6 +18,7 @@ from cipher.schemas.ingestion.estimation import (
     DatasetEnrichmentEstimates,
     EnrichmentEstimate,
     RunDevice,
+    candidate_workload,
     estimate_enrichment,
     estimate_workload,
     resolve_rate,
@@ -58,6 +59,7 @@ async def build_dataset_estimates(
         )
         counts = stats.get(enrichment_type, {}) or {}
         total = sum(counts.values())
+        workload = candidate_workload(workload, queued=total)
         progress = ((counts.get("completed", 0) + counts.get("skipped", 0)) / total) if total else 0.0
         items.append(estimate_enrichment(workload=workload, rate=rate, progress=progress))
 

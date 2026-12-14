@@ -1,5 +1,6 @@
 "use client";
 
+import { ImageLoading } from "@/components/image-loading";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useContainRect } from "@/features/faces/hooks/use-contain-rect";
 import { FaceBoundingBox, FaceLandmark } from "@/features/faces/types";
@@ -22,6 +23,8 @@ export interface OverlayBox {
 
 interface FaceImageWithOverlayProps {
   src: string;
+  /** A small, likely cached version shown (blurred) until `src` arrives. */
+  placeholderSrc?: string;
   alt: string;
   boxes: OverlayBox[];
   className?: string;
@@ -33,13 +36,26 @@ interface FaceImageWithOverlayProps {
  * the actual rendered (object-contain) image area, not the container --
  * the container may be letterboxed and not share the image's aspect ratio.
  */
-export function FaceImageWithOverlay({ src, alt, boxes, className, imageClassName }: FaceImageWithOverlayProps) {
-  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+export function FaceImageWithOverlay({
+  src,
+  placeholderSrc,
+  alt,
+  boxes,
+  className,
+  imageClassName,
+}: FaceImageWithOverlayProps) {
+  // Keyed by src: a new image is loading until its own size is known (no stale boxes or blank panel).
+  const [loaded, setLoaded] = useState<{ src: string; width: number; height: number } | null>(null);
+  const naturalSize = loaded?.src === src ? loaded : null;
   const { containerRef, rect } = useContainRect(naturalSize);
 
   return (
     <TooltipProvider delayDuration={200}>
       <div ref={containerRef} className={cn("relative w-full h-full", className)}>
+        {!naturalSize && placeholderSrc && (
+          // eslint-disable-next-line @next/next/no-img-element -- API-served thumbnail shown while the full one loads
+          <img src={placeholderSrc} alt="" className="absolute inset-0 size-full object-contain blur-[2px]" />
+        )}
         <Image
           src={src}
           alt={alt}
@@ -49,12 +65,14 @@ export function FaceImageWithOverlay({ src, alt, boxes, className, imageClassNam
           unoptimized
           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
           onLoad={(e) =>
-            setNaturalSize({
+            setLoaded({
+              src,
               width: e.currentTarget.naturalWidth,
               height: e.currentTarget.naturalHeight,
             })
           }
         />
+        {!naturalSize && <ImageLoading />}
 
         {rect &&
           boxes.map((box, i) => (

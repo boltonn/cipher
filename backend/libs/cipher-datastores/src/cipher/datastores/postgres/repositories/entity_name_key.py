@@ -27,12 +27,14 @@ _KEYED_TYPES: frozenset[EntityType] = frozenset({EntityType.PERSON, EntityType.O
 # asyncpg caps a statement at 32767 bind params; 3 columns per row -> stay well under.
 _INSERT_CHUNK = 5000
 _SELECT_CHUNK = 2000
+# `entity_name_key.key` is varchar(255); a longer key only comes from a run-on list of names and never matches.
+_MAX_KEY_LENGTH = 255
 
 
 def _pairs_for(entity_type: EntityType, display_name: str, aliases: Iterable[str]) -> set[tuple[str, str]]:
     if entity_type not in _KEYED_TYPES:
         return set()
-    return entity_keys(display_name or "", aliases or [])
+    return {(kt, k) for kt, k in entity_keys(display_name or "", aliases or []) if len(k) <= _MAX_KEY_LENGTH}
 
 
 async def _replace_keys(session: AsyncSession, entity_id: str, pairs: set[tuple[str, str]]) -> int:

@@ -11,7 +11,7 @@
  * @github: https://github.com/kokonut-labs/kokonutui
  */
 
-import { CalendarCheck, ChevronRight, FileText, Search, Wrench } from "lucide-react";
+import { CalendarCheck, ChevronDown, ChevronRight, FileText, Search, Wrench } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createElement, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
@@ -52,6 +52,8 @@ export interface ToolCallItem {
   error?: string;
   /** Demo only: how long the call takes, in ms. */
   duration?: number;
+  /** CIPHER: what the call found, shown when the row is opened. */
+  preview?: ReactNode;
   icon?: ReactNode;
 }
 
@@ -123,30 +125,18 @@ const iconFor = (tool: string) => {
 
 /** A tint per kind of tool, so the folded stack reads at a glance. */
 const tintFor = (tool: string) => {
-  if (SEARCH_TOOL.test(tool)) {
-    return "bg-sky-50 text-sky-600 ring-sky-600/15 dark:bg-sky-950 dark:text-sky-300 dark:ring-sky-400/20";
-  }
-  if (READ_TOOL.test(tool)) {
-    return "bg-violet-50 text-violet-600 ring-violet-600/15 dark:bg-violet-950 dark:text-violet-300 dark:ring-violet-400/20";
-  }
-  if (BOOK_TOOL.test(tool)) {
-    return "bg-orange-50 text-orange-600 ring-orange-600/15 dark:bg-orange-950 dark:text-orange-300 dark:ring-orange-400/20";
-  }
-  return "bg-white text-zinc-500 ring-black/[0.08] dark:bg-zinc-900 dark:text-zinc-400 dark:ring-white/10";
+  if (SEARCH_TOOL.test(tool)) return "bg-primary/10 text-primary ring-primary/20";
+  if (READ_TOOL.test(tool)) return "bg-glow-from/15 text-glow-from ring-glow-from/25";
+  if (BOOK_TOOL.test(tool)) return "bg-glow-to/10 text-glow-to ring-glow-to/25";
+  return "bg-card text-muted-foreground ring-border";
 };
 
 /** The same tints as text only, for the icons in the open list. */
 const inkFor = (tool: string) => {
-  if (SEARCH_TOOL.test(tool)) {
-    return "text-sky-600 dark:text-sky-400";
-  }
-  if (READ_TOOL.test(tool)) {
-    return "text-violet-600 dark:text-violet-400";
-  }
-  if (BOOK_TOOL.test(tool)) {
-    return "text-orange-600 dark:text-orange-400";
-  }
-  return "text-zinc-400 dark:text-zinc-500";
+  if (SEARCH_TOOL.test(tool)) return "text-primary";
+  if (READ_TOOL.test(tool)) return "text-chart-4 dark:text-chart-1";
+  if (BOOK_TOOL.test(tool)) return "text-chart-3 dark:text-chart-2";
+  return "text-muted-foreground";
 };
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
@@ -303,7 +293,7 @@ export default function AIToolCalls({ prompt, calls: callsProp, answer, classNam
     <MotionConfig reducedMotion="user">
       <div className={cn("flex w-full max-w-md flex-col gap-4", className)} data-state={finished ? "done" : "running"}>
         {shownPrompt ? (
-          <p className="max-w-[85%] self-end text-pretty rounded-2xl rounded-br-md bg-zinc-100 px-3.5 py-2 text-[14px] text-zinc-800 leading-snug dark:bg-zinc-800 dark:text-zinc-100">
+          <p className="max-w-[85%] self-end text-pretty rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-[14px] text-foreground leading-snug">
             {shownPrompt}
           </p>
         ) : null}
@@ -312,7 +302,7 @@ export default function AIToolCalls({ prompt, calls: callsProp, answer, classNam
           <button
             aria-controls={listId}
             aria-expanded={open}
-            className="group flex h-7 items-center gap-2 rounded-md text-[13px] outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-400/50"
+            className="group flex h-7 items-center gap-2 rounded-md text-[13px] outline-hidden focus-visible:ring-2 focus-visible:ring-ring/50"
             disabled={!finished}
             onClick={() => setOpen((o) => !o)}
             type="button"
@@ -340,8 +330,8 @@ export default function AIToolCalls({ prompt, calls: callsProp, answer, classNam
                 className={cn(
                   "font-medium transition-colors duration-150",
                   finished
-                    ? "text-zinc-600 group-hover:text-zinc-900 dark:text-zinc-400 dark:group-hover:text-zinc-100"
-                    : "text-zinc-900 dark:text-zinc-100"
+                    ? "text-muted-foreground group-hover:text-foreground dark:group-hover:text-foreground"
+                    : "text-foreground"
                 )}
                 exit={{ opacity: 0, y: -4, filter: "blur(2px)" }}
                 initial={{ opacity: 0, y: 4, filter: "blur(2px)" }}
@@ -352,15 +342,13 @@ export default function AIToolCalls({ prompt, calls: callsProp, answer, classNam
               </motion.span>
             </AnimatePresence>
             {total === undefined ? null : (
-              <span className="font-mono text-[11.5px] text-zinc-400 tabular-nums dark:text-zinc-500">
-                {seconds(total)}
-              </span>
+              <span className="font-mono text-[11.5px] text-muted-foreground tabular-nums">{seconds(total)}</span>
             )}
             {finished && (
               <ChevronRight
                 aria-hidden="true"
                 className={cn(
-                  "size-3.5 text-zinc-400 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] dark:text-zinc-500",
+                  "size-3.5 text-muted-foreground transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
                   open && "rotate-90"
                 )}
               />
@@ -377,7 +365,7 @@ export default function AIToolCalls({ prompt, calls: callsProp, answer, classNam
                 initial={{ height: 0, opacity: 0 }}
                 transition={{ duration: 0.3, ease: EASE_OUT }}
               >
-                <ol className="ml-[9.5px] border-zinc-200 border-l pt-1 pl-[18px] dark:border-zinc-700/80">
+                <ol className="ml-[9.5px] border-border border-l pt-1 pl-[18px]">
                   <AnimatePresence initial={false}>
                     {calls.map((call) => (
                       <CallRow call={call} elapsed={elapsed(call.id)} key={call.id} />
@@ -393,7 +381,7 @@ export default function AIToolCalls({ prompt, calls: callsProp, answer, classNam
           {answered && shownAnswer ? (
             <motion.div
               animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
-              className="text-pretty text-[15px] text-zinc-800 leading-7 dark:text-zinc-200"
+              className="text-pretty text-[15px] text-foreground leading-7"
               initial={doneAtMount ? false : { opacity: 0, filter: "blur(4px)", y: 4 }}
               transition={{ duration: 0.4, ease: EASE_OUT, delay: 0.1 }}
             >
@@ -417,7 +405,7 @@ function IconStack({ calls, still }: { calls: ToolCallItem[]; still: boolean }) 
         animate={{ x: 0, opacity: 1 }}
         className={cn(
           "-ml-1.5 flex size-5 items-center justify-center rounded-full ring-1 first:ml-0",
-          failed(call.state) ? "bg-rose-50 text-rose-500 ring-rose-500/30 dark:bg-rose-950" : tintFor(call.tool)
+          failed(call.state) ? "bg-destructive/10 text-destructive ring-destructive/30" : tintFor(call.tool)
         )}
         initial={still ? false : { x: -6 * i, opacity: 0 }}
         key={call.id}
@@ -431,6 +419,8 @@ function IconStack({ calls, still }: { calls: ToolCallItem[]; still: boolean }) 
 }
 
 function CallRow({ call, elapsed }: { call: ToolCallItem; elapsed?: number }) {
+  // CIPHER: a row with a preview opens to show what the call found.
+  const [open, setOpen] = useState(false);
   const icon = iconFor(call.tool);
   const running = !ended(call.state);
   const error = failed(call.state);
@@ -448,20 +438,35 @@ function CallRow({ call, elapsed }: { call: ToolCallItem; elapsed?: number }) {
       initial={{ height: 0, opacity: 0, filter: "blur(3px)" }}
       transition={{ duration: 0.3, ease: EASE_OUT }}
     >
-      <div className="flex h-8 items-center gap-2 text-[13px]">
+      <div
+        aria-expanded={call.preview ? open : undefined}
+        className={cn(
+          "flex h-8 items-center gap-2 text-[13px]",
+          call.preview && "-mx-1.5 cursor-pointer rounded-md px-1.5 hover:bg-muted/60"
+        )}
+        onClick={call.preview ? () => setOpen((o) => !o) : undefined}
+        onKeyDown={
+          call.preview
+            ? (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setOpen((o) => !o);
+                }
+              }
+            : undefined
+        }
+        role={call.preview ? "button" : undefined}
+        tabIndex={call.preview ? 0 : undefined}
+      >
         {createElement(icon, {
           "aria-hidden": true,
-          className: cn("size-3.5 shrink-0", error ? "text-rose-500" : inkFor(call.tool)),
+          className: cn("size-3.5 shrink-0", error ? "text-destructive" : inkFor(call.tool)),
         })}
-        <span
-          className={cn("shrink-0", running ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-600 dark:text-zinc-400")}
-        >
+        <span className={cn("shrink-0", running ? "text-foreground" : "text-muted-foreground")}>
           {running ? runningLabel(call) : (call.done ?? runningLabel(call))}
         </span>
         {call.detail ? (
-          <span className="min-w-0 truncate font-mono text-[11.5px] text-zinc-400 dark:text-zinc-500">
-            {call.detail}
-          </span>
+          <span className="min-w-0 truncate font-mono text-[11.5px] text-muted-foreground">{call.detail}</span>
         ) : null}
         <span className="ml-auto shrink-0 pl-2 text-[12px] tabular-nums">
           <AnimatePresence initial={false} mode="popLayout">
@@ -469,9 +474,9 @@ function CallRow({ call, elapsed }: { call: ToolCallItem; elapsed?: number }) {
               animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
               className={cn(
                 "block",
-                running && "font-mono text-[11.5px] text-zinc-400 dark:text-zinc-500",
-                !running && error && "text-rose-600 dark:text-rose-400",
-                !(running || error) && "text-zinc-600 dark:text-zinc-300"
+                running && "font-mono text-[11.5px] text-muted-foreground",
+                !running && error && "text-destructive",
+                !(running || error) && "text-muted-foreground"
               )}
               exit={{ opacity: 0, y: -4, filter: "blur(2px)" }}
               initial={{ opacity: 0, y: 4, filter: "blur(2px)" }}
@@ -482,7 +487,26 @@ function CallRow({ call, elapsed }: { call: ToolCallItem; elapsed?: number }) {
             </motion.span>
           </AnimatePresence>
         </span>
+        {call.preview ? (
+          <ChevronDown
+            aria-hidden="true"
+            className={cn("size-3 shrink-0 opacity-50 transition-transform duration-200", open && "rotate-180")}
+          />
+        ) : null}
       </div>
+      <AnimatePresence initial={false}>
+        {open && call.preview ? (
+          <motion.div
+            animate={{ height: "auto", opacity: 1, filter: "blur(0px)" }}
+            className="overflow-hidden"
+            exit={{ height: 0, opacity: 0, filter: "blur(3px)" }}
+            initial={{ height: 0, opacity: 0, filter: "blur(3px)" }}
+            transition={{ duration: 0.25, ease: EASE_OUT }}
+          >
+            <div className="mb-1.5 ml-5.5 border-l border-border pl-3">{call.preview}</div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </motion.li>
   );
 }
@@ -492,7 +516,7 @@ function Spinner() {
     <motion.svg
       animate={{ rotate: 360 }}
       aria-hidden="true"
-      className="size-3.5 text-zinc-900 dark:text-zinc-100"
+      className="size-3.5 text-foreground"
       fill="none"
       transition={{
         duration: 0.6,

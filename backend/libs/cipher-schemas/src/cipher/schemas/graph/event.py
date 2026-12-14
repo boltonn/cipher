@@ -116,7 +116,7 @@ class TravelMode(StrEnum):
 class TravelDetails(BaseModel):
     """Type-specific fields for `event_type == travel`."""
 
-    kind: Literal["travel"] = "travel"
+    kind: Literal["travel"] = Field(default="travel", description="Discriminator: travel")
     mode: TravelMode | None = Field(default=None)
     operator: str | None = Field(default=None, description="Carrier or rental company")
     number: str | None = Field(default=None, description="Flight / train / booking number")
@@ -126,29 +126,29 @@ class TravelDetails(BaseModel):
 class LodgingDetails(BaseModel):
     """Type-specific fields for `event_type == lodging`."""
 
-    kind: Literal["lodging"] = "lodging"
+    kind: Literal["lodging"] = Field(default="lodging", description="Discriminator: lodging")
     operator: str | None = Field(default=None, description="Hotel, host, or booking platform")
-    confirmation: str | None = Field(default=None)
-    nights: int | None = Field(default=None, ge=0)
-    guests: int | None = Field(default=None, ge=0)
+    confirmation: str | None = Field(default=None, description="Booking confirmation code")
+    nights: int | None = Field(default=None, ge=0, description="Number of nights")
+    guests: int | None = Field(default=None, ge=0, description="Number of guests")
 
 
 class ReservationDetails(BaseModel):
     """Type-specific fields for `event_type == reservation`."""
 
-    kind: Literal["reservation"] = "reservation"
+    kind: Literal["reservation"] = Field(default="reservation", description="Discriminator: reservation")
     operator: str | None = Field(default=None, description="Restaurant or provider")
-    confirmation: str | None = Field(default=None)
-    party_size: int | None = Field(default=None, ge=0)
+    confirmation: str | None = Field(default=None, description="Reservation confirmation code")
+    party_size: int | None = Field(default=None, ge=0, description="Number of people")
 
 
 class DeliveryDetails(BaseModel):
     """Type-specific fields for `event_type == delivery`."""
 
-    kind: Literal["delivery"] = "delivery"
-    carrier: str | None = Field(default=None)
-    tracking_number: str | None = Field(default=None)
-    order_number: str | None = Field(default=None)
+    kind: Literal["delivery"] = Field(default="delivery", description="Discriminator: delivery")
+    carrier: str | None = Field(default=None, description="Shipping carrier")
+    tracking_number: str | None = Field(default=None, description="Carrier tracking number")
+    order_number: str | None = Field(default=None, description="Merchant order number")
 
 
 EventDetails = Annotated[
@@ -174,7 +174,7 @@ class EventBase(BaseModel):
     date_start: datetime = Field(description="Start; local wall time, zone in `timezone`")
     date_end: datetime | None = Field(default=None, description="End; None for a point-in-time event")
     timezone: str | None = Field(default=None, description="IANA tz name for the local wall time")
-    is_all_day: bool = Field(default=False)
+    is_all_day: bool = Field(default=False, description="Takes the whole day; times are not meaningful")
     date_precision: DatePrecision = Field(default=DatePrecision.EXACT)
 
     status: EventStatus = Field(default=EventStatus.CONFIRMED)
@@ -208,8 +208,8 @@ class EventBase(BaseModel):
     extraction_model: str | None = Field(default=None, description="Model id/version when extractor is an LLM")
     confidence: float | None = Field(default=None, ge=0, le=1, description="Extraction confidence")
     is_verified: bool = Field(default=False, description="An analyst has confirmed this event")
-    tags: list[str] = Field(default_factory=list)
-    notes: str | None = Field(default=None)
+    tags: list[str] = Field(default_factory=list, description="Free-form analyst tags")
+    notes: str | None = Field(default=None, description="Analyst notes")
 
 
 class EventCreate(EventBase):
@@ -225,7 +225,7 @@ class EventUpdate(BaseModel):
     date_start: datetime | None = Field(default=None)
     date_end: datetime | None = Field(default=None)
     timezone: str | None = Field(default=None)
-    is_all_day: bool | None = Field(default=None)
+    is_all_day: bool | None = Field(default=None, description="Takes the whole day; times are not meaningful")
     date_precision: DatePrecision | None = Field(default=None)
     status: EventStatus | None = Field(default=None)
     details: EventDetails | None = Field(default=None)
@@ -234,8 +234,8 @@ class EventUpdate(BaseModel):
     sensitivity: EventSensitivity | None = Field(default=None)
     confidence: float | None = Field(default=None, ge=0, le=1)
     is_verified: bool | None = Field(default=None)
-    tags: list[str] | None = Field(default=None)
-    notes: str | None = Field(default=None)
+    tags: list[str] | None = Field(default=None, description="Free-form analyst tags")
+    notes: str | None = Field(default=None, description="Analyst notes")
 
 
 class EventIdsRequest(BaseModel):
@@ -247,9 +247,9 @@ class EventIdsRequest(BaseModel):
 class Event(EventBase):
     """Event model for API responses (list rows / calendar cells)."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {"from_attributes": True}
 
@@ -265,6 +265,9 @@ class EventWithLinks(Event):
 
     participants: list[EventParticipant] = Field(default_factory=list)
     places: list[EventPlace] = Field(default_factory=list)
+    is_in_graph: bool = Field(
+        default=False, description="An analyst added this event to the graph (an `event` entity with the same id)"
+    )
 
 
 class EventSearchParameters(PageParams):

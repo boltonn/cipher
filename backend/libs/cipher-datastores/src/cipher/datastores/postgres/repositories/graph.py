@@ -44,7 +44,6 @@ from cipher.schemas.graph.ontology import (
     LOW_SIGNAL_RELATIONSHIPS,
     WEIGHTED_RELATIONSHIPS,
     EntityType,
-    GraphNodeType,
     RelationshipSource,
     RelationshipType,
     SelectorType,
@@ -101,9 +100,10 @@ class PostgresGraphRepository(GraphRepository):
     """Recursive-CTE-free bounded traversal over `entity_relationship` rows.
 
     Traversal is breadth-first with an explicit visited set, so it is
-    cycle-safe and bounded by `max_depth` (<= 3) and `limit`. Resolved
-    `event_participant` rows join the walk as `participant_in` edges to event
-    nodes (read-time only, never stored), so person -> event -> person is two hops.
+    cycle-safe and bounded by `max_depth` (<= 3) and `limit`. For events an analyst
+    added to the graph (`entity.event_id`), resolved `event_participant` rows join the
+    walk as `participant_in` edges (read-time only, never stored), so person -> event ->
+    person is two hops. Other events are not in the graph at all.
     """
 
     def __init__(self, session: AsyncSession):
@@ -119,8 +119,8 @@ class PostgresGraphRepository(GraphRepository):
     ) -> EntityRelationship:
         """Create or update a confirmed edge, keyed by (src, dst, relationship_type).
 
-        `reviewed_by` is the analyst adding it (from the session); a pipeline passes none and
-        leaves an earlier analyst's name in place.
+        `reviewed_by` is the analyst adding it (from the session); a pipeline passes none, and then
+        never changes an edge an analyst made or edited (`manual`).
         """
         values = relationship.model_dump(by_alias=False)
         if reviewed_by:
@@ -140,9 +140,21 @@ class PostgresGraphRepository(GraphRepository):
                     else {}
                 ),
             },
+            where=None if reviewed_by else EntityRelationshipTable.source != RelationshipSource.MANUAL,
         ).returning(EntityRelationshipTable)
         result = await self.session.execute(stmt)
-        row = result.scalar_one()
+        row = (
+            result.scalar_one_or_none()
+            or (
+                await self.session.execute(
+                    select(EntityRelationshipTable).where(
+                        EntityRelationshipTable.src_entity_id == relationship.src_entity_id,
+                        EntityRelationshipTable.dst_entity_id == relationship.dst_entity_id,
+                        EntityRelationshipTable.relationship_type == relationship.relationship_type,
+                    )
+                )
+            ).scalar_one()
+        )
         out = EntityRelationship.model_validate(row)
         await self.session.commit()
         return out
@@ -243,12 +255,23 @@ class PostgresGraphRepository(GraphRepository):
     async def update_relationship(
         self, relationship_id: str, update: RelationshipUpdate, *, reviewed_by: str | None
     ) -> EntityRelationship:
-        """Change a stored relationship's type or weight; it becomes the analyst's (`manual`)."""
+        """Change a stored relationship; it becomes the analyst's (`manual`).
+
+        Type and weight change when given; dates and phone kind change when sent, null clearing them.
+        """
         row = await self.session.get(EntityRelationshipTable, relationship_id)
         if row is None:
             raise EntityNotFoundError("Relationship", relationship_id)
-        for field, value in update.model_dump(exclude_none=True).items():
-            setattr(row, field, value)
+        sent = update.model_fields_set
+        for field in ("relationship_type", "weight"):
+            if getattr(update, field) is not None:
+                setattr(row, field, getattr(update, field))
+        for field in ("date_observed_start", "date_observed_end"):
+            if field in sent:
+                setattr(row, field, getattr(update, field))
+        if "phone_kind" in sent:
+            attributes = {k: v for k, v in (row.attributes or {}).items() if k != "phone_kind"}
+            row.attributes = attributes | ({"phone_kind": update.phone_kind.value} if update.phone_kind else {})
         row.source = RelationshipSource.MANUAL
         row.reviewed_by, row.date_reviewed = reviewed_by, datetime.now(UTC)
         await self.session.commit()
@@ -291,7 +314,6 @@ class PostgresGraphRepository(GraphRepository):
         min_weight: float = 0,
         roll_up: bool = False,
         unrolled_ids: list[str] | None = None,
-        include_events: bool = True,
         hide_role_addresses: bool = False,
     ) -> GraphResponse:
         """Return the bounded subgraph reachable from a starting node.
@@ -300,16 +322,13 @@ class PostgresGraphRepository(GraphRepository):
         owner as that owner, so a person's correspondents appear one hop away (edges merged,
         `attributes.via` = the selector ids they came through), except the selectors owned by
         `unrolled_ids`, which stay their own nodes joined to the owner by `has_selector`. Each
-        actor node carries `selector_count` (selectors only it owns). `include_events=False`
-        leaves out event participation.
+        actor node carries `selector_count` (selectors only it owns).
         """
         unrolled = frozenset(unrolled_ids or ())
         depth = max(1, min(max_depth, _MAX_DEPTH))
         # With no explicit type filter, co-mention style edges are excluded so
         # traversal stays useful; an explicit filter is taken at face value.
         excluded = LOW_SIGNAL_RELATIONSHIPS if relationship_types is None else frozenset()
-        if not include_events:
-            excluded = excluded | {RelationshipType.PARTICIPANT_IN}
 
         visited: set[str] = {start_entity_id}
         frontier: set[str] = {start_entity_id}
@@ -347,7 +366,7 @@ class PostgresGraphRepository(GraphRepository):
 
         nodes = await self._graph_nodes(visited)
         counts = await self._sole_selector_counts({n.id for n in nodes})
-        types = await self._selector_types({n.id for n in nodes if n.entity_type == GraphNodeType.SELECTOR})
+        types = await self._selector_types({n.id for n in nodes if n.entity_type == EntityType.SELECTOR})
         for node in nodes:
             node.selector_count = counts.get(node.id)
             node.selector_type = types.get(node.id)
@@ -623,7 +642,10 @@ class PostgresGraphRepository(GraphRepository):
     async def _participant_edges(
         self, *, frontier: set[str], direction: TraversalDirection, limit: int
     ) -> list[EntityRelationship]:
-        """Resolved `event_participant` rows touching the frontier, as `participant_in` edges (entity -> event)."""
+        """Resolved `event_participant` rows touching the frontier, as `participant_in` edges (entity -> event).
+
+        Only events an analyst added to the graph (an `event` entity with the event's id) have edges.
+        """
         ids = list(frontier)
         touches = {
             TraversalDirection.OUT: EventParticipantTable.entity_id.in_(ids),
@@ -635,6 +657,7 @@ class PostgresGraphRepository(GraphRepository):
         stmt = (
             select(EventParticipantTable, EventTable)
             .join(EventTable, EventTable.id == EventParticipantTable.event_id)
+            .join(EntityTable, EntityTable.event_id == EventTable.id)
             .where(touches, EventParticipantTable.entity_id.is_not(None), EventParticipantTable.is_resource.is_(False))
             .order_by(desc(EventTable.date_start))
             .limit(max(limit, 0))
@@ -657,16 +680,8 @@ class PostgresGraphRepository(GraphRepository):
         ]
 
     async def _graph_nodes(self, node_ids: set[str]) -> list[GraphNode]:
-        """Entity nodes plus the event nodes `participant_in` edges point at."""
-        entities = [GraphNode.model_validate(n.model_dump()) for n in await self._nodes(node_ids)]
-        missing = list(node_ids - {n.id for n in entities})
-        if not missing:
-            return entities
-        events = (await self.session.execute(select(EventTable).where(EventTable.id.in_(missing)))).scalars().all()
-        return entities + [
-            GraphNode(id=e.id, entity_type=GraphNodeType.EVENT, display_name=e.title, is_verified=e.is_verified)
-            for e in events
-        ]
+        """Graph nodes for these entities (an added event is an entity like any other)."""
+        return [GraphNode.model_validate(n.model_dump()) for n in await self._nodes(node_ids)]
 
     async def _nodes(self, entity_ids: set[str]) -> list[EntitySummary]:
         if not entity_ids:

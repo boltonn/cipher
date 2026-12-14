@@ -45,7 +45,7 @@ class Group(GroupBase):
 class GroupCreate(BaseModel):
     """An analyst-made group: a saved community, or any set of people picked on the graph."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     name: str = Field(min_length=1, max_length=512)
     description: str | None = Field(default=None)
     kind: GroupKind = Field(default=GroupKind.ANALYST_SET)

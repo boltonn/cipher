@@ -12,8 +12,9 @@ from fastapi import APIRouter, HTTPException, Query, Response
 
 from cipher.api.deps.datastores import LocationRepositoryDep
 from cipher.api.deps.postgres import LocationDatastoreDep
+from cipher.api.utils import stored_country
 from cipher.schemas._base.exceptions import EntityNotFoundError
-from cipher.schemas.graph.location import Location, LocationQuery, LocationUpdate
+from cipher.schemas.graph.location import Country, Location, LocationQuery, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
 
 router = APIRouter(prefix="/locations", tags=["locations"])
@@ -86,6 +87,14 @@ async def get_location_categories(datastore: LocationRepositoryDep) -> list[str]
     return await datastore.get_categories()
 
 
+@router.get("/countries", summary="Every country, by name", response_model=list[Country])
+async def list_countries() -> list[Country]:
+    """The country picker's options: alpha-2 code (what is stored), alpha-3 and name, from the offline gazetteer."""
+    from cipher.places import countries
+
+    return [Country(code=p.country_code, code3=p.country_code3, name=p.name) for p in countries()]
+
+
 @router.get("/{location_id}", summary="Get a location", response_model=Location)
 async def get_location(location_id: str, datastore: LocationRepositoryDep) -> Location:
     """Fetch a single location row."""
@@ -97,7 +106,9 @@ async def get_location(location_id: str, datastore: LocationRepositoryDep) -> Lo
 
 @router.patch("/{location_id}", summary="Update a location", response_model=Location)
 async def update_location(location_id: str, data: LocationUpdate, datastore: LocationDatastoreDep) -> Location:
-    """Patch a location's name, category, address, or coordinates."""
+    """Patch a location's name, category, address, country or coordinates."""
+    if "country" in data.model_fields_set:
+        data = data.model_copy(update={"country": stored_country(data.country)})
     location = await datastore.update_location(location_id, data)
     if location is None:
         raise EntityNotFoundError("Location", location_id)

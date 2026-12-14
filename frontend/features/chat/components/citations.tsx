@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 import {
   CalendarDays,
   ClipboardCheck,
+  ChevronLeft,
+  ChevronRight,
   Database,
   File,
   FileText,
@@ -47,7 +49,7 @@ const actionPillClass =
   "inline-flex h-6 max-w-[22rem] items-center gap-1.5 rounded-md border border-annotation/40 bg-annotation/10 px-2 text-[11px] font-medium text-annotation transition-colors hover:bg-annotation/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** How many pills to show before collapsing the rest behind a "+N" toggle. */
-const COLLAPSE_AFTER = 6;
+const PAGE_SIZE = 5;
 
 const pillClass =
   "inline-flex h-6 max-w-[14rem] items-center gap-1.5 rounded-md border border-border bg-white/[0.02] px-2 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -191,13 +193,14 @@ function CitationPill({
  * the cited span (document/email).
  */
 export function Citations({ citations: all, onOpen, judgments, onJudge }: CitationsProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState(0);
   const actions = all.filter((c) => c.kind === "action" && isNavigableCitation(c));
   const citations = all.filter((c) => c.kind !== "action");
   if (all.length === 0) return null;
 
-  const overflow = citations.length - COLLAPSE_AFTER;
-  const visible = expanded ? citations : citations.slice(0, COLLAPSE_AFTER);
+  const pages = Math.ceil(citations.length / PAGE_SIZE);
+  const first = Math.min(page, Math.max(0, pages - 1)) * PAGE_SIZE;
+  const visible = citations.slice(first, first + PAGE_SIZE);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -225,16 +228,34 @@ export function Citations({ citations: all, onOpen, judgments, onJudge }: Citati
             <CitationPill
               key={citationKey(citation)}
               citation={citation}
-              index={i + 1}
+              index={first + i + 1}
               onOpen={onOpen}
               relevance={judgments[citationKey(citation)]}
               onJudge={(relevance) => onJudge(citation, relevance)}
             />
           ))}
-          {overflow > 0 && !expanded && (
-            <button type="button" onClick={() => setExpanded(true)} className={cn(pillClass, "px-2 font-medium")}>
-              +{overflow}
-            </button>
+          {pages > 1 && (
+            <span className="ml-0.5 flex items-center gap-0.5 text-[11px] text-muted-foreground tabular-nums">
+              <button
+                type="button"
+                aria-label="Previous sources"
+                disabled={first === 0}
+                onClick={() => setPage(first / PAGE_SIZE - 1)}
+                className="rounded p-0.5 hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              {first + 1}–{Math.min(first + PAGE_SIZE, citations.length)} of {citations.length}
+              <button
+                type="button"
+                aria-label="More sources"
+                disabled={first + PAGE_SIZE >= citations.length}
+                onClick={() => setPage(first / PAGE_SIZE + 1)}
+                className="rounded p-0.5 hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </span>
           )}
         </div>
       )}

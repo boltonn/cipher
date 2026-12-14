@@ -21,12 +21,11 @@ import {
   useAddPlace,
   useDeleteEvent,
   useEvent,
-  useEventTagOptions,
+  useEventInGraph,
   useRemoveParticipant,
   useRemovePlace,
   useUpdateEvent,
 } from "@/features/events/api";
-import { useDebounce } from "@/hooks/use-debounce";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { EVENT_STATUS_LABELS, EVENT_TYPE_META, categoryMeta } from "@/features/events/components/event-type-meta";
 import { buildDetails, detailFieldsFor, detailsToFormValues } from "@/features/events/lib/details";
@@ -58,8 +57,10 @@ import {
   Repeat,
   Sparkles,
   Trash2,
+  Unlink,
   UserRoundPlus,
   Users,
+  Waypoints,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -68,6 +69,8 @@ import { useState } from "react";
 interface EventDetailSheetProps {
   eventId: string | null;
   onOpenChange: (open: boolean) => void;
+  /** the page behind is about this event's graph node: called once it's marked invalid or taken out of the graph */
+  onGone?: () => void;
 }
 
 const HIDDEN_DETAIL_KEYS = new Set(["kind"]);
@@ -76,7 +79,7 @@ const PARTICIPANT_ROLES: ParticipantRole[] = ["attendee", "organizer", "host", "
 const PLACE_ROLES: PlaceRole[] = ["venue", "origin", "destination"];
 const NONE = "__none__";
 
-export function EventDetailSheet({ eventId, onOpenChange }: EventDetailSheetProps) {
+export function EventDetailSheet({ eventId, onOpenChange, onGone }: EventDetailSheetProps) {
   const { data: event, isPending } = useEvent(eventId ?? undefined);
 
   const [editing, setEditing] = useState(false);
@@ -110,7 +113,8 @@ export function EventDetailSheet({ eventId, onOpenChange }: EventDetailSheetProp
       <EventReadView
         event={event}
         onEdit={() => setEditing(true)}
-        onInvalid={() => onOpenChange(false)}
+        onInvalid={() => (onGone ? onGone() : onOpenChange(false))}
+        onRemovedFromGraph={onGone}
         hasFile={hasFile}
         sourceOpen={sourceOpen}
         onToggleSource={() => setShowSource((v) => !v)}
@@ -148,6 +152,7 @@ function EventReadView({
   event,
   onEdit,
   onInvalid,
+  onRemovedFromGraph,
   hasFile,
   sourceOpen,
   onToggleSource,
@@ -155,6 +160,7 @@ function EventReadView({
   event: EventWithLinks;
   onEdit: () => void;
   onInvalid: () => void;
+  onRemovedFromGraph?: () => void;
   hasFile: boolean;
   sourceOpen: boolean;
   onToggleSource: () => void;
@@ -206,11 +212,12 @@ function EventReadView({
             )}
           </SheetDescription>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={onEdit}>
             <Pencil size={13} /> Edit
           </Button>
           <SourceToggle hasFile={hasFile} sourceOpen={sourceOpen} onToggle={onToggleSource} />
+          <GraphMembership event={event} onRemoved={onRemovedFromGraph} />
         </div>
       </SheetHeader>
 
@@ -323,6 +330,49 @@ function EventReadView({
   );
 }
 
+/**
+ * Events are not graph nodes until an analyst adds one: it becomes an `event` entity (same id)
+ * joined to its resolved participants by `participantIn`, e.g. to follow who was there.
+ */
+function GraphMembership({ event, onRemoved }: { event: EventWithLinks; onRemoved?: () => void }) {
+  const inGraph = useEventInGraph(event.id);
+  if (!event.isInGraph) {
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-8 gap-1.5 text-xs"
+        disabled={inGraph.isPending}
+        onClick={() => inGraph.mutate(true)}
+        title="Make this event a node in the graph, joined to its participants"
+      >
+        <Waypoints size={13} /> Add to graph
+      </Button>
+    );
+  }
+  return (
+    <>
+      <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 text-xs">
+        <Link href={`/entities/${event.id}`}>
+          <Waypoints size={13} /> In graph
+        </Link>
+      </Button>
+      <ConfirmDialog
+        trigger={
+          <Button size="sm" variant="ghost" className="h-8 gap-1.5 text-xs text-muted-foreground">
+            <Unlink size={13} /> Remove from graph
+          </Button>
+        }
+        title="Take this event out of the graph?"
+        description="Its node, its participant links in the graph and the comments on its entity page go. The event stays in Events."
+        confirmLabel="Remove from graph"
+        onConfirm={() => inGraph.mutate(false, { onSuccess: onRemoved })}
+        isPending={inGraph.isPending}
+      />
+    </>
+  );
+}
+
 function extractorLabel(extractor: string | null): string {
   if (extractor === "llm") return "AI model";
   if (extractor === "ics") return "Calendar file";
@@ -371,13 +421,6 @@ function EventEditForm({
   const [endTime, setEndTime] = useState(timeOf(event.dateEnd));
   const [tags, setTags] = useState<string[]>(event.tags);
   const [detailValues, setDetailValues] = useState<Record<string, string>>(detailsToFormValues(event.details));
-
-  const [tagQuery, setTagQuery] = useState("");
-  const debouncedTagQuery = useDebounce(tagQuery, 200);
-  const { data: tagSuggestions, isFetching: isFetchingTags } = useEventTagOptions({
-    datasetIds: event.datasetId ? [event.datasetId] : undefined,
-    q: debouncedTagQuery || undefined,
-  });
 
   const detailFields = detailFieldsFor(eventType);
   const titleError = title.trim() ? undefined : "Title is required";
@@ -567,9 +610,6 @@ function EventEditForm({
             value={tags}
             onChange={setTags}
             placeholder="Add a tag…"
-            suggestions={tagSuggestions}
-            onQueryChange={setTagQuery}
-            isLoadingSuggestions={isFetchingTags}
           />
         </LabeledField>
 
@@ -902,7 +942,7 @@ function SourceToggle({
   );
 }
 
-function TypeBadge({ eventType, category }: { eventType: keyof typeof EVENT_TYPE_META; category: string }) {
+export function TypeBadge({ eventType, category }: { eventType: keyof typeof EVENT_TYPE_META; category: string }) {
   const cat = categoryMeta(category);
   const meta = EVENT_TYPE_META[eventType];
   return (
@@ -963,7 +1003,7 @@ function PlaceRow({ place }: { place: EventPlace }) {
   );
 }
 
-function ParticipantRow({ participant }: { participant: EventParticipant }) {
+export function ParticipantRow({ participant }: { participant: EventParticipant }) {
   const label = participant.rawName ?? participant.rawEmail ?? "Unknown";
   const notes = [
     participant.isResource ? "resource" : null,

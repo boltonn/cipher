@@ -1,11 +1,12 @@
 "use client";
 
 import { useResolutionRun } from "@/features/datasets/api";
-import type { SweepStep } from "@/features/datasets/types";
+import type { MergeRuleCount, SweepStep } from "@/features/datasets/types";
+import { InfoHint } from "@/features/graph/components/graph-controls";
 import { RUN_STATUS_ICON } from "@/features/runs/components/run-status-icon";
 import { stepStateText, type PlannedStep } from "@/features/runs/utils";
-import { formatCompactNumber, humanize } from "@/lib/utils";
-import { AlertTriangle, Check, Circle, GitMerge, Loader2 } from "lucide-react";
+import { cn, formatCompactNumber, humanize } from "@/lib/utils";
+import { AlertTriangle, Check, Circle, GitMerge, Loader2, Sparkles } from "lucide-react";
 
 const STATUS_LABEL: Record<string, string> = {
   running: "Running",
@@ -78,6 +79,58 @@ export function ResolutionStage({
           ))}
         </ul>
       )}
+      {!!run?.mergeRules.length && <MergeRules rules={run.mergeRules} />}
+    </div>
+  );
+}
+
+/** How each automatic-merge rule has fared: a rule people often unmerge should go back to being a suggestion. */
+function MergeRules({ rules }: { rules: MergeRuleCount[] }) {
+  return (
+    <div className="mt-2.5 pl-14">
+      <p className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <Sparkles size={11} className="text-annotation" />
+        Merged automatically, by rule
+        <InfoHint
+          text={
+            <>
+              <p>
+                Resolution merges names an analyst would accept on sight without asking, such as the same name with
+                other punctuation, or a nickname when an address also agrees. Each merge records its rule.
+              </p>
+              <p>
+                <b>Unmerged</b> counts the name groups someone took back off an entity (<b>Unmerge name group</b> on the
+                entity page). A rule that is often unmerged is a sign it should stay a suggestion.
+              </p>
+            </>
+          }
+        />
+      </p>
+      <table className="w-full text-[11px]">
+        <thead className="text-muted-foreground">
+          <tr>
+            <th className="py-0.5 text-left font-normal">Rule</th>
+            <th className="w-20 py-0.5 text-right font-normal">Name groups</th>
+            <th className="w-20 py-0.5 text-right font-normal">Unmerged</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rules.map((r) => (
+            <tr key={r.rule} className="border-t border-border/60">
+              <td className="py-0.5 text-foreground/80">{r.rule}</td>
+              <td className="py-0.5 text-right tabular-nums">{formatCompactNumber(r.merged)}</td>
+              <td
+                className={cn(
+                  "py-0.5 text-right tabular-nums",
+                  r.unmerged > 0 && r.unmerged >= r.merged * 0.1 ? "text-destructive" : "text-muted-foreground"
+                )}
+              >
+                {formatCompactNumber(r.unmerged)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

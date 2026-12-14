@@ -64,8 +64,8 @@ class Translation(BaseModel):
 
     id: str = Field(description="`translation_id` of the source text and target language")
     source_language: str | None = Field(default=None, description="ISO 639-1 of the source; None when unknown")
-    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE)
-    text_translated: str
+    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE, description="ISO 639-1 language translated into")
+    text_translated: str = Field(description="The translation shown to analysts (the correction when there is one)")
     text_machine: str | None = Field(
         default=None, description="The model's output, kept when an analyst corrects `text_translated`"
     )
@@ -73,8 +73,8 @@ class Translation(BaseModel):
     issues: list[TranslationIssue] = Field(default_factory=list)
     is_corrected: bool = Field(default=False, description="An analyst edited the translation")
     corrected_by: str | None = Field(default=None, description="User who corrected it")
-    date_created: datetime | None = None
-    date_corrected: datetime | None = None
+    date_created: datetime | None = Field(default=None, description="When the translation was made")
+    date_corrected: datetime | None = Field(default=None, description="When an analyst last corrected it")
 
 
 class TranslatedSegment(BaseModel):
@@ -106,7 +106,7 @@ class FileTranslation(BaseModel):
     """A file's extracted text in the target language (`/files/{id}/translation`)."""
 
     file_id: str
-    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE)
+    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE, description="ISO 639-1 language translated into")
     text_translated: str = Field(description="The extracted text with every translated segment replaced")
     segments: list[TranslatedSegment]
 
@@ -128,7 +128,7 @@ class ChunkTranslationRequest(BaseModel):
     """Translate search hits (`POST /chunks/translate`)."""
 
     chunk_ids: list[str] = Field(min_length=1, max_length=100)
-    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE)
+    target_language: str = Field(default=DEFAULT_TARGET_LANGUAGE, description="ISO 639-1 language translated into")
 
 
 class TranslationReviewItem(BaseModel):
@@ -153,7 +153,9 @@ class TranslationReviewPage(BaseModel):
 class TranslationCorrection(BaseModel):
     """An analyst's fix for one translation (`PUT /translations/{id}`)."""
 
-    text_translated: str = Field(min_length=1)
+    text_translated: str = Field(
+        min_length=1, description="The translation shown to analysts (the correction when there is one)"
+    )
 
 
 class TranslatedEmailBody(BaseModel):

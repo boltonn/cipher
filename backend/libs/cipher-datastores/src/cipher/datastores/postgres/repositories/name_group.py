@@ -16,7 +16,7 @@ WITH k AS (
     SELECT * FROM unnest(CAST(:dataset_ids AS text[]), CAST(:names AS text[])) AS k(dataset_id, normalized_value)
 ),
 m AS (
-    SELECT m.id, m.dataset_id, m.normalized_value, m.surface_text, m.file_id, m.field_path, m.context,
+    SELECT m.id, m.dataset_id, m.normalized_value, m.surface_text, m.file_id, m.field_path, m.context, m.extractor,
            NOT coalesce(f.source_tags ?| CAST(:hideable AS text[]), false) AS v
     FROM k
     JOIN mention m ON m.dataset_id = k.dataset_id AND m.normalized_value = k.normalized_value
@@ -36,7 +36,8 @@ agg AS (
         count(DISTINCT file_id) FILTER (WHERE v) AS visible_file_count,
         coalesce(bool_or(field_path LIKE 'header.%') FILTER (WHERE v), false) AS visible_is_correspondent,
         min(context COLLATE "C") FILTER (WHERE v) AS visible_sample_context,
-        (array_agg(surface_text ORDER BY context COLLATE "C", id) FILTER (WHERE v))[1] AS visible_sample_surface
+        (array_agg(surface_text ORDER BY context COLLATE "C", id) FILTER (WHERE v))[1] AS visible_sample_surface,
+        coalesce(array_agg(DISTINCT extractor) FILTER (WHERE extractor IS NOT NULL), '{}') AS extractors
     FROM m GROUP BY dataset_id, normalized_value
 ),
 gone AS (
@@ -48,7 +49,7 @@ gone AS (
 INSERT INTO name_group AS g (
     dataset_id, normalized_value, surface, mention_count, file_count, is_correspondent, sample_context, sample_surface,
     visible_surface, visible_mention_count, visible_file_count, visible_is_correspondent, visible_sample_context,
-    visible_sample_surface, is_stale, date_computed, date_marked
+    visible_sample_surface, extractors, is_stale, date_computed, date_marked
 )
 SELECT agg.*, false, now(), statement_timestamp() FROM agg
 ON CONFLICT (dataset_id, normalized_value) DO UPDATE SET
@@ -58,7 +59,7 @@ ON CONFLICT (dataset_id, normalized_value) DO UPDATE SET
     visible_mention_count = EXCLUDED.visible_mention_count, visible_file_count = EXCLUDED.visible_file_count,
     visible_is_correspondent = EXCLUDED.visible_is_correspondent,
     visible_sample_context = EXCLUDED.visible_sample_context, visible_sample_surface = EXCLUDED.visible_sample_surface,
-    is_stale = g.date_marked >= statement_timestamp(), date_computed = now()
+    extractors = EXCLUDED.extractors, is_stale = g.date_marked >= statement_timestamp(), date_computed = now()
 """
 
 

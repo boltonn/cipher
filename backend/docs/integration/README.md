@@ -51,7 +51,16 @@ Things that will silently go wrong.
 | [scale-architecture.md](scale-architecture.md) | design only |
 | [entity-tables.md](entity-tables.md) | built |
 | [vehicles-and-plates.md](vehicles-and-plates.md) | built |
+| [addresses.md](addresses.md) | built: address parser, address places, `lives_at`, `shared_address` in resolution |
 | [identity-documents.md](identity-documents.md) | partly built (MRZ reader, Gemma pack, benchmark) |
 | [chat-agent-tools.md](chat-agent-tools.md) | built |
 | [file-range-serving.md](file-range-serving.md) | built |
+| [docs-page.md](docs-page.md) | built |
+| [entity-sources.md](entity-sources.md) | built |
+| [events-in-graph.md](events-in-graph.md) | built |
+| [chat-attachments.md](chat-attachments.md) | built: scans by OCR, read in parts, upload as a dataset |
+| [merge-rules.md](merge-rules.md) | built: merge by default by rule, unmerge name group, NER counter trim |
+| [ambiguous-names.md](ambiguous-names.md) | built: ambiguous name groups (Verify / Resolve), lists open on the most-mentioned |
+| [contact-details.md](contact-details.md) | built: phones from mail addressed to a person, phone kind, lived-at dates, header handles |
+| [organizations-scope.md](organizations-scope.md) | built: organizations list filters/table/top level, dataset scope on the org page |
 | [fixes.md](fixes.md) | small fixes worth porting |

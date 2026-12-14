@@ -41,13 +41,13 @@ class ReviewDecision(BaseModel):
     reviewed_by: str | None = Field(
         default=None, description="Set server-side from the signed-in user; ignored from clients"
     )
-    review_note: str | None = None
+    review_note: str | None = Field(default=None, description="The reviewer's note")
 
 
 class ReviewableMixin(BaseModel):
     """Response-side review state carried by every reviewed candidate record."""
 
     status: ReviewStatus = ReviewStatus.PENDING
-    reviewed_by: str | None = None
-    reviewed_at: datetime | None = None
-    review_note: str | None = None
+    reviewed_by: str | None = Field(default=None, description="Who reviewed it")
+    reviewed_at: datetime | None = Field(default=None, description="When it was reviewed")
+    review_note: str | None = Field(default=None, description="The reviewer's note")

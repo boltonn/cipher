@@ -1,5 +1,7 @@
 "use client";
 
+import { Pagination } from "@/components/pagination";
+import { PREVIEW_PAGE_SIZE } from "@/hooks/use-client-page";
 import { Section } from "@/features/entities/components/section";
 import { useEvents } from "@/features/events/api";
 import { EventDetailSheet } from "@/features/events/components/event-detail-sheet";
@@ -17,11 +19,13 @@ import { useState } from "react";
  */
 export function PersonEventsSection({ entityId }: { entityId: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { data, isPending } = useEvents({
+  const [page, setPage] = useState(1);
+  const { data, isPending, isFetching } = useEvents({
     participantEntityIds: [entityId],
     sortBy: "dateStart",
     sortOrder: "desc",
-    limit: 12,
+    page,
+    limit: PREVIEW_PAGE_SIZE,
   });
 
   const events = data?.data ?? [];
@@ -64,6 +68,16 @@ export function PersonEventsSection({ entityId }: { entityId: string }) {
           );
         })}
       </ul>
+      <Pagination
+        variant="compact"
+        showRange
+        currentPage={page}
+        totalItems={data?.total ?? 0}
+        itemsPerPage={PREVIEW_PAGE_SIZE}
+        onPageChange={setPage}
+        isLoading={isFetching}
+        className="mt-2 pb-0"
+      />
       <Link href={`/events`} className="mt-2 inline-block text-[11px] text-muted-foreground hover:text-foreground">
         Open the events calendar →
       </Link>

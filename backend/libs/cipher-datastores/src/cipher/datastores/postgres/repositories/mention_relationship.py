@@ -429,7 +429,9 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             raise ValueError(f"{view.relationship_type.value} can't join these two entities")
         src_id, dst_id = ordered
         if view.relationship_type == RelationshipType.SUB_ORG_OF:
-            await PostgresEntityRepository(session=self.session).set_organization_parent(src_id, dst_id)
+            await PostgresEntityRepository(session=self.session).set_organization_parent(
+                src_id, dst_id, reviewed_by=reviewed_by
+            )
         else:
             insert = pg_insert(EntityRelationshipTable).values(
                 dataset_id=view.dataset_id,

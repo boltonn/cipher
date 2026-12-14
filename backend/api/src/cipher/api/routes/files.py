@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from io import BytesIO
 from typing import Annotated
 
 from clir.api.deps import TextEmbeddingModelDep
@@ -25,7 +24,7 @@ from cipher.api.deps.postgres import (
     FileDatastoreDep,
 )
 from cipher.api.settings import Settings as ApiSettings
-from cipher.api.utils import download_uri, file_response
+from cipher.api.utils import download_uri, file_response, resized_image_response
 from cipher.datastores.base.file import FileRepository
 from cipher.orchestration.quoted_copies import QuotingEmail, linked_by_quotes, quoting_email
 from cipher.schemas._base.base import BaseModel
@@ -246,34 +245,14 @@ async def preview_image_file(
     Works for any image `File` -- no `Image` pipeline row required -- so the map
     and file viewer can show a live preview immediately after ingestion.
     """
-    from PIL import Image, ImageOps
-
-    try:
-        from pillow_heif import register_heif_opener
-
-        register_heif_opener()
-    except ImportError:  # pragma: no cover - HEIC just won't decode
-        pass
-
     file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
         raise HTTPException(status_code=404, detail=f"File not found: {id}")
     if file.filetype_group != "image":
         raise HTTPException(status_code=415, detail=f"Not an image file: {file.filetype}")
-
-    try:
-        img = Image.open(BytesIO(download_uri(file.uri)))
-        img = ImageOps.exif_transpose(img).convert("RGB")
-        img.thumbnail((max_dim, max_dim))
-        buf = BytesIO()
-        img.save(buf, format="JPEG", quality=85)
-    except Exception as exc:  # noqa: BLE001 - surface any decode failure as 415
-        raise HTTPException(status_code=415, detail=f"Could not decode image: {exc}") from exc
-
-    return Response(
-        content=buf.getvalue(),
-        media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400"},
+    data = await run_in_threadpool(download_uri, file.uri)
+    return await run_in_threadpool(
+        resized_image_response, data, max_side=max_dim, cache_control="public, max-age=86400"
     )
 
 
@@ -426,9 +405,9 @@ async def get_file_image(
 class FileText(BaseModel):
     """A file's extracted text plus how many search chunks it was indexed into."""
 
-    extracted_text_id: str
-    text: str
-    chunk_count: int
+    extracted_text_id: str = Field(description="The extracted_text row this text is stored in")
+    text: str = Field(description="The file's full extracted text")
+    chunk_count: int = Field(description="How many search chunks the text was indexed into")
     image_pages: list[int] = Field(default=[], description="Pages with no usable text layer (scanned)")
     ocr_pages: list[int] = Field(default=[], description="Pages whose text came from OCR")
     ocr_model: str | None = Field(default=None, description="OCR engine/model that produced `ocr_pages`")

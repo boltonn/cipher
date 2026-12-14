@@ -10,8 +10,12 @@ classifiers = [
   "Programming Language :: Python",
 ]
 dependencies = [
+  "cipher-places",
   "pydantic>=2",
 ]
+
+[tool.uv.sources]
+cipher-places = { workspace = true }
 
 [build-system]
 requires = [ "hatchling" ]

@@ -10,20 +10,23 @@ import { TriangleAlert } from "lucide-react";
 export interface MergeChoices {
   dateOfBirth?: string;
   sex?: SexType;
+  placeOfBirth?: string;
 }
 
 type ChoiceField = keyof MergeChoices;
-type MergingPerson = Pick<Person, "id" | "name" | "dateOfBirth" | "sex">;
+type MergingPerson = Pick<Person, "id" | "name" | "dateOfBirth" | "sex" | "placeOfBirth">;
 
 const FIELD_LABELS: Record<ChoiceField, string> = {
   dateOfBirth: "Date of birth",
   sex: "Sex",
+  placeOfBirth: "Place of birth",
 };
 
 function valueLabel(field: ChoiceField, value: string): string {
   if (field === "dateOfBirth") {
     return formatCalendarDate(value);
   }
+  if (field === "placeOfBirth") return value;
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
@@ -57,7 +60,7 @@ export function choicesComplete(people: MergingPerson[], choices: MergeChoices):
 
 /**
  * Asks which value to keep when the people being merged disagree on a one-value field
- * (date of birth, sex). Renders nothing when they agree.
+ * (date of birth, sex, place of birth). Renders nothing when they agree.
  */
 export function MergeConflictChoices({
   people,

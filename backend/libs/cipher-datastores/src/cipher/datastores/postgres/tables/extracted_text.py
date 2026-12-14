@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -53,9 +53,11 @@ class ExtractedTextTable(Base):
     metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
     prechunked: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
-    date_created: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    date_created: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
     date_last_updated: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)
     )
     # An analyst drew, relabelled, or deleted a mention in this text: its mentions are retraining material.
     is_mentions_corrected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

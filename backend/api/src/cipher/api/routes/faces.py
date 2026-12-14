@@ -2,7 +2,10 @@ from io import BytesIO
 from typing import Annotated
 
 from face.api.deps import FaceModelDep, model_lifespan
+from face.utils.align import landmarks_turn
+from face.utils.detection import open_upright
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from PIL import Image as PILImage
 from pydantic import Field
 
@@ -16,7 +19,7 @@ from cipher.api.deps.postgres import (
     FileDatastoreDep,
     GraphDatastoreDep,
 )
-from cipher.api.utils import download_uri
+from cipher.api.utils import download_uri, resized_image_response
 from cipher.datastores.base.file import FileRepository
 from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
 from cipher.schemas._base.base import BaseModel
@@ -248,15 +251,15 @@ async def download_face_source_image(
     uri_info = await datastore.get_face_uri(face_id=id)
     if uri_info is None:
         raise HTTPException(status_code=404, detail=f"Face not found: {id}")
-    file_bytes = download_uri(uri_info.uri)
+    file_bytes = await run_in_threadpool(download_uri, uri_info.uri)
     if max_side is None:
         return Response(content=file_bytes, media_type=uri_info.mime_type)
-    img = PILImage.open(BytesIO(file_bytes))
-    if max(img.size) <= max_side:
-        return Response(content=file_bytes, media_type=uri_info.mime_type, headers=_THUMBNAIL_CACHE_HEADERS)
-    img = img.convert("RGB")
-    img.thumbnail((max_side, max_side))
-    return _jpeg_response(img, quality=85)
+    return await run_in_threadpool(
+        resized_image_response,
+        file_bytes,
+        max_side=max_side,
+        cache_control=_THUMBNAIL_CACHE_HEADERS["Cache-Control"],
+    )
 
 
 @router.get("/{id}/thumbnail", summary="Small JPEG crop of just the face", dependencies=[FaceAccess])
@@ -279,8 +282,11 @@ async def get_face_thumbnail(
     if uri_info is None:
         raise HTTPException(status_code=404, detail=f"Face source image not found: {id}")
 
-    img = PILImage.open(BytesIO(download_uri(uri_info.uri))).convert("RGB")
+    img = open_upright(download_uri(uri_info.uri))
     face_img = img.crop(_padded_pixel_crop(face.bounding_box, img.width, img.height))
+    landmarks = [landmark.model_dump() for landmark in face.landmarks]
+    if turn := landmarks_turn(landmarks, width=img.width, height=img.height):
+        face_img = face_img.rotate(turn, expand=True)
     face_img.thumbnail((size, size))
     return _jpeg_response(face_img, quality=80)
 
@@ -331,7 +337,7 @@ async def detect_faces_in_upload(file: UploadFile, model: FaceModelDep):
     before committing to it, when more than one face is found.
     """
     img_bytes = await file.read()
-    img = PILImage.open(BytesIO(img_bytes)).convert("RGB")
+    img = open_upright(img_bytes)
     annotations = await model.infer_async(img)
 
     detected = []
@@ -379,7 +385,7 @@ async def similarity_search_faces_by_upload(
     """Detect the most prominent face in an uploaded photo and find similar faces."""
     params.datasets = access.scope(params.datasets)
     img_bytes = await file.read()
-    img = PILImage.open(BytesIO(img_bytes)).convert("RGB")
+    img = open_upright(img_bytes)
     annotations = await model.infer_async(img)
     if not annotations:
         raise HTTPException(status_code=404, detail="No face detected in uploaded image")

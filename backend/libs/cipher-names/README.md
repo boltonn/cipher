@@ -15,9 +15,10 @@ design.
 | `phonetic` | `phonetic_key()` — Metaphone-style key over the transliterated tokens |
 | `nicknames` | `canonical_forms()` — hypocorism → formal given names (`Bob` → `Robert`) |
 | `culture` | `Culture` enum + `infer_culture()` from region / language / script |
-| `parse` | `ParsedName` + `parse_name()` — culture-aware given/surname/patronymic/particles split |
+| `parse` | `ParsedName` + `parse_name()` — culture-aware given/surname/patronymic/particles split; generational suffixes and credentials (`CPCU`, `PhD`) split off |
 | `compare` | `compare_names()` — ordinal match level + per-component detail + a reason string |
 | `keys` | `blocking_keys()` — the set of keys entity resolution blocks on |
+| `merge` | `merge_rule()` — the stated rule that makes two names one entity without review (or None); `same_person()` — names that can be one person |
 
 ## Install
 

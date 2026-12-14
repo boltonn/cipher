@@ -1,8 +1,12 @@
+import asyncio
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from loguru import logger
+from upath import UPath
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdDep, invalidate_access
 from cipher.api.deps.authentication import AdminOnly, CurrentUserDep
@@ -24,8 +28,10 @@ from cipher.api.deps.postgres import (
     UserDatastoreDep,
     end_transactions,
 )
+from cipher.api.routes.runs import plan_step_rows
 from cipher.api.services.enrichment_estimator import build_dataset_estimates
 from cipher.api.services.search_assist import brief as write_brief
+from cipher.api.settings import Settings
 from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.ingestion.dataset import (
     Dataset,
@@ -37,6 +43,7 @@ from cipher.schemas.ingestion.dataset import (
     DatasetStatsRequest,
     DatasetStatsResponse,
     DatasetUpdate,
+    DatasetUploadResult,
     DeckCreate,
     PaginatedDatasetsResponse,
 )
@@ -58,9 +65,12 @@ from cipher.schemas.ingestion.estimation import (
     total_estimate_seconds,
 )
 from cipher.schemas.ingestion.file import FileBrowserRequest, FileBrowserResponse
+from cipher.schemas.ingestion.run_plan import STAGING_RUN, PlanStep
 from cipher.schemas.ingestion.user import User
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.global_search import DatasetBrief
+from cipher.utils.uri import is_local, local_path, to_uri
+from cipher.utils.version import code_version
 
 router = APIRouter(
     prefix="/datasets",
@@ -94,6 +104,63 @@ async def create_deck(
     await users.grant_dataset_access(user_id=user.id, dataset_ids=[created.id])
     invalidate_access(user_id=user.id)
     return created
+
+
+settings = Settings()
+
+
+@router.post("/uploads", summary="Create a dataset from uploaded files", response_model=DatasetUploadResult)
+async def upload_dataset(
+    files: list[UploadFile],
+    user: CurrentUserDep,
+    datastore: DatasetDatastoreDep,
+    users: UserDatastoreDep,
+    runs: EnrichmentRunDatastoreDep,
+    name: Annotated[str, Form(min_length=1, max_length=255)],
+    description: Annotated[str | None, Form()] = None,
+) -> DatasetUploadResult:
+    """Store the files under `UPLOADS_URI/<dataset id>/`, make you the dataset's first member, and queue staging.
+
+    Staging only loads and types the files; an admin queues the analytics on the dataset's processing page.
+    """
+    total = sum(file.size or 0 for file in files)
+    if total > settings.max_upload_gib * 1024**3:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Uploads hold at most {settings.max_upload_gib:g} GiB; stage bigger ones from disk.",
+        )
+    if await datastore.get_by_name(name) is not None:
+        raise EntityAlreadyExistsError("Dataset", "name", name)
+    created = await datastore.add_dataset(DatasetCreate(name=name, description=description))
+    folder = to_uri(settings.uploads_uri) / created.id
+    await asyncio.to_thread(_store_uploads, files, folder=folder)
+    await users.grant_dataset_access(user_id=user.id, dataset_ids=[created.id])
+    invalidate_access(user_id=user.id)
+    uri = str(local_path(folder)) if is_local(folder) else f"{str(folder).rstrip('/')}/"
+    plan_id = await runs.create_plan(
+        dataset_id=created.id,
+        steps=plan_step_rows([PlanStep(step_type=STAGING_RUN, parameters={"uri": uri})]),
+        note="Uploaded files",
+        queued_by=user.id,
+        approved_on=code_version(),
+    )
+    return DatasetUploadResult(dataset=created, file_count=len(files), uri=uri, plan_id=plan_id)
+
+
+def _store_uploads(files: list[UploadFile], *, folder: UPath) -> None:
+    """Write each upload under `folder` by its own name (`name (2).ext` when two share one)."""
+    if is_local(folder):
+        local_path(folder).mkdir(parents=True, exist_ok=True)
+    taken: set[str] = set()
+    for file in files:
+        original = Path(file.filename or "unnamed").name or "unnamed"
+        stored, copy = original, 1
+        while stored in taken:
+            copy += 1
+            stored = f"{Path(original).stem} ({copy}){Path(original).suffix}"
+        taken.add(stored)
+        with (folder / stored).open("wb") as out:
+            shutil.copyfileobj(file.file, out, length=1 << 20)
 
 
 # Briefs for multi-dataset selections (in memory, lost on restart); a single dataset's is saved on its profile row.

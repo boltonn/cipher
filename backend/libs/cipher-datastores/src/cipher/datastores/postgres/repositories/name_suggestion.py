@@ -23,6 +23,7 @@ from cipher.datastores.base.name_suggestion import (
     assemble_suggestions,
     entity_summary,
     recipient_as_person,
+    rows_for_units,
     suggestion_lookups,
 )
 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
@@ -139,14 +140,21 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
         if not rows:
             return []
         rows = [recipient_as_person(dict(r)) for r in rows]
-        names, file_ids, entity_ids = suggestion_lookups(rows)
         guesses = {
             (g.dataset_id, g.normalized_value, g.entity_type): (
                 entity_summary(g.id, g.entity_type, g.display_name, g.is_verified),
                 g.similarity_score,
             )
-            for g in (await self.session.execute(_GUESSES, {"names": names})).all()
+            for g in (
+                await self.session.execute(
+                    _GUESSES, {"names": sorted({r["t_nv"] for r in rows} | {r["s_nv"] for r in rows})}
+                )
+            ).all()
         }
+        rows = rows_for_units(rows, guesses=guesses, unit_ids=unit_ids)
+        if not rows:
+            return []
+        names, file_ids, entity_ids = suggestion_lookups(rows)
         unresolved = {
             (d, nv): n for d, nv, n in (await self.session.execute(_UNRESOLVED_COUNTS, {"names": names})).all()
         }
@@ -208,7 +216,7 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
         source_id, target_id = settled
 
         if decision.relationship_type == RelationshipType.SUB_ORG_OF:
-            await entities.set_organization_parent(source_id, target_id)
+            await entities.set_organization_parent(source_id, target_id, reviewed_by=reviewed_by)
         else:
             insert = pg_insert(EntityRelationshipTable).values(
                 dataset_id=decision.dataset_id,

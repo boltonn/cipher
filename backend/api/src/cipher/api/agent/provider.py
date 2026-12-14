@@ -18,13 +18,13 @@ __all__ = ["LOCAL_LLM_BASE_URL", "AVAILABLE_MODELS", "resolve_llm_settings", "bu
 AVAILABLE_MODELS: tuple[ModelOption, ...] = (
     ModelOption(id="openai:gpt-4o-mini", provider=LLMProvider.OPENAI, label="GPT-4o Mini", has_key=False),
     ModelOption(id="openai:gpt-4o", provider=LLMProvider.OPENAI, label="GPT-4o", has_key=False),
+    ModelOption(id="anthropic:claude-opus-5-5", provider=LLMProvider.ANTHROPIC, label="Claude Opus 5.5", has_key=False),
     ModelOption(
-        id="anthropic:claude-haiku-4-5-20251001",
-        provider=LLMProvider.ANTHROPIC,
-        label="Claude Haiku",
-        has_key=False,
+        id="anthropic:claude-sonnet-5-5", provider=LLMProvider.ANTHROPIC, label="Claude Sonnet 5.5", has_key=False
     ),
-    ModelOption(id="anthropic:claude-sonnet-4-5", provider=LLMProvider.ANTHROPIC, label="Claude Sonnet", has_key=False),
+    ModelOption(
+        id="anthropic:claude-haiku-5-5", provider=LLMProvider.ANTHROPIC, label="Claude Haiku 5.5", has_key=False
+    ),
     ModelOption(id="google:gemini-2.5-flash", provider=LLMProvider.GOOGLE, label="Gemini 2.5 Flash", has_key=False),
     ModelOption(
         id="google:gemini-2.5-flash-lite",
@@ -51,6 +51,10 @@ LOCAL_AGENT_SETTINGS = ModelSettings(
         "chat_template_kwargs": {"enable_thinking": True, "preserve_thinking": False},
     },
 )
+
+
+# pyvllm `llm` serves Gemma with `--max-model-len 24576`.
+LOCAL_CONTEXT_WINDOW = 24_576
 
 
 class BufferedStreamModel(WrapperModel):
@@ -110,7 +114,12 @@ def build_model(settings: LLMSettings) -> Model:
                 base_url=settings.base_url or LOCAL_LLM_BASE_URL, api_key=settings.api_key or "local"
             )
             return BufferedStreamModel(
-                OpenAIChatModel(settings.model, provider=provider, settings=LOCAL_AGENT_SETTINGS)
+                OpenAIChatModel(
+                    settings.model,
+                    provider=provider,
+                    settings=LOCAL_AGENT_SETTINGS,
+                    profile={"context_window": LOCAL_CONTEXT_WINDOW},
+                )
             )
         elif settings.base_url:
             provider = OpenAIProvider(api_key=settings.api_key, base_url=settings.base_url)
@@ -118,14 +127,15 @@ def build_model(settings: LLMSettings) -> Model:
             provider = OpenAIProvider(api_key=settings.api_key)
         return OpenAIChatModel(settings.model, provider=provider)
     if settings.provider == LLMProvider.ANTHROPIC:
-        from pydantic_ai.models.anthropic import AnthropicModel
+        from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
         from pydantic_ai.providers.anthropic import AnthropicProvider
 
         if settings.base_url:
             provider = AnthropicProvider(api_key=settings.api_key, base_url=settings.base_url)
         else:
             provider = AnthropicProvider(api_key=settings.api_key)
-        return AnthropicModel(settings.model, provider=provider)
+        # Attached files are resent with every turn: cache the conversation so a long document is paid for once.
+        return AnthropicModel(settings.model, provider=provider, settings=AnthropicModelSettings(anthropic_cache=True))
     if settings.provider == LLMProvider.GOOGLE:
         from pydantic_ai.models.google import GoogleModel
         from pydantic_ai.providers.google import GoogleProvider

@@ -18,10 +18,23 @@ from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.location import LocationTable
-from cipher.datastores.postgres.tables.tag import TagTable
+from cipher.datastores.postgres.tables.tag import TagDefinitionTable, TagTable
 from cipher.datastores.postgres.tables.user import UserTable
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas.interaction.tag import TagPublic, TagSource, TagSourceType, TagStats, TagTargetType
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError
+from cipher.schemas.ingestion.enrichment import EnrichmentType
+from cipher.schemas.interaction.tag import (
+    BUILT_IN_TAGS,
+    TAG_STEPS,
+    TagDefinition,
+    TagDefinitionCreate,
+    TagPublic,
+    TagSource,
+    TagSourceType,
+    TagStats,
+    TagStepStatus,
+    TagTargetType,
+)
 
 # Per target: the latest label per tag split into positive / negative lists, and the latest score per tag.
 PROJECTION_CTE = """
@@ -62,6 +75,12 @@ PROJECTION_UPDATES: dict[TagTargetType, list[str]] = {
     TagTargetType.EVENT: ["UPDATE event t SET tags = p.tags FROM proj p WHERE t.id = p.id"],
 }
 
+
+# Per step a tag can queue: an `EXISTS` body (over `file f`) true when the step already found something there.
+_ALREADY_FOUND: dict[EnrichmentType, str] = {
+    EnrichmentType.IDENTITY_DOCUMENT: "SELECT 1 FROM identity_document d "
+    "WHERE d.sha256 = f.sha256 AND d.dataset_id = f.dataset_id",
+}
 
 _INSERT_CHUNK = 4000  # rows x 7 columns per INSERT
 
@@ -117,8 +136,115 @@ class PostgresTagRepository(TagRepository):
                 )
             )
         await self.refresh(target_type=target_type, target_ids=target_ids)
+        step = TAG_STEPS.get((target_type, tag))
+        if step and label == ModelTagType.POSITIVE and source.type == TagSourceType.USER:
+            await self.queue_step(step=step, sha256s=target_ids)
         if commit:
             await self.session.commit()
+
+    async def queue_step(self, *, step: EnrichmentType, sha256s: list[str]) -> int:
+        """Queue `step` for every copy of this content it found nothing on yet (an analyst's label). Caller commits."""
+        from cipher.datastores.postgres.repositories.enrichment import PostgresEnrichmentRepository
+
+        found = _ALREADY_FOUND.get(step)
+        rows = await self.session.execute(
+            text(
+                "SELECT f.id FROM file f WHERE f.sha256 = ANY(:sha256s)"
+                + (f" AND NOT EXISTS ({found})" if found else "")
+            ),
+            {"sha256s": list(sha256s)},
+        )
+        file_ids = list(rows.scalars())
+        return await PostgresEnrichmentRepository(session=self.session).requeue(file_ids, step, create_missing=True)
+
+    async def step_status(
+        self, *, target_type: TagTargetType, target_id: str, dataset_ids: list[str] | None = None
+    ) -> list[TagStepStatus]:
+        """For each tag on this content that starts a step: copies waiting for it and copies already done."""
+        if target_type != TagTargetType.CONTENT:
+            return []
+        tags = set(await self._positive_tags(target_type=target_type, target_id=target_id))
+        statuses = []
+        for (kind, tag), step in TAG_STEPS.items():
+            if kind != target_type or tag not in tags:
+                continue
+            found = _ALREADY_FOUND.get(step, "SELECT 1 WHERE false")
+            row = (
+                await self.session.execute(
+                    text(
+                        f"""SELECT count(*) FILTER (WHERE e.status = 'PENDING' AND NOT EXISTS ({found})),
+                                   count(*) FILTER (WHERE EXISTS ({found}))
+                            FROM file f LEFT JOIN enrichment e ON e.enrichable_type = 'FILE'
+                                 AND e.enrichable_id = f.id AND e.enrichment_type = :step
+                            WHERE f.sha256 = :sha256
+                              AND (cast(:dataset_ids AS text[]) IS NULL OR f.dataset_id = ANY(:dataset_ids))"""
+                    ),
+                    {"step": step.name, "sha256": target_id, "dataset_ids": dataset_ids},
+                )
+            ).one()
+            statuses.append(TagStepStatus(tag=tag, step=step, pending=row[0], found=row[1]))
+        return statuses
+
+    async def definitions(self, *, target_type: TagTargetType) -> list[TagDefinition]:
+        """The vocabulary for a kind of target: built-in tags, analysts' described tags, then other names in use."""
+        counts = dict(
+            (
+                await self.session.execute(
+                    select(TagTable.tag, func.count(func.distinct(TagTable.target_id)))
+                    .where(TagTable.target_type == target_type)
+                    .group_by(TagTable.tag)
+                )
+            )
+            .tuples()
+            .all()
+        )
+        described = (
+            await self.session.scalars(select(TagDefinitionTable).where(TagDefinitionTable.target_type == target_type))
+        ).all()
+        definitions = {
+            tag.name: tag.model_copy(update={"count": counts.get(tag.name, 0)})
+            for tag in BUILT_IN_TAGS
+            if tag.target_type == target_type
+        }
+        for row in described:
+            definitions.setdefault(
+                row.name,
+                TagDefinition(
+                    name=row.name, target_type=target_type, description=row.description, count=counts.get(row.name, 0)
+                ),
+            )
+        for name, count in counts.items():
+            definitions.setdefault(name, TagDefinition(name=name, target_type=target_type, count=count))
+        return sorted(definitions.values(), key=lambda tag: (-tag.count, tag.name))
+
+    async def define(self, definition: TagDefinitionCreate, *, user_id: str) -> TagDefinition:
+        """Add a described tag; 409 (`EntityAlreadyExistsError`) when the name is taken, ignoring case."""
+        name = definition.name.strip()
+        taken = {tag.name.lower() for tag in BUILT_IN_TAGS if tag.target_type == definition.target_type}
+        if name.lower() in taken or await self.session.scalar(
+            select(TagDefinitionTable.id).where(
+                TagDefinitionTable.target_type == definition.target_type,
+                func.lower(TagDefinitionTable.name) == name.lower(),
+            )
+        ):
+            raise EntityAlreadyExistsError("tag", "name", name)
+        self.session.add(
+            TagDefinitionTable(
+                target_type=definition.target_type,
+                name=name,
+                description=definition.description.strip(),
+                created_by=user_id,
+            )
+        )
+        await self.session.commit()
+        count = await self.session.scalar(
+            select(func.count(func.distinct(TagTable.target_id))).where(
+                TagTable.target_type == definition.target_type, TagTable.tag == name
+            )
+        )
+        return TagDefinition(
+            name=name, target_type=definition.target_type, description=definition.description.strip(), count=count or 0
+        )
 
     async def score(self, *, target_type: TagTargetType, tag: str, scores: dict[str, float], model: str) -> None:
         """Record a model's confidence that `tag` applies, keyed by target id."""

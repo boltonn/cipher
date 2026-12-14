@@ -11,6 +11,8 @@ from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import ModelTagType
+from cipher.schemas.graph.event import EVENT_FILE_TAG
+from cipher.schemas.ingestion.enrichment import EnrichmentType
 
 
 class TagTargetType(StrEnum):
@@ -57,15 +59,15 @@ class TagSource(BaseModel):
 class Tag(BaseModel):
     """One source's decision about one tag on one target."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     target_type: TagTargetType
     target_id: str = Field(description="sha256 for content; the entity / event id otherwise")
-    tag: str
+    tag: str = Field(description="The tag's label")
     label: ModelTagType | None = Field(default=None, description="positive / negative; null for a score only")
     score: float | None = Field(default=None, ge=0, le=1, description="A model's confidence the tag applies")
     source_type: TagSourceType
     source_name: str = Field(description="User id for a user; model name/version for a model")
-    date_updated: datetime
+    date_updated: datetime = Field(description="When the record was last changed")
 
 
 class TagLabelAuthorsRequest(BaseModel):
@@ -73,7 +75,7 @@ class TagLabelAuthorsRequest(BaseModel):
 
     target_type: TagTargetType
     target_ids: list[str] = Field(min_length=1, max_length=10_000)
-    tag: str = Field(min_length=1)
+    tag: str = Field(min_length=1, description="The tag's label")
 
 
 class TagPublic(Tag):
@@ -85,7 +87,7 @@ class TagPublic(Tag):
 class TagStats(BaseModel):
     """How one tag is used on one kind of target: analyst labels, model output, and your share."""
 
-    tag: str
+    tag: str = Field(description="The tag's label")
     target_type: TagTargetType
     labelled: int = Field(description="Targets an analyst labelled with the tag")
     rejected: int = Field(description="Targets an analyst said are not the tag")
@@ -97,8 +99,68 @@ class TagStats(BaseModel):
 class TagTrainingReadiness(BaseModel):
     """Whether an image tag has enough analyst labels to train its classifier head."""
 
-    tag: str
+    tag: str = Field(description="The tag's label")
     positives: int = Field(description="Images an analyst labelled with the tag")
     negatives: int = Field(description="Images an analyst said are not the tag (hard negatives)")
     min_positives: int = Field(description="Positives a head needs before training includes the tag")
     is_ready: bool
+
+
+HAS_TEXT_TAG = "has_text"
+IDENTITY_DOCUMENT_TAG = "identity_document"
+
+
+class TagDefinitionCreate(BaseModel):
+    """A new tag for the shared vocabulary: its name and what it means."""
+
+    name: str = Field(min_length=1, max_length=64)
+    target_type: TagTargetType
+    description: str = Field(min_length=1, max_length=500)
+
+
+class TagDefinition(BaseModel):
+    """A tag in the vocabulary of one kind of target: what it means, how much it is used, what it starts."""
+
+    name: str
+    target_type: TagTargetType
+    description: str | None = Field(default=None, description="What the tag means; null for an undescribed tag")
+    step: EnrichmentType | None = Field(default=None, description="The step a user's label queues for the content")
+    is_built_in: bool = Field(default=False, description="Defined in code (models write it or a step reads it)")
+    count: int = Field(default=0, description="Targets tagged or scored with it")
+
+
+class TagStepStatus(BaseModel):
+    """Where a tag's step stands on one piece of content, read after an analyst labels it."""
+
+    tag: str
+    step: EnrichmentType
+    pending: int = Field(description="Copies of the content waiting for the step")
+    found: int = Field(description="Copies where the step already found something (nothing to queue)")
+
+
+BUILT_IN_TAGS: tuple[TagDefinition, ...] = (
+    TagDefinition(
+        name=IDENTITY_DOCUMENT_TAG,
+        target_type=TagTargetType.CONTENT,
+        description="A passport, national ID card, driving licence, visa or residence permit. "
+        "Labelling a file queues identity document reading for it.",
+        step=EnrichmentType.IDENTITY_DOCUMENT,
+        is_built_in=True,
+    ),
+    TagDefinition(
+        name=HAS_TEXT_TAG,
+        target_type=TagTargetType.CONTENT,
+        description="An image with text worth reading by OCR.",
+        is_built_in=True,
+    ),
+    TagDefinition(
+        name=EVENT_FILE_TAG,
+        target_type=TagTargetType.CONTENT,
+        description="Text about an event someone takes part in (a meeting, trip, booking, gathering).",
+        is_built_in=True,
+    ),
+)
+TAG_STEPS: dict[tuple[TagTargetType, str], EnrichmentType] = {
+    (tag.target_type, tag.name): tag.step for tag in BUILT_IN_TAGS if tag.step
+}
+"""Steps a user's positive label queues for the labelled content (e.g. `identity_document`)."""

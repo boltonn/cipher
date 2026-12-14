@@ -48,6 +48,7 @@ from cipher.schemas.content.extraction import (
 )
 from cipher.schemas.content.layout import PageBlock
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
+from cipher.schemas.interaction.tag import HAS_TEXT_TAG
 from cipher.utils.uri import local_copy
 
 if TYPE_CHECKING:
@@ -76,7 +77,6 @@ DEFAULT_CLIP_NEGATIVE_TAGS = (
     "a photo of a building",
     "a photo of an object",
 )
-HAS_TEXT_TAG = "has_text"
 # Enrichments that read `ExtractedText.content` and append rows (not idempotent per file).
 _TEXT_CONSUMERS = (
     EnrichmentType.SELECTOR_EXTRACTION,

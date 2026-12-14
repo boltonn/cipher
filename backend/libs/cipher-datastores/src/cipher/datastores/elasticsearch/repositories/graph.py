@@ -126,7 +126,6 @@ class ElasticsearchGraphRepository(GraphRepository):
         min_weight: float = 0,
         roll_up: bool = False,
         unrolled_ids: list[str] | None = None,
-        include_events: bool = True,
         hide_role_addresses: bool = False,
     ) -> GraphResponse: ...
 

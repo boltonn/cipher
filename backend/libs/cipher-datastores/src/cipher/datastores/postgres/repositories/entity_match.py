@@ -24,6 +24,7 @@ from cipher.schemas.graph.entity_match import (
     PaginatedEntityMatchesResponse,
     PaginatedEntityMatchGroupsResponse,
 )
+from cipher.schemas.ingestion.enrichment import MergeRuleCount
 
 
 class PostgresEntityMatchRepository(EntityMatchRepository):
@@ -169,26 +170,51 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         await self.session.commit()
 
     async def rejected_merge_targets(
-        self, *, dataset_id: str, provisional_entity_id: str, normalized_name: str
+        self, *, dataset_id: str, normalized_name: str, provisional_entity_id: str | None = None
     ) -> set[str]:
-        """Canonical ids an analyst already declined for this stub.
+        """Entity ids an analyst already declined for this name (and this auto-created entity, when given).
 
-        Either as a merge, or as a name-group match for the same name.
-        `dedupe-entities` skips these.
+        Either as a merge, or as a name-group match for the same name (an unmerged name group). A
+        suggestion the sweep closed because the name resolved elsewhere (`reconcile`) is not a decision
+        and blocks nothing.
         """
+        declined = [EntityMatchTable.normalized_value == normalized_name]
+        if provisional_entity_id is not None:
+            declined.append(EntityMatchTable.provisional_entity_id == provisional_entity_id)
         rows = (
             await self.session.execute(
                 select(EntityMatchTable.entity_id).where(
                     EntityMatchTable.dataset_id == dataset_id,
                     EntityMatchTable.status == EntityMatchStatus.REJECTED.value,
-                    or_(
-                        EntityMatchTable.provisional_entity_id == provisional_entity_id,
-                        EntityMatchTable.normalized_value == normalized_name,
-                    ),
+                    EntityMatchTable.decision_source.is_distinct_from(DecisionSource.RECONCILE.value),
+                    or_(*declined),
                 )
             )
         ).scalars()
         return set(rows)
+
+    async def merge_rule_counts(self, *, dataset_id: str) -> list[MergeRuleCount]:
+        """Per automatic-merge rule: name groups still merged by it, and those a person unmerged since."""
+        rule = EntityMatchTable.explanation["auto_rule"].astext
+        made_by_rule = and_(
+            EntityMatchTable.status == EntityMatchStatus.CONFIRMED.value,
+            EntityMatchTable.decision_source == DecisionSource.SYSTEM_AUTO.value,
+        )
+        undone = and_(
+            EntityMatchTable.status == EntityMatchStatus.REJECTED.value,
+            EntityMatchTable.decision_source == DecisionSource.ANALYST.value,
+        )
+        rows = await self.session.execute(
+            select(
+                rule.label("rule"),
+                func.count().filter(made_by_rule).label("merged"),
+                func.count().filter(undone).label("unmerged"),
+            )
+            .where(EntityMatchTable.dataset_id == dataset_id, rule.is_not(None), EntityMatchTable.mention_id.is_(None))
+            .group_by(rule)
+            .order_by(desc("merged"))
+        )
+        return [MergeRuleCount.model_validate(dict(r._mapping)) for r in rows if r.merged or r.unmerged]
 
     async def prune_merge_pending(
         self, *, dataset_id: str, provisional_entity_id: str, keep_entity_ids: set[str]
@@ -578,11 +604,13 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         await self.session.commit()
         return EntityMatch.model_validate(row)
 
-    async def unresolve_name_group(self, *, entity_id: str, normalized_value: str) -> int:
+    async def unresolve_name_group(self, *, entity_id: str, normalized_value: str, reviewed_by: str) -> int:
         """Send a name group resolved to an entity back to the Resolve queue. Returns mentions detached.
 
         Its mentions lose the entity, the group-level resolution that attached them returns to
-        pending, and siblings auto-rejected by that confirmation are reopened. Aliases are untouched.
+        pending, and siblings auto-rejected by that confirmation are reopened. A resolution the
+        system made by itself (an automatic merge) is rejected by `reviewed_by` instead, so the
+        name is never put back on this entity. Aliases are untouched.
         """
         detached = await self.session.execute(
             update(MentionTable)
@@ -600,13 +628,20 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             "reviewed_at": None,
             "decision_source": None,
         }
+        confirmed = and_(
+            group, EntityMatchTable.entity_id == entity_id, EntityMatchTable.status == EntityMatchStatus.CONFIRMED
+        )
         await self.session.execute(
             update(EntityMatchTable)
-            .where(
-                group, EntityMatchTable.entity_id == entity_id, EntityMatchTable.status == EntityMatchStatus.CONFIRMED
+            .where(confirmed, EntityMatchTable.decision_source == DecisionSource.SYSTEM_AUTO.value)
+            .values(
+                status=EntityMatchStatus.REJECTED,
+                reviewed_by=reviewed_by,
+                reviewed_at=datetime.now(UTC),
+                decision_source=DecisionSource.ANALYST.value,
             )
-            .values(**reopen)
         )
+        await self.session.execute(update(EntityMatchTable).where(confirmed).values(**reopen))
         await self.session.execute(
             update(EntityMatchTable)
             .where(group, EntityMatchTable.decision_source == DecisionSource.SIBLING_AUTO.value)

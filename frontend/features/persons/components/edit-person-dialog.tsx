@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { useUpdatePerson } from "@/features/persons/hooks/use-persons";
+import { CountrySelect } from "@/features/locations/components/country-select";
 import { Person, SexType } from "@/features/persons/types";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -39,6 +40,8 @@ function EditPersonForm({ person, onDone }: { person: Person; onDone: () => void
   const [name, setName] = useState(person.name ?? "");
   const [sex, setSex] = useState<SexType | undefined>(person.sex);
   const [dateOfBirth, setDateOfBirth] = useState<string | undefined>(person.dateOfBirth);
+  const [placeOfBirth, setPlaceOfBirth] = useState(person.placeOfBirth ?? "");
+  const [nationalities, setNationalities] = useState<string[]>(person.nationalities);
   const [notes, setNotes] = useState(person.notes ?? "");
   const [tags, setTags] = useState<string[]>(person.tags ?? []);
   const [isVerified, setIsVerified] = useState(person.isVerified);
@@ -50,6 +53,8 @@ function EditPersonForm({ person, onDone }: { person: Person; onDone: () => void
       name: name.trim() || undefined,
       sex,
       dateOfBirth,
+      placeOfBirth: placeOfBirth.trim() || null,
+      nationalities,
       notes: notes.trim() || undefined,
       tags,
       isVerified,
@@ -89,6 +94,36 @@ function EditPersonForm({ person, onDone }: { person: Person; onDone: () => void
           <div className="space-y-1.5">
             <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Date of birth</Label>
             <DatePicker value={dateOfBirth} onChange={setDateOfBirth} isCalendarDate />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label
+              htmlFor="edit-person-place-of-birth"
+              className="text-[11px] uppercase tracking-wide text-muted-foreground"
+            >
+              Place of birth
+            </Label>
+            <Input
+              id="edit-person-place-of-birth"
+              value={placeOfBirth}
+              onChange={(e) => setPlaceOfBirth(e.target.value)}
+              placeholder="As the document states it"
+              autoComplete="off"
+              className="bg-muted/40 border-border text-sm"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Nationalities</Label>
+            <CountrySelect
+              multiple
+              value={nationalities}
+              onChange={setNationalities}
+              placeholder="No nationality"
+              className="text-sm"
+            />
           </div>
         </div>
 

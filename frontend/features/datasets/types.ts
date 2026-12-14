@@ -56,6 +56,22 @@ export const DeckCreateSchema = z.object({
 
 export type DeckCreate = z.infer<typeof DeckCreateSchema>;
 
+/** A new dataset made from files uploaded in the browser. */
+export const DatasetUploadSchema = z.object({
+  name: z.string().min(1, "Name is required").max(255),
+  description: z.string().optional(),
+});
+
+export type DatasetUpload = z.infer<typeof DatasetUploadSchema>;
+
+/** Mirrors backend `DatasetUploadResult`: the files are stored and staging is queued. */
+export interface DatasetUploadResult {
+  dataset: Dataset;
+  fileCount: number;
+  uri: string;
+  planId: string;
+}
+
 export const DatasetUpdateSchema = z.object({
   name: z.string().min(1, "Name is required").optional(),
   description: z.string().optional(),
@@ -222,4 +238,12 @@ export interface SweepRun {
   durationSeconds?: number | null;
   errorMessage?: string | null;
   steps: SweepStep[];
+  /** Entity resolution only: each automatic-merge rule's name groups still merged vs. unmerged by a person */
+  mergeRules: MergeRuleCount[];
+}
+
+export interface MergeRuleCount {
+  rule: string;
+  merged: number;
+  unmerged: number;
 }

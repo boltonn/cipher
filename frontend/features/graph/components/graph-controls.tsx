@@ -398,8 +398,8 @@ export function GraphSidePanel({ tabs, active, onActiveChange, collapsed, onColl
 }
 
 /**
- * A number with − / + buttons. Clicks are batched: `onCommit` fires once the user pauses, and a
- * typed value commits on Enter or blur -- so a refetching filter isn't hit on every tick.
+ * A number with − / + buttons (or the Up / Down keys). Clicks and key presses are batched: `onCommit` fires once
+ * the user pauses, and a typed value commits on Enter or blur -- so a refetching filter isn't hit on every tick.
  */
 export function NumberStepper({
   value,
@@ -448,7 +448,13 @@ export function NumberStepper({
         inputMode="numeric"
         value={shown}
         onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
-        onKeyDown={(e) => e.key === "Enter" && commit(shown)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit(shown);
+          else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            step(e.key === "ArrowUp" ? 1 : -1);
+          }
+        }}
         onBlur={() => draft !== null && commit(shown)}
         className="w-10 border-x border-border bg-transparent text-center text-xs tabular-nums outline-none"
       />

@@ -79,4 +79,12 @@ class Settings(BaseServiceSettings):
         alias="TRANSLATION_CACHE_URI",
     )
 
+    uploads_uri: str = Field(
+        default="~/data/cipher/uploads",
+        description="Folder or bucket prefix (s3://...) where files uploaded as a new dataset are stored, one "
+        "folder per dataset; workers stage from there, so it must be one they can read",
+        alias="UPLOADS_URI",
+    )
+    max_upload_gib: float = Field(default=5, description="Most GiB one dataset upload may hold", alias="MAX_UPLOAD_GIB")
+
     model_config = SettingsConfigDict(env_file=".env", extra="allow")

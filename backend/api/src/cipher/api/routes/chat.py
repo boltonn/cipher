@@ -8,9 +8,10 @@ dependencies, and streams the run back.
 import json
 import traceback
 from collections.abc import AsyncIterator
+from typing import Annotated
 
 from clir.api.deps import TextEmbeddingModelDep
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Form, Header, HTTPException, UploadFile
 from pydantic_ai import DeferredToolRequests
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
@@ -27,12 +28,14 @@ from cipher.api.agent import (
     can_build,
     resolve_llm_settings,
 )
+from cipher.api.agent.attachments import attachment_reading, typed_attachment
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     EntityRepositoryDep,
     EventRepositoryDep,
     ExtractedTextRepositoryDep,
+    FaceRepositoryDep,
     FileRepositoryDep,
     GraphRepositoryDep,
     ImageRepositoryDep,
@@ -44,7 +47,7 @@ from cipher.api.deps.postgres import (
     EntityMatchDatastoreDep,
 )
 from cipher.api.settings import Settings
-from cipher.schemas.interaction.chat import ChatAutonomy, RelevanceJudgments
+from cipher.schemas.interaction.chat import AttachmentReading, ChatAutonomy, RelevanceJudgments
 from cipher.schemas.interaction.llm import AgentConfig, LLMProvider, ModelOption
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -92,6 +95,42 @@ def chat_config() -> AgentConfig:
     )
 
 
+# The browser sends each attachment again with every later message of the chat: keep them modest.
+MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
+
+
+@router.post("/attachments/preview", summary="What chat will read from a file", response_model=AttachmentReading)
+async def preview_attachment(
+    file: UploadFile, model: Annotated[str | None, Form(description="The chat's `provider:model`")] = None
+) -> AttachmentReading:
+    """Read a file the analyst is about to attach, so its chip can say what the model will get before it's sent.
+
+    Nothing is stored; the reading is cached by content, so the chat request that follows reuses it. How much of
+    it goes with the message depends on `model`'s context window.
+    """
+    data = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(
+            status_code=413, detail="Files over 15 MB can't be attached to a chat; add them as a dataset."
+        )
+    attachment = typed_attachment(
+        number=1,
+        name=file.filename or "unnamed",
+        media_type=file.content_type or "application/octet-stream",
+        data=data,
+    )
+    return await attachment_reading(attachment, context_window=_context_window(model))
+
+
+def _context_window(model_id: str | None) -> int | None:
+    """The picked model's context window (its profile only: no key needed, nothing is called)."""
+    llm_settings = resolve_llm_settings(settings.llm, model_id)
+    try:
+        return build_model(llm_settings.model_copy(update={"api_key": llm_settings.api_key or "unused"})).context_window
+    except Exception:  # noqa: BLE001 -- an unknown model just gets the default share
+        return None
+
+
 class _TracebackVercelAIEventStream(VercelAIEventStream):
     """Appends a full traceback to the error chunk instead of pydantic_ai's default `str(error)`."""
 
@@ -135,12 +174,14 @@ async def chat(
     graph: GraphRepositoryDep,
     extracted_text: ExtractedTextRepositoryDep,
     files: FileRepositoryDep,
+    faces: FaceRepositoryDep,
     x_api_key: str | None = Header(default=None),
 ) -> Response:
     """Stream a chat response, letting the agent call its tools to ground and cite its answer.
 
     The request body is the raw Vercel AI SDK payload (`model`, `datasetIds`,
-    messages). The server uses its own configured key (`LLM__*`) by default;
+    messages). Files attached to a message come inline as file parts; they stay with the chat
+    (`agent/attachments.py`) and are never added to a dataset. The server uses its own configured key (`LLM__*`) by default;
     `x_api_key`, when sent, overrides it for this request only.
 
     `autonomy` ("guided", the default, or "auto") sets how often the agent stops to ask, and
@@ -181,6 +222,10 @@ async def chat(
         files=files,
         autonomy=ChatAutonomy(body.get("autonomy") or ChatAutonomy.GUIDED),
         relevance=RelevanceJudgments.model_validate(body["relevance"]) if body.get("relevance") else None,
+        faces=faces,
+        face_model=getattr(request.app.state, "face_model", None),
+        # pyvllm's `llm` server takes one image per request (`--limit-mm-per-prompt`).
+        max_images=1 if llm_settings.provider == LLMProvider.LOCAL else None,
     )
 
     run_input = VercelAIAdapter.build_run_input(raw_body)

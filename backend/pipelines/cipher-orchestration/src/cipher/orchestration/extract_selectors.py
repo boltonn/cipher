@@ -38,7 +38,13 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.schemas.content.document import DocumentMetadata
-from cipher.schemas.content.email import RELAYED_SUFFIX, EmailAddress, EmailMetadata, split_relayed_name
+from cipher.schemas.content.email import (
+    RELAYED_SUFFIX,
+    EmailAddress,
+    EmailMetadata,
+    display_name_without_address,
+    split_relayed_name,
+)
 from cipher.schemas.content.text_correction import correction_filter
 from cipher.schemas.graph.location import LocationCreate
 from cipher.schemas.graph.mention import MentionCreate, MentionedType
@@ -223,7 +229,7 @@ async def _extract_email_selectors(
             )
         )
 
-        if name := (participant.name or "").strip():
+        if name := display_name_without_address(participant.name or ""):
             # A display name on an address is an actor name of unknown kind --
             # "Greg Wexley" and "Medium Daily Digest" are indistinguishable here.
             # Leave entity_type null so it lands in Review as an untyped name for
@@ -236,8 +242,6 @@ async def _extract_email_selectors(
             name_field_path = field_path
             if relayed := split_relayed_name(name, address=participant.value):
                 name, address, name_field_path = relayed[0], None, f"{field_path}{RELAYED_SUFFIX}"
-                if "@" in name:
-                    continue
             mentions.append(
                 MentionCreate(
                     dataset_id=dataset_id,

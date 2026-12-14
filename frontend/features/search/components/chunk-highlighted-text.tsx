@@ -2,6 +2,7 @@
 
 import { HighlightedText } from "@/components/ui/highlighted-text";
 import { useFileText } from "@/features/files/api";
+import ScrollIndex from "@/components/kokonutui/scroll-index";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import { useEffect, useRef } from "react";
@@ -59,6 +60,14 @@ export function ChunkHighlightedText({ fileId, chunk, terms, highlightChunk = tr
       : "bg-transparent"
   );
 
+  // Kokonut's Scroll Index: a tick on the rail per hit (each keyword mark and the passage), outside the passage
+  // only so its own marks don't tick twice; keyed so a new passage or new terms re-measure.
+  const railKey = `${chunk?.id ?? "all"}:${terms.join("|")}`;
+  const hitRail = {
+    selector: "pre mark:not(mark mark)",
+    className: "h-full rounded-none border-0 bg-transparent",
+  };
+
   // chunk offsets count code points; the text indexes UTF-16 (an emoji is two units)
   const offsets = textOffsets(data.text);
   const chunkStart = chunk ? offsets.toUtf16(chunk.startOffset) : -1;
@@ -70,11 +79,11 @@ export function ChunkHighlightedText({ fileId, chunk, terms, highlightChunk = tr
   // highlighting rather than truncating the view down to just that chunk.
   if (!chunk || matchIndex === -1) {
     return (
-      <div className="h-full overflow-auto p-6">
+      <ScrollIndex key={railKey} {...hitRail}>
         <pre className="whitespace-pre-wrap break-words font-mono text-[13px] leading-relaxed text-foreground">
           <HighlightedText text={data.text} terms={terms} />
         </pre>
-      </div>
+      </ScrollIndex>
     );
   }
 
@@ -83,7 +92,7 @@ export function ChunkHighlightedText({ fileId, chunk, terms, highlightChunk = tr
   const after = data.text.slice(matchIndex + chunk.text.length);
 
   return (
-    <div className="h-full overflow-auto p-6">
+    <ScrollIndex key={railKey} {...hitRail}>
       <pre className="whitespace-pre-wrap break-words font-mono text-[13px] leading-relaxed text-foreground">
         <HighlightedText text={before} terms={terms} />
         <mark key={chunk.id} ref={markRef} className={chunkMarkClassName}>
@@ -91,6 +100,6 @@ export function ChunkHighlightedText({ fileId, chunk, terms, highlightChunk = tr
         </mark>
         <HighlightedText text={after} terms={terms} />
       </pre>
-    </div>
+    </ScrollIndex>
   );
 }

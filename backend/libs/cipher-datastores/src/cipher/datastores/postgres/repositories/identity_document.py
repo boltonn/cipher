@@ -5,14 +5,17 @@ Pipeline writes go through `save`, which never overwrites a row an analyst corre
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, true, update
+from sqlalchemy import func, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.identity_document import IdentityDocumentTable
+from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.identity.identity_document import (
+    CONFLICT_FIELDS,
+    DocumentConflict,
     DocumentField,
     FieldSource,
     IdentityDocument,
@@ -81,9 +84,21 @@ class PostgresIdentityDocumentRepository:
             where.append(t.dataset_id.in_(params.dataset_ids))
         if params.person_id:
             where.append(t.person_id == params.person_id)
+        if params.sha256:
+            where.append(t.sha256 == params.sha256)
         if params.document_type:
             where.append(t.document_type == params.document_type)
         total = await self.session.scalar(select(func.count()).select_from(t).where(*where))
+        items = await self._public(
+            where, order_by=(t.date_created.desc(), t.id), limit=params.limit, offset=params.offset
+        )
+        return IdentityDocumentPage(items=items, total=total or 0)
+
+    async def _public(
+        self, where: list, *, order_by: tuple, limit: int | None = None, offset: int = 0
+    ) -> list[IdentityDocumentPublic]:
+        """Documents with a file holding each and the name of the person each names."""
+        t = IdentityDocumentTable
         a_file = (
             select(FileTable.id, FileTable.path)
             .where(FileTable.sha256 == t.sha256, FileTable.dataset_id == t.dataset_id)
@@ -97,17 +112,71 @@ class PostgresIdentityDocumentRepository:
             .outerjoin(a_file, true())
             .outerjoin(EntityTable, EntityTable.id == t.person_id)
             .where(*where)
-            .order_by(t.date_created.desc(), t.id)
-            .limit(params.limit)
-            .offset(params.offset)
+            .order_by(*order_by)
+            .limit(limit)
+            .offset(offset)
         )
-        items = [
+        return [
             IdentityDocumentPublic(
                 **_record(row).model_dump(), file_id=file_id, file_path=file_path, person_name=person_name
             )
             for row, file_id, file_path, person_name in rows
         ]
-        return IdentityDocumentPage(items=items, total=total or 0)
+
+    async def conflicts(self, *, dataset_ids: list[str] | None, person_id: str | None = None) -> list[DocumentConflict]:
+        """People whose documents disagree on a CONFLICT_FIELD, those whose portraits show one face first.
+
+        Specimens and rejected documents don't count. A correction that makes the documents agree, or a value stored on
+        the person (the analyst's choice), settles the field; the person drops off once every field is settled.
+        """
+        unsettled = [f"(count(DISTINCT d.{field}) > 1 AND bool_and(p.{field} IS NULL))" for field in CONFLICT_FIELDS]
+        disagreeing = " OR ".join(unsettled)
+        scope = "AND d.dataset_id = ANY(:dataset_ids)" if dataset_ids is not None else ""
+        person = "AND d.person_id = :person_id" if person_id else ""
+        rows = await self.session.execute(
+            text(
+                f"""WITH docs AS (
+                        SELECT d.* FROM identity_document d
+                        WHERE d.person_id IS NOT NULL AND d.date_rejected IS NULL AND NOT d.is_specimen {scope} {person}
+                    ), people AS (
+                        SELECT d.person_id, {", ".join(unsettled)}
+                        FROM docs d LEFT JOIN person p ON p.id = d.person_id
+                        GROUP BY d.person_id HAVING {disagreeing}
+                    )
+                    SELECT p.*, (
+                        SELECT min(1 - (fa.embedding <=> fb.embedding))
+                        FROM docs a JOIN docs b ON b.person_id = a.person_id AND a.face_id < b.face_id
+                        JOIN face fa ON fa.id = a.face_id JOIN face fb ON fb.id = b.face_id
+                        WHERE a.person_id = p.person_id
+                    ) AS similarity
+                    FROM people p"""
+            ),
+            {"dataset_ids": dataset_ids, "person_id": person_id},
+        )
+        found = {row[0]: row for row in rows.tuples().all()}
+        if not found:
+            return []
+        t = IdentityDocumentTable
+        where = [t.person_id.in_(found), t.date_rejected.is_(None), t.is_specimen.is_(False)]
+        if dataset_ids is not None:
+            where.append(t.dataset_id.in_(dataset_ids))
+        documents: dict[str, list[IdentityDocumentPublic]] = {}
+        for document in await self._public(where, order_by=(t.document_type, t.date_created)):
+            documents.setdefault(document.person_id, []).append(document)
+        conflicts = [
+            DocumentConflict(
+                person_id=person_id,
+                person_name=documents[person_id][0].person_name,
+                fields=[field for field, differs in zip(CONFLICT_FIELDS, row[1:-1], strict=True) if differs],
+                documents=documents[person_id],
+                portrait_similarity=row[-1],
+                is_same_face=None if row[-1] is None else row[-1] >= DEFAULT_FACE_SIMILARITY,
+            )
+            for person_id, row in found.items()
+        ]
+        return sorted(
+            conflicts, key=lambda c: (c.portrait_similarity is None, -(c.portrait_similarity or 0), c.person_name or "")
+        )
 
     async def get_public(self, document_id: str) -> IdentityDocumentPublic | None:
         """One document as the review list shows it."""

@@ -10,6 +10,8 @@ from cipher.orchestration.resolve_entities import (
     _keeper,
     _mention_scoring_input,
     _name_words,
+    _NameTags,
+    _person_spellings,
     _plan,
     _provenance_for_group,
     _unit_order,
@@ -155,8 +157,33 @@ def test_one_type_per_name():
     assert decide("harris", 2, 2) is None
     assert decide("harris", 2, 2, EntityType.PERSON) == EntityType.PERSON
     assert decide("greg wexley", 0, 0) is None
+    # a given name only says person when NER said so at least once
+    assert decide("kevin university", 0, 160) == EntityType.ORGANIZATION
+    # the key drops the legal form; a spelling keeps it
+    assert (
+        _decide_name_type(
+            "quillfield airways",
+            person=3,
+            organization=1,
+            verified=None,
+            given_names=given,
+            spellings=["Quillfield Airways", "Quillfield Airways, Inc"],
+        )
+        == EntityType.ORGANIZATION
+    )
     group = _group(normalized_value="harris", mention_ids=["m"] * 50, type_undecided=True)
     assert not _can_create(group, CFG)
+
+
+def test_given_names_learned_from_person_tags_only():
+    """An untyped sender name (`Varnley Outlet`) or an org-tagged one never teaches a given name."""
+    tags = [
+        _NameTags("greg wexley", ["Greg Wexley"], 5, 0),
+        _NameTags("varnley outlet", ["Varnley Outlet"], 0, 0),
+        _NameTags("osgrove university", ["Osgrove University"], 1, 90),
+    ]
+    assert _person_spellings(tags) == ["Greg Wexley"]
+    assert _name_words(_person_spellings(tags)).given == frozenset({"greg"})
 
 
 def test_function_words_are_not_names():

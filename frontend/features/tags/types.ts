@@ -55,3 +55,33 @@ export interface TagFilterValue {
   negativeTags?: string[];
   predictedTags?: string[];
 }
+
+/** A tag in the vocabulary of one kind of target (`TagDefinition`). */
+export interface TagDefinition {
+  name: string;
+  targetType: TagTargetType;
+  /** What the tag means; null for a name in use that nobody described. */
+  description: string | null;
+  /** The step an analyst's label queues for the content (e.g. `identityDocument`). */
+  step: string | null;
+  /** Defined in code: models write it or a step reads it. */
+  isBuiltIn: boolean;
+  /** Targets tagged or scored with it. */
+  count: number;
+}
+
+export interface TagDefinitionCreate {
+  name: string;
+  targetType: TagTargetType;
+  description: string;
+}
+
+/** Where a tag's step stands on one piece of content (`TagStepStatus`). */
+export interface TagStepStatus {
+  tag: string;
+  step: string;
+  /** Copies of the content waiting for the step. */
+  pending: number;
+  /** Copies where the step already found something (nothing to queue). */
+  found: number;
+}

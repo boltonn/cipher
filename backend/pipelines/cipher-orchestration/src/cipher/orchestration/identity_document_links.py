@@ -17,6 +17,8 @@ Runs in `resolve-entities`' links step (`resolution._links`), after selector lin
 4. **Documents meet their holders.** Each identity document records the person its name resolved to;
    the document's other name forms (native script, MRZ spelling) become aliases, and the largest
    unassigned face on the image becomes the person's portrait.
+5. **Swapped birth dates settle.** A model-read date of birth that is the same person's checked MRZ
+   date with day and month the other way round takes the MRZ order (`swap_transposed_birth_dates`).
 """
 
 from collections import defaultdict
@@ -32,15 +34,15 @@ from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.identity_document import IdentityDocumentTable
+from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.utils import normalize_name
-from cipher.names import fold, parse_name
-from cipher.orchestration.address_twins import same_person
+from cipher.names import fold, parse_name, same_person
 from cipher.orchestration.identity_document_records import EXTRACTOR, name_forms
 from cipher.schemas._base.common import Sex
 from cipher.schemas._base.exceptions import MergeConflictError
 from cipher.schemas.graph.ontology import ONTOLOGY, EntityType
-from cipher.schemas.identity.face import FaceAssignment, FaceAssignmentMethod
+from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY, FaceAssignment, FaceAssignmentMethod
 from cipher.schemas.identity.identity_document import IdentityDocument
 
 _PERSON_ATTRIBUTES = sorted(ONTOLOGY[EntityType.PERSON].mention_attributes - {"name"})
@@ -61,7 +63,8 @@ WHERE nm.dataset_id = :dataset_id AND am.dataset_id = :dataset_id
 _PERSON_CLAIMS = """
 SELECT m.entity_id, m.entity_attribute, array_agg(DISTINCT m.normalized_value) AS claimed
 FROM mention m JOIN entity e ON e.id = m.entity_id AND e.entity_type = 'PERSON'
-WHERE m.dataset_id = :dataset_id AND m.entity_attribute IN ('date_of_birth', 'sex')
+WHERE m.dataset_id = :dataset_id
+  AND m.entity_attribute IN ('date_of_birth', 'sex', 'place_of_birth', 'nationality')
   AND m.normalized_value IS NOT NULL
 GROUP BY m.entity_id, m.entity_attribute
 """
@@ -92,7 +95,11 @@ def _as_date(value: str) -> date | None:
 
 
 async def fill_person_attributes(session: AsyncSession, dataset_id: str) -> int:
-    """Fill an empty date of birth / sex when every claim on the person agrees. Returns people changed."""
+    """Fill a person's empty one-value fields from claims that agree. Returns people changed.
+
+    Date of birth, sex and place of birth only when every claim agrees; empty nationalities take every one
+    claimed (a person may hold two).
+    """
     claims: dict[str, dict[str, list[str]]] = defaultdict(dict)
     for entity_id, attribute, claimed in await session.execute(text(_PERSON_CLAIMS), {"dataset_id": dataset_id}):
         claims[entity_id][attribute] = claimed
@@ -103,12 +110,18 @@ async def fill_person_attributes(session: AsyncSession, dataset_id: str) -> int:
             continue
         dates = by_attribute.get("date_of_birth", [])
         sexes = by_attribute.get("sex", [])
-        before = (person.date_of_birth, person.sex)
+        places = by_attribute.get("place_of_birth", [])
+        nationalities = by_attribute.get("nationality", [])
+        before = (person.date_of_birth, person.sex, person.place_of_birth, list(person.nationalities or []))
         if person.date_of_birth is None and len(dates) == 1 and (value := _as_date(dates[0])):
             person.date_of_birth = value
         if person.sex is None and len(sexes) == 1 and sexes[0] in {s.value for s in Sex}:
             person.sex = Sex(sexes[0])
-        changed += (person.date_of_birth, person.sex) != before
+        if person.place_of_birth is None and len(places) == 1:
+            person.place_of_birth = places[0]
+        if not person.nationalities and nationalities:
+            person.nationalities = sorted(nationalities)
+        changed += (person.date_of_birth, person.sex, person.place_of_birth, list(person.nationalities or [])) != before
     await session.commit()
     return changed
 
@@ -139,6 +152,48 @@ def _names_agree(name: str, keeper_names: list[str], *, surname_words: frozenset
         same_person(name, other, surname_words=surname_words) or _drops_given_names(name, other)
         for other in keeper_names
     )
+
+
+_BIRTH_DATE_MATCHES = """
+SELECT e.id, e.display_name, e.aliases, p.sex
+FROM entity e JOIN person p ON p.id = e.person_id
+WHERE e.entity_type = 'PERSON' AND e.id != :person_id AND p.date_of_birth = :date_of_birth
+"""
+
+
+async def birth_date_matches(session: AsyncSession, person_id: str) -> list[str]:
+    """Other people with this person's full date of birth and an agreeing name (either way) and no sex conflict.
+
+    The suggestion for what `merge_birth_date_twins` never merges on its own: verified or analyst-made people.
+    """
+    me = (
+        await session.execute(
+            text(
+                """SELECT e.display_name, e.aliases, p.date_of_birth, p.sex
+                   FROM entity e JOIN person p ON p.id = e.person_id WHERE e.id = :person_id"""
+            ),
+            {"person_id": person_id},
+        )
+    ).one_or_none()
+    if me is None or me.date_of_birth is None:
+        return []
+    my_names = [me.display_name, *(me.aliases or [])]
+    others = (
+        await session.execute(text(_BIRTH_DATE_MATCHES), {"person_id": person_id, "date_of_birth": me.date_of_birth})
+    ).all()
+    matches = []
+    for other in others:
+        if other.sex and me.sex and other.sex != me.sex:
+            continue
+        their_names = [other.display_name, *(other.aliases or [])]
+        surnames = frozenset(
+            fold(parsed.primary_surname)
+            for name in (*my_names, *their_names)
+            if (parsed := parse_name(name)).primary_surname
+        )
+        if any(_names_agree(name, my_names, surname_words=surnames) for name in their_names):
+            matches.append(other.id)
+    return matches
 
 
 async def merge_birth_date_twins(session: AsyncSession, dataset_id: str) -> int:
@@ -241,3 +296,54 @@ async def link_identity_documents(session: AsyncSession, dataset_id: str) -> int
             linked += 1
     await session.commit()
     return linked
+
+
+_TRANSPOSED_BIRTH_DATES = """
+SELECT d.id, c.date_of_birth FROM identity_document d
+JOIN identity_document c ON c.person_id = d.person_id AND c.id <> d.id AND c.date_rejected IS NULL
+  AND c.fields->'date_of_birth'->>'source' = 'mrz' AND (c.fields->'date_of_birth'->>'is_valid')::boolean
+LEFT JOIN face fd ON fd.id = d.face_id
+LEFT JOIN face fc ON fc.id = c.face_id
+WHERE d.dataset_id = :dataset_id AND d.date_rejected IS NULL AND d.person_id IS NOT NULL
+  AND d.fields->'date_of_birth'->>'source' = 'llm'
+  AND extract(day FROM d.date_of_birth) <= 12 AND d.date_of_birth <> c.date_of_birth
+  AND extract(year FROM d.date_of_birth) = extract(year FROM c.date_of_birth)
+  AND extract(month FROM d.date_of_birth) = extract(day FROM c.date_of_birth)
+  AND extract(day FROM d.date_of_birth) = extract(month FROM c.date_of_birth)
+  AND (fd.embedding IS NULL OR fc.embedding IS NULL OR 1 - (fd.embedding <=> fc.embedding) >= :same_face)
+"""
+
+
+async def swap_transposed_birth_dates(session: AsyncSession, dataset_id: str) -> int:
+    """A model-read date of birth that is a checked MRZ date with day and month swapped takes the MRZ order.
+
+    Models read numeric dates in the wrong order (a US licence's `09/03/1961` as 9 March). When the
+    same person's passport has a checked date with the day and month the other way round, and the
+    portraits don't say they are different people, the swap is the reading error. The original
+    reading stays as the field's `other_value`. Returns the documents changed.
+    """
+    rows = (
+        await session.execute(
+            text(_TRANSPOSED_BIRTH_DATES), {"dataset_id": dataset_id, "same_face": DEFAULT_FACE_SIMILARITY}
+        )
+    ).all()
+    for document_id, checked in rows:
+        row = await session.get(IdentityDocumentTable, document_id)
+        original = row.date_of_birth.isoformat()
+        row.date_of_birth = checked
+        row.fields = dict(row.fields) | {
+            "date_of_birth": dict(row.fields["date_of_birth"]) | {"value": checked.isoformat(), "other_value": original}
+        }
+        await session.execute(
+            update(MentionTable)
+            .where(
+                MentionTable.mentioned_id == document_id,
+                MentionTable.extractor == EXTRACTOR,
+                MentionTable.entity_attribute == "date_of_birth",
+            )
+            .values(normalized_value=checked.isoformat(), surface_text=checked.isoformat())
+        )
+    if rows:
+        await session.commit()
+        await fill_person_attributes(session, dataset_id)
+    return len(rows)

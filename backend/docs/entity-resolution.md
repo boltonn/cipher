@@ -11,8 +11,10 @@ creates one auto-created entity. An analyst settles the rest on the Entities pag
 
 Design rules that shape everything below:
 
-- **Correctness over recall.** A wrong automatic merge is worse than a missed one. Exactly one rule
-  resolves without review; everything else goes to the review queue.
+- **Merge by default what an analyst would accept on sight; undo is one click.** A wrong automatic merge
+  is worse than a missed one, so a merge needs a stated rule (below), never a score alone. Each records
+  its rule, and **Unmerge name group** on the entity page undoes it for good. Everything else goes to
+  the review queue.
 - **CPU only, no model.** Names here are arbitrary people nobody's model has seen, so embeddings add cost
   without adding signal. Transliteration, phonetic keys and culture-aware name parsing do the work.
 - **Explainable.** Every decision stores its per-signal reasons (`entity_match.explanation`).
@@ -39,7 +41,14 @@ and is incremental unless `--full`.
   "possibly the same" (`Sam` / `Samuel Whitlock`, `AWS` / `Amazon Web Services`).
 - **Short names in context.** A one-word person mention (`Greg`, `Mr. Wexley`) takes the entity of the
   **one** fuller person name in the same file it can stand for. Two candidates decide nothing. This also
-  covers greetings (`Hi Greg` in an email whose header names the recipient).
+  covers greetings (`Hi Greg` in an email whose header names the recipient). A header name that is just its
+  own address's local part (`gwexley04 <gwexley04@…>`) takes the entity of whoever owns that address.
+  Header-only context is not used otherwise: tested on `rag`, it settled under 2% of one-word names, with
+  errors (an author byline) and address-book labels (`friend`, `recipient`) that are not names at all.
+- **Ambiguous names** (`ambiguous_names.py`). A one-word person name that two or more verified people could
+  be (`Wexley`) is left unresolved and out of the queue, its suggestions kept: an auto-created entity for it
+  is taken apart first. Resolution then leaves the name alone; mentions are linked one at a time where their
+  text says who (short names in context does the clear ones). Analysts mark or reopen names the same way.
 - A unit that is a single auto-created entity with no new mentions is re-scored only when the entity is
   new since the last run.
 
@@ -75,6 +84,40 @@ words, then the key) and the keeper ties break by name. Resolving a dataset in o
 passes therefore gives the same entities; only scores that use evolving context (co-mentioned
 entities, mention counts) can move a suggestion across a band.
 
+**Merge rules** (`cipher.names.merge_rule`; `entity_resolution.merge_rule` adds the veto and the evidence). Two names are one entity without review when:
+
+| Rule | Example |
+|---|---|
+| `same name`: the same words, only case, punctuation, apostrophes, accents or a credential differ | `Greg T. Wexley` / `Greg T Wexley`, `Zoë` / `Zoe`, `Greg Wexley PhD` / `Greg Wexley` |
+| `same name, surname first`: the same words, the order stated by a comma | `Wexley, Greg` / `Greg Wexley` |
+| `same name, middle names agree` (person) | `Greg CF Wexley` / `Greg C. Wexley`, `Greg Theodore Wexley` / `Greg T Wexley` |
+| `same name, middle name on one side; other evidence agrees` (person) | `Greg T Wexley` / `Greg Wexley` |
+| `nickname, same surname; other evidence agrees` (person) | `Wexley, Greg` / `Gregory C. Wexley` |
+| `same name, other order; other evidence agrees` (person; one side may add initials) | `Wexley Greg` / `Greg C. Wexley` |
+| `given name shortened, same surname; other evidence agrees` (person; cut short with a period) | `Bartholom. Wexley` / `Bartholomew Wexley` |
+| `initials agree with the full name; other evidence agrees` (person; given and middle initials) | `G T Wexley CPCU` / `Greg T Wexley` |
+| `handle spells the full name; other evidence agrees` (person; given, nickname or initial + surname) | `gregwexley`, `gwexley`, `wexleyg` / `Gregory Wexley` |
+
+"Other evidence" is a strong address, selector, attribute or face match. A trailing copy counter
+(`Greg Wexley(2`) is ignored. Never merged by rule: words joined or split differently
+(`Depart ment` / `Department`, `Air-ways` / `Airways`), misspellings (`Gregg` / `Greg`), look-alike
+letters (a Greek `ο` in a Latin word, styled `𝖰𝗎𝗂𝗅𝗅`), one-word names other than such a handle, a lone
+initial for the whole given part (`G. Wexley`), different generational suffixes (`… V`, `Jr`;
+credentials such as `CPCU` or `PhD` are not a difference), strings naming several people (`Wexley, Greg; Wexley, Zoe`) or
+a file (`Greg Wexley.doc`), and a vetoed pair. No score or margin gate: the rule is the evidence.
+
+*Match names*: a name group whose candidates include exactly one a rule covers attaches to it, unless
+that name was unmerged from it before. *Match new entities*: rule links between entities form groups
+(`Greg CF Wexley` ~ `Greg C Wexley` ~ `Greg C. Wexley`), so a runner-up that is just another spelling of
+the same person holds nothing up. A group folds into its verified entity, else the member with the most
+mentions. A group linking two verified entities is left as suggestions, and a person who joined only
+through other members joins only if the name agrees with the survivor's. Each merged name gets a
+confirmed system resolution to the survivor, recording the rule. The entity page shows the rule beside
+the name; **Unmerge name group** rejects that resolution (by you) and sends the name back to Resolve,
+so it never returns to that entity. The Resolve stage on the dataset's processing page counts each
+rule's merges and unmerges (`GET /enrichments/resolution` → `mergeRules`): a rule people often unmerge
+should become a suggestion again.
+
 **Who owns an address.** An address belongs to a person when it spells their name or initials
 (`gwexley04`, `tfwexley`) or when their name fills most of its header slots. For an address that has
 sent mail, only its From names count: the owner chose those. Names other people typed next to it
@@ -93,8 +136,12 @@ whose owners' given names differ (a family mailbox) nothing with only a surname 
 **One type per name.** NER tags each mention on its own, so `Yoshua Bengio` can come back as a person in
 one email and an organization in another. Resolution decides one type per name from all of the name's
 mentions in the dataset, so the order they arrive in doesn't matter. A verified entity's type wins. A
-legal form (`Acme, Inc`) means organization, and a known given name next to another word (`Yoshua
-Bengio`, `Kevin Oduya`) means person. Otherwise the NER tags decide when one type has at least twice as
+legal form in any spelling (`Acme, Inc` -- the name key drops it) means organization, and a known given
+name next to another word (`Yoshua Bengio`, `Kevin Oduya`) means person, provided NER tagged the name a
+person at least once (`Rowan University` never is). The dataset's given names are learned only from
+names NER mostly tags as people and from verified people -- never from untyped email-header names or
+auto-created entities, or a sender called `Best Buy` would teach `best` and make itself a person.
+Otherwise the NER tags decide when one type has at least twice as
 many as the other. When the tags split more evenly, nothing is created and the name waits in Resolve.
 Each run deletes auto-created entities of the losing type (never verified or analyst-named ones), so
 their mentions join the right one. Names made only of function words (`The`, `of the`) are never
@@ -133,7 +180,9 @@ locked name wins, then the source's. Every other spelling stays an alias.
 
 ### Derive: once identities are settled
 
-Places (gazetteer, `resolve-locations`), header identifier links (`has_selector`), relationship
+Places (gazetteer, `resolve-locations`), national phones folded into the number the dataset states their country for
+(`3025550142` into `+13025550142` when that is the only number those digits can be; never a guessed
+country), header identifier links (`has_selector`), relationship
 suggestions from extractor relations, email-domain employment suggestions, event participant links
 (`resolve-event-links`), family suggestions from patronymics (`Ivan Petrovich Sidorov` → parent
 `Pyotr Sidorov`; shared patronymic + surname → siblings), then suggestions whose names are now resolved
@@ -148,6 +197,19 @@ names merge (birth-date twins, like address twins; every person belonging to the
 including a verified one found in another dataset, which is only merged into; a name agrees with any of
 the keeper's names, also with given names left out in order; a sex disagreement keeps them apart), and identity documents are linked to the person their name resolved
 to, with their other name forms as aliases and the portrait (`identity_document_links.py`).
+A model-read birth date that is the same person's checked MRZ date with day and month swapped takes the
+MRZ order. Street addresses then become address places (`address_links.py`): each parseable address mention
+joins the place for that address, a document's address becomes its holder's `lives_at`, and an address printed
+under a person's name is suggested as theirs. A document's `lives_at` is dated by its issue date, a
+suggestion by the dates of the texts it is in; an analyst sets when someone lived there on the person page.
+These links are evidence (`shared_address`) from the next run (`--full` rescores everyone).
+
+People's phones from mail addressed to them (`phone_links.py`): in an email from a sender who is not a known
+person, to an address a person owns, a labelled phone (`Home phone:`, `phone number`, never a fax) written
+within 160 characters after that person's name (or a first name that fits) is theirs. Listed by two or more
+sender domains it is linked at once; otherwise it is an `addressed_to` suggestion. Each pair is decided once.
+Finally every person's phone without a type gets `phone_kind` (home / work / mobile / fax) when two in three
+of its labels in the data agree; an analyst can change it on the person page.
 
 ### Progress
 
@@ -217,6 +279,8 @@ the explanation.
 | `address_name` | whether the email address spells the name (`gwexley04@` / Greg Wexley: +; someone else's: soft −) |
 | `attribute_agreement` | employer from an extractor `employed_by` / `member_of` edge; DOB, nationality from table rows |
 | `co_mention_prior` | resolved names in the same files vs the candidate's graph neighbours |
+| `shared_address` | `lives_at` addresses of both people (edges and open suggestions): strong when both are edges, moderate when one is a suggestion. Relatives share homes, so names must agree too |
+| `face_similarity` | best cosine between the two people's assigned faces (top 20 by quality a side): ≥ 0.61 strong, ≥ 0.45 moderate, never negative. Only when an auto-created person is scored against other entities |
 | `type_agreement` | person vs organization |
 
 A prior per evidence class (`email_header`, `metadata`, `pattern`, `text`, `image`) sets the starting

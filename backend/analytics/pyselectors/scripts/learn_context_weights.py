@@ -42,6 +42,7 @@ def _weight_from_logodds(pos: int, neg: int, tot_pos: int, tot_neg: int) -> floa
 
 
 def main() -> None:
+    """Print suggested context-term weights for one pack and language (and write them with `--write`)."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("csv", type=Path)
     ap.add_argument("--type", required=True, help="selector_type, e.g. phone")

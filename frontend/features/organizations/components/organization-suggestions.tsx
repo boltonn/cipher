@@ -21,13 +21,15 @@ import { useState } from "react";
  */
 export function OrganizationSuggestions({
   unitId,
+  datasetIds,
   onSelectUnit,
 }: {
   unitId: string;
+  datasetIds: string[];
   onSelectUnit: (id: string) => void;
 }) {
-  const { data: suggestions = [] } = useOrganizationSuggestions(unitId);
-  const { data: nameSuggestions = [] } = useNameSuggestions(unitId);
+  const { data: suggestions = [] } = useOrganizationSuggestions(unitId, datasetIds);
+  const { data: nameSuggestions = [] } = useNameSuggestions(unitId, datasetIds);
   const [reviewingNames, setReviewingNames] = useState<NameSuggestion | null>(null);
   const resolve = useResolveSuggestion();
   const [reviewing, setReviewing] = useState<OrganizationSuggestion | null>(null);

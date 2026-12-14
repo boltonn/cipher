@@ -5,8 +5,9 @@
 `cipher read-identity-documents` (§7). Later that day: each document became a structured record that
 `resolve-entities` matches (holder name, attribute claims, number selector incl. the new
 `driving_licence` type), resolution steps that attach the claims, fill agreeing date of birth / sex,
-merge birth-date twins and link documents to their holder, and the review API + UI (§5). Not built:
-barcodes (separate offline feature), an "also seen" view of conflicting values. Porting:
+merge birth-date twins and link documents to their holder, and the review API + UI (§5). On 2026-12-12:
+the name + date-of-birth suggestion and the "also seen" values (person page). Not wanted: barcodes, merging
+a card's front and back. Porting:
 [integration/identity-documents.md](../integration/identity-documents.md). This covers passports, ID cards, residence permits, visas and driving licences found in a
 dataset, usually as photos or scanned PDF pages. Each one is found, its fields are read, and it is kept
 as a record. It names a **person** entity and gives that person a named face. Every AI-read field can be
@@ -20,7 +21,7 @@ corrected.
 | Benchmarks | public sets may be downloaded |
 | Fields | **for review**, see §3 |
 | SSN (2026-12-11) | not a `document_type` (types are what an MRZ or printed zone states); a `national_id` selector, subtype `us_ssn` |
-| Barcodes (2026-12-11) | PDF417 / QR reading is a **separate feature**: offline, parsed to exact fields (AAMVA for US licences) |
+| Barcodes (2026-12-13) | **not wanted**: their exact fields matter mainly for US licences, which aren't a priority |
 
 ---
 
@@ -162,10 +163,10 @@ Specimens produce none of these.
 - **A provisional person** with name, date of birth, sex and nationality. Every name form (native,
   printed Latin, MRZ) becomes an alias (§3). Matching:
   - same document number on an existing selector → same person
-  - name + date of birth → a Verify suggestion
+  - name + date of birth → merged when auto-created (birth-date twins), else a suggestion on the person page
   - name alone → never matched
 - **A `passport` / `national_id` selector** with a `has_selector` edge.
-- **Place of birth** resolved as a place entity with a `born_in` edge; nationality as an attribute.
+- **Place of birth** and nationality as attributes of the person (no place entity).
 - **The portrait** becomes a named representative face for the person.
 - **Conflicts are shown on the entity, never merged quietly:**
   - same face with different names
@@ -325,11 +326,18 @@ Fixes the run needed:
   stored text is now used for an image or a one-page PDF.
 - **Repairs.** A repaired MRZ value no longer overrides a different value from Gemma (§2).
 
-**Still open**
-- Country names are not yet mapped to codes. Gemma sometimes writes "United States".
-- People are not matched across document types: the same person's passport and licence give two
-  people. The name + date-of-birth Verify suggestion (§4) is not built.
-- The review view (§5), the place of birth (`born_in`), and a selector type for licence numbers.
-- Barcode reading (PDF417 / AAMVA on US licences, QR) is a separate feature: offline, exact fields.
+**Still open** (2026-12-12; country names → ICAO codes, the review view and the `driving_licence` selector are built)
+- ~~Name + date-of-birth suggestion~~ **built 2026-12-12**, on the person page rather than Verify (Verify only
+  lists auto-created entities, and birth-date twins already merges those): people with the same full date of
+  birth, an agreeing name and no sex conflict show as "Possibly the same person" with a Review merge button,
+  and lead the merge dialog's suggestions (`reasons`: same date of birth / faces look alike).
+- ~~"Also seen" conflicting values~~ **built 2026-12-12**: the person page's "From the data" section
+  (knowledge-model.md §2). The first real conflict: a model-read US licence date against a passport's checked
+  MRZ, day and month swapped.
+- Barcode reading (PDF417 / QR): dropped 2026-12-13, not wanted (mainly US licences).
+- Place of birth stays a person attribute, not a place entity with a `born_in` edge (decided 2026-12-13): it is
+  for knowing about the person and for resolution, where an agreeing place of birth now counts as moderate
+  support (`_f_attribute_agreement`; a different one counts for nothing, since a city and a state can both be right).
+- Front and back of one card stay two rows; merging them is dropped (not wanted).
 - Precision on non-documents: 1 `other` was kept; review the candidates before trusting the counts.
 

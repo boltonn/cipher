@@ -31,7 +31,7 @@ vehicle entity has exactly one row, created with it (empty until there is someth
 | Detail table | Fields |
 |---|---|
 | `person` | `date_of_birth`, `sex`; faces point at it. **Same id** as its entity (`person.id == entity.id`, FK, cascade). |
-| `organization` | `legal_name`, `category` (company, division, office, subsidiary, …), `parent_id` (one parent, mirrored as a `sub_org_of` edge; cycles rejected), `country`. |
+| `organization` | `country`. Its parent is its one `sub_org_of` edge (cycles rejected), set from the edit dialog or "Make sub-units of…" on `/organizations`. |
 | `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes`. Unique on `(dataset_id, selector_type, normalized_value)`. |
 | `entity_group` | A mailing list, distribution list, shared mailbox, chat group or a set an analyst saved. |
 | `vehicle` | `make`, `model`, `year`, `color`, `body_type`, `vin`. Its plate is a `license_plate` selector it `has_selector`. |
@@ -128,7 +128,8 @@ Shown in the graph's edge inspector and under each row of an entity's Relationsh
 Endpoint rules come from the ontology and are enforced by `ontology.validate_relationship` on every
 write. Traversal (`GraphRepository.neighbors` / `traverse` / `top_connections`) is breadth-first,
 depth ≤ 3, cycle-safe; `appears_in_photo_with` and `co_mention_of` are skipped unless asked for.
-`participant_in` (person → event) is read from `event_participant` at traversal time, never stored.
+`participant_in` (person → event) is read from `event_participant` at traversal time, never stored,
+and only for events an analyst added to the graph (§5); other events have no node and no edge.
 
 ---
 
@@ -175,8 +176,8 @@ posters rather than the relay service, list digests.
 
 Dated things people in the data take part in (travel, lodging, reservations, meetings, gatherings,
 deliveries), parsed from calendar (`.ics`) files or read from email bodies by an LLM. An event is not an
-identity, so it has its own tables rather than an entity type; it links to entities (participants) and
-locations (places) where those resolve, and joins the graph through the derived `participant_in` edge.
+identity, so it has its own tables; it links to entities (participants) and locations (places) where those
+resolve. **It is not in the graph** unless an analyst adds it (below).
 
 **What counts:** something a person in the correspondence takes part in (travels, stays, meets, attends,
 receives). Marketing, product announcements, advertised webinars and deadlines are not events.
@@ -211,7 +212,7 @@ expanded), `CATEGORIES`, `CLASS` (→ `sensitivity`), timestamps, `ORGANIZER` / 
 | `extract-events --llm` | email bodies (`--docs`: documents too) | GLiNER gate, then the pyprompt `events` pack, `extractor = llm` (`--llm-only` skips `.ics`) |
 | `extract-llm --tasks entities,events` | emails / documents | one LLM call for mentions **and** events (§7) |
 | `resolve-event-links` | participants and places | `raw_email` → the selector's owner, then name → existing person / organization; place text → an existing location name. Nothing is created. Also runs inside `resolve-entities` |
-| `reset-events` | — | drops extraction-built events, keeping manual and verified ones |
+| `reset-events` | — | drops extraction-built events, keeping manual, verified and added-to-graph ones |
 
 The LLM reads each text **anchored to its authored date** (email `date_sent`, document creation date),
 so "next Tuesday" resolves. Events dedupe by `uid`, then `(normalized title, start date)` and
@@ -231,10 +232,34 @@ so "next Tuesday" resolves. Events dedupe by `uid`, then `(normalized title, sta
   organization, the organization `located_in` its address. Run `extract-selectors` first so the header
   names exist; inflected languages are matched to the email's own wording (`pyprompt.offsets.find_span`).
 
+### Events in the graph
+
+Extracted events are not graph nodes: on a mailbox most are orders, deliveries and bookings, and drawn
+by default they crowd every person's graph (and pulled people who shared a food delivery into
+text-search graph expansion). An analyst adds the ones worth following, the way a location becomes a
+graph node only when it is an entity:
+
+- **Add to graph** (event panel) → `POST /events/{id}/graph` creates an `event` **entity** with the
+  event's id (`entity.event_id`, shared id like `entity.location_id`), `source = manual`, verified, in the
+  event's dataset. Adding it again is a no-op. **Remove from graph** → `DELETE /events/{id}/graph`
+  deletes the entity and the comments on its page; the event stays.
+- Its resolved, non-resource participants join it by **`participant_in`**, read live from
+  `event_participant` at traversal time, so later resolution keeps the people current. Events nobody
+  added have no node and no edge anywhere: entity pages, `/graph`, the agent's `search_graph`, and
+  text-search graph expansion.
+- The entity page of an added event (`/entities/{id}`) is its own dossier: participants, the graph
+  around it (**Full graph** seeds `/graph` with it, to follow everyone who was there), comments, and
+  **Open event** for the event's own panel. On `/graph` events are an ordinary node type under Nodes,
+  and `participant_in` an ordinary relationship type.
+- The event stays the source of truth: its title is the entity's display name (kept in step on edit);
+  dates, details, participants and places are edited on the event. Deleting or marking the event invalid
+  deletes its entity (`ON DELETE CASCADE`). `reset-events` keeps added events, as it keeps verified ones.
+
 **API and app.** `/events`: list and filter (dataset, file, type, status, dates, participant, location,
 confidence, verified), `GET /events/calendar` (a date window), filter options (`/months`, `/categories`,
 `/participants`, `/places`, `/tags`), `GET /events/{id}`, create / update / delete,
-`POST /events/mark-invalid` (bulk), participant / place link management. The calendar is in
+`POST /events/mark-invalid` (bulk), participant / place link management, `POST` / `DELETE
+/events/{id}/graph` (add to / take out of the graph; `GET /events/{id}` says `isInGraph`). The calendar is in
 [viewers.md](viewers.md) §5; person pages list a person's events; the chat agent has `find_events`.
 
 **Not built:** trips (grouping related events), reschedule chains, recurrence expansion, `.ics` export;
@@ -333,7 +358,7 @@ The entity routes are in `api/src/cipher/api/routes/entities.py` (`/entities`), 
 | `GET /entities`, `GET /entities/search` | list / filter; fast name + selector lookup |
 | `GET /entities/{id}/profile` | the dossier: detail, selectors with sent/received counts, mention counts by provenance, files, related entities, faces |
 | `GET /entities/{id}/graph?depth=&types=` | bounded traversal → `{nodes, edges}` |
-| `GET /entities/{id}/structure` | organization chart: parent chain, sub-units, locations, people |
+| `GET /organizations/{id}/structure` | organization chart: parent chain, sub-units, locations, people |
 | `GET /entities/matches/groups`, `GET /mentions/unresolved-names` | the Resolve queue |
 | `GET /mentions/{id}/resolution` | why a mention did or didn't resolve |
 

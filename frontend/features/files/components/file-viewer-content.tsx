@@ -1,5 +1,6 @@
 "use client";
 
+import { ImageLoading, useImageLoaded } from "@/components/image-loading";
 import { CodeBlock } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
 import { DocxViewerPreview } from "@/components/viewers/docx-viewer";
@@ -237,12 +238,21 @@ export function FileViewerContent({
     }
     // No Image pipeline row yet -- use the server-side preview (transcodes HEIC,
     // resizes) rather than raw bytes the browser can't render for HEIC.
-    const previewSrc = file.id ? filesService.getPreviewUrl(file.id) : fileUrl;
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={previewSrc} alt={file.filename} className="w-full h-full object-contain" />;
+    return <PreviewImage src={file.id ? filesService.getPreviewUrl(file.id) : fileUrl} alt={file.filename} />;
   }
 
   return <ViewerFallback file={file} fileUrl={fileUrl} />;
+}
+
+function PreviewImage({ src, alt }: { src: string | undefined; alt: string }) {
+  const { isLoaded, onLoad } = useImageLoaded(src);
+  return (
+    <div className="relative h-full w-full">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={alt} onLoad={onLoad} className="h-full w-full object-contain" />
+      {!isLoaded && <ImageLoading />}
+    </div>
+  );
 }
 
 /** A PDF that opens its thumbnail sidebar on load when it has several pages and the sidebar fits inline. */

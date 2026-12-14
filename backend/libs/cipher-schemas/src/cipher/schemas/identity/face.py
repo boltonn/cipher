@@ -73,8 +73,8 @@ class FaceLandmark(BaseModel):
     that estimate can fall slightly outside the frame.
     """
 
-    x: float
-    y: float
+    x: float = Field(description="Horizontal position (0-1 of the image width)")
+    y: float = Field(description="Vertical position (0-1 of the image height)")
     label: str | None = Field(default=None, description="Keypoint name, e.g. 'left_eye', 'nose_tip'")
 
 
@@ -108,7 +108,7 @@ class FaceBase(BaseModel):
 class FaceCreate(FaceBase):
     """Face creation schema, produced by a face detection/embedding job."""
 
-    image_id: str
+    image_id: str = Field(description="Image the face was detected in")
     embedding: FaceEmbedding | None = Field(default=None)
 
 
@@ -164,16 +164,18 @@ class FaceRepresentativeUpdate(BaseModel):
     primary at a time.
     """
 
-    is_representative: bool = Field(default=True)
-    is_primary: bool = Field(default=False)
+    is_representative: bool = Field(
+        default=True, description="Used as one of the person's reference faces when matching"
+    )
+    is_primary: bool = Field(default=False, description="The person's profile photo")
 
 
 class Face(FaceBase):
     """Face model for API responses, includes the embedding."""
 
-    id: str
-    image_id: str
-    person_id: str | None = Field(default=None)
+    id: str = Field(description="Unique identifier")
+    image_id: str = Field(description="Image the face was detected in")
+    person_id: str | None = Field(default=None, description="Person the face is assigned to")
     assignment_method: FaceAssignmentMethod | None = Field(default=None)
     assignment_confidence: float | None = Field(default=None)
     is_representative: bool = Field(default=False, description="Used as a reference face when matching this person")
@@ -184,7 +186,7 @@ class Face(FaceBase):
         default=None, description="Similarity to the analyst-rejected face that triggered an automatic rejection"
     )
     embedding: FaceEmbedding | None = Field(default=None)
-    date_created: datetime
+    date_created: datetime = Field(description="When the record was created")
 
     model_config = {
         "from_attributes": True,
@@ -225,24 +227,30 @@ class FacePublic(FaceBase):
     of face cards doesn't need a per-card follow-up request either.
     """
 
-    id: str
-    image_id: str
+    id: str = Field(description="Unique identifier")
+    image_id: str = Field(description="Image the face was detected in")
     uri: str = Field(description="URI of the image file this face was detected in")
-    person_id: str | None = Field(default=None)
+    person_id: str | None = Field(default=None, description="Person the face is assigned to")
     person_name: str | None = Field(
         default=None, description="Assigned person's name, denormalized so a face grid needn't fetch it per card"
     )
     assignment_method: FaceAssignmentMethod | None = Field(default=None)
-    is_representative: bool = Field(default=False)
-    is_primary: bool = Field(default=False)
-    date_rejected: datetime | None = Field(default=None)
+    is_representative: bool = Field(
+        default=False, description="Used as one of the person's reference faces when matching"
+    )
+    is_primary: bool = Field(default=False, description="The person's profile photo")
+    date_rejected: datetime | None = Field(default=None, description="When it was marked not a face")
     rejection_method: FaceAssignmentMethod | None = Field(default=None)
-    rejection_confidence: float | None = Field(default=None)
+    rejection_confidence: float | None = Field(
+        default=None, description="Similarity to a face an analyst marked not a face, when rejected automatically"
+    )
     status: FaceStatus = Field(default=FaceStatus.UNMATCHED)
     candidate_person_id: str | None = Field(
         default=None, description="Top pending-match candidate's person id, when not yet assigned"
     )
-    candidate_person_name: str | None = Field(default=None)
+    candidate_person_name: str | None = Field(
+        default=None, description="Name of the person the best pending match points to"
+    )
 
     model_config = {"from_attributes": True}
 

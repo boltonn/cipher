@@ -5,12 +5,21 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from cipher.api.deps.access import DatasetAccessDep, require_content_access
+from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.datastores import (
     FileRepositoryDep,
     TagRepositoryDep,
 )
-from cipher.api.deps.postgres import FileDatastoreDep
-from cipher.schemas.interaction.tag import TagLabelAuthorsRequest, TagPublic, TagStats, TagTargetType
+from cipher.api.deps.postgres import FileDatastoreDep, TagDatastoreDep
+from cipher.schemas.interaction.tag import (
+    TagDefinition,
+    TagDefinitionCreate,
+    TagLabelAuthorsRequest,
+    TagPublic,
+    TagStats,
+    TagStepStatus,
+    TagTargetType,
+)
 
 router = APIRouter(prefix="/tags", tags=["tags"])
 
@@ -43,6 +52,52 @@ async def list_tag_names(
 ) -> list[str]:
     """Suggestions for tag pickers and filters."""
     return await datastore.names(target_type=target_type, query=query, limit=limit)
+
+
+@router.get(
+    "/definitions",
+    summary="The tag vocabulary for a kind of target, with descriptions",
+    response_model=list[TagDefinition],
+    response_model_by_alias=True,
+)
+async def list_tag_definitions(
+    target_type: Annotated[TagTargetType, Query(alias="targetType")], datastore: TagDatastoreDep
+) -> list[TagDefinition]:
+    """Built-in tags, tags analysts described, then other names in use; most used first."""
+    return await datastore.definitions(target_type=target_type)
+
+
+@router.post(
+    "/definitions",
+    summary="Add a described tag to the vocabulary",
+    response_model=TagDefinition,
+    response_model_by_alias=True,
+    status_code=201,
+)
+async def create_tag_definition(
+    body: TagDefinitionCreate, user: CurrentUserDep, datastore: TagDatastoreDep
+) -> TagDefinition:
+    """409 when a tag of that name (ignoring case) already exists for the target kind."""
+    return await datastore.define(body, user_id=user.id)
+
+
+@router.get(
+    "/steps",
+    summary="Where the steps a target's tags start stand on it",
+    response_model=list[TagStepStatus],
+    response_model_by_alias=True,
+)
+async def list_tag_steps(
+    target_type: Annotated[TagTargetType, Query(alias="targetType")],
+    target_id: Annotated[str, Query(alias="targetId")],
+    access: DatasetAccessDep,
+    file_datastore: FileRepositoryDep,
+    datastore: TagDatastoreDep,
+) -> list[TagStepStatus]:
+    """E.g. `identity_document`: copies waiting for identity document reading and copies already read."""
+    if target_type == TagTargetType.CONTENT:
+        await require_content_access(sha256s=[target_id], access=access, file_datastore=file_datastore)
+    return await datastore.step_status(target_type=target_type, target_id=target_id, dataset_ids=access.scope(None))
 
 
 @router.get(

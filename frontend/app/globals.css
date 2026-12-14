@@ -23,6 +23,8 @@
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+  --color-glow-from: var(--glow-from);
+  --color-glow-to: var(--glow-to);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -99,6 +101,9 @@
   --chart-3: oklch(0.59 0.2 277);
   --chart-4: oklch(0.51 0.23 277);
   --chart-5: oklch(0.46 0.21 277);
+  /* Two-hue accent for gradients, glows and shimmer (Kokonut components): periwinkle -> violet. */
+  --glow-from: oklch(0.7 0.16 258);
+  --glow-to: oklch(0.53 0.25 300);
   --radius: 0.625rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
@@ -145,6 +150,8 @@
   --chart-3: oklch(0.59 0.2 277);
   --chart-4: oklch(0.51 0.23 277);
   --chart-5: oklch(0.46 0.21 277);
+  --glow-from: oklch(0.76 0.14 258);
+  --glow-to: oklch(0.64 0.23 302);
   --sidebar: #0a0a0c;
   --sidebar-foreground: #f5f5f7;
   --sidebar-primary: oklch(0.68 0.16 277);

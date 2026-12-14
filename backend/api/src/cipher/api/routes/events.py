@@ -5,6 +5,9 @@ documents or parsed from calendar attachments.
 Feeds the calendar and table views. Events link to people via `event_participant`
 (-> entity) and to places via `event_place` (-> location); each link carries
 surface text until resolution runs.
+
+Events are not graph nodes. `POST /events/{id}/graph` adds one: an `event` entity with the
+event's id, joined to its resolved participants by `participant_in` (see docs/events.md).
 """
 
 from typing import Annotated
@@ -12,9 +15,10 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Response
 
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import EventRepositoryDep
-from cipher.api.deps.postgres import EventDatastoreDep
+from cipher.api.deps.datastores import EntityRepositoryDep, EventRepositoryDep
+from cipher.api.deps.postgres import CommentDatastoreDep, EntityDatastoreDep, EventDatastoreDep
 from cipher.schemas._base.exceptions import EntityNotFoundError
+from cipher.schemas.graph.entity import Entity
 from cipher.schemas.graph.event import (
     Event,
     EventCreate,
@@ -29,6 +33,7 @@ from cipher.schemas.graph.event import (
 )
 from cipher.schemas.graph.event_participant import EventParticipant, EventParticipantCreate
 from cipher.schemas.graph.event_place import EventPlace, EventPlaceCreate
+from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.tag import TagSource
 
 router = APIRouter(prefix="/events", tags=["events"])
@@ -119,12 +124,32 @@ async def mark_events_invalid(payload: EventIdsRequest, user: CurrentUserDep, da
 
 
 @router.get("/{event_id}", summary="Get an event", response_model=EventWithLinks, **_BY_ALIAS)
-async def get_event(event_id: str, datastore: EventRepositoryDep) -> EventWithLinks:
-    """Fetch one event with its participants and places."""
+async def get_event(event_id: str, datastore: EventRepositoryDep, entities: EntityRepositoryDep) -> EventWithLinks:
+    """Fetch one event with its participants and places, and whether it is in the graph."""
     event = await datastore.get_event_with_links(event_id)
     if event is None:
         raise EntityNotFoundError("Event", event_id)
-    return event
+    return event.model_copy(update={"is_in_graph": await entities.get_entity(event_id) is not None})
+
+
+@router.post("/{event_id}/graph", summary="Add an event to the graph", response_model=Entity, **_BY_ALIAS)
+async def add_event_to_graph(event_id: str, entities: EntityDatastoreDep) -> Entity:
+    """Make the event a graph node: an `event` entity with the event's id.
+
+    Its resolved participants join it by `participant_in`. Adding it again returns the same entity.
+    """
+    return await entities.add_event(event_id)
+
+
+@router.delete("/{event_id}/graph", summary="Take an event out of the graph", status_code=204)
+async def remove_event_from_graph(
+    event_id: str, entities: EntityDatastoreDep, comments: CommentDatastoreDep
+) -> Response:
+    """Delete the event's entity node, with the comments on it; the event itself is kept."""
+    if not await entities.remove_event(event_id):
+        raise EntityNotFoundError("Event in the graph", event_id)
+    await comments.delete_by_commentable(commentable_type=CommentableType.ENTITY, commentable_id=event_id)
+    return Response(status_code=204)
 
 
 @router.patch("/{event_id}", summary="Update an event", response_model=Event, **_BY_ALIAS)

@@ -39,7 +39,7 @@ from cipher.schemas.identity.person import (
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
 
 _ENTITY_FIELDS = ("aliases", "notes", "is_verified")
-_PERSON_FIELDS = ("date_of_birth", "sex")
+_PERSON_FIELDS = ("date_of_birth", "sex", "place_of_birth", "nationalities")
 
 
 def person_from_rows(entity: EntityTable, person: PersonTable) -> Person:
@@ -52,6 +52,8 @@ def person_from_rows(entity: EntityTable, person: PersonTable) -> Person:
         tags=list(entity.tags or []),
         date_of_birth=person.date_of_birth,
         sex=person.sex,
+        place_of_birth=person.place_of_birth,
+        nationalities=list(person.nationalities or []),
         is_verified=entity.is_verified,
         source=PersonSource.FACE_CLUSTERING if entity.source == EntitySource.FACE_CLUSTERING else PersonSource.MANUAL,
         date_created=entity.date_created,
@@ -106,7 +108,15 @@ class PostgresPersonRepository(PersonRepository):
         )
         self.session.add(entity)
         await self.session.flush()
-        self.session.add(PersonTable(id=person_id, date_of_birth=person.date_of_birth, sex=person.sex))
+        self.session.add(
+            PersonTable(
+                id=person_id,
+                date_of_birth=person.date_of_birth,
+                sex=person.sex,
+                place_of_birth=person.place_of_birth,
+                nationalities=person.nationalities,
+            )
+        )
         await self.session.flush()
         entity.person_id = person_id
         await refresh_entity_name_keys(
@@ -137,6 +147,8 @@ class PostgresPersonRepository(PersonRepository):
                 target_type=TagTargetType.ENTITY, target_id=person_id, tags=data.tags, source=TagSource.user(user_id)
             )
         changes = data.model_dump(exclude_unset=True, exclude={"tags", "date_updated"}, by_alias=False)
+        if "nationalities" in changes:
+            changes["nationalities"] = list(dict.fromkeys(changes["nationalities"] or []))
         entity_values = {k: v for k, v in changes.items() if k in _ENTITY_FIELDS}
         if "name" in changes:
             display_name = changes["name"] or UNNAMED_PERSON

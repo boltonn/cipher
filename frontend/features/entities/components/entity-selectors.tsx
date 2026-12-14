@@ -9,6 +9,8 @@ import { ArrowDownLeft, ArrowUpRight, ChevronDown, Quote, Search, Unlink } from 
 import { mentionSearchHref } from "@/features/search/links";
 import Link from "next/link";
 import { useState } from "react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn, humanize } from "@/lib/utils";
 
 interface EntitySelectorsProps {
   /** Owning entity (person bridge id works too). */
@@ -25,7 +27,7 @@ interface EntitySelectorsProps {
 }
 
 const linkChip =
-  "inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/5 px-1.5 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:border-primary/50 hover:bg-primary/15";
+  "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground";
 
 /** Type-aware links out, replacing the inline dropdown on the person dossier. */
 function SelectorLinks({ selectorEntityId, match }: { selectorEntityId: string; match?: SelectorMention }) {
@@ -62,7 +64,7 @@ function SelectorLinks({ selectorEntityId, match }: { selectorEntityId: string; 
   }
   if (ner > 0 && value) {
     chips.push(
-      <Link key="ner" href={searchHref} className={linkChip}>
+      <Link key="ner" href={searchHref} className={cn(linkChip, "text-annotation hover:text-annotation")}>
         <Search size={11} />
         {ner} via NER
       </Link>
@@ -102,21 +104,35 @@ export function EntitySelectors({
   const meta = ENTITY_TYPE_META.selector;
 
   return (
-    <ul className="space-y-2">
+    <ul className="divide-y divide-border/60 rounded-lg border border-border">
       {selectors.map((s) => {
         const match = matchByEntity.get(s.id);
         const count = match?.mentionCount ?? 0;
         const isOpen = showMentionPreviews && expanded === s.id;
-        const KindIcon = (match?.selectorType && SELECTOR_TYPE_META[match.selectorType]?.Icon) || meta.Icon;
+        const kind = match?.selectorType ? SELECTOR_TYPE_META[match.selectorType] : undefined;
+        const KindIcon = kind?.Icon || meta.Icon;
+        const kindLabel = [kind?.label ?? "Selector", match?.selectorSubtype && humanize(match.selectorSubtype)]
+          .filter(Boolean)
+          .join(" · ");
         return (
-          <li key={s.id} className={`overflow-hidden rounded-lg border ${meta.borderClass} ${meta.bgClass}`}>
-            <div className="flex items-center gap-2 px-2.5 py-1.5">
-              <KindIcon size={13} className={`shrink-0 ${meta.textClass}`} />
-              <Link href={`/entities/${s.id}`} className={`font-mono text-xs hover:brightness-125 ${meta.textClass}`}>
+          <li key={s.id}>
+            <div className="flex items-center gap-3 px-3 py-1.5 text-xs">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="flex shrink-0" aria-label={kindLabel}>
+                    <KindIcon size={13} className={meta.textClass} />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{kindLabel}</TooltipContent>
+              </Tooltip>
+              <Link
+                href={`/entities/${s.id}`}
+                className="min-w-0 flex-1 truncate font-mono text-foreground hover:text-primary hover:underline"
+              >
                 {s.displayName}
               </Link>
 
-              <div className="ml-auto flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 {showMentionPreviews ? (
                   <button
                     type="button"
@@ -162,7 +178,7 @@ export function EntitySelectors({
             </div>
 
             {isOpen && (
-              <div className="border-t border-border bg-background/60 px-2.5 py-2">
+              <div className="border-t border-border/60 bg-muted/30 px-3 py-2">
                 <SelectorMentions normalizedValue={match?.normalizedValue ?? null} selectorType={match?.selectorType} />
               </div>
             )}

@@ -4,10 +4,13 @@ import { Pagination } from "@/components/pagination";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CorrespondentBadge } from "./correspondent-badge";
-import { SourceTagsToggle } from "./source-tags-toggle";
+import { FilterGroup, type FilterOption, FilterOptions, FilterSelect } from "@/components/filter-group";
+import { AmbiguousHint } from "./ambiguous-hint";
+import { type FoundIn, FoundInFilter, foundInExtractors } from "./found-in-filter";
+import { MentionThreshold } from "./mention-threshold";
+import { HIDEABLE_SOURCE_TAGS, SourceTagsToggle } from "./source-tags-toggle";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -17,6 +20,7 @@ import { useEntitySearch } from "@/features/entities/hooks/use-entities";
 import { useResolveMatch, useResolveMatchesBatch } from "@/features/entities/hooks/use-entity-matches";
 import {
   useDismissNameGroup,
+  useSetNameGroupAmbiguous,
   useDismissNameGroups,
   useResolveNameGroup,
   useNameGroupFiles,
@@ -28,18 +32,25 @@ import { mentionSearchHref } from "@/features/search/links";
 import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
 import {
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
   Building2,
   Check,
+  CirclePlus,
   Files,
+  Hash,
   HelpCircle,
+  ListTodo,
   Loader2,
   MapPin,
+  RotateCcw,
   Search,
+  Shuffle,
   Sparkles,
+  TextSearch,
   TriangleAlert,
   User,
   X,
-  TextSearch,
 } from "lucide-react";
 import { DatasetName } from "@/features/datasets/components/dataset-name";
 import Link from "next/link";
@@ -51,16 +62,62 @@ const CLEAN_MIN = 0.95;
 const SNIPPET_RADIUS = 90;
 const GUIDE_HREF = "/entities/resolution-guide";
 
-type QueueFilter = "all" | "suggested" | "new";
+/** Which names: the open queue, or the ones marked ambiguous. */
+type QueueList = "open" | "ambiguous";
+/** Open names by whether the resolver suggests an entity. */
+type SuggestionFilter = "any" | "suggested" | "new";
 
-const FILTERS: {
-  value: QueueFilter;
-  label: string;
-  hasResolution?: boolean;
-}[] = [
-  { value: "all", label: "All names" },
-  { value: "suggested", label: "Has a suggested entity", hasResolution: true },
-  { value: "new", label: "No entity yet", hasResolution: false },
+const RESOLVE_MIN_MENTIONS = 3;
+
+/** The Resolve queue's filters; the page keeps them so the tab's count follows them. */
+export interface ResolveFilters {
+  sortBy: ResolveSort;
+  foundIn: FoundIn;
+  list: QueueList;
+  suggestion: SuggestionFilter;
+  minMentions: number;
+  excludeSourceTags?: string[];
+}
+
+type ResolveSort = "fileCount" | "mentionCount" | "displayName";
+
+const SORT_OPTIONS: FilterOption<ResolveSort>[] = [
+  { value: "fileCount", label: "Most files", Icon: Files, title: "Found in the most files, then the most mentions" },
+  { value: "mentionCount", label: "Most mentions", Icon: Hash },
+  { value: "displayName", label: "Name", Icon: ArrowDownAZ },
+];
+
+export const RESOLVE_DEFAULTS: ResolveFilters = {
+  sortBy: "fileCount",
+  foundIn: "anywhere",
+  list: "open",
+  suggestion: "any",
+  minMentions: RESOLVE_MIN_MENTIONS,
+  excludeSourceTags: HIDEABLE_SOURCE_TAGS,
+};
+
+/** The queue parameters for these filters (a focus on one entity lists all its names, so no mention floor). */
+export function resolveQueueParams(filters: ResolveFilters, { focused }: { focused?: boolean } = {}) {
+  const open = filters.list === "open";
+  return {
+    sortBy: filters.sortBy,
+    excludeSourceTags: filters.excludeSourceTags,
+    hasResolution: open ? SUGGESTION_OPTIONS.find((o) => o.value === filters.suggestion)?.hasResolution : undefined,
+    ambiguous: !open || undefined,
+    minMentions: !focused && filters.minMentions > 1 ? filters.minMentions : undefined,
+    extractors: foundInExtractors(filters.foundIn),
+  };
+}
+
+const LIST_OPTIONS: FilterOption<QueueList>[] = [
+  { value: "open", label: "To resolve", Icon: ListTodo },
+  { value: "ambiguous", label: "Ambiguous", Icon: Shuffle, title: "Names that could be several entities" },
+];
+
+const SUGGESTION_OPTIONS: (FilterOption<SuggestionFilter> & { hasResolution?: boolean })[] = [
+  { value: "any", label: "Any" },
+  { value: "suggested", label: "Has a suggested entity", Icon: Sparkles, hasResolution: true },
+  { value: "new", label: "No entity yet", Icon: CirclePlus, hasResolution: false },
 ];
 
 const CREATE_TYPES: { type: EntityType; label: string; Icon: typeof User }[] = [
@@ -111,18 +168,28 @@ function snippetAround(context: string, names: (string | null | undefined)[]) {
  */
 export function NameResolutionQueue({
   datasetIds,
+  filters,
+  onFiltersChange,
   focus,
   onClearFocus,
 }: {
   datasetIds: string[];
+  filters: ResolveFilters;
+  onFiltersChange: (filters: ResolveFilters) => void;
   /** narrow to names with a pending resolution to this entity (its "N to resolve" badge) */
   focus?: { id: string; name: string } | null;
   onClearFocus?: () => void;
 }) {
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<QueueFilter>("all");
-  const [excludeSourceTags, setExcludeSourceTags] = useState<string[]>();
   const [page, setPage] = useState(1);
+  const { list, suggestion, minMentions, excludeSourceTags } = filters;
+  const setList = (value: QueueList) => onFiltersChange({ ...filters, list: value });
+  const setSuggestion = (value: SuggestionFilter) => onFiltersChange({ ...filters, suggestion: value });
+  const setMinMentions = (value: number) => onFiltersChange({ ...filters, minMentions: value });
+  const setExcludeSourceTags = (value: string[] | undefined) =>
+    onFiltersChange({ ...filters, excludeSourceTags: value });
+  // a focus on one entity lists every name suggested for it
+  const thresholded = !focus;
   const [selected, setSelected] = useState<Map<string, UnresolvedNameGroup>>(new Map());
   const clearSelection = () => setSelected(new Map());
   const toggle = (group: UnresolvedNameGroup, checked: boolean) =>
@@ -135,8 +202,7 @@ export function NameResolutionQueue({
   const { data, isPending, isFetching } = useUnresolvedNameGroups({
     datasetIds,
     q,
-    excludeSourceTags,
-    hasResolution: FILTERS.find((f) => f.value === filter)?.hasResolution,
+    ...resolveQueueParams(filters, { focused: !!focus }),
     entityId: focus?.id,
     page,
   });
@@ -189,23 +255,64 @@ export function NameResolutionQueue({
               placeholder="Search names…"
             />
           </SearchBarShell>
-          <ButtonGroup>
-            {FILTERS.map((f) => (
-              <Button
-                key={f.value}
-                size="sm"
-                variant={filter === f.value ? "default" : "outline"}
-                className="h-7 text-[11px]"
-                onClick={() => {
-                  setFilter(f.value);
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
+          <FilterGroup label="Sort" icon={ArrowDownWideNarrow}>
+            <FilterSelect
+              label="Sort"
+              value={filters.sortBy}
+              options={SORT_OPTIONS}
+              onChange={(sortBy) => {
+                onFiltersChange({ ...filters, sortBy });
+                setPage(1);
+                clearSelection();
+              }}
+            />
+          </FilterGroup>
+          <FilterGroup label="Show">
+            <FilterOptions
+              value={list}
+              options={LIST_OPTIONS}
+              onChange={(value) => {
+                setList(value);
+                setPage(1);
+                clearSelection();
+              }}
+            />
+            {list === "ambiguous" && <AmbiguousHint />}
+          </FilterGroup>
+          {list === "open" && (
+            <FilterGroup label="Suggestion">
+              <FilterOptions
+                value={suggestion}
+                options={SUGGESTION_OPTIONS}
+                tone="annotation"
+                onChange={(value) => {
+                  setSuggestion(value);
                   setPage(1);
                   clearSelection();
                 }}
-              >
-                {f.label}
-              </Button>
-            ))}
-          </ButtonGroup>
+              />
+            </FilterGroup>
+          )}
+          <FoundInFilter
+            value={filters.foundIn}
+            onChange={(foundIn) => {
+              onFiltersChange({ ...filters, foundIn });
+              setPage(1);
+              clearSelection();
+            }}
+          />
+          {thresholded && (
+            <MentionThreshold
+              value={minMentions}
+              onChange={(value) => {
+                setMinMentions(value);
+                setPage(1);
+                clearSelection();
+              }}
+            />
+          )}
           <SourceTagsToggle
             datasetIds={datasetIds}
             value={excludeSourceTags}
@@ -248,14 +355,16 @@ export function NameResolutionQueue({
           </div>
         ) : groups.length === 0 ? (
           <div className="py-10 text-center text-xs italic text-muted-foreground">
-            {focus && !q && filter === "all" ? (
+            {focus && !q && list === "open" && suggestion === "any" ? (
               <>
                 Nothing left to resolve for {focus.name}.{" "}
                 <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={onClearFocus}>
                   Show all names
                 </Button>
               </>
-            ) : q || filter !== "all" || focus ? (
+            ) : list === "ambiguous" ? (
+              "No names are marked ambiguous."
+            ) : q || suggestion !== "any" || focus || minMentions > 1 || filters.foundIn !== "anywhere" ? (
               "No names match."
             ) : (
               "Nothing to resolve — every name is resolved."
@@ -274,6 +383,7 @@ export function NameResolutionQueue({
                 <NameGroupCard
                   key={groupKey(g)}
                   group={g}
+                  isAmbiguous={list === "ambiguous"}
                   showDataset={datasetIds.length > 1}
                   onDecided={onLastDecided}
                   isSelected={selected.has(groupKey(g))}
@@ -300,12 +410,15 @@ export function NameResolutionQueue({
 
 function NameGroupCard({
   group,
+  isAmbiguous,
   showDataset,
   onDecided,
   isSelected,
   onSelect,
 }: {
   group: UnresolvedNameGroup;
+  /** listed under Ambiguous: offer to reopen it instead */
+  isAmbiguous: boolean;
   /** label the card with its dataset (several datasets selected) */
   showDataset: boolean;
   /** called after any decision on this card succeeds */
@@ -318,7 +431,8 @@ function NameGroupCard({
   const decide = useResolveMatch();
   const create = useResolveNameGroup();
   const dismiss = useDismissNameGroup();
-  const busy = decide.isPending || create.isPending || dismiss.isPending;
+  const ambiguity = useSetNameGroupAmbiguous();
+  const busy = decide.isPending || create.isPending || dismiss.isPending || ambiguity.isPending;
   const [perFile, setPerFile] = useState(false);
   const suggestedType = (group.resolutions[0]?.entityType as EntityType | undefined) ?? group.suggestedType;
 
@@ -440,8 +554,33 @@ function NameGroupCard({
           size="sm"
           variant="ghost"
           disabled={busy}
+          onClick={() =>
+            ambiguity.mutate({ datasetId, normalizedValue: group.normalizedValue, isAmbiguous: !isAmbiguous }, done)
+          }
+          className="ml-auto h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+          title={
+            isAmbiguous
+              ? "Put it back in the queue to resolve it name-wide"
+              : "Could be several entities: leave it unresolved, suggestions kept"
+          }
+        >
+          {isAmbiguous ? (
+            <>
+              <RotateCcw size={12} /> Reopen
+            </>
+          ) : (
+            <>
+              <Shuffle size={12} /> Ambiguous
+            </>
+          )}
+        </Button>
+        <AmbiguousHint />
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
           onClick={() => dismiss.mutate({ datasetId, normalizedValue: group.normalizedValue }, done)}
-          className="ml-auto h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+          className="h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
         >
           <X size={12} /> Not an entity
         </Button>
@@ -673,7 +812,10 @@ function ResolveToExisting({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(surface.trim().slice(0, 80));
   const debouncedQuery = useDebounce(query, 250);
-  const { data: results, isFetching } = useEntitySearch({ datasetIds: [datasetId], q: debouncedQuery }, open);
+  const { data: results, isFetching } = useEntitySearch(
+    { datasetIds: [datasetId], q: debouncedQuery, excludeSelectors: true },
+    open
+  );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

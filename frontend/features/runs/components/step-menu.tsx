@@ -5,7 +5,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -22,8 +21,19 @@ import { RUN_STATUS_ICON, RUN_STATUS_LABEL } from "@/features/runs/components/ru
 import { useRunPlanActions } from "@/features/runs/hooks/use-run-plans";
 import type { CodeVersion, PlanRun } from "@/features/runs/types";
 import { FINISHED, LIVE, ago, shortSha } from "@/features/runs/utils";
+import AITerminal, { type TerminalState } from "@/components/kokonutui/ai-terminal";
 import { cn } from "@/lib/utils";
-import { Copy, FileWarning, FolderInput, Info, MoreHorizontal, Play, RotateCw, Square } from "lucide-react";
+import {
+  Copy,
+  FileWarning,
+  FolderInput,
+  Info,
+  MoreHorizontal,
+  Play,
+  RotateCw,
+  Square,
+  SquareTerminal,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -50,11 +60,12 @@ const version = (code: CodeVersion | null | undefined) =>
 /** The `⋯` actions of one pipeline step: run / stop, where it runs, its error log. */
 export function StepMenu({ step, label, isAdmin, onRun, onStageFiles, className }: StepMenuProps) {
   const { cancelRun, requeueRun } = useRunPlanActions();
-  const [dialog, setDialog] = useState<"details" | "error" | null>(null);
+  const [dialog, setDialog] = useState<"details" | "log" | null>(null);
 
   const isCancellable = !!step && (step.status === "queued" || step.status === "running");
   const isRerunnable = !!step && step.status !== "completed" && FINISHED.includes(step.status);
   const hasError = !!step?.errorMessage && (step.status === "failed" || step.status === "stopped");
+  const hasLog = !!step?.logTail || hasError;
   const adminItems = isAdmin && (isCancellable || isRerunnable || onRun || onStageFiles);
 
   if (!adminItems && !step) {
@@ -110,9 +121,9 @@ export function StepMenu({ step, label, isAdmin, onRun, onStageFiles, className 
               <Info /> Details
             </DropdownMenuItem>
           )}
-          {hasError && (
-            <DropdownMenuItem onSelect={() => setDialog("error")}>
-              <FileWarning /> Show error
+          {hasLog && (
+            <DropdownMenuItem onSelect={() => setDialog("log")}>
+              {hasError ? <FileWarning /> : <SquareTerminal />} {hasError ? "Show error" : "Show log"}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
@@ -120,8 +131,8 @@ export function StepMenu({ step, label, isAdmin, onRun, onStageFiles, className 
 
       {step && (
         <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
-          <DialogContent className="sm:max-w-2xl [&>*]:min-w-0">
-            {dialog === "error" ? <ErrorLog step={step} label={label} /> : <StepDetails step={step} label={label} />}
+          <DialogContent className={cn("[&>*]:min-w-0", dialog === "log" ? "sm:max-w-5xl" : "sm:max-w-2xl")}>
+            {dialog === "log" ? <StepLog step={step} label={label} /> : <StepDetails step={step} label={label} />}
           </DialogContent>
         </Dialog>
       )}
@@ -205,24 +216,33 @@ function StepDetails({ step, label }: { step: PlanRun; label: string }) {
   );
 }
 
-function ErrorLog({ step, label }: { step: PlanRun; label: string }) {
+const TERMINAL_STATE: Partial<Record<PlanRun["status"], TerminalState>> = {
+  running: "input-available",
+  cancelling: "input-available",
+  completed: "output-available",
+};
+
+/** The step's command and the last lines it printed, live while it runs (Kokonut's AI Terminal). */
+function StepLog({ step, label }: { step: PlanRun; label: string }) {
+  const process = step.process;
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-sm font-semibold">{label}: last lines of the log</DialogTitle>
+        <DialogTitle className="text-sm font-semibold">{label}: log</DialogTitle>
         <DialogDescription className="text-xs">
-          {[step.process?.host, ago(step.dateCompleted)].filter(Boolean).join(" · ")}
-          {step.process && ` · full log: ${step.process.log}`}
+          The last lines it printed{LIVE.includes(step.status) ? ", refreshed while it runs" : ""}
+          {process && ` · full log on ${process.host}: ${process.log}`}
         </DialogDescription>
       </DialogHeader>
-      <pre className="max-h-[50vh] overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
-        {step.errorMessage}
-      </pre>
-      <DialogFooter>
-        <Button variant="outline" size="sm" onClick={() => copy(step.errorMessage ?? "", "Log")}>
-          <Copy /> Copy
-        </Button>
-      </DialogFooter>
+      <AITerminal
+        className="max-w-none"
+        command={step.command}
+        cwd={process?.host ?? "worker"}
+        output={(step.logTail ?? step.errorMessage ?? "").trimEnd()}
+        state={TERMINAL_STATE[step.status] ?? "output-error"}
+        startedAt={step.dateStarted ? Date.parse(step.dateStarted) : undefined}
+        tailLines={12}
+      />
     </>
   );
 }

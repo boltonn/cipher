@@ -12,7 +12,7 @@ from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams, PaginatedResponse
 from cipher.schemas._base.review import ReviewableMixin, ReviewDecision, ReviewStatus
 from cipher.schemas.graph.entity import EntitySummary
-from cipher.schemas.graph.ontology import GraphNodeType, RelationshipSource, RelationshipType, SelectorType
+from cipher.schemas.graph.ontology import GraphNodeType, PhoneKind, RelationshipSource, RelationshipType, SelectorType
 
 # Back-compat alias -- prefer `ReviewStatus` from `cipher.schemas._base.review`.
 RelationshipCandidateStatus = ReviewStatus
@@ -36,7 +36,9 @@ class RelationshipCandidateMethod(StrEnum):
     SIGNATURE = "signature"  # an email signature names the sender's employer / unit
     EMAIL_DOMAIN = "email_domain"  # the sender's address domain is one colleagues sign for
     PATRONYMIC = "patronymic"  # a patronymic names the father (Ivan Petrovich -> Pyotr), or a shared one a sibling
+    ADDRESS_BLOCK = "address_block"  # an address printed right under the name (a letter, an envelope)
     SHARED_CONTACTS = "shared_contacts"  # an unowned address talks to the same people as one person's addresses
+    ADDRESSED_TO = "addressed_to"  # mail addressed to a person lists the phone next to their name
 
 
 class EntityRelationshipBase(BaseModel):
@@ -46,15 +48,19 @@ class EntityRelationshipBase(BaseModel):
         default=None,
         description="Dataset the edge belongs to; None when it spans datasets (e.g. two person bridge nodes)",
     )
-    src_entity_id: str
-    dst_entity_id: str
+    src_entity_id: str = Field(description="Entity the relationship starts from")
+    dst_entity_id: str = Field(description="Entity it points to")
     relationship_type: RelationshipType
-    directed: bool = Field(default=True)
+    directed: bool = Field(
+        default=True, description="Whether the direction means something (emailed) or not (same_phone)"
+    )
     weight: float | None = Field(default=None, description="Optional strength/frequency of the edge")
     source: RelationshipSource = Field(default=RelationshipSource.EXTRACTION)
     attributes: dict = Field(default_factory=dict, description="Edge-specific data, e.g. role title")
-    date_observed_start: datetime | None = Field(default=None)
-    date_observed_end: datetime | None = Field(default=None)
+    date_observed_start: datetime | None = Field(
+        default=None, description="Earliest date the evidence shows it holding"
+    )
+    date_observed_end: datetime | None = Field(default=None, description="Latest date the evidence shows it holding")
 
 
 class EntityRelationshipCreate(EntityRelationshipBase):
@@ -66,11 +72,11 @@ class EntityRelationshipCreate(EntityRelationshipBase):
 class EntityRelationship(EntityRelationshipBase):
     """Confirmed-edge model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
     reviewed_by: str | None = Field(default=None, description="The analyst who added, edited or accepted it")
-    date_reviewed: datetime | None = Field(default=None)
+    date_reviewed: datetime | None = Field(default=None, description="When an analyst last reviewed it")
 
     model_config = {"from_attributes": True}
 
@@ -78,9 +84,9 @@ class EntityRelationship(EntityRelationshipBase):
 class RelationshipCandidateBase(BaseModel):
     """Base proposed-edge schema."""
 
-    dataset_id: str
-    src_entity_id: str
-    dst_entity_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
+    src_entity_id: str = Field(description="Entity the relationship starts from")
+    dst_entity_id: str = Field(description="Entity it points to")
     relationship_type: RelationshipType
     confidence: float = Field(ge=0, le=1)
     method: RelationshipCandidateMethod = RelationshipCandidateMethod.CO_MENTION
@@ -102,8 +108,8 @@ class RelationshipCandidateCreate(RelationshipCandidateBase):
 class RelationshipCandidate(ReviewableMixin, RelationshipCandidateBase):
     """Proposed-edge model for API responses."""
 
-    id: str
-    date_created: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
     src_name: str | None = Field(default=None, description="Display name of `src_entity_id` (read-time only)")
     dst_name: str | None = Field(default=None, description="Display name of `dst_entity_id` (read-time only)")
 
@@ -129,8 +135,8 @@ class RelationshipSearchParameters(PageParams):
 class RelationshipCandidateSearchParameters(PageParams):
     """Parameters for the relationship review queue."""
 
-    src_entity_id: str | None = Field(default=None)
-    dst_entity_id: str | None = Field(default=None)
+    src_entity_id: str | None = Field(default=None, description="Entity the relationship starts from")
+    dst_entity_id: str | None = Field(default=None, description="Entity it points to")
     entity_id: str | None = Field(default=None, description="Either end is this entity")
     dataset_id: str | None = Field(default=None)
     status: ReviewStatus | None = Field(default=ReviewStatus.PENDING)
@@ -150,7 +156,7 @@ class PaginatedRelationshipCandidatesResponse(PaginatedResponse):
 
 
 class GraphNode(EntitySummary):
-    """A traversal node: an entity, or an event reached through a `participant_in` edge."""
+    """A traversal node: an entity (an event is one once an analyst adds it to the graph)."""
 
     entity_type: GraphNodeType
     selector_count: int | None = Field(
@@ -218,7 +224,7 @@ class RelationshipTableSort(StrEnum):
 class RelationshipTableSearch(PageParams):
     """Stored relationships of a dataset as table rows, optionally only those touching some entities."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     entity_ids: list[str] = Field(
         default_factory=list,
         description="Either end is one of these or a selector one of them owns (empty = all)",
@@ -241,10 +247,13 @@ class PaginatedRelationshipRows(PaginatedResponse):
 
 
 class RelationshipUpdate(BaseModel):
-    """What an analyst may change on a stored relationship."""
+    """What an analyst may change on a stored relationship. Dates and phone kind can be cleared with null."""
 
     relationship_type: RelationshipType | None = Field(default=None)
     weight: float | None = Field(default=None, ge=0)
+    date_observed_start: datetime | None = Field(default=None, description="From when it held (lived there since)")
+    date_observed_end: datetime | None = Field(default=None, description="Until when it held (moved out)")
+    phone_kind: PhoneKind | None = Field(default=None, description="For a person's phone: home, work, mobile or fax")
 
 
 class RelationshipEvidenceKind(StrEnum):
@@ -262,8 +271,8 @@ class RelationshipEvidenceKind(StrEnum):
 class RelationshipEvidenceParameters(PageParams):
     """One relationship's evidence: the two ends as drawn (an owner stands for the addresses it owns)."""
 
-    src_entity_id: str
-    dst_entity_id: str
+    src_entity_id: str = Field(description="Entity the relationship starts from")
+    dst_entity_id: str = Field(description="Entity it points to")
     relationship_type: RelationshipType
     limit: int = Field(default=20, ge=1, le=100)
 

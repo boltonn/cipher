@@ -6,48 +6,199 @@ import { PageError, PageLoading } from "@/components/page-loading";
 import { Pagination } from "@/components/pagination";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
+import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { SelectionBar } from "@/components/selection-bar";
+import { Switch } from "@/components/ui/switch";
+import { DatasetSelect } from "@/features/datasets/components/dataset-select";
+import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
-import type { EntitySearchParameters } from "@/features/entities/types";
-import { BadgeCheck, Building2, Search } from "lucide-react";
+import type { EntitySearchParameters, EntitySortKey } from "@/features/entities/types";
+import {
+  OrganizationFilters,
+  organizationFiltersActive,
+  type OrganizationFilterValues,
+} from "@/features/organizations/components/organization-filters";
+import { MakeSubUnitsDialog } from "@/features/organizations/components/make-sub-units-dialog";
+import { OrganizationsTable } from "@/features/organizations/components/organizations-table";
+import { useGridSelection } from "@/hooks/use-grid-selection";
+import { useLocalStorageState } from "@/hooks/use-local-storage-state";
+import { cn } from "@/lib/utils";
+import { ArrowDownWideNarrow, BadgeCheck, Building2, Check, LayoutGrid, ListTree, Search, Table2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
 const LIMIT = 48;
 
+type OrganizationsView = "grid" | "table";
+
+type OrganizationsParameters = Omit<EntitySearchParameters, "datasetIds" | "entityType" | "limit">;
+
+const DEFAULT_PARAMS: OrganizationsParameters = {
+  isTopLevel: true,
+  sortBy: "mentionCount",
+  sortOrder: "desc",
+  page: 1,
+};
+
+const SORTS: { value: EntitySortKey; label: string }[] = [
+  { value: "mentionCount", label: "Most mentioned" },
+  { value: "evidence", label: "Most evidence" },
+  { value: "displayName", label: "Name" },
+  { value: "dateUpdated", label: "Recently updated" },
+];
+
+const defaultOrder = (sortBy: EntitySortKey) => (sortBy === "displayName" ? "asc" : "desc");
+
 export default function OrganizationsPage() {
-  const [params, setParams] = useState<EntitySearchParameters>({
-    entityType: "organization",
-    sortBy: "mentionCount",
-    sortOrder: "desc",
-    limit: LIMIT,
-    page: 1,
-  });
-  const { data, isPending, isFetching, isError, refetch } = useEntityList(params);
+  const scope = useDatasetScope();
+  const { datasetIds } = scope;
+  const [params, setParams] = useState<OrganizationsParameters>(DEFAULT_PARAMS);
+  const [view, setView] = useLocalStorageState<OrganizationsView>("organizations:view", "grid");
+  const { data, isPending, isFetching, isError, refetch } = useEntityList(
+    { ...params, datasetIds, entityType: "organization", limit: LIMIT },
+    !scope.isPending
+  );
   const organizations = data?.data ?? [];
   const total = data?.total ?? 0;
+  const organizationIds = organizations.map((org) => org.id);
+  // selection is page-scoped: any change to the result set clears it
+  const selection = useGridSelection();
+  const [isSubUnitsOpen, setSubUnitsOpen] = useState(false);
+  const selectedOrganizations = organizations.filter((org) => selection.selectedIds.has(org.id));
+
+  const update = (patch: Partial<OrganizationsParameters>) => {
+    setParams((prev) => ({ ...prev, ...patch, page: 1 }));
+    selection.clear();
+  };
+  const filters: OrganizationFilterValues = {
+    tags: params.tags,
+    country: params.country,
+    isVerified: params.isVerified,
+  };
+  const isFiltered = !!params.query || organizationFiltersActive(filters);
+  const clearAll = () => {
+    selection.clear();
+    setParams((prev) => ({
+      ...DEFAULT_PARAMS,
+      isTopLevel: prev.isTopLevel,
+      sortBy: prev.sortBy,
+      sortOrder: prev.sortOrder,
+    }));
+  };
+  const changeSort = (sortBy: EntitySortKey) =>
+    update({
+      sortBy,
+      sortOrder: params.sortBy === sortBy ? (params.sortOrder === "asc" ? "desc" : "asc") : defaultOrder(sortBy),
+    });
+  const sortLabel = SORTS.find((sort) => sort.value === params.sortBy)?.label;
+  const noun = params.isTopLevel ? "top-level organization" : "organization";
 
   return (
     <div className="mx-auto max-w-400 px-6 pb-20 pt-5">
       <PageHeader
         eyebrow="Organizations"
-        value={`${total.toLocaleString()} ${total === 1 ? "organization" : "organizations"}`}
+        value={`${total.toLocaleString()} ${noun}${total === 1 ? "" : "s"}`}
+        actions={
+          <>
+            <DatasetSelect
+              datasetIds={datasetIds}
+              placeholder="All datasets"
+              onChange={(ids) => {
+                scope.setDatasetIds(ids);
+                update({});
+              }}
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label={`Sort: ${sortLabel}`}
+                  title={`Sort: ${sortLabel}`}
+                  className="h-9 w-9 border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                >
+                  <ArrowDownWideNarrow size={14} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuLabel className="text-xs text-muted-foreground">Sort by</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={params.sortBy}
+                  onValueChange={(value) => {
+                    const sortBy = value as EntitySortKey;
+                    update({ sortBy, sortOrder: defaultOrder(sortBy) });
+                  }}
+                >
+                  {SORTS.map(({ value, label }) => (
+                    <DropdownMenuRadioItem key={value} value={value} className="text-xs">
+                      {label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ButtonGroup>
+              {(
+                [
+                  { mode: "grid", label: "Card view", Icon: LayoutGrid },
+                  { mode: "table", label: "Table view", Icon: Table2 },
+                ] as const
+              ).map(({ mode, label, Icon }) => (
+                <Button
+                  key={mode}
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setView(mode)}
+                  aria-label={label}
+                  aria-pressed={view === mode}
+                  className={cn(
+                    "h-9 w-9 border-border bg-muted/40",
+                    view === mode
+                      ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Icon size={14} />
+                </Button>
+              ))}
+            </ButtonGroup>
+          </>
+        }
       />
 
-      <div className="mt-4">
+      <div className="mt-4 space-y-3">
         <SearchBarShell isActive={isFetching} icon={<Search size={18} strokeWidth={1.5} />}>
           <SearchInput
             ariaLabel="Search organizations"
             placeholder="Search by name..."
             value={params.query ?? ""}
-            onSearch={(query) =>
-              setParams((prev) => ({
-                ...prev,
-                query: query || undefined,
-                page: 1,
-              }))
-            }
+            onSearch={(query) => update({ query: query || undefined })}
           />
+          <label
+            className="flex shrink-0 items-center gap-2 pr-1 text-xs text-muted-foreground"
+            title="Hide units that belong to another organization in these datasets; open an organization to see its chart"
+          >
+            <ListTree size={14} className="text-primary" />
+            Top level only
+            <Switch checked={!!params.isTopLevel} onCheckedChange={(on) => update({ isTopLevel: on || undefined })} />
+          </label>
         </SearchBarShell>
+
+        <OrganizationFilters
+          value={filters}
+          onChange={(next) => update(next)}
+          onClear={clearAll}
+          showClear={isFiltered}
+        />
       </div>
 
       <main className="mt-6">
@@ -63,39 +214,116 @@ export default function OrganizationsPage() {
           <EmptyState
             icon={Building2}
             title="No organizations found"
-            body={params.query ? "No organizations match this search." : "Extract entities or create one manually."}
+            body={
+              isFiltered
+                ? "No organizations match the current search and filters."
+                : "Extract entities or create one manually."
+            }
+            action={
+              isFiltered ? (
+                <Button variant="outline" size="sm" className="h-8 text-xs" onClick={clearAll}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
           />
         ) : (
           <div className="space-y-8">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {organizations.map((org) => (
-                <Link
-                  key={org.id}
-                  href={`/organizations/${org.id}`}
-                  className="group rounded-lg border border-border bg-card px-4 py-3 transition-colors hover:border-primary/50"
-                >
-                  <span className="flex items-center gap-1.5 text-sm font-medium text-foreground group-hover:text-primary">
-                    <Building2 size={14} className="shrink-0 text-muted-foreground" />
-                    <span className="truncate">{org.displayName}</span>
-                    {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
-                  </span>
-                  <span className="mt-1 block text-xs tabular-nums text-muted-foreground">
-                    {org.mentionCount.toLocaleString()} mentions · {org.relationshipCount.toLocaleString()}{" "}
-                    relationships
-                  </span>
-                </Link>
-              ))}
-            </div>
+            {view === "table" ? (
+              <OrganizationsTable
+                organizations={organizations}
+                sortBy={params.sortBy ?? "mentionCount"}
+                sortOrder={params.sortOrder ?? "desc"}
+                onSortChange={changeSort}
+                selection={selection}
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {organizations.map((org) => {
+                  const isSelected = selection.selectedIds.has(org.id);
+                  return (
+                    <Link
+                      key={org.id}
+                      href={`/organizations/${org.id}`}
+                      onClick={(event) => {
+                        if (!(selection.selectedIds.size > 0 || event.shiftKey)) return;
+                        event.preventDefault();
+                        selection.toggle(org.id, organizationIds, event.shiftKey);
+                      }}
+                      aria-pressed={selection.selectedIds.size > 0 ? isSelected : undefined}
+                      className={cn(
+                        "group relative rounded-lg border border-border bg-card py-3 pl-4 pr-9 transition-colors hover:border-primary/50",
+                        isSelected && "border-primary ring-2 ring-primary/40"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        aria-label={isSelected ? `Deselect ${org.displayName}` : `Select ${org.displayName}`}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          selection.toggle(org.id, organizationIds, event.shiftKey);
+                        }}
+                        className={cn(
+                          "absolute right-3 top-3.5 flex size-4 items-center justify-center rounded border transition-opacity",
+                          isSelected
+                            ? "border-primary bg-primary text-primary-foreground opacity-100"
+                            : "border-border bg-background text-transparent opacity-0 hover:text-muted-foreground group-hover:opacity-100",
+                          selection.selectedIds.size > 0 && "opacity-100"
+                        )}
+                      >
+                        <Check size={11} strokeWidth={3} />
+                      </button>
+                      <span className="flex items-center gap-1.5 text-sm font-medium text-foreground group-hover:text-primary">
+                        <Building2 size={14} className="shrink-0 text-muted-foreground" />
+                        <span className="truncate">{org.displayName}</span>
+                        {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
+                      </span>
+                      <span className="mt-1 block text-xs tabular-nums text-muted-foreground">
+                        {org.mentionCount.toLocaleString()} mentions · {org.relationshipCount.toLocaleString()}{" "}
+                        relationships
+                        {org.subUnitCount > 0 && (
+                          <>
+                            {" · "}
+                            <span className="text-foreground">
+                              {org.subUnitCount.toLocaleString()} {org.subUnitCount === 1 ? "sub-unit" : "sub-units"}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
             <Pagination
               currentPage={params.page}
               totalItems={total}
               itemsPerPage={LIMIT}
-              onPageChange={(page) => setParams((prev) => ({ ...prev, page }))}
+              onPageChange={(page) => {
+                setParams((prev) => ({ ...prev, page }));
+                selection.clear();
+              }}
               isLoading={isFetching}
             />
           </div>
         )}
       </main>
+
+      <SelectionBar selection={selection} loadedIds={organizationIds}>
+        <Button size="sm" className="h-7 gap-1 text-[11px]" onClick={() => setSubUnitsOpen(true)}>
+          <ListTree size={12} />
+          Make sub-units of…
+        </Button>
+      </SelectionBar>
+
+      <MakeSubUnitsDialog
+        units={selectedOrganizations}
+        datasetIds={datasetIds}
+        isOpen={isSubUnitsOpen}
+        onOpenChange={setSubUnitsOpen}
+        onDone={selection.clear}
+      />
     </div>
   );
 }

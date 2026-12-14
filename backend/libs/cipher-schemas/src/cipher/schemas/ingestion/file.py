@@ -82,8 +82,8 @@ class FileBase(BaseModel):
 class File(FileBase):
     """File model for API responses."""
 
-    id: str
-    dataset_id: str
+    id: str = Field(description="Unique identifier")
+    dataset_id: str = Field(description="Dataset this belongs to")
     tags: list[str] = Field(default_factory=list, description="Positive labels: the file is this")
     negative_tags: list[str] = Field(
         default_factory=list, description="Negative labels: the file is explicitly not this (hard negatives)"
@@ -125,7 +125,7 @@ class File(FileBase):
 class FileCreate(FileBase):
     """Schema for creating a file."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
 
     @computed_field
     @property

@@ -5,7 +5,7 @@ export function CorrespondentBadge() {
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/60 px-1.5 text-[11px] text-muted-foreground"
-      title="Named in an email's from / to / cc header. Correspondents are listed first."
+      title="Named in an email's from / to / cc header."
     >
       <Mail size={10} aria-hidden /> Correspondent
     </span>

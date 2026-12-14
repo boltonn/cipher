@@ -114,7 +114,7 @@ function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode 
 }
 
 function RelationshipCard({ rel }: { rel: OntologyRelationship }) {
-  const dst: GraphNodeType[] = rel.relationshipType === "participantIn" ? ["event"] : rel.allowedDst;
+  const dst: GraphNodeType[] = rel.allowedDst;
   return (
     <article id={rel.relationshipType} className="scroll-mt-20 rounded-xl border border-border bg-card p-4">
       <header className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -213,11 +213,11 @@ function SectionTitle({ id, icon: Icon, title, info }: { id: string; icon: Lucid
   );
 }
 
-const ORG_TREE: { name: string; category: string; depth: number }[] = [
-  { name: "Dell", category: "company", depth: 0 },
-  { name: "Dell Technical Division", category: "division", depth: 1 },
-  { name: "Dell Technical Austin", category: "office", depth: 2 },
-  { name: "Dell Financial Services LLC", category: "subsidiary", depth: 1 },
+const ORG_TREE: { name: string; tag: string; depth: number }[] = [
+  { name: "Dell", tag: "company", depth: 0 },
+  { name: "Dell Technical Division", tag: "division", depth: 1 },
+  { name: "Dell Technical Austin", tag: "office", depth: 2 },
+  { name: "Dell Financial Services LLC", tag: "subsidiary", depth: 1 },
 ];
 
 function OrganizationHierarchy() {
@@ -225,9 +225,8 @@ function OrganizationHierarchy() {
     <div className="rounded-xl border border-border bg-card p-4">
       <h3 className="text-sm font-semibold text-foreground">Organization hierarchy</h3>
       <p className="mt-1 text-sm text-muted-foreground">
-        Every unit is its own organization with its own name, selectors and people.{" "}
-        <code className="rounded bg-muted px-1 font-mono text-[0.92em] text-foreground">category</code> says what it is;
-        each indent is a{" "}
+        Every unit is its own organization with its own name, selectors and people. Its tags say what it is; each indent
+        is a{" "}
         <a href="#subOrgOf" className="text-primary hover:underline">
           part of
         </a>{" "}
@@ -239,7 +238,7 @@ function OrganizationHierarchy() {
           <div key={node.name} className="flex items-center gap-2" style={{ paddingLeft: `${node.depth * 1.5}rem` }}>
             {node.depth > 0 && <CornerDownRight size={13} className="shrink-0 text-muted-foreground" />}
             <NodeChip name={node.name} type="organization" />
-            <span className="font-mono text-[11px] text-muted-foreground">{node.category}</span>
+            <span className="font-mono text-[11px] text-muted-foreground">#{node.tag}</span>
           </div>
         ))}
       </div>
@@ -277,7 +276,7 @@ function SelectorRollup() {
 
 const NOT_EDGES: [string, string][] = [
   ["Same as", "Two entities that are the same thing are merged, never linked."],
-  ["Subsidiary of", "A subsidiary is a unit with category subsidiary, linked by part of."],
+  ["Subsidiary of", "A subsidiary is a unit tagged subsidiary, linked by part of."],
   ["Contact of", "Waits for a source that says whose address book it is (a phone extraction, a mailbox export)."],
 ];
 

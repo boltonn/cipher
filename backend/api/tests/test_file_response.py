@@ -32,7 +32,7 @@ def test_parse_range_outside_file() -> None:
 
 def test_content_disposition_non_ascii() -> None:
     header = content_disposition(filename='résumé "final".pdf', disposition="inline")
-    assert header.startswith('inline; filename="r_sum_ \'final\'.pdf"')
+    assert header.startswith("inline; filename=\"r_sum_ 'final'.pdf\"")
     assert "filename*=UTF-8''r%C3%A9sum%C3%A9%20%22final%22.pdf" in header
 
 

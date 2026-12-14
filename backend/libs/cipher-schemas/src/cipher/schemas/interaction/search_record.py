@@ -16,13 +16,13 @@ from cipher.schemas._base.common import PaginatedResponse
 class SearchFilters(BaseModel):
     """Filter chips added on the search page; they AND together across every lane."""
 
-    entity_ids: list[str] = Field(default_factory=list)
+    entity_ids: list[str] = Field(default_factory=list, description="Entities the results must mention")
     entity_groups: list[list[str]] = Field(
         default_factory=list,
         description="Each group is one person/thing the user picked several entities for (spellings, stubs, "
         "addresses): content must mention at least one of every group",
     )
-    filetype_groups: list[str] = Field(default_factory=list)
+    filetype_groups: list[str] = Field(default_factory=list, description="Filetype groups to include")
     date_from: date | None = Field(default=None, description="Content dated on or after this day")
     date_to: date | None = Field(default=None, description="Content dated on or before this day")
     exact_match: bool = Field(default=False, description="Text results must contain the query as an exact phrase")
@@ -37,7 +37,7 @@ class SearchFilters(BaseModel):
 class SearchRequest(BaseModel):
     """What the user asked: the part of a search that is stored and re-run."""
 
-    query: str = Field(default="", max_length=1_000)
+    query: str = Field(default="", max_length=1_000, description="The search text")
     dataset_ids: list[str] = Field(default_factory=list, description="Empty = every dataset the user can access")
     filters: SearchFilters = Field(default_factory=SearchFilters)
     parent_id: str | None = Field(default=None, description="The search this one was narrowed from")
@@ -64,19 +64,21 @@ class SearchRequest(BaseModel):
 class SearchRecord(SearchRequest):
     """A stored search."""
 
-    id: str
-    user_id: str
-    run_count: int
-    name: str | None = None
-    date_created: datetime
-    date_last_run: datetime
-    date_saved: datetime | None = None
+    id: str = Field(description="Unique identifier")
+    user_id: str = Field(description="Who ran the search")
+    run_count: int = Field(description="How many times it has been run")
+    name: str | None = Field(default=None, description="Name given when saved")
+    date_created: datetime = Field(description="When the record was created")
+    date_last_run: datetime = Field(description="When it was last run")
+    date_saved: datetime | None = Field(
+        default=None, description="When it was saved; null for a recent (unsaved) search"
+    )
 
 
 class SaveSearchRequest(BaseModel):
     """Keep a search past pruning, under an optional name."""
 
-    name: str | None = Field(default=None, max_length=255)
+    name: str | None = Field(default=None, max_length=255, description="Name given when saved")
 
 
 class PaginatedSearchHistory(PaginatedResponse):

@@ -80,9 +80,9 @@ class DatasetUpdate(BaseModel):
 
 
 class Dataset(DatasetBase):
-    id: str
-    date_created: datetime
-    date_last_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_last_updated: datetime = Field(description="When the record was last changed")
     date_staged: datetime | None = Field(
         None,
         description="When staging first completed (files loaded + typed). Null until then.",
@@ -101,6 +101,15 @@ class Dataset(DatasetBase):
             }
         },
     }
+
+
+class DatasetUploadResult(BaseModel):
+    """A dataset made from uploaded files: stored under `UPLOADS_URI`, staging queued for a worker."""
+
+    dataset: Dataset
+    file_count: int = Field(description="Files stored")
+    uri: str = Field(description="Where the files were stored, which staging reads from")
+    plan_id: str = Field(description="The run plan that stages them")
 
 
 class DatasetPublic(Dataset):
@@ -189,7 +198,7 @@ class DatasetStagingSummary(BaseModel):
     per-enrichment time estimates can be produced.
     """
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     is_staged: bool
     date_staged: datetime | None = None
     file_count: int = 0

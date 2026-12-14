@@ -215,7 +215,7 @@ async def _repoint_entity_matches(session: AsyncSession, *, source_id: str, targ
 
 
 # One-value person fields: two different values need an analyst's choice.
-PERSON_MERGE_FIELDS = ("date_of_birth", "sex")
+PERSON_MERGE_FIELDS = ("date_of_birth", "sex", "place_of_birth")
 
 
 async def fold_entity(
@@ -233,7 +233,7 @@ async def fold_entity(
     name joins the aliases and the target is re-keyed, so the next resolution pass matches the old
     spelling straight to the survivor. Notes are joined
     and `is_verified` is kept if either was. For a person, faces and face matches move and
-    `date_of_birth` / `sex` are combined: an empty side takes the other's value; two different
+    `nationalities` are joined and `date_of_birth` / `sex` / `place_of_birth` combined: an empty side takes the other's value; two different
     values need `choices` (an analyst merge) unless `keep_target_on_conflict` (automatic merges,
     whose scoring already counts a date-of-birth mismatch against them). Runs in the caller's
     transaction; does not commit.
@@ -332,6 +332,9 @@ async def _person_values(
             conflicts.append({"field": field, "target_value": _plain(mine), "source_value": _plain(theirs)})
     if conflicts:
         raise MergeConflictError(conflicts)
+    nationalities = [*(target.nationalities if target else []), *(source.nationalities if source else [])]
+    if nationalities:
+        values["nationalities"] = list(dict.fromkeys(nationalities))
     return values
 
 

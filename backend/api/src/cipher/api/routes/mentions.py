@@ -12,9 +12,13 @@ from cipher.api.deps.postgres import (
     MentionDatastoreDep,
 )
 from cipher.orchestration.correct_text import normalized_value_for
-from cipher.schemas._base.exceptions import EntityNotFoundError
-from cipher.schemas.graph.entity import EntityCreate
-from cipher.schemas.graph.entity_match import NameGroupInQueue, PaginatedResolveQueueResponse
+from cipher.schemas._base.exceptions import EntityNotFoundError, ValidationError
+from cipher.schemas.graph.entity import EntityCreate, EntitySortField
+from cipher.schemas.graph.entity_match import (
+    NameGroupAmbiguityRequest,
+    NameGroupInQueue,
+    PaginatedResolveQueueResponse,
+)
 from cipher.schemas.graph.entity_resolution import EntityMatchRef, MentionResolution
 from cipher.schemas.graph.location import LocationCreate
 from cipher.schemas.graph.mention import (
@@ -112,6 +116,20 @@ async def list_unresolved_names(
         list[str] | None,
         Query(alias="excludeSourceTags", description="Count only mentions in files carrying none of these source tags"),
     ] = None,
+    ambiguous: Annotated[
+        bool, Query(description="List the name groups marked ambiguous instead (left out of the queue otherwise)")
+    ] = False,
+    min_mentions: Annotated[
+        int, Query(alias="minMentions", ge=1, description="Only name groups with at least this many mentions")
+    ] = 1,
+    extractors: Annotated[
+        list[str] | None,
+        Query(description="Only names found by any of these extractors (email_headers, signature, nerd...)"),
+    ] = None,
+    sort_by: Annotated[
+        EntitySortField,
+        Query(alias="sortBy", description="evidence (default), fileCount, mentionCount, or displayName (by name)"),
+    ] = EntitySortField.EVIDENCE,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> PaginatedResolveQueueResponse:
@@ -128,6 +146,10 @@ async def list_unresolved_names(
         has_resolution=has_resolution,
         entity_id=entity_id,
         exclude_source_tags=exclude_source_tags,
+        ambiguous=ambiguous,
+        min_mentions=min_mentions,
+        extractors=extractors,
+        sort_by=sort_by,
         limit=limit,
         page=page,
     )
@@ -153,6 +175,25 @@ async def list_unresolved_names(
     )
 
 
+@router.post("/unresolved-names/ambiguous", summary="Mark a name group ambiguous, or reopen it")
+async def set_unresolved_name_ambiguous(
+    body: NameGroupAmbiguityRequest, user: CurrentUserDep, datastore: MentionDatastoreDep
+) -> dict:
+    """An ambiguous name (`Wexley`: two people) leaves the Resolve queue unresolved, keeping its suggestions.
+
+    Its mentions can still be linked one at a time where the text makes it clear.
+    """
+    found = await datastore.set_name_group_ambiguous(
+        dataset_id=body.dataset_id,
+        normalized_value=body.normalized_value,
+        is_ambiguous=body.is_ambiguous,
+        reviewed_by=user.id,
+    )
+    if not found:
+        raise EntityNotFoundError("Name group", body.normalized_value)
+    return {"isAmbiguous": body.is_ambiguous}
+
+
 @router.get(
     "/unresolved-names/files",
     summary="Files of one unresolved name, for deciding per file",
@@ -172,6 +213,17 @@ async def list_name_group_files(
     return await mentions.name_group_files(
         dataset_id=dataset_id, normalized_value=normalized_value, limit=limit, page=page
     )
+
+
+async def _require_actor(*, entities: EntityDatastoreDep, entity_id: str | None) -> None:
+    """A name never resolves to a selector: `Ann Lee` is the person who owns an address, not the address."""
+    if entity_id is None:
+        return
+    entity = await entities.get_entity(entity_id)
+    if entity is None:
+        raise EntityNotFoundError("Entity", entity_id)
+    if entity.entity_type == EntityType.SELECTOR:
+        raise ValidationError("entityId", "a name can't be resolved to a selector; pick a person or organization")
 
 
 @router.post(
@@ -194,6 +246,7 @@ async def resolve_name_group(
     (re)built so the actor is linked to the addresses it appeared next to.
     """
     access.require(body.dataset_id)
+    await _require_actor(entities=entities, entity_id=body.entity_id)
     entity_id = body.entity_id
     if entity_id is None:
         created = await entities.create_entity(
@@ -244,6 +297,7 @@ async def resolve_name_groups(
     """Attach each name group to `entity_id`, or to a new entity of `entity_type` of its own; relink header selectors once per dataset."""
     for dataset_id in {g.dataset_id for g in body.groups}:
         access.require(dataset_id)
+    await _require_actor(entities=entities, entity_id=body.entity_id)
     entity_ids, attached = [], 0
     for group in body.groups:
         entity_id = body.entity_id

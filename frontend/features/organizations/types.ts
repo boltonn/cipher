@@ -7,14 +7,15 @@ export interface OrganizationTreeNode {
   parentId: string | null;
   /** Pending `subOrgOf` suggestion that would attach this unit; null once confirmed. */
   suggestionId: string | null;
-  category: string | null;
+  /** The unit's entity tags (company, division, office...). */
+  tags: string[];
   /** People employed by / members of this unit directly. */
   memberCount: number;
   /** People tied to this unit by any other edge. */
   connectedCount: number;
 }
 
-/** GET /entities/{id}/structure/tree -- the whole hierarchy from its top-most ancestor. */
+/** GET /organizations/{id}/tree -- the whole hierarchy from its top-most ancestor. */
 export interface OrganizationTree {
   rootId: string;
   nodes: OrganizationTreeNode[];
@@ -42,6 +43,8 @@ export type OrganizationPeopleSortKey =
 
 export interface OrganizationPeopleParameters {
   includeSubUnits: boolean;
+  /** Only edges found in these datasets. */
+  datasetIds?: string[];
   affiliation?: OrganizationAffiliation;
   relationshipTypes?: RelationshipType[];
   sources?: RelationshipSource[];
@@ -164,4 +167,10 @@ export interface NameSuggestionChoice {
   entityType: EntityType;
   entityId: string | null;
   displayName: string;
+}
+
+/** POST /organizations/{parentId}/sub-units -- units that couldn't go under the parent come back with the reason. */
+export interface SubUnitsResult {
+  moved: number;
+  skipped: { entityId: string; reason: string }[];
 }

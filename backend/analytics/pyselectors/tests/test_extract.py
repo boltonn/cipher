@@ -265,6 +265,14 @@ def test_phone_without_country_kept_national():
         assert all("region" not in p.attributes and p.region_hint is None for p in phones)
 
 
+def test_phone_on_form_blank():
+    """Underscores of a filled-in form blank are not part of a word: `Phone: ____215-895-2372____`."""
+    phones = [
+        s for s in extract_selectors("Home Phone: _____215-895-2372_______") if s.selector_type is SelectorType.PHONE
+    ]
+    assert [p.raw_value for p in phones] == ["215-895-2372"]
+
+
 def test_national_phone_needs_a_cue():
     """Country-less digits without a phone cue (a date, an order number) are not phones."""
     assert not [
@@ -278,6 +286,15 @@ def test_national_phone_drops_extension():
 
     assert normalize_phone("(856)697-2400 ext 8200", region=None) == "8566972400"
     assert normalize_phone("212-903-8181 x12", region=None) == "2129038181"
+
+
+def test_national_forms_of_an_international_phone():
+    """How a number with a stated country may also be written without it."""
+    from pyselectors.normalize import national_forms
+
+    assert national_forms("+12158952372") == {"2158952372", "12158952372"}
+    assert national_forms("+442079460958") == {"2079460958", "02079460958", "442079460958"}
+    assert national_forms("2158952372") == set()
 
 
 def test_phone_label_and_spaced_plus_keep_the_country():
@@ -311,3 +328,33 @@ def test_us_ssn():
     assert ssns("SOCIAL SECURITY\n123456789\nTHIS NUMBER HAS BEEN ESTABLISHED FOR") == ["123456789"]
     assert ssns("order 123456789 shipped") == []
     assert ssns("SSN 666-12-3456 and 900-12-3456") == []
+
+
+def test_outdated_international_phone_keeps_its_digits():
+    """`+44 171 …` (London before 2000) is no longer valid: kept as written, country unknown."""
+    from pyselectors.normalize import normalize_phone
+
+    assert normalize_phone("+44 171 946 0123", region=None) == "441719460123"
+    assert normalize_phone("+(202) 555-0143", region=None) == "2025550143"
+    assert normalize_phone("+44 20 7946 0958", region=None) == "+442079460958"
+    assert normalize_phone("+1 23", region=None) is None
+
+
+def test_phone_label_kind():
+    """The label right before a number says what it is for; a bare `Phone:` says nothing."""
+    from pyselectors.phone_labels import is_phone_label, phone_label_kind
+
+    from cipher.schemas.graph.ontology import PhoneKind
+
+    assert phone_label_kind("| Home phone: | ") is PhoneKind.HOME
+    assert phone_label_kind("Greg Wexley\nCell: ") is PhoneKind.MOBILE
+    assert phone_label_kind("M: ") is PhoneKind.MOBILE
+    assert phone_label_kind("Phone: +1 555 0100  Fax: ") is PhoneKind.FAX
+    assert phone_label_kind("Office (direct) ") is PhoneKind.WORK
+    assert phone_label_kind("Telephone Number: ") is None
+    assert phone_label_kind("Home phone\n") is None  # the label is on another line
+    assert is_phone_label("under the name Greg and phone number ")
+    assert is_phone_label("Telephone Number: ")
+    assert not is_phone_label("Order 12, total ")
+    assert not is_phone_label("I am home now, ref ")
+    assert phone_label_kind("I am home now, call ") is None

@@ -3,7 +3,6 @@
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   useDataset,
   useDatasetStats,
@@ -44,74 +43,24 @@ import {
   type RunDevice,
 } from "@/features/datasets/request-types";
 import type { EnrichmentProgress } from "@/features/datasets/types";
+import { deriveState, metaFor, type StepState } from "@/features/datasets/enrichment-steps";
 import { cn, formatCompactNumber, humanize } from "@/lib/utils";
-import type { IconComponent } from "@/types/common";
 import {
   AlertTriangle,
-  Binary,
-  CalendarClock,
-  Check,
   ArrowUpRight,
-  ChevronRight,
-  FolderInput,
-  GitBranch,
+  Check,
   Circle,
   CirclePause,
-  Contact,
-  FileArchive,
-  FileText,
-  Gauge,
-  Image as ImageIcon,
-  KeyRound,
-  Languages,
+  FolderInput,
+  GitBranch,
   ListChecks,
   Loader2,
-  MapPin,
-  Network,
   Play,
-  ScanFace,
-  ScanText,
   Send,
-  Signature,
-  Sparkles,
-  Table2,
-  Users,
-  UsersRound,
-  Waypoints,
   Workflow,
-  RectangleEllipsis,
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-
-const META: Record<string, { label: string; Icon: IconComponent }> = {
-  archiveExtraction: { label: "Archive extraction", Icon: FileArchive },
-  textExtraction: { label: "Text extraction", Icon: FileText },
-  ocr: { label: "OCR", Icon: ScanText },
-  textEmbedding: { label: "Text embedding", Icon: Binary },
-  imageEmbedding: { label: "Image embedding", Icon: ImageIcon },
-  exifLocation: { label: "Photo locations", Icon: MapPin },
-  faceDetection: { label: "Face detection", Icon: ScanFace },
-  faceMatching: { label: "Face matching", Icon: Users },
-  faceClustering: { label: "Face clustering", Icon: UsersRound },
-  plateDetection: { label: "License plates", Icon: RectangleEllipsis },
-  contactExtraction: { label: "Contact extraction", Icon: Contact },
-  selectorExtraction: { label: "Selector extraction", Icon: KeyRound },
-  entityExtraction: { label: "Entity extraction", Icon: Network },
-  relationshipExtraction: { label: "Relationship extraction", Icon: Waypoints },
-  eventExtraction: { label: "Event extraction", Icon: CalendarClock },
-  signatureExtraction: { label: "Signature extraction", Icon: Signature },
-  tableExtraction: { label: "Table extraction", Icon: Table2 },
-  textSummarization: { label: "Summaries", Icon: Sparkles },
-  languageDetection: { label: "Language detection", Icon: Languages },
-  translation: { label: "Translation", Icon: Languages },
-};
-
-const metaFor = (enrichmentType: string) =>
-  META[enrichmentType] ?? {
-    label: humanize(enrichmentType),
-    Icon: Gauge,
-  };
 
 /** Display name of any plan step: an analytic, staging, or entity resolution. */
 const labelFor = (stepType: string) =>
@@ -127,20 +76,6 @@ const DEVICE_LABEL: Partial<Record<RunDevice, string>> = {
   mps: "GPU",
   cpu: "CPU",
 };
-
-type StepState = "done" | "failed" | "running" | "waiting" | "not_run";
-
-function deriveState(p: EnrichmentProgress | undefined): StepState {
-  if (!p) return "not_run";
-  if (p.isRunning) return "running";
-  // Queued rows with no worker on them: an interrupted or stopped run, not progress.
-  const outstanding = (p.counts.pending ?? 0) + (p.counts.processing ?? 0);
-  if (outstanding > 0) return "waiting";
-  // A step only reads as "failed" when nothing got through; a handful of bad
-  // rows among many good ones is still done, surfaced via the failed count.
-  if ((p.counts.failed ?? 0) > 0 && p.completed === 0) return "failed";
-  return "done";
-}
 
 const STATE_ICON: Record<StepState, React.ReactNode> = {
   done: <Check className="size-3.5 text-primary" />,
@@ -187,6 +122,7 @@ const isSatisfied = (row: Row | undefined) => {
   return state === "done" || state === "running" || (!isApplicable(row) && !row.progress);
 };
 
+/** The pipeline card: the processing page's whole body, so it is always open. */
 function Section({
   summary,
   issuesUrl,
@@ -196,20 +132,14 @@ function Section({
   issuesUrl?: string;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className="mt-6 rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl"
-    >
+    <section className="rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <CollapsibleTrigger className="group flex items-center gap-2 text-muted-foreground hover:text-foreground">
-          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        <div className="flex items-center gap-2 text-muted-foreground">
           <ListChecks size={14} className="text-primary" />
           <h2 className="text-[11px] font-semibold uppercase tracking-wide">Enrichment pipeline</h2>
-          {summary && <span className="text-[11px] font-normal text-muted-foreground">· {summary}</span>}
-        </CollapsibleTrigger>
+          {summary && <span className="text-[11px] text-muted-foreground">· {summary}</span>}
+        </div>
         <span className="flex items-center gap-4 text-[11px] font-medium">
           <Link href="/docs#analytics" className="text-primary hover:underline">
             Available analytics
@@ -226,8 +156,8 @@ function Section({
           )}
         </span>
       </div>
-      <CollapsibleContent className="mt-4">{children}</CollapsibleContent>
-    </Collapsible>
+      <div className="mt-4">{children}</div>
+    </section>
   );
 }
 

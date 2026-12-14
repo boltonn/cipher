@@ -44,6 +44,11 @@ Phones: a number gets a country (and E.164) only when it states one (`+44 …`, 
 digits as written (`215.895.2372` -> `2158952372`, `number_format = national`) -- never a
 country guessed from the text's language. In free text such a number needs a phone cue
 (`Tel`, `Fax`, `phone` ...) nearby; extensions (`ext 8200`, `x12`) are dropped.
+`national_forms("+12158952372")` lists the digit strings an international number is written as
+without its `+`; resolution uses it to fold a national number into the one number the dataset states its
+country for. An international number that is no longer valid (`+44 171 …`, London before 2000) or oddly
+written (`+(202) …`) keeps its digits the same way; in free text it then needs a phone cue (`Tel:`) like any
+national number.
 
 Selector `type` is the broad family (`phone`, `email`, `ip`, `iban`, `imei`,
 `crypto_address`, `social_handle`, ...); `subtype` is the specific

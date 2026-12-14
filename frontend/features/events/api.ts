@@ -80,6 +80,12 @@ export const eventsService = {
 
   remove: (id: string): Promise<void> => apiClient.delete(`${eventsBaseURL}/${id}`).then(() => undefined),
 
+  /** Make the event a graph node (an `event` entity with the event's id). */
+  addToGraph: (id: string): Promise<void> => apiClient.post(`${eventsBaseURL}/${id}/graph`).then(() => undefined),
+
+  removeFromGraph: (id: string): Promise<void> =>
+    apiClient.delete(`${eventsBaseURL}/${id}/graph`).then(() => undefined),
+
   markInvalid: (eventIds: string[]): Promise<void> =>
     apiClient.post(`${eventsBaseURL}/mark-invalid`, { eventIds }).then(() => undefined),
 
@@ -101,17 +107,6 @@ export const eventsService = {
   categories: (args: { datasetIds?: string[]; q?: string; limit?: number }): Promise<string[]> =>
     apiClient
       .get<string[]>(`${eventsBaseURL}/categories`, {
-        params: {
-          datasetIds: args.datasetIds,
-          q: args.q || undefined,
-          limit: args.limit ?? 50,
-        },
-      })
-      .then((res) => res.data),
-
-  tags: (args: { datasetIds?: string[]; q?: string; limit?: number }): Promise<string[]> =>
-    apiClient
-      .get<string[]>(`${eventsBaseURL}/tags`, {
         params: {
           datasetIds: args.datasetIds,
           q: args.q || undefined,
@@ -181,17 +176,6 @@ export function useEventCategoryOptions(args: { datasetIds?: string[]; q?: strin
   });
 }
 
-/** Distinct analyst `tags` in use, most-used first -- powers the tag input's suggestions. */
-export function useEventTagOptions(args: { datasetIds?: string[]; q?: string }, enabled = true) {
-  return useQuery({
-    queryKey: ["events", "tags", args],
-    queryFn: () => eventsService.tags(args),
-    enabled,
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
-  });
-}
-
 export function useEvent(eventId: string | undefined) {
   return useQuery({
     queryKey: ["events", eventId],
@@ -225,6 +209,13 @@ function useEventLinkMutation<TArgs>(eventId: string, fn: (args: TArgs) => Promi
     },
     onError: (e) => toast.error((e as Error).message || "Change failed"),
   });
+}
+
+/** Add the event to the graph, or take it out (`isInGraph` = what it should become). */
+export function useEventInGraph(eventId: string) {
+  return useEventLinkMutation(eventId, (isInGraph: boolean) =>
+    isInGraph ? eventsService.addToGraph(eventId) : eventsService.removeFromGraph(eventId)
+  );
 }
 
 export function useAddParticipant(eventId: string) {

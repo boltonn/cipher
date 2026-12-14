@@ -7,10 +7,12 @@ See docs/datastores.md.
 from abc import ABC, abstractmethod
 
 from cipher.schemas.content.email import EmailCountRequest, EmailCounts
+from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.mention import (
     Mention,
     MentionSearchParameters,
     NameGroupSummary,
+    PaginatedEntitySourceFilesResponse,
     PaginatedMentionsResponse,
     PaginatedUnresolvedNamesResponse,
     ResolvedName,
@@ -30,6 +32,12 @@ class MentionRepository(ABC):
         """Filtered, sorted, paginated mentions."""
 
     @abstractmethod
+    async def entity_sources(
+        self, entity_id: str, *, dataset_ids: list[str] | None, page: int = 1, limit: int = 25
+    ) -> PaginatedEntitySourceFilesResponse:
+        """Every file holding evidence for an entity, whatever found it, newest content first."""
+
+    @abstractmethod
     async def unresolved_name_group_page(
         self,
         *,
@@ -38,10 +46,19 @@ class MentionRepository(ABC):
         has_resolution: bool | None = None,
         entity_id: str | None = None,
         exclude_source_tags: list[str] | None = None,
+        ambiguous: bool = False,
+        min_mentions: int = 1,
+        extractors: list[str] | None = None,
+        sort_by: EntitySortField = EntitySortField.EVIDENCE,
         limit: int = 25,
         page: int = 1,
     ) -> PaginatedUnresolvedNamesResponse:
-        """The Resolve queue: one row per unresolved name group, correspondents, then most files, then most mentions first."""
+        """The Resolve queue: one row per unresolved name group, correspondents, then most files, then most mentions first.
+
+        `ambiguous` lists the name groups marked ambiguous instead (left out otherwise); `min_mentions` leaves out
+        smaller ones; `extractors` keeps names found by any of them (`mention.extractor`). `sort_by` `file_count` puts the most files first, `mention_count` the most mentions, `display_name` sorts
+        by name.
+        """
 
     @abstractmethod
     async def names_for_entity(self, entity_id: str, *, limit: int = 50) -> list[ResolvedName]:

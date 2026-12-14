@@ -7,8 +7,9 @@ import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { identityDocumentsService } from "@/features/identity-documents/api";
+import { DocumentConflictCard } from "@/features/identity-documents/components/document-conflict-card";
 import { IdentityDocumentDialog } from "@/features/identity-documents/components/identity-document-dialog";
-import { useIdentityDocuments } from "@/features/identity-documents/hooks/use-identity-documents";
+import { useDocumentConflicts, useIdentityDocuments } from "@/features/identity-documents/hooks/use-identity-documents";
 import {
   IDENTITY_DOCUMENT_TYPE_LABELS,
   type IdentityDocument,
@@ -19,9 +20,12 @@ import { Check, IdCard, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-const STATUSES = [
-  { isRejected: false, label: "Documents" },
-  { isRejected: true, label: "Not documents" },
+type View = "documents" | "disagreeing" | "rejected";
+
+const VIEWS: { view: View; label: string }[] = [
+  { view: "documents", label: "Documents" },
+  { view: "disagreeing", label: "Disagreeing" },
+  { view: "rejected", label: "Not documents" },
 ];
 
 /** Whose document, from the person it resolved to, else the name it states. */
@@ -49,42 +53,73 @@ function MrzStatus({ document }: { document: IdentityDocument }) {
  * whether the MRZ checks pass. Each opens beside its fields for correction.
  */
 export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] }) {
+  const [view, setView] = useState<View>("documents");
   const [params, setParams] = useState<Omit<IdentityDocumentListParams, "datasetIds">>({
     isRejected: false,
     page: 1,
     limit: 25,
   });
-  const { data, isPending, isFetching, isError, refetch } = useIdentityDocuments({
-    ...params,
-    datasetIds,
-  });
-  const rows = data?.data ?? [];
+  const { data, isPending, isFetching, isError, refetch } = useIdentityDocuments(
+    { ...params, datasetIds },
+    { enabled: view !== "disagreeing" }
+  );
+  const conflicts = useDocumentConflicts({ datasetIds });
+  const rows = view === "disagreeing" ? [] : (data?.data ?? []);
   const [openId, setOpenId] = useState<string | null>(null);
   const openIndex = rows.findIndex((r) => r.id === openId);
+  const showView = (next: View) => {
+    setView(next);
+    if (next !== "disagreeing") setParams((prev) => ({ ...prev, page: 1, isRejected: next === "rejected" }));
+  };
 
   return (
     <div className="space-y-4">
       <ButtonGroup>
-        {STATUSES.map(({ isRejected, label }) => (
+        {VIEWS.map(({ view: option, label }) => (
           <Button
-            key={label}
+            key={option}
             variant="outline"
             size="sm"
-            aria-pressed={params.isRejected === isRejected}
-            onClick={() => setParams((prev) => ({ ...prev, page: 1, isRejected }))}
+            aria-pressed={view === option}
+            onClick={() => showView(option)}
             className={cn(
               "h-10 border-border text-xs",
-              params.isRejected === isRejected
+              view === option
                 ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
                 : "bg-muted/40 text-muted-foreground hover:text-foreground"
             )}
           >
             {label}
+            {option === "disagreeing" && !!conflicts.data?.length && (
+              <span className="ml-1.5 rounded-full bg-destructive/15 px-1.5 text-[11px] text-destructive">
+                {conflicts.data.length}
+              </span>
+            )}
           </Button>
         ))}
       </ButtonGroup>
 
-      {isError ? (
+      {view === "disagreeing" ? (
+        conflicts.isError ? (
+          <PageError
+            title="Couldn’t load disagreeing documents"
+            body="The request failed. This is usually temporary — try again."
+            onRetry={() => conflicts.refetch()}
+          />
+        ) : !conflicts.isPending && !conflicts.data?.length ? (
+          <EmptyState
+            icon={IdCard}
+            title="No disagreements"
+            body="People whose documents give different dates of birth or sexes appear here, those whose portraits match first."
+          />
+        ) : (
+          <div className="space-y-3">
+            {conflicts.data?.map((conflict) => (
+              <DocumentConflictCard key={conflict.personId} conflict={conflict} onOpen={setOpenId} />
+            ))}
+          </div>
+        )
+      ) : isError ? (
         <PageError
           title="Couldn’t load identity documents"
           body="The request failed. This is usually temporary — try again."

@@ -16,7 +16,6 @@ one image at a time -- only the fetch stage is batched/concurrent.
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from io import BytesIO
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -71,7 +70,9 @@ async def _get_or_create_image(image_repo: PostgresImageRepository, file_id: str
 
 def _sync_load_image(uri: str) -> PILImage.Image:
     """CPU worker: fetch and decode an image."""
-    return PILImage.open(BytesIO(read_bytes(uri))).convert("RGB")
+    from face.utils.detection import open_upright
+
+    return open_upright(read_bytes(uri))
 
 
 async def _producer(

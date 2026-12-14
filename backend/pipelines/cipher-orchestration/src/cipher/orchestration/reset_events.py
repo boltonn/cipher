@@ -2,7 +2,8 @@
 
 Mirrors `reset-entities` / `reset-text`: drops the dataset's extraction-built
 `event` rows (participant / place rows cascade), keeping anything an analyst
-authored (`extractor = manual`) or confirmed (`is_verified`), then clears the
+authored (`extractor = manual`), confirmed (`is_verified`) or added to the graph
+(an `event` entity, `entity.event_id`), then clears the
 EVENT_EXTRACTION enrichment rows so the next run reprocesses from scratch.
 """
 

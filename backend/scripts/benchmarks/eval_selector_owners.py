@@ -40,6 +40,7 @@ _OWNED = text(
 
 
 async def main(dataset_name: str, seed: int) -> None:
+    """Hide one known-owned address per person in `dataset_name` and count what the owner proposer suggests."""
     env = os.environ
     url = (
         f"postgresql+asyncpg://{env['POSTGRES__USERNAME']}:{env['POSTGRES__PASSWORD']}"
@@ -55,9 +56,7 @@ async def main(dataset_name: str, seed: int) -> None:
             by_person[person_id].append(selector_id)
         rng = random.Random(seed)
         hidden = {rng.choice(sels): person for person, sels in by_person.items() if len(sels) >= 2}
-        _, proposals = await propose_selector_owners(
-            session, dataset_id=dataset_id, pretend_unowned=frozenset(hidden)
-        )
+        _, proposals = await propose_selector_owners(session, dataset_id=dataset_id, pretend_unowned=frozenset(hidden))
     await engine.dispose()
     named = {p.dst_entity_id: p.src_entity_id for p in proposals if p.dst_entity_id in hidden}
     right = sum(named[s] == hidden[s] for s in named)

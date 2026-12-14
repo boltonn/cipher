@@ -68,3 +68,32 @@ None.
 
 - `plan` is a deferred tool like `ask_user`: the browser answers `{searches: PlannedSearch[], instead?: string}` via `addToolOutput`. A history processor (`explain_plan_answers`) rewrites that answer into an instruction for the model; `_guided_only` withdraws `plan` once it has been answered in the turn.
 - Answers: the frontend replaces any UUID the model wrote (`(File: <id>)`, backticked or bare) with a chip for the matching source (file, entity or chunk id), and drops ids that aren't sources. Don't rely on the prompt alone to keep ids out of answers.
+
+## Kokonut components in the chat
+
+Vendored unchanged except where marked `CIPHER:` and recoloured to the app's tokens (primary + chart-1..4 indigo shades, destructive for errors; every gradient kept two-tone, every animation kept): `components/kokonutui/ai-tool-calls.tsx`, `ai-plan.tsx` (+ `skipped` status), `ai-citations.tsx`, `ai-prompt.tsx` (composer), `ai-stack-trace.tsx` (chat errors). `CIPHER:` additions: a tool row takes a `preview` and opens to it (the chat fills it with that call's citations, each opening in a new tab); `ai-prompt.tsx` exports its menu styles so the Mode menu (`autonomy-toggle.tsx`) matches the model menu. To port: copy the five files, `hooks/use-auto-resize-textarea.ts`, `features/chat/lib/traceback.ts`; dependencies `motion`, `@base-ui/react`, `@hugeicons/react` + `@hugeicons/core-free-icons`. The backend contract is unchanged: errors still arrive as `summary\n\n---TRACEBACK---\n<traceback>` in the error chunk.
+
+## Charts, run logs, hit rail (2026-12-12)
+
+- **Charts:** backend `agent/tools.py` -- `show_chart` on `timeline` / `search_graph`, `_chart()` builds the caption, `_CHART_NOTE` tells the model not to list the numbers. Frontend `features/chat/lib/tool-chart.ts` (tool output to rows), `components/report-chart.tsx` (SVG bars, hover, table, copy/download), `lib/chart-export.ts` (light-theme tokens read from the `:root` rules, PNG at 3x). No chart library.
+- **Run logs:** migration `0090_run_log_tail` (`enrichment_run.log_tail`), `EnrichmentRunRepository.heartbeat(log_tails=)` / `finish_step(log_tail=)`, worker `_log_tail(step.log_path)`; frontend `features/runs/components/step-menu.tsx` + `components/kokonutui/ai-terminal.tsx`.
+- **Hit rail:** `components/kokonutui/scroll-index.tsx` around the text in `features/search/components/chunk-highlighted-text.tsx`, selector `pre mark:not(mark mark)` (hits are wrapped in a span, and nested marks would tick twice).
+
+## pydantic-ai built-ins (2026-12-13)
+
+- `agent/core.py` `build_agent` capabilities: `RetryOnModelErrors(max_attempts=3)`, `ProcessHistory(explain_plan_answers)`, `ProcessHistory(fit_context)`, `CompactionThreshold(fraction=0.8)` + `NativeCompaction()`, `PrepareTools`, `_ToolGuard` (replaces the `_resilient` decorator: `wrap_tool_execute` + `on_tool_execute_error` raising `ToolFailed`).
+- `fit_context(ctx, messages)` sizes its budget as `(model.context_window - 11k) * 2.3` chars; the local model needs `profile={"context_window": ...}` on its `OpenAIChatModel` (`provider.py` `LOCAL_CONTEXT_WINDOW`).
+- Model picker: Claude Opus 5.5 / Sonnet 5.5 / Haiku 5.5 (`provider.py` `AVAILABLE_MODELS`, frontend `features/chat/lib/models.ts` fallback list).
+
+## Chat attachments (2026-12-13)
+
+- Frontend: `features/chat/lib/attachments.ts` turns picked files into AI SDK `FileUIPart`s (data URLs,
+  media type by extension for `.eml`/`.msg`, `providerMetadata.pydantic_ai.identifier` = file name, 15 MB cap);
+  `chat-input.tsx` passes them to `sendMessage`; `message-attachments.tsx` shows them on the sent message.
+- Backend: `agent/attachments.py` is a `ProcessHistory` step that collects the files into `ChatDeps.attachments`
+  and swaps each for what the model reads (text for documents and emails, the image or a note for images,
+  `ChatDeps.max_images`). `search_faces(attachment=N, face=K)` matches each face separately (needs the face
+  model and face repository on `ChatDeps`; offered by a prepare step reading `ctx.messages`, because tools are
+  chosen before history steps run); `search_images(attachment=N)` finds look-alikes.
+- Porting: nothing is stored, so no tables or migrations. The answer's id-to-chip step
+  (`cited-answer.tsx`) also hides sha256/md5 content ids, not only UUIDs.

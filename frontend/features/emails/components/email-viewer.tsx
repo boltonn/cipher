@@ -2,13 +2,18 @@
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { EntityHoverCard } from "@/features/entities/components/entity-tooltip-card";
+import { useEmailHeaderMentions } from "@/features/entities/hooks/use-mentions";
+import type { Mention } from "@/features/entities/types";
 import { EmailSignatureButton } from "@/features/email-signatures/components/email-signature-button";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { EmailBase, MeaningfulHashSource, QuotedBlock } from "../types";
+import type { EmailAddress, EmailBase, MeaningfulHashSource, QuotedBlock } from "../types";
 import { EmailConversationRail } from "./email-conversation";
 import EmailIframe from "./email-frame";
 import { textOffsets } from "@/lib/text-offsets";
+import { cn } from "@/lib/utils";
 import { useEmailAttachments } from "../hooks/use-email-attachments";
 import { AttachmentPane, AttachmentStrip } from "./email-attachments";
 
@@ -62,6 +67,8 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
   }
 
   const attachments = useEmailAttachments(fileId, email);
+  const { data: headerMentions } = useEmailHeaderMentions(fileId);
+  const headerEntities = headerSlotEntities(headerMentions?.data ?? []);
   const openIndex = attachments.findIndex((attachment) => attachment.id === openAttachmentId);
 
   const copies =
@@ -82,13 +89,10 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
             <p className="font-semibold text-sm">{email.metadata.title ?? "(no subject)"}</p>
             <div className="flex shrink-0 items-center gap-2">{fileId && <EmailSignatureButton fileId={fileId} />}</div>
           </div>
-          <p>
-            <span className="text-muted-foreground">From:</span> {email.metadata.from.name ?? email.metadata.from.value}
-          </p>
-          <p>
-            <span className="text-muted-foreground">To:</span>{" "}
-            {email.metadata.to.map((t) => t.name ?? t.value).join(", ")}
-          </p>
+          <AddressLine label="From" addresses={[email.metadata.from]} resolved={headerEntities} />
+          <AddressLine label="To" addresses={email.metadata.to} resolved={headerEntities} />
+          <AddressLine label="Cc" addresses={email.metadata.cc} resolved={headerEntities} />
+          <AddressLine label="Bcc" addresses={email.metadata.bcc} resolved={headerEntities} />
           {(email.metadata.dateSent || copies) && (
             <p>
               {email.metadata.dateSent && (
@@ -139,6 +143,98 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
         </div>
       </div>
     </div>
+  );
+}
+
+/** What one header slot (`header.to[3]`) resolves to: the name's entity and the address's selector. */
+interface HeaderSlotEntities {
+  nameEntityId?: string;
+  selectorId?: string;
+}
+
+/** Header mentions by slot. A relayed name (`Ann via List`) resolves on `<slot>.relayed`, standing in for the name. */
+function headerSlotEntities(mentions: Mention[]): Map<string, HeaderSlotEntities> {
+  const slots = new Map<string, HeaderSlotEntities>();
+  for (const mention of mentions) {
+    if (!mention.fieldPath || !mention.entityId) continue;
+    const slot = mention.fieldPath.replace(/\.relayed$/, "");
+    const entities = slots.get(slot) ?? {};
+    if (mention.selectorType) entities.selectorId = mention.entityId;
+    else if (!entities.nameEntityId || mention.fieldPath === slot) entities.nameEntityId = mention.entityId;
+    slots.set(slot, entities);
+  }
+  return slots;
+}
+
+/**
+ * One header line of people. A name links to the entity it resolves to (else its address's selector), with the
+ * entity card and the address on hover; an unresolved name shows its address in a tooltip.
+ */
+function AddressLine({
+  label,
+  addresses,
+  resolved,
+}: {
+  label: "From" | "To" | "Cc" | "Bcc";
+  addresses: EmailAddress[];
+  resolved: Map<string, HeaderSlotEntities>;
+}) {
+  if (!addresses.length) return null;
+  const field = label.toLowerCase();
+  return (
+    <p>
+      <span className="text-muted-foreground">{label}:</span>{" "}
+      {addresses.map((address, index) => {
+        const { nameEntityId, selectorId } =
+          resolved.get(field === "from" ? "header.from" : `header.${field}[${index}]`) ?? {};
+        const entityId = nameEntityId ?? selectorId;
+        const text = address.name || address.value;
+        const hasName = !!address.name && address.name !== address.value;
+        return (
+          <span key={`${address.value}-${index}`}>
+            {index > 0 && ", "}
+            {entityId ? (
+              <EntityHoverCard
+                entityId={entityId}
+                footer={
+                  hasName && entityId !== selectorId && <AddressLink address={address.value} selectorId={selectorId} />
+                }
+              >
+                <Link href={`/entities/${entityId}`} className="text-foreground hover:text-primary hover:underline">
+                  {text}
+                </Link>
+              </EntityHoverCard>
+            ) : hasName ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span>{text}</span>
+                </TooltipTrigger>
+                <TooltipContent className="text-xs">{address.value}</TooltipContent>
+              </Tooltip>
+            ) : (
+              text
+            )}
+          </span>
+        );
+      })}
+    </p>
+  );
+}
+
+/** The address a header name was written with, linked to its selector when it has one. */
+function AddressLink({ address, selectorId }: { address: string; selectorId?: string }) {
+  const Icon = SELECTOR_TYPE_META.email.Icon;
+  return (
+    <span className="flex items-center gap-1.5 text-muted-foreground">
+      <Icon size={12} className={cn("shrink-0", ENTITY_TYPE_META.selector.textClass)} />
+      {selectorId ? (
+        <Link href={`/entities/${selectorId}`} className="truncate text-foreground hover:text-primary hover:underline">
+          {address}
+        </Link>
+      ) : (
+        <span className="truncate">{address}</span>
+      )}
+    </span>
   );
 }
 

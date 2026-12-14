@@ -1,12 +1,15 @@
 "use client";
 
+import { FilterGroup, type FilterOption, FilterOptions, FilterSelect } from "@/components/filter-group";
 import { Pagination } from "@/components/pagination";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
+import { AmbiguousHint } from "./ambiguous-hint";
+import { type FoundIn, FoundInFilter, foundInExtractors } from "./found-in-filter";
+import { MentionThreshold } from "./mention-threshold";
 import { CorrespondentBadge } from "./correspondent-badge";
-import { SourceTagsToggle } from "./source-tags-toggle";
+import { HIDEABLE_SOURCE_TAGS, SourceTagsToggle } from "./source-tags-toggle";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -20,6 +23,7 @@ import { EntityPicker } from "@/features/entities/components/entity-picker";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
 import {
+  useMarkEntityAmbiguous,
   useMergeEntities,
   usePickEntityType,
   usePromoteEntities,
@@ -29,18 +33,81 @@ import {
 } from "@/features/entities/hooks/use-entity-matches";
 import type { EntityListItem, EntityType, MergeSuggestion } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
-import { BadgeCheck, ChevronDown, GitMerge, Loader2, Pencil, Search, Sparkles, X } from "lucide-react";
+import {
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  BadgeCheck,
+  ChevronDown,
+  Clock,
+  GitMerge,
+  Hash,
+  Loader2,
+  Files,
+  Pencil,
+  Search,
+  Shuffle,
+  Sparkles,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
 const PAGE_SIZE = 25;
-const TYPES: { value: EntityType | undefined; label: string }[] = [
+const TYPES: FilterOption<EntityType | undefined>[] = [
   { value: undefined, label: "All" },
-  { value: "person", label: "People" },
-  { value: "organization", label: "Organizations" },
-  { value: "location", label: "Locations" },
+  ...(["person", "organization", "location"] as const).map((type) => ({
+    value: type,
+    label: { person: "People", organization: "Organizations", location: "Locations" }[type],
+    Icon: ENTITY_TYPE_META[type].Icon,
+    iconClass: ENTITY_TYPE_META[type].textClass,
+  })),
 ];
+
+const VERIFY_MIN_MENTIONS = 10;
+
+/** The Verify list's filters; the page keeps them so the tab's count follows them. */
+export interface VerifyFilters {
+  sortBy: VerifySort;
+  foundIn: FoundIn;
+  entityType?: EntityType;
+  minMentions: number;
+  excludeSourceTags?: string[];
+}
+
+type VerifySort = "relevance" | "fileCount" | "mentionCount" | "displayName" | "dateCreated";
+
+const BEST_MATCH: FilterOption<VerifySort> = {
+  value: "relevance",
+  label: "Best match",
+  Icon: Search,
+  title: "Exact name first, then names starting with it, containing it, then close spellings",
+};
+
+const SORT_OPTIONS: FilterOption<VerifySort>[] = [
+  { value: "fileCount", label: "Most files", Icon: Files, title: "Found in the most files, then the most mentions" },
+  { value: "mentionCount", label: "Most mentions", Icon: Hash },
+  { value: "displayName", label: "Name", Icon: ArrowDownAZ },
+  { value: "dateCreated", label: "Newest", Icon: Clock },
+];
+
+export const VERIFY_DEFAULTS: VerifyFilters = {
+  sortBy: "fileCount",
+  foundIn: "anywhere",
+  minMentions: VERIFY_MIN_MENTIONS,
+  excludeSourceTags: HIDEABLE_SOURCE_TAGS,
+};
+
+/** The entity-list parameters for these filters (the same with or without a search). */
+export function verifyListParams(filters: VerifyFilters) {
+  return {
+    provisional: true,
+    entityType: filters.entityType,
+    excludeSourceTags: filters.excludeSourceTags,
+    minMentions: filters.minMentions > 1 ? filters.minMentions : undefined,
+    extractors: foundInExtractors(filters.foundIn),
+  };
+}
 
 /**
  * The Verify step -- auto-created (provisional) entities, strongest evidence first. The resolver
@@ -48,21 +115,29 @@ const TYPES: { value: EntityType | undefined; label: string }[] = [
  * names to it: keep it (Verify), fix its name, or merge it into the entity it duplicates.
  * Tick rows (across pages) to Verify them all or merge them into one.
  */
-export function EntityVerifyList({ datasetIds }: { datasetIds: string[] }) {
+export function EntityVerifyList({
+  datasetIds,
+  filters,
+  onFiltersChange,
+}: {
+  datasetIds: string[];
+  filters: VerifyFilters;
+  onFiltersChange: (filters: VerifyFilters) => void;
+}) {
   const [query, setQuery] = useState("");
-  const [entityType, setEntityType] = useState<EntityType | undefined>();
-  const [excludeSourceTags, setExcludeSourceTags] = useState<string[]>();
   const [page, setPage] = useState(1);
+  const { entityType, minMentions, excludeSourceTags } = filters;
+  const setEntityType = (value: EntityType | undefined) => onFiltersChange({ ...filters, entityType: value });
+  const setMinMentions = (value: number) => onFiltersChange({ ...filters, minMentions: value });
+  const setExcludeSourceTags = (value: string[] | undefined) =>
+    onFiltersChange({ ...filters, excludeSourceTags: value });
   const { data, isPending, isFetching } = useEntityList({
     datasetIds,
-    provisional: true,
-    excludeSourceTags,
+    ...verifyListParams(filters),
     query: query || undefined,
-    entityType,
-    // searching ranks real hits (exact, prefix, substring) above fuzzy typo matches;
-    // otherwise strongest evidence first: correspondents, then most files, then most mentions
-    sortBy: query ? "relevance" : "evidence",
-    sortOrder: "desc",
+    // best match needs a search; without one it falls back to the default order
+    sortBy: filters.sortBy === "relevance" && !query ? "fileCount" : filters.sortBy,
+    sortOrder: filters.sortBy === "displayName" ? "asc" : "desc",
     limit: PAGE_SIZE,
     page,
   });
@@ -92,10 +167,11 @@ export function EntityVerifyList({ datasetIds }: { datasetIds: string[] }) {
   return (
     <div className="space-y-3">
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        <b>Auto-created entities</b> were made by the resolver for names that matched nothing. Check the big ones before
-        resolving more names to them: <b>Verify</b> keeps it as a real entity, <b>Edit</b> fixes its name, and a{" "}
-        <b>merge</b> folds a duplicate (e.g. “Dell Inc” into “Dell”) into the entity it repeats. Tick rows to{" "}
-        <b>Verify</b> or <b>Merge</b> several at once — search “Dell” to gather its variants.
+        <b>Auto-created entities</b> were made by the resolver for names that matched nothing. They already work in
+        search, the graph and chat; verifying one marks it as checked. <b>Verify</b> keeps it as a real entity,{" "}
+        <b>Edit</b> fixes its name, a <b>merge</b> folds a duplicate (e.g. “Dell Inc” into “Dell”) into the entity it
+        repeats, and <b>Ambiguous</b> takes apart a name that could be several entities. Tick rows to <b>Verify</b> or{" "}
+        <b>Merge</b> several at once — search “Dell” with mentions at least 1 to gather all its variants.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -109,27 +185,51 @@ export function EntityVerifyList({ datasetIds }: { datasetIds: string[] }) {
             onSearch={(value) => {
               setQuery(value);
               setPage(1);
+              // a new search ranks by best match; clearing it returns to the default order
+              if (value && !query) onFiltersChange({ ...filters, sortBy: "relevance" });
+              if (!value && filters.sortBy === "relevance") onFiltersChange({ ...filters, sortBy: "fileCount" });
             }}
             ariaLabel="Search auto-created entities"
             placeholder="Search auto-created entities…"
           />
         </SearchBarShell>
-        <ButtonGroup>
-          {TYPES.map((t) => (
-            <Button
-              key={t.label}
-              size="sm"
-              variant={entityType === t.value ? "default" : "outline"}
-              className="h-7 text-[11px]"
-              onClick={() => {
-                setEntityType(t.value);
-                setPage(1);
-              }}
-            >
-              {t.label}
-            </Button>
-          ))}
-        </ButtonGroup>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
+        <FilterGroup label="Sort" icon={ArrowDownWideNarrow}>
+          <FilterSelect
+            label="Sort"
+            value={filters.sortBy === "relevance" && !query ? "fileCount" : filters.sortBy}
+            options={query ? [BEST_MATCH, ...SORT_OPTIONS] : SORT_OPTIONS}
+            onChange={(sortBy) => {
+              onFiltersChange({ ...filters, sortBy });
+              setPage(1);
+            }}
+          />
+        </FilterGroup>
+        <FilterGroup label="Type">
+          <FilterOptions
+            value={entityType}
+            options={TYPES}
+            onChange={(value) => {
+              setEntityType(value);
+              setPage(1);
+            }}
+          />
+        </FilterGroup>
+        <FoundInFilter
+          value={filters.foundIn}
+          onChange={(foundIn) => {
+            onFiltersChange({ ...filters, foundIn });
+            setPage(1);
+          }}
+        />
+        <MentionThreshold
+          value={minMentions}
+          onChange={(value) => {
+            setMinMentions(value);
+            setPage(1);
+          }}
+        />
         <SourceTagsToggle
           datasetIds={datasetIds}
           value={excludeSourceTags}
@@ -357,6 +457,7 @@ function VerifyRow({
   onCheckedChange: (checked: boolean) => void;
 }) {
   const verify = usePromoteEntity();
+  const ambiguous = useMarkEntityAmbiguous(() => toast.success(`"${entity.displayName}" marked ambiguous`));
   const meta = ENTITY_TYPE_META[entity.entityType];
 
   return (
@@ -396,6 +497,17 @@ function VerifyRow({
             <Pencil size={12} /> Edit
           </Link>
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={ambiguous.isPending}
+          onClick={() => ambiguous.mutate(entity.id)}
+          className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+          title="Could be several entities: take it apart and leave its mentions unresolved, suggestions kept"
+        >
+          <Shuffle size={12} /> Ambiguous
+        </Button>
+        <AmbiguousHint />
         <Button
           size="sm"
           disabled={verify.isPending}

@@ -55,7 +55,7 @@ export function EmailSignatureDialog({
             </Button>
             {fileId && (
               <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
-                <Link href={`/files/${fileId}`}>
+                <Link href={`/files/${fileId}`} onClick={() => onOpenChange(false)}>
                   Open email <ExternalLink size={12} />
                 </Link>
               </Button>

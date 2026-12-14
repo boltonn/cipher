@@ -19,7 +19,7 @@ class FileSummary(BaseModel):
     sha256: str
     text: str
     generated_by: str | None = Field(default=None)
-    date_created: datetime
+    date_created: datetime = Field(description="When the record was created")
 
 
 def chunk_id_for(*, dataset_id: str, sha256: str, chunk_index: int, start_offset: int) -> str:
@@ -59,7 +59,7 @@ class TextChunk(BaseModel):
         "filled on validation when left blank. Passed explicitly only when reconstructing a chunk "
         "read back from the store.",
     )
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     file_id: str = Field(description="The chunk's representative file -- see `duplicate_file_ids`")
     sha256: str = Field(description="Content hash of the parent file, used to detect duplicate content")
     duplicate_file_ids: Annotated[

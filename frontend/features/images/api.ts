@@ -10,15 +10,20 @@ import {
   PaginatedImageSimilarityResponse,
   TextImageKnnSearchRequest,
 } from "@/features/images/types";
-import { apiClient, baseURL } from "@/lib/api-client";
+import { apiClient, baseURL, humanErrorMessage } from "@/lib/api-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { isAxiosError } from "axios";
 
 const imagesBaseURL = "/images";
 
+/** Longer-side sizes the image views ask for; the original is only fetched for "Full resolution" / download. */
+export const IMAGE_SIZE = { thumbnail: 480, viewer: 2048 } as const;
+
 export const imagesService = {
-  //Get uri of image by ID
-  getImageUrl: (id: string) => `${baseURL}${imagesBaseURL}/${id}/view`,
+  /** An image by id: a resized JPEG whose longer side fits `maxSide` (fast), or the original when omitted. */
+  getImageUrl: (id: string, maxSide?: number) =>
+    `${baseURL}${imagesBaseURL}/${id}/view${maxSide ? `?maxSide=${maxSide}` : ""}`,
 
   // GET /images/filetypes - distinct file types actually present among images
   getFiletypes: () => apiClient.get<string[]>(`${imagesBaseURL}/filetypes`).then((res) => res.data),
@@ -129,6 +134,7 @@ export function useUpdateImageTags() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["images"] });
     },
+    onError: (error) => toast.error(isAxiosError(error) ? humanErrorMessage(error) : "Couldn't save the tags"),
   });
 }
 

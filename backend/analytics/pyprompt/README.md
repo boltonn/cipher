@@ -91,7 +91,9 @@ Consumed in-process (not over HTTP) by orchestration:
 - `cipher extract-entities --extractor llm` → `name`/attribute `mention` rows,
   fed to `resolve-entities`.
 - `cipher extract-events --llm` → `event` rows (`extractor = "llm"`) from email
-  bodies, alongside the deterministic `.ics` path.
+  bodies, alongside the deterministic `.ics` path. These are not graph nodes: an
+  analyst adds the events worth following (**Add to graph**), which makes an
+  `event` entity joined to its participants (`docs/entities.md` §5).
 - `cipher extract-llm --tasks entities,events` → both of the above from **one**
   `extract_all(...)` call per file, completing both enrichments together. It runs
   `--concurrency` calls at once, logs an ETA, and refuses a run over

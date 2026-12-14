@@ -155,9 +155,9 @@ class NamedParticipant(BaseModel):
     sources can end up merged in one search result.
     """
 
-    name: str | None = None
-    type: ParticipantType
-    value: str
+    name: str | None = Field(default=None, description="Display name, when one was given")
+    type: ParticipantType = Field(description="Kind of contact string (email, phone)")
+    value: str = Field(description="The contact string: an email address or phone number")
 
     @field_validator("name", mode="before")
     @classmethod
@@ -178,7 +178,9 @@ class EmailAddress(NamedParticipant):
     `email_validator.validate_email`.
     """
 
-    type: Literal[ParticipantType.EMAIL] = ParticipantType.EMAIL
+    type: Literal[ParticipantType.EMAIL] = Field(
+        default=ParticipantType.EMAIL, description="Kind of contact string: always email"
+    )
 
 
 class NamedParticipantDict(TypedDict, total=False):
@@ -208,12 +210,12 @@ class QuotedBlock(BaseModel):
     to where the next quoted message starts or the quote ends.
     """
 
-    start_offset: int
-    end_offset: int
+    start_offset: int = Field(description="Where the quote starts in the email's text")
+    end_offset: int = Field(description="Where it ends")
     kind: QuoteKind
     attribution: str | None = Field(default=None, description="The line(s) introducing the quote, as written")
-    from_name: str | None = None
-    from_address: str | None = None
+    from_name: str | None = Field(default=None, description="Sender name of the quoted message")
+    from_address: str | None = Field(default=None, description="Sender address of the quoted message")
     date_sent: datetime | None = Field(
         default=None, description="Parsed only when the attribution writes it in English/RFC form"
     )
@@ -237,6 +239,21 @@ def _names_domain(service: str, *, address: str) -> bool:
     word = re.sub(r"[^a-z0-9]", "", service.lower())
     labels = address.rpartition("@")[2].lower().split(".")
     return bool(word) and word in labels
+
+
+_EMBEDDED_ADDRESS_RE = re.compile(r"[\(<\[]?\s*(?:mailto:)?[^\s@<>()\[\]]+@[^\s@<>()\[\]]+\.[^\s@<>()\[\]]+\s*[\)>\]]?")
+
+
+def display_name_without_address(name: str) -> str | None:
+    """A header display name with any email address in it removed; `None` when nothing else is left.
+
+    Mail clients often put the address itself in the display name (`"ann@firm.com" <ann@firm.com>`)
+    or append it (`"Ann Lee (ann@firm.com)"`). An address is a selector, never a name, so
+    `"Ann Lee (ann@firm.com)"` keeps `Ann Lee` and `"ann@firm.com"` gives `None`.
+    `"Ann @ Corner Shop"` has no address and is returned as is.
+    """
+    stripped = " ".join(_EMBEDDED_ADDRESS_RE.sub(" ", name).split()).strip("'\" ,;:-")
+    return stripped if any(ch.isalnum() for ch in stripped) else None
 
 
 def split_relayed_name(name: str, *, address: str) -> tuple[str, str] | None:
@@ -320,19 +337,19 @@ class EmailMetadata(BaseModel):
     sent_to: list[EmailAddress] = Field(default_factory=list, alias="to")
     cc: list[EmailAddress] = Field(default_factory=list)
     bcc: list[EmailAddress] = Field(default_factory=list)
-    date_sent: datetime | None = None
+    date_sent: datetime | None = Field(default=None, description="When the email was sent (Date header)")
     conversation_id: str | None = Field(
         default=None,
         description="The client's thread id (Gmail/Outlook), else the thread's root Message-ID from References/In-Reply-To",
     )
-    in_reply_to: str | None = None
+    in_reply_to: str | None = Field(default=None, description="Message-ID of the email this one replies to")
     references: list[str] = Field(default_factory=list, description="Message-IDs of the thread so far, oldest first")
     quoted_blocks: list[QuotedBlock] = Field(default_factory=list)
     email_client: EmailClient = Field(
         default=EmailClient.UNKNOWN, description="Mailbox export this email's status/label headers follow"
     )
     state: MessageState | None = None
-    message_id: str | None = None
+    message_id: str | None = Field(default=None, description="The email's Message-ID header")
     meaningful_hash: str | None = Field(
         default=None,
         description="Same for every copy of one message (an inbox and a Sent folder, two mailboxes): "
@@ -399,7 +416,7 @@ class ConversationEmail(BaseModel):
     title: str | None = None
     from_name: str | None = None
     from_address: str | None = None
-    date_sent: datetime | None = None
+    date_sent: datetime | None = Field(default=None, description="When the email was sent (Date header)")
     preview: str = Field(default="", description="Opening of the text this email adds, quoted history excluded")
 
 

@@ -132,6 +132,19 @@ export function usePromoteEntity(onSuccess?: () => void) {
   });
 }
 
+/** Take an auto-created entity apart as ambiguous: mentions back to unresolved, its suggestions kept. */
+export function useMarkEntityAmbiguous(onSuccess?: () => void) {
+  const invalidate = useMatchInvalidation();
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: (entityId: string) => entitiesService.markAmbiguous(entityId),
+    onSuccess: () => {
+      invalidate();
+      onSuccess?.();
+    },
+  });
+}
+
 export function usePromoteEntities(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({

@@ -49,8 +49,8 @@ class EventParticipantCreate(BaseModel):
 class EventParticipant(EventParticipantCreate):
     """Participant row for API responses."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     event_id: str
-    date_created: datetime
+    date_created: datetime = Field(description="When the record was created")
 
     model_config = {"from_attributes": True}

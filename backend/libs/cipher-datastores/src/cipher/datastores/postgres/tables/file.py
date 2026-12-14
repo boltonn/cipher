@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -39,7 +39,9 @@ class FileTable(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
     date_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     date_last_updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    date_loaded: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    date_loaded: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
     dataset_id: Mapped[str] = mapped_column(
         String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=False, index=True
     )

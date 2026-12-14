@@ -52,9 +52,9 @@ class SelectorUpdate(BaseModel):
 class Selector(SelectorBase):
     """Selector detail model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {"from_attributes": True}
 

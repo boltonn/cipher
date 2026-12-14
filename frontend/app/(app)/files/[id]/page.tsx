@@ -28,7 +28,7 @@ const MODES = [
 /**
  * A file's page: the file itself (View) or its extracted text with entity mentions
  * (Text), beside the same Details / Comments panel as the file viewer dialog.
- * `?focus=<char offset>` (a search result, an entity's "Find in text") opens Text
+ * `?focus=<char offset>` (a search result, an entity's Sources row) opens Text
  * scrolled to that mention; `?from=` is an optional back link.
  */
 export default function FilePage({ params }: { params: Promise<{ id: string }> }) {

@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, DateTime, Enum, ForeignKey, String
+from sqlalchemy import ARRAY, Date, DateTime, Enum, ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cipher.datastores.postgres.tables.base import Base
@@ -21,11 +21,18 @@ class PersonTable(Base):
     """
 
     __tablename__ = "person"
+    __table_args__ = (
+        Index("ix_person_date_of_birth", "date_of_birth", postgresql_where=text("date_of_birth IS NOT NULL")),
+    )
 
     id: Mapped[str] = mapped_column(String, ForeignKey("entity.id", ondelete="CASCADE"), primary_key=True)
 
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     sex: Mapped[Sex | None] = mapped_column(Enum(Sex, native_enum=False), nullable=True)
+    place_of_birth: Mapped[str | None] = mapped_column(String, nullable=True)
+    nationalities: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default=text("'{}'")
+    )
 
     date_created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

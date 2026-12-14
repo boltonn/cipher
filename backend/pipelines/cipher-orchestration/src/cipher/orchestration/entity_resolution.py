@@ -25,6 +25,7 @@ from cipher.names import (
     to_latin,
 )
 from cipher.names.compare import Level
+from cipher.names.merge import merge_rule as name_merge_rule
 from cipher.schemas.graph.entity_match import EntityMatchMethod
 from cipher.schemas.graph.entity_resolution import (
     EntityResolutionConfig,
@@ -34,6 +35,7 @@ from cipher.schemas.graph.entity_resolution import (
     ResolutionFeature,
 )
 from cipher.schemas.graph.ontology import EntityType, guess_actor_type
+from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 
 _LEVEL_FROM_COMPARE = {
     Level.CONFLICT: FeatureLevel.CONFLICT,
@@ -64,8 +66,9 @@ class MentionScoringInput:
     provenance: str  # 'email_header' | 'metadata' | 'pattern' | 'text' | 'image'
     culture: str | None = None
     selector_values: frozenset[str] = frozenset()
-    attributes: dict[str, str] = field(default_factory=dict)  # date_of_birth | nationality | employer
+    attributes: dict[str, str] = field(default_factory=dict)  # date_of_birth | nationality | place_of_birth | employer
     neighbor_entity_ids: frozenset[str] = frozenset()
+    addresses: dict[str, bool] = field(default_factory=dict)  # home address entity -> linked / only suggested
     name_df: int = 1  # entities sharing this normalized name in scope (term-frequency)
     surname_words: frozenset[str] = frozenset()  # words the dataset uses as surnames (`Wexley` alone)
 
@@ -83,6 +86,8 @@ class CandidateScoringInput:
     neighbor_entity_ids: frozenset[str] = frozenset()
     trigram_score: float | None = None
     blocked_by: tuple[str, ...] = ()
+    face_similarity: float | None = None  # best cosine between the two people's faces; None without faces
+    addresses: dict[str, bool] = field(default_factory=dict)  # home address entity -> linked / only suggested
 
 
 @dataclass(slots=True)
@@ -223,10 +228,43 @@ def _f_attribute_agreement(m: MentionScoringInput, c: CandidateScoringInput) -> 
         return FeatureLevel.CONFLICT, f"DOB {md} vs {cd}"
     if md and cd and md == cd:
         return FeatureLevel.STRONG, f"DOB {md}"
-    for key in ("nationality", "employer"):
+    # Agreement only: a different place of birth is often the same place at another level (city vs state).
+    for key in ("nationality", "place_of_birth", "employer"):
         mv, cv = m.attributes.get(key), c.attributes.get(key)
         if mv and cv and fold(mv) == fold(cv):
-            return FeatureLevel.MODERATE, f"{key} {mv}"
+            return FeatureLevel.MODERATE, f"{key.replace('_', ' ')} {mv}"
+    return FeatureLevel.NONE, ""
+
+
+def _f_shared_address(m: MentionScoringInput, c: CandidateScoringInput) -> tuple[FeatureLevel, str]:
+    """Both people live at one address: strong when both links are settled, moderate when one is suggested.
+
+    Relatives share a home too, so this only counts next to names that agree (a different given name
+    already vetoes the pair through `name_structure`).
+    """
+    shared = m.addresses.keys() & c.addresses.keys()
+    if not shared:
+        return FeatureLevel.NONE, ""
+    if any(m.addresses[a] and c.addresses[a] for a in shared):
+        return FeatureLevel.STRONG, "same home address"
+    return FeatureLevel.MODERATE, "same address printed under both names"
+
+
+FACE_MODERATE_SIMILARITY = 0.45
+
+
+def _f_face_similarity(m: MentionScoringInput, c: CandidateScoringInput) -> tuple[FeatureLevel, str]:
+    """The two people's faces look alike. Faces that don't never count against: photos vary too much.
+
+    Different people's faces almost never reach 0.45 (0.1% of pairs at 0.40) while half of one person's
+    faces score under the 0.61 "same face" line, so a moderate score is still real evidence next to a name.
+    """
+    if c.face_similarity is None:
+        return FeatureLevel.NONE, ""
+    if c.face_similarity >= DEFAULT_FACE_SIMILARITY:
+        return FeatureLevel.STRONG, f"faces match ({c.face_similarity:.2f})"
+    if c.face_similarity >= FACE_MODERATE_SIMILARITY:
+        return FeatureLevel.MODERATE, f"faces look alike ({c.face_similarity:.2f})"
     return FeatureLevel.NONE, ""
 
 
@@ -250,6 +288,8 @@ _FEATURES = (
     ("name_structure", _f_name_structure),
     ("attribute_agreement", _f_attribute_agreement),
     ("co_mention_prior", _f_co_mention_prior),
+    ("face_similarity", _f_face_similarity),
+    ("shared_address", _f_shared_address),
 )
 
 
@@ -342,6 +382,24 @@ def _auto_eligible(sc: ScoredCandidate, config: EntityResolutionConfig) -> str |
     ):
         return "exact selector on structured field"
     return None
+
+
+_CORROBORATING_FEATURES = frozenset(
+    {"selector_overlap", "address_name", "attribute_agreement", "face_similarity", "shared_address"}
+)
+
+
+def merge_rule(name: str, other: str, *, entity_type: EntityType, sc: ScoredCandidate) -> str | None:
+    """The merge rule (`cipher.names.merge_rule`) that makes a scored pair one entity, unless the scorer vetoed it.
+
+    "Other evidence agrees" is a strong or exact address, selector, attribute or face feature.
+    """
+    if sc.vetoed:
+        return None
+    evidence = any(
+        f.name in _CORROBORATING_FEATURES and f.level in (FeatureLevel.STRONG, FeatureLevel.EXACT) for f in sc.features
+    )
+    return name_merge_rule(name, other, is_person=entity_type == EntityType.PERSON, evidence=evidence)
 
 
 def decide(scored: list[ScoredCandidate], config: EntityResolutionConfig) -> list[ScoredCandidate]:

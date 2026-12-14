@@ -37,7 +37,7 @@ import {
   usePersonMergeCandidates,
   usePersonRepresentativeFaces,
 } from "@/features/persons/hooks/use-persons";
-import { Person, PersonMergeSuggestion } from "@/features/persons/types";
+import { MERGE_REASON_LABELS, Person, PersonMergeSuggestion } from "@/features/persons/types";
 import { cn } from "@/lib/utils";
 import { AlertTriangle, ArrowLeftRight, ArrowRight, Loader2, Sparkles, UserRound } from "lucide-react";
 import { useState } from "react";
@@ -50,9 +50,11 @@ interface MergePersonDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Called with the surviving person's id after a successful merge. */
   onMerged?: (keptId: string) => void;
+  /** A person to merge in, picked already (e.g. from a suggestion on the page). */
+  initialSourceId?: string;
 }
 
-export function MergePersonDialog({ person, isOpen, onOpenChange, onMerged }: MergePersonDialogProps) {
+export function MergePersonDialog({ person, isOpen, onOpenChange, onMerged, initialSourceId }: MergePersonDialogProps) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-xl">
@@ -63,7 +65,13 @@ export function MergePersonDialog({ person, isOpen, onOpenChange, onMerged }: Me
             is deleted.
           </DialogDescription>
         </DialogHeader>
-        <MergePersonForm key={String(isOpen)} person={person} onDone={() => onOpenChange(false)} onMerged={onMerged} />
+        <MergePersonForm
+          key={`${isOpen}-${initialSourceId}`}
+          person={person}
+          initialSourceId={initialSourceId}
+          onDone={() => onOpenChange(false)}
+          onMerged={onMerged}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -146,21 +154,28 @@ function SuggestionChip({
     >
       <PersonAvatar person={suggestion} size="sm" className="shrink-0" />
       <span className="max-w-32 truncate font-medium">{suggestion.name || "Unnamed"}</span>
-      <span className="font-mono text-[11px] text-annotation">{Math.round(suggestion.similarityScore * 100)}%</span>
+      <span className="text-[11px] text-annotation">
+        {suggestion.reasons.map((reason) => MERGE_REASON_LABELS[reason]).join(" · ")}
+        {suggestion.similarityScore != null && (
+          <span className="ml-1 font-mono">{Math.round(suggestion.similarityScore * 100)}%</span>
+        )}
+      </span>
     </button>
   );
 }
 
 function MergePersonForm({
   person,
+  initialSourceId,
   onDone,
   onMerged,
 }: {
   person: Person;
+  initialSourceId?: string;
   onDone: () => void;
   onMerged?: (keptId: string) => void;
 }) {
-  const [sourceId, setSourceId] = useState<string | undefined>();
+  const [sourceId, setSourceId] = useState<string | undefined>(initialSourceId);
   const [isKeepingOther, setIsKeepingOther] = useState(false);
   const [idInput, setIdInput] = useState("");
   const [choices, setChoices] = useState<MergeChoices>({});

@@ -14,7 +14,7 @@ from cipher.datastores.postgres.repositories.entity_name_key import refresh_enti
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.utils import normalize_name
-from cipher.names import NameKind, pick_display_name
+from cipher.names import NameKind, pick_display_name, strip_copy_marker
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntityType
 from cipher.schemas.identity.person import UNNAMED_PERSON
@@ -72,6 +72,7 @@ async def set_display_name(session: AsyncSession, entity: EntityTable, name: str
     """Rename `entity`, keeping every other spelling as an alias, and re-key it."""
     seen, kept = {name.casefold()}, []
     for alias in [*aliases, entity.display_name]:
+        alias = strip_copy_marker(alias or "")  # `Greg Wexley(2` is not another name
         if alias and alias != UNNAMED_PERSON and alias.casefold() not in seen:
             seen.add(alias.casefold())
             kept.append(alias)

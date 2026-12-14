@@ -9,7 +9,7 @@ from cipher.datastores.postgres.tables.event_participant import EventParticipant
 from cipher.datastores.postgres.tables.event_place import EventPlaceTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.location import LocationTable
-from cipher.datastores.postgres.utils import contains_pattern, strip_null_bytes
+from cipher.datastores.postgres.utils import contains_pattern, normalize_name, strip_null_bytes
 from cipher.schemas._base.common import ModelTagType, SortOrder
 from cipher.schemas.graph.event import (
     EVENT_FILE_TAG,
@@ -268,6 +268,12 @@ class PostgresEventRepository(EventRepository):
         patch = strip_null_bytes(data.model_dump(exclude_unset=True, exclude={"tags"}, by_alias=False))
         if patch:
             await self.session.execute(update(EventTable).where(EventTable.id == event_id).values(**patch))
+            if title := patch.get("title"):
+                await self.session.execute(
+                    update(EntityTable)
+                    .where(EntityTable.event_id == event_id)
+                    .values(display_name=title[:512], display_name_normalized=normalize_name(title[:512]))
+                )
             await self.session.commit()
         if data.tags is not None and await self.get_event(event_id) is not None:
             await PostgresTagRepository(self.session).set_tags(
@@ -293,6 +299,10 @@ class PostgresEventRepository(EventRepository):
         await tag_repo.delete_for_targets(
             target_type=TagTargetType.EVENT, target_ids=[event_id for event_id, _ in rows]
         )
+        # An added event's entity node went with it (`entity.event_id` cascades); so do its tags.
+        await tag_repo.delete_for_targets(
+            target_type=TagTargetType.ENTITY, target_ids=[event_id for event_id, _ in rows]
+        )
         emptied = await self.session.execute(
             select(FileTable.sha256)
             .where(
@@ -313,15 +323,17 @@ class PostgresEventRepository(EventRepository):
         return len(rows)
 
     async def delete_extracted_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete a dataset's extraction-built events, keeping manual + analyst-verified rows.
+        """Delete a dataset's extraction-built events, keeping manual, analyst-verified and added-to-graph rows.
 
         The undo for `extract-events`; participant/place rows cascade.
         """
+        in_graph = select(EntityTable.id).where(EntityTable.event_id == EventTable.id).exists()
         result = await self.session.execute(
             delete(EventTable).where(
                 EventTable.dataset_id == dataset_id,
                 EventTable.extractor.is_distinct_from("manual"),
                 EventTable.is_verified.is_(False),
+                ~in_graph,
             )
         )
         await self.session.commit()

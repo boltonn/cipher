@@ -22,6 +22,12 @@ gaz.resolve("DE", before="FR, ")  # None -- Germany or Delaware?
 gaz.resolve("Georgia")  # None -- country or US state?
 ```
 
+For a field known to hold a country (a passport's nationality, a form's country column),
+`gaz.country("DEU")` / `gaz.country("American")` / `gaz.country("Korea, Rep.")` returns the one
+country, with `country_code3` (ISO alpha-3). It also reads alpha-3 codes, codes in any case and
+nationality words, which `resolve` and `candidates` leave out on purpose: a 3-letter code is often an
+airport (`PHL`) and "French" in running text is not a place.
+
 Names are matched in their dictionary form in any indexed language; a name that
 matches nothing is retried as its lemma (Russian/Ukrainian case forms, via
 `pymorphy3`), without an attached Arabic/Persian prefix, or with a Chinese

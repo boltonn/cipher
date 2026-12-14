@@ -3,6 +3,7 @@
 import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { entitiesService, mentionsService } from "@/features/entities/api";
 import type {
+  EntitySearchOptions,
   EntityCreatePayload,
   GroupCreatePayload,
   EntitySearchParameters,
@@ -40,7 +41,7 @@ export function useEntityList(params: EntitySearchParameters, enabled = true) {
 }
 
 export function useEntitySearch(
-  opts: { datasetIds: string[]; q?: string; selector?: string; limit?: number },
+  opts: EntitySearchOptions,
   enabled = true
 ) {
   return useQuery({
@@ -123,6 +124,15 @@ export function useEntityMentionsInfinite(
   });
 }
 
+/** Files holding any evidence for an entity (text, email header, ID document, plate, ...), one page. */
+export function useEntitySources(entityId: string, page: number, limit: number) {
+  return useQuery({
+    queryKey: ["entities", entityId, "sources", page, limit],
+    queryFn: () => entitiesService.getSources(entityId, { page, limit }),
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useEntityRelationships(entityId: string | undefined) {
   return useQuery({
     queryKey: ["entities", entityId, "relationships"],
@@ -149,6 +159,27 @@ export function useResolveRelationshipSuggestion() {
     mutationFn: ({ id, status }: { id: string; status: "confirmed" | "rejected" }) =>
       entitiesService.resolveRelationshipSuggestion(id, status),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["entities"] }),
+  });
+}
+
+/** One page of an entity's neighbours (a dossier section's preview), the previous page kept while the next loads. */
+export function useEntityRelatedPage(
+  entityId: string,
+  opts: { page: number; limit: number; entityType?: EntityType; excludeEntityType?: EntityType }
+) {
+  return useQuery({
+    queryKey: ["entities", entityId, "related", "page", opts],
+    queryFn: () => entitiesService.getRelated(entityId, opts),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** One page of the selectors linked to an entity, with their usage counts. */
+export function useEntitySelectorsPage(entityId: string, page: number, limit: number) {
+  return useQuery({
+    queryKey: ["entities", entityId, "selectors", { page, limit }],
+    queryFn: () => entitiesService.getSelectors(entityId, { page, limit }),
+    placeholderData: keepPreviousData,
   });
 }
 

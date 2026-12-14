@@ -6,10 +6,16 @@ import { Message, MessageContent, MessageResponse } from "@/components/ai-elemen
 import { Source, Sources, SourcesContent, SourcesTrigger } from "@/components/ai-elements/sources";
 import type { ToolPart } from "@/components/ai-elements/tool";
 import type { UIMessage, UIMessagePart, UIDataTypes, UITools } from "ai";
-import { ArrowUpRightIcon } from "lucide-react";
-import { AskUserCard, type AskUserAnswer, type AskUserInput } from "./ask-user-card";
+import AISuggestions, { type Suggestion } from "@/components/kokonutui/ai-suggestions";
+import { ChartColumnIcon, FileTextIcon, PlaneIcon, UsersIcon } from "lucide-react";
+import { Fragment } from "react";
+import { CipherAvatar } from "@/components/cipher-avatar";
+import { type AskChoice, AskUserCard, type AskUserAnswer, type AskUserInput } from "./ask-user-card";
 import { asCitationList } from "../lib/tool-output";
+import { chartFromToolOutput } from "../lib/tool-chart";
 import { AgentActivity, toolNameOf, type ActivityPart } from "./agent-activity";
+import { MessageAttachments } from "./message-attachments";
+import { ReportChart } from "./report-chart";
 import { PlanCard, type PlanAnswer } from "./plan-card";
 import { CitedAnswer } from "./cited-answer";
 import { citationKey, type ChatCitation, type Relevance } from "../types";
@@ -28,6 +34,8 @@ interface ChatMessagesProps {
   running?: boolean;
   /** Send one of the starter prompts shown on the empty thread. */
   onExamplePrompt?: (text: string) => void;
+  /** A starting question under the pointer, for the composer to preview (null when it leaves). */
+  onPreviewPrompt?: (text: string | null) => void;
   /** Answer a tool that waits for the analyst (`ask_user`, `plan`); the run resumes with it. */
   onAnswerTool: (tool: "ask_user" | "plan", toolCallId: string, answer: AskUserAnswer | PlanAnswer) => void;
   /** The analyst's judgments on sources, by `citationKey`. */
@@ -35,10 +43,32 @@ interface ChatMessagesProps {
   onJudge: (citation: ChatCitation, relevance: Relevance | null) => void;
 }
 
-const EXAMPLE_PROMPTS = [
-  "Summarize what this dataset contains.",
-  "Who are the people mentioned most often?",
-  "Find messages about travel or meetings.",
+/** Starting questions, as Kokonut suggestion chips; each icon wears one of the chart colours. */
+const EXAMPLE_PROMPTS: Suggestion[] = [
+  {
+    text: "Summarize what this dataset contains.",
+    label: "Summarize this dataset",
+    icon: <FileTextIcon />,
+    tint: "text-chart-1",
+  },
+  {
+    text: "Who are the people mentioned most often?",
+    label: "Who's mentioned most",
+    icon: <UsersIcon />,
+    tint: "text-chart-2",
+  },
+  {
+    text: "Find messages about travel or meetings.",
+    label: "Travel or meetings",
+    icon: <PlaneIcon />,
+    tint: "text-chart-3",
+  },
+  {
+    text: "Chart the emails per month for a report.",
+    label: "Chart emails per month",
+    icon: <ChartColumnIcon />,
+    tint: "text-chart-4",
+  },
 ];
 
 function isToolPart(part: UIMessagePart<UIDataTypes, UITools>): part is ToolPart {
@@ -81,17 +111,62 @@ function endsWithText(message: UIMessage): boolean {
   return last?.type === "text" && last.text.length > 0;
 }
 
+/** Each prepared choice's page, from the tool results that offered it (the model may drop links when it asks). */
+function choiceLinks(message: UIMessage): Map<string, string> {
+  const links = new Map<string, string>();
+  for (const part of message.parts) {
+    if (!isToolPart(part) || part.state !== "output-available") continue;
+    const choices = (part.output as { choices?: AskChoice[] } | null)?.choices;
+    for (const choice of Array.isArray(choices) ? choices : []) {
+      if (choice.id && choice.href) links.set(choice.id, choice.href);
+    }
+  }
+  return links;
+}
+
+/** An `ask_user` question with every choice linked to its page. */
+function withLinks(input: AskUserInput | undefined, links: Map<string, string>): AskUserInput | undefined {
+  if (!input?.options) return input;
+  return {
+    ...input,
+    options: input.options.map((option) =>
+      typeof option === "string" || option.href || !option.id ? option : { ...option, href: links.get(option.id) }
+    ),
+  };
+}
+
+/** The entries the analyst picked in an `ask_user` card: the answer is about them, so they're sources. */
+function pickedCitations(part: ToolPart, links: Map<string, string>): ChatCitation[] | null {
+  const ids = new Set((part.output as AskUserAnswer | undefined)?.ids ?? []);
+  const options = withLinks(part.input as AskUserInput | undefined, links)?.options ?? [];
+  const picked = options.flatMap((option) =>
+    typeof option !== "string" && option.id && option.href && ids.has(option.id)
+      ? [
+          {
+            kind: "entity" as const,
+            displayName: option.label,
+            snippet: option.detail ?? "",
+            score: 1,
+            href: option.href,
+          },
+        ]
+      : []
+  );
+  return picked.length ? picked : null;
+}
+
 /** Every citation the message's tool calls returned, de-duplicated, in call order. */
 function collectCitations(message: UIMessage): ChatCitation[] {
   const toolParts = message.parts.filter(
     (part): part is ToolPart => isToolPart(part) && part.state === "output-available"
   );
   const hasEvidence = toolParts.some((part) => !LOOKUP_TOOLS.has(toolNameOf(part)) && asCitationList(part.output));
+  const links = choiceLinks(message);
   const seen = new Set<string>();
   const out: ChatCitation[] = [];
   for (const part of toolParts) {
     if (hasEvidence && LOOKUP_TOOLS.has(toolNameOf(part))) continue;
-    const list = asCitationList(part.output);
+    const list = toolNameOf(part) === "ask_user" ? pickedCitations(part, links) : asCitationList(part.output);
     if (!list) continue;
     for (const citation of list) {
       const key = citationKey(citation);
@@ -134,6 +209,7 @@ export function ChatMessages({
   showThinking = false,
   running = false,
   onExamplePrompt,
+  onPreviewPrompt,
   onAnswerTool,
   judgments,
   onJudge,
@@ -143,32 +219,39 @@ export function ChatMessages({
       <Conversation className="h-full">
         <ConversationContent className="mx-auto w-full max-w-3xl px-4 py-6">
           <div className="flex w-full flex-col gap-6 pt-[18vh]">
-            <div className="space-y-1.5">
-              <h2 className="text-lg font-medium text-foreground">Ask about your data</h2>
-              <p className="text-sm text-muted-foreground">
-                The assistant searches the selected datasets and cites every file it uses.
-              </p>
+            <div className="flex items-center gap-4">
+              <CipherAvatar size="lg" />
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-medium text-foreground">Ask about your data</h2>
+                <p className="text-sm text-muted-foreground">
+                  The assistant searches the selected datasets and cites every file it uses.
+                </p>
+              </div>
             </div>
             {onExamplePrompt && (
-              <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-                {EXAMPLE_PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => onExamplePrompt(prompt)}
-                    className="group flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
-                  >
-                    {prompt}
-                    <ArrowUpRightIcon className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-                  </button>
-                ))}
-              </div>
+              <AISuggestions
+                composer={false}
+                greeting=""
+                className="min-h-0 max-w-none"
+                suggestions={EXAMPLE_PROMPTS}
+                onSend={onExamplePrompt}
+                onHover={(suggestion) => onPreviewPrompt?.(suggestion?.text ?? null)}
+              />
             )}
           </div>
         </ConversationContent>
       </Conversation>
     );
   }
+
+  const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
+  const replyStarted = messages
+    .slice(lastUserIndex + 1)
+    .some((message) => message.parts.some((part) => part.type === "text" || isToolPart(part)));
+  // Numbered from 1 in the order sent, as the agent numbers them: what [attachment N, page P] points at.
+  const attachments = messages.flatMap((message) =>
+    message.role === "user" ? message.parts.filter((part) => part.type === "file") : []
+  );
 
   return (
     <Conversation className="h-full">
@@ -188,14 +271,22 @@ export function ChatMessages({
           return (
             <div key={message.id} className="flex w-full">
               <div className="flex min-w-0 flex-1 flex-col gap-2">
+                {isAssistant && (
+                  <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    <CipherAvatar size="sm" live={isLast && running} />
+                    CIPHER
+                  </div>
+                )}
                 {segments.map((segment, s) => {
                   if (segment.kind === "activity") {
                     return (
-                      <AgentActivity
-                        key={`${message.id}-a${segment.start}`}
-                        parts={segment.parts}
-                        live={isLast && running && s === segments.length - 1}
-                      />
+                      <Fragment key={`${message.id}-a${segment.start}`}>
+                        <AgentActivity parts={segment.parts} live={isLast && running && s === segments.length - 1} />
+                        {segment.parts.map((part, p) => {
+                          const chart = "output" in part ? chartFromToolOutput(part.output) : null;
+                          return chart && <ReportChart key={`${message.id}-c${segment.start}-${p}`} {...chart} />;
+                        })}
+                      </Fragment>
                     );
                   }
                   const { part, index } = segment;
@@ -212,12 +303,39 @@ export function ChatMessages({
                     );
                   }
 
+                  if (part.type === "file") {
+                    const files = message.parts.filter((p) => p.type === "file");
+                    // All of a message's files show together, at the first one.
+                    if (files[0] !== part) return null;
+                    return (
+                      <MessageAttachments
+                        key={key}
+                        files={files}
+                        isReading={running && messageIndex === lastUserIndex && !replyStarted}
+                      />
+                    );
+                  }
+
+                  // Claude summarized the earlier conversation server-side to stay inside its window.
+                  if (part.type === "data-compaction") {
+                    return (
+                      <p key={key} className="text-muted-foreground text-xs">
+                        Earlier conversation summarized to make room. The assistant works from the summary.
+                      </p>
+                    );
+                  }
+
                   if (part.type === "text") {
                     return (
                       <Message key={key} from={message.role}>
                         <MessageContent>
                           {isAssistant ? (
-                            <CitedAnswer text={part.text} sources={numberedSources} onOpen={onOpenCitation} />
+                            <CitedAnswer
+                              text={part.text}
+                              sources={numberedSources}
+                              attachments={attachments}
+                              onOpen={onOpenCitation}
+                            />
                           ) : (
                             <MessageResponse>{part.text}</MessageResponse>
                           )}
@@ -228,10 +346,12 @@ export function ChatMessages({
 
                   if (isToolPart(part) && toolNameOf(part) === "ask_user") {
                     const output = part.state === "output-available" ? (part.output as AskUserAnswer) : null;
+                    // A second question in the same step is skipped by the backend: the analyst sees the first.
+                    if (output && (output as { skipped?: boolean }).skipped) return null;
                     return (
                       <AskUserCard
                         key={key}
-                        input={part.input as AskUserInput | undefined}
+                        input={withLinks(part.input as AskUserInput | undefined, choiceLinks(message))}
                         answer={output}
                         onAnswer={(answer) => onAnswerTool("ask_user", part.toolCallId, answer)}
                       />
@@ -286,7 +406,15 @@ export function ChatMessages({
             </div>
           );
         })}
-        {showThinking && <AgentActivity parts={[]} live />}
+        {showThinking && (
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <CipherAvatar size="sm" live />
+              CIPHER
+            </div>
+            <AgentActivity parts={[]} live />
+          </div>
+        )}
       </ConversationContent>
       <ConversationScrollButton />
     </Conversation>

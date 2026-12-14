@@ -533,6 +533,12 @@ def read_identity_documents_cmd(
     clip_threshold: Annotated[
         float, typer.Option(help="CLIP score that makes an image a candidate (an MRZ or document words always do)")
     ] = 0.5,
+    face_model_dir: Annotated[
+        Path | None, typer.Option(help="InsightFace model dir, to look again for portraits face detection missed")
+    ] = settings.face_model_dir,
+    face_model_device: Annotated[ModelDevice, typer.Option(help="Device for the portrait search")] = (
+        settings.face_model_device
+    ),
     max_pages: Annotated[int, typer.Option(help="PDF pages read per candidate PDF")] = 10,
     concurrency: Annotated[int, typer.Option(help="Model calls in flight at once")] = 4,
     workers: Annotated[int, typer.Option(help="Indra OCR worker processes")] = 4,
@@ -553,15 +559,20 @@ def read_identity_documents_cmd(
     (pyiddoc), and the local LLM reads the printed fields from the image, the OCR text and the checked
     MRZ values; checked MRZ values win. Documents are stored with every check; each one (not a specimen)
     gives a provisional person with every name form as an alias, a passport / national_id selector and
-    the portrait. Analysts' corrections and rejections are never overwritten. Run after `ocr` and `embed-images`.
+    the portrait. Document photos where `detect-faces` found no face are searched again, turned and at a
+    larger detector size. Analysts' corrections and rejections are never overwritten. Run after `ocr`,
+    `embed-images` and `detect-faces`.
     """
-    ensure_stage_env("identity-documents")
+    face_model_dir = _required(face_model_dir, option="--face-model-dir", env="FACE_MODEL_DIR")
+    ensure_stage_env("identity-documents", "face-detection")
+    from face.api.deps import AsyncInsightFaceModel
     from pyocr.indra import IndraOcr
     from pyprompt import PromptRunner, Settings
 
     from cipher.orchestration.read_identity_documents import (
         CLIP_NEGATIVE_TAGS,
         CLIP_TAGS,
+        find_missing_portraits,
         queue_identity_documents,
         read_identity_documents,
         rebuild_identity_documents,
@@ -610,6 +621,11 @@ def read_identity_documents_cmd(
                         limit=limit,
                     )
                     run.units = counts.read
+                    await find_missing_portraits(
+                        session,
+                        model=AsyncInsightFaceModel(model_dir=face_model_dir, device=face_model_device),
+                        dataset_id=resolved_id,
+                    )
             finally:
                 await ocr.aclose()
 
@@ -1882,7 +1898,10 @@ def rekey_cmd(
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
     names: Annotated[bool, typer.Option("--names", help="Only re-key names (after a `normalize_name` change)")] = False,
     name_groups: Annotated[
-        bool, typer.Option("--name-groups", help="Only recount the Resolve queue's name groups")
+        bool,
+        typer.Option(
+            "--name-groups", help="Only recount the precounted name groups (Resolve) and entity mention counts"
+        ),
     ] = False,
     name_keys: Annotated[
         bool,

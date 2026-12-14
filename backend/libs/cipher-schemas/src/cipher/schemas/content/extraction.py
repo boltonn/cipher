@@ -111,9 +111,9 @@ class ExtractedTextCreate(ExtractedTextBase):
 class ExtractedText(ExtractedTextBase):
     """ExtractedText model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_last_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_last_updated: datetime = Field(description="When the record was last changed")
     is_mentions_corrected: bool = Field(
         default=False, description="An analyst drew, relabelled, or deleted a mention in this text"
     )

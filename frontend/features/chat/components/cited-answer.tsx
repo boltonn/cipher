@@ -11,17 +11,29 @@ import {
   siteTints,
   usePreview,
 } from "@/components/kokonutui/ai-citations";
+import { FiletypeGroupIcon } from "@/features/files/components/filetype-group-icon";
 import { cn } from "@/lib/utils";
+import type { FileUIPart } from "ai";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createContext, type ComponentProps, useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { sentAttachmentOf } from "../lib/attachments";
 import { citationKey, type ChatCitation } from "../types";
+import { AttachmentViewer, openAttachment, type OpenAttachment } from "./attachment-viewer";
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-/** "(File: <id>)", "(Files: `<id>`, `<id>`)", "(source <id>)" -- the label, the ids, the parentheses. */
-const ID_GROUP = new RegExp(`\\s*\\((?:[A-Za-z ]{0,12}:?\\s*)((?:\`?${UUID}\`?[,;\\s]*(?:and\\s+)?)+)\\)`, "gi");
-const LONE_ID = new RegExp(`\`?(${UUID})\`?`, "gi");
-const ANY_ID = new RegExp(UUID, "gi");
+/** Record ids (UUIDs) and content ids (sha256 for images and faces, md5) -- never meant for the reader. */
+const RECORD_ID = "\\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}|[0-9a-f]{32})\\b";
+/** "(File: <id>)", "(Files: `<id>`, `<id>`)", "(a match ID of <id>)" -- the label, the ids, the parentheses. */
+const ID_GROUP = new RegExp(`\\s*\\((?:[A-Za-z ]{0,24}:?\\s*)((?:\`?${RECORD_ID}\`?[,;\\s]*(?:and\\s+)?)+)\\)`, "gi");
+const LONE_ID = new RegExp(`\`?(${RECORD_ID})\`?`, "gi");
+const ANY_ID = new RegExp(RECORD_ID, "gi");
 const CITE_HREF = "#cite-";
+/** "[2]", "[source 2]": the numbered source. */
+const NUMBERED_MARK = /\s?\[(?:source\s*|citation\s*)?(\d{1,2})\](?!\()/gi;
+/** "[citation]", "[source]", "[cite]": a placeholder the model wrote instead of an id -- this answer's sources. */
+const PLACEHOLDER_MARK = /\s?\[(?:citation|citations|cite|source|sources|ref)\](?!\()/gi;
+const ATTACHMENT_HREF = "#attachment-";
+/** "[attachment 2, page 3]", "[attachment 1 p. 4]", "[attachment 1]": a place in a file attached to the chat. */
+const ATTACHMENT_MARK = /\s?\[attachment\s*(\d{1,2})(?:\s*,?\s*(?:pages?|p\.?)\s*(\d{1,4}))?[^\]]*\](?!\()/gi;
 
 const KIND_LABELS: Record<string, string> = {
   email: "Email",
@@ -72,9 +84,15 @@ function chipFor(ids: string[], index: Map<string, number>): string {
 /** The answer's markdown with the ids the model wrote turned into citation links. */
 export function linkCitedIds(text: string, sources: ChatCitation[]): string {
   const index = indexIds(sources);
+  const all = sources.map((_, i) => i);
   return text
+    .replace(ATTACHMENT_MARK, (_, n: string, page?: string) => ` [attachment](${ATTACHMENT_HREF}${n}-${page ?? 0})`)
     .replace(ID_GROUP, (_, ids: string) => chipFor(ids.match(ANY_ID) ?? [], index))
-    .replace(LONE_ID, (_, id: string) => chipFor([id], index));
+    .replace(LONE_ID, (_, id: string) => chipFor([id], index))
+    .replace(NUMBERED_MARK, (mark: string, n: string) =>
+      Number(n) >= 1 && Number(n) <= sources.length ? ` [cite](${CITE_HREF}${Number(n) - 1})` : mark
+    )
+    .replace(PLACEHOLDER_MARK, () => (all.length ? ` [cite](${CITE_HREF}${all.join("-")})` : ""));
 }
 
 interface CiteContextValue {
@@ -85,6 +103,8 @@ interface CiteContextValue {
   hide: (immediate?: boolean) => void;
   onOpen: (citation: ChatCitation) => void;
   previewId: string;
+  attachments: FileUIPart[];
+  onOpenAttachment: (number: number, page?: number) => void;
 }
 
 const CiteContext = createContext<CiteContextValue | null>(null);
@@ -92,6 +112,9 @@ const CiteContext = createContext<CiteContextValue | null>(null);
 /** Renders `[cite](#cite-1-3)` links as Kokonut citation chips; every other link as usual. */
 function CiteLink({ href, children, ...props }: ComponentProps<"a">) {
   const context = useContext(CiteContext);
+  if (context && href?.startsWith(ATTACHMENT_HREF)) {
+    return <AttachmentChip href={href} context={context} />;
+  }
   if (!context || !href?.startsWith(CITE_HREF)) {
     return (
       <a href={href} {...props}>
@@ -134,12 +157,35 @@ function CiteLink({ href, children, ...props }: ComponentProps<"a">) {
   );
 }
 
+/** A citation of a place in an attached file: its icon, name and page; a click opens it there. */
+function AttachmentChip({ href, context }: { href: string; context: CiteContextValue }) {
+  const [number, page] = href.slice(ATTACHMENT_HREF.length).split("-").map(Number);
+  const file = context.attachments[number - 1];
+  if (!file) return null;
+  const name = file.filename ?? `Attachment ${number}`;
+  return (
+    <button
+      type="button"
+      title={`${name}${page ? `, page ${page}` : ""}`}
+      aria-label={`Attachment ${number}, ${name}${page ? `, page ${page}` : ""}`}
+      onClick={() => context.onOpenAttachment(number, page || undefined)}
+      className="ml-0.5 inline-flex h-5 max-w-48 translate-y-[-1px] items-center gap-1 rounded-full bg-muted py-0 pr-1.5 pl-1 align-middle text-[11px] font-medium text-muted-foreground outline-hidden transition-colors duration-150 hover:bg-muted-foreground/20 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      <FiletypeGroupIcon filetypeGroup={sentAttachmentOf(file)?.filetypeGroup} className="size-3 shrink-0" />
+      <span className="truncate">{name}</span>
+      {page > 0 && <span className="shrink-0 tabular-nums opacity-70">p.{page}</span>}
+    </button>
+  );
+}
+
 const MARKDOWN_COMPONENTS = { a: CiteLink };
 
 interface CitedAnswerProps {
   text: string;
   /** The reply's sources, numbered as in the Sources row (actions left out). */
   sources: ChatCitation[];
+  /** Every file attached in the conversation, in the order sent (attachment N is `attachments[N - 1]`). */
+  attachments?: FileUIPart[];
   onOpen: (citation: ChatCitation) => void;
 }
 
@@ -148,7 +194,8 @@ interface CitedAnswerProps {
  * source (the model writes ids; they become chips). One preview glides between chips on hover;
  * a click opens the source.
  */
-export function CitedAnswer({ text, sources, onOpen }: CitedAnswerProps) {
+export function CitedAnswer({ text, sources, attachments = [], onOpen }: CitedAnswerProps) {
+  const [openedAttachment, setOpenedAttachment] = useState<OpenAttachment | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardHeight = useRef(CARD_GUESS);
@@ -189,6 +236,11 @@ export function CitedAnswer({ text, sources, onOpen }: CitedAnswerProps) {
     hide,
     onOpen,
     previewId,
+    attachments,
+    onOpenAttachment: (number, page) => {
+      const file = attachments[number - 1];
+      if (file) void openAttachment(file, number, page).then(setOpenedAttachment);
+    },
   };
 
   return (
@@ -258,6 +310,7 @@ export function CitedAnswer({ text, sources, onOpen }: CitedAnswerProps) {
           </AnimatePresence>
         </div>
       </CiteContext.Provider>
+      <AttachmentViewer open={openedAttachment} onClose={() => setOpenedAttachment(null)} />
     </MotionConfig>
   );
 }

@@ -1,6 +1,8 @@
 "use client";
 
+import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
+import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import type { DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
 import { PageHeader } from "@/components/page-header";
 import { PageError, PageLoading } from "@/components/page-loading";
@@ -15,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { CommentSection } from "@/features/comments/components/comment-section";
+import { EntitySourcesSection, useEntitySourceTotal } from "@/features/entities/components/entity-sources";
 import { EditEntityDialog } from "@/features/entities/components/edit-entity-dialog";
 import { EntityGraph } from "@/features/entities/components/entity-graph";
 import { EntityMergePanel } from "@/features/entities/components/entity-merge-list";
@@ -27,6 +30,7 @@ import { Section } from "@/features/entities/components/section";
 import { useEntityProfile } from "@/features/entities/hooks/use-entities";
 import type { RelationshipType } from "@/features/entities/types";
 import { indexTree, OrgChart, pathTo } from "@/features/organizations/components/org-chart";
+import { useCountryName } from "@/features/locations/components/country-select";
 import { OrganizationPeopleTable } from "@/features/organizations/components/organization-people-table";
 import { OrganizationSuggestions } from "@/features/organizations/components/organization-suggestions";
 import { useOrganizationPeople, useOrganizationTree } from "@/features/organizations/hooks/use-organization";
@@ -36,7 +40,7 @@ import type {
   OrganizationPeopleSortKey,
   RelationshipSource,
 } from "@/features/organizations/types";
-import { cn, humanize } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   BadgeCheck,
   Ban,
@@ -49,7 +53,6 @@ import {
   MessageSquareQuote,
   Network,
   Pencil,
-  Search,
   Tags,
   Waypoints,
 } from "lucide-react";
@@ -95,23 +98,32 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
   const { id } = use(params);
   const router = useRouter();
   const { data: profile } = useEntityProfile(id);
+  const countryName = useCountryName();
+  const sourceTotal = useEntitySourceTotal(id);
   const [isEditOpen, setEditOpen] = useState(false);
   const [isInvalidateOpen, setInvalidateOpen] = useState(false);
-  const { data: tree, isPending, isError, refetch } = useOrganizationTree(id);
+  const scope = useDatasetScope();
+  const { datasetIds } = scope;
+  const { data: tree, isPending, isError, refetch } = useOrganizationTree(id, datasetIds, !scope.isPending);
   const index = useMemo(() => (tree ? indexTree(tree) : undefined), [tree]);
 
   const [selectedId, setSelectedId] = useState(id);
   const [view, setView] = useState<PeopleView>(DEFAULT_VIEW);
   const [filters, setFilters] = useState<DataTableFilters>({});
-  const people = useOrganizationPeople(selectedId, {
+  const people = useOrganizationPeople(scope.isPending ? undefined : selectedId, {
     ...view,
     ...toPeopleFilters(filters),
+    datasetIds,
   });
 
   const update = (patch: Partial<PeopleView>) => setView((prev) => ({ ...prev, page: 1, ...patch }));
   const select = (unitId: string) => {
     setSelectedId(unitId);
     update({});
+  };
+  const changeDatasets = (ids: string[]) => {
+    scope.setDatasetIds(ids);
+    select(id);
   };
 
   if (isError) {
@@ -130,13 +142,13 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
   const selected = index.byId.get(selectedId) ?? root;
   const path = pathTo(index, selectedId);
   const entity = profile?.entity;
-  const category = profile?.detail?.category;
-  const facts = [
-    typeof category === "string" ? humanize(category) : undefined,
-    profile?.detail?.legalName,
-    profile?.detail?.country,
-  ].filter((v): v is string => typeof v === "string" && v !== "");
-  const searchHref = `/search/text?entityId=${id}${entity?.datasetId ? `&datasetId=${entity.datasetId}` : ""}`;
+  const facts = [countryName(profile?.detail?.country as string | undefined)].filter(
+    (v): v is string => typeof v === "string" && v !== ""
+  );
+  const textSearchHref =
+    (profile?.mentionCounts.text ?? 0) + (profile?.mentionCounts.pattern ?? 0) > 0
+      ? `/search/text?entityId=${id}${entity?.datasetId ? `&datasetId=${entity.datasetId}` : ""}`
+      : null;
   const mentionTotal = Object.values(profile?.mentionCounts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
   const stats: {
     label: string;
@@ -147,13 +159,13 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
     {
       label: "Mentions",
       value: mentionTotal,
-      href: searchHref,
+      href: "#sources",
       Icon: MessageSquareQuote,
     },
     {
-      label: "Files",
-      value: profile?.fileCount ?? 0,
-      href: searchHref,
+      label: "Sources",
+      value: sourceTotal ?? profile?.fileCount ?? 0,
+      href: "#sources",
       Icon: FileText,
     },
     {
@@ -181,6 +193,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
         ).toLocaleString()} members`}
         actions={
           <>
+            <DatasetSelect datasetIds={datasetIds} placeholder="All datasets" onChange={changeDatasets} />
             {selectedId !== id && (
               <Button asChild variant="outline" className="h-9 gap-2 text-xs">
                 <Link href={`/organizations/${selectedId}`}>
@@ -190,9 +203,9 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
               </Button>
             )}
             <Button asChild variant="outline" className="h-9 gap-2 text-xs">
-              <Link href={searchHref}>
-                <Search size={14} />
-                Find in text
+              <Link href="#sources">
+                <FileText size={14} />
+                Sources
               </Link>
             </Button>
             <Button
@@ -323,7 +336,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
           </label>
         </div>
 
-        <OrganizationSuggestions unitId={selectedId} onSelectUnit={select} />
+        <OrganizationSuggestions unitId={selectedId} datasetIds={datasetIds} onSelectUnit={select} />
 
         {people.isError ? (
           <PageError
@@ -360,6 +373,8 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
           <Section id="names" title="Names in the evidence" icon={<Tags size={14} className="text-primary" />}>
             <EntityNamesPanel entity={entity} />
           </Section>
+
+          <EntitySourcesSection entityId={id} from={`/organizations/${id}`} textSearchHref={textSearchHref} />
 
           <Section
             id="relationships"

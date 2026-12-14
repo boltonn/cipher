@@ -743,6 +743,7 @@ dependencies = [
     { name = "filetyper" },
     { name = "httpx" },
     { name = "pydantic-ai" },
+    { name = "pyocr", extra = ["indra"] },
     { name = "pyparse", extra = ["email", "layout"] },
     { name = "pyselectors" },
     { name = "pytabular" },
@@ -766,6 +767,7 @@ requires-dist = [
     { name = "filetyper", editable = "analytics/filetyper" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic-ai", specifier = ">=2.80.0" },
+    { name = "pyocr", extras = ["indra"], editable = "analytics/pyocr" },
     { name = "pyparse", extras = ["email", "layout"], editable = "analytics/pyparse" },
     { name = "pyselectors", editable = "analytics/pyselectors" },
     { name = "pytabular", editable = "analytics/pytabular" },
@@ -4514,11 +4516,15 @@ name = "pyiddoc"
 version = "0.0.1"
 source = { editable = "analytics/pyiddoc" }
 dependencies = [
+    { name = "cipher-places" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2" }]
+requires-dist = [
+    { name = "cipher-places", editable = "libs/cipher-places" },
+    { name = "pydantic", specifier = ">=2" },
+]
 
 [[package]]
 name = "pyjwt"

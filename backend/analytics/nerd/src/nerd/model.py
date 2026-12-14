@@ -36,15 +36,18 @@ from nerd.labels import normalize_label
 from nerd.schemas import EntitySpan
 from nerd.windows import break_strengths, plan_windows
 
+# An unclosed `(2` glued to the end of a span: the counter of a list or footnote, never part of a name.
+_COUNTER_RE = re.compile(r"\s*\(\d+$")
+
 _MAX_TOKENS = 512
 _STRIDE = 64
 
 CudaDtype = Literal["float16", "bfloat16", "float32"]
 
-# URLs were never a training label, so the model free-associates on their path
-# segments (query strings, %-encoded words) and emits junk location/org spans.
-# Blanking them out char-for-char keeps every other span's offset valid.
-_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+# URLs and email addresses were never a training label, so the model free-associates on them
+# (path segments, %-encoded words, a whole address as a person) and emits junk spans. Addresses
+# are selectors anyway. Blanking them out char-for-char keeps every other span's offset valid.
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+|[\w.%+'-]+@[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
 
 # Per-label score floors over `threshold`. Measured on the rag email corpus (2026-10-12): organization
 # and place-name spans scoring 0.5-0.6 are about half fragments and non-entities ("Towards", "of",
@@ -181,6 +184,8 @@ class NerdModel:
                 s += 1
             while e > s and not text[e - 1].isalnum():  # trim trailing
                 e -= 1
+            if counter := _COUNTER_RE.search(text, s, e):  # "Jerry Strange(2)": a list or footnote counter
+                e = counter.start()
             last_line = text[s:e].rsplit("\n", 1)
             if len(last_line) == 2 and len(last_line[1].strip()) == 1:  # "m" / "o" / "e" phone cues under an address
                 e = s + len(last_line[0])

@@ -12,24 +12,30 @@ Every entity is an `entity` row (the shared fields) plus, for most types, one de
 | Type | Detail | Mention attributes | Selectors it may own |
 |---|---|---|---|
 | `person` | `person` (`date_of_birth`, `sex`; faces point at it) | `name`, `alias`, `date_of_birth`, `nationality` | phone, email, passport, national_id, iban, bank_card, social_handle, crypto_address |
-| `organization` | `legal_name`, `category`, `parent_id`, `country` | `name`, `alias` | phone, email, iban, bank_card, social_handle, ip, domain |
-| `location` | PostGIS point/geometry, `name`, `category`, `address`, `city`, `admin_area`, `country`, `source` | `name`, `address`, `coordinate` | — |
+| `organization` | `country` (ISO alpha-2); parent = its one `sub_org_of` edge | `name`, `alias` | phone, email, iban, bank_card, social_handle, ip, domain |
+| `location` | PostGIS point/geometry (optional: a street address has none), `name`, `category`, `address`, `city`, `admin_area`, `country`, `source` | `name`, `address`, `coordinate` | — |
 | `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes` | `value` | — |
 | `group` | `kind`, `key`, `platform`, `description` | `name` | phone, email, social_handle |
 | `vehicle` | `make`, `model`, `year`, `color`, `body_type`, `vin` | `name` | license_plate |
+| `event` | the `event` row itself (same id, `entity.event_id`) | — | — |
 
 Shared node fields: `display_name`, `aliases`, `tags`, `notes`, `source` (`extraction` | `manual` |
 `import` | `face_clustering`), `is_verified`, `dataset_id` (found in), `dataset_ids` (visible in).
 
+**Events** are entities only when an analyst adds one to the graph (**Add to graph** on the event).
+Extraction never creates one: most extracted events (orders, deliveries, bookings) would only crowd the
+graph. An added event shares the event's id, keeps its details in the events table, and is joined to
+its resolved participants by `participant_in` ([entities.md](entities.md) §5).
+
 **Organizations** are units too: a division, branch, office or subsidiary is its own organization
-whose `category` says which, with `parent_id` pointing one level up (mirrored as `sub_org_of`). The
+whose tags say which, with one `sub_org_of` edge pointing one level up (the only record of the hierarchy). The
 building it works from is a `location`, not an organization.
 
 ```
-Dell                            category=company
-├─ Dell Technical Division      category=division    sub_org_of → Dell
-│   └─ Dell Technical Austin    category=office      sub_org_of → Dell Technical Division
-└─ Dell Financial Services LLC  category=subsidiary  sub_org_of → Dell
+Dell                            #company
+├─ Dell Technical Division      #division    sub_org_of → Dell
+│   └─ Dell Technical Austin    #office      sub_org_of → Dell Technical Division
+└─ Dell Financial Services LLC  #subsidiary  sub_org_of → Dell
 ```
 
 **Groups** (`GroupKind`): `mailing_list`, `distribution_list`, `shared_mailbox`, `chat_group`,
@@ -67,8 +73,9 @@ Patterns, checksums and cue words live in `analytics/pyselectors`.
 | `has_selector` | directed (`selector_of`) | person, organization, group, vehicle → selector | uses this identifier; a group is reached at it; a vehicle carries this plate. Shared selectors are resolution evidence |
 | `member_of` | directed (`has_member`) | person → organization, group | belongs to |
 | `employed_by` | directed (`employs`) | person → organization | `attributes.role` = title |
-| `sub_org_of` | directed (`has_sub_org`) | organization → organization | a unit under its parent; mirrors `parent_id` |
+| `sub_org_of` | directed (`has_sub_org`) | organization → organization | a unit under its parent; at most one per organization |
 | `located_in` | directed (`location_of`) | person, organization, location → location | at or within a place |
+| `lives_at` | directed (`home_of`) | person → location | a home address: on the person's identity document (edge), or printed under their name in a letter (suggestion, `address_block`) |
 | `owns` | directed (`owned_by`) | person, organization → organization, location, vehicle | owns a company, property or vehicle |
 | `uses` | directed (`used_by`) | person, organization → vehicle | drives or runs a vehicle it may not own (company car, rental) |
 | `emailed` | directed (`emailed_by`) | selector → selector | `weight` = emails; a reply is its own edge back |
@@ -78,7 +85,7 @@ Patterns, checksums and cue words live in `analytics/pyselectors`.
 | `family_of` | symmetric | person ↔ person | `attributes.role` from the source's side (parent, sibling, spouse) |
 | `appears_in_photo_with` | symmetric | person ↔ person | shared photos; not walked by default |
 | `co_mention_of` | symmetric | any ↔ any | same chunk; reserved, no producer yet; not walked by default |
-| `participant_in` | directed | person, organization → event | read from `event_participant`, never stored |
+| `participant_in` | directed | person, organization → event | read from `event_participant`, never stored; only to events added to the graph |
 
 **Communication is between selectors**, so it exists before anyone is resolved and never needs
 rewriting when a resolution changes; a person's communication is their selectors' edges.

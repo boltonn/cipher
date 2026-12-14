@@ -5,7 +5,8 @@
    each unit's names are scored against entities, then auto-created entities new since the last
    run are scored against other entities.
 2. **Places** -- location mentions against the offline gazetteer.
-3. **Links and suggestions** -- header identifier links, record attributes onto people (and agreeing
+3. **Links and suggestions** -- phones written without their country folded into the number the
+   dataset states it for, header identifier links, record attributes onto people (and agreeing
    ones into their detail), birth-date twins, identity documents onto their holders, relationship and email-domain
    suggestions, event participant links, then closing suggestions whose names are resolved.
 
@@ -25,6 +26,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresGraphRepository,
     PostgresMentionRelationshipRepository,
 )
+from cipher.orchestration.address_links import link_addresses
 from cipher.orchestration.address_twins import merge_address_twins
 from cipher.orchestration.domain_affiliations import propose_domain_affiliations
 from cipher.orchestration.family_links import propose_family_from_patronymics
@@ -33,7 +35,10 @@ from cipher.orchestration.identity_document_links import (
     fill_person_attributes,
     link_identity_documents,
     merge_birth_date_twins,
+    swap_transposed_birth_dates,
 )
+from cipher.orchestration.phone_countries import fold_national_phones
+from cipher.orchestration.phone_links import label_phone_kinds, link_addressed_phones
 from cipher.orchestration.resolve_entities import reconcile_resolved_name_groups, resolve_entities_workflow
 from cipher.orchestration.resolve_event_links import resolve_event_links_workflow
 from cipher.orchestration.resolve_locations import resolve_locations_workflow
@@ -89,12 +94,16 @@ async def _links(
     """Everything derived from settled identities, in dependency order."""
     counts: dict[str, int] = {}
     steps = [
+        ("national_phones_folded", lambda: fold_national_phones(session, dataset_id)),
         ("has_selector_edges", lambda: PostgresGraphRepository(session=session).link_header_selectors(dataset_id)),
         ("record_attributes_attached", lambda: attach_record_attributes(session, dataset_id)),
         ("person_attributes_filled", lambda: fill_person_attributes(session, dataset_id)),
         ("birth_date_twins_merged", lambda: merge_birth_date_twins(session, dataset_id)),
         ("identity_documents_linked", lambda: link_identity_documents(session, dataset_id)),
+        ("birth_dates_swapped", lambda: swap_transposed_birth_dates(session, dataset_id)),
+        ("addresses", lambda: link_addresses(session, dataset_id)),
         ("address_twins_merged", lambda: merge_address_twins(session, dataset_id)),
+        ("addressed_phones", lambda: link_addressed_phones(session, dataset_id)),
         (
             "relationship_suggestions",
             lambda: PostgresMentionRelationshipRepository(session=session).promote_to_candidates(dataset_id),
@@ -103,9 +112,10 @@ async def _links(
         ("event_links", lambda: resolve_event_links_workflow(session=session, dataset_id=dataset_id)),
         ("family_suggestions", lambda: propose_family_from_patronymics(session, dataset_id)),
         ("suggestions_closed", lambda: reconcile_resolved_name_groups(session, dataset_id)),
+        ("phone_kinds_labelled", lambda: label_phone_kinds(session, dataset_id)),
     ]
     if not link_selectors:
-        steps = steps[2:]
+        steps = [steps[0], *steps[3:]]
     for done, (name, run) in enumerate(steps, start=1):
         counts[name] = await run()
         await progress("links", done, len(steps))

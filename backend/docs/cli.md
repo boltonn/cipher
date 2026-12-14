@@ -50,7 +50,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `extract-locations` | EXIF GPS → map points. No model. | |
 | `detect-faces` | Face detection, embedding and quality score. | `--min-image-side`, `--device` |
 | `detect-plates` | License plates on vehicles in photos (pyalpr): confident reads become `license_plate` selectors, the rest stay as suggestions. Check a `--limit` sample first. | `--device`, `--min-image-side`, `--limit` |
-| `read-identity-documents` | Passports, ID cards, permits, visas and licences in images and PDFs: candidates by MRZ, document words or CLIP score; Indra OCR + pyiddoc MRZ checks + the local LLM read the fields (checked MRZ values win). Stores `identity_document` rows; each document (not a specimen) becomes a structured record (holder name, date of birth / nationality / sex / place of birth, and the number as a `passport` / `national_id` / `driving_licence` selector) that `resolve-entities` matches to a person, then links the document, its other name forms and the portrait. Run after `ocr`, `embed-images` and `detect-faces`, and before `resolve-entities`. | `--clip-threshold`, `--max-pages`, `--concurrency`, `--workers`, `--model`, `--limit`, `--rescan`, `--rebuild` |
+| `read-identity-documents` | Passports, ID cards, permits, visas and licences in images and PDFs: candidates by MRZ, document words or CLIP score; Indra OCR + pyiddoc MRZ checks + the local LLM read the fields (checked MRZ values win). Stores `identity_document` rows; each document (not a specimen) becomes a structured record (holder name, date of birth / nationality / sex / place of birth, and the number as a `passport` / `national_id` / `driving_licence` selector) that `resolve-entities` matches to a person, then links the document, its other name forms and the portrait. Document photos where `detect-faces` found no face are searched again, turned and at a larger detector size. Run after `ocr`, `embed-images` and `detect-faces`, and before `resolve-entities`. | `--face-model-dir`, `--face-model-device`, `--clip-threshold`, `--max-pages`, `--concurrency`, `--workers`, `--model`, `--limit`, `--rescan`, `--rebuild` |
 | `match-faces` | Propose face → person matches from each person's best faces. | `--similarity`, `--verified-only`, `--reset` |
 | `reject-similar-faces` | Auto-reject faces that look like ones an analyst marked "not a face". Re-run after review. | `--similarity` |
 | `cluster-faces` | Group unassigned faces into unnamed persons. | `--similarity`, `--min-faces`, `--reset`, `--reset-verified` |
@@ -103,7 +103,7 @@ It runs the first four parts unless you narrow it (`--filetypes` only when asked
 | Part | Run after changing | What it does |
 |---|---|---|
 | `--names` | `normalize_name` (`cipher.datastores.postgres.utils`) | Re-keys name mentions, entity display keys and name-group resolutions; trims quotes and possessives off name spans. **Follow with `resolve-entities`** so duplicates the old keys made get folded. |
-| `--name-groups` | `name_group` triggers or the Resolve queue's counts (`repositories/name_group.py`) | Recounts every name group (the Resolve queue's precounted rows) from its mentions. Normally unneeded: a trigger on `mention` marks touched names stale and each resolution run recounts them. |
+| `--name-groups` | `name_group` triggers or the Resolve queue's counts (`repositories/name_group.py`) | Recounts every name group (the Resolve queue's precounted rows) and every entity's mention counts (`entity_evidence`, which entity lists filter and sort on). Normally unneeded: triggers on `mention` mark touched rows stale and each resolution run recounts them. |
 | `--name-keys` | cipher-names (`entity_keys`) | Rebuilds the `entity_name_key` index. Add `--purge-name-keys` (all datasets only) after a `KEYS_VERSION` bump. Entity writes keep it current otherwise. |
 | `--selectors` | pyselectors (packs, normalizers, validators) | Refreshes each selector's attributes (merged over the stored ones); a value that now normalizes differently is re-keyed with its mentions, folding into the selector that already has the new value. Values that no longer validate are reported, never deleted. |
 | `--filetypes` (opt-in, reads every file) | filetyper (registry, heuristics, compression look-inside) | Re-types files: type fields, `is_encrypted`, plus `compression` for a file found compressed (`report.csv.gz` → csv, `logs.tar.gz` → tar). Hashes untouched. Not part of the default run. |
@@ -118,7 +118,7 @@ and writes nothing.
 | `retry-failed <analytic>` | Put one analytic's failed rows back to pending (`cipher retry-failed signature_extraction --dataset-name rag`); re-run that step to process them. |
 | `reset-text` | Delete indexed text chunks and set extraction/embedding back to pending (changed chunk size or embedding model). |
 | `reset-entities` | Delete the extraction-built entity layer (manual entities are kept); then re-run the mention steps. |
-| `reset-events` | Delete extraction-built events (manual / verified kept). |
+| `reset-events` | Delete extraction-built events (manual / verified / added-to-graph kept). |
 | `extract-signatures --rebuild`, `extract-relationships --rebuild`, `match-faces --reset`, `cluster-faces --reset` | Per-step redo, on the step itself. |
 
 ### Status and housekeeping

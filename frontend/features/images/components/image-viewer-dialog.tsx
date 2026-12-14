@@ -10,6 +10,7 @@ import { Separator } from "@/components/ui/separator";
 
 import { CommentSection } from "@/features/comments/components/comment-section";
 import type { FacePublic } from "@/features/faces/types";
+import { FileIdentityDocuments } from "@/features/identity-documents/components/file-identity-documents";
 import { cn, formatBytes } from "@/lib/utils";
 import { useImage, useImageFiles } from "../api";
 import { ImagePublic, ImageSimilarityResult } from "../types";
@@ -134,6 +135,8 @@ export function ImageViewerDialog({
               <ScrollArea className="min-h-0 flex-1">
                 <div className="p-4 space-y-2">
                   <ImageFacesSection selection={faceSelection} onCreatePerson={onCreatePersonFromFace} />
+
+                  <FileIdentityDocuments sha256={resolvedImage.id} />
 
                   {/* Source files -- every file this image's content was found in */}
                   {files.length > 0 && (

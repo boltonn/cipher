@@ -136,7 +136,7 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
             from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 
             await PostgresEntityRepository(session=self.session).set_organization_parent(
-                row.src_entity_id, row.dst_entity_id
+                row.src_entity_id, row.dst_entity_id, reviewed_by=review.reviewed_by
             )
         elif review.status == RelationshipCandidateStatus.CONFIRMED:
             edge = EntityRelationshipCreate(
@@ -147,6 +147,8 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
                 source=RelationshipSource.EXTRACTION,
                 weight=row.confidence,
                 attributes=row.attributes or {},
+                date_observed_start=(row.explanation or {}).get("date_first"),
+                date_observed_end=(row.explanation or {}).get("date_last"),
             )
             insert_stmt = pg_insert(EntityRelationshipTable).values(
                 **edge.model_dump(by_alias=False), reviewed_by=review.reviewed_by, date_reviewed=datetime.now(UTC)

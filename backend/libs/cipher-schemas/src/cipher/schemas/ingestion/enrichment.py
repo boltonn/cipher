@@ -205,11 +205,11 @@ class EnrichmentUpdate(BaseModel):
 class Enrichment(EnrichmentBase):
     """Enrichment model for API responses."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     date_started: datetime | None = None
     date_completed: datetime | None = None
-    date_created: datetime
-    date_updated: datetime
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {
         "from_attributes": True,
@@ -255,6 +255,14 @@ class SweepStep(BaseModel):
     status: str = Field(default="pending", description="pending | running | completed")
 
 
+class MergeRuleCount(BaseModel):
+    """How one automatic-merge rule has fared on a dataset: name groups it merged, and how many a person unmerged."""
+
+    rule: str = Field(description="The rule, as recorded on the merge (`same name, middle names agree`)")
+    merged: int = Field(description="Name groups it merged that are still merged")
+    unmerged: int = Field(description="Name groups it merged that a person unmerged")
+
+
 class SweepRun(BaseModel):
     """The latest run of a dataset-wide sweep: its status and each step's progress."""
 
@@ -264,12 +272,15 @@ class SweepRun(BaseModel):
     duration_seconds: float | None = None
     error_message: str | None = None
     steps: list[SweepStep] = Field(default_factory=list)
+    merge_rules: list[MergeRuleCount] = Field(
+        default_factory=list, description="Entity resolution only: each automatic-merge rule's merges and unmerges"
+    )
 
 
 class DatasetEnrichmentProgress(BaseModel):
     """Progress tracking for enrichments across a dataset."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     enrichment_type: EnrichmentType
     counts: dict[ProcessingStatus, int]
     total: int
@@ -291,7 +302,7 @@ class DatasetEnrichmentProgress(BaseModel):
 class FailedEnrichment(BaseModel):
     """One failed enrichment row, joined to the file it ran against."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     enrichable_id: str
     filename: str
     path: str
@@ -302,7 +313,7 @@ class FailedEnrichment(BaseModel):
     size: int
     error_message: str | None = None
     retry_count: int = 0
-    date_updated: datetime
+    date_updated: datetime = Field(description="When the record was last changed")
 
 
 class EnrichmentFailureReason(BaseModel):
@@ -315,7 +326,7 @@ class EnrichmentFailureReason(BaseModel):
 class DatasetEnrichmentFailures(BaseModel):
     """Failed enrichments for one dataset + analytic: aggregate reasons plus rows."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     enrichment_type: EnrichmentType
     total: int
     returned: int

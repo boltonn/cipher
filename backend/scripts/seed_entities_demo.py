@@ -174,7 +174,7 @@ async def _seed() -> None:
         s = _spans(primary["content"])
 
         org_id = await make_entity("organization", "Meridian Logistics Group")
-        await patch_detail(org_id, {"legalName": "Meridian Logistics Group Ltd", "orgType": "company", "country": "US"})
+        await patch_detail(org_id, {"category": "company", "country": "US"})
 
         loc_id = await make_entity("location", "Rotterdam")
         await patch_detail(

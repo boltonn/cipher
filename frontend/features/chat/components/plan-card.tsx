@@ -110,12 +110,13 @@ export function PlanCard({ part, later, live, onAnswer }: PlanCardProps) {
       />
     );
   }
+  if (part.state === "output-error") return null;
   if (!answer) return <PlanEditor goal={input.goal} proposed={proposed} onAnswer={onAnswer} />;
   if (answer.instead) {
     return (
       <PlanShell goal={input.goal} status="Not run">
-        <p className="px-4 pb-4 text-[13.5px] text-zinc-500 dark:text-zinc-400">
-          You asked instead: <span className="text-zinc-900 dark:text-zinc-100">{answer.instead}</span>
+        <p className="px-4 pb-4 text-[13.5px] text-muted-foreground">
+          You asked instead: <span className="text-foreground">{answer.instead}</span>
         </p>
       </PlanShell>
     );
@@ -129,7 +130,7 @@ export function PlanCard({ part, later, live, onAnswer }: PlanCardProps) {
       className="max-w-none"
       steps={searches.map((search, i) => ({
         id: String(i),
-        title: `“${search.query}”`,
+        title: `“${search.query.replace(/^["“”']+|["“”']+$/g, "")}”`,
         detail: detailOf(search),
         status: steps[i],
       }))}
@@ -140,19 +141,17 @@ export function PlanCard({ part, later, live, onAnswer }: PlanCardProps) {
 /** AI Plan's card frame, for the states the component itself doesn't draw (editing, declined). */
 function PlanShell({ goal, status, children }: { goal?: string; status: string; children: React.ReactNode }) {
   return (
-    <div className="w-full rounded-[22px] bg-zinc-950/[0.035] p-1 ring-1 ring-black/[0.03] dark:bg-white/[0.035] dark:ring-white/[0.04]">
-      <div className="rounded-[18px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-16px_rgb(0_0_0/0.18)] ring-1 ring-black/[0.06] dark:bg-zinc-900 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_12px_32px_-16px_rgb(0_0_0/0.7)] dark:ring-white/[0.08]">
+    <div className="w-full rounded-[22px] bg-foreground/[0.035] p-1 ring-1 ring-border">
+      <div className="rounded-[18px] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-16px_rgb(0_0_0/0.18)] ring-1 ring-border dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_12px_32px_-16px_rgb(0_0_0/0.7)]">
         <div className="flex items-end gap-3 px-4 pt-3.5 pb-3">
           <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5 text-[11.5px] text-zinc-400 dark:text-zinc-500">
-              <span className="size-1.5 rounded-full bg-orange-500 dark:bg-orange-400" />
+            <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-primary" />
               Proposed searches
             </span>
-            {goal && (
-              <span className="block truncate text-[14px] font-medium text-zinc-900 dark:text-zinc-100">{goal}</span>
-            )}
+            {goal && <span className="block truncate text-[14px] font-medium text-foreground">{goal}</span>}
           </span>
-          <span className="shrink-0 text-[12px] text-zinc-500 tabular-nums dark:text-zinc-400">{status}</span>
+          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{status}</span>
         </div>
         {children}
       </div>
@@ -182,7 +181,7 @@ function PlanEditor({
       <ol className="px-4 pt-1 pb-2">
         {searches.map((search, i) => (
           <li key={i} className="group flex min-h-10 items-start gap-3">
-            <span className="mt-2 flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-zinc-400 tabular-nums outline-1 -outline-offset-1 outline-zinc-300 outline-dashed dark:text-zinc-500 dark:outline-zinc-600">
+            <span className="mt-2 flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-muted-foreground tabular-nums outline-1 -outline-offset-1 outline-border outline-dashed">
               {i + 1}
             </span>
             <div className="min-w-0 flex-1 pt-1.5 pb-1">
@@ -190,29 +189,27 @@ function PlanEditor({
                 value={search.query}
                 onChange={(event) => edit(i, event.target.value)}
                 aria-label={`Search ${i + 1} words`}
-                className="w-full rounded-md bg-transparent px-1.5 py-1 -ml-1.5 text-[13.5px] leading-5 text-zinc-900 outline-hidden transition-colors hover:bg-zinc-950/[0.04] focus:bg-zinc-950/[0.05] focus:ring-1 focus:ring-orange-500/40 dark:text-zinc-50 dark:hover:bg-white/[0.04] dark:focus:bg-white/[0.06]"
+                className="w-full rounded-md bg-transparent px-1.5 py-1 -ml-1.5 text-[13.5px] leading-5 text-foreground outline-hidden transition-colors hover:bg-foreground/[0.04] focus:bg-foreground/[0.05] focus:ring-1 focus:ring-primary/40 dark:hover:bg-foreground/[0.04] dark:focus:bg-foreground/[0.06]"
               />
-              {detailOf(search) && (
-                <p className="truncate text-[12px] text-zinc-500 dark:text-zinc-400">{detailOf(search)}</p>
-              )}
+              {detailOf(search) && <p className="truncate text-[12px] text-muted-foreground">{detailOf(search)}</p>}
             </div>
             <button
               type="button"
               onClick={() => drop(i)}
               aria-label={`Drop search ${i + 1}`}
-              className="mt-2 flex size-6 shrink-0 items-center justify-center rounded-full text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-zinc-950/[0.05] hover:text-zinc-700 focus-visible:opacity-100 dark:hover:bg-white/[0.06] dark:hover:text-zinc-200"
+              className="mt-2 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-foreground/[0.05] hover:text-foreground/80 focus-visible:opacity-100 dark:hover:bg-foreground/[0.06] dark:hover:text-foreground/80"
             >
               <XIcon className="size-3.5" />
             </button>
           </li>
         ))}
       </ol>
-      <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.06] px-4 py-2.5 dark:border-white/[0.06]">
+      <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2.5">
         <button
           type="button"
           disabled={kept.length === 0}
           onClick={() => onAnswer({ searches: kept })}
-          className="h-8 rounded-full bg-gradient-to-b from-orange-400 to-orange-600 px-3.5 text-[12.5px] font-medium text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_3px_rgb(234_88_12/0.35)] transition-opacity disabled:opacity-40"
+          className="h-8 rounded-full bg-gradient-to-b from-glow-from to-glow-to px-3.5 text-[12.5px] font-medium text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_3px_color-mix(in_oklch,var(--glow-to)_35%,transparent)] transition-opacity disabled:opacity-40"
         >
           Run {kept.length === 1 ? "this search" : `these ${kept.length} searches`}
         </button>
@@ -222,7 +219,7 @@ function PlanEditor({
             onChange={(event) => setInstead(event.target.value)}
             onKeyDown={(event) => event.key === "Enter" && submitInstead()}
             placeholder="Or say what to do instead…"
-            className="h-8 w-full rounded-full bg-zinc-950/[0.04] px-3 text-[12.5px] text-zinc-900 outline-hidden placeholder:text-zinc-400 focus:ring-1 focus:ring-orange-500/40 dark:bg-white/[0.05] dark:text-zinc-100 dark:placeholder:text-zinc-500"
+            className="h-8 w-full rounded-full bg-foreground/[0.04] px-3 text-[12.5px] text-foreground outline-hidden placeholder:text-muted-foreground focus:ring-1 focus:ring-primary/40 dark:placeholder:text-muted-foreground"
           />
           <Button
             size="sm"

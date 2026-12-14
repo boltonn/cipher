@@ -21,6 +21,14 @@ export function useIdentityDocuments(
   });
 }
 
+/** People whose documents disagree; corrections refresh it (same key prefix). */
+export function useDocumentConflicts(params: { datasetIds?: string[]; personId?: string }) {
+  return useQuery({
+    queryKey: ["identity-documents", "conflicts", params],
+    queryFn: () => identityDocumentsService.conflicts(params),
+  });
+}
+
 export function useIdentityDocument(id: string | null) {
   return useQuery({
     queryKey: ["identity-documents", "detail", id],
@@ -45,6 +53,7 @@ export function useIdentityDocumentReview(id: string) {
   const qc = useQueryClient();
   const onSuccess = (message: string) => () => {
     qc.invalidateQueries({ queryKey: ["identity-documents"] });
+    qc.invalidateQueries({ queryKey: ["entities", "attributes"] });
     toast.success(message);
   };
   const onError = (error: unknown) =>

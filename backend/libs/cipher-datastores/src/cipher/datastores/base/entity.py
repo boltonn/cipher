@@ -13,6 +13,7 @@ from cipher.schemas.graph.entity import (
     EntitySearchParameters,
     EntitySearchResult,
     PaginatedEntitiesResponse,
+    PaginatedLinkedSelectorsResponse,
     PaginatedRelatedEntitiesResponse,
     RelatedEntitySearchParameters,
 )
@@ -25,6 +26,17 @@ from cipher.schemas.graph.organization import (
     PaginatedOrganizationPeople,
 )
 from cipher.schemas.graph.selector import OwnedSelector
+
+
+def scope_tree(tree: OrganizationTree, *, in_scope: set[str], entity_id: str) -> OrganizationTree:
+    """Units in scope plus every unit above one (and the opened unit and root), so the chart stays joined."""
+    parents = {node.entity.id: node.parent_id for node in tree.nodes}
+    kept: set[str] = set()
+    for node_id in {*in_scope, entity_id, tree.root_id}:
+        while node_id is not None and node_id not in kept:
+            kept.add(node_id)
+            node_id = parents.get(node_id)
+    return tree.model_copy(update={"nodes": [node for node in tree.nodes if node.entity.id in kept]})
 
 
 class EntityRepository(ABC):
@@ -63,6 +75,10 @@ class EntityRepository(ABC):
         """The entity dossier."""
 
     @abstractmethod
+    async def list_selectors(self, entity_id: str, *, page: int, limit: int) -> PaginatedLinkedSelectorsResponse:
+        """One page of the selectors linked to an entity, by name, with each one's usage counts."""
+
+    @abstractmethod
     async def list_related(
         self, entity_id: str, params: RelatedEntitySearchParameters
     ) -> PaginatedRelatedEntitiesResponse:
@@ -73,8 +89,11 @@ class EntityRepository(ABC):
         """Parent chain, sub-units, locations and people of an organization."""
 
     @abstractmethod
-    async def organization_tree(self, entity_id: str) -> OrganizationTree:
-        """The whole hierarchy `entity_id` belongs to, from its top-most ancestor, with people counts."""
+    async def organization_tree(self, entity_id: str, *, dataset_ids: list[str] | None = None) -> OrganizationTree:
+        """The hierarchy `entity_id` belongs to, from its top-most ancestor, with people counts.
+
+        With `dataset_ids`, only units in those datasets (and the units above them) and edges found there.
+        """
 
     @abstractmethod
     async def organization_people(
@@ -83,5 +102,7 @@ class EntityRepository(ABC):
         """People on an organization unit (optionally every unit below it), one row per edge."""
 
     @abstractmethod
-    async def organization_suggestions(self, entity_id: str, *, limit: int = 100) -> list[OrganizationSuggestion]:
-        """Pending suggestions on this unit or anything below it, most confident first."""
+    async def organization_suggestions(
+        self, entity_id: str, *, dataset_ids: list[str] | None = None, limit: int = 100
+    ) -> list[OrganizationSuggestion]:
+        """Pending suggestions on this unit or anything below it (from `dataset_ids` when given), most confident first."""

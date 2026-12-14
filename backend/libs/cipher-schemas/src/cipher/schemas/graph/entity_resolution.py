@@ -49,6 +49,9 @@ class ResolutionExplanation(BaseModel):
     score: float = Field(ge=0, le=1)
     band: ResolutionBand
     auto_rule: str | None = Field(default=None, description="Which always-auto rule fired, when band == auto")
+    merged_with: str | None = Field(
+        default=None, description="For a spelling that came along in an automatic merge: the name the rule matched"
+    )
     blocking: list[EnumStr] = Field(default_factory=list, description="Strategies that surfaced the candidate")
     candidates_considered: int = 0
     runner_up_score: float | None = Field(default=None, ge=0, le=1)
@@ -58,7 +61,7 @@ class ResolutionExplanation(BaseModel):
 class EntityMatchRef(BaseModel):
     """A candidate row from `entity_match`, flattened for the resolution view."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     entity_id: str
     status: EnumStr
     similarity_score: float
@@ -134,6 +137,14 @@ _DEFAULT_WEIGHTS: dict[str, dict[str, float]] = {
         "conflict": -8.0,
     },
     "co_mention_prior": {"strong": 1.2, "moderate": 0.5, "none": 0.0},
+    # Faces assigned to both people: >= 0.61 (same face) or >= 0.45. Measured on rag: 0 of 48.8k
+    # different-person pairs reach 0.61 and 9 reach 0.45 (relatives among them); half of one person's
+    # pairs fall under 0.61. Never negative: one bad photo says nothing.
+    "face_similarity": {"strong": 4.0, "moderate": 2.5, "none": 0.0},
+    # One home address (`lives_at`): strong when both links are settled (an identity document), moderate
+    # when one is only suggested (an address printed under the name). Family homes are shared, so it
+    # stays below a selector and needs names that agree.
+    "shared_address": {"strong": 3.0, "moderate": 2.0, "none": 0.0},
 }
 
 # Base log-odds by mention provenance -- a structured header/contact field is a

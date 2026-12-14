@@ -136,3 +136,17 @@ def test_format_duration_scales():
     assert "min" in format_duration(600)
     assert format_duration(7200).endswith("h")
     assert format_duration(400_000).endswith("d")
+
+
+def test_a_candidate_step_is_estimated_from_what_it_queued_not_every_file():
+    """2,068 images + documents but 156 candidates queued: 156 LLM files, bytes scaled to match."""
+    from cipher.schemas.ingestion.estimation import candidate_workload
+
+    inventory = {"image": {"count": 1404, "size_bytes": 1404_000}, "document": {"count": 664, "size_bytes": 664_000}}
+    upper = estimate_workload(enrichment_type=EnrichmentType.IDENTITY_DOCUMENT, inventory=inventory)
+    assert upper.unit_count == 2068
+    queued = candidate_workload(upper, queued=156)
+    assert (queued.unit_count, queued.byte_count) == (156, 156_000)
+    assert candidate_workload(upper, queued=0) is upper
+    embedding = estimate_workload(enrichment_type=EnrichmentType.IMAGE_EMBEDDING, inventory=inventory)
+    assert candidate_workload(embedding, queued=10) is embedding

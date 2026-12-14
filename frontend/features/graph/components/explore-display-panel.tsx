@@ -158,41 +158,25 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
       <PanelSection icon={CircleDot} label="Nodes" href="/docs/ontology#entity-types">
         <SelectAll
           label="All kinds"
-          allOn={
-            filters.includeEvents &&
-            filters.entityTypes.length === GRAPH_NODE_TYPES.length &&
-            filters.hiddenSelectorTypes.length === 0
-          }
-          noneOn={filters.entityTypes.length === 0 && !filters.includeEvents}
+          allOn={filters.entityTypes.length === GRAPH_NODE_TYPES.length && filters.hiddenSelectorTypes.length === 0}
+          noneOn={filters.entityTypes.length === 0}
           onChange={(on) =>
             onFiltersChange({
               ...filters,
               entityTypes: on ? [...GRAPH_NODE_TYPES] : [],
               hiddenSelectorTypes: on ? [] : filters.hiddenSelectorTypes,
-              includeEvents: on,
             })
           }
         />
         <div className="space-y-2">
           {GRAPH_NODE_TYPES.map((type) => {
             const meta = GRAPH_NODE_TYPE_META[type];
-            const isEvent = type === "event";
-            const checked = isEvent
-              ? filters.includeEvents && isShown(filters.entityTypes, type)
-              : isShown(filters.entityTypes, type);
+            const checked = isShown(filters.entityTypes, type);
             return (
               <Fragment key={type}>
                 <ToggleRow
                   checked={checked}
-                  onCheckedChange={(on) =>
-                    isEvent
-                      ? onFiltersChange({
-                          ...filters,
-                          includeEvents: on,
-                          entityTypes: on ? withAll(filters.entityTypes, [type], true) : filters.entityTypes,
-                        })
-                      : set("entityTypes", toggled(filters.entityTypes, type))
-                  }
+                  onCheckedChange={() => set("entityTypes", toggled(filters.entityTypes, type))}
                   icon={meta.Icon}
                   iconColor={meta.color}
                   label={`${meta.label}s`}

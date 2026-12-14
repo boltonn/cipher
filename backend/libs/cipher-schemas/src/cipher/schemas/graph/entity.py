@@ -24,6 +24,7 @@ class EntitySortField(StrEnum):
     DATE_CREATED = "date_created"
     DATE_UPDATED = "date_updated"
     MENTION_COUNT = "mention_count"
+    FILE_COUNT = "file_count"
     EVIDENCE = "evidence"
     RELEVANCE = "relevance"
 
@@ -112,7 +113,7 @@ class UnresolveNameRequest(BaseModel):
 class Entity(EntityBase):
     """Entity model for API responses."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     dataset_ids: list[str] = Field(
         default_factory=list, description="Every dataset or deck it belongs to; a member of any one can see it"
     )
@@ -122,14 +123,15 @@ class Entity(EntityBase):
     )
     person_id: str | None = Field(default=None, description="The person row (same id) for a person entity")
     location_id: str | None = Field(default=None, description="Bridge to the location table, if any")
+    event_id: str | None = Field(default=None, description="The event (same id) an analyst added to the graph")
     selector_type: SelectorType | None = Field(
         default=None, description="Broad selector family; only set for entity_type=selector"
     )
     selector_subtype: SelectorSubtype | None = Field(
         default=None, description="Specific provider/network; only set for entity_type=selector"
     )
-    date_created: datetime
-    date_updated: datetime
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {"from_attributes": True}
 
@@ -137,7 +139,7 @@ class Entity(EntityBase):
 class EntitySummary(BaseModel):
     """Lightweight entity reference for graph nodes and related-entity lists."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     entity_type: EntityType
     display_name: str
     is_verified: bool = False
@@ -165,7 +167,17 @@ class EntitySearchParameters(PageParams):
         description="Only entities with a mention in a file carrying none of these source tags (e.g. `promotions`)",
     )
     country: str | None = Field(default=None, description="Detail-row country (organization or location)")
-    category: str | None = Field(default=None, description="Organization detail category")
+    is_top_level: bool | None = Field(
+        default=None,
+        description="Organizations: True = no parent unit within `dataset_ids`, False = only units of another",
+    )
+    min_mentions: int | None = Field(
+        default=None, ge=1, description="Only entities with at least this many mentions (in `dataset_ids`)"
+    )
+    extractors: list[str] | None = Field(
+        default=None,
+        description="Only entities found by any of these extractors (`mention.extractor`: email_headers, signature...)",
+    )
     date_of_birth_from: date | None = Field(default=None, description="Person detail: born on/after")
     date_of_birth_to: date | None = Field(default=None, description="Person detail: born on/before")
     limit: int = Field(default=10, ge=1, le=100)
@@ -203,6 +215,7 @@ class EntityListItem(Entity):
     pending_match_count: int = Field(
         default=0, description="Pending entity_match rows naming this entity (Resolve queue + merge candidates)"
     )
+    sub_unit_count: int = Field(default=0, description="Organizations: units directly below this one")
     merge_suggestions: list[MergeSuggestion] = Field(
         default_factory=list, description="Entities it may duplicate, best first (auto-created entities only)"
     )
@@ -233,17 +246,24 @@ class EntityBreakdown(BaseModel):
 class RelatedEntity(BaseModel):
     """One edge in an entity profile: a neighbour plus how it connects."""
 
+    relationship_id: str | None = Field(default=None, description="The stored edge, for editing it")
     relationship_type: RelationshipType
     direction: str = Field(description="'out' if this entity is the edge source, else 'in'")
     attributes: dict = Field(default_factory=dict, description="Edge attributes, e.g. {'role': 'father'}")
     entity: EntitySummary
     weight: int | None = Field(default=None, description="Edge weight (for emailed, the emails sent that way)")
+    date_observed_start: datetime | None = Field(default=None, description="Earliest date the evidence shows it")
+    date_observed_end: datetime | None = Field(default=None, description="Latest date the evidence shows it")
     mention_count: int | None = Field(
         default=None, description="For selector neighbours: mentions carrying the selector's normalized value"
     )
     selector_type: SelectorType | None = Field(default=None, description="For selector neighbours")
     selector_subtype: SelectorSubtype | None = Field(default=None, description="For selector neighbours")
     normalized_value: str | None = Field(default=None, description="For selector neighbours")
+
+    @field_serializer("attributes")
+    def _camel_attributes(self, attributes: dict, info: SerializationInfo) -> dict:
+        return camelize_keys(attributes) if info.by_alias else attributes
 
 
 class RelatedEntitySort(StrEnum):
@@ -258,6 +278,7 @@ class RelatedEntitySearchParameters(PageParams):
     direction: str = Field(default="both", description="'both' | 'out' | 'in'")
     relationship_type: RelationshipType | None = Field(default=None)
     entity_type: EntityType | None = Field(default=None, description="Only neighbours of this type")
+    exclude_entity_type: EntityType | None = Field(default=None, description="Leave out neighbours of this type")
     sort: RelatedEntitySort = Field(default=RelatedEntitySort.WEIGHT)
     limit: int = Field(default=25, ge=1, le=200)
 
@@ -290,6 +311,13 @@ class SelectorMention(BaseModel):
     )
 
 
+class PaginatedLinkedSelectorsResponse(PaginatedResponse):
+    """One page of the selectors linked to an entity (by name), with each one's usage counts."""
+
+    data: list[EntitySummary] = Field(description="The selector entities")
+    selector_mentions: list[SelectorMention] = Field(default_factory=list, description="Usage counts per selector")
+
+
 class EntityProfile(BaseModel):
     """Aggregate dossier for a single entity."""
 
@@ -314,3 +342,35 @@ class EntityProfile(BaseModel):
     @field_serializer("detail")
     def _camel_detail(self, detail: dict | None, info: SerializationInfo) -> dict | None:
         return camelize_keys(detail) if detail is not None and info.by_alias else detail
+
+
+class AttributeFile(BaseModel):
+    """A file holding an attribute value."""
+
+    id: str
+    path: str
+
+
+class AttributeValue(BaseModel):
+    """One value the data gives an entity attribute, and the evidence for it."""
+
+    value: str = Field(description="The mentions' normalized value")
+    mention_count: int
+    file_count: int
+    files: list[AttributeFile] = Field(default_factory=list, description="Up to 5 files holding it")
+    extractors: list[str] = Field(default_factory=list)
+
+
+class EntityAttributeValues(BaseModel):
+    """Every value the data gives one attribute of an entity ("also seen"), most evidence first."""
+
+    attribute: str = Field(description="e.g. date_of_birth, sex, nationality, place_of_birth")
+    values: list[AttributeValue]
+    chosen: list[str] = Field(
+        default_factory=list,
+        description="The entity's stored value(s): a person's date of birth, sex, place of birth or nationalities",
+    )
+    is_one_value: bool = Field(description="A real entity has only one (the ontology's one-value attributes)")
+    is_conflicting: bool = Field(
+        description="A one-value attribute with more than one value in the data and none stored (a stored value settles it)"
+    )

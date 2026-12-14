@@ -26,7 +26,7 @@ from cipher.schemas.graph.ontology import RelationshipType
 class MentionRelationshipBase(BaseModel):
     """Base mention-relationship schema."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     src_mention_id: str = Field(description="Head span's mention row")
     dst_mention_id: str = Field(description="Tail span's mention row")
     relationship_type: RelationshipType
@@ -55,8 +55,8 @@ class MentionRelationshipCreate(MentionRelationshipBase):
 class MentionRelationship(MentionRelationshipBase):
     """Mention-relationship model for API responses."""
 
-    id: str
-    date_created: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
 
     model_config = {"from_attributes": True}
 
@@ -89,7 +89,7 @@ class EmailSignatureSummary(BaseModel):
     """One email whose sender's email signature was read, for the review queue."""
 
     file_id: str
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     subject: str | None = Field(default=None)
     sender: str | None = Field(default=None)
     date_sent: datetime | None = Field(default=None)
@@ -113,7 +113,7 @@ class EmailSignature(BaseModel):
     """Where an email's email signature sits in its extracted text."""
 
     file_id: str
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     extracted_text_id: str
     start_offset: int
     end_offset: int
@@ -141,7 +141,7 @@ class RelationshipEvidence(BaseModel):
     """A source passage behind a proposed edge: where the extractor saw the two names together."""
 
     mention_relationship_id: str | None = Field(default=None, description="None for a whole-email source")
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     file_id: str | None = Field(default=None)
     extractor: str | None = Field(default=None)
     confidence: float

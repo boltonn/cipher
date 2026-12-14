@@ -105,6 +105,8 @@ export interface IdentityDocument extends IdentityDocumentFields {
 export interface IdentityDocumentListParams {
   datasetIds?: string[];
   personId?: string;
+  /** Documents on this content (a file's bytes). */
+  sha256?: string;
   documentType?: IdentityDocumentType;
   isRejected?: boolean;
   page: number;
@@ -136,4 +138,17 @@ export interface MrzCheckResult {
   /** `digit` is printed in the MRZ, `computed` comes from the field's value */
   fieldChecks: Partial<Record<keyof IdentityDocumentFields, MrzCheck>>;
   error?: string | null;
+}
+
+/** A person whose documents disagree on date of birth, sex or place of birth. */
+export interface DocumentConflict {
+  personId: string;
+  personName?: string | null;
+  /** the fields they disagree on: dateOfBirth, sex, placeOfBirth */
+  fields: (keyof IdentityDocumentFields)[];
+  documents: IdentityDocument[];
+  /** lowest similarity between two of the documents' portraits */
+  portraitSimilarity?: number | null;
+  /** the portraits show one face (a misread or typo); false: two people may have been merged */
+  isSameFace?: boolean | null;
 }

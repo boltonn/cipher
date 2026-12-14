@@ -13,11 +13,11 @@ from time import perf_counter
 from typing import Annotated
 
 import typer
+from face.model import InsightFaceModel
 from loguru import logger
 from PIL import Image
 
 from cipher.schemas._base.common import ModelDevice
-from face.model import InsightFaceModel
 
 app = typer.Typer()
 
@@ -39,6 +39,7 @@ def main(
     warmup: Annotated[int, typer.Option(help="Warm-up calls before timing starts")] = 3,
     iterations: Annotated[int, typer.Option(help="Repeat count when using a single --image")] = 20,
 ):
+    """Time steady-state face inference over the images."""
     model = InsightFaceModel(model_dir=model_dir, device=device)
 
     if images_dir:
@@ -70,8 +71,10 @@ def main(
         f"{len(images)} images, {total_faces} faces, {total_time:.2f}s total "
         f"({total_time / len(images) * 1000:.0f}ms/image avg)"
     )
-    logger.info(f"  per-image ms: mean={statistics.mean(per_image_ms):.0f} median={statistics.median(per_image_ms):.0f} "
-                f"min={min(per_image_ms):.0f} max={max(per_image_ms):.0f}")
+    logger.info(
+        f"  per-image ms: mean={statistics.mean(per_image_ms):.0f} median={statistics.median(per_image_ms):.0f} "
+        f"min={min(per_image_ms):.0f} max={max(per_image_ms):.0f}"
+    )
     if total_faces:
         logger.info(f"  per-face ms (approx): {total_time / total_faces * 1000:.0f}")
     logger.info(f"  projected for 700 images at this rate: {total_time / len(images) * 700:.0f}s")

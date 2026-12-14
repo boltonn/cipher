@@ -222,7 +222,9 @@ class PlanStep(BaseModel):
     """One step as the wizard sends it."""
 
     step_type: EnumStr = Field(description="An analytic (`text_extraction`, ...), `staging`, or a follow-up step")
-    parameters: dict[str, Any] = Field(default_factory=dict)
+    parameters: dict[str, Any] = Field(
+        default_factory=dict, description="The step's options, as on the request form and the cipher command"
+    )
 
     @model_validator(mode="after")
     def _validate(self) -> "PlanStep":
@@ -251,15 +253,15 @@ class RunPlanCreate(BaseModel):
 class CodeVersion(BaseModel):
     """The checkout a plan was approved under, or a step ran on."""
 
-    branch: str | None = Field(default=None)
-    sha: str | None = Field(default=None)
+    branch: str | None = Field(default=None, description="Git branch")
+    sha: str | None = Field(default=None, description="Git commit")
     lock_hash: str | None = Field(default=None, description="sha256 of uv.lock")
 
 
 class StepProcess(BaseModel):
     """Where a step runs: find it with `ps`, read it with `tail -f <log>` on that host."""
 
-    host: str
+    host: str = Field(description="Host the step runs on")
     worker_pid: int = Field(description="The `cipher worker` that claimed it")
     pid: int = Field(description="The step's own process (its process group leader)")
     log: str = Field(description="Its log file on that host")
@@ -269,25 +271,28 @@ class StepProcess(BaseModel):
 class PlanRun(BaseModel):
     """One step of a plan: one `enrichment_run` row."""
 
-    id: str
-    step_type: EnumStr
+    id: str = Field(description="Unique identifier")
+    step_type: EnumStr = Field(description="An analytic (text_extraction, ...), staging, or a follow-up step")
     command: str = Field(description="The `cipher` command it runs")
     status: RunStatus
-    position: int
+    position: int = Field(description="Order within the plan")
     pool: StepPool
     services: list[RunService] = Field(default_factory=list)
-    depends_on: list[EnumStr] = Field(default_factory=list)
-    parameters: dict[str, Any] = Field(default_factory=dict)
+    depends_on: list[EnumStr] = Field(default_factory=list, description="Steps that must finish first")
+    parameters: dict[str, Any] = Field(
+        default_factory=dict, description="The step's options, as on the request form and the cipher command"
+    )
     worker: str | None = Field(default=None, description="host:pid that ran it")
     process: StepProcess | None = Field(default=None)
-    unit: str | None = Field(default=None)
-    unit_count: int = Field(default=0)
-    progress: dict | None = Field(default=None)
-    error_message: str | None = Field(default=None)
-    date_heartbeat: datetime | None = Field(default=None)
-    date_started: datetime | None = Field(default=None)
-    date_completed: datetime | None = Field(default=None)
-    duration_seconds: float | None = Field(default=None)
+    unit: str | None = Field(default=None, description="What the step counts (files, chunks, images, ...)")
+    unit_count: int = Field(default=0, description="How many units it has to process")
+    progress: dict | None = Field(default=None, description="The step's live progress, per stage")
+    error_message: str | None = Field(default=None, description="Why it failed")
+    log_tail: str | None = Field(default=None, description="The last lines the step printed, refreshed while it runs")
+    date_heartbeat: datetime | None = Field(default=None, description="Last time its worker reported in")
+    date_started: datetime | None = Field(default=None, description="When it started")
+    date_completed: datetime | None = Field(default=None, description="When it finished")
+    duration_seconds: float | None = Field(default=None, description="Wall time it took")
     ran_on: CodeVersion | None = Field(default=None)
     is_version_mismatch: bool = Field(default=False, description="Ran on a different commit than approved")
 
@@ -296,12 +301,12 @@ class RunPlan(BaseModel):
     """A plan and its steps, in order."""
 
     plan_id: str
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     status: RunStatus = Field(description="Derived from the steps")
     note: str | None = Field(default=None)
     queued_by_name: str | None = Field(default=None)
     approved_on: CodeVersion | None = Field(default=None, description="The commit it was queued on")
-    date_created: datetime
+    date_created: datetime = Field(description="When the record was created")
     date_approved: datetime | None = Field(default=None)
     steps: list[PlanRun] = Field(default_factory=list)
 

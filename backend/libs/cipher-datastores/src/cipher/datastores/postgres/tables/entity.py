@@ -71,6 +71,10 @@ class EntityTable(Base):
     location_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("location.id", ondelete="SET NULL"), nullable=True, unique=True
     )
+    event_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("event.id", ondelete="CASCADE"), nullable=True, unique=True
+    )
+    """Set (to the entity's own id) when an analyst added this event to the graph; deleting the event drops the node."""
 
     date_created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

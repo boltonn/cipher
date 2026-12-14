@@ -165,6 +165,9 @@ def test_country_code():
     assert country_code("UNITED STATES") == "USA"
     assert country_code("Россия") == "RUS"
     assert country_code("American") == "USA"
+    assert country_code("U.S.") == "USA"
+    assert country_code("U.S.A.") == "USA"
+    assert country_code("u.k.") == "GBR"
     assert country_code("XXA") == "XXA"
     assert country_code("Atlantis") is None
     assert country_code("ABC") is None

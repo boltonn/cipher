@@ -6,9 +6,11 @@
 became structured records that `resolve-entities` matches (no person creation in the step), new
 resolution steps (record attributes, agreeing date of birth / sex, birth-date twins, document links),
 the `driving_licence` selector, country names to ICAO codes, MRZs in text parsed by pyiddoc, and the
-review API + UI (Entities → Identity documents, person pages). Not built: barcodes (a separate feature),
-an "also seen" view of conflicting attribute values. 2026-12-12: live MRZ checking and MRZ correction,
-birth-date twins across dataset membership, `person.date_of_birth` as a date. Design:
+review API + UI (Entities → Identity documents, person pages). Not wanted: barcodes. 2026-12-12: live MRZ checking and MRZ correction,
+birth-date twins across dataset membership, `person.date_of_birth` as a date. Later on 2026-12-12: an
+analyst's `identity_document` label queues the step and counts as a document; the file page lists the
+documents on its content ([tag-vocabulary.md](tag-vocabulary.md)). Same day: the person page suggests people
+with the same full date of birth and an agreeing name (see "Date-of-birth suggestion" below). Design:
 [proposals/identity-documents.md](../proposals/identity-documents.md).
 
 ## What it adds
@@ -37,8 +39,9 @@ birth-date twins across dataset membership, `person.date_of_birth` as a date. De
 - pyselectors: `driving_licence` selector type (needs a licence cue word; separators dropped);
   passport MRZs in text are parsed by pyiddoc and only the checked document number becomes the
   selector (`attributes.source = mrz`); the `mrz` library dependency is gone.
-- pyiddoc `country_code()`: codes, names in the target languages (Natural Earth, built into
-  `data/country_names.json` by `scripts/build_country_names.py`) and nationality words → ICAO code.
+- pyiddoc `country_code()`: ICAO's own codes (`D`, `XXA`, `UNK`…), then `cipher-places`'
+  `Gazetteer.country()` (alpha-2/alpha-3 codes in any case, names in every indexed language, Natural
+  Earth's alternate names, nationality words) → ICAO code. pyiddoc depends on `cipher-places`.
 - API `/identity-documents`: list (`datasetIds`, `personId`, `documentType`, `isRejected`, `page`,
   `limit`), get, `/{id}/image` (the image or PDF page as JPEG), `PUT /{id}` correction
   (`changed` = `DocumentFieldName` values; edited fields become `source: user`, the record is
@@ -122,7 +125,7 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
   - pyselectors: `packs/data/driving_licence.json`, `normalize.py` (`normalize_driving_licence`,
     `passport_number_from_mrz`), `validate.py` (`_v_driving_licence`; `_v_passport_mrz` removed),
     `packs/registry.py`, `pyproject.toml` (pyiddoc instead of `mrz`).
-  - pyiddoc: `countries.py` `country_code`, `data/country_names.json`, `scripts/build_country_names.py`.
+  - pyiddoc: `countries.py` `country_code` (ICAO codes, then `cipher-places` `Gazetteer.country`).
   - frontend: `features/identity-documents/` (new), `features/entities/types.ts` (`drivingLicence`,
     `usSsn`), selector icon maps (`entity-type-meta.tsx`, `node-glyphs.ts`, `selector-type-rows.tsx`),
     `app/(app)/entities/page.tsx` tab, `entities/[id]` and `persons/[id]` sections.
@@ -211,3 +214,111 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
 - A non-strict schema whose fields have defaults lets Gemma stop after a few fields. Keep every field
   required.
 - `ProcessPoolExecutor` (Indra) uses spawn, so scripts that use it must be files, not stdin.
+
+
+## Date-of-birth suggestion (2026-12-12)
+People birth-date twins won't merge on its own (verified or analyst-made) are suggested on the person page.
+- **Migration** `0089_person_birth_date_index.py`: partial index `ix_person_date_of_birth` (also on `PersonTable`).
+- **Schemas** `identity/person.py`: `MergeReason` (`same_date_of_birth`, `faces_look_alike`);
+  `PersonMergeSuggestion.similarity_score` is now optional and gains `reasons`.
+- **Pipelines** `identity_document_links.py`: `birth_date_matches(session, person_id)` (same full date, names
+  agree either way by the twins rules, no sex conflict). Test: `tests/test_birth_date_twins.py` (rolled back).
+- **Datastores** new `postgres/testing.py`: `rolled_back_session()` for tests on the dev Postgres.
+- **API** `routes/persons.py` `GET /persons/{id}/merge-candidates`: date-of-birth matches first (with the face
+  reason added when faces also match), then face matches.
+- **Frontend** `features/persons/types.ts` (`MergeReason`, `MERGE_REASON_LABELS`), new
+  `components/birth-date-match-notice.tsx` (on `app/(app)/persons/[id]/page.tsx` under the merge panel),
+  `merge-person-dialog.tsx` (`initialSourceId`; chips show reasons, score only when faces matched).
+- **Check:** two verified people "Thomas Gregory Wexley" / "Thomas G Wexley" born the same day show each other
+  in the notice; Review merge opens the dialog with the other preselected.
+
+## Attribute values from the data, "also seen" (2026-12-12)
+Every value the files give a person's date of birth, sex, nationality and place of birth, with the files;
+two values of a one-value attribute are flagged. Design: knowledge-model.md §2.
+- **Schemas** `graph/ontology.py`: `TypeSpec.one_value_attributes` (person: date_of_birth, sex, place_of_birth).
+  `graph/entity.py`: `AttributeFile`, `AttributeValue`, `EntityAttributeValues`.
+- **Datastores** `repositories/entity.py`: `attribute_values(entity_id)` (mentions with an `entity_attribute`
+  other than name, grouped by `normalized_value`, most files first; `chosen` from `person` date_of_birth / sex).
+  `tables/file.py`, `tables/extracted_text.py`: `datetime.utcnow` defaults → `datetime.now(UTC)`.
+  Test: `tests/test_entity_attributes.py` (rolled back).
+- **API** `routes/entities.py`: `GET /entities/{entity_id}/attributes`.
+- **Frontend** `features/entities/`: types `AttributeValue`, `EntityAttributeValues`; `api.ts`
+  `getEntityAttributes`; new `hooks/use-entity-attributes.ts`, new `components/entity-attribute-values.tsx`
+  (dates with the month spelled out, so a day/month swap is visible). `app/(app)/persons/[id]/page.tsx` renders
+  it after Identity documents; *Use this value* calls the person update for date of birth / sex.
+- **Check:** a person with two date-of-birth claims shows "2 values"; the file list opens; *Use this value*
+  moves the check mark.
+
+## Place of birth in resolution (2026-12-13)
+- `resolve_entities.py`: `_RECORD_ATTRIBUTES` gains `place_of_birth`. `entity_resolution.py`
+  `_f_attribute_agreement`: an agreeing place of birth is MODERATE (like nationality); a different one is no
+  evidence either way. Match details read "place of birth X". Test in `tests/test_entity_resolution.py`.
+
+## Portraits face detection missed (2026-12-13)
+- `analytics/face/src/face/model.py`: `InsightFaceModel.infer(..., det_size=)` (detector input side for one call, via
+  `det_model.detect(input_size=)`) and `find_portrait(img)`: tries `PORTRAIT_ATTEMPTS` (as given, turned 90/270/180,
+  then 1280 px) and maps boxes and landmarks back with `face/utils/detection.py` `unrotate` / `unrotate_point`.
+- `read_identity_documents.py` `find_missing_portraits`: page-1 image documents whose image has no unrejected face
+  get the faces `find_portrait` finds (same `insightface-buffalo_l` model, so they match everyone else's).
+  `cli.py read-identity-documents` runs it after reading: new `--face-model-dir` / `--face-model-device`
+  (`FACE_MODEL_DIR`, required) and stage extras `identity-documents` + `face-detection`.
+- `api/routes/faces.py` thumbnail: `face/utils/align.py` `upright_turn` levels the eyes with a quarter turn, so a
+  face on a card photographed sideways shows upright (all face grids).
+- On rag: 3 of 3 document photos with no face had one; PDF pages still get none (face detection skips PDFs).
+- Tests: `analytics/face/tests/test_detection_unrotate.py`, `test_upright_turn.py`.
+
+## Documents that disagree (2026-12-13)
+- Schema `identity_document.py`: `CONFLICT_FIELDS` (date_of_birth, sex, place_of_birth: the ontology's one-value
+  attributes, so the card agrees with "From the data" on the person page) and `DocumentConflict` (person, `fields`, `documents`, `portrait_similarity` =
+  lowest cosine between two of the documents' portraits, `is_same_face` against `DEFAULT_FACE_SIMILARITY`).
+- Repository `PostgresIdentityDocumentRepository.conflicts(dataset_ids, person_id)`; `list_documents` now shares
+  `_public` with it. Specimens and rejected documents don't count; same-face people first.
+- `GET /identity-documents/conflicts?datasetIds&personId` (declared before `/{id}`).
+- Frontend: `document-conflict-card.tsx` (portrait per document, the disagreeing values, model verdict in the
+  annotation colour; click opens the document dialog), a "Disagreeing" view with a count in
+  `identity-documents-queue.tsx`, the card in `person-identity-documents.tsx`; corrections also refresh
+  `["entities", "attributes"]`. Correcting the wrong document is the fix: the person drops off the list.
+- Prompt `identity_document/v1.md`: numeric dates follow the issuing country's order (US month first). The rag
+  conflict was a US licence's 09/03/1961 read day-first.
+- Test: `libs/cipher-datastores/tests/test_document_conflicts.py`.
+
+## Day and month order (2026-12-13)
+- `pyiddoc/printed.py`: `MONTH_FIRST_COUNTRIES` (USA, FSM, MHL, PLW, PHL), `parse_date(text, month_first=)` and
+  `printed_order(value, text=, month_first=)`: a model's ISO date whose digits match a numeric date in the page's
+  OCR text in either order is re-read in the issuing country's order. `read_identity_documents.merge_fields`
+  applies it to the model's dates and re-parses printed caption dates with the same order (`_is_month_first`:
+  MRZ country, else the model's, else the printed one).
+- `identity_document_links.swap_transposed_birth_dates`: when the OCR missed the date (it did on the rag licence),
+  a model-read date of birth that is the same person's checked MRZ date with day and month swapped takes the MRZ
+  order, unless the two portraits are different faces. The reading stays in `fields.date_of_birth.other_value`;
+  the record mention's value moves too, then `fill_person_attributes` reruns. Runs in `resolve-entities`' links
+  step as `birth_dates_swapped`, after `identity_documents_linked`.
+- Conflict card: unchecked documents whose date is another's with day and month swapped get a **Swap day and
+  month** button (a normal correction).
+- Tests: `pyiddoc/tests/test_printed.py::test_numeric_dates_follow_the_issuing_countrys_order`,
+  `pipelines/cipher-orchestration/tests/test_swapped_birth_dates.py`.
+
+## Person place of birth + nationalities, settled conflicts (2026-12-13)
+- Migration `0094_person_birth_place`: `person.place_of_birth` (string, as a document states it) and
+  `person.nationalities` (string array, ISO alpha-3, not null, default `{}`; a person may hold two).
+- Schemas: `PersonBase` / `PersonUpdate` gain `place_of_birth`, `nationalities` (explicit null clears; null
+  nationalities store `[]`); `merge_choices` takes `place_of_birth`; `EntityAttributeValues.chosen` is now
+  `list[str]` (stored value(s), incl. nationalities) and `is_conflicting` is false once a value is stored.
+- Merge (`_merge.py`): `place_of_birth` joins `PERSON_MERGE_FIELDS` (409 choice on two values); nationalities are
+  unioned. Frontend `merge-conflict-choices.tsx` labels `placeOfBirth`.
+- `fill_person_attributes` also fills an empty place of birth when every claim agrees, and empty nationalities
+  with every claimed code.
+- `IdentityDocumentRepository.conflicts`: a field counts only while the person has no stored value for it
+  (`LEFT JOIN person`, `bool_and(p.<field> IS NULL)`): the analyst's choice settles it without editing a document.
+- Frontend: person page header shows place of birth / nationalities; "From the data" offers **Use this value**
+  for place of birth and **Add / Remove** for nationality, and shows a settled one-value attribute as "Settled";
+  edit-person dialog has both fields. Conflict card: when a clear majority (> half, at least two) of documents
+  agree and no outvoted document is MRZ-checked, **Use <value> as the <field> (n of m documents)** stores it on
+  the person; a misread document is still corrected by opening it.
+- Tests: `test_document_conflicts.py` (place of birth conflict, settled by a stored value),
+  `test_entity_attributes.py` (stored value settles).
+
+## Upright document images (2026-12-13)
+- `GET /identity-documents/{id}/image` turns the image by its portrait's eye line (`face/utils/align.py`
+  `landmarks_turn`, shared with the face thumbnail route). The document dialog also has rotate-left/right
+  buttons (view only, nothing stored).

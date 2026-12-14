@@ -6,12 +6,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Record ids (UUIDs) and content hashes: never shown -- the sources carry the names. */
+const RECORD_ID = /^\s*(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}|[0-9a-f]{64})\s*$/i;
 
-/** A non-empty string arg; bare UUIDs read as "entity" -- the sources carry the names. */
+/** A non-empty string arg, or nothing for an id. */
 function str(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length === 0) return undefined;
-  return UUID.test(value) ? "entity" : value;
+  if (typeof value !== "string" || value.length === 0 || RECORD_ID.test(value)) return undefined;
+  return value;
 }
 
 /** How each entity filter reads in a label: "about X", "from X", "to X", "between X and Y". */
@@ -24,9 +25,11 @@ const ENTITY_FILTERS = [
 
 /** "Greg Wexley" / "entity +2": one identity plus however many extra ids were passed with it. */
 function describeIds(value: unknown): string | undefined {
-  const ids = (Array.isArray(value) ? value : [value]).map(str).filter(Boolean);
-  if (ids.length === 0) return undefined;
-  return ids.length === 1 ? ids[0] : `${ids[0]} +${ids.length - 1}`;
+  const given = (Array.isArray(value) ? value : [value]).filter((v) => typeof v === "string" && v.length > 0);
+  const names = given.map(str).filter(Boolean);
+  if (given.length === 0) return undefined;
+  if (names.length === 0) return given.length === 1 ? "an entity" : `${given.length} entities`;
+  return names.length === 1 && given.length === 1 ? names[0] : `${names[0]} +${given.length - 1}`;
 }
 
 /** `from entity · to entity +1 · 2020-01-01 → 2020-12-31` for whichever filters a call set. */
@@ -57,7 +60,9 @@ const TOOL_LABELS: Record<string, { running: string; done: string }> = {
   search_events: { running: "Searching events", done: "Searched events" },
   search_images: { running: "Searching images", done: "Searched images" },
   read_file: { running: "Reading a file", done: "Read a file" },
+  read_attachment: { running: "Reading on in an attached file", done: "Read on in an attached file" },
   read_entity: { running: "Opening an entity", done: "Opened an entity" },
+  search_faces: { running: "Searching faces", done: "Searched faces" },
   timeline: { running: "Counting over time", done: "Counted over time" },
   propose: { running: "Proposing a change", done: "Proposed a change for your review" },
 };
@@ -74,7 +79,7 @@ function describeSearch(input: Record<string, unknown>, output: unknown): string
   return (
     [
       query && `"${query}"`,
-      query && str(ran?.mode ?? input.mode ?? "hybrid"),
+      query && modeLabel(str(ran?.mode ?? input.mode ?? "hybrid")),
       newest && "newest first",
       describeFilters(input),
       describeHops(input.connected_hops),
@@ -105,14 +110,24 @@ const TOOL_DETAILS: Record<string, (input: Record<string, unknown>, output: unkn
     [str(input.query), str(input.event_type), describeIds(input.names), describeFilters(input)]
       .filter(Boolean)
       .join(" · ") || undefined,
-  search_images: (input) => [str(input.query), describeFilters(input)].filter(Boolean).join(" · ") || undefined,
-  read_entity: (input) => str(input.entity_id),
+  search_images: (input) =>
+    [input.attachment ? `like attachment ${input.attachment}` : str(input.query), describeFilters(input)]
+      .filter(Boolean)
+      .join(" · ") || undefined,
+  search_faces: (input) =>
+    input.face ? `face ${input.face} of attachment ${input.attachment}` : `attachment ${input.attachment}`,
+  read_entity: (_input, output) =>
+    isRecord(output) && isRecord(output.entity) ? str(output.entity.displayName) : undefined,
   timeline: (input) =>
     [str(input.of) ?? "emails", `by ${str(input.period) ?? "month"}`, describeIds(input.people), describeFilters(input)]
       .filter(Boolean)
       .join(" · "),
   propose: (input) => (input.change === "merge" ? "merge" : "address links"),
 };
+
+/** The agent says keyword/semantic/hybrid; the search page calls them Text, Semantic, Hybrid. */
+const MODE_LABELS: Record<string, string> = { keyword: "Text", text: "Text", semantic: "Semantic", hybrid: "Hybrid" };
+const modeLabel = (mode: string | undefined) => (mode ? (MODE_LABELS[mode] ?? mode) : undefined);
 
 export interface ToolStep {
   label: string;
@@ -130,6 +145,7 @@ function plural(count: number, noun: string): string {
 function describeResult(toolName: string, output: unknown): string | undefined {
   if (!isRecord(output)) return undefined;
   if (Array.isArray(output.choices)) return plural(output.choices.length, "match");
+  if (Array.isArray(output.faces)) return plural(output.faces.length, "face");
   if (Array.isArray(output.sameEntityIds)) return "1 person, several entries";
   if (typeof output.total === "number") return plural(output.total, toolName === "timeline" ? "item" : "match");
   if (Array.isArray(output.citations)) return plural(output.citations.length, "result");

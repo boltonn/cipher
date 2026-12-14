@@ -5,12 +5,11 @@ and add checks. Every rule names its source; rules not yet confirmed on a real d
 `is_verified`, and results carry the rule name so they can be found again if it changes.
 """
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path
 
+from cipher.places import Gazetteer
 from pyiddoc.schemas import MrzFormat, MrzResult
 
 # Codes that are not ISO 3166 alpha-3 but that ICAO 9303 part 3 allows.
@@ -33,64 +32,25 @@ def normalize_country(code: str) -> str:
     return ICAO_EXTRA_CODES.get(stripped, stripped)
 
 
-# Printed forms and nationality words the Natural Earth names (data/country_names.json) lack.
-_PRINTED_FORMS = {
-    "usa": "USA",
-    "u.s.a.": "USA",
-    "u.s.": "USA",
-    "us": "USA",
-    "american": "USA",
-    "united states of america usa": "USA",
-    "great britain": "GBR",
-    "uk": "GBR",
-    "british": "GBR",
-    "british citizen": "GBR",
-    "russian": "RUS",
-    "российская федерация": "RUS",
-    "рф": "RUS",
-    "ukrainian": "UKR",
-    "україна": "UKR",
-    "china": "CHN",
-    "中国": "CHN",
-    "chinese": "CHN",
-    "iranian": "IRN",
-    "iran (islamic republic of)": "IRN",
-    "french": "FRA",
-    "française": "FRA",
-    "français": "FRA",
-    "spanish": "ESP",
-    "española": "ESP",
-    "español": "ESP",
-    "german": "DEU",
-    "deutsch": "DEU",
-    "saudi": "SAU",
-    "saudi arabian": "SAU",
-    "korea": "KOR",
-    "türkiye": "TUR",
-    "viet nam": "VNM",
-}
-
-
-@cache
-def _country_names() -> dict[str, str]:
-    return json.loads((Path(__file__).parent / "data" / "country_names.json").read_text())
-
-
 def country_code(value: str | None) -> str | None:
-    """A country as printed (code, name in a target language, or nationality word) → its ICAO code; None if unknown.
+    """A country as printed (code, name in any indexed language, or nationality word) → its ICAO code; None if unknown.
 
-    `D` → `DEU`, `United States of America` → `USA`, `Россия` → `RUS`, `American` → `USA`. Unknown
-    values return None rather than a guess.
+    `D` → `DEU`, `United States of America` → `USA`, `Россия` → `RUS`, `American` → `USA`. ICAO's own codes
+    are read here; everything else is the gazetteer's (`cipher-places`). Unknown values return None rather
+    than a guess.
     """
     if not value or not value.strip():
         return None
     text = " ".join(value.replace("<", " ").split())
-    if text.isascii() and text.isalpha() and text.isupper() and len(text) <= 3:
-        code = normalize_country(text)
-        if code in ICAO_EXTRA_CODES.values() or code in _country_names().values():
-            return code
-    key = text.casefold().strip(" .,")
-    return _PRINTED_FORMS.get(key) or _country_names().get(key)
+    if text in ICAO_EXTRA_CODES:
+        return ICAO_EXTRA_CODES[text]
+    country = _gazetteer().country(text)
+    return country.country_code3 if country else None
+
+
+@cache
+def _gazetteer() -> Gazetteer:
+    return Gazetteer.load()
 
 
 # Russian internal passport (ПАСПОРТ РФ, document code PN): the name is written one letter per Cyrillic

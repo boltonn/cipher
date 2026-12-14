@@ -1,7 +1,4 @@
-from io import BytesIO
-
 from loguru import logger
-from PIL import Image, ImageOps
 
 from cipher.schemas.identity.face import FaceAnnotation
 from cipher.utils.fastapi.health import ServiceHealthStatus, service_health
@@ -12,6 +9,7 @@ from cipher.utils.fastapi.middleware import (
     validation_exception_handler,
 )
 from face.api.deps import FaceModelDep, model_lifespan, settings
+from face.utils.detection import open_upright
 
 service_info = get_package_info("face")
 
@@ -64,9 +62,7 @@ async def infer(
     min_size: int = 30,
 ) -> list[FaceAnnotation]:
     """Detect and embed faces in a single image."""
-    img = await img.read()
-    img = Image.open(BytesIO(img)).convert("RGB")
-    img = ImageOps.exif_transpose(img)
+    img = open_upright(await img.read())
     return await model.infer_async(img=img, min_conf=min_conf, min_size=min_size)
 
 

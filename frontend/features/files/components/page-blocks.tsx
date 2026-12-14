@@ -1,5 +1,6 @@
 "use client";
 
+import { ImageLoading, useImageLoaded } from "@/components/image-loading";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
@@ -149,13 +150,20 @@ function BoxEditor({ editing }: { editing: PageBlockEditing }) {
 
 /** An image with its OCR blocks outlined; the wrapper takes the image's displayed size so boxes line up. */
 export function ImageWithBlocks({ src, alt, ...control }: { src: string; alt: string } & PageBlocksControl) {
+  const { isLoaded, onLoad } = useImageLoaded(src);
   return (
-    <div className="flex h-full w-full items-center justify-center p-4">
+    <div className="relative flex h-full w-full items-center justify-center p-4">
       <div className="relative inline-block max-h-full max-w-full">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={alt} className="block max-h-[calc(100vh-16rem)] max-w-full object-contain" />
-        <PageBlocksLayer {...control} />
+        <img
+          src={src}
+          alt={alt}
+          onLoad={onLoad}
+          className="block max-h-[calc(100vh-16rem)] max-w-full object-contain"
+        />
+        {isLoaded && <PageBlocksLayer {...control} />}
       </div>
+      {!isLoaded && <ImageLoading />}
     </div>
   );
 }

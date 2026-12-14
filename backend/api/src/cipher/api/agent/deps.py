@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 
 from clir.api.deps import AsyncTextEmbeddingModel
+from face.api.deps import AsyncInsightFaceModel
 from setfitcv.api.deps import AsyncImageEmbeddingModel
 
 from cipher.api.deps.access import DatasetAccess
@@ -11,6 +12,7 @@ from cipher.api.deps.postgres import end_transactions
 from cipher.datastores.base.entity import EntityRepository
 from cipher.datastores.base.event import EventRepository
 from cipher.datastores.base.extracted_text import ExtractedTextRepository
+from cipher.datastores.base.face import FaceRepository
 from cipher.datastores.base.file import FileRepository
 from cipher.datastores.base.graph import GraphRepository
 from cipher.datastores.base.image import ImageRepository
@@ -22,6 +24,23 @@ from cipher.datastores.postgres.repositories.entity_match import PostgresEntityM
 from cipher.schemas.graph.event import EventSearchParameters
 from cipher.schemas.ingestion.file import FiletypeCoverage
 from cipher.schemas.interaction.chat import ChatAutonomy, RelevanceJudgments
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """A file the analyst attached to a chat message, numbered from 1 in the conversation."""
+
+    number: int
+    name: str
+    media_type: str
+    data: bytes
+    filetype: str = "unknown"
+    filetype_group: str = "unknown"
+
+    @property
+    def is_image(self) -> bool:
+        """Whether it's a picture (photo, scan), rather than a document or an email."""
+        return self.filetype_group == "image"
 
 
 @dataclass
@@ -51,6 +70,11 @@ class ChatDeps:
     extracted_text: ExtractedTextRepository
     autonomy: ChatAutonomy = ChatAutonomy.GUIDED
     relevance: RelevanceJudgments | None = None
+    faces: FaceRepository | None = None
+    face_model: AsyncInsightFaceModel | None = None
+    # Images the model can see at once (the local server takes one per request); None is no limit.
+    max_images: int | None = None
+    attachments: list[Attachment] = field(default_factory=list)
     _contents: tuple[list[FiletypeCoverage], int] | None = field(default=None, init=False, repr=False)
     _root: str | None = field(default=None, init=False, repr=False)
     _contents_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
@@ -101,6 +125,7 @@ class ChatDeps:
             self.mentions,
             self.graph,
             self.extracted_text,
+            *([self.faces] if self.faces is not None else []),
         )
 
     async def relative(self, path: str) -> str:

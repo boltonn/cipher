@@ -75,7 +75,7 @@ class DeviceUpdate(BaseModel):
 class Device(DeviceBase):
     """Device model for API responses."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
 
     model_config = {
         "from_attributes": True,

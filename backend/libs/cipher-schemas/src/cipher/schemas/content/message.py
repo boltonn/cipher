@@ -165,7 +165,7 @@ class ConversationChunkPublic(BaseModel):
     response, which can be large and slow to serialize/transfer.
     """
 
-    id: str
+    id: str = Field(description="Unique identifier")
     messages: list[MessageBase]
     tags: list[str] = Field(default_factory=list)
     negative_tags: list[str] = Field(

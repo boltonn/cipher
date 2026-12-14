@@ -34,6 +34,7 @@ from cipher.api.routes import (
     locations,
     mention_relationships,
     mentions,
+    organizations,
     persons,
     runs,
     search,
@@ -127,6 +128,7 @@ app.include_router(tags.router, dependencies=SCOPED)
 app.include_router(faces.router, dependencies=SCOPED)
 app.include_router(persons.router, dependencies=SCOPED)
 app.include_router(entities.router, dependencies=SCOPED)
+app.include_router(organizations.router, dependencies=SCOPED)
 app.include_router(graph.router, dependencies=SCOPED)
 app.include_router(mentions.router, dependencies=SCOPED)
 app.include_router(mention_relationships.router, dependencies=SCOPED)

@@ -70,3 +70,16 @@ def test_middle_initial_is_not_a_legal_form():
 def test_formal_given_name_over_short_form():
     assert pick_display_name({"Greg Wexley": 900, "Gregory Wexley": 40}, kind="person") == "Gregory Wexley"
     assert pick_display_name({"Greg Wexley": 900, "Greg W": 40}, kind="person") == "Greg Wexley"
+
+
+def test_bare_surname_first_spelling_never_wins_when_a_comma_states_the_order():
+    names = {"Wexley Greg": 4, "Wexley, Greg": 2, "Greg Wexley": 1}
+    assert pick_display_name(names, kind="person") != "Wexley Greg"
+    assert pick_display_name({"Wexley Greg": 4}, kind="person") == "Wexley Greg"
+
+
+def test_list_counter_never_shows_in_the_display_name():
+    """`Greg Wexley(2` counts as `Greg Wexley`: the counter NER glued on is never shown."""
+    from cipher.names import pick_display_name
+
+    assert pick_display_name({"Greg Wexley(2": 5, "Greg Wexley": 1}, kind="person") == "Greg Wexley"

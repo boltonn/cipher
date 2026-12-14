@@ -48,7 +48,16 @@ _HONORIFICS = frozenset(
         "eng",
     }
 )
-_SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "v", "phd", "md", "esq", "jd", "dds", "cpa", "mba", "rn"})
+GENERATIONAL_SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "v"})
+# Degrees and professional credentials after a name (`Greg Wexley CPCU`): never the surname.
+_CREDENTIALS = frozenset(
+    {
+        "phd", "md", "esq", "jd", "dds", "cpa", "mba", "rn", "cpcu", "cfa", "cfp", "clu", "chfc", "cissp", "pmp",
+        "dvm", "lcsw", "mph", "msw", "bsn", "aif", "crpc", "cma", "cia", "cisa", "aia", "faia", "fache",
+        "facp", "frcs", "frcp", "llm", "edd", "psyd", "dmd", "pharmd", "cpp", "sphr", "aic",
+    }
+)  # fmt: skip
+_SUFFIXES = GENERATIONAL_SUFFIXES | _CREDENTIALS
 _ARABIC_NASAB = frozenset({"bin", "ibn", "bint", "abu", "umm"})
 _ICELANDIC_PAT = ("son", "dottir", "dóttir", "bur")
 

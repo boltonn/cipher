@@ -20,6 +20,7 @@ from cipher.datastores.base.name_suggestion import (
     assemble_suggestions,
     entity_summary,
     recipient_as_person,
+    rows_for_units,
     suggestion_lookups,
 )
 from cipher.datastores.elasticsearch.read_model import bool_query, terms
@@ -261,10 +262,14 @@ class ElasticsearchNameSuggestionRepository(NameSuggestionRepository):
         if not rows:
             return []
         rows = [recipient_as_person(row) for row in rows]
+        guesses = await self._guesses(suggestion_lookups(rows)[0])
+        rows = rows_for_units(rows, guesses=guesses, unit_ids=unit_ids)
+        if not rows:
+            return []
         names, file_ids, entity_ids = suggestion_lookups(rows)
         return assemble_suggestions(
             rows=rows,
-            guesses=await self._guesses(names),
+            guesses=guesses,
             unresolved=await self._unresolved(names),
             owners=await self._owners(file_ids),
             entities=await self._resolved(entity_ids),

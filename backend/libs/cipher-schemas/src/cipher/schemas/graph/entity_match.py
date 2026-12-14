@@ -57,7 +57,7 @@ class DecisionSource(StrEnum):
 class EntityMatchBase(BaseModel):
     """Base entity match schema."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     entity_id: str = Field(description="The canonical entity this resolves to")
     mention_id: str | None = Field(default=None, description="The unresolved mention, if resolving a single mention")
     normalized_value: str | None = Field(
@@ -108,10 +108,18 @@ class EntityMatchBatchReview(BaseModel):
     decisions: list[EntityMatchBatchItem] = Field(min_length=1, max_length=500)
 
 
+class NameGroupAmbiguityRequest(BaseModel):
+    """Mark a name group ambiguous (it could be several entities: left unresolved, suggestions kept) or reopen it."""
+
+    dataset_id: str = Field(description="Dataset this belongs to")
+    normalized_value: str
+    is_ambiguous: bool = Field(default=True, description="False reopens it in the Resolve queue")
+
+
 class NameGroupDismissRequest(BaseModel):
     """'None of these candidates is right' -- reject every pending row for a name group."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     normalized_value: str
     reviewed_by: str | None = Field(
         default=None, description="Set server-side from the signed-in user; ignored from clients"
@@ -122,8 +130,8 @@ class NameGroupDismissRequest(BaseModel):
 class EntityMatch(ReviewableMixin, EntityMatchBase):
     """Entity match model for API responses."""
 
-    id: str
-    date_created: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
     entity_name: str | None = Field(default=None, description="Display name of `entity_id` (read-time only)")
     entity_type: str | None = Field(default=None, description="Type of `entity_id` (read-time only)")
     entity_person_id: str | None = Field(
@@ -145,7 +153,7 @@ class EntityMatch(ReviewableMixin, EntityMatchBase):
 class EntityMatchGroup(BaseModel):
     """One name group in the grouped review queue: the top candidate + its alternatives."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     normalized_value: str
     surface: str = Field(description="Most common surface form of the name")
     mention_count: int

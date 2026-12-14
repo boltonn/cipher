@@ -157,7 +157,9 @@ export default function AIPlan({ title, steps: stepsProp, drafting: draftingProp
   if (drafting) {
     status = "Writing the plan";
   } else if (finished) {
-    status = skipped ? `Done · ${steps.length - skipped} of ${steps.length} run` : `Done · ${steps.length} steps`;
+    status = skipped
+      ? `Done · ${steps.length - skipped} of ${steps.length} run`
+      : `Done · ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
   } else if (failed) {
     status = "Stopped";
   }
@@ -165,29 +167,21 @@ export default function AIPlan({ title, steps: stepsProp, drafting: draftingProp
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={cn(
-          "w-full max-w-md rounded-[22px] bg-zinc-950/[0.035] p-1 ring-1 ring-black/[0.03] dark:bg-white/[0.035] dark:ring-white/[0.04]",
-          className
-        )}
+        className={cn("w-full max-w-md rounded-[22px] bg-foreground/[0.035] p-1 ring-1 ring-border", className)}
         data-state={state}
       >
-        <div className="rounded-[18px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-16px_rgb(0_0_0/0.18)] ring-1 ring-black/[0.06] dark:bg-zinc-900 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_12px_32px_-16px_rgb(0_0_0/0.7)] dark:ring-white/[0.08]">
+        <div className="rounded-[18px] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-16px_rgb(0_0_0/0.18)] ring-1 ring-border dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_12px_32px_-16px_rgb(0_0_0/0.7)]">
           <button
             aria-controls={listId}
             aria-expanded={open}
-            className="flex w-full items-end gap-3 rounded-[18px] px-4 pt-3.5 pb-3 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-orange-500/40"
+            className="flex w-full items-end gap-3 rounded-[18px] px-4 pt-3.5 pb-3 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40"
             disabled={!finished}
             onClick={() => setUserOpen(!open)}
             type="button"
           >
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5 text-[11.5px] text-zinc-400 dark:text-zinc-500">
-                <svg
-                  aria-hidden="true"
-                  className="size-3 text-orange-500 dark:text-orange-400"
-                  fill="none"
-                  viewBox="0 0 12 12"
-                >
+              <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                <svg aria-hidden="true" className="size-3 text-primary" fill="none" viewBox="0 0 12 12">
                   <circle cx="2.5" cy="2.5" fill="currentColor" r="1.5" />
                   <circle cx="9.5" cy="9.5" r="1.5" stroke="currentColor" strokeWidth="1.2" />
                   <path
@@ -200,9 +194,7 @@ export default function AIPlan({ title, steps: stepsProp, drafting: draftingProp
                 </svg>
                 Plan
               </span>
-              <span className="block truncate font-medium text-[14px] text-zinc-900 dark:text-zinc-100">
-                {shownTitle}
-              </span>
+              <span className="block truncate font-medium text-[14px] text-foreground">{shownTitle}</span>
             </span>
             <span className="flex h-5 shrink-0 items-center gap-2">
               <AnimatePresence initial={false} mode="popLayout">
@@ -212,10 +204,7 @@ export default function AIPlan({ title, steps: stepsProp, drafting: draftingProp
                     transform: "translateY(0px)",
                     filter: "blur(0px)",
                   }}
-                  className={cn(
-                    "text-[12px] tabular-nums",
-                    failed ? "text-rose-600 dark:text-rose-400" : "text-zinc-500 dark:text-zinc-400"
-                  )}
+                  className={cn("text-[12px] tabular-nums", failed ? "text-destructive" : "text-muted-foreground")}
                   exit={{
                     opacity: 0,
                     transform: "translateY(-4px)",
@@ -236,7 +225,7 @@ export default function AIPlan({ title, steps: stepsProp, drafting: draftingProp
                 <ChevronRight
                   aria-hidden="true"
                   className={cn(
-                    "size-3.5 text-zinc-400 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                    "size-3.5 text-muted-foreground transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
                     open && "rotate-90"
                   )}
                 />
@@ -271,7 +260,7 @@ export default function AIPlan({ title, steps: stepsProp, drafting: draftingProp
 }
 
 /**
- * One segment per step. Together they read as one orange-to-rose bar; the
+ * One segment per step. Together they read as one indigo bar; the
  * running segment carries a light that sweeps across it.
  */
 function Segments({ steps, drafting, folded }: { steps: PlanStep[]; drafting: boolean; folded: boolean }) {
@@ -280,7 +269,7 @@ function Segments({ steps, drafting, folded }: { steps: PlanStep[]; drafting: bo
     // One bar while the plan is written, so segments don't resize per step.
     return (
       <div aria-hidden="true" className={cn("px-4 transition-[padding] duration-300", folded ? "pb-4" : "pb-1")}>
-        <span className="relative block h-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-white/[0.07]">
+        <span className="relative block h-1 overflow-hidden rounded-full bg-muted">
           <Sweep />
         </span>
       </div>
@@ -294,7 +283,7 @@ function Segments({ steps, drafting, folded }: { steps: PlanStep[]; drafting: bo
       {steps.map((step, i) => (
         <motion.span
           animate={{ opacity: 1 }}
-          className="relative h-1 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-white/[0.07]"
+          className="relative h-1 flex-1 overflow-hidden rounded-full bg-muted"
           initial={{ opacity: 0 }}
           key={step.id}
           transition={{ duration: 0.2 }}
@@ -302,13 +291,14 @@ function Segments({ steps, drafting, folded }: { steps: PlanStep[]; drafting: bo
           <span
             className={cn(
               "absolute inset-0 rounded-full transition-[clip-path] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]",
-              step.status === "error" && "bg-rose-500",
+              step.status === "error" && "bg-destructive",
               step.status === "done" || step.status === "error"
                 ? "[clip-path:inset(0_0_0_0)]"
                 : "[clip-path:inset(0_100%_0_0)]"
             )}
             style={{
-              backgroundImage: step.status === "error" ? undefined : "linear-gradient(90deg, #fb923c, #f43f5e)",
+              backgroundImage:
+                step.status === "error" ? undefined : "linear-gradient(90deg, var(--glow-from), var(--glow-to))",
               backgroundSize: `${count * 100}% 100%`,
               backgroundPosition: `${count > 1 ? (i / (count - 1)) * 100 : 0}% 0`,
             }}
@@ -378,22 +368,26 @@ function Live({
   } else if (failed) {
     const stopped = steps.findIndex((s) => s.status === "error");
     key = "failed";
-    text = <span className="text-rose-600 dark:text-rose-400">Stopped at step {stopped + 1}</span>;
+    text = <span className="text-destructive">Stopped at step {stopped + 1}</span>;
   } else if (finished) {
     key = "done";
     const notRun = steps.filter((s) => s.status === "skipped").length;
-    text = notRun ? `${steps.length - notRun} run · ${notRun} not run` : `All ${steps.length} steps done`;
+    text = notRun
+      ? `${steps.length - notRun} run · ${notRun} not run`
+      : steps.length === 1
+        ? "Step done"
+        : `All ${steps.length} steps done`;
   } else if (running) {
     key = `run-${running.id}`;
     text = (
       <>
-        <span className="font-mono text-[11px] text-orange-600 tabular-nums dark:text-orange-400">{at + 1}</span>
+        <span className="font-mono text-[11px] text-primary tabular-nums">{at + 1}</span>
         <Shimmer>{running.detail ?? running.title}</Shimmer>
       </>
     );
   }
   return (
-    <div className="relative flex h-10 items-center overflow-hidden border-black/[0.06] border-t px-4 text-[12.5px] text-zinc-500 dark:border-white/[0.06] dark:text-zinc-400">
+    <div className="relative flex h-10 items-center overflow-hidden border-border border-t px-4 text-[12.5px] text-muted-foreground">
       <AnimatePresence initial={false} mode="popLayout">
         <motion.span
           animate={{
@@ -427,7 +421,7 @@ function Sweep() {
   return (
     <motion.span
       animate={{ transform: "translateX(100%)" }}
-      className="absolute inset-y-0 left-0 w-full max-w-48 bg-gradient-to-r from-transparent via-orange-400 to-transparent dark:via-orange-300"
+      className="absolute inset-y-0 left-0 w-full max-w-48 bg-gradient-to-r from-transparent via-glow-to to-transparent dark:via-glow-from"
       initial={{ transform: "translateX(-100%)" }}
       transition={{
         duration: 1.1,
@@ -457,7 +451,7 @@ function Shimmer({ children, className }: { children: string; className?: string
   return (
     <span
       className={cn(
-        "bg-[length:250%_100%] bg-[position:100%_0] bg-clip-text text-transparent [--base:#71717a] [background-image:linear-gradient(90deg,var(--base)_40%,#fb923c_50%,var(--base)_60%)] dark:[--base:#a1a1aa]",
+        "bg-[length:250%_100%] bg-[position:100%_0] bg-clip-text text-transparent [--base:var(--muted-foreground)] [background-image:linear-gradient(90deg,var(--base)_40%,var(--glow-to)_50%,var(--base)_60%)] ",
         className
       )}
       ref={ref}
@@ -493,12 +487,12 @@ function Row({
         <>
           <span
             aria-hidden="true"
-            className="absolute top-8 bottom-[-8px] left-[11.5px] w-px bg-[repeating-linear-gradient(to_bottom,#e4e4e7_0_3px,transparent_3px_6px)] dark:bg-[repeating-linear-gradient(to_bottom,#3f3f46_0_3px,transparent_3px_6px)]"
+            className="absolute top-8 bottom-[-8px] left-[11.5px] w-px bg-[repeating-linear-gradient(to_bottom,var(--border)_0_3px,transparent_3px_6px)] dark:bg-[repeating-linear-gradient(to_bottom,var(--border)_0_3px,transparent_3px_6px)]"
           />
           <span
             aria-hidden="true"
             className={cn(
-              "absolute top-8 bottom-[-8px] left-[11.5px] w-px origin-top bg-gradient-to-b from-orange-500 to-rose-500 transition-transform duration-500 ease-[cubic-bezier(0.77,0,0.175,1)] motion-reduce:transition-none dark:from-orange-400 dark:to-rose-400",
+              "absolute top-8 bottom-[-8px] left-[11.5px] w-px origin-top bg-gradient-to-b from-glow-from to-glow-to transition-transform duration-500 ease-[cubic-bezier(0.77,0,0.175,1)] motion-reduce:transition-none",
               filled ? "scale-y-100" : "scale-y-0"
             )}
           />
@@ -511,14 +505,14 @@ function Row({
         <p
           className={cn(
             "text-[13.5px] leading-5 transition-colors duration-300",
-            step.status === "pending" && "text-zinc-500 dark:text-zinc-400",
-            running && "font-medium text-zinc-900 dark:text-zinc-50",
-            step.status === "done" && "text-zinc-700 dark:text-zinc-300",
-            step.status === "error" && "text-rose-700 dark:text-rose-300",
-            step.status === "skipped" && "text-zinc-400 line-through decoration-zinc-400/60 dark:text-zinc-500"
+            step.status === "pending" && "text-muted-foreground",
+            running && "font-medium text-foreground",
+            step.status === "done" && "text-foreground/80",
+            step.status === "error" && "text-destructive",
+            step.status === "skipped" && "text-muted-foreground line-through decoration-muted-foreground/60"
           )}
         >
-          {running ? <Shimmer className="[--base:#18181b] dark:[--base:#fafafa]">{step.title}</Shimmer> : step.title}
+          {running ? <Shimmer className="[--base:var(--foreground)]">{step.title}</Shimmer> : step.title}
         </p>
       </div>
     </motion.li>
@@ -535,10 +529,10 @@ function Node({ status, index }: { status: PlanStepStatus; index: number }) {
       <span
         className={cn(
           shell,
-          "bg-white font-medium text-[11px] tabular-nums dark:bg-zinc-900",
+          "bg-card font-medium text-[11px] tabular-nums",
           status === "running"
-            ? "text-orange-600 shadow-[0_0_0_4px_rgb(249_115_22/0.1)] ring-1 ring-orange-500/30 dark:text-orange-300 dark:shadow-[0_0_0_4px_rgb(251_146_60/0.12),0_0_16px_rgb(251_146_60/0.25)]"
-            : "text-zinc-400 outline-dashed outline-1 outline-zinc-300 -outline-offset-1 dark:text-zinc-500 dark:outline-zinc-600",
+            ? "text-glow-to shadow-[0_0_0_4px_color-mix(in_oklch,var(--glow-to)_12%,transparent)] ring-1 ring-glow-to/30 dark:shadow-[0_0_0_4px_color-mix(in_oklch,var(--glow-to)_18%,transparent),0_0_16px_color-mix(in_oklch,var(--glow-to)_30%,transparent)]"
+            : "text-muted-foreground outline-dashed outline-1 outline-border -outline-offset-1",
           status === "done" || status === "error" ? "opacity-0" : "opacity-100"
         )}
       >
@@ -548,7 +542,7 @@ function Node({ status, index }: { status: PlanStepStatus; index: number }) {
         <motion.svg
           animate={{ rotate: 360 }}
           aria-hidden="true"
-          className="absolute inset-0 size-6 text-orange-500 dark:text-orange-400"
+          className="absolute inset-0 size-6 text-primary"
           fill="none"
           transition={{
             duration: 0.9,
@@ -559,8 +553,8 @@ function Node({ status, index }: { status: PlanStepStatus; index: number }) {
         >
           <defs>
             <linearGradient id={arcId} x1="0" x2="1" y1="0" y2="0">
-              <stop offset="0%" stopColor="#fb923c" stopOpacity="0" />
-              <stop offset="100%" stopColor="#f97316" />
+              <stop offset="0%" style={{ stopColor: "var(--glow-from)", stopOpacity: 0 }} />
+              <stop offset="100%" style={{ stopColor: "var(--glow-to)" }} />
             </linearGradient>
           </defs>
           <path
@@ -575,8 +569,8 @@ function Node({ status, index }: { status: PlanStepStatus; index: number }) {
         className={cn(
           shell,
           status === "error"
-            ? "bg-rose-500 text-white"
-            : "bg-gradient-to-b from-orange-400 to-orange-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_3px_rgb(234_88_12/0.35)] dark:from-orange-400 dark:to-rose-500",
+            ? "bg-destructive text-primary-foreground"
+            : "bg-gradient-to-b from-glow-from to-glow-to text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_3px_color-mix(in_oklch,var(--glow-to)_35%,transparent)]",
           status === "done" || status === "error" ? "opacity-100" : "opacity-0"
         )}
       >

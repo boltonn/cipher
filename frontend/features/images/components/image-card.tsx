@@ -1,5 +1,8 @@
 "use client";
 
+import { useImageLoaded } from "@/components/image-loading";
+import { Skeleton } from "@/components/ui/skeleton";
+
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { Ban, Calendar, Check, Copy, Maximize2, Search, Sparkles, Tag } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
-import { imagesService, useUpdateImageTags } from "../api";
+import { IMAGE_SIZE, imagesService, useUpdateImageTags } from "../api";
 import type { AnnotationLabel } from "../hooks/use-image-annotation";
 import { ImagePublic, ImageSimilarityResult } from "../types";
 
@@ -50,7 +53,8 @@ export const ImageCard: React.FC<ImageCardProps> = ({
   const predictedTags = (reviewTags ?? []).filter(
     (tag) => tag in image.tagScores && !image.tags.includes(tag) && !image.negativeTags.includes(tag)
   );
-  const imageUrl = imagesService.getImageUrl(image.id);
+  const imageUrl = imagesService.getImageUrl(image.id, IMAGE_SIZE.thumbnail);
+  const { isLoaded, onLoad } = useImageLoaded(imageUrl);
   const visibleTags = image.tags.slice(0, 3);
   const remainingCount = image.tags.length - visibleTags.length;
   const isEmbedded = !!image.embeddingModel;
@@ -88,13 +92,18 @@ export const ImageCard: React.FC<ImageCardProps> = ({
             }
           }}
         >
+          {!isLoaded && <Skeleton className="absolute inset-0 rounded-none" />}
           <Image
             src={imageUrl}
             alt={image.id}
             fill
             unoptimized
             loading="eager"
-            className="object-cover transition-transform duration-500 group-hover:scale-105"
+            onLoad={onLoad}
+            className={cn(
+              "object-cover transition-[transform,opacity] duration-500 group-hover:scale-105",
+              !isLoaded && "opacity-0"
+            )}
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
           />
 
@@ -286,7 +295,7 @@ const TagPopoverAction = ({ image }: { image: ImagePublic }) => {
         <ProvenanceTagsInput
           target={{ targetType: "content", targetId: image.id }}
           value={image.tags}
-          onChange={(tags) => updateTags.mutate({ id: image.id, tags })}
+          onChange={(tags) => updateTags.mutateAsync({ id: image.id, tags })}
           placeholder="Add a tag..."
         />
       </PopoverContent>

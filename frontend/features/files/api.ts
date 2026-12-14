@@ -11,8 +11,9 @@ import type {
   TextCorrectionRequest,
   TextCorrectionSummary,
 } from "@/features/files/types";
-import { apiClient, baseURL } from "@/lib/api-client";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiClient, baseURL, humanErrorMessage } from "@/lib/api-client";
+import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 export const filesService = {
   /** Label many files' content with one tag, as the current user. */
@@ -60,7 +61,7 @@ export const filesService = {
   },
   getFileUrl: (id: string) => `${baseURL}/files/${id}/view`,
   /** Browser-displayable JPEG (HEIC transcoded server-side); no Image pipeline row needed. */
-  getPreviewUrl: (id: string, maxDim = 1600) => `${baseURL}/files/${id}/preview?max=${maxDim}`,
+  getPreviewUrl: (id: string, maxDim = 2048) => `${baseURL}/files/${id}/preview?max=${maxDim}`,
   // A 404 here just means "not extracted/indexed yet" -- not an error worth toasting.
   getFileText: async (id: string): Promise<FileText> => {
     const { data } = await apiClient.get<FileText>(`/files/${id}/text`, {
@@ -93,6 +94,7 @@ export function useSetFileTags(fileId: string) {
   return useMutation({
     mutationFn: (tags: string[]) => filesService.setTags(fileId, tags),
     onSuccess: (file) => queryClient.setQueryData(["files", fileId], file),
+    onError: (error) => toast.error(isAxiosError(error) ? humanErrorMessage(error) : "Couldn't save the tags"),
   });
 }
 
@@ -113,13 +115,16 @@ export function useSummarizeFile(fileId: string) {
   });
 }
 
-export function useFile(fileId: string | undefined) {
-  return useQuery({
+export const fileQueryOptions = (fileId: string | undefined) =>
+  queryOptions({
     queryKey: ["files", fileId],
     queryFn: () => filesService.getById(fileId as string),
     enabled: !!fileId,
     staleTime: 60_000,
   });
+
+export function useFile(fileId: string | undefined) {
+  return useQuery(fileQueryOptions(fileId));
 }
 
 export function useFileChildren(fileId: string | undefined) {

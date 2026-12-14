@@ -3,16 +3,15 @@
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import {
   ArrowDown,
+  Archive,
   ArrowRight,
   Box,
   Braces,
   CalendarDays,
-  ChevronRight,
   Code2,
   Database,
   FileText,
@@ -21,8 +20,11 @@ import {
   ImageIcon,
   Mail,
   Share2,
+  Table2,
   Workflow,
 } from "lucide-react";
+import { SchemaBrowser } from "@/features/docs/components/schema-browser";
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -30,62 +32,69 @@ type ServiceLinks = { model?: string; code?: string };
 
 const PIPELINE = [
   {
-    num: "01",
     title: "Stage",
-    services: ["filetyper"],
+    services: ["filetyper", "pyarchive"],
     ml: true,
     description:
-      "Every file is hashed (MD5 + SHA-256) and typed before anything else touches it -- filetype_group, filetype, and MIME type, from Magika's model with heuristics layered on top. A dataset is staged once its files are loaded; that inventory is what every time estimate is sized against.",
+      "load-files crawls a folder or S3 prefix and writes one file row per file, pointing where it already is: hashed (MD5 + SHA-256) and typed (filetype_group, filetype, MIME type) by Magika with heuristics on top. Archives (zip, tar, 7z, rar, iso, …) unpack into member files, tried against a passwords file when encrypted. The staged inventory is what every time estimate is sized against.",
   },
   {
-    num: "02",
     title: "Extract",
     services: ["pyxberg", "pyparse", "pyocr"],
     ml: true,
     description:
-      "The extractor is chosen per filetype group -- pyxberg (Kreuzberg) for documents, pyparse for email, contacts, and calendar files (email attachments become child files). Image-based PDF pages and text-bearing images are then read by pyocr: jina-ocr-v1 on a GPU, or Indra OCR on CPU.",
+      "Text and structure per filetype group: pyxberg (Kreuzberg) for documents, pyparse for email, contacts and calendars (attachments become child files). Image-based PDF pages and text-bearing images are then read by pyocr: Indra OCR on CPU by default, which keeps where each text block sits, or jina-ocr-v1 on a GPU for poor scans and handwriting.",
   },
   {
-    num: "03",
     title: "Embed",
-    services: ["clir", "setfitcv", "face"],
+    services: ["clir", "setfitcv"],
     ml: true,
     description:
-      "Extracted text is chunked and embedded for multilingual search, images get CLIP embeddings, and faces are detected, embedded, matched to known persons, and clustered into new ones. Each enrichment is tracked per file (status, retries), so one failure never blocks the rest.",
+      "Extracted text is chunked and embedded for multilingual semantic search; images get CLIP embeddings for image-to-image and text-to-image search and for tag classifiers trained from analyst labels. Each enrichment is tracked per file (status, retries), so one failure never blocks the rest.",
   },
   {
-    num: "04",
+    title: "Languages",
+    services: ["detect-language", "translate"],
+    ml: true,
+    description:
+      "Every chunk gets a language (fastText on CPU), which drives the search language filter. Non-English text is translated into English by Gemma 4 on pyvllm -- ahead of time with cipher translate, or on request from a search hit or a file. Documents, emails and office files get an English view; translations are cached by passage and can be reviewed and corrected.",
+  },
+  {
+    title: "Images",
+    services: ["face", "pyalpr", "pyiddoc"],
+    ml: true,
+    description:
+      "Faces are detected, embedded, matched to known persons and clustered into new ones. License plates on vehicles become license_plate selectors. Passports, ID cards, permits, visas and licences are read (MRZ checks win over what the model reads) into identity documents whose holder, number and portrait resolve to a person.",
+  },
+  {
     title: "Find mentions",
-    services: ["pyselectors", "pygliner", "nerd", "pyprompt"],
+    services: ["pyselectors", "nerd", "pygliner", "pyprompt", "pytabular"],
     ml: true,
     description:
-      "Mentions are pulled from text: selectors (phones, emails, IBANs, …) deterministically; person, organization, and location names with GLiNER, a fine-tuned NER model, or an LLM; events from .ics files or email bodies; contacts from vCards; and each sender's email signature -- employer, division, department, title, and work contact details -- read by the LLM in any language.",
+      "Mentions are pulled from text: selectors (phones, emails, IBANs, …) deterministically; person, organization and location names with a fine-tuned NER model, GLiNER or an LLM; events from .ics files or email bodies; contacts from vCards; each sender's email signature (employer, unit, title, work contact details) by the LLM in any language. Tables are mapped column by column onto the ontology and, once an analyst verifies the mapping, emit mentions and relationships.",
   },
   {
-    num: "05",
     title: "Resolve",
-    services: ["cipher-names", "resolve-entities"],
+    services: ["cipher-names", "cipher-places", "pygraph"],
     ml: false,
     description:
-      "One call (resolve-entities) runs the whole stage. Mentions are grouped by name and scored against existing entities (Fellegi-Sunter, explainable per signal): confident matches attach, uncertain ones go to review, unmatched ones become auto-created entities. Places resolve against an offline gazetteer. Every spelling of a name is one unit (Corvana, Corvana's, Corvana (no reply), even tagged person in one email and organization in another): auto-created copies fold, and the unit gets one entity, not one per spelling; possible duplicates wait on the Verify tab. Email headers become directed emailed edges; email-signature and email-domain affiliations become reviewable suggestions (the Entities page's Email signatures tab, and each organization's page).",
+      "One call (resolve-entities) runs the whole stage. Every spelling of a name is one name group; each is scored against existing entities (Fellegi-Sunter, explainable per signal): confident matches resolve, uncertain ones wait on the Resolve tab, unmatched ones become auto-created entities to check on the Verify tab. Places resolve against an offline gazetteer. Email headers become directed emailed edges and mailing-list groups; graph-analytics adds communities, PageRank and outlier scores.",
   },
   {
-    num: "06",
     title: "Store & serve",
     services: ["postgres", "cipher-serve"],
     ml: false,
     description:
-      "One Postgres database holds records, chunks, vectors (pgvector), BM25 keyword search (pg_search), and geometry (PostGIS), so keyword, semantic, entity, and graph filters run as one query. The FastAPI backend serves it all, plus a chat agent that cites back into the records.",
+      "Postgres is the system of record: records, chunks, vectors (pgvector), BM25 keyword search (pg_search) and geometry (PostGIS), with access enforced per dataset by row-level security. Elasticsearch and Neo4j are optional read models, kept in step by sync-search and sync-graph. The FastAPI backend serves it all, plus a chat agent that searches and cites back into the records.",
   },
   {
-    num: "07",
     title: "Triage",
     services: ["next.js frontend"],
     ml: false,
     description:
-      "Analysts browse datasets and files, search, review entities, faces, events, and locations, browse organization charts, walk the graph, and ask questions in chat. AI/ML-derived surfaces are marked amber so a reviewer always knows what's a model's read versus ground truth.",
+      "Analysts browse datasets and files, search across languages, review entities, faces, events, identity documents, tables and translations, read organization charts, walk the graph, and ask questions in chat. AI/ML-derived surfaces are marked amber so a reviewer always knows what's a model's read versus the data itself.",
   },
-];
+].map((stage, i) => ({ ...stage, num: String(i + 1).padStart(2, "0") }));
 
 const FILETYPES: {
   name: string;
@@ -99,8 +108,8 @@ const FILETYPES: {
     icon: <FileText size={16} />,
     description:
       "Office files, PDFs, and plain text -- extracted, OCR'd where pages are scanned, chunked, and embedded for keyword and semantic search.",
-    extensions: [".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".rtf", ".html"],
-    handler: "pyxberg (+ pyvllm OCR) → clir",
+    extensions: [".pdf", ".docx", ".pptx", ".txt", ".rtf", ".html", ".doc"],
+    handler: "pyxberg · pyocr → clir",
   },
   {
     name: "Emails",
@@ -130,9 +139,25 @@ const FILETYPES: {
     name: "Images",
     icon: <ImageIcon size={16} />,
     description:
-      "Embedded for image-to-image and text-to-image search, scanned for faces (matched or clustered into persons), and mapped from EXIF GPS.",
+      "Embedded for image-to-image and text-to-image search, scanned for faces (matched or clustered into persons), license plates and identity documents, OCR'd when they carry text, and mapped from EXIF GPS.",
     extensions: [".jpg", ".png", ".gif", ".tiff", ".webp", ".heic"],
-    handler: "setfitcv + face",
+    handler: "setfitcv · face · pyalpr · pyiddoc",
+  },
+  {
+    name: "Tables",
+    icon: <Table2 size={16} />,
+    description:
+      "Spreadsheets and delimited files are profiled without loading them whole; each column is typed onto the ontology (names, dates of birth, phones, amounts, …) and, once an analyst verifies the mapping, rows become mentions and relationships.",
+    extensions: [".csv", ".tsv", ".xlsx", ".xls", ".ods", ".parquet", ".jsonl"],
+    handler: "pytabular → map-tables / emit-tables",
+  },
+  {
+    name: "Archives",
+    icon: <Archive size={16} />,
+    description:
+      "Unpacked into member files (nested archives pass by pass), each staged like any other file with the archive as its parent; encrypted members are tried with each password in the passwords file. Compressed single files decode in place.",
+    extensions: [".zip", ".tar.gz", ".7z", ".rar", ".iso", ".gz"],
+    handler: "pyarchive (sandboxed 7-Zip)",
   },
   {
     name: "Unclassified",
@@ -190,11 +215,19 @@ const ANALYTICS: {
     name: "pyocr",
     role: "AI/ML",
     description:
-      "Reads image-based PDF pages and text-bearing images into the file's extracted text, page by page, tables included. Two engines behind one step: pick one per run with --engine (or Engine on the request form). Files already OCR'd aren't re-read by a later run with the other engine.",
-    tech: "jina-ocr-v1 (via pyvllm) · Indra OCR (ONNX, in-process)",
-    commands: ["ocr --engine jina", "ocr --engine indra"],
+      "Reads image-based PDF pages and text-bearing images into the file's extracted text, page by page, tables included. Two engines behind one step: Indra OCR by default, or jina-ocr-v1 with --engine jina (Engine on the request form). Indra keeps where each text block sits, so the viewer can draw it over the page and OCR text can be corrected in place. Files already OCR'd aren't re-read by a later run with the other engine.",
+    tech: "Indra OCR (ONNX, in-process) · jina-ocr-v1 (via pyvllm)",
+    commands: ["ocr", "ocr --engine jina"],
     links: { model: "#", code: "#" },
     engines: [
+      {
+        name: "Indra OCR (default)",
+        runs: "CPU · inside the step, no server, no GPU · OpenRAIL-M weights (free under $20M revenue)",
+        useFor:
+          "Clean printed scans and screenshots in bulk, CPU-only hosts, quick top-up runs. Latin, Cyrillic, Greek, CJK, Arabic / Persian / Hebrew, Indic scripts, Thai and more.",
+        weakerOn:
+          "Handwriting, degraded scans, merged-cell or unruled tables, charts (read as cell grids). No figure captions.",
+      },
       {
         name: "jina-ocr-v1",
         runs: "GPU · local vLLM server, started and stopped by the step · CC BY-NC weights",
@@ -202,24 +235,34 @@ const ANALYTICS: {
           "Poor or noisy scans, phone photos of paper, handwriting, forms, complex or borderless tables. Can caption figures.",
         weakerOn: "Speed when no GPU is free; now and then loops on a page (cut back and counted as cut short).",
       },
-      {
-        name: "Indra OCR",
-        runs: "CPU · inside the step, no server, no GPU · OpenRAIL-M weights (free under $20M revenue)",
-        useFor:
-          "Clean printed scans and screenshots in bulk, CPU-only hosts, quick top-up runs. Latin, Cyrillic, Greek, CJK, Arabic / Persian / Hebrew, Indic scripts, Thai and more.",
-        weakerOn:
-          "Handwriting, degraded scans, merged-cell or unruled tables, charts (read as cell grids). No figure captions.",
-      },
     ],
   },
   {
     name: "pyvllm",
     role: "AI/ML",
     description:
-      "Every local model on one vLLM install, each its own server on localhost: the LLM behind chat and pyprompt, and jina-ocr-v1 for pyocr's jina engine (started by the ocr step).",
-    tech: "vLLM · Qwen3.8-27B · jina-ocr-v1",
-    commands: ["ocr --engine jina"],
+      "Every local model on one vLLM install, each its own server on localhost: the LLM behind chat, pyprompt and identity-document reading; a second copy for translation; and jina-ocr-v1 for pyocr's jina engine. Steps that need a model start and stop it.",
+    tech: "vLLM · Gemma 4 E4B · jina-ocr-v1",
+    commands: ["translate", "extract-llm", "ocr --engine jina"],
     links: { model: "#", code: "#" },
+  },
+  {
+    name: "language ID",
+    role: "AI/ML",
+    description:
+      "The language of every text chunk, on CPU: what the search language filter uses and what translate sends. Junk text (codes, tables of numbers) is rarely mistaken for a foreign language.",
+    tech: "fastText lid.176 (lingua with --detector lingua)",
+    commands: ["detect-language"],
+    links: { model: "#", code: "#" },
+  },
+  {
+    name: "translation",
+    role: "AI/ML",
+    description:
+      "Non-English text into English: ahead of time for a whole dataset, or on request from a search hit or an open file. Cached by passage, so repeats cost nothing. Documents, emails, PDFs and office files get an English view (right-to-left scans go through OCR first); translations can be reviewed and corrected.",
+    tech: "Gemma 4 E4B on pyvllm · pyprompt translate pack",
+    commands: ["translate"],
+    links: { code: "#" },
   },
   {
     name: "clir",
@@ -247,6 +290,42 @@ const ANALYTICS: {
     tech: "InsightFace",
     commands: ["detect-faces", "match-faces", "cluster-faces", "reject-similar-faces", "link-face-cooccurrence"],
     links: { model: "#", code: "#" },
+  },
+  {
+    name: "pyalpr",
+    role: "AI/ML",
+    description:
+      "License plates on vehicles in photos. A vehicle detector gates out signs and screenshots first; confident reads become license_plate selectors, the rest stay as suggestions.",
+    tech: "YOLO vehicle + plate detection · plate OCR",
+    commands: ["detect-plates"],
+    links: { model: "#", code: "#" },
+  },
+  {
+    name: "pyiddoc",
+    role: "AI/ML",
+    description:
+      "Passports, ID cards, residence permits, visas and driving licences in images and PDFs. Candidates are found by MRZ, document words or CLIP score; the machine-readable zone is parsed and its check digits verified, and the local LLM reads the printed fields -- checked MRZ values win. Each document becomes a structured record that resolve-entities matches to a person.",
+    tech: "MRZ parser + check digits (no model) · Indra OCR · Gemma 4",
+    commands: ["read-identity-documents"],
+    links: { code: "#" },
+  },
+  {
+    name: "pyarchive",
+    role: "Parser",
+    description:
+      "Safe, streaming archive extraction: zip and tar in-process, everything else by 7-Zip in a sandbox. Nested archives unpack pass by pass; duplicates, zip bombs and self-containing archives are skipped; encrypted members are tried with each password in the passwords file.",
+    tech: "Python stdlib · sandboxed 7-Zip",
+    commands: ["extract-archives"],
+    links: { code: "#" },
+  },
+  {
+    name: "pytabular",
+    role: "Parser",
+    description:
+      "Profiles messy spreadsheets and delimited files without loading them whole, types each column onto the ontology (names, dates of birth, addresses, phones, amounts, …) and proposes entities per row and the relationships between them. Analysts verify the mapping on the Tables page before anything is written.",
+    tech: "Column profiling + typing, no LLM",
+    commands: ["map-tables", "emit-tables"],
+    links: { code: "#" },
   },
   {
     name: "pyselectors",
@@ -311,268 +390,15 @@ const ANALYTICS: {
     commands: ["resolve-locations"],
     links: { code: "#" },
   },
-];
-
-type Field = { key: string; type: string; ml?: boolean };
-const SCHEMAS: {
-  name: string;
-  vector: boolean;
-  extends?: string;
-  fields: Field[];
-}[] = [
   {
-    name: "Dataset",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "name", type: "str" },
-      { key: "description", type: "str | null" },
-      { key: "date_staged", type: "datetime | null" },
-      { key: "date_created", type: "datetime" },
-      { key: "date_last_updated", type: "datetime" },
-    ],
+    name: "pygraph",
+    role: "AI/ML",
+    description:
+      "Whole-graph analytics on CPU: two-level communities, PageRank, betweenness, a layout and outlier scores with plain-language reasons, plus suggested owners for unowned addresses. Shown on the Graph page's whole-dataset view.",
+    tech: "igraph · Leiden · FastRP + isolation forest",
+    commands: ["graph-analytics"],
+    links: { code: "#" },
   },
-  {
-    name: "File",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "dataset_id", type: "str" },
-      { key: "filename", type: "str" },
-      { key: "filetype_group", type: "str" },
-      { key: "filetype", type: "str" },
-      { key: "mime_type", type: "str" },
-      { key: "md5", type: "str" },
-      { key: "sha256", type: "str" },
-      { key: "size", type: "int" },
-      { key: "path", type: "str | null" },
-      { key: "uri", type: "str | null" },
-      { key: "parent_id", type: "str | null" },
-    ],
-  },
-  {
-    name: "TextChunk",
-    vector: true,
-    extends: "extended by DocumentTextChunk, EmailTextChunk",
-    fields: [
-      { key: "id", type: "str" },
-      { key: "dataset_id", type: "str" },
-      { key: "file_id", type: "str" },
-      { key: "sha256", type: "str" },
-      { key: "duplicate_file_ids", type: "str[]" },
-      { key: "chunk_index", type: "int" },
-      { key: "start_offset", type: "int" },
-      { key: "end_offset", type: "int" },
-      { key: "text", type: "str" },
-      { key: "embedding", type: "float[]", ml: true },
-      { key: "entity_ids", type: "str[]", ml: true },
-      { key: "mention_count", type: "int", ml: true },
-    ],
-  },
-  {
-    name: "Image",
-    vector: true,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "file_id", type: "str" },
-      { key: "width", type: "int" },
-      { key: "height", type: "int" },
-      { key: "camera_make", type: "str | null" },
-      { key: "date_taken", type: "datetime | null" },
-      { key: "gps_latitude", type: "float | null" },
-      { key: "gps_longitude", type: "float | null" },
-      { key: "embedding", type: "float[512]", ml: true },
-      { key: "embedding_model", type: "str | null", ml: true },
-    ],
-  },
-  {
-    name: "Contact",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "full_name", type: "str | null" },
-      { key: "emails", type: "str[]" },
-      { key: "phone_numbers", type: "PhoneNumber[]" },
-      { key: "organization", type: "str | null" },
-      { key: "address", type: "str | null" },
-      { key: "file_id", type: "str | null" },
-    ],
-  },
-  {
-    name: "Person",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "name", type: "str | null" },
-      { key: "aliases", type: "str[]" },
-      { key: "date_of_birth", type: "datetime | null" },
-      { key: "tags", type: "str[]" },
-      { key: "is_verified", type: "bool" },
-      { key: "source", type: "PersonSource" },
-    ],
-  },
-  {
-    name: "Face",
-    vector: true,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "image_id", type: "str" },
-      { key: "person_id", type: "str | null" },
-      { key: "bounding_box", type: "FaceBoundingBox" },
-      { key: "detection_confidence", type: "float | null", ml: true },
-      { key: "quality_score", type: "float | null" },
-      { key: "assignment_method", type: "FaceAssignmentMethod | null" },
-      { key: "embedding", type: "FaceEmbedding", ml: true },
-    ],
-  },
-  {
-    name: "FaceMatch",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "face_id", type: "str" },
-      { key: "person_id", type: "str" },
-      { key: "similarity_score", type: "float", ml: true },
-      { key: "match_method", type: "FaceMatchMethod" },
-      { key: "status", type: '"pending" | "confirmed" | "rejected"' },
-    ],
-  },
-  {
-    name: "Entity",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "dataset_id", type: "str | null" },
-      {
-        key: "entity_type",
-        type: '"person" | "organization" | "location" | "selector"',
-      },
-      { key: "display_name", type: "str" },
-      { key: "aliases", type: "str[]" },
-      { key: "source", type: "EntitySource" },
-      { key: "is_verified", type: "bool" },
-      { key: "person_id", type: "str | null" },
-      { key: "location_id", type: "str | null" },
-      { key: "selector_type", type: "SelectorType | null" },
-    ],
-  },
-  {
-    name: "Mention",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "entity_id", type: "str | null" },
-      { key: "file_id", type: "str | null" },
-      { key: "chunk_id", type: "str | null" },
-      { key: "surface_text", type: "str" },
-      { key: "entity_type", type: "EntityType | null", ml: true },
-      { key: "normalized_value", type: "str | null" },
-      { key: "start_offset", type: "int | null" },
-      { key: "end_offset", type: "int | null" },
-      { key: "extractor", type: "str | null" },
-      { key: "extraction_confidence", type: "float | null", ml: true },
-    ],
-  },
-  {
-    name: "EntityRelationship",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "src_entity_id", type: "str" },
-      { key: "dst_entity_id", type: "str" },
-      { key: "relationship_type", type: "RelationshipType" },
-      { key: "directed", type: "bool" },
-      { key: "weight", type: "float | null" },
-      { key: "source", type: "RelationshipSource" },
-    ],
-  },
-  {
-    name: "Event",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "file_id", type: "str | null" },
-      { key: "event_type", type: "EventType" },
-      { key: "title", type: "str" },
-      { key: "date_start", type: "datetime" },
-      { key: "date_end", type: "datetime | null" },
-      { key: "extractor", type: "str | null" },
-      { key: "confidence", type: "float | null", ml: true },
-      { key: "is_verified", type: "bool" },
-    ],
-  },
-  {
-    name: "Location",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "latitude", type: "float" },
-      { key: "longitude", type: "float" },
-      { key: "geohash", type: "str | null" },
-      { key: "name", type: "str | null" },
-      { key: "address", type: "str | null" },
-      { key: "country", type: "str | null" },
-      {
-        key: "source",
-        type: '"name_mention" | "coordinate_mention" | "exif" | "geocoded" | "device_gps"',
-      },
-    ],
-  },
-  {
-    name: "Comment",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "content", type: "str" },
-      {
-        key: "commentable_type",
-        type: '"dataset" | "image" | "person" | "file" | "entity"',
-      },
-      { key: "commentable_id", type: "str" },
-      { key: "user_id", type: "str" },
-    ],
-  },
-  {
-    name: "Enrichment",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "enrichable_type", type: '"file" | "contact" | "image" | "face"' },
-      { key: "enrichable_id", type: "str" },
-      { key: "enrichment_type", type: "EnrichmentType", ml: true },
-      {
-        key: "status",
-        type: '"pending" | "processing" | "completed" | "failed" | "skipped"',
-      },
-      { key: "retry_count", type: "int" },
-      { key: "error_message", type: "str | null" },
-    ],
-  },
-  {
-    name: "User",
-    vector: false,
-    fields: [
-      { key: "id", type: "str" },
-      { key: "name", type: "str" },
-      { key: "email", type: "str" },
-      { key: "date_created", type: "datetime" },
-    ],
-  },
-];
-
-// Entity / ontology / knowledge-graph layer. Mirrors
-// libs/cipher-schemas/src/cipher/schemas/ontology.py and docs/ontology.md --
-// keep the three in sync.
-const ONTOLOGY_NODE_ATTRS = [
-  "display_name",
-  "aliases[]",
-  "tags[]",
-  "notes",
-  "source",
-  "is_verified",
-  "person_id",
-  "location_id",
-  "selector_type",
 ];
 
 // Analyst-facing resolution terms -- keep in sync with docs/glossary.md "Resolution workflow".
@@ -669,6 +495,7 @@ const OPTIONAL_ANALYTICS: {
   {
     stage: "Extract",
     nodes: [
+      { title: "pyarchive", subtitle: "unpack archives", variant: "default" },
       { title: "pyxberg · pyparse", subtitle: "text", variant: "ml" },
       { title: "pyocr", subtitle: "OCR", variant: "ml" },
     ],
@@ -678,6 +505,8 @@ const OPTIONAL_ANALYTICS: {
     nodes: [
       { title: "clir", subtitle: "text embeddings", variant: "ml" },
       { title: "setfitcv", subtitle: "image embeddings", variant: "ml" },
+      { title: "detect-language", subtitle: "language per chunk", variant: "ml" },
+      { title: "translate", subtitle: "into English", variant: "ml" },
     ],
   },
   {
@@ -700,6 +529,8 @@ const OPTIONAL_ANALYTICS: {
         variant: "default",
       },
       { title: "image heads", subtitle: "tag classifiers", variant: "ml" },
+      { title: "pyalpr", subtitle: "license plates", variant: "ml" },
+      { title: "pyiddoc", subtitle: "identity documents", variant: "ml" },
     ],
   },
   {
@@ -723,6 +554,7 @@ const OPTIONAL_ANALYTICS: {
         subtitle: "employer · unit · title",
         variant: "ml",
       },
+      { title: "pytabular", subtitle: "table → ontology", variant: "default" },
     ],
   },
   {
@@ -748,6 +580,7 @@ const OPTIONAL_ANALYTICS: {
         subtitle: "events → entities",
         variant: "default",
       },
+      { title: "graph-analytics", subtitle: "communities · outliers", variant: "ml" },
     ],
   },
 ];
@@ -762,24 +595,34 @@ export default function DocsPage() {
       />
 
       {/* Masthead */}
-      <div className="pb-10">
-        <h1 className="text-4xl font-bold tracking-tight text-foreground sm:text-5xl">Cipher</h1>
-        <p className="mt-3 max-w-2xl text-base text-muted-foreground">
-          A triage platform for unknown data. Point it at a pile of files, mailboxes, images, contacts, and calendars --
-          it types everything against defined schemas, runs AI/ML enrichment over it, resolves who and what is mentioned
-          into entities, and makes the result searchable.
-        </p>
-        <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 font-mono text-xs text-muted-foreground">
-          <span>
-            API <b className="font-semibold text-foreground">FastAPI · cipher-serve</b>
-          </span>
-          <span>
-            UI <b className="font-semibold text-foreground">Next.js</b>
-          </span>
-          <span>
-            STORE <b className="font-semibold text-foreground">PostgreSQL · pgvector · pg_search · PostGIS</b>
-          </span>
+      <div className="flex flex-col-reverse items-start gap-8 pb-10 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-4xl font-bold tracking-tight text-foreground sm:text-5xl">CIPHER</h1>
+          <p className="mt-3 max-w-2xl text-base text-muted-foreground">
+            A triage platform for unknown data. Point it at a pile of files, mailboxes, archives, images, tables,
+            contacts and calendars, in any language -- it types everything against defined schemas, runs AI/ML
+            enrichment over it, resolves who and what is mentioned into entities, and makes the result searchable.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 font-mono text-xs text-muted-foreground">
+            <span>
+              API <b className="font-semibold text-foreground">FastAPI · cipher-serve</b>
+            </span>
+            <span>
+              UI <b className="font-semibold text-foreground">Next.js</b>
+            </span>
+            <span>
+              STORE <b className="font-semibold text-foreground">PostgreSQL · pgvector · pg_search · PostGIS</b>
+            </span>
+          </div>
         </div>
+        <Image
+          src="/cipher-docs-720.webp"
+          alt=""
+          width={240}
+          height={234}
+          priority
+          className="w-40 shrink-0 rounded-2xl ring-1 ring-primary/20 sm:w-56"
+        />
       </div>
 
       <Separator />
@@ -830,7 +673,7 @@ export default function DocsPage() {
           <SectionEyebrow>What it ingests</SectionEyebrow>
         </div>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
-          Six broad categories, each with its own parser and its own downstream enrichment. Extensions shown are
+          Eight broad categories, each with its own parser and its own downstream enrichment. Extensions shown are
           representative, not exhaustive.
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -924,8 +767,9 @@ export default function DocsPage() {
                       ))}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      Unsure? Run Indra OCR on a sample dataset and read a few OCR&apos;d files; if text is garbled or
-                      tables are scrambled, use jina-ocr-v1 for that data. Details: docs/running-analytics.md, “OCR”.
+                      Unsure? Run the default (Indra OCR) on a sample dataset and read a few OCR&apos;d files; if text
+                      is garbled or tables are scrambled, use jina-ocr-v1 for that data. Details:
+                      docs/running-analytics.md, “OCR”.
                     </p>
                   </div>
                 )}
@@ -958,9 +802,9 @@ export default function DocsPage() {
           <SectionEyebrow>Architecture</SectionEyebrow>
         </div>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
-          Staging always runs; every analytic after it is optional and chosen per dataset. Everything lands in one
-          Postgres database that the API and frontend read. Elasticsearch is an optional alternative chunk-search
-          backend (RETRIEVAL__BACKEND), off by default.
+          Staging always runs; every analytic after it is optional and chosen per dataset, and runs on a CPU or GPU
+          worker. Everything lands in one Postgres database. Elasticsearch and Neo4j are optional read models the API
+          can read from per repository (DATASTORE__*); writes always go to Postgres.
         </p>
 
         <Card className="ring-white/10">
@@ -997,7 +841,8 @@ export default function DocsPage() {
                   Datastores
                 </span>
                 <FlowNode title="Postgres" subtitle="pgvector · pg_search · PostGIS" variant="vector" />
-                <FlowNode title="Elasticsearch" subtitle="optional, off by default" variant="muted" optional />
+                <FlowNode title="Elasticsearch" subtitle="optional read model" variant="muted" optional />
+                <FlowNode title="Neo4j" subtitle="optional graph read model" variant="muted" optional />
               </div>
               <ArrowRight size={16} className="shrink-0 text-muted-foreground" />
               <FlowNode title="FastAPI" subtitle="cipher-serve" />
@@ -1034,8 +879,11 @@ export default function DocsPage() {
         </div>
         <p className="mb-3 max-w-2xl text-sm text-muted-foreground">
           A dataset is triaged into <span className="text-foreground">entities</span> and typed{" "}
-          <span className="text-foreground">relationships</span> between them. Every entity is a thin node plus one
-          detail row.
+          <span className="text-foreground">relationships</span> between them. Every entity is a thin node (the{" "}
+          <a href="#schemas" className="font-mono text-xs text-primary hover:underline">
+            Entity
+          </a>{" "}
+          schema below) plus one detail row for its type.
         </p>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
           A{" "}
@@ -1055,21 +903,6 @@ export default function DocsPage() {
           </Link>
           .
         </p>
-
-        <div className="mb-4 rounded-lg border border-border bg-white/[0.02] px-3.5 py-3">
-          <span className="font-mono text-[13px] text-foreground">entity</span>
-          <span className="ml-2 text-xs text-muted-foreground">shared node attributes</span>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {ONTOLOGY_NODE_ATTRS.map((a) => (
-              <span
-                key={a}
-                className="rounded border border-border bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-              >
-                {a}
-              </span>
-            ))}
-          </div>
-        </div>
 
         <Link
           href="/docs/ontology"
@@ -1122,55 +955,19 @@ export default function DocsPage() {
       <Separator />
 
       {/* Schemas */}
-      <section className="py-10">
+      <section id="schemas" className="scroll-mt-16 py-10">
         <div className="mb-1 flex items-center gap-2.5">
           <Braces size={16} className="text-primary" />
           <SectionEyebrow>Schemas</SectionEyebrow>
         </div>
         <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
-          Every entity in Cipher is a typed Pydantic model shared across every service -- this is the shape a dataset
-          decomposes into. Expand a schema to see its field shape; the{" "}
-          <Badge variant="outline" className="border-annotation/40 bg-annotation/10 text-[11px] text-annotation">
-            vector
-          </Badge>{" "}
-          tag marks anything carrying an embedding.
+          The shapes a dataset decomposes into, read live from the API: every field, its type and its description come
+          from the Pydantic models every service shares, so this is always the version running. Expand an object, list
+          or enum to see what is inside; <span className="font-mono text-xs text-annotation">amber keys</span> are model
+          output (embeddings, scores, confidences), and <span className="text-destructive">*</span> marks a required
+          field.
         </p>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-          {SCHEMAS.map((schema) => (
-            <Collapsible key={schema.name}>
-              <div className="rounded-lg border border-border bg-white/[0.02]">
-                <CollapsibleTrigger className="group/trigger flex w-full items-center gap-2.5 px-3.5 py-3 text-left">
-                  <Braces size={15} className={cn("shrink-0", schema.vector ? "text-annotation" : "text-primary")} />
-                  <span className="flex-1 font-mono text-[13px] text-foreground">{schema.name}</span>
-                  {schema.vector && (
-                    <Badge
-                      variant="outline"
-                      className="border-annotation/40 bg-annotation/10 text-[11px] uppercase tracking-wide text-annotation"
-                    >
-                      vector
-                    </Badge>
-                  )}
-                  <ChevronRight
-                    size={13}
-                    className="shrink-0 text-muted-foreground transition-transform group-data-[state=open]/trigger:rotate-90"
-                  />
-                </CollapsibleTrigger>
-                <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-none">
-                  <pre className="overflow-x-auto border-t border-dashed border-border px-3.5 py-3 pl-9 font-mono text-[12px] leading-relaxed text-muted-foreground">
-                    {schema.fields.map((f) => (
-                      <div key={f.key}>
-                        <span className="text-foreground">{f.key}</span>:{" "}
-                        <span className={f.ml ? "text-annotation" : "text-cyan-400"}>{f.type}</span>
-                      </div>
-                    ))}
-                    {schema.extends && <div className="mt-1 text-muted-foreground">&#8627; {schema.extends}</div>}
-                  </pre>
-                </CollapsibleContent>
-              </div>
-            </Collapsible>
-          ))}
-        </div>
+        <SchemaBrowser />
       </section>
 
       <Separator />

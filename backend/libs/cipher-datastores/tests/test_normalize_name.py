@@ -54,3 +54,8 @@ def test_line_breaks_are_word_breaks():
 )
 def test_comma_forms_that_are_not_people_keep_their_order(value, key):
     assert normalize_name(value) == key
+
+
+def test_list_counter_is_not_part_of_the_key():
+    """`Greg Wexley(2`: the counter NER glued on keys like the name itself."""
+    assert normalize_name("Greg Wexley(2") == normalize_name("Greg Wexley") == "greg wexley"

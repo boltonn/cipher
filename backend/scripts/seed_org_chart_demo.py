@@ -29,7 +29,6 @@ from cipher.datastores.postgres.tables.entity_relationship_candidate import Enti
 from cipher.schemas.graph.entity import EntityCreate
 from cipher.schemas.graph.entity_relationship import RelationshipCandidateMethod
 from cipher.schemas.graph.ontology import EntitySource, EntityType, RelationshipSource, RelationshipType
-from cipher.schemas.graph.organization import OrganizationUpdate
 from cipher.schemas.ingestion.dataset import DatasetCreate
 
 DATASET_NAME = "org-chart-demo (synthetic)"
@@ -130,7 +129,7 @@ async def main() -> None:
         await session.commit()
         entities = PostgresEntityRepository(session=session)
 
-        async def new_entity(name: str, entity_type: EntityType) -> str:
+        async def new_entity(name: str, entity_type: EntityType, *, tags: list[str] | None = None) -> str:
             entity = await entities.create_entity(
                 EntityCreate(
                     dataset_id=dataset.id,
@@ -138,14 +137,14 @@ async def main() -> None:
                     display_name=name,
                     source=EntitySource.IMPORT,
                     is_verified=True,
+                    tags=tags or [],
                 )
             )
             return entity.id
 
         unit_ids: dict[str, str] = {}
         for name, category, _ in UNITS:
-            unit_ids[name] = await new_entity(name, EntityType.ORGANIZATION)
-            await entities.update_detail(unit_ids[name], OrganizationUpdate(category=category))
+            unit_ids[name] = await new_entity(name, EntityType.ORGANIZATION, tags=[category])
         for name, _, parent in UNITS:
             if parent:
                 await entities.set_organization_parent(unit_ids[name], unit_ids[parent])

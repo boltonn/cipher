@@ -47,7 +47,7 @@ class ContactUpdate(BaseModel):
 class Contact(ContactBase):
     """Contact model for API responses."""
 
-    id: str
+    id: str = Field(description="Unique identifier")
     file_id: str | None = None
     device_id: str | None = None
 

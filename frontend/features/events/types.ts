@@ -94,6 +94,8 @@ export interface CipherEvent {
 export interface EventWithLinks extends CipherEvent {
   participants: EventParticipant[];
   places: EventPlace[];
+  /** an analyst added it to the graph: an `event` entity with the same id, joined to its participants */
+  isInGraph: boolean;
 }
 
 /** Mirrors `EventParticipantOption`: a linked entity, or unresolved text (`entityId` null). */

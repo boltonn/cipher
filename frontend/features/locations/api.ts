@@ -1,4 +1,4 @@
-import type { BBox, LocationFeatureCollection, LocationFilters } from "@/features/locations/types";
+import type { BBox, Country, LocationFeatureCollection, LocationFilters } from "@/features/locations/types";
 import { apiClient } from "@/lib/api-client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
@@ -20,6 +20,9 @@ export const locationsService = {
         },
       })
       .then((res) => res.data),
+
+  countries: (): Promise<Country[]> =>
+    apiClient.get<Country[]>(`${locationsBaseURL}/countries`).then((res) => res.data),
 
   // GET /locations/categories -> distinct categories, most common first
   categories: (): Promise<string[]> =>
@@ -43,5 +46,14 @@ export function useLocationCategories() {
     queryKey: ["locations", "categories"],
     queryFn: locationsService.categories,
     staleTime: 5 * 60_000,
+  });
+}
+
+/** Every country (alpha-2 code stored, name shown); fixed data, fetched once. */
+export function useCountries() {
+  return useQuery({
+    queryKey: ["locations", "countries"],
+    queryFn: locationsService.countries,
+    staleTime: Infinity,
   });
 }

@@ -32,7 +32,7 @@ interface EntitiesTableProps {
   selectOnRowClick?: boolean;
 }
 
-function SortHead({
+export function SortHead({
   label,
   sortKey,
   sortBy,

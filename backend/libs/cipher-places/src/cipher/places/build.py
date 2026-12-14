@@ -46,6 +46,30 @@ _LANGS = ["ar", "bn", "de", "el", "en", "es", "fa", "fr", "he", "hi", "hu", "id"
 
 _EXTRA_COUNTRY_NAMES = {"america": "US", "britain": "GB", "great britain": "GB", "holland": "NL", "中国": "CN"}
 _EXTRA_COUNTRY_CODES = {"UK": "GB", "UAE": "AE"}
+# Country-only (`Gazetteer.country`): nationality words and printed forms that aren't place mentions in text.
+_COUNTRY_WORDS = {
+    "AF": ["afghan"], "AL": ["albanian"], "DZ": ["algerian"], "AR": ["argentine", "argentinian"],
+    "AM": ["armenian"], "AU": ["australian"], "AT": ["austrian"], "AZ": ["azerbaijani"], "BH": ["bahraini"],
+    "BD": ["bangladeshi"], "BY": ["belarusian"], "BE": ["belgian"], "BA": ["bosnian"], "BR": ["brazilian"],
+    "GB": ["british", "british citizen"], "BG": ["bulgarian"], "CA": ["canadian"], "CL": ["chilean"],
+    "CN": ["chinese"], "CO": ["colombian"], "HR": ["croatian"], "CU": ["cuban"], "CZ": ["czech"],
+    "DK": ["danish"], "NL": ["dutch"], "EG": ["egyptian"], "AE": ["emirati"], "EE": ["estonian"],
+    "ET": ["ethiopian"], "PH": ["filipino"], "FI": ["finnish"], "FR": ["french", "français", "française"],
+    "GE": ["georgian"], "DE": ["german", "deutsch"], "GH": ["ghanaian"], "GR": ["greek"], "HU": ["hungarian"],
+    "IS": ["icelandic"], "IN": ["indian"], "ID": ["indonesian"], "IR": ["iranian", "iran (islamic republic of)"],
+    "IQ": ["iraqi"], "IE": ["irish"], "IL": ["israeli"], "IT": ["italian"], "JP": ["japanese"],
+    "JO": ["jordanian"], "KZ": ["kazakh", "kazakhstani"], "KE": ["kenyan"], "KR": ["korea"], "KW": ["kuwaiti"],
+    "LV": ["latvian"], "LB": ["lebanese"], "LY": ["libyan"], "LT": ["lithuanian"], "MY": ["malaysian"],
+    "MX": ["mexican"], "MD": ["moldovan"], "MA": ["moroccan"], "NZ": ["new zealander"], "NG": ["nigerian"],
+    "NO": ["norwegian"], "OM": ["omani"], "PK": ["pakistani"], "PS": ["palestinian"], "PE": ["peruvian"],
+    "PL": ["polish"], "PT": ["portuguese"], "QA": ["qatari"], "RO": ["romanian"],
+    "RU": ["russian", "российская федерация", "рф"], "SA": ["saudi", "saudi arabian"], "RS": ["serbian"],
+    "SG": ["singaporean"], "SK": ["slovak"], "SI": ["slovenian"], "SO": ["somali"], "ZA": ["south african"],
+    "ES": ["spanish", "español", "española"], "SD": ["sudanese"], "SE": ["swedish"], "CH": ["swiss"],
+    "SY": ["syrian"], "TH": ["thai"], "TN": ["tunisian"], "TR": ["turkish"], "UA": ["ukrainian"],
+    "US": ["american", "united states of america usa"], "UZ": ["uzbek"], "VE": ["venezuelan"],
+    "VN": ["vietnamese"], "YE": ["yemeni"],
+}  # fmt: skip
 _REGIONS = {
     "europe": (54.5, 15.3),
     "asia": (34.0, 100.6),
@@ -80,7 +104,8 @@ class _Index:
     def __init__(self):
         self.places: list[Place] = []
         self.tables: dict[str, dict[str, set[int]]] = {
-            t: defaultdict(set) for t in ("names", "codes", "alt_names", "alt_codes", "admin_names")
+            t: defaultdict(set)
+            for t in ("names", "codes", "alt_names", "alt_codes", "admin_names", "country_codes", "country_words")
         }
         self.tables |= {f"exact_{t}": defaultdict(set) for t in ("names", "alt_names", "admin_names")}
 
@@ -121,8 +146,10 @@ def _features(path: Path) -> list[dict]:
 
 def _add_countries(index: _Index, path: Path) -> dict[str, int]:
     by_cc: dict[str, int] = {}
+    by_cc3: dict[str, int] = {}
     for p in _features(path):
         cc = p["ISO_A2_EH"] if p["ISO_A2_EH"] != "-99" else None
+        cc3 = next(p[f] for f in ("ISO_A3", "ISO_A3_EH", "ADM0_A3") if isinstance(p.get(f), str) and p[f] != "-99")
         place = Place(
             id=f"wikidata:{p['WIKIDATAID']}" if p.get("WIKIDATAID") else f"ne:{p['ADM0_A3']}",
             name=p["NAME"],
@@ -131,17 +158,30 @@ def _add_countries(index: _Index, path: Path) -> dict[str, int]:
             latitude=p["LABEL_Y"],
             longitude=p["LABEL_X"],
             population=int(p.get("POP_EST") or 0),
+            country_code3=cc3,
         )
         names = [p[k] for k in ("NAME", "NAME_LONG", "ADMIN", "FORMAL_EN", "GEOUNIT", "BRK_NAME", "NAME_CIAWF")]
         names += [p.get(f"NAME_{lang.upper()}") for lang in _LANGS]
         codes = [cc, p.get("ABBREV")]  # no ISO alpha-3: collides with airport codes (PHL, LAX)
         idx = index.add(place, names, codes)
-        if cc:
+        # Alternate and sort-order names ("Korea, Rep.", "Holy See") name the country on forms, not in text.
+        for word in filter(None, (p.get("NAME_SORT"), p.get("NAME_ALT"))):
+            index.tables["country_words"][place_key(word)].add(idx)
+        # Overseas territories share their country's codes (Clipperton I. is FR / FRA): the code means the country.
+        if (held := by_cc3.get(cc3)) is None or index.places[held].population < place.population:
+            by_cc3[cc3] = idx
+        if cc and ((held := by_cc.get(cc)) is None or index.places[held].population < place.population):
             by_cc[cc] = idx
+    for code, idx in (by_cc | by_cc3).items():
+        index.tables["country_codes"][code].add(idx)
     for name, cc in _EXTRA_COUNTRY_NAMES.items():
         index.tables["names"][place_key(name)].add(by_cc[cc])
     for code, cc in _EXTRA_COUNTRY_CODES.items():
         index.tables["codes"][code].add(by_cc[cc])
+        index.tables["country_codes"][code].add(by_cc[cc])
+    for cc, words in _COUNTRY_WORDS.items():
+        for word in words:
+            index.tables["country_words"][place_key(word)].add(by_cc[cc])
     return by_cc
 
 

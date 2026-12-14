@@ -1,8 +1,10 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { RelationshipEvidenceList } from "@/features/graph/components/relationship-evidence";
 import {
   useEntityRelatedInfinite,
@@ -12,6 +14,8 @@ import {
 import {
   FAMILY_ROLE_INVERSE,
   DERIVED_RELATIONSHIPS,
+  PHONE_KINDS,
+  type PhoneKind,
   RELATIONSHIP_TYPES,
   type RelatedEntitySort,
   type RelationshipSuggestion,
@@ -19,9 +23,13 @@ import {
   type TraversalDirection,
 } from "@/features/entities/types";
 import { cn, humanize } from "@/lib/utils";
-import { Check, ChevronDown, Loader2, Sparkles, X } from "lucide-react";
+import { graphService } from "@/features/graph/api";
+import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
+import { useMutation } from "@tanstack/react-query";
+import { Check, ChevronDown, Loader2, Pencil, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { toast } from "sonner";
 
 const SORTS: { value: RelatedEntitySort; label: string }[] = [
   { value: "weight", label: "Strength" },
@@ -115,15 +123,24 @@ type RelatedRowData = NonNullable<ReturnType<typeof useEntityRelatedInfinite>["d
 function RelatedRow({ row: r, entityId }: { row: RelatedRowData; entityId: string }) {
   const [open, setOpen] = useState(false);
   const meta = ENTITY_TYPE_META[r.entity.entityType];
+  const Glyph = (r.selectorType && SELECTOR_TYPE_META[r.selectorType]?.Icon) || meta.Icon;
+  const selectorLabel = r.selectorType ? SELECTOR_TYPE_META[r.selectorType]?.label : null;
   const rawRole = typeof r.attributes?.role === "string" ? r.attributes.role : null;
   const role = rawRole ? (r.direction === "in" ? (FAMILY_ROLE_INVERSE[rawRole] ?? rawRole) : rawRole) : null;
   const hasEvidence = !DERIVED_RELATIONSHIPS.includes(r.relationshipType);
+  const isPhone = r.direction === "out" && r.relationshipType === "hasSelector" && r.selectorType === "phone";
+  const isHome = r.relationshipType === "livesAt";
+  const phoneKind = isPhone && typeof r.attributes?.phoneKind === "string" ? r.attributes.phoneKind : null;
+  const lived = isHome ? livedSpan(r.dateObservedStart, r.dateObservedEnd) : null;
   return (
     <li>
       <div className="flex items-center transition-colors hover:bg-muted/30">
         <Link href={`/entities/${r.entity.id}`} className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-xs">
-          <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{r.entity.displayName}</span>
+          <Glyph size={13} className={cn("shrink-0", meta.textClass)} aria-label={selectorLabel ?? undefined} />
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+            {r.entity.displayName}
+            {selectorLabel && <span className="ml-2 font-normal text-muted-foreground">{selectorLabel}</span>}
+          </span>
           <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground">
             {r.direction === "in" ? "← " : ""}
             {role ?? humanize(r.relationshipType)}
@@ -136,12 +153,27 @@ function RelatedRow({ row: r, entityId }: { row: RelatedRowData; entityId: strin
               {r.weight.toLocaleString()}
             </span>
           )}
+          {phoneKind && (
+            <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              {phoneKind}
+            </span>
+          )}
+          {lived && <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{lived}</span>}
           {typeof r.mentionCount === "number" && r.entity.entityType === "selector" && (
             <span className="shrink-0 text-[11px] text-muted-foreground">
               {r.mentionCount.toLocaleString()} mentions
             </span>
           )}
         </Link>
+        {(isPhone || isHome) && r.relationshipId && (
+          <EdgeDetailsEditor
+            relationshipId={r.relationshipId}
+            kind={isPhone ? "phone" : "home"}
+            phoneKind={phoneKind as PhoneKind | null}
+            start={r.dateObservedStart ?? null}
+            end={r.dateObservedEnd ?? null}
+          />
+        )}
         {hasEvidence && (
           <button
             type="button"
@@ -163,6 +195,127 @@ function RelatedRow({ row: r, entityId }: { row: RelatedRowData; entityId: strin
         />
       )}
     </li>
+  );
+}
+
+/** `2018 – 2021`, `since 2018`, `until 2021`, or null when no date is known. */
+function livedSpan(start?: string | null, end?: string | null): string | null {
+  const year = (d?: string | null) => (d ? new Date(d).getFullYear() : null);
+  const [from, to] = [year(start), year(end)];
+  if (from && to) return from === to ? String(from) : `${from} – ${to}`;
+  if (from) return `since ${from}`;
+  if (to) return `until ${to}`;
+  return null;
+}
+
+/** Pencil popover: when they lived at an address, or what a phone is for. Clearing a field unsets it. */
+function EdgeDetailsEditor({
+  relationshipId,
+  kind,
+  phoneKind,
+  start,
+  end,
+}: {
+  relationshipId: string;
+  kind: "phone" | "home";
+  phoneKind: PhoneKind | null;
+  start: string | null;
+  end: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState({ phoneKind, start: start?.slice(0, 10) ?? "", end: end?.slice(0, 10) ?? "" });
+  const save = useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: () =>
+      graphService.updateRelationship(
+        relationshipId,
+        kind === "phone"
+          ? { phoneKind: draft.phoneKind }
+          : { dateObservedStart: draft.start || null, dateObservedEnd: draft.end || null }
+      ),
+    onSuccess: () => {
+      toast.success("Saved");
+      setOpen(false);
+    },
+    onError: (error) => toast.error(String(error)),
+  });
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setDraft({ phoneKind, start: start?.slice(0, 10) ?? "", end: end?.slice(0, 10) ?? "" });
+        setOpen(next);
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={kind === "phone" ? "Edit phone type" : "Edit when they lived here"}
+          title={kind === "phone" ? "Phone type" : "When they lived here"}
+          className="shrink-0 px-1.5 py-2 text-muted-foreground hover:text-foreground"
+        >
+          <Pencil size={12} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 space-y-3 p-3 text-xs">
+        {kind === "phone" ? (
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">Phone type</span>
+            <Select
+              value={draft.phoneKind ?? "none"}
+              onValueChange={(v) => setDraft({ ...draft, phoneKind: v === "none" ? null : (v as PhoneKind) })}
+            >
+              <SelectTrigger className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none" className="text-xs">
+                  Not known
+                </SelectItem>
+                {PHONE_KINDS.map((k) => (
+                  <SelectItem key={k} value={k} className="text-xs capitalize">
+                    {k}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+        ) : (
+          <>
+            <p className="text-muted-foreground">
+              When they lived here. Leave either date empty if it isn&apos;t known.
+            </p>
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">From</span>
+              <Input
+                type="date"
+                value={draft.start}
+                onChange={(e) => setDraft({ ...draft, start: e.target.value })}
+                className="h-8 text-xs"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">Until</span>
+              <Input
+                type="date"
+                value={draft.end}
+                onChange={(e) => setDraft({ ...draft, end: e.target.value })}
+                className="h-8 text-xs"
+              />
+            </label>
+          </>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button size="sm" className="h-7 text-xs" disabled={save.isPending} onClick={() => save.mutate()}>
+            {save.isPending && <Loader2 size={12} className="mr-1.5 animate-spin" />}
+            Save
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -201,6 +354,13 @@ function suggestionPhrase(s: RelationshipSuggestion, entityId: string) {
   if (s.relationshipType === "hasSelector") {
     return {
       relation: outgoing ? "may use" : "may belong to",
+      otherId: outgoing ? s.dstEntityId : s.srcEntityId,
+      otherName: (outgoing ? s.dstName : s.srcName) ?? "unknown",
+    };
+  }
+  if (s.relationshipType === "livesAt") {
+    return {
+      relation: outgoing ? "may live at" : "may be the home of",
       otherId: outgoing ? s.dstEntityId : s.srcEntityId,
       otherName: (outgoing ? s.dstName : s.srcName) ?? "unknown",
     };

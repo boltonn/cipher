@@ -22,6 +22,16 @@ export function useFileMentions(fileId: string | undefined) {
   });
 }
 
+/** An email file's From / To / Cc / Bcc mentions: each header slot's name and address, and what they resolve to. */
+export function useEmailHeaderMentions(fileId: string | undefined) {
+  return useQuery({
+    queryKey: ["mentions", "file", fileId, "emailHeader"],
+    queryFn: () => mentionsService.list({ fileId: fileId as string, provenance: "emailHeader", limit: 500 }),
+    enabled: !!fileId,
+    staleTime: 15_000,
+  });
+}
+
 /** The resolver's scored candidates for one mention's name group. */
 export function useMentionResolution(mentionId: string | undefined) {
   return useQuery({
@@ -58,6 +68,10 @@ export function useUnresolvedNameGroups(params: {
   hasResolution?: boolean;
   entityId?: string;
   excludeSourceTags?: string[];
+  ambiguous?: boolean;
+  minMentions?: number;
+  extractors?: string[];
+  sortBy?: "evidence" | "fileCount" | "mentionCount" | "displayName";
   page: number;
 }) {
   return useQuery({
@@ -103,6 +117,19 @@ export function useDismissNameGroup(onSuccess?: () => void) {
     meta: KNOWLEDGE_MUTATION,
     mutationFn: (vars: { datasetId: string; normalizedValue: string; fileIds?: string[] }) =>
       mentionsService.dismissNameGroup(vars),
+    onSuccess: () => {
+      invalidate();
+      onSuccess?.();
+    },
+  });
+}
+
+export function useSetNameGroupAmbiguous(onSuccess?: () => void) {
+  const invalidate = useMentionInvalidation();
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: (vars: { datasetId: string; normalizedValue: string; isAmbiguous: boolean }) =>
+      mentionsService.setNameGroupAmbiguous(vars),
     onSuccess: () => {
       invalidate();
       onSuccess?.();

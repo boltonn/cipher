@@ -5,16 +5,15 @@ import { SOURCE_ORIGIN } from "@/features/search/components/source-filter";
 import { useSourceFacets } from "@/features/search/hooks/use-source-facets";
 
 /**
- * The mail client's non-personal inbox categories (Gmail tabs) a reviewer may want out of the way.
- * Always sent whole (matches the backend's `HIDEABLE_SOURCE_TAGS`), so the Resolve queue reads its
- * precounted figures; the label names only the ones present.
+ * The mail client's non-personal inbox categories (Gmail tabs). Always sent whole (matches the backend's
+ * `HIDEABLE_SOURCE_TAGS`), so the Resolve queue reads its precounted figures.
  */
-const HIDEABLE_SOURCE_TAGS = ["promotions", "updates", "social", "forums"];
+export const HIDEABLE_SOURCE_TAGS = ["promotions", "updates", "social", "forums"];
 
 /**
- * Hide review items whose only evidence is in mail the client itself filed under promotions,
- * updates, social or forums. Extraction still runs on everything; this only narrows the queue.
- * Renders nothing when the datasets carry none of those source tags.
+ * "Include promotional mail" (off by default): review items whose only evidence is mail the client itself filed
+ * under promotions, updates, social or forums drop out. Extraction still covers everything. Renders nothing when
+ * the datasets carry none of those labels.
  */
 export function SourceTagsToggle({
   datasetIds,
@@ -30,13 +29,16 @@ export function SourceTagsToggle({
   if (!present.length) return null;
 
   return (
-    <label className="flex items-center gap-2 text-[11px] text-muted-foreground" title={SOURCE_ORIGIN}>
+    <label
+      className="flex items-center gap-2 text-xs font-medium text-muted-foreground"
+      title={`Names seen only in mail the email client itself filed under ${present.join(", ")}. ${SOURCE_ORIGIN}`}
+    >
       <Switch
         size="sm"
-        checked={!!value?.length}
-        onCheckedChange={(checked) => onChange(checked ? HIDEABLE_SOURCE_TAGS : undefined)}
+        checked={!value?.length}
+        onCheckedChange={(checked) => onChange(checked ? undefined : HIDEABLE_SOURCE_TAGS)}
       />
-      Hide {present.join(", ")}
+      Include promotional mail
     </label>
   );
 }

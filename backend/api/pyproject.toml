@@ -12,6 +12,7 @@ dependencies = [
     "clir",
     "face",
     "filetyper",
+    "pyocr[indra]",
     "pyparse[email,layout]",
     "pyselectors",
     "pytabular",
@@ -35,6 +36,7 @@ cipher-utils = { workspace = true }
 clir = { workspace = true }
 face = { workspace = true }
 filetyper = { workspace = true }
+pyocr = { workspace = true }
 pyparse = { workspace = true }
 pyselectors = { workspace = true }
 pytabular = { workspace = true }

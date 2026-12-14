@@ -63,7 +63,7 @@ class ImageCreate(ImageBase):
     bytes, so identical images are only ever embedded/stored once.
     """
 
-    id: str
+    id: str = Field(description="Unique identifier")
     embedding: ImageEmbedding | None = None
 
 

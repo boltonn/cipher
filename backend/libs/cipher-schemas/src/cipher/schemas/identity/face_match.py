@@ -22,8 +22,8 @@ class FaceMatchMethod(StrEnum):
 class FaceMatchBase(BaseModel):
     """Base face match schema."""
 
-    face_id: str
-    person_id: str
+    face_id: str = Field(description="The face being matched")
+    person_id: str = Field(description="The person it may be")
     similarity_score: float = Field(
         ge=0,
         le=1,
@@ -47,8 +47,8 @@ class FaceMatchReview(ReviewDecision):
 class FaceMatch(ReviewableMixin, FaceMatchBase):
     """Face match model for API responses."""
 
-    id: str
-    date_created: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
 
     model_config = {
         "from_attributes": True,
@@ -72,8 +72,8 @@ class FaceMatch(ReviewableMixin, FaceMatchBase):
 class FaceMatchSearchParameters(PageParams):
     """Parameters for listing/searching face matches."""
 
-    face_id: str | None = None
-    person_id: str | None = None
+    face_id: str | None = Field(default=None, description="The face being matched")
+    person_id: str | None = Field(default=None, description="The person it may be")
     status: ReviewStatus | None = Field(ReviewStatus.PENDING, description="Filter by review status")
     min_similarity: float | None = Field(default=None, ge=0, le=1)
     limit: int = Field(10, ge=1, le=100)

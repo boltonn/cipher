@@ -14,6 +14,7 @@ import {
   Globe,
   CreditCard,
   Fingerprint,
+  BookUser,
   IdCard,
   Landmark,
   Mail,
@@ -101,11 +102,7 @@ export const ENTITY_TYPE_META: Record<EntityType, EntityTypeMeta> = {
     borderClass: "border-slate-500/30",
     markClass: "bg-slate-400/25 decoration-slate-400/60",
   },
-};
-
-/** Graph-node palette: the entity types plus `event` (lime -- distinct from the four above and from amber). */
-export const GRAPH_NODE_TYPE_META: Record<GraphNodeType, EntityTypeMeta> = {
-  ...ENTITY_TYPE_META,
+  /** lime -- distinct from the others and from amber */
   event: {
     label: "Event",
     Icon: CalendarDays,
@@ -116,6 +113,9 @@ export const GRAPH_NODE_TYPE_META: Record<GraphNodeType, EntityTypeMeta> = {
     markClass: "bg-lime-400/25 decoration-lime-400/60",
   },
 };
+
+/** Graph-node palette: the same as the entity types (an added event is an entity). */
+export const GRAPH_NODE_TYPE_META: Record<GraphNodeType, EntityTypeMeta> = ENTITY_TYPE_META;
 
 /**
  * Per-kind icon for a selector. A selector node/badge is far more legible when
@@ -129,7 +129,7 @@ export const SELECTOR_TYPE_META: Record<SelectorType, { label: string; Icon: Luc
   ip: { label: SELECTOR_TYPE_LABELS.ip, Icon: Network },
   iban: { label: SELECTOR_TYPE_LABELS.iban, Icon: Landmark },
   bankCard: { label: SELECTOR_TYPE_LABELS.bankCard, Icon: CreditCard },
-  passport: { label: SELECTOR_TYPE_LABELS.passport, Icon: IdCard },
+  passport: { label: SELECTOR_TYPE_LABELS.passport, Icon: BookUser },
   nationalId: { label: SELECTOR_TYPE_LABELS.nationalId, Icon: IdCard },
   imei: { label: SELECTOR_TYPE_LABELS.imei, Icon: Smartphone },
   imsi: { label: SELECTOR_TYPE_LABELS.imsi, Icon: Smartphone },
@@ -137,7 +137,7 @@ export const SELECTOR_TYPE_META: Record<SelectorType, { label: string; Icon: Luc
   socialHandle: { label: SELECTOR_TYPE_LABELS.socialHandle, Icon: AtSign },
   cryptoAddress: { label: SELECTOR_TYPE_LABELS.cryptoAddress, Icon: Bitcoin },
   licensePlate: { label: SELECTOR_TYPE_LABELS.licensePlate, Icon: Car },
-  drivingLicence: { label: SELECTOR_TYPE_LABELS.drivingLicence, Icon: IdCard },
+  drivingLicence: { label: SELECTOR_TYPE_LABELS.drivingLicence, Icon: CarFront },
   domain: { label: SELECTOR_TYPE_LABELS.domain, Icon: Globe },
 };
 

@@ -83,6 +83,9 @@ class Place(BaseModel):
     latitude: float
     longitude: float
     population: int = Field(default=0)
+    country_code3: str | None = Field(
+        default=None, description="ISO 3166-1 alpha-3 (Natural Earth's where ISO has none)"
+    )
 
 
 def default_data_dir() -> Path:
@@ -137,6 +140,10 @@ class Gazetteer:
         """Number of indexed places."""
         return len(self._places)
 
+    def places(self, *, kind: PlaceKind | None = None) -> list[Place]:
+        """Every indexed place, or only those of one kind."""
+        return [place for place in self._places if kind is None or place.kind == kind]
+
     def candidates(self, text: str) -> list[Place]:
         """Every place `text` could name (codes only when written as a code; alternates only if nothing official)."""
         if code := place_code(text):
@@ -146,6 +153,24 @@ class Gazetteer:
             if ids := self._name_ids(name):
                 return [self._places[i] for i in ids]
         return []
+
+    def country(self, text: str) -> Place | None:
+        """The one country `text` names as printed on a document or form, else None.
+
+        Takes what a place mention doesn't: alpha-3 codes (`DEU`; kept out of `candidates` as they collide with
+        airport codes), codes in any case (`usa`, `u.k.`) and nationality words (`American`, `Deutsch`,
+        `British citizen`), besides every country name `candidates` knows.
+        """
+        letters = text.replace(".", "").strip()
+        is_code = 2 <= len(letters) <= 3 and letters.isascii() and letters.isalpha()
+        lookups = [self._tables["country_codes"].get(letters.upper(), [])] if is_code else []
+        for name in (text, *name_variants(text)):
+            lookups += [self._name_ids(name), self._tables["country_words"].get(place_key(name), [])]
+        for ids in lookups:
+            # A same-named city (`Saint-Martin`) doesn't stop the search; two countries do.
+            if countries := {i for i in ids if self._places[i].kind == PlaceKind.COUNTRY}:
+                return self._places[countries.pop()] if len(countries) == 1 else None
+        return None
 
     def _name_ids(self, name: str) -> list[int]:
         """First table in `_NAME_TABLES` order that knows `name`."""

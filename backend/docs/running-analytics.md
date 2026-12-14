@@ -152,7 +152,7 @@ inline (much weaker on poor scans) and you skip `ocr`.
 | 3d | `cipher match-faces --dataset-name rag` | Pending face → person matches. Useful once people exist. |
 | 3e | `cipher cluster-faces --dataset-name rag` | Groups the remaining faces into unnamed persons. |
 | 3f | `cipher detect-plates --dataset-name rag --device cuda --limit 200` | License plates on vehicles (models in `~/models/blackbox`, `PYALPR__*`). Review the sample, then drop `--limit`. |
-| 3g | `cipher read-identity-documents --dataset-name rag` | Identity documents (needs 2b OCR, 3a and the `llm` server; after 3c so portraits link). `--rescan` re-reads after face detection. |
+| 3g | `cipher read-identity-documents --dataset-name rag` | Identity documents (needs 2b OCR, 3a and the `llm` server; after 3c so portraits link). Looks again for portraits face detection missed. |
 
 `link-face-cooccurrence` runs after 3d/3e on its own; re-run it after reviewing faces. Image tags:
 label in the app (Annotate), then `train-image-heads` and `score-image-heads`.
@@ -165,7 +165,7 @@ OCR'd text is only seen by steps that run after it.
 |---|---|
 | `cipher extract-selectors --dataset-name rag` | email header participants + phones, emails, IBANs, websites, … |
 | `cipher extract-entities --dataset-name rag --extractor gliner --gliner-model-dir $GLINER_MODEL_DIR --device cuda` | person / organization / location names + relations. Extractors: `nerd` (default), `gliner`, `llm` |
-| `cipher extract-events --dataset-name rag` | `.ics` → events. `--llm` adds email bodies behind a GLiNER gate ([entities.md](entities.md) §5) |
+| `cipher extract-events --dataset-name rag` | `.ics` → events. `--llm` adds email bodies behind a GLiNER gate ([entities.md](entities.md) §5). Events are not graph nodes until an analyst adds one (**Add to graph** on the event) |
 | `cipher extract-contact-entities --dataset-name rag` | vCards → contacts → mentions |
 | `cipher extract-signatures --dataset-name rag` | each sender's email signature ([entities.md](entities.md) §7); run `extract-entities` first |
 
@@ -227,7 +227,7 @@ cipher stats --dataset-name $D
 | OCR added or redone | `ocr` → `embed-text` (OCR re-queues what it rewrote); mentions extracted before it need `reset-entities` + step 4 |
 | Changed chunk size or embedding model | `reset-text` → `extract-text` → (`ocr`) → `embed-text`, then re-run mentions (offsets moved) |
 | Re-extract entities / selectors | `reset-entities` → step 4 → step 5 (manual entities kept); or `extract-entities --rescan` to keep resolutions |
-| Re-extract events | `reset-events` → `extract-events` → `resolve-event-links` (manual / verified kept) |
+| Re-extract events | `reset-events` → `extract-events` → `resolve-event-links` (manual / verified / added-to-graph kept) |
 | Undo face matches / clusters | `match-faces --reset`, `cluster-faces --reset [--reset-verified]` |
 | Changed normalization code | `rekey` ([cli.md](cli.md#after-changing-normalization-code-rekey)), then `resolve-entities` after a names re-key |
 | Changed filetyper | `rekey --filetypes` → `extract-archives` → `extract-text` |

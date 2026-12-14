@@ -382,12 +382,22 @@ def _clean_value(text: str) -> str:
     return text.strip(" /:|-.,").strip()
 
 
-def parse_date(text: str) -> str | None:
-    """`16.05.1960`, `16 MAY/MAI 60`, `16 мая 1960` or ISO → ISO; None when it doesn't parse."""
+MONTH_FIRST_COUNTRIES = frozenset({"USA", "FSM", "MHL", "PLW", "PHL"})
+
+
+def parse_date(text: str, *, month_first: bool = False) -> str | None:
+    """`16.05.1960`, `16 MAY/MAI 60`, `16 мая 1960` or ISO → ISO; None when it doesn't parse.
+
+    Args:
+        text: The printed date.
+        month_first: Numeric dates put the month first (United States documents).
+    """
     if match := _ISO_DATE.search(text):
         year, month, day = (int(g) for g in match.groups())
     elif match := _DATE.search(text):
         day_text, month_text, year_text = match.groups()
+        if month_first and month_text.isdigit():
+            day_text, month_text = month_text, day_text
         month = int(month_text) if month_text.isdigit() else _MONTHS.get(month_text.casefold()[:4].rstrip("."))
         if month is None:
             month = _MONTHS.get(month_text.casefold()[:3])
@@ -400,6 +410,32 @@ def parse_date(text: str) -> str | None:
         return date(year, month, day).isoformat() if month else None
     except ValueError:
         return None
+
+
+def printed_order(value: str, *, text: str, month_first: bool) -> str:
+    """A model's ISO date, with day and month swapped when the printed text reads that way.
+
+    A numeric date in `text` whose digits match `value` in either order is read in the
+    issuing country's order; `value` comes back unchanged when no printed date matches.
+
+    Args:
+        value: The ISO date (YYYY-MM-DD) the model gave.
+        text: OCR text of the same page.
+        month_first: The issuing country prints the month first.
+    """
+    if len(value) != 10:
+        return value
+    year, month, day = value.split("-")
+    for match in _DATE.finditer(text):
+        first, second, printed_year = match.groups()
+        if not second.isdigit() or not printed_year.endswith(year[-len(printed_year) :]):
+            continue
+        if {int(first), int(second)} != {int(month), int(day)}:
+            continue
+        parsed = parse_date(match.group(), month_first=month_first)
+        if parsed and parsed[:4] == year:
+            return parsed
+    return value
 
 
 def _typed(field: str, value: str) -> str | None:

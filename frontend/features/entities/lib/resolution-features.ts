@@ -59,6 +59,16 @@ export const RESOLUTION_FEATURE_META: Record<string, FeatureMeta> = {
     blurb:
       "The name and the candidate entity show up in the same files alongside the same other people — the surrounding cast matches.",
   },
+  faceSimilarity: {
+    label: "faces",
+    blurb:
+      "The faces assigned to both people look alike (face recognition). 0.61 or more is the same face; 0.45 or more still counts, since different people almost never score that high. Faces that don't match never count against: photos vary too much.",
+  },
+  sharedAddress: {
+    label: "same address",
+    blurb:
+      "Both people live at one address: the address on an identity document, or one printed under their name in a letter. Relatives share homes too, so it only counts next to names that agree.",
+  },
   typeAgreement: {
     label: "type",
     blurb:

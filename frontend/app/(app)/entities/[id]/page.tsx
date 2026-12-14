@@ -12,12 +12,15 @@ import { EntityMergePanel } from "@/features/entities/components/entity-merge-li
 import { EntityRelationships, RelationshipSuggestions } from "@/features/entities/components/entity-relationships";
 import { EntityNamesPanel } from "@/features/entities/components/entity-names-panel";
 import { EntitySelectorProposals } from "@/features/entities/components/entity-selector-proposals";
+import { EntitySourcesSection, useEntitySourceTotal } from "@/features/entities/components/entity-sources";
 import { EntitySelectorsPanel } from "@/features/entities/components/entity-selectors-panel";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { GroupMembers } from "@/features/entities/components/group-members";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { SamePhone } from "@/features/entities/components/same-phone";
 import { Section } from "@/features/entities/components/section";
+import { EventDossier } from "@/features/events/components/event-dossier";
+import { EntityFaces } from "@/features/faces/components/entity-faces";
 import { PersonIdentityDocuments } from "@/features/identity-documents/components/person-identity-documents";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import { useEntityProfile } from "@/features/entities/hooks/use-entities";
@@ -31,7 +34,6 @@ import {
   type LucideIcon,
   Network,
   Pencil,
-  Search,
   Tags,
   UsersRound,
   Waypoints,
@@ -40,6 +42,7 @@ import { apiErrorCode } from "@/lib/api-errors";
 import Link from "next/link";
 import { notFound, redirect, RedirectType, useRouter, useSearchParams } from "next/navigation";
 import { use, useState } from "react";
+import { useCountryName } from "@/features/locations/components/country-select";
 
 export default function EntityDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -48,6 +51,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
   const { data: profile, isPending, isError, error, refetch } = useEntityProfile(id);
   const [isEditOpen, setEditOpen] = useState(false);
   const [isInvalidateOpen, setInvalidateOpen] = useState(false);
+  const sourceTotal = useEntitySourceTotal(id);
 
   if (apiErrorCode(error) === "notFound") notFound();
   if (isError) {
@@ -65,7 +69,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
     return <PageLoading icon={Network} label="Loading entity…" onRetry={() => refetch()} />;
   }
 
-  const { entity, detail, fileCount, relatedTotal, selectorTotal } = profile;
+  const { entity, detail, fileCount, mentionCounts, relatedTotal, selectorTotal } = profile;
   // People and organizations have richer pages of their own; this dossier is
   // for every other entity type.
   const ownPage =
@@ -78,9 +82,14 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
     const query = search.toString();
     redirect(query ? `${ownPage}?${query}` : ownPage, RedirectType.replace);
   }
+  // An event added to the graph: its own dossier (participants, graph); the event is edited in its panel.
+  if (entity.entityType === "event") return <EventDossier eventId={id} />;
   const meta = ENTITY_TYPE_META[entity.entityType];
   const isSelector = entity.entityType === "selector";
-  const searchHref = `/search/text?entityId=${id}${entity.datasetId ? `&datasetId=${entity.datasetId}` : ""}`;
+  const textSearchHref =
+    (mentionCounts.text ?? 0) + (mentionCounts.pattern ?? 0) > 0
+      ? `/search/text?entityId=${id}${entity.datasetId ? `&datasetId=${entity.datasetId}` : ""}`
+      : null;
 
   const stats: {
     label: string;
@@ -88,7 +97,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
     href: string;
     Icon: LucideIcon;
   }[] = [
-    { label: "Files", value: fileCount, href: searchHref, Icon: FileText },
+    { label: "Sources", value: sourceTotal ?? fileCount, href: "#sources", Icon: FileText },
     {
       label: "Relationships",
       value: relatedTotal,
@@ -142,8 +151,8 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
                 size="sm"
                 className="h-9 gap-2 border-border/50 bg-muted/40 text-xs font-medium text-muted-foreground hover:text-primary"
               >
-                <Link href={searchHref}>
-                  <Search size={14} /> Find in text
+                <Link href="#sources">
+                  <FileText size={14} /> Sources
                 </Link>
               </Button>
               <Button
@@ -222,6 +231,8 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
 
           {isSelector && entity.selectorType === "phone" && <SamePhone entityId={id} />}
 
+          {entity.entityType === "person" && <EntityFaces personId={id} />}
+
           {entity.entityType === "person" && <PersonIdentityDocuments personId={id} />}
 
           {entity.entityType === "group" && (
@@ -235,6 +246,8 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
               <EntityNamesPanel entity={entity} />
             </Section>
           )}
+
+          <EntitySourcesSection entityId={id} from={`/entities/${id}`} textSearchHref={textSearchHref} />
 
           <Section
             id="relationships"
@@ -293,14 +306,16 @@ function DetailRow({ label, value }: { label: string; value?: React.ReactNode })
 
 function DetailPanel({ entityType, detail }: { entityType: string; detail?: EntityDetail | null }) {
   const g = (key: string) => detail?.[key] as string | number | undefined;
+  const countryName = useCountryName();
 
   if (entityType === "location") {
     const lat = g("latitude");
     const lon = g("longitude");
     return (
       <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-        <DetailRow label="Address" value={g("addressText") as string} />
-        <DetailRow label="Country" value={detail?.country as string} />
+        <DetailRow label="Address" value={g("address") as string} />
+        <DetailRow label="City" value={g("city") as string} />
+        <DetailRow label="Country" value={countryName(detail?.country as string | undefined)} />
         <DetailRow label="Admin area" value={g("adminArea") as string} />
         {lat != null && lon != null && (
           <DetailRow

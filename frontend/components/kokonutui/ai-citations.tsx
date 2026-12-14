@@ -119,11 +119,11 @@ export const siteOf = (source: CitationSource) => source.site ?? hostOf(source.u
 
 /** Soft tints for the monograms. A site keeps its tint everywhere it shows. */
 export const MONOGRAM_TINTS = [
-  "bg-sky-100 text-sky-700 dark:bg-sky-400/20 dark:text-sky-200",
-  "bg-orange-100 text-orange-700 dark:bg-orange-400/20 dark:text-orange-200",
-  "bg-violet-100 text-violet-700 dark:bg-violet-400/20 dark:text-violet-200",
-  "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-200",
-  "bg-rose-100 text-rose-700 dark:bg-rose-400/20 dark:text-rose-200",
+  "bg-primary/15 text-primary",
+  "bg-chart-2/20 text-chart-3",
+  "bg-chart-1/25 text-chart-4",
+  "bg-muted text-foreground",
+  "bg-secondary text-secondary-foreground",
 ];
 /** One tint per site, in the order the sites are listed. */
 export function siteTints(sources: CitationSource[]) {
@@ -302,7 +302,7 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
   return (
     <MotionConfig reducedMotion="user">
       <div className={cn("relative w-full max-w-lg", className)} ref={rootRef}>
-        <p className="text-pretty text-[15px] text-zinc-800 leading-7 dark:text-zinc-200">
+        <p className="text-pretty text-[15px] text-foreground leading-7">
           {parts.map((part, index) => {
             const partSources = (part.cite ?? [])
               .map((id) => byId.get(id))
@@ -318,7 +318,7 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
             const claim = cn(
               "rounded-[3px] decoration-1 underline-offset-4 transition-[background-color,text-decoration-color] duration-150",
               isActive || isLinked
-                ? "bg-sky-100/80 underline decoration-sky-400/70 dark:bg-sky-400/15 dark:decoration-sky-400/50"
+                ? "bg-primary/80 underline decoration-primary/70"
                 : "bg-transparent underline decoration-transparent"
             );
             // The last word rides with the chip, so a chip never starts a
@@ -336,10 +336,10 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
                     aria-describedby={isActive ? previewId : undefined}
                     aria-label={`Sources: ${partSources.map(siteOf).join(", ")}`}
                     className={cn(
-                      "inline-flex h-5 translate-y-[-1px] items-center gap-1 rounded-full py-0 pr-1.5 pl-0.5 align-middle font-medium text-[11px] outline-hidden transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-sky-500/50",
+                      "inline-flex h-5 translate-y-[-1px] items-center gap-1 rounded-full py-0 pr-1.5 pl-0.5 align-middle font-medium text-[11px] outline-hidden transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-primary/50",
                       isActive || isLinked
-                        ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                        : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15"
+                        ? "bg-card text-primary-foreground"
+                        : "bg-muted text-muted-foreground hover:bg-muted dark:hover:bg-foreground/15"
                     )}
                     data-citation-chip=""
                     onBlur={() => hide(true)}
@@ -405,7 +405,7 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
             >
               <div
                 className={cn(
-                  "rounded-xl bg-white p-1 shadow-[0_8px_24px_-8px_rgb(0_0_0/0.2)] ring-1 ring-black/10 dark:bg-zinc-900 dark:ring-white/10",
+                  "rounded-xl bg-card p-1 shadow-[0_8px_24px_-8px_rgb(0_0_0/0.2)] ring-1 ring-border",
                   !preview.below && "-translate-y-full"
                 )}
                 ref={cardRef}
@@ -420,16 +420,14 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
                   >
                     {activeSources.map((source) => (
                       <div className="rounded-lg p-2.5" key={source.id}>
-                        <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                           <Monogram source={source} tint={tints.get(siteOf(source))} />
                           <span className="truncate">{hostOf(source.url)}</span>
                           <span className="ml-auto shrink-0 tabular-nums">{order.indexOf(source.id) + 1}</span>
                         </div>
-                        <p className="mt-1.5 font-medium text-sm text-zinc-900 leading-snug dark:text-zinc-100">
-                          {source.title}
-                        </p>
+                        <p className="mt-1.5 font-medium text-sm text-foreground leading-snug">{source.title}</p>
                         {source.snippet && (
-                          <p className="mt-1 line-clamp-3 text-xs text-zinc-500 leading-relaxed dark:text-zinc-400">
+                          <p className="mt-1 line-clamp-3 text-xs text-muted-foreground leading-relaxed">
                             {source.snippet}
                           </p>
                         )}
@@ -447,14 +445,14 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
             <button
               aria-controls={listId}
               aria-expanded={listOpen}
-              className="group/sources flex items-center gap-2 rounded-full py-1 pr-2.5 pl-1 text-xs text-zinc-600 outline-hidden transition-colors duration-150 hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 dark:text-zinc-300 dark:hover:bg-white/10"
+              className="group/sources flex items-center gap-2 rounded-full py-1 pr-2.5 pl-1 text-xs text-muted-foreground outline-hidden transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/50 dark:hover:bg-foreground/10"
               onClick={() => setListOpen((open) => !open)}
               type="button"
             >
               <span className="flex -space-x-1">
                 {cited.slice(0, 4).map((source) => (
                   <Monogram
-                    className="size-5 rounded-full ring-2 ring-white dark:ring-zinc-950"
+                    className="size-5 rounded-full ring-2 ring-background"
                     key={source.id}
                     source={source}
                     tint={tints.get(siteOf(source))}
@@ -465,7 +463,7 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
               <ChevronDown
                 aria-hidden="true"
                 className={cn(
-                  "size-3.5 text-zinc-400 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                  "size-3.5 text-muted-foreground transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
                   listOpen && "rotate-180"
                 )}
               />
@@ -483,7 +481,7 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
                   {cited.map((source, index) => (
                     <li className="pt-1 first:pt-2" key={source.id}>
                       <a
-                        className="group/source flex items-center gap-2.5 rounded-lg px-2 py-1.5 outline-hidden transition-colors duration-150 hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 dark:hover:bg-white/5"
+                        className="group/source flex items-center gap-2.5 rounded-lg px-2 py-1.5 outline-hidden transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/50 dark:hover:bg-foreground/5"
                         href={source.url}
                         onBlur={() => setHoveredSource(null)}
                         onFocus={() => setHoveredSource(source.id)}
@@ -492,17 +490,17 @@ export default function AICitations({ parts = DEMO_PARTS, sources = DEMO_SOURCES
                         rel="noopener noreferrer"
                         target="_blank"
                       >
-                        <span className="w-3 shrink-0 text-right text-xs text-zinc-400 tabular-nums">{index + 1}</span>
-                        <Monogram source={source} tint={tints.get(siteOf(source))} />
-                        <span className="min-w-0 flex-1 truncate text-sm text-zinc-800 dark:text-zinc-200">
-                          {source.title}
+                        <span className="w-3 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                          {index + 1}
                         </span>
-                        <span className="hidden shrink-0 text-xs text-zinc-400 sm:inline dark:text-zinc-500">
+                        <Monogram source={source} tint={tints.get(siteOf(source))} />
+                        <span className="min-w-0 flex-1 truncate text-sm text-foreground">{source.title}</span>
+                        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
                           {hostOf(source.url)}
                         </span>
                         <ArrowUpRight
                           aria-hidden="true"
-                          className="size-3.5 shrink-0 text-zinc-300 transition-colors duration-150 group-hover/source:text-zinc-600 dark:text-zinc-600 dark:group-hover/source:text-zinc-300"
+                          className="size-3.5 shrink-0 text-foreground/80 transition-colors duration-150 group-hover/source:text-muted-foreground dark:group-hover/source:text-foreground/80"
                         />
                       </a>
                     </li>

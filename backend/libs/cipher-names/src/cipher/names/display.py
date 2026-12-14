@@ -4,7 +4,8 @@
 depends only on the spellings, their counts and which came from the entity itself -- never on the
 order they arrived in -- so resolving a dataset in one run or in many passes names entities alike.
 
-People: most complete (given name and surname, full given name over an initial, the formal given
+People: never a bare surname-first spelling another spelling shows the order of (`Wexley Greg` when
+`Wexley, Greg` exists), then most complete (given name and surname, full given name over an initial, the formal given
 name over its short form -- `Gregory` over `Greg` -- more name words),
 then the person's own spelling (a structured field such as an email header), then well-formed
 (mixed case, accents and original script kept), then most common, then alphabetical. Titles are
@@ -15,11 +16,12 @@ everyday name over the legal one (`DoorDash` over `DoorDash, Inc`), then the org
 spelling, well-formed, most common, alphabetical.
 """
 
+from collections import Counter
 from collections.abc import Collection, Mapping
 from typing import Literal
 
 from cipher.names.nicknames import is_short_form
-from cipher.names.normalize import fold
+from cipher.names.normalize import fold, strip_copy_marker
 from cipher.names.org import has_legal_form, org_acronym, org_core
 from cipher.names.parse import parse_name
 
@@ -51,6 +53,24 @@ def _person_rank(name: str) -> tuple:
     return (full_given and has_surname, has_surname and bool(parsed.given), formal, len(full_words), len(words))
 
 
+def _order(name: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    parsed = parse_name(name)
+    return tuple(fold(w) for w in parsed.given), tuple(fold(w) for w in parsed.surnames)
+
+
+def _stated_orders(names: Collection[str]) -> set[tuple[tuple[str, ...], tuple[str, ...]]]:
+    """`(given, surnames)` of the spellings that state their order with a comma (`Wexley, Greg`)."""
+    return {_order(name) for name in names if "," in name}
+
+
+def _contradicts_stated_order(name: str, stated: set[tuple[tuple[str, ...], tuple[str, ...]]]) -> bool:
+    """A bare surname-first spelling (`Wexley Greg`) another spelling shows the order of (`Wexley, Greg`)."""
+    if "," in name or not stated:
+        return False
+    given, surnames = _order(name)
+    return bool(given and surnames) and (surnames, given) in stated
+
+
 def _acronyms(names: Collection[str]) -> set[str]:
     """Acronyms of the multi-word organization names among `names`."""
     return {acronym for name in names if len(org_core(name)) >= 2 and (acronym := org_acronym(name))}
@@ -80,15 +100,19 @@ def pick_display_name(names: Mapping[str, int], *, kind: NameKind, own_names: Co
     Raises:
         ValueError: if `names` has no non-blank spelling.
     """
-    spellings = {name.strip(): count for name, count in names.items() if name and name.strip()}
+    spellings: Counter = Counter()
+    for name, count in names.items():
+        if name and (plain := strip_copy_marker(name.strip())):
+            spellings[plain] += count  # `Greg Wexley(2` is `Greg Wexley`
     if not spellings:
         raise ValueError("no name to choose from")
     own = {name.strip() for name in own_names}
     acronyms = _acronyms(spellings) if kind == "organization" else set()
+    stated_orders = _stated_orders(spellings) if kind == "person" else set()
 
     def rank(name: str) -> tuple:
         if kind == "person":
-            specific = _person_rank(name)
+            specific = (not _contradicts_stated_order(name, stated_orders), *_person_rank(name))
         elif kind == "organization":
             specific = _organization_rank(name, acronyms=acronyms)
         else:

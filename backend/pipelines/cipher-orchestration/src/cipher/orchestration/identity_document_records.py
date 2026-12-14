@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories import PostgresEntityRepository, PostgresMentionRepository
 from cipher.datastores.postgres.utils import normalize_name
+from cipher.places import country_code
 from cipher.schemas.graph.mention import MentionCreate, MentionedType
 from cipher.schemas.graph.ontology import EntityType, SelectorType
 from cipher.schemas.identity.identity_document import (
@@ -62,10 +63,13 @@ def name_forms(document: IdentityDocument) -> list[str]:
 
 
 def claims(document: IdentityDocument) -> dict[str, str]:
-    """What the document asserts about its holder, as attribute values (ISO date, ICAO code, sex word)."""
+    """What the document asserts about its holder, as attribute values (ISO date, alpha-2 country, sex word).
+
+    A nationality with no ISO country (ICAO `XXA` stateless, `UNO`) keeps its ICAO code.
+    """
     values = {
         "date_of_birth": document.date_of_birth.isoformat() if document.date_of_birth else None,
-        "nationality": document.nationality,
+        "nationality": country_code(document.nationality) or document.nationality,
         "sex": document.sex.value if document.sex in (DocumentSex.FEMALE, DocumentSex.MALE) else None,
         "place_of_birth": document.place_of_birth,
     }

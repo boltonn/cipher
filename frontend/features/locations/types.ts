@@ -50,3 +50,10 @@ export const EMPTY_LOCATION_FILTERS: LocationFilters = {
 
 /** [west, south, east, north] */
 export type BBox = [number, number, number, number];
+
+/** A country: `code` (ISO alpha-2) is what every country field stores; `name` is what the UI shows. */
+export interface Country {
+  code: string;
+  code3: string | null;
+  name: string;
+}

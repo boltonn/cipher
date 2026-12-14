@@ -75,3 +75,21 @@ export function citationKey(citation: ChatCitation): string {
 
 /** How often the assistant stops to let the analyst steer (backend `ChatAutonomy`). */
 export type ChatAutonomy = "guided" | "auto";
+
+/** Mirrors backend `AttachmentReading` (POST /chat/attachments/preview): what chat reads from a file. */
+export interface AttachmentReading {
+  name: string;
+  /** As filetyper names it: `pdf`, `docx`, `eml`, `xlsx`, `jpeg`, ... */
+  filetype: string;
+  /** `document`, `email`, `table`, `image`, `archive`, ... */
+  filetypeGroup: string;
+  charCount: number;
+  /** Characters the model gets with the message; it reads the rest in parts. */
+  charsUpFront: number;
+  pageCount: number | null;
+  scannedPageCount: number;
+  isReadable: boolean;
+  /** Too long (or an archive, audio, video) to read well in a chat: better added as a dataset. */
+  isDatasetSized: boolean;
+  note: string | null;
+}

@@ -34,7 +34,7 @@ from cipher.utils.version import code_version
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 
-def _plan_steps(steps: list[PlanStep]) -> list[dict]:
+def plan_step_rows(steps: list[PlanStep]) -> list[dict]:
     """Steps in pipeline order with their pool, services and the planned steps each waits for."""
     planned = {step.step_type for step in steps}
     rows = []
@@ -74,6 +74,7 @@ def _to_run(row) -> PlanRun:
         unit_count=row.unit_count,
         progress=row.progress,
         error_message=row.error_message,
+        log_tail=row.log_tail,
         date_heartbeat=row.date_heartbeat,
         date_started=None if is_waiting else row.date_started,
         date_completed=row.date_completed,
@@ -122,7 +123,7 @@ async def create_plan(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Dataset not found: {plan.dataset_id}")
     plan_id = await runs.create_plan(
         dataset_id=plan.dataset_id,
-        steps=_plan_steps(plan.steps),
+        steps=plan_step_rows(plan.steps),
         note=plan.note,
         queued_by=admin.id,
         approved_on=code_version(),

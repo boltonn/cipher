@@ -41,9 +41,9 @@ class UserUpdate(BaseModel):
 class User(UserBase):
     """User model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {
         "from_attributes": True,
@@ -77,7 +77,7 @@ class UserDatasetAccess(BaseModel):
     """One user's membership in one dataset."""
 
     user_id: str
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     date_granted: datetime
 
 

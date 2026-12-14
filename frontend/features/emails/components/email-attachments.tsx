@@ -3,39 +3,11 @@
 import { Button } from "@/components/ui/button";
 import { filesService } from "@/features/files/api";
 import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
+import { FiletypeGroupIcon } from "@/features/files/components/filetype-group-icon";
 import type { FileRecord } from "@/features/files/types";
 import { cn, formatBytes } from "@/lib/utils";
-import {
-  ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  ExternalLink,
-  File as FileIcon,
-  FileArchive,
-  FileAudio,
-  FileCode,
-  FileImage,
-  FileSpreadsheet,
-  FileText,
-  FileVideo,
-  Lock,
-  Mail,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, ExternalLink, Lock } from "lucide-react";
 import Link from "next/link";
-
-const GROUP_ICONS: Record<string, LucideIcon> = {
-  archive: FileArchive,
-  audio: FileAudio,
-  code: FileCode,
-  document: FileText,
-  email: Mail,
-  image: FileImage,
-  table: FileSpreadsheet,
-  text: FileText,
-  video: FileVideo,
-};
 
 interface AttachmentStripProps {
   attachments: FileRecord[];
@@ -56,7 +28,6 @@ export function AttachmentStrip({ attachments, openId, onOpen }: AttachmentStrip
 }
 
 function AttachmentChip({ file, isOpen, onOpen }: { file: FileRecord; isOpen: boolean; onOpen: () => void }) {
-  const Icon = GROUP_ICONS[file.filetypeGroup] ?? FileIcon;
   return (
     <button
       type="button"
@@ -68,7 +39,7 @@ function AttachmentChip({ file, isOpen, onOpen }: { file: FileRecord; isOpen: bo
         isOpen ? "border-primary/50 bg-primary/10 text-primary" : "border-border bg-background hover:bg-muted/60"
       )}
     >
-      <Icon size={13} className="shrink-0 text-muted-foreground" />
+      <FiletypeGroupIcon filetypeGroup={file.filetypeGroup} size={13} className="shrink-0 text-muted-foreground" />
       <span className="truncate">{file.filename}</span>
       {file.isEncrypted && <Lock size={11} className="shrink-0 text-muted-foreground" />}
       <span className="shrink-0 text-[11px] text-muted-foreground">{formatBytes(file.size)}</span>

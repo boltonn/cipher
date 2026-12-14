@@ -25,7 +25,7 @@ Not built: a check for count edges whose evidence is gone.
 ## 2. Attribute values and conflicts
 
 **Today.** The detail columns (`person.date_of_birth`, `person.sex`, `organization.country`,
-`organization.legal_name`, `location.address`) are typed by hand or set by one producer. Resolution reads
+`location.address`) are typed by hand or set by one producer. Resolution reads
 DOB and nationality mentions from structured records (`_record_attributes`). When they disagree,
 `_settled` **drops them without a trace**. Nothing on the entity page shows the competing values.
 The dev DB has too little to measure yet (74 address mentions on 12 locations).
@@ -38,7 +38,7 @@ and dates. The detail column holds the **chosen** value.
 
 | Kind | Examples | Two values mean |
 |---|---|---|
-| one value | `date_of_birth`, `sex`, `legal_name` | a **conflict**: an extraction error, a typo in the source, or two people merged into one entity |
+| one value | `date_of_birth`, `sex` | a **conflict**: an extraction error, a typo in the source, or two people merged into one entity |
 | many values | `nationality`, `alias`, address of an organization | nothing; list them all |
 | one value at a time | employer, home address | a history; order the values by evidence date |
 
@@ -74,7 +74,10 @@ smallest part first:
    the merge dialog lists both values with their files and asks which to keep (or keep both as
    conflicting). Resolution's automatic merges already treat a DOB disagreement as evidence against.
 3. **Evidence that arrives after a merge** is the same case: a later file that disagrees with a merged
-   entity's value shows as conflicting on the entity page.
+   entity's value shows as conflicting on the entity page. *Built 2026-12-12* for persons: the person page's
+   "From the data" section lists every value of each attribute with its files, flags a one-value attribute
+   with two values (`TypeSpec.one_value_attributes`), and *Use this value* stores a date of birth / sex
+   (`GET /entities/{id}/attributes`). No `attribute_choices` column: the person's own field is the choice.
 
 The full design above (cardinality, `attribute_choices`, the browser filter) follows when real data
 with DOBs shows how often 3 happens.

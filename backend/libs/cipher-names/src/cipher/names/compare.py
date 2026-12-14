@@ -12,7 +12,7 @@ from enum import IntEnum
 from cipher.names.culture import Culture
 from cipher.names.nicknames import share_nickname_root
 from cipher.names.normalize import fold
-from cipher.names.parse import ParsedName, parse_name
+from cipher.names.parse import GENERATIONAL_SUFFIXES, ParsedName, parse_name
 from cipher.names.phonetic import phonetic_token
 from cipher.names.translit import to_latin
 
@@ -89,7 +89,6 @@ def _patronymic_agreement(a: ParsedName, b: ParsedName) -> str:
 
 
 _GIVEN_RANK = {"exact": 4, "nickname": 3, "initial": 3, "phonetic": 2, "differ": 0, "unknown": 1}
-_GENERATIONAL = frozenset({"jr", "sr", "ii", "iii", "iv", "v"})
 _MALE_TITLES = frozenset({"mr", "herr", "sir"})
 _FEMALE_TITLES = frozenset({"mrs", "ms", "miss", "mme", "mlle", "madam", "madame", "frau", "sra", "srta"})
 _PERSON_TITLES = _MALE_TITLES | _FEMALE_TITLES | frozenset({"dr", "prof", "professor"})
@@ -109,7 +108,7 @@ def _middle_agreement(a: ParsedName, b: ParsedName) -> str:
 
 def _generation_agreement(a: ParsedName, b: ParsedName) -> str:
     """Jr / Sr / III: `same`, `differ` (Jr vs Sr), `one_side` (only one says) or `unknown`."""
-    ga, gb = set(a.suffixes) & _GENERATIONAL, set(b.suffixes) & _GENERATIONAL
+    ga, gb = set(a.suffixes) & GENERATIONAL_SUFFIXES, set(b.suffixes) & GENERATIONAL_SUFFIXES
     if ga and gb:
         return "same" if ga == gb else "differ"
     return "one_side" if ga or gb else "unknown"

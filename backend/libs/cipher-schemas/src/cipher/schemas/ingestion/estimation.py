@@ -118,6 +118,9 @@ ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.TRANSLATION,
 )
 
+CANDIDATE_STEPS = frozenset({EnrichmentType.ARCHIVE_EXTRACTION, EnrichmentType.IDENTITY_DOCUMENT, EnrichmentType.OCR})
+"""Steps whose file groups are an upper bound: they queue only real candidates, so once queued that count is the work."""
+
 _ELIGIBLE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     # Upper bound: the group also holds non-containers (onnx, npy, ...) the analytic leaves alone.
     EnrichmentType.ARCHIVE_EXTRACTION: ("archive",),
@@ -219,7 +222,7 @@ class EnrichmentEstimate(BaseModel):
 class DatasetEnrichmentEstimates(BaseModel):
     """Per-enrichment estimates for one dataset, each on the device it runs on."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     is_staged: bool
     accelerator: RunDevice
     date_generated: datetime
@@ -266,6 +269,20 @@ def estimate_workload(
         byte_count = min(byte_count, unit_count * int(max_pages) * BYTES_PER_PAGE)
 
     return EnrichmentWorkload(enrichment_type=enrichment_type, unit=unit, unit_count=unit_count, byte_count=byte_count)
+
+
+def candidate_workload(workload: EnrichmentWorkload, *, queued: int) -> EnrichmentWorkload:
+    """For a CANDIDATE_STEP that has queued its candidates, the queued count instead of the file-group upper bound."""
+    if workload.enrichment_type not in CANDIDATE_STEPS or not queued or not workload.unit_count:
+        return workload
+    share = min(queued / workload.unit_count, 1.0)
+    return workload.model_copy(
+        update={
+            "unit_count": queued,
+            "byte_count": round(workload.byte_count * share),
+            "note": f"{queued:,} candidates queued of {workload.unit_count:,} files",
+        }
+    )
 
 
 def resolve_rate(

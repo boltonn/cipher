@@ -199,3 +199,109 @@ def test_no_name_evidence_is_capped_but_still_suggested():
     assert not sc.vetoed
     assert sc.score == CFG.no_name_evidence_cap
     assert sc.band is ResolutionBand.REVIEW
+
+
+def test_same_place_of_birth_supports_a_match_and_a_different_one_does_not_count_against():
+    """A city on one record and a state on another can both be right, so only agreement counts."""
+    from cipher.orchestration.entity_resolution import _f_attribute_agreement
+
+    m = _mention("Thomas Wexley", attributes={"place_of_birth": "Zenith City"})
+    assert _f_attribute_agreement(m, _candidate("Thomas Wexley", attributes={"place_of_birth": "ZENITH CITY"})) == (
+        FeatureLevel.MODERATE,
+        "place of birth Zenith City",
+    )
+    assert _f_attribute_agreement(m, _candidate("Thomas Wexley", attributes={"place_of_birth": "Utopia"}))[0] == (
+        FeatureLevel.NONE
+    )
+
+
+def test_merge_rule_takes_evidence_from_features_and_respects_a_veto():
+    """Other evidence is a strong address/selector/attribute/face feature; a vetoed pair never merges."""
+    from cipher.orchestration.entity_resolution import ScoredCandidate, merge_rule
+    from cipher.schemas.graph.entity_match import EntityMatchMethod
+    from cipher.schemas.graph.entity_resolution import FeatureLevel, ResolutionFeature
+    from cipher.schemas.graph.ontology import EntityType
+
+    def sc(*features: tuple[str, FeatureLevel], vetoed: bool = False) -> ScoredCandidate:
+        return ScoredCandidate(
+            entity_id="e",
+            score=0.99,
+            vetoed=vetoed,
+            features=[ResolutionFeature(name=n, level=lv, weight=1.0, contribution=1.0) for n, lv in features],
+            match_method=EntityMatchMethod.NAME_STRUCTURE,
+            blocked_by=("trigram",),
+        )
+
+    person = EntityType.PERSON
+    assert merge_rule("Greg T Wexley", "Greg Wexley", entity_type=person, sc=sc(("address_name", FeatureLevel.STRONG)))
+    assert (
+        merge_rule("Greg T Wexley", "Greg Wexley", entity_type=person, sc=sc(("address_name", FeatureLevel.WEAK)))
+        is None
+    )
+    assert (
+        merge_rule("Greg T Wexley", "Greg Wexley", entity_type=person, sc=sc(("name_trigram", FeatureLevel.STRONG)))
+        is None
+    )
+    assert merge_rule("Zoë Wexley", "Zoe Wexley", entity_type=person, sc=sc(vetoed=True)) is None
+
+
+def test_faces_that_look_alike_support_a_match_and_unlike_faces_never_count_against():
+    from cipher.orchestration.entity_resolution import (
+        CandidateScoringInput,
+        MentionScoringInput,
+        score_candidate,
+    )
+    from cipher.schemas.graph.entity_resolution import EntityResolutionConfig, FeatureLevel
+    from cipher.schemas.graph.ontology import EntityType
+
+    config = EntityResolutionConfig()
+    mention = MentionScoringInput(
+        name="Thomas Quincy Wexley",
+        normalized_name="thomas quincy wexley",
+        entity_type=EntityType.PERSON,
+        provenance="text",
+    )
+
+    def score(similarity: float | None):
+        candidate = CandidateScoringInput(
+            entity_id="e",
+            entity_type=EntityType.PERSON,
+            display_name="Thomas Q Wexley",
+            face_similarity=similarity,
+            blocked_by=("trigram",),
+        )
+        result = score_candidate(mention, candidate, config)
+        return result.score, next(f.level for f in result.features if f.name == "face_similarity")
+
+    no_faces, level = score(None)
+    assert level == FeatureLevel.NONE
+    alike, level = score(0.57)
+    assert level == FeatureLevel.MODERATE and alike > no_faces
+    same, level = score(0.7)
+    assert level == FeatureLevel.STRONG and same > alike
+    unlike, level = score(0.1)
+    assert level == FeatureLevel.NONE and unlike == no_faces
+
+
+def test_a_shared_home_address_supports_a_match_more_when_both_links_are_settled():
+    from cipher.orchestration.entity_resolution import CandidateScoringInput, MentionScoringInput, score_candidate
+    from cipher.schemas.graph.entity_resolution import EntityResolutionConfig, FeatureLevel
+    from cipher.schemas.graph.ontology import EntityType
+
+    def level(own: dict[str, bool], other: dict[str, bool]) -> FeatureLevel:
+        mention = MentionScoringInput(
+            name="Thomas Quincy Wexley",
+            normalized_name="thomas quincy wexley",
+            entity_type=EntityType.PERSON,
+            provenance="text",
+            addresses=own,
+        )
+        candidate = CandidateScoringInput(
+            entity_id="e", entity_type=EntityType.PERSON, display_name="Thomas Q Wexley", addresses=other
+        )
+        result = score_candidate(mention, candidate, EntityResolutionConfig())
+        return next(f.level for f in result.features if f.name == "shared_address")
+
+    assert level({"home": True}, {"home": True}) == FeatureLevel.STRONG
+    assert level({"home": True}, {"home": False}) == FeatureLevel.MODERATE
+    assert level({"home": True}, {"elsewhere": True}) == FeatureLevel.NONE

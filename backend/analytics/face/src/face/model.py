@@ -4,13 +4,14 @@ from pathlib import Path
 
 import numpy as np
 from insightface.app import FaceAnalysis
+from insightface.app.common import Face
 from PIL import Image
 
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.identity.face import FaceAnnotation, FaceLandmarks5
 from face.utils.align import is_face_backwards
-from face.utils.detection import normalize
+from face.utils.detection import normalize, unrotate
 from face.utils.embedding import normalize as normalize_embedding
 from face.utils.quality import face_quality
 
@@ -20,6 +21,8 @@ from face.utils.quality import face_quality
 # since skipping unused sub-models cuts per-image inference from ~206ms to
 # ~66ms (measured on an RTX 3090).
 BASE_MODULES = ["detection", "recognition"]
+# find_portrait: (counter-clockwise turn in degrees, detector input side or None for the model's own)
+PORTRAIT_ATTEMPTS: tuple[tuple[int, int | None], ...] = ((0, None), (90, None), (270, None), (180, None), (0, 1280))
 
 
 class InsightFaceModel:
@@ -100,11 +103,26 @@ class InsightFaceModel:
             annotation["sex"] = {0: "female", 1: "male"}[face["gender"]]
         return annotation
 
+    def _get(self, bgr: np.ndarray, det_size: int | None) -> list[Face]:
+        """`FaceAnalysis.get` with an optional detector input size for this call only."""
+        if det_size is None:
+            return self.model.get(bgr)
+        bboxes, kpss = self.model.det_model.detect(bgr, input_size=(det_size, det_size))
+        faces = []
+        for i in range(bboxes.shape[0]):
+            face = Face(bbox=bboxes[i, 0:4], kps=None if kpss is None else kpss[i], det_score=bboxes[i, 4])
+            for task, model in self.model.models.items():
+                if task != "detection":
+                    model.get(bgr, face)
+            faces.append(face)
+        return faces
+
     def infer(
         self,
         img: Image.Image,
         min_conf: float = 0.3,
         min_size: int = 30,
+        det_size: int | None = None,
     ) -> list[FaceAnnotation]:
         """Infer faces from an image.
 
@@ -112,11 +130,12 @@ class InsightFaceModel:
             img (Image.Image): Image to infer faces from.
             min_conf (float, optional): Minimum confidence to consider a face. Defaults to 0.3.
             min_size (int, optional): Minimum size both dimensions of a face must be for an embedding to be associated. Defaults to 30.
+            det_size (int | None, optional): Detector input side for this call; the model's own when None.
         """
         rgb = np.array(img.convert("RGB"))
         height, width = rgb.shape[:2]
         # RGB to BGR for model
-        faces = self.model.get(rgb[..., ::-1])
+        faces = self._get(rgb[..., ::-1], det_size)
         faces = [self.standardize(f, height=height, width=width) for f in faces]
         faces = [f for f in faces if not is_face_backwards(f) and f["confidence"] >= min_conf]
         for face in faces:
@@ -124,3 +143,16 @@ class InsightFaceModel:
                 image=rgb, bbox=face["bbox"], landmarks=face["landmarks"], confidence=face["confidence"]
             )
         return faces
+
+    def find_portrait(self, img: Image.Image, min_conf: float = 0.5) -> list[FaceAnnotation]:
+        """Faces on an identity document photo, trying it turned and at a larger detector size.
+
+        A card photographed sideways or small in a large photo is often missed by plain detection.
+        The first attempt that finds a face wins; boxes and landmarks are mapped back onto `img` as given.
+        """
+        for angle, det_size in PORTRAIT_ATTEMPTS:
+            turned = img.rotate(angle, expand=True) if angle else img
+            faces = self.infer(turned, min_conf=min_conf, det_size=det_size)
+            if faces:
+                return [unrotate(face, angle=angle) for face in faces]
+        return []

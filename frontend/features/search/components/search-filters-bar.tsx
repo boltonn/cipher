@@ -1,6 +1,7 @@
 "use client";
 
 import { DateRangePicker } from "@/components/date-range-picker";
+import { FilterGroup, FilterOptions } from "@/components/filter-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,7 +18,7 @@ import type { MentionProvenance, SelectorType } from "@/features/entities/types"
 import { cn } from "@/lib/utils";
 import { Ban, ChevronDown, ExternalLink, FileText, Mail, TextQuote, X } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import type { SearchFilters, SearchFiletypeGroup } from "../types";
 import { LanguageFilter } from "./language-filter";
 import { SourceFilter } from "./source-filter";
@@ -66,15 +67,6 @@ const ENTITY_FILTERS: {
     title: "Emails sent to / cc / bcc any of these",
   },
 ];
-
-function FilterGroup({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5" title={title}>
-      <span className="pr-0.5 text-[11px] font-medium text-muted-foreground/70">{label}</span>
-      {children}
-    </div>
-  );
-}
 
 export function EntityName({ entityId }: { entityId: string }) {
   const { data: entity } = useEntity(entityId);
@@ -200,24 +192,11 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 px-1">
       <FilterGroup label="Type">
-        <div className="flex items-center gap-0.5">
-          {TYPE_OPTIONS.map(({ value, label, Icon }) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => onFiltersChange({ ...filters, filetypeGroup: value })}
-              className={cn(
-                "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
-                filters.filetypeGroup === value
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {Icon && <Icon className="h-3 w-3 shrink-0" />}
-              {label}
-            </button>
-          ))}
-        </div>
+        <FilterOptions
+          value={filters.filetypeGroup}
+          options={TYPE_OPTIONS}
+          onChange={(filetypeGroup) => onFiltersChange({ ...filters, filetypeGroup })}
+        />
       </FilterGroup>
 
       {ENTITY_FILTERS.map(({ key, label, placeholder, title }) => {

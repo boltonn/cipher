@@ -4,6 +4,8 @@ import { isAxiosError } from "axios";
 import { toast } from "sonner";
 import type {
   Entity,
+  EntitySearchOptions,
+  EntityAttributeValues,
   EntityBreakdown,
   EntityCreatePayload,
   GroupCreatePayload,
@@ -28,7 +30,9 @@ import type {
   PaginatedEntitiesResponse,
   PaginatedEntityMatchesResponse,
   PaginatedEntityMatchGroupsResponse,
+  PaginatedEntitySourceFilesResponse,
   PaginatedMentionsResponse,
+  PaginatedLinkedSelectorsResponse,
   PaginatedRelatedEntitiesResponse,
   PaginatedRelationshipsResponse,
   PaginatedNameGroupFilesResponse,
@@ -56,7 +60,7 @@ export const entitiesService = {
     apiClient.get<PaginatedEntitiesResponse>(entitiesBaseURL, { params }).then((res) => res.data),
 
   // GET /entities/search takes plain (snake_case) query params, not a model.
-  search: (opts: { datasetIds: string[]; q?: string; selector?: string; limit?: number }) =>
+  search: (opts: EntitySearchOptions) =>
     apiClient
       .get<EntitySearchResult[]>(`${entitiesBaseURL}/search`, {
         params: {
@@ -64,6 +68,7 @@ export const entitiesService = {
           q: opts.q,
           selector: opts.selector,
           limit: opts.limit ?? 8,
+          excludeSelectors: opts.excludeSelectors,
         },
       })
       .then((res) => res.data),
@@ -140,7 +145,7 @@ export const entitiesService = {
 
   /** Names resolved to an entity, most mentions first, each flagged if it's a curated alias. */
   getStructure: (id: string) =>
-    apiClient.get<OrganizationStructure>(`${entitiesBaseURL}/${id}/structure`).then((res) => res.data),
+    apiClient.get<OrganizationStructure>(`/organizations/${id}/structure`).then((res) => res.data),
 
   getNames: (id: string) => apiClient.get<ResolvedName[]>(`${entitiesBaseURL}/${id}/names`).then((res) => res.data),
 
@@ -185,6 +190,10 @@ export const entitiesService = {
 
   /** Keep a provisional entity as a new canonical one (a person gets its own person page). */
   promote: (id: string) => apiClient.post<Entity>(`${entitiesBaseURL}/${id}/promote`).then((res) => res.data),
+
+  /** Take an auto-created entity apart as ambiguous: its mentions back to unresolved, suggestions kept. */
+  markAmbiguous: (id: string) =>
+    apiClient.post<{ names: string[] }>(`${entitiesBaseURL}/${id}/ambiguous`).then((res) => res.data),
 
   /** Bulk Verify -- keep each auto-created entity as a real one. */
   promoteBatch: (entityIds: string[]) =>
@@ -240,6 +249,11 @@ export const entitiesService = {
       })
       .then((res) => res.data),
 
+  getSources: (id: string, params: { limit: number; page: number }) =>
+    apiClient
+      .get<PaginatedEntitySourceFilesResponse>(`${entitiesBaseURL}/${id}/sources`, { params })
+      .then((res) => res.data),
+
   getRelationships: (
     id: string,
     params?: {
@@ -267,6 +281,7 @@ export const entitiesService = {
       direction?: TraversalDirection;
       relationshipType?: RelationshipType;
       entityType?: EntityType;
+      excludeEntityType?: EntityType;
       sort?: RelatedEntitySort;
       limit?: number;
       page?: number;
@@ -278,11 +293,17 @@ export const entitiesService = {
           direction: params?.direction ?? "both",
           relationshipType: params?.relationshipType,
           entityType: params?.entityType,
+          excludeEntityType: params?.excludeEntityType,
           sort: params?.sort ?? "weight",
           limit: params?.limit ?? 25,
           page: params?.page ?? 1,
         },
       })
+      .then((res) => res.data),
+
+  getSelectors: (id: string, params: { page: number; limit: number }) =>
+    apiClient
+      .get<PaginatedLinkedSelectorsResponse>(`${entitiesBaseURL}/${id}/selectors`, { params })
       .then((res) => res.data),
 
   getGraph: (
@@ -392,6 +413,10 @@ export const entitiesService = {
       }>(`${entitiesBaseURL}/matches/name-group/dismiss`, body)
       .then((res) => res.data),
 
+  // Every value the data gives the entity's attributes (date of birth, sex, ...), with conflicts.
+  getEntityAttributes: (entityId: string) =>
+    apiClient.get<EntityAttributeValues[]>(`${entitiesBaseURL}/${entityId}/attributes`).then((res) => res.data),
+
   // Merge proposals filed against one entity (empty unless it's a provisional stub).
   getEntityMergeCandidates: (entityId: string) =>
     apiClient.get<EntityMatch[]>(`${entitiesBaseURL}/${entityId}/merge-candidates`).then((res) => res.data),
@@ -406,6 +431,7 @@ export const mentionsService = {
     mentionedType?: string;
     selectorType?: string;
     normalizedValue?: string;
+    provenance?: MentionProvenance;
     limit?: number;
     page?: number;
   }) =>
@@ -443,6 +469,14 @@ export const mentionsService = {
     entityId?: string;
     /** count only mentions in files carrying none of these source tags */
     excludeSourceTags?: string[];
+    /** list the name groups marked ambiguous instead of the queue */
+    ambiguous?: boolean;
+    /** only name groups with at least this many mentions */
+    minMentions?: number;
+    /** only names found by any of these extractors */
+    extractors?: string[];
+    /** evidence (default), fileCount, mentionCount, or displayName */
+    sortBy?: "evidence" | "fileCount" | "mentionCount" | "displayName";
     limit?: number;
     page?: number;
   }) =>
@@ -467,6 +501,12 @@ export const mentionsService = {
       .get<PaginatedNameGroupFilesResponse>(`${mentionsBaseURL}/unresolved-names/files`, {
         params: { limit: 10, page: 1, ...params },
       })
+      .then((res) => res.data),
+
+  /** Mark a name group ambiguous (out of the queue, suggestions kept), or reopen it. */
+  setNameGroupAmbiguous: (payload: { datasetId: string; normalizedValue: string; isAmbiguous: boolean }) =>
+    apiClient
+      .post<{ isAmbiguous: boolean }>(`${mentionsBaseURL}/unresolved-names/ambiguous`, payload)
       .then((res) => res.data),
 
   dismissNameGroup: (payload: { datasetId: string; normalizedValue: string; fileIds?: string[] }) =>

@@ -1,17 +1,26 @@
 """Assembles the chat agent: instructions + tool registration."""
 
-import functools
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
 from loguru import logger
-from pydantic_ai import Agent, CallDeferred, ModelRetry, RunContext
-from pydantic_ai.capabilities import PrepareTools, ProcessHistory
+from pydantic_ai import Agent, RunContext, ToolFailed
+from pydantic_ai.capabilities import (
+    AbstractCapability,
+    CompactionThreshold,
+    NativeCompaction,
+    PrepareTools,
+    ProcessHistory,
+    RetryOnModelErrors,
+    ValidatedToolArgs,
+    WrapToolExecuteHandler,
+)
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ThinkingPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.tools import ToolDefinition, ToolPrepareFunc
 
+from cipher.api.agent.attachments import attachments_in, read_attachments
 from cipher.api.agent.deps import ChatDeps
 from cipher.api.agent.tools import (
     STOP_REPEATING,
@@ -20,10 +29,12 @@ from cipher.api.agent.tools import (
     describe_data,
     plan,
     propose,
+    read_attachment,
     read_entity,
     read_file,
     search_entity,
     search_events,
+    search_faces,
     search_files,
     search_graph,
     search_images,
@@ -43,6 +54,8 @@ in the files (most mail sent from one address, a home folder inside it), as what
 Grounding: for anything about the data, call a tool and answer only from what it \
 returns. If nothing relevant comes back, say so rather than guessing. Every tool \
 result is a citation the user can open -- never invent file names, people, or ids.
+
+Attachments: files the analyst attached to a message arrive inside <attachment> tags, numbered. They are not in the datasets: read them directly and quote them as "the attached file". A long one may show only its first part: read_attachment(number=N, start_offset=...) reads on, so read the rest before saying what it doesn't contain. Scanned pages come as OCR text, and as the page pictures when you can see images. Cite what you take from an attachment as [attachment N, page P] (the [Page P] marks in its text), or [attachment N] when it has no pages. To find what an attachment mentions in the data, search for its people, places and subjects; for an attached photo, search_faces(attachment=N) finds its people and search_images(attachment=N) look-alike pictures.
 
 Most data is NOT tagged and its people are NOT fully resolved, so text is your main evidence: \
 search it, read it, reason over it. Work like an analyst:
@@ -121,10 +134,13 @@ def _steering(deps: ChatDeps) -> str:
     return "\n".join(lines)
 
 
-# Tool results + this turn's reasoning: ~13k tokens at the ~2.3 chars/token measured on id-heavy JSON
-# (entity profiles). The local model's 24k window also holds ~6.5-7.5k of prompt + tool schemas and each
-# step's thinking (capped at 1k) + answer.
-_CONTEXT_BUDGET_CHARS = 30_000
+# Tool results + reasoning get the model's window minus what every request also holds: ~6.5-7.5k tokens of
+# prompt + tool schemas, and each step's thinking (capped at 1k) + answer. ~2.3 chars/token is measured on
+# id-heavy JSON (entity profiles). Gemma's 24k window leaves ~30k chars; Claude's 1M window never trims, and
+# NativeCompaction summarizes instead.
+_FIXED_TOKENS = 11_000
+_CHARS_PER_TOKEN = 2.3
+_CONTEXT_BUDGET_CHARS = 30_000  # a model whose window is unknown
 _KEPT_THINKING_STEPS = 2
 # Card-only citation fields: the model reasons over the passage and ids, not ranking scores or links.
 _UI_ONLY_KEYS = frozenset({"score", "chunkId", "filetypeGroup", "headingPath", "href", "openAll"})
@@ -147,12 +163,20 @@ def _compact(value: Any) -> Any:
     return out
 
 
-def fit_context(messages: list[ModelMessage]) -> list[ModelMessage]:
-    """Shrink what the model sees so a long tool loop stays inside a small model's context window.
+def _budget_chars(ctx: RunContext[ChatDeps] | None) -> int:
+    window = ctx.model.context_window if ctx is not None and ctx.model is not None else None
+    return int((window - _FIXED_TOKENS) * _CHARS_PER_TOKEN) if window else _CONTEXT_BUDGET_CHARS
+
+
+def fit_context(ctx: RunContext[ChatDeps], messages: list[ModelMessage]) -> list[ModelMessage]:
+    """Shrink what the model sees so a long tool loop stays inside the serving model's context window.
 
     Compacts every tool result, keeps only the latest steps' reasoning, then replaces the oldest tool
-    results with a stub until the rest fits. Citations already streamed to the user are untouched.
+    results with a stub until the rest fits the model's window. Citations already streamed to the user
+    are untouched. A stub rather than a compaction summary: the browser sends the whole conversation back
+    each turn, and a summary would mark everything before it as replaced.
     """
+    budget = _budget_chars(ctx)
     thinking_steps = [
         m for m in messages if isinstance(m, ModelResponse) and any(isinstance(p, ThinkingPart) for p in m.parts)
     ]
@@ -173,7 +197,7 @@ def fit_context(messages: list[ModelMessage]) -> list[ModelMessage]:
     total = sum(len(p.model_response_str()) for p in returns) + sum(len(p.content) for p in thinking)
     elided: set[int] = set()
     for part in returns[:-1]:
-        if total <= _CONTEXT_BUDGET_CHARS:
+        if total <= budget:
             break
         total -= len(part.model_response_str()) - len(_ELIDED)
         elided.add(id(part))
@@ -209,28 +233,56 @@ def _asked_this_step(ctx: RunContext[ChatDeps]) -> bool:
     )
 
 
-def _resilient[**P](tool: Callable[P, Awaitable[Any]]) -> Callable[P, Awaitable[Any]]:
-    """A tool that reports an unexpected failure to the model instead of ending the analyst's whole turn."""
+def _first_question_of_step(ctx: RunContext[ChatDeps], call: ToolCallPart) -> bool:
+    """Whether `call` is the step's first question to the analyst (a model sometimes asks the same thing twice)."""
+    step = next((m for m in reversed(ctx.messages) if isinstance(m, ModelResponse)), None)
+    first = (
+        next((p for p in step.parts if isinstance(p, ToolCallPart) and p.tool_name in _WAITS_FOR_ANALYST), None)
+        if step
+        else None
+    )
+    return first is None or first.tool_call_id == call.tool_call_id
 
-    @functools.wraps(tool)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
-        ctx = next((arg for arg in args if isinstance(arg, RunContext)), None)
-        if ctx is not None and tool.__name__ not in _WAITS_FOR_ANALYST and _asked_this_step(ctx):
+
+@dataclass
+class _ToolGuard(AbstractCapability[ChatDeps]):
+    """Around every chat tool: wait for the analyst, give back the DB session, report a crash as a failed result.
+
+    A tool called in the same step as a question to the analyst doesn't run. A crash becomes a failed result the
+    model can work around, instead of ending the analyst's whole turn.
+    """
+
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[ChatDeps],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: ValidatedToolArgs,
+        handler: WrapToolExecuteHandler,
+    ) -> Any:
+        if call.tool_name not in _WAITS_FOR_ANALYST and _asked_this_step(ctx):
             return {"note": "Not run: you asked the analyst in this same step. Wait for their answer."}
+        if call.tool_name in _WAITS_FOR_ANALYST and not _first_question_of_step(ctx, call):
+            return {"skipped": True, "note": "Not run: one question at a time; the analyst sees your first one."}
         try:
-            return await tool(*args, **kwargs)
-        except (ModelRetry, CallDeferred):
-            raise
-        except Exception as exc:  # noqa: BLE001 -- logged; the model answers from what it has
-            logger.exception(f"Chat tool {tool.__name__} failed")
-            return {
-                "note": f"{tool.__name__} failed ({type(exc).__name__}). Use another tool or answer from what you have."
-            }
+            return await handler(args)
         finally:
-            if ctx is not None:
-                await ctx.deps.release()
+            await ctx.deps.release()
 
-    return wrapper
+    async def on_tool_execute_error(
+        self,
+        ctx: RunContext[ChatDeps],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: ValidatedToolArgs,
+        error: Exception,
+    ) -> Any:
+        logger.opt(exception=error).error(f"Chat tool {call.tool_name} failed")
+        raise ToolFailed(
+            f"{call.tool_name} failed ({type(error).__name__}). Use another tool or answer from what you have."
+        ) from error
 
 
 async def _without_type_docs(ctx: RunContext[ChatDeps], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
@@ -318,6 +370,17 @@ async def _has_events(deps: ChatDeps) -> bool:
     return (await deps.contents())[1] > 0
 
 
+async def _with_attached_image(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
+    """Offer face search only for a chat with an attached image (tools are chosen before the history step runs)."""
+    attached = attachments_in(ctx.messages)
+    return tool_def if ctx.deps.face_model is not None and any(a.is_image for a in attached) else None
+
+
+async def _with_attachment(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
+    """Offer `read_attachment` only for a chat with an attached file."""
+    return tool_def if attachments_in(ctx.messages) else None
+
+
 def build_agent(*, filter_tools: bool = False) -> Agent[ChatDeps, str]:
     """Construct the chat agent.
 
@@ -333,12 +396,19 @@ def build_agent(*, filter_tools: bool = False) -> Agent[ChatDeps, str]:
         "openai-chat:gpt-4o-mini",
         deps_type=ChatDeps,
         defer_model_check=True,
-        # Smaller models occasionally return an empty turn or a bad tool arg; give them a few tries.
+        # Smaller models occasionally return a bad tool arg; give them a few tries.
         retries=3,
         capabilities=[
+            # Empty turns, overload, rate limits and dropped connections: ask the same model again.
+            RetryOnModelErrors(max_attempts=3),
+            ProcessHistory(processor=read_attachments),
             ProcessHistory(processor=explain_plan_answers),
             ProcessHistory(processor=fit_context),
+            # Long chats on a model that summarizes server-side (Claude 5.x): compact near the window's end.
+            CompactionThreshold(fraction=0.8),
+            NativeCompaction(),
             PrepareTools(_without_type_docs),
+            _ToolGuard(),
         ],
     )
 
@@ -359,13 +429,15 @@ def build_agent(*, filter_tools: bool = False) -> Agent[ChatDeps, str]:
     def register(
         tool: Callable[..., Awaitable[Any]], prepare: ToolPrepareFunc[ChatDeps] | None = None, **options: Any
     ) -> None:
-        agent.tool(sequential=True, prepare=_paused_for_check_in(prepare), **options)(_resilient(tool))
+        agent.tool(sequential=True, prepare=_paused_for_check_in(prepare), **options)(tool)
 
     register(describe_data)
     register(search_files)
     register(search_text, prepare=_unless_looping)
     register(search_events, prepare=_only_if(_has_events))
     register(search_images, prepare=_only_if(_has_images))
+    register(search_faces, prepare=_with_attached_image)
+    register(read_attachment, prepare=_with_attachment)
     register(timeline, prepare=_only_if(_has_email_or_events))
     register(plan, prepare=_guided_only)
     for tool in (search_entity, search_graph, ask_user, read_file):

@@ -15,10 +15,12 @@ from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.postgres import FileDatastoreDep, IdentityDocumentDatastoreDep
 from cipher.api.routes.files import get_accessible_file
 from cipher.api.utils import download_uri
+from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.orchestration.identity_document_checks import check_mrz
 from cipher.orchestration.identity_document_records import DocumentRecorder
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.identity.identity_document import (
+    DocumentConflict,
     IdentityDocumentCorrection,
     IdentityDocumentListParams,
     IdentityDocumentPublic,
@@ -47,6 +49,7 @@ async def list_identity_documents(
     datastore: IdentityDocumentDatastoreDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     person_id: Annotated[str | None, Query(alias="personId")] = None,
+    sha256: str | None = None,
     document_type: Annotated[IdentityDocumentType | None, Query(alias="documentType")] = None,
     is_rejected: Annotated[bool, Query(alias="isRejected")] = False,
     page: Annotated[int, Query(ge=1)] = 1,
@@ -56,6 +59,7 @@ async def list_identity_documents(
     params = IdentityDocumentListParams(
         dataset_ids=access.scope(dataset_ids),
         person_id=person_id,
+        sha256=sha256,
         document_type=document_type,
         is_rejected=is_rejected,
         limit=limit,
@@ -63,6 +67,20 @@ async def list_identity_documents(
     )
     found = await datastore.list_documents(params)
     return PaginatedResponse(total=found.total, page=page, limit=limit, data=found.items)
+
+
+@router.get("/conflicts", summary="People whose documents disagree", response_model=list[DocumentConflict])
+async def list_document_conflicts(
+    access: DatasetAccessDep,
+    datastore: IdentityDocumentDatastoreDep,
+    dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
+    person_id: Annotated[str | None, Query(alias="personId")] = None,
+) -> list[DocumentConflict]:
+    """Date of birth, sex or place of birth differs between a person's documents; those whose portraits show one face first.
+
+    Correct the document that is wrong and the person drops off the list.
+    """
+    return await datastore.conflicts(dataset_ids=access.scope(dataset_ids), person_id=person_id)
 
 
 @router.post("/check-mrz", summary="Check MRZ text and field values", response_model=MrzCheckResult)
@@ -82,10 +100,12 @@ async def identity_document_image(
     document: AccessibleDocumentDep,
     access: DatasetAccessDep,
     files: FileDatastoreDep,
+    datastore: IdentityDocumentDatastoreDep,
     max_dim: Annotated[int, Query(ge=64, le=4096, alias="max")] = 1600,
 ) -> Response:
-    """The image, or the PDF page the document is on, fitted to `max` pixels."""
-    from PIL import Image, ImageOps
+    """The image, or the PDF page the document is on, fitted to `max` pixels; turned upright by its portrait."""
+    from face.utils.align import landmarks_turn
+    from face.utils.detection import open_upright
 
     if document.file_id is None:
         raise HTTPException(status_code=404, detail="No file holds this document")
@@ -102,7 +122,10 @@ async def identity_document_image(
         finally:
             pdf.close()
     else:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+        image = open_upright(data)
+        portrait = await datastore.session.get(FaceTable, document.face_id) if document.face_id else None
+        if portrait and (turn := landmarks_turn(portrait.landmarks or [], width=image.width, height=image.height)):
+            image = image.rotate(turn, expand=True)
         image.thumbnail((max_dim, max_dim))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=88)

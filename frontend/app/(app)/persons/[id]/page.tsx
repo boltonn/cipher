@@ -2,6 +2,8 @@
 
 import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Pagination } from "@/components/pagination";
+import { PREVIEW_PAGE_SIZE } from "@/hooks/use-client-page";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
 import { Badge } from "@/components/ui/badge";
@@ -16,33 +18,42 @@ import {
 import { CommentSection } from "@/features/comments/components/comment-section";
 import { AddConnectionDialog } from "@/features/entities/components/add-connection-dialog";
 import { AttachSelectorDialog } from "@/features/entities/components/attach-selector-dialog";
-import { EntityGraph } from "@/features/entities/components/entity-graph";
 import { EntityMergePanel } from "@/features/entities/components/entity-merge-list";
 import { EntityNamesPanel } from "@/features/entities/components/entity-names-panel";
 import { EntitySelectorProposals } from "@/features/entities/components/entity-selector-proposals";
 import { EntitySelectors } from "@/features/entities/components/entity-selectors";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { PersonIdentityDocuments } from "@/features/identity-documents/components/person-identity-documents";
+import { AttributeField } from "@/features/entities/components/entity-attribute-values";
+import { entityAttributesKey, useEntityAttributes } from "@/features/entities/hooks/use-entity-attributes";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { BirthDateMatchNotice } from "@/features/persons/components/birth-date-match-notice";
 import { Section } from "@/features/entities/components/section";
-import { useEntityProfile } from "@/features/entities/hooks/use-entities";
+import { EntitySourcesSection, useEntitySourceTotal } from "@/features/entities/components/entity-sources";
+import { useEntityProfile, useEntityRelatedPage, useEntitySelectorsPage } from "@/features/entities/hooks/use-entities";
 import { FAMILY_ROLE_INVERSE } from "@/features/entities/types";
 import { PersonEventsSection } from "@/features/events/components/person-events-section";
 import { EAGER_FACE_COUNT, FaceCard } from "@/features/faces/components/face-card";
 import { FaceSelectionBar } from "@/features/faces/components/face-selection-bar";
 import { useUnassignFaces } from "@/features/faces/hooks/use-assign-face";
 import { useGridSelection } from "@/hooks/use-grid-selection";
-import { usePersonFaces } from "@/features/faces/hooks/use-person-faces";
+import { PERSON_FACES_PAGE_SIZE, usePersonFaces } from "@/features/faces/hooks/use-person-faces";
 import { useRejectFaces } from "@/features/faces/hooks/use-reject-faces";
 import { ImageViewerDialog } from "@/features/images/components/image-viewer-dialog";
 import { FacePublic } from "@/features/faces/types";
-import type { PersonSourceType } from "@/features/persons/types";
+import type { Person, PersonSourceType, PersonUpdate, SexType } from "@/features/persons/types";
 import { EditPersonDialog } from "@/features/persons/components/edit-person-dialog";
 import { MergePersonDialog } from "@/features/persons/components/merge-person-dialog";
 import { PersonExamplesGallery } from "@/features/persons/components/person-examples-gallery";
-import { useDeletePerson, usePerson, usePersonRepresentativeFaces } from "@/features/persons/hooks/use-persons";
+import {
+  useDeletePerson,
+  usePerson,
+  usePersonRepresentativeFaces,
+  useUpdatePerson,
+} from "@/features/persons/hooks/use-persons";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   BadgeCheck,
-  Cake,
   Ellipsis,
   FileText,
   Fingerprint,
@@ -53,7 +64,6 @@ import {
   Pencil,
   Plus,
   ScanFace,
-  Search,
   Share2,
   Tags,
   Trash2,
@@ -61,12 +71,64 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useMemo, useState } from "react";
-import { humanize, formatCalendarDate } from "@/lib/utils";
+import { humanize } from "@/lib/utils";
 
 const SOURCE_LABELS: Record<PersonSourceType, string> = {
   manual: "Added manually",
   faceClustering: "From face clustering",
 };
+
+/** Connection chips wrap several to a line, so a page holds a few lines of them. */
+const CONNECTIONS_PAGE_SIZE = 12;
+
+/** Aliases shown before "+N more". */
+const ALIAS_PREVIEW = 4;
+
+/** A person's other names as chips: the first few, the rest behind "+N more". */
+function AliasChips({ aliases }: { aliases: string[] }) {
+  const chip = "h-6 border-border bg-muted/40 px-2 text-xs font-normal text-foreground";
+  const rest = aliases.slice(ALIAS_PREVIEW);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Also known as</span>
+      {aliases.slice(0, ALIAS_PREVIEW).map((alias) => (
+        <Badge key={alias} variant="outline" className={chip}>
+          {alias}
+        </Badge>
+      ))}
+      {rest.length > 0 && (
+        <Popover>
+          <PopoverTrigger className="h-6 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground">
+            +{rest.length} more
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-80">
+            <div className="flex flex-wrap gap-1.5">
+              {rest.map((alias) => (
+                <Badge key={alias} variant="outline" className={chip}>
+                  {alias}
+                </Badge>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+/** The person update that stores (or, for a stored nationality, removes) one value found in the data. */
+function attributeUpdate(person: Person, attribute: string, value: string): PersonUpdate {
+  if (attribute === "sex") return { sex: value as SexType };
+  if (attribute === "place_of_birth") return { placeOfBirth: value };
+  if (attribute === "nationality") {
+    return {
+      nationalities: person.nationalities.includes(value)
+        ? person.nationalities.filter((code) => code !== value)
+        : [...person.nationalities, value],
+    };
+  }
+  return { dateOfBirth: value };
+}
 
 export default function PersonDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -75,25 +137,25 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
   const { data: person, isPending } = usePerson(id);
   const { data: representativeFaces, isPending: repPending } = usePersonRepresentativeFaces(id);
   const { data: profile } = useEntityProfile(id);
-  const {
-    data: facesData,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isPending: facesPending,
-  } = usePersonFaces(id);
+  const { data: attributes } = useEntityAttributes(id);
+  const sourceTotal = useEntitySourceTotal(id);
+  const [facePage, setFacePage] = useState(1);
+  const { data: facesData, isPending: facesPending, isFetching: facesFetching } = usePersonFaces(id, facePage);
 
   const deletePerson = useDeletePerson(() => router.replace("/persons"));
+  const updatePerson = useUpdatePerson(id);
+  const queryClient = useQueryClient();
 
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isMergeOpen, setIsMergeOpen] = useState(false);
+  const [mergeSourceId, setMergeSourceId] = useState<string | undefined>();
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isAddSelectorOpen, setIsAddSelectorOpen] = useState(false);
   const [isAddConnectionOpen, setIsAddConnectionOpen] = useState(false);
-  const [showConnGraph, setShowConnGraph] = useState(true);
   const [selectedFace, setSelectedFace] = useState<FacePublic | null>(null);
 
-  const recentFaces = useMemo(() => facesData?.pages.flatMap((p) => p.data) ?? [], [facesData]);
+  const recentFaces = useMemo(() => facesData?.data ?? [], [facesData]);
+  const faceTotal = facesData?.total ?? 0;
   const selectedIndex = selectedFace ? recentFaces.findIndex((f) => f.id === selectedFace.id) : -1;
 
   const faceSelection = useGridSelection();
@@ -101,8 +163,22 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
   const rejectFaces = useRejectFaces();
   const recentFaceIds = useMemo(() => recentFaces.map((f) => f.id), [recentFaces]);
 
-  const selectors = profile?.selectors ?? [];
-  const related = profile?.relatedEntities ?? [];
+  const [selectorPage, setSelectorPage] = useState(1);
+  const { data: selectorsData, isFetching: selectorsFetching } = useEntitySelectorsPage(
+    id,
+    selectorPage,
+    PREVIEW_PAGE_SIZE
+  );
+  const selectors = selectorsData?.data ?? [];
+  const selectorTotal = selectorsData?.total ?? 0;
+  const [connectionPage, setConnectionPage] = useState(1);
+  const { data: connectionsData, isFetching: connectionsFetching } = useEntityRelatedPage(id, {
+    page: connectionPage,
+    limit: CONNECTIONS_PAGE_SIZE,
+    excludeEntityType: "selector",
+  });
+  const related = connectionsData?.data ?? [];
+  const connectionTotal = connectionsData?.total ?? 0;
   const fileCount = profile?.fileCount ?? 0;
 
   if (isPending || !person) {
@@ -110,7 +186,10 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
   }
 
   const displayName = person.name || "Unnamed person";
-  const searchHref = `/search/text?entityId=${id}`;
+  const textSearchHref =
+    (profile?.mentionCounts.text ?? 0) + (profile?.mentionCounts.pattern ?? 0) > 0
+      ? `/search/text?entityId=${id}`
+      : null;
 
   const stats: {
     label: string;
@@ -120,25 +199,25 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
   }[] = [
     {
       label: "Faces",
-      value: recentFaces.length,
+      value: faceTotal,
       href: "#faces",
       Icon: ScanFace,
     },
     {
-      label: "Files",
-      value: fileCount,
-      href: searchHref,
+      label: "Sources",
+      value: sourceTotal ?? fileCount,
+      href: "#sources",
       Icon: FileText,
     },
     {
       label: "Selectors",
-      value: selectors.length,
+      value: selectorTotal,
       href: "#selectors",
       Icon: Fingerprint,
     },
     {
       label: "Connections",
-      value: related.length,
+      value: connectionTotal,
       href: "#connections",
       Icon: Network,
     },
@@ -150,15 +229,15 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
         eyebrow="Person"
         value={
           fileCount
-            ? `${recentFaces.length} faces · named in ${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`
-            : `${recentFaces.length} faces`
+            ? `${faceTotal.toLocaleString()} faces · named in ${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`
+            : `${faceTotal.toLocaleString()} faces`
         }
         actions={
           <>
             <Button asChild variant="outline" className="h-9 gap-2 text-xs">
-              <Link href={searchHref}>
-                <Search size={14} />
-                Find in text
+              <Link href="#sources">
+                <FileText size={14} />
+                Sources
               </Link>
             </Button>
             <Button variant="outline" onClick={() => setIsEditOpen(true)} className="h-9 gap-2 text-xs">
@@ -203,25 +282,45 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
                 <h1 className="text-2xl font-bold leading-tight text-foreground [overflow-wrap:anywhere]">
                   {displayName}
                 </h1>
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {person.isVerified && (
                     <Badge className="h-6 gap-1.5 border-none bg-primary/10 px-2.5 text-xs text-primary">
                       <BadgeCheck size={14} /> Verified
                     </Badge>
                   )}
-                  {person.sex && <span className="capitalize">{person.sex}</span>}
-                  {person.dateOfBirth && (
-                    <span className="flex items-center gap-1.5">
-                      <Cake size={14} />
-                      {formatCalendarDate(person.dateOfBirth)}
-                    </span>
-                  )}
                   <span>{SOURCE_LABELS[person.source]}</span>
                 </div>
-                {person.aliases.length > 0 && (
-                  <p className="mt-1.5 text-sm text-muted-foreground">Also known as {person.aliases.join(", ")}</p>
-                )}
               </div>
+
+              {person.aliases.length > 0 && <AliasChips aliases={person.aliases} />}
+
+              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4">
+                {(
+                  [
+                    ["Sex", "sex", person.sex ? [person.sex] : []],
+                    ["Date of birth", "date_of_birth", person.dateOfBirth ? [person.dateOfBirth] : []],
+                    ["Place of birth", "place_of_birth", person.placeOfBirth ? [person.placeOfBirth] : []],
+                    ["Nationality", "nationality", person.nationalities],
+                  ] as const
+                ).map(([label, name, stored]) => (
+                  <AttributeField
+                    key={name}
+                    label={label}
+                    name={name}
+                    stored={[...stored]}
+                    attribute={attributes?.find((a) => a.attribute === name)}
+                    isSaving={updatePerson.isPending}
+                    onUse={(attribute, value) =>
+                      updatePerson.mutate(attributeUpdate(person, attribute, value), {
+                        onSuccess: () => {
+                          queryClient.invalidateQueries({ queryKey: entityAttributesKey(id) });
+                          queryClient.invalidateQueries({ queryKey: ["identity-documents"] });
+                        },
+                      })
+                    }
+                  />
+                ))}
+              </dl>
 
               {person.notes && <p className="text-sm leading-relaxed text-foreground">{person.notes}</p>}
 
@@ -277,6 +376,13 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
         {/* Stacked sections */}
         <div className="mt-8 flex flex-col gap-10">
           {profile && <EntityMergePanel entity={profile.entity} />}
+          <BirthDateMatchNotice
+            personId={id}
+            onReview={(otherId) => {
+              setMergeSourceId(otherId);
+              setIsMergeOpen(true);
+            }}
+          />
           <EntitySelectorProposals entityId={id} entityName={displayName} />
 
           <Section
@@ -298,19 +404,28 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
             <EntitySelectors
               entityId={id}
               selectors={selectors}
-              selectorMentions={profile?.selectorMentions ?? []}
+              selectorMentions={selectorsData?.selectorMentions ?? []}
               showMentionPreviews={false}
+            />
+            <Pagination
+              variant="compact"
+              showRange
+              currentPage={selectorPage}
+              totalItems={selectorTotal}
+              itemsPerPage={PREVIEW_PAGE_SIZE}
+              onPageChange={setSelectorPage}
+              isLoading={selectorsFetching}
+              className="mt-2 pb-0"
             />
           </Section>
 
           <PersonIdentityDocuments personId={id} />
-
           <Section id="faces" title="Faces" icon={<ScanFace size={14} className="text-primary" />}>
             {facesPending ? (
               <Loader2 size={16} className="animate-spin text-muted-foreground" />
             ) : recentFaces.length ? (
               <>
-                <div className="grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-6">
+                <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
                   {recentFaces.map((face, index) => (
                     <FaceCard
                       key={face.id}
@@ -331,19 +446,16 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
                   onUnassign={unassignFaces.mutate}
                   isUnassigning={unassignFaces.isPending}
                 />
-                {hasNextPage && (
-                  <div className="mt-4 flex justify-center">
-                    <Button
-                      variant="ghost"
-                      onClick={() => fetchNextPage()}
-                      disabled={isFetchingNextPage}
-                      className="text-xs text-primary"
-                    >
-                      {isFetchingNextPage && <Loader2 size={12} className="mr-2 animate-spin" />}
-                      Load more
-                    </Button>
-                  </div>
-                )}
+                <Pagination
+                  variant="compact"
+                  showRange
+                  currentPage={facePage}
+                  totalItems={faceTotal}
+                  itemsPerPage={PERSON_FACES_PAGE_SIZE}
+                  onPageChange={setFacePage}
+                  isLoading={facesFetching}
+                  className="mt-3 pb-0"
+                />
               </>
             ) : (
               <p className="text-[11px] italic text-muted-foreground">No faces assigned to this person yet.</p>
@@ -351,6 +463,8 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
           </Section>
 
           <PersonEventsSection entityId={id} />
+
+          <EntitySourcesSection entityId={id} from={`/persons/${id}`} textSearchHref={textSearchHref} />
 
           <Section
             id="connections"
@@ -360,15 +474,6 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
               <div className="flex items-center gap-1">
                 {related.length > 0 && (
                   <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setShowConnGraph((v) => !v)}
-                      className="h-7 gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary"
-                    >
-                      <Network size={13} />
-                      {showConnGraph ? "Hide graph" : "Show graph"}
-                    </Button>
                     <Button
                       asChild
                       variant="ghost"
@@ -423,7 +528,16 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
                     );
                   })}
                 </ul>
-                {showConnGraph && <EntityGraph focusEntityId={id} depth={2} compact />}
+                <Pagination
+                  variant="compact"
+                  showRange
+                  currentPage={connectionPage}
+                  totalItems={connectionTotal}
+                  itemsPerPage={CONNECTIONS_PAGE_SIZE}
+                  onPageChange={setConnectionPage}
+                  isLoading={connectionsFetching}
+                  className="-mt-2 pb-0"
+                />
               </>
             ) : (
               <p className="text-[11px] italic text-muted-foreground">
@@ -457,9 +571,9 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
         description={
           <>
             This permanently deletes <strong className="text-foreground">{displayName}</strong> and their entry in the
-            knowledge graph. Their {recentFaces.length.toLocaleString()} face
-            {recentFaces.length === 1 ? "" : "s"} are unlinked, not deleted, and can be reassigned to someone else;
-            mentions naming them become unresolved. Their {(profile?.relatedTotal ?? 0).toLocaleString()} relationship
+            knowledge graph. Their {faceTotal.toLocaleString()} face
+            {faceTotal === 1 ? "" : "s"} are unlinked, not deleted, and can be reassigned to someone else; mentions
+            naming them become unresolved. Their {(profile?.relatedTotal ?? 0).toLocaleString()} relationship
             {(profile?.relatedTotal ?? 0) === 1 ? "" : "s"}, pending face/resolution matches, and comments are deleted
             outright. This can&apos;t be undone.
           </>
@@ -472,7 +586,11 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
       <MergePersonDialog
         person={person}
         isOpen={isMergeOpen}
-        onOpenChange={setIsMergeOpen}
+        initialSourceId={mergeSourceId}
+        onOpenChange={(open) => {
+          setIsMergeOpen(open);
+          if (!open) setMergeSourceId(undefined);
+        }}
         onMerged={(keptId) => {
           if (keptId !== id) router.replace(`/persons/${keptId}`);
         }}

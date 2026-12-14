@@ -45,7 +45,9 @@ class ChatCitation(BaseModel):
     sent_from: str | None = Field(default=None, description="Email-only: sender, 'Name <address>'")
     sent_to: list[str] | None = Field(default=None, description="Email-only: to / cc recipients")
     date_sent: datetime | None = Field(default=None, description="Email-only: when it was sent")
-    count: int | None = Field(default=None, description="For a counted party (search_graph over a period): its email count")
+    count: int | None = Field(
+        default=None, description="For a counted party (search_graph over a period): its email count"
+    )
 
     # Record citations (kind in {person, dataset, entity}).
     target_id: str | None = Field(default=None, description="Id of the linked record")
@@ -73,3 +75,20 @@ class RelevanceJudgments(BaseModel):
 
     relevant: list[JudgedSource] = Field(default_factory=list, max_length=100)
     not_relevant: list[JudgedSource] = Field(default_factory=list, max_length=100)
+
+
+class AttachmentReading(BaseModel):
+    """What chat reads from an attached file, shown on its chip before the message is sent."""
+
+    name: str = Field(description="The file's name")
+    filetype: str = Field(description="Its filetype, as filetyper names it (pdf, docx, eml, xlsx, jpeg, ...)")
+    filetype_group: str = Field(description="Its filetype group (document, email, table, image, archive, ...)")
+    char_count: int = Field(default=0, description="Characters of text read from it, OCR included")
+    chars_up_front: int = Field(description="Characters the model gets with the message; it reads the rest in parts")
+    page_count: int | None = Field(default=None, description="Pages (PDF) or frames (multi-page image), when paged")
+    scanned_page_count: int = Field(default=0, description="Pages that are pictures of text, read by OCR")
+    is_readable: bool = Field(default=True, description="False when no text or picture could be read from it")
+    is_dataset_sized: bool = Field(
+        default=False, description="Too long to read well in a chat: better added as a dataset"
+    )
+    note: str | None = Field(default=None, description="Why something wasn't read (unreadable file, OCR unavailable)")

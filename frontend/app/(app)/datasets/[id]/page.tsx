@@ -16,7 +16,7 @@ import { DatasetDialog } from "@/features/datasets/components/dataset-dialog";
 import { DatasetBriefCard } from "@/features/global-search/components/dataset-brief-card";
 import { useRunSearch } from "@/features/global-search/api";
 import { EMPTY_FILTERS } from "@/features/global-search/hooks/use-search-actions";
-import { EnrichmentPipeline } from "@/features/datasets/components/enrichment-pipeline";
+import { ProcessingSummary } from "@/features/datasets/components/processing-summary";
 import { FiletypeBreakdownList } from "@/features/datasets/components/filetype-breakdown-list";
 import { LoadHistogramChart } from "@/features/datasets/components/load-histogram-chart";
 import { DatasetEntityBreakdown } from "@/features/entities/components/dataset-entity-breakdown";
@@ -211,7 +211,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
         />
       </div>
 
-      <EnrichmentPipeline datasetId={id} />
+      <ProcessingSummary datasetId={id} />
 
       {isAdmin && (
         <>

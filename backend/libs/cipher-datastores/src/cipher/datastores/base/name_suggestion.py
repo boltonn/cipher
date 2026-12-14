@@ -62,6 +62,35 @@ def suggestion_lookups(rows: list[dict]) -> tuple[list[str], list[str], list[str
     return names, file_ids, entity_ids
 
 
+def rows_for_units(rows: list[dict], *, guesses: Guesses, unit_ids: set[str] | None) -> list[dict]:
+    """Drop rows `assemble_suggestions` would filter out for `unit_ids`, before the per-row lookups.
+
+    Keeps at least what it keeps: a name pair whose organization end is (or is guessed to be) a unit,
+    the pairs of a name proposed as a sub-unit of one, or (`unit_ids=None`) pairs with no organization yet.
+    """
+    targets: dict[tuple, set[str]] = defaultdict(set)
+    for r in rows:
+        key = (r["dataset_id"], r["t_type"], r["t_nv"])
+        if r["t_eid"]:
+            targets[key].add(r["t_eid"])
+        if guess := guesses.get((r["dataset_id"], r["t_nv"], r["t_type"])):
+            targets[key].add(guess[0].id)
+    if unit_ids is None:
+        return [r for r in rows if not targets[(r["dataset_id"], r["t_type"], r["t_nv"])]]
+    in_scope = {key for key, ids in targets.items() if ids & unit_ids}
+    sub_unit_names = {
+        (r["dataset_id"], r["s_nv"])
+        for r in rows
+        if r["relationship_type"] == RelationshipType.SUB_ORG_OF.name
+        and (r["dataset_id"], r["t_type"], r["t_nv"]) in in_scope
+    }
+    return [
+        r
+        for r in rows
+        if (r["dataset_id"], r["t_type"], r["t_nv"]) in in_scope or (r["dataset_id"], r["t_nv"]) in sub_unit_names
+    ]
+
+
 def assemble_suggestions(
     *,
     rows: list[dict],

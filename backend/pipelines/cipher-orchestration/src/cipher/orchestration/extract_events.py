@@ -26,7 +26,14 @@ that still goes to the LLM, so what the gate misses can be measured
 labels for training a faster first pass later.
 
 Re-runnable: a file with a completed EVENT_EXTRACTION row is skipped until
-`reset-events` clears it (which drops both `ics` and `llm` rows).
+`reset-events` clears it (which drops both `ics` and `llm` rows, keeping manual,
+verified and added-to-graph events).
+
+Extracted events are **not graph nodes**. Most are orders, deliveries and
+bookings; an analyst adds the ones worth following (**Add to graph**,
+`POST /events/{id}/graph`), which makes an `event` entity with the event's id
+joined to its resolved participants by `participant_in`. Nothing here creates
+one (docs/entities.md §5).
 """
 
 import asyncio
@@ -818,7 +825,7 @@ async def queue_text_event_extraction_enrichments(
 async def extract_text_events_workflow(
     session: "AsyncSession",
     dataset_id: str,
-    batch_size: int = 20,
+    batch_size: int | None = None,
     model: str | None = None,
     filetype_groups: tuple[str, ...] = TEXT_EVENT_GROUPS_EMAIL,
     concurrency: int = 8,
@@ -829,8 +836,10 @@ async def extract_text_events_workflow(
     relative dates ("next Friday") resolve; events are deduped against every
     existing row in the dataset (`.ics` included). `concurrency` LLM calls are in
     flight at once so the server can batch them; writes stay serial. Each file
-    read is tagged `event` positive or negative (see `tag_event_files`).
+    read is tagged `event` positive or negative (see `tag_event_files`). Files are claimed
+    `batch_size` at a time (default four per LLM call in flight, so one slow file holds back little).
     """
+    batch_size = batch_size or concurrency * 4
     from pyprompt import PromptRunner, Settings
 
     await queue_text_event_extraction_enrichments(

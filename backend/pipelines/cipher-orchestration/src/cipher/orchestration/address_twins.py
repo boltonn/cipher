@@ -13,8 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories._merge import fold_entity
-from cipher.names import compare_names, fold, is_role_address, parse_name
-from cipher.names.compare import Level
+from cipher.names import fold, is_role_address, parse_name, same_person
 
 _OWNERS_SQL = """
 SELECT s.id AS address_id, s.display_name AS address, o.id, o.display_name, o.is_verified, o.is_provisional,
@@ -25,16 +24,6 @@ JOIN selector sel ON sel.entity_id = s.id AND sel.selector_type = 'EMAIL'
 JOIN entity o ON o.id = r.src_entity_id AND o.entity_type = 'PERSON'
 WHERE r.dataset_id = :ds AND r.relationship_type = 'HAS_SELECTOR'
 """
-
-
-def same_person(a: str, b: str, *, surname_words: frozenset[str] = frozenset()) -> bool:
-    """Names that can be one person: nothing differs and the surnames agree (`Greg W` ~ `Greg Wexley`)."""
-    c = compare_names(a, b, surname_words=surname_words)
-    return (
-        c.level >= Level.MODERATE
-        and c.components.get("given") != "differ"
-        and c.components.get("surname") not in ("differ", "unknown")
-    )
 
 
 async def merge_address_twins(session: AsyncSession, dataset_id: str) -> int:

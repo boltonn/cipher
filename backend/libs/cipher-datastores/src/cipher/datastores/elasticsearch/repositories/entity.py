@@ -47,6 +47,7 @@ from cipher.schemas.graph.entity import (
     EntitySummary,
     MergeSuggestion,
     PaginatedEntitiesResponse,
+    PaginatedLinkedSelectorsResponse,
     PaginatedRelatedEntitiesResponse,
     RelatedEntity,
     RelatedEntitySearchParameters,
@@ -80,7 +81,6 @@ ENTITIES = IndexSpec(
                 "selector_value": KEYWORD,
                 "selector_dataset_id": KEYWORD,
                 "country": KEYWORD,
-                "category": KEYWORD,
                 "date_of_birth": {"type": "date"},
                 "relationship_count": {"type": "integer"},
                 "pending_match_count": {"type": "integer"},
@@ -93,6 +93,7 @@ ENTITIES = IndexSpec(
                         "mention_count": {"type": "integer"},
                         "file_count": {"type": "integer"},
                         "is_correspondent": {"type": "boolean"},
+                        "extractors": KEYWORD,
                     },
                 },
             }
@@ -104,7 +105,7 @@ _ROWS = """
 SELECT e.*, NOT e.is_provisional AS is_canonical,
        s.selector_type, s.selector_subtype, s.normalized_value AS selector_value,
        s.dataset_id AS selector_dataset_id, lower(coalesce(o.country, l.country)) AS country,
-       lower(o.category) AS category, p.date_of_birth
+       p.date_of_birth
 FROM entity e
 LEFT JOIN selector s ON s.entity_id = e.id
 LEFT JOIN organization o ON o.entity_id = e.id
@@ -115,7 +116,8 @@ WHERE e.id = ANY(:ids)
 _EVIDENCE = """
 SELECT m.entity_id, m.dataset_id, coalesce(f.source_tags, '[]'::jsonb) AS source_tags,
        count(*) AS mention_count, count(DISTINCT m.file_id) AS file_count,
-       coalesce(bool_or(m.field_path LIKE 'header.%'), false) AS is_correspondent
+       coalesce(bool_or(m.field_path LIKE 'header.%'), false) AS is_correspondent,
+       coalesce(array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL), '{}') AS extractors
 FROM mention m LEFT JOIN file f ON f.id = m.file_id
 WHERE m.entity_id = ANY(:ids)
 GROUP BY 1, 2, 3
@@ -138,7 +140,10 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
     evidence: dict[str, list[dict]] = {}
     for row in (await session.execute(text(_EVIDENCE), {"ids": ids})).mappings():
         evidence.setdefault(row["entity_id"], []).append(
-            {k: row[k] for k in ("dataset_id", "source_tags", "mention_count", "file_count", "is_correspondent")}
+            {
+                k: row[k]
+                for k in ("dataset_id", "source_tags", "mention_count", "file_count", "is_correspondent", "extractors")
+            }
         )
     relationships = dict((await session.execute(text(_RELATIONSHIPS), {"ids": ids})).all())
     pending = dict((await session.execute(text(_PENDING), {"ids": ids})).all())
@@ -160,7 +165,6 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                     selector_value=row["selector_value"],
                     selector_dataset_id=row["selector_dataset_id"],
                     country=row["country"],
-                    category=row["category"],
                     date_of_birth=row["date_of_birth"].isoformat() if row["date_of_birth"] else None,
                     relationship_count=relationships.get(entity.id, 0),
                     pending_match_count=pending.get(entity.id, 0),
@@ -280,7 +284,6 @@ class ElasticsearchEntityRepository(EntityRepository):
         filters += [*term("is_verified", request.is_verified), *terms("tags", request.tags)]
         filters += [*term("selector_type", request.selector_type), *term("selector_subtype", request.selector_subtype)]
         filters += [*term("search.country", request.country and request.country.lower())]
-        filters += [*term("search.category", request.category and request.category.lower())]
         if request.provisional is not None:
             filters.append({"term": {"search.is_canonical": not request.provisional}})
         must_not = [{"term": {"entity_type": EntityType.SELECTOR.value}}] if request.provisional else []
@@ -296,6 +299,32 @@ class ElasticsearchEntityRepository(EntityRepository):
                     }
                 }
             )
+        if request.min_mentions and request.min_mentions > 1:
+            # evidence rows are per dataset and source tags: an entity qualifies on one row reaching it
+            evidence = bool_query(
+                filters=[
+                    *terms("search.evidence.dataset_id", request.dataset_ids),
+                    {"range": {"search.evidence.mention_count": {"gte": request.min_mentions}}},
+                ],
+                must_not=terms("search.evidence.source_tags", request.exclude_source_tags),
+            )
+            filters.append({"nested": {"path": "search.evidence", "query": evidence}})
+        if request.extractors:
+            found_by = bool_query(
+                filters=[
+                    *terms("search.evidence.dataset_id", request.dataset_ids),
+                    *terms("search.evidence.extractors", request.extractors),
+                ]
+            )
+            filters.append({"nested": {"path": "search.evidence", "query": found_by}})
+        links: list[tuple[str, str]] = []
+        if request.is_top_level is not None or request.entity_type == EntityType.ORGANIZATION:
+            from cipher.datastores.elasticsearch.repositories.organization import sub_org_links
+
+            links = await sub_org_links(self.client, dataset_ids=request.dataset_ids)
+        if request.is_top_level is not None:
+            units = {"ids": {"values": sorted({child for child, _ in links})}}
+            (must_not if request.is_top_level else filters).append(units)
         must = [_name_query(request.query)] if request.query else []
         direction = "desc" if request.sort_order == SortOrder.DESC else "asc"
         nested = {
@@ -305,7 +334,7 @@ class ElasticsearchEntityRepository(EntityRepository):
         sort_by = request.sort_by
         if sort_by == EntitySortField.RELEVANCE and request.query:
             sort = [{"search.is_canonical": "desc"}, "_score", {"search.name_key": "asc"}]
-        elif sort_by in (EntitySortField.MENTION_COUNT, EntitySortField.EVIDENCE):
+        elif sort_by in (EntitySortField.MENTION_COUNT, EntitySortField.FILE_COUNT, EntitySortField.EVIDENCE):
             sort = [
                 {
                     "search.evidence.is_correspondent": {
@@ -334,6 +363,8 @@ class ElasticsearchEntityRepository(EntityRepository):
             ]
             if sort_by == EntitySortField.MENTION_COUNT:
                 sort = [sort[2]]
+            elif sort_by == EntitySortField.FILE_COUNT:
+                sort = sort[1:]
             sort.append({"search.name_key": "asc"})
         else:
             column = {
@@ -351,6 +382,9 @@ class ElasticsearchEntityRepository(EntityRepository):
         )
         hits = response["hits"]["hits"]
         suggestions = await self._merge_suggestions([h["_id"] for h in hits]) if request.provisional else {}
+        sub_units: dict[str, set[str]] = {}
+        for child, parent in links:
+            sub_units.setdefault(parent, set()).add(child)
         data = []
         for hit in hits:
             search = hit["_source"]["search"]
@@ -360,6 +394,7 @@ class ElasticsearchEntityRepository(EntityRepository):
                     **_evidence_counts(search["evidence"], request.dataset_ids, request.exclude_source_tags),
                     relationship_count=search["relationship_count"],
                     pending_match_count=search["pending_match_count"],
+                    sub_unit_count=len(sub_units.get(hit["_id"], ())),
                     merge_suggestions=suggestions.get(hit["_id"], []),
                 )
             )
@@ -404,12 +439,19 @@ class ElasticsearchEntityRepository(EntityRepository):
 
     @override
     async def search_by_name(
-        self, *, dataset_id: str | None, query: str, limit: int = 10, entity_type: EntityType | None = None
+        self,
+        *,
+        dataset_id: str | None,
+        query: str,
+        limit: int = 10,
+        entity_type: EntityType | None = None,
+        exclude_selectors: bool = False,
     ) -> list[EntitySearchResult]:
         filters = [*term("search.dataset_ids", dataset_id), *term("entity_type", entity_type)]
+        must_not = term("entity_type", EntityType.SELECTOR) if exclude_selectors else None
         response = await self.client.search(
             index=self.index,
-            query=bool_query(must=[_name_query(query)], filters=filters),
+            query=bool_query(must=[_name_query(query)], filters=filters, must_not=must_not),
             sort=[{"search.is_canonical": "desc"}, "_score", {"search.name_key": "asc"}],
             size=limit,
             track_scores=True,
@@ -542,6 +584,22 @@ class ElasticsearchEntityRepository(EntityRepository):
             face_ids=face_ids,
         )
 
+    async def list_selectors(self, entity_id: str, *, page: int, limit: int) -> PaginatedLinkedSelectorsResponse:
+        """One page of the selectors linked to an entity, by name, with each one's usage counts."""
+        found = await self.list_related(
+            entity_id,
+            RelatedEntitySearchParameters(
+                entity_type=EntityType.SELECTOR, sort=RelatedEntitySort.NAME, limit=limit, page=page
+            ),
+        )
+        return PaginatedLinkedSelectorsResponse(
+            total=found.total,
+            page=page,
+            limit=limit,
+            data=[n.entity for n in found.data],
+            selector_mentions=await self._selector_mentions([n.entity.id for n in found.data]),
+        )
+
     async def _selector_mentions(self, selector_ids: list[str]) -> list[SelectorMention]:
         """Mentions sharing each selector's normalized value: total, sent / received emails, text and pattern hits."""
         from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
@@ -618,6 +676,10 @@ class ElasticsearchEntityRepository(EntityRepository):
             for e in edges
             if e["neighbour_id"] in neighbours
             and (params.entity_type is None or neighbours[e["neighbour_id"]]["entity_type"] == params.entity_type.value)
+            and (
+                params.exclude_entity_type is None
+                or neighbours[e["neighbour_id"]]["entity_type"] != params.exclude_entity_type.value
+            )
         ]
 
         def tie(e: dict) -> tuple:
@@ -636,6 +698,9 @@ class ElasticsearchEntityRepository(EntityRepository):
         page = kept[(params.page - 1) * params.limit : params.page * params.limit]
         related = [
             RelatedEntity(
+                relationship_id=e.get("id"),
+                date_observed_start=e.get("date_observed_start"),
+                date_observed_end=e.get("date_observed_end"),
                 relationship_type=RelationshipType(e["relationship_type"]),
                 direction=e["direction"],
                 attributes=e.get("attributes") or {},
@@ -662,10 +727,10 @@ class ElasticsearchEntityRepository(EntityRepository):
         return await organization.structure(self.client, entity_id, limit=limit)
 
     @override
-    async def organization_tree(self, entity_id: str) -> OrganizationTree:
+    async def organization_tree(self, entity_id: str, *, dataset_ids: list[str] | None = None) -> OrganizationTree:
         from cipher.datastores.elasticsearch.repositories import organization
 
-        return await organization.tree(self.client, entity_id)
+        return await organization.tree(self.client, entity_id, dataset_ids=dataset_ids)
 
     @override
     async def organization_people(
@@ -676,7 +741,9 @@ class ElasticsearchEntityRepository(EntityRepository):
         return await organization.people(self.client, entity_id, request)
 
     @override
-    async def organization_suggestions(self, entity_id: str, *, limit: int = 100) -> list[OrganizationSuggestion]:
+    async def organization_suggestions(
+        self, entity_id: str, *, dataset_ids: list[str] | None = None, limit: int = 100
+    ) -> list[OrganizationSuggestion]:
         from cipher.datastores.elasticsearch.repositories import organization
 
-        return await organization.suggestions(self.client, entity_id, limit=limit)
+        return await organization.suggestions(self.client, entity_id, dataset_ids=dataset_ids, limit=limit)

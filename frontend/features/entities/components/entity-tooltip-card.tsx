@@ -89,6 +89,8 @@ interface EntityHoverCardProps {
   entityType?: EntityType;
   /** keep the card shut (e.g. while an editor for this span is open) */
   disabled?: boolean;
+  /** shown under the card, e.g. the email address a header name was written with */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -96,7 +98,7 @@ interface EntityHoverCardProps {
  * Wraps any trigger element in a hover card that shows the entity tooltip. Stays shut while a
  * mouse button is down, so dragging across a mention chip selects text instead of the card.
  */
-export function EntityHoverCard({ entityId, disabled, children }: EntityHoverCardProps) {
+export function EntityHoverCard({ entityId, disabled, footer, children }: EntityHoverCardProps) {
   const [open, setOpen] = useState(false);
   const pressed = useRef(false);
   const press = () => {
@@ -116,6 +118,7 @@ export function EntityHoverCard({ entityId, disabled, children }: EntityHoverCar
       </HoverCardTrigger>
       <HoverCardContent className="w-72" side="top">
         <EntityTooltipCard entityId={entityId} />
+        {footer && <div className="mt-2.5 border-t border-border/60 pt-2 text-[11px]">{footer}</div>}
       </HoverCardContent>
     </HoverCard>
   );

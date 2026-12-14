@@ -45,3 +45,12 @@ def tokens(value: str) -> list[str]:
 def strip_particles_ok(token: str, particles: frozenset[str]) -> bool:
     """True when `token` is a nobiliary/relational particle that carries no matching signal."""
     return token in particles
+
+
+# `Greg Wexley(2`: a list or footnote counter glued on by extraction, never part of the name.
+_COPY_MARKER = re.compile(r"\(\d*$")
+
+
+def strip_copy_marker(name: str) -> str:
+    """`Greg Wexley(2` -> `Greg Wexley`."""
+    return _COPY_MARKER.sub("", name).strip()

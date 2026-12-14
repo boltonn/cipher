@@ -53,8 +53,8 @@ export const RELATIONSHIP_LAYERS: RelationshipLayer[] = [
     id: "place",
     label: "Places and events",
     icon: MapPin,
-    info: "Where something is (an office in a building, a building in a city), and who took part in an event.",
-    types: ["locatedIn", "participantIn"],
+    info: "Where something is (an office in a building, a building in a city), where a person lives, and who took part in an event.",
+    types: ["locatedIn", "livesAt", "participantIn"],
   },
 ];
 

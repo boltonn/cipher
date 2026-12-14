@@ -56,6 +56,27 @@ def is_national_phone(value: str) -> bool:
     return not value.startswith("+")
 
 
+def national_forms(value: str) -> set[str]:
+    """The digit strings an E.164 phone is written as without its `+` (what `normalize_phone` keeps).
+
+    `+13023825405` -> {`3023825405`, `13023825405`}; `+442079460958` -> {`2079460958`, `02079460958`,
+    `442079460958`}. Empty for a national value or an invalid number.
+    """
+    if is_national_phone(value):
+        return set()
+    try:
+        parsed = phonenumbers.parse(value, None)
+    except phonenumbers.NumberParseException:
+        return set()
+    significant = phonenumbers.national_significant_number(parsed)
+    national = "".join(
+        ch for ch in phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.NATIONAL) if ch.isdigit()
+    )
+    metadata = phonenumbers.PhoneMetadata.metadata_for_region(phonenumbers.region_code_for_number(parsed))
+    prefix = (metadata.national_prefix if metadata else None) or ""
+    return {significant, national, prefix + significant, f"{parsed.country_code}{significant}"}
+
+
 def fold_digits(text: str) -> str:
     """Map Arabic-Indic / Persian digits to ASCII, preserving length and every offset."""
     return text.translate(_DIGIT_FOLD)
@@ -74,23 +95,25 @@ def normalize_phone(raw: str, *, region: str | None) -> str | None:
     """E.164 when the number states its country or the caller verified `region`, else its digits as written.
 
     `+44 20 7946 0958` / `0044 …` -> `+442079460958`; `215.895.2372` with no region -> `2158952372`
-    (national, country unknown -- never guessed). None for an invalid international number, a
-    national one outside 7-15 digits, or a date.
+    (national, country unknown -- never guessed). An international number no longer valid (`+44 171 …`,
+    London before 2000) or oddly written (`+(202) …`) keeps its digits the same way, country unknown.
+    None outside 7-15 digits or for a date.
     """
     # a leading label (`T`, `Tel:`, `Phone`) and `+ 1` spacing hide a stated country code
     candidate = _PHONE_LABEL_RE.sub("", raw.strip())
     candidate = re.sub(r"^\+\s+", "+", candidate)
     if candidate.startswith("00"):
         candidate = "+" + candidate[2:]
+    digits = "".join(ch for ch in _EXTENSION_RE.sub("", candidate) if ch.isdigit())
+    as_written = digits if 7 <= len(digits) <= 15 and not _DATE_RE.search(candidate) else None
     if not candidate.startswith("+") and not region:
-        digits = "".join(ch for ch in _EXTENSION_RE.sub("", candidate) if ch.isdigit())
-        return digits if 7 <= len(digits) <= 15 and not _DATE_RE.search(candidate) else None
+        return as_written
     try:
         parsed = phonenumbers.parse(candidate, region)
     except phonenumbers.NumberParseException:
-        return None
+        return as_written
     if not phonenumbers.is_valid_number(parsed):
-        return None
+        return as_written
     return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
 

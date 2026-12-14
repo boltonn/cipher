@@ -36,6 +36,7 @@ from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.enrichment import ENCRYPTED_SKIP, READS_ENCRYPTED
+from cipher.datastores.postgres.repositories.entity_evidence import refresh_entity_evidence
 from cipher.datastores.postgres.repositories.entity_name_key import (
     EntityKeyInput,
     PostgresEntityNameKeyRepository,
@@ -445,7 +446,7 @@ def _retype(file_typer: "FileTyper", row) -> dict:  # noqa: ANN001 -- a selected
 async def rekey_name_groups(
     session: "AsyncSession", *, dataset_id: str | None = None, dry_run: bool = False
 ) -> dict[str, int]:
-    """Recount every name group (the Resolve queue's precounted rows) from its mentions."""
+    """Recount every name group (the Resolve queue's precounted rows) and every entity's mention counts."""
     keys = (
         select(MentionTable.dataset_id, MentionTable.normalized_value)
         .where(
@@ -477,7 +478,18 @@ async def rekey_name_groups(
     dataset_ids = list(
         (await session.execute(select(NameGroupTable.dataset_id).where(NameGroupTable.is_stale).distinct())).scalars()
     )
-    return {"name_groups": await refresh_name_groups(session, dataset_ids=dataset_ids)}
+    await session.execute(
+        text(
+            "UPDATE entity_evidence SET is_stale = true, date_marked = clock_timestamp() "
+            "WHERE CAST(:dataset_id AS text) IS NULL OR dataset_id = :dataset_id"
+        ),
+        {"dataset_id": dataset_id},
+    )
+    await session.commit()
+    return {
+        "name_groups": await refresh_name_groups(session, dataset_ids=dataset_ids),
+        "entity_counts": await refresh_entity_evidence(session, dataset_ids=[dataset_id] if dataset_id else None),
+    }
 
 
 REKEY_PARTS = ("names", "name_groups", "name_keys", "selectors")

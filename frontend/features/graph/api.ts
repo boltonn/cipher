@@ -1,5 +1,5 @@
 import { apiClient } from "@/lib/api-client";
-import type { EntityRelationship, RelationshipType } from "@/features/entities/types";
+import type { EntityRelationship, PhoneKind, RelationshipType } from "@/features/entities/types";
 import type {
   GraphOverview,
   GraphOverviewParameters,
@@ -21,7 +21,13 @@ export const graphService = {
 
   updateRelationship: async (
     id: string,
-    update: { relationshipType?: RelationshipType; weight?: number }
+    update: {
+      relationshipType?: RelationshipType;
+      weight?: number;
+      dateObservedStart?: string | null;
+      dateObservedEnd?: string | null;
+      phoneKind?: PhoneKind | null;
+    }
   ): Promise<EntityRelationship> =>
     (await apiClient.patch<EntityRelationship>(`/graph/relationships/${id}`, update)).data,
 

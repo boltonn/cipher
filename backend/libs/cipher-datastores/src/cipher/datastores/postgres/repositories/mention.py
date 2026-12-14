@@ -1,8 +1,8 @@
 import bisect
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import asc, case, delete, desc, func, or_, select, text, tuple_, update
-from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
+from sqlalchemy import String, any_, asc, case, cast, delete, desc, func, or_, select, text, tuple_, update
+from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.mention import MentionRepository
@@ -17,10 +17,12 @@ from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, EmailCountRequest, EmailCounts
 from cipher.schemas.content.search import CorrespondenceFilters
+from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.entity_match import EntityMatchStatus
 from cipher.schemas.graph.mention import (
     HIDEABLE_SOURCE_TAGS,
     MANUAL_EXTRACTOR,
+    EntitySourceFile,
     Mention,
     MentionCreate,
     MentionedType,
@@ -31,6 +33,7 @@ from cipher.schemas.graph.mention import (
     NameGroupCandidate,
     NameGroupFile,
     NameGroupSummary,
+    PaginatedEntitySourceFilesResponse,
     PaginatedMentionsResponse,
     PaginatedNameGroupFilesResponse,
     PaginatedUnresolvedNamesResponse,
@@ -434,6 +437,38 @@ class PostgresMentionRepository(MentionRepository):
         data = [Mention.model_validate(m) for m in result.scalars().all()]
         return PaginatedMentionsResponse(total=total, page=request.page, limit=request.limit, data=data)
 
+    async def entity_sources(
+        self, entity_id: str, *, dataset_ids: list[str] | None, page: int = 1, limit: int = 25
+    ) -> PaginatedEntitySourceFilesResponse:
+        """Every file holding evidence for an entity, whatever found it, newest content first."""
+        params: dict = {"entity_id": entity_id, "limit": limit, "offset": (page - 1) * limit}
+        dataset_filter = ""
+        if dataset_ids is not None:
+            params["dataset_ids"] = list(dataset_ids)
+            dataset_filter = "AND m.dataset_id = ANY(cast(:dataset_ids AS text[]))"
+        sql = f"""
+            WITH s AS (
+                SELECT m.file_id, array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL) AS extractors,
+                       count(*) AS mention_count,
+                       min(m.start_offset) FILTER (WHERE m.mentioned_type = 'EXTRACTED_TEXT') AS focus_offset
+                FROM mention m
+                WHERE m.entity_id = :entity_id AND m.file_id IS NOT NULL {dataset_filter}
+                GROUP BY m.file_id
+            )
+            SELECT s.*, f.dataset_id, f.filename, f.filetype_group, et.metadata->>'title' AS title,
+                   {CONTENT_DATE_SQL} AS date_content, count(*) OVER () AS total
+            FROM s JOIN file f ON f.id = s.file_id LEFT JOIN extracted_text et ON et.file_id = f.id
+            ORDER BY {CONTENT_DATE_SQL} DESC NULLS LAST, f.id
+            LIMIT :limit OFFSET :offset
+        """
+        rows = (await self.session.execute(text(sql), params)).mappings().all()
+        return PaginatedEntitySourceFilesResponse(
+            total=rows[0]["total"] if rows else 0,
+            page=page,
+            limit=limit,
+            data=[EntitySourceFile.model_validate({**row, "extractors": row["extractors"] or []}) for row in rows],
+        )
+
     async def attach_to_entity(self, mention_id: str, entity_id: str) -> None:
         """Resolve a mention to a canonical entity."""
         await self.session.execute(
@@ -442,11 +477,14 @@ class PostgresMentionRepository(MentionRepository):
         await self.session.commit()
 
     async def attach_many(self, mention_ids: list[str], entity_id: str) -> int:
-        """Resolve a batch of mentions to one entity. Returns rows updated."""
+        """Resolve a batch of mentions to one entity (any size: the ids go as one array). Returns rows updated."""
         if not mention_ids:
             return 0
         result = await self.session.execute(
-            update(MentionTable).where(MentionTable.id.in_(mention_ids)).values(entity_id=entity_id)
+            update(MentionTable)
+            .where(MentionTable.id == any_(cast(mention_ids, ARRAY(String))))
+            .values(entity_id=entity_id)
+            .execution_options(synchronize_session=False)
         )
         await self.session.commit()
         return result.rowcount or 0
@@ -505,6 +543,10 @@ class PostgresMentionRepository(MentionRepository):
         has_resolution: bool | None = None,
         entity_id: str | None = None,
         exclude_source_tags: list[str] | None = None,
+        ambiguous: bool = False,
+        min_mentions: int = 1,
+        extractors: list[str] | None = None,
+        sort_by: EntitySortField = EntitySortField.EVIDENCE,
         limit: int = 25,
         page: int = 1,
     ) -> PaginatedUnresolvedNamesResponse:
@@ -527,6 +569,10 @@ class PostgresMentionRepository(MentionRepository):
                 has_resolution=has_resolution,
                 entity_id=entity_id,
                 visible=bool(exclude_source_tags),
+                ambiguous=ambiguous,
+                min_mentions=min_mentions,
+                extractors=extractors,
+                sort_by=sort_by,
                 limit=limit,
                 page=page,
             )
@@ -540,7 +586,19 @@ class PostgresMentionRepository(MentionRepository):
             where.append(MentionTable.normalized_value.ilike(f"%{query.strip().lower()}%"))
         if exclude_source_tags:
             where.append(outside_source_tags(MentionTable.file_id, exclude_source_tags))
+        if extractors:
+            where.append(MentionTable.extractor.in_(extractors))
         where += _resolution_filters(MentionTable, has_resolution=has_resolution, entity_id=entity_id)
+        marked = (
+            select(NameGroupTable.normalized_value)
+            .where(
+                NameGroupTable.dataset_id == MentionTable.dataset_id,
+                NameGroupTable.normalized_value == MentionTable.normalized_value,
+                NameGroupTable.is_ambiguous,
+            )
+            .exists()
+        )
+        where.append(marked if ambiguous else ~marked)
 
         # One pass ranks every name and counts them (the total rides along as a window count); the
         # costly display details (most common spelling, a snippet) are only computed for the page.
@@ -558,6 +616,7 @@ class PostgresMentionRepository(MentionRepository):
                 )
                 .where(*where)
                 .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
+                .having(func.count(MentionTable.id) >= min_mentions)
                 .order_by(
                     desc("is_correspondent"),
                     desc("file_count"),
@@ -612,6 +671,22 @@ class PostgresMentionRepository(MentionRepository):
             )
         return PaginatedUnresolvedNamesResponse(total=ranked[0].total, page=page, limit=limit, data=data)
 
+    async def set_name_group_ambiguous(
+        self, *, dataset_id: str, normalized_value: str, is_ambiguous: bool, reviewed_by: str
+    ) -> bool:
+        """Mark a name group ambiguous, or reopen it; the analyst's decision outlasts resolution runs.
+
+        Its mentions stay unresolved and its suggestions stay, so a mention can still be linked one at a time.
+        Returns whether the name group exists.
+        """
+        result = await self.session.execute(
+            update(NameGroupTable)
+            .where(NameGroupTable.dataset_id == dataset_id, NameGroupTable.normalized_value == normalized_value)
+            .values(is_ambiguous=is_ambiguous, ambiguity_reviewed_by=reviewed_by, date_computed=func.now())
+        )
+        await self.session.commit()
+        return bool(result.rowcount)
+
     async def _counted_name_group_page(
         self,
         *,
@@ -620,6 +695,10 @@ class PostgresMentionRepository(MentionRepository):
         has_resolution: bool | None,
         entity_id: str | None,
         visible: bool,
+        ambiguous: bool,
+        min_mentions: int,
+        extractors: list[str] | None,
+        sort_by: EntitySortField,
         limit: int,
         page: int,
     ) -> PaginatedUnresolvedNamesResponse:
@@ -637,7 +716,9 @@ class PostgresMentionRepository(MentionRepository):
             getattr(g, f"{prefix}file_count"),
             getattr(g, f"{prefix}is_correspondent"),
         )
-        where = [g.dataset_id.in_(dataset_ids), mention_count > 0]
+        where = [g.dataset_id.in_(dataset_ids), mention_count >= max(min_mentions, 1), g.is_ambiguous.is_(ambiguous)]
+        if extractors:
+            where.append(g.extractors.overlap(extractors))
         if query and query.strip():
             where.append(g.normalized_value.ilike(f"%{query.strip().lower()}%"))
         where += _resolution_filters(g, has_resolution=has_resolution, entity_id=entity_id)
@@ -656,9 +737,11 @@ class PostgresMentionRepository(MentionRepository):
                 )
                 .where(*where)
                 .order_by(
-                    is_correspondent.desc(),
-                    file_count.desc(),
-                    mention_count.desc(),
+                    *{
+                        EntitySortField.MENTION_COUNT: [mention_count.desc()],
+                        EntitySortField.FILE_COUNT: [file_count.desc(), mention_count.desc()],
+                        EntitySortField.DISPLAY_NAME: [],
+                    }.get(sort_by, [is_correspondent.desc(), file_count.desc(), mention_count.desc()]),
                     g.normalized_value.collate("C"),
                 )
                 .offset((page - 1) * limit)

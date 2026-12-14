@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 from setfitcv.api.deps import ImageEmbeddingModelDep, model_lifespan
 
@@ -12,7 +13,7 @@ from cipher.api.deps.postgres import (
     ImageDatastoreDep,
     ImageSimilaritySearchFormParametersDep,
 )
-from cipher.api.utils import download_uri
+from cipher.api.utils import download_uri, resized_image_response
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.image import (
     BaseImageSearchParameters,
@@ -76,15 +77,27 @@ async def get_image_files(id: str, access: DatasetAccessDep, datastore: ImageRep
 
 @router.get("/{id}/view", summary="Download image by ID")
 async def download_image_by_id(
-    id: str, access: DatasetAccessDep, file_datastore: FileRepositoryDep, datastore: ImageRepositoryDep
+    id: str,
+    access: DatasetAccessDep,
+    file_datastore: FileRepositoryDep,
+    datastore: ImageRepositoryDep,
+    max_side: Annotated[
+        int | None,
+        Query(alias="maxSide", ge=64, le=8192, description="A JPEG whose longer side fits; omit for the original"),
+    ] = None,
 ):
-    """Download a single image by its ID."""
+    """An image by its ID (sha256): the original, or with `maxSide` a resized upright JPEG for viewing."""
     await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
     uri_info = await datastore.get_image_uri(image_id=id)
     if uri_info is None:
         raise HTTPException(status_code=404, detail=f"Image not found: {id}")
-    file_bytes = download_uri(uri_info.uri)
-    return Response(content=file_bytes, media_type=uri_info.mime_type)
+    file_bytes = await run_in_threadpool(download_uri, uri_info.uri)
+    if max_side is None:
+        return Response(content=file_bytes, media_type=uri_info.mime_type)
+    # keyed by content hash, so a size of it never changes
+    return await run_in_threadpool(
+        resized_image_response, file_bytes, max_side=max_side, cache_control="public, max-age=31536000, immutable"
+    )
 
 
 @router.get(

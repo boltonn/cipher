@@ -10,8 +10,18 @@ import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { EntityBrowser } from "@/features/entities/components/entity-browser";
 import type { EntityFilters } from "@/features/entities/components/entity-search-filters";
-import { EntityVerifyList } from "@/features/entities/components/entity-verify-list";
-import { NameResolutionQueue } from "@/features/entities/components/name-resolution-queue";
+import {
+  EntityVerifyList,
+  VERIFY_DEFAULTS,
+  type VerifyFilters,
+  verifyListParams,
+} from "@/features/entities/components/entity-verify-list";
+import {
+  NameResolutionQueue,
+  RESOLVE_DEFAULTS,
+  type ResolveFilters,
+  resolveQueueParams,
+} from "@/features/entities/components/name-resolution-queue";
 import { useEntityBreakdown, useEntityList } from "@/features/entities/hooks/use-entities";
 import { useUnresolvedNameGroups } from "@/features/entities/hooks/use-mentions";
 import { formatCompactNumber } from "@/lib/utils";
@@ -59,11 +69,14 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
     name: string;
   } | null>(null);
 
-  const unresolved = useUnresolvedNameGroups({ datasetIds, page: 1 });
+  // the tab counts follow each list's filters (the defaults show the names with the most evidence)
+  const [verifyFilters, setVerifyFilters] = useState<VerifyFilters>(VERIFY_DEFAULTS);
+  const [resolveFilters, setResolveFilters] = useState<ResolveFilters>(RESOLVE_DEFAULTS);
+  const unresolved = useUnresolvedNameGroups({ datasetIds, ...resolveQueueParams(resolveFilters), page: 1 });
   const resolveCount = unresolved.data?.total ?? 0;
   const autoCreated = useEntityList({
     datasetIds,
-    provisional: true,
+    ...verifyListParams(verifyFilters),
     limit: 1,
     page: 1,
   });
@@ -166,7 +179,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
             </TabsContent>
 
             <TabsContent value="verify">
-              <EntityVerifyList datasetIds={datasetIds} />
+              <EntityVerifyList datasetIds={datasetIds} filters={verifyFilters} onFiltersChange={setVerifyFilters} />
             </TabsContent>
 
             <TabsContent value="emailSignatures">
@@ -181,6 +194,8 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
               <NameResolutionQueue
                 key={resolveFocus?.id ?? "all"}
                 datasetIds={datasetIds}
+                filters={resolveFilters}
+                onFiltersChange={setResolveFilters}
                 focus={resolveFocus}
                 onClearFocus={() => setResolveFocus(null)}
               />

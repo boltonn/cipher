@@ -122,8 +122,13 @@ class PostgresEnrichmentRunRepository:
         await self.session.commit()
         return bool(result.rowcount)
 
-    async def heartbeat(self, run_ids: list[str]) -> dict[str, str]:
-        """Stamp `date_heartbeat` on these live runs; returns each one's status (to notice `cancelling`)."""
+    async def heartbeat(self, run_ids: list[str], *, log_tails: dict[str, str] | None = None) -> dict[str, str]:
+        """Stamp `date_heartbeat` on these live runs; returns each one's status (to notice `cancelling`).
+
+        Args:
+            run_ids: The live runs to stamp.
+            log_tails: The last lines each run printed, by run id, to show while it runs.
+        """
         if not run_ids:
             return {}
         rows = await self.session.execute(
@@ -133,6 +138,11 @@ class PostgresEnrichmentRunRepository:
             .returning(EnrichmentRunTable.id, EnrichmentRunTable.status)
         )
         statuses = {run_id: status for run_id, status in rows.all()}
+        for run_id, tail in (log_tails or {}).items():
+            if run_id in statuses:
+                await self.session.execute(
+                    update(EnrichmentRunTable).where(EnrichmentRunTable.id == run_id).values(log_tail=tail)
+                )
         await self.session.commit()
         return statuses
 
@@ -567,10 +577,20 @@ class PostgresEnrichmentRunRepository:
             stmt = stmt.where(EnrichmentRunTable.process["host"].astext == host)
         return list((await self.session.execute(stmt.order_by(EnrichmentRunTable.date_created))).scalars())
 
-    async def finish_step(self, run_id: str, *, exit_code: int, error_message: str | None) -> None:
-        """Close a step its command left open (commands without `record_run`, or a crash), from the exit code."""
+    async def finish_step(
+        self, run_id: str, *, exit_code: int, error_message: str | None, log_tail: str | None = None
+    ) -> None:
+        """Close a step its command left open (commands without `record_run`, or a crash), from the exit code.
+
+        The final `log_tail` is kept either way, also when the command already closed its own row.
+        """
         row = await self.session.get(EnrichmentRunTable, run_id)
-        if row is None or row.status not in _LIVE:
+        if row is None:
+            return
+        if log_tail is not None:
+            row.log_tail = log_tail
+            await self.session.commit()
+        if row.status not in _LIVE:
             return
         if row.status == RunStatus.CANCELLING.value:
             status = RunStatus.CANCELLED.value

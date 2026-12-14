@@ -8,13 +8,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { CountrySelect } from "@/features/locations/components/country-select";
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
-import { useEntity, useUpdateEntity, useUpdateEntityDetail } from "@/features/entities/hooks/use-entities";
+import {
+  useOrganizationStructure,
+  useUpdateEntity,
+  useUpdateEntityDetail,
+} from "@/features/entities/hooks/use-entities";
+import { useAddSubUnits, useRemoveParent } from "@/features/organizations/hooks/use-organization";
 import type { Entity, EntityDetail } from "@/features/entities/types";
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { toast } from "sonner";
 
 interface EditEntityDialogProps {
   entity: Entity;
@@ -58,15 +65,20 @@ function EditEntityForm({
   const [isVerified, setIsVerified] = useState(entity.isVerified);
 
   // detail fields (org / location / selector)
-  const [legalName, setLegalName] = useState(pick(detail, "legalName"));
-  const [category, setCategory] = useState(pick(detail, "category"));
-  const [parent, setParent] = useState<{ id: string; name?: string } | null>(() => {
-    const id = pick(detail, "parentId");
-    return id ? { id } : null;
-  });
-  const { data: parentEntity } = useEntity(parent && !parent.name ? parent.id : undefined);
+  // The parent is the organization's one `sub_org_of` edge; undefined = unchanged.
+  const { data: structure } = useOrganizationStructure(entity.entityType === "organization" ? entity.id : undefined);
+  const currentParent = structure?.ancestors[0];
+  const [parentChoice, setParentChoice] = useState<{ id: string; name?: string } | null | undefined>(undefined);
+  const parent =
+    parentChoice === undefined
+      ? currentParent
+        ? { id: currentParent.id, name: currentParent.displayName }
+        : null
+      : parentChoice;
+  const addSubUnits = useAddSubUnits();
+  const removeParent = useRemoveParent();
   const [country, setCountry] = useState(pick(detail, "country"));
-  const [addressText, setAddressText] = useState(pick(detail, "addressText"));
+  const [address, setAddress] = useState(pick(detail, "address"));
   const [latitude, setLatitude] = useState(pick(detail, "latitude"));
   const [longitude, setLongitude] = useState(pick(detail, "longitude"));
   const [adminArea, setAdminArea] = useState(pick(detail, "adminArea"));
@@ -83,7 +95,7 @@ function EditEntityForm({
 
   const updateEntity = useUpdateEntity(entity.id);
   const updateDetail = useUpdateEntityDetail(entity.id);
-  const pending = updateEntity.isPending || updateDetail.isPending;
+  const pending = updateEntity.isPending || updateDetail.isPending || addSubUnits.isPending || removeParent.isPending;
 
   const handleSubmit = async () => {
     await updateEntity.mutateAsync({
@@ -94,15 +106,18 @@ function EditEntityForm({
     });
 
     if (entity.entityType === "organization") {
-      await updateDetail.mutateAsync({
-        legalName: legalName || null,
-        category: category || null,
-        parentId: parent?.id ?? null,
-        country: country || null,
-      });
+      await updateDetail.mutateAsync({ country: country || null });
+      if (parentChoice !== undefined && parentChoice?.id !== currentParent?.id) {
+        if (parentChoice) {
+          const { skipped } = await addSubUnits.mutateAsync({ parentId: parentChoice.id, unitIds: [entity.id] });
+          if (skipped.length) toast.warning(skipped[0].reason);
+        } else {
+          await removeParent.mutateAsync(entity.id);
+        }
+      }
     } else if (entity.entityType === "location") {
       await updateDetail.mutateAsync({
-        addressText: addressText || null,
+        address: address || null,
         latitude: latitude ? Number(latitude) : null,
         longitude: longitude ? Number(longitude) : null,
         country: country || null,
@@ -165,34 +180,26 @@ function EditEntityForm({
 
         {entity.entityType === "organization" && (
           <>
-            <FieldRow label="Legal name">
-              <Input value={legalName} onChange={(e) => setLegalName(e.target.value)} className="bg-muted/40 text-sm" />
+            <FieldRow label="Country">
+              <CountrySelect
+                value={country || undefined}
+                onChange={(code) => setCountry(code ?? "")}
+                placeholder="No country"
+                className="h-10 text-sm"
+              />
             </FieldRow>
-            <div className="grid grid-cols-2 gap-3">
-              <FieldRow label="Category">
-                <Input
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  placeholder="company, agency, division, office…"
-                  className="bg-muted/40 text-sm"
-                />
-              </FieldRow>
-              <FieldRow label="Country">
-                <Input value={country} onChange={(e) => setCountry(e.target.value)} className="bg-muted/40 text-sm" />
-              </FieldRow>
-            </div>
             <FieldRow label="Parent organization">
               <div className="flex items-center gap-2">
                 <EntityPicker
                   value={parent?.id}
-                  valueName={parent?.name ?? parentEntity?.displayName}
+                  valueName={parent?.name}
                   entityTypes={["organization"]}
                   placeholder="None — top-level organization"
-                  onSelect={(id, name) => id !== entity.id && setParent({ id, name })}
+                  onSelect={(id, name) => id !== entity.id && setParentChoice({ id, name })}
                   className="min-w-0 flex-1"
                 />
                 {parent && (
-                  <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setParent(null)}>
+                  <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setParentChoice(null)}>
                     Clear
                   </Button>
                 )}
@@ -204,11 +211,7 @@ function EditEntityForm({
         {entity.entityType === "location" && (
           <>
             <FieldRow label="Address">
-              <Input
-                value={addressText}
-                onChange={(e) => setAddressText(e.target.value)}
-                className="bg-muted/40 text-sm"
-              />
+              <Input value={address} onChange={(e) => setAddress(e.target.value)} className="bg-muted/40 text-sm" />
             </FieldRow>
             <div className="grid grid-cols-2 gap-3">
               <FieldRow label="Latitude">
@@ -222,7 +225,12 @@ function EditEntityForm({
                 />
               </FieldRow>
               <FieldRow label="Country">
-                <Input value={country} onChange={(e) => setCountry(e.target.value)} className="bg-muted/40 text-sm" />
+                <CountrySelect
+                  value={country || undefined}
+                  onChange={(code) => setCountry(code ?? "")}
+                  placeholder="No country"
+                  className="h-10 text-sm"
+                />
               </FieldRow>
               <FieldRow label="Admin area">
                 <Input

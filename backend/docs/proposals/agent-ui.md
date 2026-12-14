@@ -71,7 +71,9 @@ hold-to-confirm buttons). Not taken: tool approval (the agent only proposes), re
 ## Order
 
 1. pydantic-ai upgrade — **done 2026-12-11** (2.35.3 → 2.80.0; fixes GHSA-hhg5-78fg-8wp7 in the Vercel
-   adapter). Next: try built-in compaction in place of `fit_context`.
+   adapter). Built-ins adopted 2026-12-13: `RetryOnModelErrors`, `CompactionThreshold` + `NativeCompaction`,
+   `ToolFailed` via a tool-execute capability; `fit_context` kept, sized from the model's window (see
+   [../chat-agent.md](../chat-agent.md) §4).
 2. Tools named by what they search (21 → 12) with choice cards in `ask_user` — **done 2026-12-12**, see
    [../chat-agent.md](../chat-agent.md) §1.
 3. Chat UI pass with the Kokonut components above, each previewed first.
@@ -85,5 +87,14 @@ Ruled out for now: analyst-written playbooks (skills), MCP Apps and A2UI (agent-
 ## Progress 2026-12-12
 
 - **Proposed searches (built):** `plan(goal, searches)` tool, Guided only, once per turn. It's offered up front and is what a broad search (>50 files) now asks for instead of `ask_user`. The browser card (`features/chat/components/plan-card.tsx`) lets the analyst edit or drop each search or say what to do instead, then ticks each one off as it runs; any search the agent skipped shows as "not run". `explain_plan_answers` turns the browser's bare answer into an instruction to the model. A tool called in the same step as `plan`/`ask_user` doesn't run.
+- **Tool Calls and AI Plan (built, real Kokonut components):** `components/kokonutui/ai-tool-calls.tsx` draws the agent's steps; `ai-plan.tsx` ticks off approved searches (a `skipped` status was added for "not run"). All three vendored components are recoloured to CIPHER's tokens (primary and the indigo chart shades; destructive for errors); their layout and motion are unchanged.
+- **Composer (built, real Kokonut `ai-prompt`):** `features/chat/components/chat-input.tsx` wraps it; additions marked `CIPHER:` in the vendored file (controlled `model`/`busy`, a `tools` slot for Guided/Auto, datasets, export and clear, attachments on since 2026-12-13, see chat-agent.md §4b). Its model menu replaces the old model popover and covers the Model Selector item: provider marks from `@hugeicons` (ChatGPT, Gemini, laptop for local) and Kokonut's own Claude mark, no effort control. The API key field moved to `api-key-popover.tsx` (hidden for the local model). New dependency: `@base-ui/react` (Kokonut's menus).
+- **Stack Trace (built, real Kokonut `ai-stack-trace`):** replaces the red error banner on the chat page. `features/chat/lib/traceback.ts` turns the backend's Python traceback (after `---TRACEBACK---`) into frames, innermost first, with the source line and the caret column; site-packages and runtime frames fold by package. Retry re-runs the question; no "Ask to fix".
 - **Inline citations (built, real Kokonut `ai-citations`, vendored in `components/kokonutui/`):** ids the model writes in an answer become numbered chips matching the Sources row, with Kokonut's gliding hover preview; a click opens the file.
-- **Still hand-built, to swap for the real Kokonut components:** the activity list (→ `ai-reasoning` / `ai-tool-calls`), the plan card's progress view (→ `ai-plan`), the starting page (→ `ai-suggestions`).
+- **Terminal (built, real Kokonut `ai-terminal`):** a pipeline step's menu has "Show log" ("Show error" when it failed) whenever the step has a log or an error. It shows the command, host, elapsed time from the run's real start, and the last lines of the log. The worker heartbeat stores the log's tail on the run (`enrichment_run.log_tail`, migration 0090) and keeps it when the step ends, so a log written on another host still shows. Workers started before 0090 need a restart to write it.
+- **Scroll Index (built, real Kokonut `scroll-index`):** the text view of the search preview pane has a rail of ticks, one per highlighted hit; click one to jump to that hit, hover to see its text. The rail is hidden when the text doesn't scroll.
+- **Charts (built):** `timeline` and `search_graph` take `show_chart`; the tool adds a caption (`title`, `scope` with people, dates and datasets, `kind` time or ranking, `unit`) and the browser draws the bars from the tool's own counts (`features/chat/components/report-chart.tsx`), under the step that made it. Hover shows each value; Table lists them; Copy image (PNG), PNG and SVG export in the light theme whatever the screen shows, title, scope and total included, PNG at 3x. The tool tells the model not to repeat the numbers.
+- **Editable searches after an answer: removed (2026-12-13).** The analyst edits searches in the proposed-search card before they run; afterwards they type a follow-up. The form's match labels were not CIPHER terms.
+- **Attachments (built 2026-12-13):** chat-only, images, documents and emails; see `docs/chat-agent.md` §4b.
+- **Suggestions (built 2026-12-13, real Kokonut `ai-suggestions`):** the starting page's questions are its chips (icons in chart colours); `composer={false}` hides its own input and a hovered chip writes itself into the AI Prompt composer through its exported `Ghost` (`preview` prop). Marked `CIPHER:` in both vendored files.
+- **Not built:** inline edit (report drafting).

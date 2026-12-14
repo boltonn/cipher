@@ -2,6 +2,7 @@
 
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import type { BuiltGraph } from "@/features/entities/lib/build-graph";
+import { GRAPH_PROGRAMS } from "@/features/graph/lib/graph-programs";
 import { GRAPH_NODE_TYPES } from "@/features/entities/types";
 import { EventDetailSheet } from "@/features/events/components/event-detail-sheet";
 import { cn } from "@/lib/utils";
@@ -113,7 +114,9 @@ export function EntityGraphCanvas({ built, compact, className }: EntityGraphCanv
       edgeLabelSize: 9,
       edgeLabelColor: { color: mutedColor },
       defaultEdgeColor: edgeColor,
+      defaultNodeType: "entity",
       defaultEdgeType: "arrow",
+      nodeProgramClasses: GRAPH_PROGRAMS.nodeProgramClasses,
       defaultDrawNodeHover: makeHoverRenderer({
         text: labelColor,
         chip: chipColor,
@@ -129,7 +132,7 @@ export function EntityGraphCanvas({ built, compact, className }: EntityGraphCanv
         if (node === hovered || graph.areNeighbors(hovered, node)) {
           return { ...attrs, forceLabel: true, zIndex: 1 };
         }
-        return { ...attrs, color: dimColor, label: "", zIndex: 0 };
+        return { ...attrs, type: "circle", color: dimColor, label: "", zIndex: 0 };
       },
       edgeReducer: (edge, attrs) => {
         const hovered = hoveredRef.current;

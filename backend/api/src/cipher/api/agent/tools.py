@@ -9,8 +9,10 @@ renders as source cards, plus fields the model chains into follow-up calls.
 
 import re
 from datetime import UTC, date, datetime, time, timedelta
+from io import BytesIO
 from typing import Annotated, Literal
 
+from PIL import Image as PILImage
 from pydantic import BaseModel, BeforeValidator, Field
 from pydantic_ai import CallDeferred, ModelRetry, RunContext
 from pydantic_ai.messages import (
@@ -25,12 +27,14 @@ from pydantic_ai.messages import (
 from pydantic_core import to_jsonable_python
 from pyselectors.extract import extract_selectors
 
+from cipher.api.agent.attachments import attachment_content, attachments_in, text_from
 from cipher.api.agent.citations import (
     chunk_citation,
     connection_citation,
     email_count_citation,
     entity_citation,
     event_citation,
+    face_citation,
     file_citation,
     image_citation,
     mention_citation,
@@ -39,19 +43,26 @@ from cipher.api.agent.citations import (
     selector_link_proposal_citation,
     top_chunk,
 )
-from cipher.api.agent.deps import ChatDeps
+from cipher.api.agent.deps import Attachment, ChatDeps
 from cipher.api.services.global_search import images_matching_text
 from cipher.names import AddressAgreement, Level, address_name_agreement, compare_names, is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.content.email import EmailCategory, EmailCountGroupBy, EmailCountRequest, MessageState
+from cipher.schemas.content.image import ImageSimilaritySearchRequest
 from cipher.schemas.content.results import CaptureMonths
 from cipher.schemas.content.search import ChunkFilters, ChunkSortField, GraphExpand, RetrievalMode, RetrievalQuery
-from cipher.schemas.graph.entity import Entity
+from cipher.schemas.graph.entity import (
+    Entity,
+    EntitySearchResult,
+    RelatedEntitySearchParameters,
+    RelatedEntitySort,
+)
 from cipher.schemas.graph.entity_match import EntityMatchCreate, EntityMatchMethod
 from cipher.schemas.graph.entity_relationship import TopConnectionsRequest, TraversalDirection
 from cipher.schemas.graph.event import Event, EventSearchParameters, EventType
 from cipher.schemas.graph.ontology import EntityType, RelationshipType, SelectorType, WeightedRelationshipType
+from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY, FaceSimilarityResult, FaceSimilaritySearchRequest
 from cipher.schemas.ingestion.dataset import DatasetsRequest
 from cipher.schemas.interaction.chat import ChatAutonomy
 
@@ -85,6 +96,47 @@ async def _entity_ref(ctx: RunContext[ChatDeps], ref: str) -> str:
 
 async def _entity_refs(ctx: RunContext[ChatDeps], refs: list[str] | None) -> list[str] | None:
     return [await _entity_ref(ctx, r) for r in refs] if refs else None
+
+
+_CHART_NOTE = (
+    "The chart is shown to the user above your answer with every number in it: do not list the numbers; "
+    "give the two or three things it shows (peaks, gaps, who stands out) in a few sentences."
+)
+
+
+async def _names(ctx: RunContext[ChatDeps], entity_ids: list[str]) -> str:
+    entities = [await ctx.deps.entities.get_entity(entity_id) for entity_id in entity_ids]
+    return ", ".join(
+        entity.display_name if entity else entity_id for entity, entity_id in zip(entities, entity_ids, strict=True)
+    )
+
+
+async def _chart(
+    ctx: RunContext[ChatDeps],
+    *,
+    title: str,
+    kind: Literal["time", "ranking"],
+    unit: str,
+    people: list[str] | None = None,
+    sent_from: list[str] | None = None,
+    sent_to: list[str] | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    """The caption of a chart the browser draws from a tool's counts: what was counted, and over what."""
+    scope = []
+    for label, refs in (("with", people), ("from", sent_from), ("to", sent_to)):
+        if refs:
+            scope.append(f"{label} {await _names(ctx, refs)}")
+    if date_from or date_to:
+        scope.append(f"{date_from or 'start'} to {date_to or 'latest'}")
+    datasets = await ctx.deps.datasets.get_datasets(
+        DatasetsRequest(limit=100), accessible_ids=ctx.deps.access.dataset_ids
+    )
+    names = [dataset.name for dataset in datasets.data if dataset.has_access]
+    more = f" +{len(names) - 3} more" if len(names) > 3 else ""
+    scope.append(f"{'dataset' if len(names) == 1 else 'datasets'}: {', '.join(names[:3])}{more}")
+    return {"title": title, "scope": " · ".join(scope), "kind": kind, "unit": unit}
 
 
 async def search_text(
@@ -546,13 +598,23 @@ async def search_entity(
                 f"{len(groups)} different entities are named {name!r}. If the question doesn't say which, answer for "
                 "the best match and name the others, or ask_user with these `choices` if the answer would differ."
             )
-    elif groups and len(groups[0]) > 1:
+    elif groups and len(same := await _with_split_entries(ctx, groups[0])) > 1:
+        groups[0] = same
         out["sameEntityIds"] = [entity.id for entity in groups[0]]
-        notes.append(
-            f"{len(groups[0])} entities carry nearly the same name -- probably one {groups[0][0].entity_type} split "
-            "in two. Don't ask which: pass all of `sameEntityIds` together as the filter, and after answering offer "
-            "to propose(change='merge') them."
-        )
+        kind = groups[0][0].entity_type
+        if ctx.deps.autonomy == ChatAutonomy.GUIDED and not _checked_in(ctx):
+            out["choices"] = await _choices(ctx, groups[0])
+            notes.append(
+                f"{CHECK_IN}: {len(groups[0])} entries carry nearly the same name -- probably one {kind} split "
+                "across them. Call ask_user now with these `choices` (multiple=true), asking which are the same "
+                f"{kind}; other tools are paused until they answer. Then use all the picked ids together."
+            )
+        else:
+            notes.append(
+                f"{len(groups[0])} entities carry nearly the same name -- probably one {kind} split across them. "
+                "Pass all of `sameEntityIds` together as the filter, and after answering offer to "
+                "propose(change='merge') them."
+            )
     if name_group and name_group.unresolved_mentions:
         notes.append(
             f"{name_group.unresolved_mentions} mentions of {name_group.value!r} aren't resolved to one entity "
@@ -569,6 +631,17 @@ async def search_entity(
     if notes:
         out["note"] = " ".join(notes)
     return out
+
+
+async def _with_split_entries(ctx: RunContext[ChatDeps], group: list[Entity]) -> list[Entity]:
+    """`group` plus entries whose names agree strongly with its first ("Wexley, Greg" for "Greg T. Wexley")."""
+    known = {entity.id for entity in group}
+    more = [
+        await ctx.deps.entities.get_entity(entry["entityId"])
+        for entry in await _split_entries(ctx, group[0])
+        if entry["entityId"] not in known
+    ]
+    return [*group, *(entity for entity in more if entity)]
 
 
 def _same_name_groups(name: str, entities: list[Entity]) -> list[list[Entity]]:
@@ -608,6 +681,7 @@ async def _choices(ctx: RunContext[ChatDeps], entities: list[Entity]) -> list[di
     return [
         {
             "id": entity.id,
+            "href": f"/entities/{entity.id}",
             "label": entity.display_name,
             "detail": " · ".join(
                 part
@@ -632,6 +706,7 @@ async def search_graph(
     date_to: date | None = None,
     depth: int = 1,
     limit: int = 15,
+    show_chart: bool = False,
 ) -> dict:
     """Search the knowledge graph from some entities: who/what they connect to, strongest first.
 
@@ -644,8 +719,11 @@ async def search_graph(
     - With `date_from` / `date_to` (YYYY-MM-DD) it ranks by emails in that period instead of all-time
       totals (`relationship_type` emailed or empty).
     - Links without a weight (employed_by, member_of, participant_in, ...) come back as `nodes` and
-      `edges`; `depth` 2-3 walks further out (participant_in with depth 2 = everyone at the same events).
+      `edges`; `depth` 2-3 walks further out (participant_in with depth 2 = everyone at the same events, for
+      events an analyst added to the graph; use search_events for the rest).
     Ranked results are `citations` (`score` = weight or email count). For activity over time use `timeline`.
+    `show_chart`: also draw the ranking as a bar chart for the analyst (when they ask for a chart, graph,
+    visual or something for a report). The chart is drawn from these counts; don't repeat every number.
     """
     seeds = await _entity_refs(ctx, entity_ids) or []
     if not seeds:
@@ -669,14 +747,23 @@ async def search_graph(
                 )
             )
         )
-        return to_jsonable_python(
-            {
-                "totalEmails": counts.total_emails,
-                "citations": [email_count_citation(bucket) for bucket in counts.buckets],
-                "note": "Answer with the top 3-5 as a ranked list: name -- email count (date span). Each message "
-                "is counted once even if it is in several mailboxes.",
-            }
-        )
+        out = {
+            "totalEmails": counts.total_emails,
+            "citations": [email_count_citation(bucket) for bucket in counts.buckets],
+            "note": "Answer with the top 3-5 as a ranked list: name -- email count (date span). Each message "
+            "is counted once even if it is in several mailboxes.",
+        }
+        if show_chart:
+            title = {
+                TraversalDirection.OUT: "Who {} emailed most",
+                TraversalDirection.IN: "Who emailed {} most",
+                TraversalDirection.BOTH: "Who {} exchanged most emails with",
+            }[direction].format(await _names(ctx, seeds))
+            out["chart"] = await _chart(
+                ctx, title=title, kind="ranking", unit="emails", date_from=date_from, date_to=date_to
+            )
+            out["note"] = _CHART_NOTE
+        return to_jsonable_python(out)
     if relationship_type is None or relationship_type in set(WeightedRelationshipType):
         result = await ctx.deps.graph.top_connections(
             TopConnectionsRequest(
@@ -687,14 +774,25 @@ async def search_graph(
                 limit=limit,
             )
         )
-        return to_jsonable_python(
-            {
-                "seeds": [seed.display_name for seed in result.seeds],
-                "citations": [connection_citation(connection) for connection in result.connections],
-                "edgesWithoutDirection": result.edges_without_direction,
-                "note": "Answer with the top few as a ranked list: name -- weight. Weights are all-time totals.",
-            }
-        )
+        out = {
+            "seeds": [seed.display_name for seed in result.seeds],
+            "citations": [connection_citation(connection) for connection in result.connections],
+            "edgesWithoutDirection": result.edges_without_direction,
+            "note": "Answer with the top few as a ranked list: name -- weight. Weights are all-time totals.",
+        }
+        if show_chart:
+            seed_names = ", ".join(seed.display_name for seed in result.seeds)
+            emailed = relationship_type == RelationshipType.EMAILED
+            title = (
+                f"Who {seed_names} emails most, all time"
+                if emailed
+                else f"Strongest connections of {seed_names}"
+                + (f" ({relationship_type.value.replace('_', ' ')})" if relationship_type else "")
+                + ", all time"
+            )
+            out["chart"] = await _chart(ctx, title=title, kind="ranking", unit="emails" if emailed else "weight")
+            out["note"] = _CHART_NOTE
+        return to_jsonable_python(out)
     depth = max(1, min(depth, _MAX_HOPS))
     graphs = [
         await ctx.deps.graph.neighbors(entity_id=seed, relationship_types=[relationship_type])
@@ -751,7 +849,8 @@ async def search_events(
 
 async def search_images(
     ctx: RunContext[ChatDeps],
-    query: str,
+    query: str | None = None,
+    attachment: int | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     tags: list[str] | None = None,
@@ -760,10 +859,15 @@ async def search_images(
     """Search photos and images by what they show ("a boat", "a passport", "a receipt", "people at a beach").
 
     `query` describes the picture in plain English. Only images that clearly match come back, so an
-    empty result means nothing looked like it. `date_from` / `date_to` filter on when the photo was
-    taken; `tags` on labels an analyst or model gave. Each citation's snippet has its tags, camera
-    and GPS when known.
+    empty result means nothing looked like it. `attachment` is the number of an image the analyst
+    attached instead: it finds look-alike pictures (same scene, same document, near copies); for the
+    people in it use search_faces. `date_from` / `date_to` filter on when the photo was taken; `tags` on labels
+    an analyst or model gave. Each citation's snippet has its tags, camera and GPS when known.
     """
+    if attachment is not None:
+        return await _images_like_attachment(ctx, attached=_attached_image(ctx, attachment), limit=limit)
+    if not query:
+        raise ModelRetry("Give `query` (what the picture shows) or `attachment` (an attached image's number).")
     start, end = _day_range(date_from, date_to)
     images = await images_matching_text(
         text=query,
@@ -780,6 +884,109 @@ async def search_images(
     if not images:
         out["note"] = "No image clearly showed that. Try a simpler description."
     return out
+
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+
+# CLIP image-to-image similarity above which two pictures look alike (same scene, same document, a near copy).
+LOOK_ALIKE_SIMILARITY = 0.8
+
+
+def _attached_image(ctx: RunContext[ChatDeps], number: int) -> Attachment:
+    attachments = ctx.deps.attachments or attachments_in(ctx.messages)
+    attached = next((a for a in attachments if a.number == number), None)
+    if attached is None or not attached.is_image:
+        images = [a.number for a in attachments if a.is_image]
+        raise ModelRetry(f"Attachment {number} isn't an image. Attached images: {images or 'none'}.")
+    return attached
+
+
+async def _images_like_attachment(ctx: RunContext[ChatDeps], *, attached: Attachment, limit: int) -> dict:
+    """Look-alike images in the chat's datasets for an attached image."""
+    embedding = await ctx.deps.image_model.infer_image(image_bytes=attached.data)
+    if embedding is None:
+        return {"note": "Image search is unavailable right now (the image model isn't loaded)."}
+    similar = await ctx.deps.images.search_similar_images(
+        ImageSimilaritySearchRequest(
+            embedding=embedding,
+            datasets=ctx.deps.dataset_ids,
+            min_similarity=LOOK_ALIKE_SIMILARITY,
+            limit=max(1, min(limit, 30)),
+        )
+    )
+    out: dict = {"total": len(similar.data), "citations": [image_citation(image) for image in similar.data]}
+    if not similar.data:
+        out["note"] = "No look-alike image in the selected datasets."
+    return out
+
+
+async def search_faces(ctx: RunContext[ChatDeps], attachment: int, face: int | None = None, limit: int = 8) -> dict:
+    """Find the people in an attached photo: each face in it is matched against the faces in the data.
+
+    Faces are numbered left to right. Each face is searched on its own, and its matches stay under
+    it, so several people in one photo are never mixed up. `face` searches just that one. With
+    several faces and no `face`, every face is searched; if the question is about one person, ask the
+    analyst which face (one option per face: its number, position and best match). A matched
+    person's `entityId` opens them with read_entity.
+    """
+    attached = _attached_image(ctx, attachment)
+    if ctx.deps.face_model is None or ctx.deps.faces is None:
+        return {"note": "Face search is unavailable (the face model isn't loaded)."}
+    picture = PILImage.open(BytesIO(attached.data)).convert("RGB")
+    detected = sorted(await ctx.deps.face_model.infer_async(picture), key=lambda f: f["bbox"]["xmin"])
+    if not detected:
+        return {"faces": [], "note": "No face found in the attached image."}
+    if face is not None and not 1 <= face <= len(detected):
+        raise ModelRetry(f"The attached image has {len(detected)} face(s); `face` is 1-{len(detected)}.")
+    chosen = [face] if face is not None else range(1, len(detected) + 1)
+    faces, citations = [], []
+    for number in chosen:
+        found = detected[number - 1]
+        matches = await _face_matches(ctx, embedding=found["embedding"], limit=limit)
+        people: dict[str, dict] = {}
+        for match in matches:
+            if match.person_id and match.person_id not in people:
+                people[match.person_id] = {"name": match.person_name or "unnamed person", "entityId": match.person_id}
+        faces.append(
+            {
+                "face": number,
+                "position": _position(number, count=len(detected)),
+                "photosWithThisFace": len(matches),
+                "people": list(people.values()),
+            }
+        )
+        for match in matches:
+            files = [
+                file
+                for file in await ctx.deps.images.get_files_for_image(match.image_id)
+                if ctx.deps.access.allows(file.dataset_id)
+            ]
+            citations.append(face_citation(match, face_number=number, file_id=files[0].id if files else None))
+    return {"facesInAttachment": len(detected), "faces": faces, "citations": citations}
+
+
+async def _face_matches(ctx: RunContext[ChatDeps], *, embedding: list[float], limit: int) -> list[FaceSimilarityResult]:
+    """This face's matches in the chat's datasets, one per image (closest first)."""
+    result = await ctx.deps.faces.search_similar_faces(
+        FaceSimilaritySearchRequest(
+            embedding=embedding, datasets=ctx.deps.dataset_ids, min_similarity=DEFAULT_FACE_SIMILARITY, limit=limit
+        )
+    )
+    best: dict[str, FaceSimilarityResult] = {}
+    for match in result.data:
+        best.setdefault(match.image_id, match)
+    return list(best.values())
+
+
+def _position(number: int, *, count: int) -> str:
+    """Where face `number` (numbered left to right) sits among the photo's `count` faces."""
+    if count == 1:
+        return "the only face"
+    if number == 1:
+        return "leftmost"
+    if number == count:
+        return "rightmost"
+    return f"{number}{'nd' if number == 2 else 'rd' if number == 3 else 'th'} from the left"
 
 
 async def read_file(
@@ -817,21 +1024,146 @@ async def read_file(
     }
 
 
+async def read_attachment(ctx: RunContext[ChatDeps], number: int, start_offset: int = 0) -> dict:
+    """Read on in an attached file: the message showed only its first part.
+
+    `number` is the attachment's number, `start_offset` where to go on from (the message says where its part
+    ended). A table's header rows lead each part.
+    """
+    attachments = ctx.deps.attachments or attachments_in(ctx.messages)
+    attached = next((a for a in attachments if a.number == number), None)
+    if attached is None:
+        return {"note": f"No attachment {number}. Attached: {[a.number for a in attachments] or 'none'}."}
+    content = await attachment_content(attached)
+    if start_offset >= len(content.text):
+        return {"note": f"Attachment {number} ends at character {len(content.text):,}: there is nothing after it."}
+    start, text = text_from(content.text, start_offset)
+    end = start + min(len(text), _MAX_FILE_CHARS)
+    return {
+        "number": number,
+        "name": attached.name,
+        "startOffset": start,
+        "endOffset": min(end, len(content.text)),
+        "totalChars": len(content.text),
+        "text": text[:_MAX_FILE_CHARS],
+    }
+
+
 async def read_entity(ctx: RunContext[ChatDeps], entity_id: str) -> dict:
     """Open one entity: attributes, linked identifiers, mention counts, direct relationships and top mentions.
 
     Each `topMentions` item cites the file it was found in.
     """
-    profile = await ctx.deps.entities.get_profile(entity_id)
+    if not _UUID.fullmatch(entity_id.strip()):
+        raise ModelRetry(
+            f"{entity_id!r} isn't an entity id (an image or file id?). Entity ids come from `search_entity`, "
+            "or from `people` in a search_faces result."
+        )
+    profile = await ctx.deps.entities.get_profile(entity_id.strip())
     if profile is None:
         raise ModelRetry(f"No entity found with id {entity_id!r}. Use `search_entity` to look one up.")
     top_mentions = [
         c for m in profile.top_mentions if ctx.deps.access.allows(m.dataset_id) and (c := mention_citation(m))
     ]
     # Face ids are for the profile page, not the model (it has no face tool): a count, not 100+ uuids.
-    return to_jsonable_python(
+    out = to_jsonable_python(
         profile.model_copy(update={"top_mentions": [], "face_ids": []}), by_alias=True, exclude_none=True
-    ) | {"topMentions": top_mentions, "faceCount": len(profile.face_ids)}
+    ) | {
+        # The entity itself first, so the answer always links to what was opened.
+        "citations": [entity_citation(profile.entity), *top_mentions],
+        "faceCount": len(profile.face_ids),
+    }
+    if split := await _split_entries(ctx, profile.entity):
+        out["sameNameEntries"] = [{"name": e["name"], "entityId": e["entityId"]} for e in split]
+        # In the list the model reads anyway: a note alone is easy for a small model to skip.
+        out["selectors"] = [
+            *out.get("selectors", []),
+            *({"displayName": value, "inOtherEntry": e["name"]} for e in split for value in e["selectors"]),
+        ]
+        entries = [
+            profile.entity,
+            *[e for e in [await ctx.deps.entities.get_entity(x["entityId"]) for x in split] if e],
+        ]
+        out["choices"] = await _choices(ctx, entries)
+        # The other entries' selectors are in the answer, so the entries themselves are sources too.
+        out["citations"] += [entity_citation(entry) for entry in entries[1:]]
+        if ctx.deps.autonomy == ChatAutonomy.GUIDED and not _checked_in(ctx):
+            out["note"] = (
+                f"{CHECK_IN}: this {profile.entity.entity_type} looks split across {len(entries)} entries. Call ask_user "
+                "now with these `choices` (multiple=true), asking which entries are the same "
+                f"{profile.entity.entity_type}; other tools are paused until they answer. Then answer from the "
+                "picked entries only: their `selectors` (marked `inOtherEntry`) and, for searches, all picked ids."
+            )
+        else:
+            out["note"] = (
+                f"{len(split)} other entr{'y' if len(split) == 1 else 'ies'} carry nearly the same name -- probably "
+                f"this {profile.entity.entity_type} split across entries. Unless a name clearly belongs to someone "
+                "else, count the `selectors` marked `inOtherEntry` as this one's too (say they're in separate "
+                "entries), and offer to propose(change='merge')."
+            )
+    return out
+
+
+def _picked_ids(ctx: RunContext[ChatDeps]) -> set[str] | None:
+    """The ids the analyst ticked in this turn's question, if they answered one with picks."""
+    for message in reversed(this_turn(ctx)):
+        for part in message.parts:
+            if (
+                isinstance(part, ToolReturnPart)
+                and part.tool_name == "ask_user"
+                and isinstance(part.content, dict)
+                and (ids := part.content.get("ids"))
+            ):
+                return set(ids)
+    return None
+
+
+async def _split_entries(ctx: RunContext[ChatDeps], entity: Entity) -> list[dict]:
+    """Other people/organizations whose name agrees strongly with `entity`'s ("Wexley, Greg" for "Greg T. Wexley").
+
+    Once the analyst has ticked which entries they mean, only those.
+    """
+    if entity.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION):
+        return []
+    if (picked := _picked_ids(ctx)) is not None:
+        others = [await ctx.deps.entities.get_entity(entity_id) for entity_id in picked - {entity.id}]
+        return [
+            {"name": other.display_name, "entityId": other.id, "selectors": await _selector_names(ctx, other.id)}
+            for other in others
+            if other
+        ]
+    found: dict[str, EntitySearchResult] = {}
+    for word in dict.fromkeys(re.findall(r"\w{3,}", entity.display_name)):
+        for other in await ctx.deps.entities.search_by_name(
+            dataset_id=ctx.deps.dataset_id, query=word, limit=25, entity_type=entity.entity_type
+        ):
+            found.setdefault(other.id, other)
+    names = [entity.display_name, *entity.aliases]
+    levels = {
+        other.id: max(compare_names(name, other.display_name).level for name in names)
+        for other in found.values()
+        if other.id != entity.id
+    }
+    strong = sorted((i for i, level in levels.items() if level >= Level.STRONG), key=lambda i: -levels[i])
+    entries = []
+    for other_id in strong[:12]:
+        entries.append(
+            {
+                "name": found[other_id].display_name,
+                "entityId": other_id,
+                "selectors": await _selector_names(ctx, other_id),
+            }
+        )
+    return entries
+
+
+async def _selector_names(ctx: RunContext[ChatDeps], entity_id: str) -> list[str]:
+    """Up to 12 of the entity's selectors (addresses, numbers), by name."""
+    selectors = await ctx.deps.entities.list_related(
+        entity_id,
+        RelatedEntitySearchParameters(entity_type=EntityType.SELECTOR, sort=RelatedEntitySort.NAME, limit=12, page=1),
+    )
+    return [related.entity.display_name for related in selectors.data]
 
 
 TimelineOf = Literal["emails", "events"]
@@ -852,6 +1184,7 @@ async def timeline(
     event_type: EventType | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    show_chart: bool = False,
 ) -> dict:
     """Activity over time: how many emails or events per day, month or year.
 
@@ -859,6 +1192,8 @@ async def timeline(
     (any of from/to/cc) or events they took part in; `sent_from` / `sent_to` narrow emails by direction;
     `event_type` narrows events. Ids from `search_entity`, or raw addresses. `date_from` / `date_to` are
     inclusive YYYY-MM-DD. Returns `periods` (`period`, `count`) in date order and the overall `total`.
+    `show_chart`: also draw it as a bar chart for the analyst (when they ask for a chart, graph, visual or
+    something for a report). The chart is drawn from these counts; don't repeat every number.
     """
     if of == "emails":
         counts = await ctx.deps.mentions.count_emails(
@@ -899,6 +1234,20 @@ async def timeline(
         "total": total,
         "periods": [{"period": key, "count": count} for key, count in periods],
     }
+    if show_chart and periods:
+        what = f"{event_type.value.replace('_', ' ')} events" if of == "events" and event_type else of
+        out["chart"] = await _chart(
+            ctx,
+            title=f"{what.capitalize()} per {period}",
+            kind="time",
+            unit=of,
+            people=await _entity_refs(ctx, people),
+            sent_from=await _entity_refs(ctx, sent_from),
+            sent_to=await _entity_refs(ctx, sent_to),
+            date_from=date_from,
+            date_to=date_to,
+        )
+        out["note"] = _CHART_NOTE
     if not periods:
         out["note"] = f"No {of} matched these filters."
     elif capped:
@@ -1008,7 +1357,7 @@ async def _propose_merge(ctx: RunContext[ChatDeps], *, entity_a: str, entity_b: 
 class PlannedSearch(BaseModel):
     """One search_text search the agent means to run, for the analyst to approve or edit first."""
 
-    query: str = Field(description="Plain words, exactly as you will search them (no AND/OR, no quotes)")
+    query: str = Field(min_length=1, description="Plain words, exactly as you will search them (no AND/OR, no quotes)")
     names: Annotated[list[str] | None, BeforeValidator(lambda value: [value] if isinstance(value, str) else value)] = (
         None
     )
@@ -1018,7 +1367,7 @@ class PlannedSearch(BaseModel):
     why: str | None = Field(default=None, description="A few words on what it should turn up")
 
 
-async def plan(ctx: RunContext[ChatDeps], goal: str, searches: list[PlannedSearch]) -> dict:
+async def plan(ctx: RunContext[ChatDeps], goal: str, searches: list[PlannedSearch | str]) -> dict:
     """Propose the search_text searches you mean to run and wait for the analyst to approve or edit them.
 
     Call it when a question needs two or more searches, or when a search result says to check
@@ -1029,6 +1378,8 @@ async def plan(ctx: RunContext[ChatDeps], goal: str, searches: list[PlannedSearc
     """
     if not 2 <= len(searches) <= 5:
         raise ModelRetry("Propose 2-5 searches, or skip plan and search directly.")
+    if any(not (search if isinstance(search, str) else search.query).strip() for search in searches):
+        raise ModelRetry("Every search needs its words in `query`; drop the ones you have no words for.")
     raise CallDeferred
 
 
@@ -1040,6 +1391,9 @@ class AskChoice(BaseModel):
     id: str | None = Field(
         default=None, description="Only an entity or file id from a tool result (else leave empty); returned in `ids`"
     )
+    href: str | None = Field(
+        default=None, description="Copied from the tool result's choice, so the analyst can open it"
+    )
 
 
 async def ask_user(
@@ -1049,13 +1403,27 @@ async def ask_user(
 
     When the answer would be wrong without their choice (several entities share a name -- pass
     search_entity's `choices` as the options), or when a tool result says to check in. Otherwise
-    answer with your best reading and say what you assumed. 2-6 options: plain strings for next
+    answer with your best reading and say what you assumed. 2-12 options: plain strings for next
     steps, or {label, detail, id} for things to pick. `multiple=true` lets them pick several. The
     result is `{"answer": "...", "ids": [...]}` (`ids` = the picked options' ids).
     """
-    if not 2 <= len(options) <= 6:
-        raise ModelRetry("Give 2-6 options.")
+    if not 2 <= len(options) <= 12:
+        raise ModelRetry("Give 2-12 options.")
+    if all(isinstance(option, str) for option in options) and _offered_choices(ctx):
+        raise ModelRetry(
+            "Pass the `choices` from the last result as the options, unchanged ({label, detail, id} objects): the "
+            "analyst needs their details to tell the entries apart, and you need their ids back."
+        )
     raise CallDeferred
+
+
+def _offered_choices(ctx: RunContext[ChatDeps]) -> bool:
+    """Whether a tool result this turn prepared `choices` for ask_user."""
+    return any(
+        isinstance(part, ToolReturnPart) and isinstance(part.content, dict) and part.content.get("choices")
+        for message in this_turn(ctx)
+        for part in message.parts
+    )
 
 
 ALL_TOOLS = (
@@ -1067,6 +1435,7 @@ ALL_TOOLS = (
     search_graph,
     search_events,
     search_images,
+    search_faces,
     read_file,
     read_entity,
     timeline,

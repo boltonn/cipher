@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,7 +35,10 @@ _UPSERT_KEYS = (
 
 # A gazetteer place (a city/country centroid behind a place entity) is reference
 # data, not an observed coordinate: no file, and kept off the map.
-_IS_OBSERVED_POINT = or_(LocationTable.source != LocationSource.NAME_MENTION, LocationTable.file_id.is_not(None))
+_IS_OBSERVED_POINT = and_(
+    or_(LocationTable.source != LocationSource.NAME_MENTION, LocationTable.file_id.is_not(None)),
+    LocationTable.geom.is_not(None),
+)
 
 
 def _row_values(payload: LocationCreate) -> dict[str, Any]:
@@ -44,7 +47,7 @@ def _row_values(payload: LocationCreate) -> dict[str, Any]:
     geo_json = values.pop("geo_json", None)
     if geo_json is not None:
         values["geom"] = geojson_to_geom(geo_json)
-    else:
+    elif values.get("latitude") is not None and values.get("longitude") is not None:
         values["geom"] = point_to_geom(latitude=values["latitude"], longitude=values["longitude"])
     return values
 

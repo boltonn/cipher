@@ -1,6 +1,6 @@
 import type { EmailBase, EmailConversation } from "@/features/emails/types";
 import { apiClient } from "@/lib/api-client";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 export const emailsService = {
   getByFileId: async (fileId: string): Promise<EmailBase> => {
@@ -13,20 +13,26 @@ export const emailsService = {
   },
 };
 
-export function useEmail(fileId: string | undefined) {
-  return useQuery({
+export const emailQueryOptions = (fileId: string | undefined) =>
+  queryOptions({
     queryKey: ["emails", fileId],
     queryFn: () => emailsService.getByFileId(fileId as string),
     enabled: !!fileId,
     staleTime: 60_000,
   });
-}
 
-export function useEmailConversation(fileId: string | undefined) {
-  return useQuery({
+export const emailConversationQueryOptions = (fileId: string | undefined) =>
+  queryOptions({
     queryKey: ["emails", fileId, "conversation"],
     queryFn: () => emailsService.getConversation(fileId as string),
     enabled: !!fileId,
     staleTime: 60_000,
   });
+
+export function useEmail(fileId: string | undefined) {
+  return useQuery(emailQueryOptions(fileId));
+}
+
+export function useEmailConversation(fileId: string | undefined) {
+  return useQuery(emailConversationQueryOptions(fileId));
 }

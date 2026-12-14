@@ -1,6 +1,7 @@
 import Graph from "graphology";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { guessSelectorType, nodeIconIndex } from "@/features/graph/lib/node-glyphs";
 import { LOW_SIGNAL_RELATIONSHIPS, type GraphResponse } from "@/features/entities/types";
 import { humanize } from "@/lib/utils";
 
@@ -33,6 +34,10 @@ export function buildGraph(data: GraphResponse, focusEntityId: string): BuiltGra
       label: node.displayName,
       entityType: node.entityType,
       color: meta.color,
+      icon: nodeIconIndex(
+        node.entityType,
+        node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName)) : null
+      ),
       x: Math.cos(angle),
       y: Math.sin(angle),
       size: NODE_MIN_SIZE,

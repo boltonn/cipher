@@ -69,7 +69,9 @@ def detect_format(lines: list[str]) -> MrzFormat:
     if len(lines) == 3:
         return MrzFormat.TD1
     if len(lines) != 2:
-        raise MrzError(f"{len(lines)} line{'s' if len(lines) != 1 else ''}; an MRZ has 2 (passport, visa) or 3 (ID card)")
+        raise MrzError(
+            f"{len(lines)} line{'s' if len(lines) != 1 else ''}; an MRZ has 2 (passport, visa) or 3 (ID card)"
+        )
     long = abs(width - 44) < abs(width - 36)
     if lines[0].startswith("V"):
         return MrzFormat.MRV_A if long else MrzFormat.MRV_B

@@ -83,7 +83,7 @@ class MentionSortField(StrEnum):
 class MentionBase(BaseModel):
     """Base mention schema."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     entity_id: str | None = Field(default=None, description="Resolved entity; null while unresolved")
     mentioned_type: MentionedType
     mentioned_id: str = Field(description="id of the extracted_text / image / contact / device row")
@@ -120,7 +120,9 @@ class MentionBase(BaseModel):
     context: str | None = Field(default=None, description="Windowed snippet around the span")
     extractor: str | None = Field(default=None, description="Which extractor produced this (selectors, ner, ...)")
     extraction_model: str | None = Field(default=None, description="Model id/version, if any")
-    extraction_confidence: float | None = Field(default=None, ge=0, le=1)
+    extraction_confidence: float | None = Field(
+        default=None, ge=0, le=1, description="The extractor's confidence in this span (0-1)"
+    )
 
 
 class MentionCreate(MentionBase):
@@ -182,9 +184,9 @@ class MentionResolve(BaseModel):
 class Mention(MentionBase):
     """Mention model for API responses."""
 
-    id: str
-    date_created: datetime
-    date_updated: datetime
+    id: str = Field(description="Unique identifier")
+    date_created: datetime = Field(description="When the record was created")
+    date_updated: datetime = Field(description="When the record was last changed")
 
     model_config = {"from_attributes": True}
 
@@ -235,6 +237,28 @@ class PaginatedMentionsResponse(PaginatedResponse):
     data: list[Mention] = Field(description="List of mentions")
 
 
+class EntitySourceFile(BaseModel):
+    """One file holding evidence for an entity, whatever found it (NER, email header, ID document, plate, ...)."""
+
+    file_id: str
+    dataset_id: str
+    filename: str
+    filetype_group: str
+    title: str | None = Field(default=None, description="Email subject or document title")
+    date_content: datetime | None = Field(default=None, description="When the content was sent or created")
+    extractors: list[str] = Field(default_factory=list, description="What found the evidence in this file")
+    mention_count: int
+    focus_offset: int | None = Field(
+        default=None, description="First text offset of the evidence, when any is a span in the file's text"
+    )
+
+
+class PaginatedEntitySourceFilesResponse(PaginatedResponse):
+    """Paginated files holding evidence for an entity, newest content first."""
+
+    data: list[EntitySourceFile]
+
+
 HIDEABLE_SOURCE_TAGS: tuple[str, ...] = ("promotions", "updates", "social", "forums")
 """The mail client's non-personal inbox categories (Gmail tabs) a reviewer may hide from the review queues."""
 
@@ -264,7 +288,7 @@ class PaginatedUnresolvedNamesResponse(PaginatedResponse):
 class ResolveNameGroupRequest(BaseModel):
     """Resolve every unresolved `name` mention of one value at once."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     normalized_value: str
     entity_type: EntityType = Field(default=EntityType.PERSON, description="Kind of entity to attach to / create")
     entity_id: str | None = Field(default=None, description="Attach to this existing entity")
@@ -288,7 +312,7 @@ class ResolveNameGroupResult(BaseModel):
 class DismissNameGroupRequest(BaseModel):
     """Discard every unresolved `name` mention of one value (not a real entity)."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     normalized_value: str
     file_ids: list[str] | None = Field(
         default=None, description="Only the name's mentions in these files; all files when unset"
@@ -324,7 +348,7 @@ class PaginatedNameGroupFilesResponse(PaginatedResponse):
 class NameGroupKey(BaseModel):
     """One name group: a dataset's unresolved `name` mentions of one value."""
 
-    dataset_id: str
+    dataset_id: str = Field(description="Dataset this belongs to")
     normalized_value: str
     display_name: str | None = Field(default=None, description="Display name if a new entity is created for it")
 
@@ -379,3 +403,9 @@ class ResolvedName(BaseModel):
     surface: str = Field(description="Most common way the name is written")
     mention_count: int
     is_alias: bool = False
+    merge_rule: str | None = Field(
+        default=None, description="The rule that merged this name group automatically; None when a person decided"
+    )
+    merged_with: str | None = Field(
+        default=None, description="When this spelling came along in an automatic merge: the name the rule matched"
+    )

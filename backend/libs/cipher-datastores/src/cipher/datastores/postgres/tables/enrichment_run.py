@@ -38,6 +38,7 @@ class EnrichmentRunTable(Base):
 
     status: Mapped[str] = mapped_column(String, nullable=False, default="running")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    log_tail: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     date_started: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

@@ -55,3 +55,16 @@ def test_looks_like_document():
     assert looks_like_document("Surname\nDOE\nGiven names\nJANE\nDate of birth\n01 JAN 1990")
     assert not looks_like_document("Thanks for the invoice, see you on Monday.")
     assert not looks_like_document("advisable to check the passportal settings")
+
+
+def test_numeric_dates_follow_the_issuing_countrys_order():
+    from pyiddoc import parse_date, printed_order
+
+    assert parse_date("09/03/1961", month_first=True) == "1961-09-03"
+    assert parse_date("09/03/1961") == "1961-03-09"
+    assert parse_date("09 MAR 1961", month_first=True) == "1961-03-09"
+    text = "DOB 09/03/1961 EXP 09/03/2029"
+    assert printed_order("1961-03-09", text=text, month_first=True) == "1961-09-03"
+    assert printed_order("1961-09-03", text=text, month_first=False) == "1961-03-09"
+    assert printed_order("1961-03-09", text="no printed date", month_first=True) == "1961-03-09"
+    assert printed_order("1961-03", text=text, month_first=True) == "1961-03"

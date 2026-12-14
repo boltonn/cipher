@@ -163,14 +163,18 @@ class Worker:
             with suppress(ProcessLookupError):  # nothing of the step may outlive it (e.g. `uv run` killed, child left)
                 os.killpg(step.process.pid, signal.SIGKILL)
             async with AsyncSession(self.engine, expire_on_commit=False) as session:
+                tail = _log_tail(step.log_path)
                 await PostgresEnrichmentRunRepository(session=session).finish_step(
-                    run_id, exit_code=exit_code, error_message=_log_tail(step.log_path) or f"exit code {exit_code}"
+                    run_id, exit_code=exit_code, error_message=tail or f"exit code {exit_code}", log_tail=tail
                 )
             logger.info(f"Finished {step.label}: exit code {exit_code}")
 
     async def _heartbeat(self) -> None:
         async with AsyncSession(self.engine) as session:
-            statuses = await PostgresEnrichmentRunRepository(session=session).heartbeat(list(self.running))
+            statuses = await PostgresEnrichmentRunRepository(session=session).heartbeat(
+                list(self.running),
+                log_tails={run_id: _log_tail(step.log_path) for run_id, step in self.running.items()},
+            )
         for run_id, step in self.running.items():
             if statuses.get(run_id) == RunStatus.CANCELLING.value or self.stop_requests > 1:
                 self._interrupt(step)

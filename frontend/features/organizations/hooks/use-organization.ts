@@ -8,11 +8,13 @@ import type {
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-/** The whole hierarchy an organization unit sits in. */
-export function useOrganizationTree(entityId: string) {
+/** The hierarchy an organization unit sits in: the units in these datasets and those above them. */
+export function useOrganizationTree(entityId: string, datasetIds: string[], enabled = true) {
   return useQuery({
-    queryKey: ["entities", entityId, "structure", "tree"],
-    queryFn: () => organizationsService.getTree(entityId),
+    queryKey: ["entities", entityId, "structure", "tree", datasetIds],
+    queryFn: () => organizationsService.getTree(entityId, datasetIds),
+    placeholderData: keepPreviousData,
+    enabled,
   });
 }
 
@@ -26,11 +28,11 @@ export function useOrganizationPeople(unitId: string | undefined, params: Organi
   });
 }
 
-/** Pending people suggested for a unit or anything below it. */
-export function useOrganizationSuggestions(unitId: string) {
+/** Pending people suggested for a unit or anything below it, from these datasets. */
+export function useOrganizationSuggestions(unitId: string, datasetIds: string[]) {
   return useQuery({
-    queryKey: ["entities", unitId, "structure", "suggestions"],
-    queryFn: () => organizationsService.getSuggestions(unitId),
+    queryKey: ["entities", unitId, "structure", "suggestions", datasetIds],
+    queryFn: () => organizationsService.getSuggestions(unitId, datasetIds),
   });
 }
 
@@ -58,11 +60,11 @@ export function useSuggestionEvidence(candidateId: string | undefined) {
   });
 }
 
-/** Signature relationships on a unit (or below) whose names are not settled yet. */
-export function useNameSuggestions(unitId: string) {
+/** Signature relationships on a unit (or below), from these datasets, whose names are not settled yet. */
+export function useNameSuggestions(unitId: string, datasetIds: string[]) {
   return useQuery({
-    queryKey: ["entities", unitId, "structure", "name-suggestions"],
-    queryFn: () => organizationsService.getNameSuggestions(unitId),
+    queryKey: ["entities", unitId, "structure", "name-suggestions", datasetIds],
+    queryFn: () => organizationsService.getNameSuggestions(unitId, datasetIds),
   });
 }
 
@@ -101,4 +103,23 @@ export function useReviewNameSuggestion() {
       onError,
     }),
   };
+}
+
+/** Put organizations under a parent; every knowledge view refreshes. Skipped units are reported, not thrown. */
+export function useAddSubUnits() {
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: ({ parentId, unitIds }: { parentId: string; unitIds: string[] }) =>
+      organizationsService.addSubUnits(parentId, unitIds),
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Couldn't change the hierarchy"),
+  });
+}
+
+/** Take an organization out from under its parent. */
+export function useRemoveParent() {
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: (id: string) => organizationsService.removeParent(id),
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Couldn't change the hierarchy"),
+  });
 }

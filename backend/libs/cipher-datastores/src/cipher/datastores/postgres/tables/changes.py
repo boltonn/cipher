@@ -237,6 +237,63 @@ NAME_GROUP_STALE_TRIGGERS = [
     "FOR EACH STATEMENT EXECUTE FUNCTION cipher_name_group_stale()",
 ]
 
+ENTITY_EVIDENCE_STALE_FUNCTIONS = [
+    """
+CREATE OR REPLACE FUNCTION cipher_entity_evidence_mark(keys jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    INSERT INTO entity_evidence (dataset_id, entity_id, is_stale, date_marked)
+    SELECT DISTINCT k->>0, k->>1, true, clock_timestamp() FROM jsonb_array_elements(keys) k
+    WHERE EXISTS (SELECT 1 FROM dataset d WHERE d.id = k->>0)  -- a dataset or entity being deleted takes its rows
+      AND EXISTS (SELECT 1 FROM entity e WHERE e.id = k->>1)
+    ON CONFLICT (dataset_id, entity_id)
+    DO UPDATE SET is_stale = true, date_marked = clock_timestamp();
+END
+$$
+""",
+    """
+CREATE OR REPLACE FUNCTION cipher_entity_evidence_stale() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE keys jsonb;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, entity_id)) INTO keys FROM cipher_new
+        WHERE entity_id IS NOT NULL AND dataset_id IS NOT NULL;
+    ELSIF TG_OP = 'DELETE' THEN
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, entity_id)) INTO keys FROM cipher_old
+        WHERE entity_id IS NOT NULL AND dataset_id IS NOT NULL;
+    ELSE
+        SELECT jsonb_agg(DISTINCT k) INTO keys FROM (
+            SELECT jsonb_build_array(x.dataset_id, x.entity_id) AS k
+            FROM cipher_new n JOIN cipher_old o USING (id),
+                LATERAL (VALUES (n.dataset_id, n.entity_id), (o.dataset_id, o.entity_id)) x(dataset_id, entity_id)
+            WHERE x.entity_id IS NOT NULL AND x.dataset_id IS NOT NULL
+              AND (n.entity_id IS DISTINCT FROM o.entity_id OR n.dataset_id IS DISTINCT FROM o.dataset_id
+                   OR n.file_id IS DISTINCT FROM o.file_id OR n.field_path IS DISTINCT FROM o.field_path
+                   OR n.extractor IS DISTINCT FROM o.extractor)
+        ) changed;
+    END IF;
+    IF keys IS NOT NULL THEN
+        PERFORM cipher_entity_evidence_mark(keys);
+    END IF;
+    RETURN NULL;
+END
+$$
+""",
+]
+
+ENTITY_EVIDENCE_STALE_TRIGGERS = [
+    "DROP TRIGGER IF EXISTS cipher_entity_evidence_insert ON mention",
+    "DROP TRIGGER IF EXISTS cipher_entity_evidence_update ON mention",
+    "DROP TRIGGER IF EXISTS cipher_entity_evidence_delete ON mention",
+    "CREATE TRIGGER cipher_entity_evidence_insert AFTER INSERT ON mention REFERENCING NEW TABLE AS cipher_new "
+    "FOR EACH STATEMENT EXECUTE FUNCTION cipher_entity_evidence_stale()",
+    "CREATE TRIGGER cipher_entity_evidence_update AFTER UPDATE ON mention "
+    "REFERENCING OLD TABLE AS cipher_old NEW TABLE AS cipher_new FOR EACH STATEMENT EXECUTE FUNCTION cipher_entity_evidence_stale()",
+    "CREATE TRIGGER cipher_entity_evidence_delete AFTER DELETE ON mention REFERENCING OLD TABLE AS cipher_old "
+    "FOR EACH STATEMENT EXECUTE FUNCTION cipher_entity_evidence_stale()",
+]
+
 
 def install_touch_triggers(metadata: MetaData) -> None:
     """Create the trigger function and triggers whenever `metadata.create_all` builds the schema."""
@@ -262,6 +319,11 @@ def install_touch_triggers(metadata: MetaData) -> None:
                 connection.execute(DDL(statement))
         if "name_group" in target.tables and not _has_trigger(connection, "mention", "cipher_name_group_insert"):
             for statement in [*NAME_GROUP_STALE_FUNCTIONS, *NAME_GROUP_STALE_TRIGGERS]:
+                connection.execute(DDL(statement))
+        if "entity_evidence" in target.tables and not _has_trigger(
+            connection, "mention", "cipher_entity_evidence_insert"
+        ):
+            for statement in [*ENTITY_EVIDENCE_STALE_FUNCTIONS, *ENTITY_EVIDENCE_STALE_TRIGGERS]:
                 connection.execute(DDL(statement))
 
 

@@ -7,30 +7,46 @@ import type {
   OrganizationTree,
   PaginatedOrganizationPeople,
   RelationshipEvidence,
+  SubUnitsResult,
 } from "@/features/organizations/types";
 
 const baseURL = "/entities";
+const organizationsURL = "/organizations";
 
 export const organizationsService = {
-  getTree: (id: string) => apiClient.get<OrganizationTree>(`${baseURL}/${id}/structure/tree`).then((res) => res.data),
+  getTree: (id: string, datasetIds: string[]) =>
+    apiClient
+      .get<OrganizationTree>(`${organizationsURL}/${id}/tree`, { params: { datasetIds } })
+      .then((res) => res.data),
 
   listPeople: (id: string, params: OrganizationPeopleParameters) =>
     apiClient
-      .get<PaginatedOrganizationPeople>(`${baseURL}/${id}/structure/people`, {
+      .get<PaginatedOrganizationPeople>(`${organizationsURL}/${id}/people`, {
         params,
       })
       .then((res) => res.data),
 
-  getSuggestions: (id: string) =>
-    apiClient.get<OrganizationSuggestion[]>(`${baseURL}/${id}/structure/suggestions`).then((res) => res.data),
+  /** Put organizations under `parentId` (each keeps one parent; an earlier one is replaced). */
+  addSubUnits: (parentId: string, unitIds: string[]) =>
+    apiClient.post<SubUnitsResult>(`${organizationsURL}/${parentId}/sub-units`, { unitIds }).then((res) => res.data),
+
+  /** Make an organization top level again. */
+  removeParent: (id: string) => apiClient.delete(`${organizationsURL}/${id}/parent`).then((res) => res.data),
+
+  getSuggestions: (id: string, datasetIds: string[]) =>
+    apiClient
+      .get<OrganizationSuggestion[]>(`${organizationsURL}/${id}/suggestions`, { params: { datasetIds } })
+      .then((res) => res.data),
 
   getEvidence: (candidateId: string) =>
     apiClient
       .get<RelationshipEvidence[]>(`${baseURL}/relationship-candidates/${candidateId}/evidence`)
       .then((res) => res.data),
 
-  getNameSuggestions: (id: string) =>
-    apiClient.get<NameSuggestion[]>(`${baseURL}/${id}/structure/name-suggestions`).then((res) => res.data),
+  getNameSuggestions: (id: string, datasetIds: string[]) =>
+    apiClient
+      .get<NameSuggestion[]>(`${organizationsURL}/${id}/name-suggestions`, { params: { datasetIds } })
+      .then((res) => res.data),
 
   getNameSuggestionEvidence: (ids: string[]) =>
     apiClient

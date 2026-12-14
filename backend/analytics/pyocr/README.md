@@ -5,8 +5,8 @@ Page OCR for PDFs and images, with two engines behind one interface (`model`, `h
 
 | Engine | Class | Runs | Model |
 |---|---|---|---|
-| `jina` (default) | `pyocr.jina.JinaOcr` | GPU, on pyvllm's local `ocr` server (vLLM, :8010) | jina-ocr-v1 (CC BY-NC 4.0) |
-| `indra` | `pyocr.indra.IndraOcr` | CPU, in this process (worker pool), no server | Indra OCR, Datalab (weights: modified OpenRAIL-M) |
+| `jina` | `pyocr.jina.JinaOcr` | GPU, on pyvllm's local `ocr` server (vLLM, :8010) | jina-ocr-v1 (CC BY-NC 4.0) |
+| `indra` (default) | `pyocr.indra.IndraOcr` | CPU, in this process (worker pool), no server | Indra OCR, Datalab (weights: modified OpenRAIL-M) |
 
 Shared by both: `pages` picks the image-based PDF pages (text layer under 20 word characters)
 and renders pages (pdfium / Pillow + pillow-heif); `parse` turns page markdown into text,

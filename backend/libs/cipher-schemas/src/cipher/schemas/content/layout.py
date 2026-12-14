@@ -40,7 +40,7 @@ class DocumentLayout(BaseModel):
 class TextLine(BaseModel):
     """One line of text read from a page image, with its box."""
 
-    text: str
+    text: str = Field(description="The line's text as read")
     box: BoundingBox = Field(description="Normalized to the page (0-1, top-left origin)")
 
 
@@ -59,5 +59,5 @@ class PageBlock(BaseModel):
     start_offset: int | None = Field(
         default=None, description="Where the block's text starts in `ExtractedText.content`; None when not found"
     )
-    end_offset: int | None = Field(default=None)
+    end_offset: int | None = Field(default=None, description="Where the block's text ends in the file's extracted text")
     is_corrected: bool = Field(default=False, description="An analyst changed this block's text or box")

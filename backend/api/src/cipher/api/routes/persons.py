@@ -21,6 +21,7 @@ from cipher.api.deps.postgres import (
     PersonDatastoreDep,
 )
 from cipher.api.settings import Settings
+from cipher.api.utils import stored_country
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.content.image import ImageCreate
 from cipher.schemas.identity.face import (
@@ -34,6 +35,7 @@ from cipher.schemas.identity.face import (
 )
 from cipher.schemas.identity.face_match import FaceMatchCreate, FaceMatchMethod
 from cipher.schemas.identity.person import (
+    MergeReason,
     PaginatedPersonsResponse,
     Person,
     PersonCreate,
@@ -419,14 +421,28 @@ async def get_person_representative_faces(id: str, datastore: FaceRepositoryDep)
 async def get_merge_candidates(
     id: str,
     datastore: PersonRepositoryDep,
+    person_datastore: PersonDatastoreDep,
     min_similarity: Annotated[float, Query(alias="minSimilarity")] = 0.5,
     limit: int = 8,
 ) -> list[PersonMergeSuggestion]:
-    """Rank other persons by how closely their representative faces match this one's."""
+    """People with this one's full date of birth and an agreeing name, then those whose faces look alike."""
+    from cipher.orchestration.identity_document_links import birth_date_matches
+
     person = await datastore.get_person_by_id(person_id=id)
     if person is None:
         raise HTTPException(status_code=404, detail=f"Person not found: {id}")
-    return await datastore.suggest_merge_candidates(person_id=id, min_similarity=min_similarity, limit=limit)
+    by_face = {
+        s.id: s.model_copy(update={"reasons": [MergeReason.FACES_LOOK_ALIKE]})
+        for s in await datastore.suggest_merge_candidates(person_id=id, min_similarity=min_similarity, limit=limit)
+    }
+    by_birth_date = []
+    for other_id in await birth_date_matches(person_datastore.session, id):
+        if other_id in by_face:
+            face = by_face.pop(other_id)
+            by_birth_date.append(face.model_copy(update={"reasons": [MergeReason.SAME_DATE_OF_BIRTH, *face.reasons]}))
+        elif other := await datastore.get_person_by_id(person_id=other_id):
+            by_birth_date.append(PersonMergeSuggestion(**other.model_dump(), reasons=[MergeReason.SAME_DATE_OF_BIRTH]))
+    return [*by_birth_date, *by_face.values()][: max(limit, len(by_birth_date))]
 
 
 @router.post(
@@ -481,7 +497,9 @@ async def update_person(
     user: CurrentUserDep,
     datastore: PersonDatastoreDep,
 ):
-    """Update a person by their ID; a tag list edit is recorded as yours."""
+    """Update a person by their ID; a tag list edit is recorded as yours. Nationalities are stored as alpha-2 codes."""
+    if data.nationalities is not None:
+        data = data.model_copy(update={"nationalities": [stored_country(n) for n in data.nationalities if n.strip()]})
     person = await datastore.update_person(person_id=id, data=data, user_id=user.id)
     if person is None:
         raise HTTPException(status_code=404, detail=f"Person not found: {id}")

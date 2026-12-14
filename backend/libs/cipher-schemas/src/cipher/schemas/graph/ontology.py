@@ -30,6 +30,9 @@ class EntityType(StrEnum):
     mailbox, or a set an analyst saved. An organization is a kind of group, stored separately."""
     VEHICLE = "vehicle"
     """A car, truck, boat or aircraft; identified by its plate (a selector) or VIN."""
+    EVENT = "event"
+    """An event an analyst added to the graph. The event itself stays in the `event` table (shared id,
+    `entity.event_id`); no extraction step creates one, so events are graph nodes only when chosen."""
 
 
 class EntitySource(StrEnum):
@@ -162,6 +165,7 @@ class LocationSource(StrEnum):
     EXIF = "exif"
     GEOCODED = "geocoded"
     DEVICE_GPS = "device_gps"
+    ADDRESS = "address"  # a street address read from a document or text; no coordinates
 
 
 class RelationshipType(StrEnum):
@@ -172,6 +176,7 @@ class RelationshipType(StrEnum):
     EMPLOYED_BY = "employed_by"
     SUB_ORG_OF = "sub_org_of"
     LOCATED_IN = "located_in"
+    LIVES_AT = "lives_at"
     EMAILED = "emailed"
     CALLED = "called"
     MESSAGED = "messaged"
@@ -184,16 +189,8 @@ class RelationshipType(StrEnum):
     PARTICIPANT_IN = "participant_in"
 
 
-class GraphNodeType(StrEnum):
-    """A graph node's kind: every `EntityType`, plus `event` (reached only through a `participant_in` edge)."""
-
-    PERSON = "person"
-    ORGANIZATION = "organization"
-    LOCATION = "location"
-    SELECTOR = "selector"
-    GROUP = "group"
-    VEHICLE = "vehicle"
-    EVENT = "event"
+GraphNodeType = EntityType
+"""A graph node's kind. Every node is an entity; an event is one only once an analyst adds it to the graph."""
 
 
 class RelationshipSource(StrEnum):
@@ -205,6 +202,19 @@ class RelationshipSource(StrEnum):
     CO_MENTION = "co_mention"
     FACE_COOCCURRENCE = "face_cooccurrence"
     IMPORT = "import"
+
+
+class PhoneKind(StrEnum):
+    """What a person's phone is for, as the data labels it (`Home phone:`, `Cell`, `Fax`).
+
+    Stored as ``attributes['phone_kind']`` on a person's ``has_selector`` edge to a phone; absent when no
+    label says.
+    """
+
+    HOME = "home"
+    WORK = "work"
+    MOBILE = "mobile"
+    FAX = "fax"
 
 
 class FamilyRole(StrEnum):
@@ -272,6 +282,9 @@ class TypeSpec:
     # Attributes a NER mention can fill for this type. A mention asserts
     # `entity.<attribute> = normalized_value`, grounded at a span.
     mention_attributes: frozenset[str] = field(default_factory=frozenset)
+    # Of those, the ones a real entity has only one of: two values are a conflict (a misread, a typo in
+    # the source, or two entities merged into one), not a list. The others may hold many values.
+    one_value_attributes: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,6 +341,7 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
             }
         ),
         mention_attributes=frozenset({"name", "date_of_birth", "nationality", "sex", "place_of_birth"}),
+        one_value_attributes=frozenset({"date_of_birth", "sex", "place_of_birth"}),
     ),
     EntityType.ORGANIZATION: TypeSpec(
         entity_type=EntityType.ORGANIZATION,
@@ -335,7 +349,7 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         label_plural="organizations",
         description=(
             "A company, agency, or a unit of one. A division, branch, office or subsidiary is its own organization: "
-            "`category` says which, `parent_id` points at the organization above it."
+            "its tags say which, and one `sub_org_of` edge points at the organization above it."
         ),
         allowed_selector_types=frozenset(
             {
@@ -385,6 +399,16 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         allowed_selector_types=frozenset({SelectorType.LICENSE_PLATE}),
         mention_attributes=frozenset({"name"}),
     ),
+    EntityType.EVENT: TypeSpec(
+        entity_type=EntityType.EVENT,
+        label_singular="event",
+        label_plural="events",
+        description=(
+            "An event (meeting, trip, booking, delivery, ...) an analyst added to the graph to follow it. "
+            "The event and its details stay in the events table; its resolved participants join it by "
+            "`participant_in`. Extracted events are not graph nodes until added."
+        ),
+    ),
 }
 
 
@@ -404,7 +428,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         inverse_label="selector_of",
         description=(
             "An actor uses this selector (phone/email/passport/...); a group is reached at it (a list address); "
-            "a vehicle carries this plate."
+            "a vehicle carries this plate. For a phone, `attributes.phone_kind` is home, work, mobile or fax when "
+            "the data labels it."
         ),
     ),
     RelationshipType.MEMBER_OF: RelationshipSpec(
@@ -433,8 +458,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=frozenset({EntityType.ORGANIZATION}),
         inverse_label="has_sub_org",
         description=(
-            "A sub-organization (a division, branch, office or subsidiary -- its `category`) sits under its parent "
-            "organization. Mirrors `organization.parent_id`, so each has at most one parent."
+            "A sub-organization (a division, branch, office or subsidiary) sits under its parent "
+            "organization. The edge is the hierarchy's only record; each organization has at most one parent."
         ),
     ),
     RelationshipType.LOCATED_IN: RelationshipSpec(
@@ -447,6 +472,20 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         description=(
             "An entity is at or within a location: an org at its office building, a building in a city, a city "
             "in a country."
+        ),
+    ),
+    RelationshipType.LIVES_AT: RelationshipSpec(
+        relationship_type=RelationshipType.LIVES_AT,
+        directed=True,
+        symmetric=False,
+        allowed_src=frozenset({EntityType.PERSON}),
+        allowed_dst=frozenset({EntityType.LOCATION}),
+        inverse_label="home_of",
+        description=(
+            "A person's home address: the address on their identity document, or one printed under their name "
+            "(a letter, an envelope, a form). `date_observed_start` / `date_observed_end` are when they lived "
+            "there, as far as the evidence (or an analyst) says; either may be unknown. Two people at one address "
+            "is evidence in resolution."
         ),
     ),
     RelationshipType.EMAILED: RelationshipSpec(
@@ -552,10 +591,12 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
 
 # `participant_in` is derived from `event_participant` rows at read time, never stored in
 # `entity_relationship` -- so it is not in `RELATIONSHIPS` (the add-connection registry).
+# It is drawn only to events an analyst added to the graph (`entity.event_id`).
 PARTICIPANT_IN_DESCRIPTION = (
-    "A person/org takes part in an event (meeting, trip, call, ...); `attributes.role` is organizer, attendee, "
-    "traveler, host or guest, `attributes.rsvp_status` the invite response, and the observed dates are the event's. "
-    "Walk two hops (person -> event -> person) for who met whom."
+    "A person/org takes part in an event an analyst added to the graph (meeting, trip, call, ...); "
+    "`attributes.role` is organizer, attendee, traveler, host or guest, `attributes.rsvp_status` the invite "
+    "response, and the observed dates are the event's. Walk two hops (person -> event -> person) for who met whom. "
+    "Events nobody added have no node and no edge: use the events search for those."
 )
 
 # Worked examples for the docs page and docs/ontology.md: (source, source type, destination, destination type, note).
@@ -584,6 +625,7 @@ RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, st
         ("Acme Finance Dubai", _O, "Acme HQ, Sheikh Zayed Rd", _L, "the branch works from this building"),
         ("Acme HQ, Sheikh Zayed Rd", _L, "Dubai", _L, None),
     ),
+    RelationshipType.LIVES_AT: (("Greg Wexley", _P, "12 Quillfield Ln, Dover, DE 19904", _L, "on his licence"),),
     RelationshipType.OWNS: (
         ("Acme Holdings", _O, "Acme HQ, Sheikh Zayed Rd", _L, "owns the building"),
         ("Greg Wexley", _P, "Wexley Consulting LLC", _O, "owns the company"),
@@ -609,6 +651,7 @@ ENTITY_EXAMPLES: dict[EntityType, tuple[str, ...]] = {
     EntityType.SELECTOR: ("gwexley04@gmail.com", "+971 50 123 4567", "DE89 3704 0044 0532 0130 00"),
     EntityType.GROUP: ("Acme Alumni mailing list", "Family WhatsApp group"),
     EntityType.VEHICLE: ("White Toyota Hilux", "Sara's Range Rover"),
+    EntityType.EVENT: ("Board meeting, 1 May 2024", "Flight DXB-LHR, 3 Jun 2024"),
 }
 
 # Co-occurrence edges that should not be walked by default relationship traversal,
@@ -827,6 +870,8 @@ _ORG_WORD_RE = re.compile(
 # Two or three Title-Case tokens (optional single-letter middle initial) and
 # nothing else -- the shape of a personal name.
 _PERSON_RE = re.compile(r"^[A-Z][a-z]+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z]+){1,2}$")
+# An email address is a selector, not an actor name -- no person/organization guess.
+_ADDRESS_RE = re.compile(r"<?\S+@\S+\.\S+>?")
 
 
 def guess_actor_type(name: str) -> EntityType | None:
@@ -839,11 +884,12 @@ def guess_actor_type(name: str) -> EntityType | None:
     text = (name or "").strip()
     if not text:
         return None
+    if _ADDRESS_RE.fullmatch(text):
+        return None
     lowered = text.lower()
     if (
         _ORG_WORD_RE.search(text)
         or "&" in text
-        or "@" in text
         or any(ch.isdigit() for ch in text)
         or lowered.startswith("the ")
         or (text.isupper() and len(text) > 1)
@@ -906,6 +952,7 @@ RELATIONSHIP_LABELS: dict[RelationshipType, str] = {
     RelationshipType.EMPLOYED_BY: "Employed by",
     RelationshipType.SUB_ORG_OF: "Sub-organization of",
     RelationshipType.LOCATED_IN: "Located in",
+    RelationshipType.LIVES_AT: "Lives at",
     RelationshipType.EMAILED: "Emailed",
     RelationshipType.CALLED: "Called",
     RelationshipType.MESSAGED: "Messaged",
@@ -1007,7 +1054,7 @@ def build_ontology() -> Ontology:
         directed=True,
         symmetric=False,
         allowed_src=sorted(_ACTOR_TYPES),
-        allowed_dst=[],
+        allowed_dst=[EntityType.EVENT],
         description=PARTICIPANT_IN_DESCRIPTION,
         examples=_examples(RelationshipType.PARTICIPANT_IN),
     )

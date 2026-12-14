@@ -204,6 +204,8 @@ async def test_entities(backends):
             {"exclude_source_tags": ["promotions", "spam"]},
             {"provisional": True},
             {"entity_type": "organization"},
+            {"entity_type": "organization", "is_top_level": True},
+            {"entity_type": "organization", "is_top_level": False},
         ):
             request = EntitySearchParameters(
                 dataset_ids=[dataset_id], sort_by=sort_by, sort_order=order, limit=20, **extra
@@ -247,6 +249,8 @@ async def test_mentions(backends):
         {"dataset_ids": [dataset_id], "provenance": "email_header"},
     ):
         await _same(pair, "list_mentions", request=MentionSearchParameters(limit=30, **params))
+    for page in (1, 3):
+        await _same(pair, "entity_sources", entity_id=top, dataset_ids=[dataset_id], page=page, limit=20)
     surname = (await _top_person_name(session, dataset_id)).split()[-1]
     for params in ({}, {"exclude_source_tags": ["promotions", "spam"]}, {"has_resolution": True}, {"query": surname}):
         await _same(pair, "unresolved_name_group_page", dataset_ids=[dataset_id], limit=25, **params)
@@ -721,6 +725,7 @@ async def _top_person_name(session, dataset_id: str) -> str:
 
 async def test_entity_dossier_and_organizations(backends):
     from cipher.schemas.graph.entity import RelatedEntitySearchParameters, RelatedEntitySort
+    from cipher.schemas.graph.ontology import EntityType
     from cipher.schemas.graph.organization import OrganizationPeopleParameters, OrganizationPeopleSortField
 
     session, pair = backends["session"], backends["entity"]
@@ -744,8 +749,10 @@ async def test_entity_dossier_and_organizations(backends):
         for params in (
             RelatedEntitySearchParameters(sort=RelatedEntitySort.RECENT, limit=20),
             RelatedEntitySearchParameters(direction="in", page=2, limit=5),
+            RelatedEntitySearchParameters(exclude_entity_type=EntityType.SELECTOR, limit=10),
         ):
             await _same(pair, "list_related", entity_id=entity_id, params=params)
+        await _same(pair, "list_selectors", entity_id=entity_id, page=1, limit=5)
     organizations = (
         (
             await session.execute(
@@ -760,11 +767,14 @@ async def test_entity_dossier_and_organizations(backends):
         .all()
     )
     for organization in organizations:
-        for method in ("organization_structure", "organization_tree", "organization_suggestions"):
-            await _same(pair, method, entity_id=organization)
+        await _same(pair, "organization_structure", entity_id=organization)
+        for scope in (None, [dataset_id]):
+            await _same(pair, "organization_tree", entity_id=organization, dataset_ids=scope)
+            await _same(pair, "organization_suggestions", entity_id=organization, dataset_ids=scope)
         for params in (
             OrganizationPeopleParameters(),
             OrganizationPeopleParameters(include_sub_units=True, sort_by=OrganizationPeopleSortField.MENTION_COUNT),
+            OrganizationPeopleParameters(dataset_ids=[dataset_id], sort_by=OrganizationPeopleSortField.MENTION_COUNT),
         ):
             await _same(pair, "organization_people", entity_id=organization, request=params)
 

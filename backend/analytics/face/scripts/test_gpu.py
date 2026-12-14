@@ -12,11 +12,11 @@ from typing import Annotated
 
 import numpy as np
 import typer
+from face.model import InsightFaceModel
 from loguru import logger
 from PIL import Image
 
 from cipher.schemas._base.common import ModelDevice
-from face.model import InsightFaceModel
 
 app = typer.Typer()
 
@@ -35,6 +35,7 @@ def main(
     ] = None,
     device: Annotated[ModelDevice, typer.Option(help="Device to run on")] = ModelDevice.CUDA,
 ):
+    """Load the model and report which device each sub-model runs on."""
     import onnxruntime
 
     logger.info(f"onnxruntime {onnxruntime.__version__}, available providers: {onnxruntime.get_available_providers()}")
