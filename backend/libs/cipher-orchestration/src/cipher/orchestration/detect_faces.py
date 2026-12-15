@@ -9,9 +9,9 @@ independently, whenever it runs.
 Uses the same producer/consumer split as `embed_images`: a thread pool
 fetches and decodes images concurrently (I/O-bound) while the consumer runs
 inference on whatever batch is ready (CPU/GPU-bound), so fetch latency for
-the next batch overlaps with inference on the current one. Unlike CLIP,
-InsightFace has no tensor-batched inference API, so the consumer still runs
-one image at a time -- only the fetch stage is batched/concurrent.
+the next batch overlaps with inference on the current one. The consumer runs
+`INFER_CONCURRENCY` images through the model at once in threads; database work
+stays sequential on its one session.
 """
 
 import asyncio
@@ -31,7 +31,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas.content.image import ImageCreate
-from cipher.schemas.identity.face import face_annotation_to_face_create
+from cipher.schemas.identity.face import FaceAnnotation, face_annotation_to_face_create
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
 from cipher.utils.uri import read_bytes
 
@@ -39,6 +39,9 @@ if TYPE_CHECKING:
     from face.api.deps import AsyncInsightFaceModel
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=10)
+# Images in the face model at once: onnxruntime releases the GIL, so threads overlap one image's CPU work
+# (alignment, quality) with another's GPU calls -- 23.5 -> 40 images/s on an RTX 3090 for group photos
+INFER_CONCURRENCY = 4
 
 
 async def queue_face_detection_enrichments(
@@ -105,9 +108,9 @@ async def _producer(
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         images, items, skipped = [], [], []
-        fetch_failed: dict[str, str | Exception] = {}
+        fetch_failed: dict[str, str | BaseException] = {}
         for item, res in zip(batch, results, strict=True):
-            if isinstance(res, Exception):
+            if isinstance(res, BaseException):
                 logger.warning(f"Failed to fetch image for file {item.resource['id']}: {res}")
                 fetch_failed[item.enrichment.id] = res
             elif is_below_min_side(res, min_image_side):
@@ -119,6 +122,13 @@ async def _producer(
         await session.commit()
 
         await queue.put((images, items, fetch_failed, len(skipped)))
+
+
+async def _detect(
+    model: "AsyncInsightFaceModel", img: PILImage.Image, *, gate: asyncio.Semaphore
+) -> list[FaceAnnotation]:
+    async with gate:
+        return await model.infer_async(img)
 
 
 async def _consumer(
@@ -137,6 +147,7 @@ async def _consumer(
     # content hash don't each append a full set of faces to the same image row.
     seen_image_ids: set[str] = set()
 
+    gate = asyncio.Semaphore(INFER_CONCURRENCY)
     total = 0
     while True:
         batch_data = await queue.get()
@@ -147,7 +158,7 @@ async def _consumer(
         images, items, failed, skipped = batch_data
         progress.update(len(failed) + skipped)
 
-        completed, new_faces = [], []
+        completed, new_faces, todo = [], [], []
         for item, img in zip(items, images, strict=True):
             file_id = item.resource["id"]
             try:
@@ -158,21 +169,30 @@ async def _consumer(
                     completed.append(item.enrichment.id)
                     progress.update(1)
                     continue
-                annotations = await model.infer_async(img)
-                new_faces.extend(
-                    face_annotation_to_face_create(
-                        annotation,
-                        image_id=image.id,
-                        detector_model="insightface-buffalo_l",
-                        embedding_model="insightface-buffalo_l",
-                    )
-                    for annotation in annotations
-                )
                 seen_image_ids.add(image.id)
-                completed.append(item.enrichment.id)
+                todo.append((item, image.id, img))
             except Exception as e:
                 logger.exception(f"Face detection failed for file {file_id}")
                 failed[item.enrichment.id] = e
+                progress.update(1)
+
+        outcomes = await asyncio.gather(*(_detect(model, img, gate=gate) for _, _, img in todo), return_exceptions=True)
+        for (item, image_id, _), outcome in zip(todo, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                logger.opt(exception=outcome).error(f"Face detection failed for file {item.resource['id']}")
+                failed[item.enrichment.id] = outcome
+                seen_image_ids.discard(image_id)
+            else:
+                new_faces.extend(
+                    face_annotation_to_face_create(
+                        annotation,
+                        image_id=image_id,
+                        detector_model="insightface-buffalo_l",
+                        embedding_model="insightface-buffalo_l",
+                    )
+                    for annotation in outcome
+                )
+                completed.append(item.enrichment.id)
             progress.update(1)
 
         if new_faces:

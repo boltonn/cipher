@@ -90,7 +90,7 @@ export function EventsTable({
                 aria-label="Select all on this page"
               />
             </TableHead>
-            <SortHead label="When" sortKey="dateStart" {...sortProps} />
+            <SortHead label="Date" sortKey="dateStart" {...sortProps} />
             <SortHead label="Event" sortKey="title" {...sortProps} />
             <SortHead label="Type" sortKey="eventType" {...sortProps} />
             <SortHead label="Status" sortKey="status" {...sortProps} />

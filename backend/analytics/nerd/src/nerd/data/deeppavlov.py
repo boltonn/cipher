@@ -10,8 +10,8 @@ from loguru import logger
 import pandas as pd
 import typer
 
-from nerd.core.utils import is_punctuation
-from nerd.schemas.enums import Mode
+from nerd.data.utils import is_punctuation
+from nerd.data.utils import Mode
 
 
 app = typer.Typer()

@@ -4,7 +4,7 @@ from pydantic import ConfigDict, Field
 from torch import Tensor
 
 from cipher.schemas._base.base import BaseModel
-from cipher.schemas.content.message import Message
+from cipher.schemas.content.message import MessageBase
 
 
 @dataclass
@@ -23,7 +23,7 @@ class ConversationChunkTokenized:
     sep_token_id  : the separator token ID inserted between messages, if any
     """
 
-    messages: list[Message]
+    messages: list[MessageBase]
     input_ids: Tensor  # (seq_len,)
     attention_mask: Tensor  # (seq_len,)
 
@@ -31,13 +31,13 @@ class ConversationChunkTokenized:
 class EmbeddingsRequest(BaseModel):
     text: str = Field(..., description="Text to embed")
     normalized: bool = Field(False, description="Whether to normalize the embedding vector")
-    chunk_size: int = Field(None, description="Chunk size for text splitting")
+    chunk_size: int | None = Field(default=None, description="Chunk size for text splitting")
     chunk_overlap: int = Field(0, description="Chunk overlap for text splitting")
     max_chunks: int = Field(5, description="Maximum number of chunks to generate")
     is_query: bool = Field(True, description="Embed as a search query; False to embed as a document passage")
     average: bool = Field(True, description="Whether to average the embeddings of all chunks")
-    model_config: ConfigDict = {
-        "json_schema_extra": {
+    model_config = ConfigDict(
+        json_schema_extra={
             "examples": [
                 {
                     "text": "他能在多大程度上对此施加影响是很重要的，因为无论结果如何，他都将难脱干系。",
@@ -57,4 +57,4 @@ class EmbeddingsRequest(BaseModel):
                 },
             ]
         }
-    }
+    )

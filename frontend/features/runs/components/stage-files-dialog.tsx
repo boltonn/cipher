@@ -100,7 +100,9 @@ export function StageFilesDialog({ datasetId, isOpen, onOpenChange }: StageFiles
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Stage files</DialogTitle>
+          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
+            Stage files
+          </DialogTitle>
           <DialogDescription className="text-xs">
             Queued for a worker straight away. Files already staged are skipped.
           </DialogDescription>

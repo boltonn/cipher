@@ -27,7 +27,9 @@ export function EditPersonDialog({ person, isOpen, onOpenChange }: EditPersonDia
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Edit Person</DialogTitle>
+          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
+            Edit Person
+          </DialogTitle>
         </DialogHeader>
         {/* keyed by isOpen so each time the dialog opens it remounts with fresh state from `person` */}
         <EditPersonForm key={String(isOpen)} person={person} onDone={() => onOpenChange(false)} />

@@ -7,11 +7,11 @@ import { FaceTriagePanel } from "@/features/faces/components/face-triage-panel";
 import { useImageFaces } from "@/features/faces/hooks/use-image-faces";
 import type { FacePublic } from "@/features/faces/types";
 import { cn } from "@/lib/utils";
-import { Camera, ImageIcon, ScanFace, Search } from "lucide-react";
+import { Camera, Copy, ImageIcon, ScanFace, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { useFileImage } from "../api";
+import { useFileImage, useImageFiles } from "../api";
 import type { ImagePublic } from "../types";
 
 function faceMatchLabel(face: FacePublic): string | undefined {
@@ -94,7 +94,7 @@ export function ImageFacesSection({
   const { faces, activeFace, selectFace, findSimilar } = selection;
   if (faces.length === 0) return null;
   return (
-    <section className="p-4 rounded-xl bg-black/40 border border-annotation/20 space-y-4">
+    <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-annotation/20 space-y-4">
       <div className="flex items-center gap-2">
         <ScanFace size={14} className="text-annotation" />
         <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Faces</h4>
@@ -167,7 +167,7 @@ export function ImageCameraSection({ image }: { image: ImagePublic }) {
   ].filter((detail): detail is { label: string; value: string } => detail.value !== null);
   if (details.length === 0) return null;
   return (
-    <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-4">
+    <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-border/50 space-y-4">
       <div className="flex items-center gap-2">
         <Camera size={14} className="text-primary" />
         <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Camera</h4>
@@ -187,14 +187,28 @@ export function ImageCameraSection({ image }: { image: ImagePublic }) {
 }
 
 /** A file's image record (when the images pipeline has processed it) and its face selection. */
-export function useFileImageDetails(file: { id?: string; filetypeGroup: string }) {
+export function useFileImageDetails(
+  file: { id?: string; filetypeGroup: string },
+  faceOptions: Parameters<typeof useImageFaceSelection>[1] = {}
+) {
   const { data: image } = useFileImage(file.filetypeGroup === "image" ? file.id : undefined);
-  const selection = useImageFaceSelection(image?.id);
+  const selection = useImageFaceSelection(image?.id, faceOptions);
   return { image, selection };
 }
 
-/** A file's image analysis: find similar images, its faces, its camera details. */
-export function FileImageDetails({ image, selection }: { image: ImagePublic; selection: ImageFaceSelection }) {
+/** A file's image analysis: find similar images, its faces, other files with the same picture, its camera details. */
+export function FileImageDetails({
+  image,
+  selection,
+  fileId,
+  onCreatePerson,
+}: {
+  image: ImagePublic;
+  selection: ImageFaceSelection;
+  /** The file being shown, left out of the same-picture list. */
+  fileId?: string;
+  onCreatePerson?: (face: FacePublic) => void;
+}) {
   return (
     <div className="space-y-4">
       <Button asChild variant="outline" size="sm" className="h-8 w-full gap-2 text-xs">
@@ -202,8 +216,39 @@ export function FileImageDetails({ image, selection }: { image: ImagePublic; sel
           <ImageIcon size={13} /> Find similar images
         </Link>
       </Button>
-      <ImageFacesSection selection={selection} />
+      <ImageFacesSection selection={selection} onCreatePerson={onCreatePerson} />
+      <SamePictureFiles imageId={image.id} fileId={fileId} />
       <ImageCameraSection image={image} />
     </div>
+  );
+}
+
+/** Every other file the same picture (same sha256) was found as. */
+function SamePictureFiles({ imageId, fileId }: { imageId: string; fileId?: string }) {
+  const { data: files = [] } = useImageFiles(imageId);
+  const others = files.filter((file) => file.id !== fileId);
+  if (others.length === 0) return null;
+  return (
+    <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-border/50 space-y-3">
+      <div className="flex items-center gap-2">
+        <Copy size={14} className="text-primary" />
+        <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Also found as</h4>
+        <span className="ml-auto text-[11px] font-mono text-muted-foreground">
+          {others.length} {others.length === 1 ? "file" : "files"}
+        </span>
+      </div>
+      <ul className="space-y-1">
+        {others.map((file) => (
+          <li key={file.id}>
+            <Link
+              href={`/files/${file.id}`}
+              className="block break-all font-mono text-[11px] text-muted-foreground hover:text-primary hover:underline"
+            >
+              {file.path ?? file.filename}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

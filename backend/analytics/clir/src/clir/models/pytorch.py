@@ -1,5 +1,6 @@
 """HuggingFace model wrapper with separated preprocessing and inference."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,8 @@ from transformers import (
     AutoTokenizer,
     PreTrainedModel,
     PreTrainedTokenizerBase,
+    Qwen3Config,
+    Qwen3Model,
 )
 from transformers.utils import is_flash_attn_2_available
 
@@ -43,6 +46,24 @@ def _resolve_dtype(device: str) -> torch.dtype:
         if major >= 8:
             return torch.bfloat16
     return torch.float32
+
+
+MERGED_TASK = "retrieval"
+
+
+def _load_merged(model_dir: Path, *, task: str, device: str, dtype: torch.dtype, attn_impl: str) -> PreTrainedModel:
+    """Jina v5's base Qwen3 weights with one task's LoRA adapter merged in.
+
+    The adapter is merged in float32 and the result cast to `dtype`: a merged model runs ~1.4-1.7x faster
+    than switching adapters (a third of the matmuls), and float32 merging keeps its vectors as close to the
+    adapter model's as the adapter model is to itself across runs.
+    """
+    from peft import PeftModel
+
+    config = Qwen3Config.from_dict(json.loads((model_dir / "config.json").read_text()))
+    base = Qwen3Model.from_pretrained(model_dir, config=config, dtype=torch.float32, attn_implementation=attn_impl)
+    merged = PeftModel.from_pretrained(base, model_dir / "adapters" / task).merge_and_unload()
+    return merged.to(device=device, dtype=dtype)
 
 
 class TextEmbeddingPytorchModel(Model):
@@ -80,13 +101,20 @@ class TextEmbeddingPytorchModel(Model):
         dtype = _resolve_dtype(self.device)
         attn_impl = _resolve_attn_implementation()
 
-        self.model: PreTrainedModel = AutoModel.from_pretrained(
-            model_dir,
-            local_files_only=True,
-            trust_remote_code=True,
-            dtype=dtype,
-            attn_implementation=attn_impl,
-        ).to(self.device)
+        self.merged_task: str | None = None
+        if config.use_task_id and (model_dir / "adapters" / MERGED_TASK).is_dir():
+            self.model: PreTrainedModel = _load_merged(
+                model_dir, task=MERGED_TASK, device=self.device, dtype=dtype, attn_impl=attn_impl
+            )
+            self.merged_task = MERGED_TASK
+        else:
+            self.model = AutoModel.from_pretrained(
+                model_dir,
+                local_files_only=True,
+                trust_remote_code=True,
+                dtype=dtype,
+                attn_implementation=attn_impl,
+            ).to(self.device)
         self.model.eval()
         self._active_task: str | None = None
 
@@ -101,15 +129,6 @@ class TextEmbeddingPytorchModel(Model):
         del self.model
         del self.tokenizer
         torch.cuda.empty_cache()
-
-    def _get_task_id(self, task: str) -> int | None:
-        """Lookup for LoRA task IDs from the model config."""
-        lora_adaptations = getattr(self.model.config, "lora_adaptations", None)
-        if not lora_adaptations:
-            return None
-        if task not in lora_adaptations:
-            raise ValueError(f"Task '{task}' not found in model lora_adaptations.")
-        return lora_adaptations.index(task)
 
     def preprocess(
         self,
@@ -180,8 +199,11 @@ class TextEmbeddingPytorchModel(Model):
         """Run the model forward pass and return embeddings. Expects preprocessed inputs."""
         device_inputs = {k: v.to(self.device, non_blocking=True) for k, v in inputs.items()}
 
-        # Jina v5 tasks are LoRA adapters; switching costs ~20 ms, so only on a change of task
-        if task != self._active_task and hasattr(self.model, "set_adapter"):
+        # Jina v5 tasks are LoRA adapters: one merged in at load, else switched (~20 ms) on a change of task
+        if self.merged_task is not None:
+            if task != self.merged_task:
+                raise ValueError(f"Task '{task}' is not available: only '{self.merged_task}' is merged into the model.")
+        elif task != self._active_task and hasattr(self.model, "set_adapter"):
             self.model.set_adapter([task])
             self._active_task = task
 

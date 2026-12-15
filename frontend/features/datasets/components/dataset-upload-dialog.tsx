@@ -37,7 +37,7 @@ export function DatasetUploadDialog({ files, isOpen, onOpenChange }: DatasetUplo
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="border-border bg-card sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-white">
+          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-foreground">
             New dataset from files
           </DialogTitle>
           <DialogDescription className="text-xs">

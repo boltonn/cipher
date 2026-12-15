@@ -190,7 +190,7 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
             Matched
           </Badge>
         ) : (
-          <Badge className="text-[11px] font-bold uppercase tracking-tight border-none px-1.5 py-0.5 gap-1 bg-white/5 text-muted-foreground w-full justify-start">
+          <Badge className="text-[11px] font-bold uppercase tracking-tight border-none px-1.5 py-0.5 gap-1 bg-foreground/5 text-muted-foreground w-full justify-start">
             <ScanFace size={10} className="shrink-0" />
             Unmatched
           </Badge>

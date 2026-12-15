@@ -7,8 +7,8 @@ from rich.pretty import pprint
 import polars as pl
 import typer
 
-from nerd.core.utils import display_dataframe
-from nerd.schemas.enums import Mode
+from nerd.data.utils import display_dataframe
+from nerd.data.utils import Mode
 
 app = typer.Typer()
 
@@ -34,7 +34,7 @@ class FileSummary:
     labels: dict[str, int]
 
 
-def _summarize_file(file_path: Path, chunk_size: Optional[int] = 10_000) -> FileSummary:
+def _summarize_file(file_path: Path, chunk_size: int = 10_000) -> FileSummary:
     """Summarize a NERD dataset file (even if it doesnt fit in memory)."""
     size = get_size(file_path)
     df = pl.scan_parquet(file_path)
@@ -78,7 +78,7 @@ def _summarize_file(file_path: Path, chunk_size: Optional[int] = 10_000) -> File
     )
 
 @app.command()
-def summarize_file(path: Path, n: Optional[int] = 10):
+def summarize_file(path: Path, n: int = 10):
     """Summarize a NERD dataset file."""
     summary = _summarize_file(path)
     pprint(asdict(summary), expand_all=True)

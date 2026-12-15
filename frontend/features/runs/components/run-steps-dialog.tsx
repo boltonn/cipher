@@ -43,7 +43,9 @@ export function RunStepsDialog({ datasetId, selected, labelFor, isOpen, onOpenCh
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Run analytics</DialogTitle>
+          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
+            Run analytics
+          </DialogTitle>
           <DialogDescription className="text-xs">
             Queued for the workers in pipeline order; each step starts when the steps it needs are done.
           </DialogDescription>

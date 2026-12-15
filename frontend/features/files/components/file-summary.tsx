@@ -17,7 +17,7 @@ export function FileSummary({ fileId, className }: { fileId: string; className?:
   const nothingToRead = isAxiosError(summarize.error) && summarize.error.response?.status === 422;
 
   return (
-    <section className={cn("space-y-2 rounded-xl border border-border/50 bg-black/40 p-4", className)}>
+    <section className={cn("space-y-2 rounded-xl border border-border/50 bg-muted/60 dark:bg-black/40 p-4", className)}>
       <div className="flex items-center gap-2">
         <Sparkles size={14} className="text-annotation" />
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-foreground">Summary</h4>

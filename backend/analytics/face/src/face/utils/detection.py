@@ -1,4 +1,3 @@
-from collections.abc import Iterable
 from io import BytesIO
 
 import numpy as np
@@ -13,24 +12,6 @@ def open_upright(data: bytes) -> Image.Image:
     Face boxes are stored against this orientation, so detection and every crop must open images this way.
     """
     return ImageOps.exif_transpose(Image.open(BytesIO(data))).convert("RGB")
-
-
-def check_min_size(bbox: Iterable[float | int], min_size: int) -> bool:
-    """Check if the face is large enough.
-
-    Args:
-        bbox (Iterable[float | int]): Bounding box coordinates.
-        min_size (int): Minimum size of the face.
-    """
-    return (bbox[2] - bbox[0] >= min_size) and (bbox[3] - bbox[1] >= min_size)
-
-
-def clip_coords(boxes: np.ndarray, height: int, width: int) -> None:
-    """Clip bounding xyxy bounding boxes to image shape."""
-    boxes[:, 0].clamp_(0, width)  # x1
-    boxes[:, 1].clamp_(0, height)  # y1
-    boxes[:, 2].clamp_(0, width)  # x2
-    boxes[:, 3].clamp_(0, height)  # y2
 
 
 def crop_np_img(img: np.ndarray, bbox: list, normalized: bool = True, scale_factor: float = 1.0) -> np.ndarray:
@@ -55,7 +36,7 @@ def crop_np_img(img: np.ndarray, bbox: list, normalized: bool = True, scale_fact
     return img[int(ymin) : int(ymax), int(xmin) : int(xmax), :]
 
 
-def normalize(points: np.ndarray, height: int, width: int, apply_boundary: bool = False) -> list[float]:
+def normalize(points: np.ndarray, height: int, width: int, apply_boundary: bool = False) -> np.ndarray:
     """Normalize coordinates that are Nx2.
 
     Args:
@@ -134,12 +115,13 @@ def xywhn2xyxy(x: np.ndarray, w=640, h=640, padw=32, padh=32):
 
 
 def zoom_bbox(
-    bbox,
+    bbox: list[float],
+    *,
+    height: int,
+    width: int,
     normalized: bool = True,
     scale_factor: float = 1.0,
-    height: int = None,
-    width: int = None,
-):
+) -> tuple[float, float, float, float]:
     """Zoom in or out of a bounding box by a scale factor."""
     assert 0 <= scale_factor <= 2, "scale_factor should be in range [0, 2]"
     xmin, ymin, xmax, ymax = bbox

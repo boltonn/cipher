@@ -96,16 +96,6 @@ export function useImageFiletypes() {
   });
 }
 
-/** Resolve a single image record by its content id; React Query dedupes across callers. */
-export function useImage(imageId: string | undefined, options?: { enabled?: boolean }) {
-  return useQuery({
-    queryKey: ["images", imageId],
-    queryFn: () => imagesService.getById(imageId as string),
-    enabled: !!imageId && (options?.enabled ?? true),
-    staleTime: 60_000,
-  });
-}
-
 /** A 404 (file has no associated Image record) resolves as `isError`, not a thrown/toasted error. */
 export function useFileImage(fileId: string | undefined) {
   return useQuery({

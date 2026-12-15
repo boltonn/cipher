@@ -24,7 +24,7 @@ export function PotentialMatches({ faceId }: PotentialMatchesProps) {
   if (isPending || matches.length === 0) return null;
 
   return (
-    <section className="p-4 rounded-xl bg-black/40 border border-annotation/20 space-y-3">
+    <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-annotation/20 space-y-3">
       <div className="flex items-center gap-2">
         <Sparkles size={14} className="text-annotation" />
         <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Potential Matches</h4>
@@ -79,7 +79,7 @@ function PotentialMatchRow({ match }: { match: FaceMatch }) {
           onClick={() => resolve.mutate({ id: match.id, status: "confirmed" })}
           disabled={resolve.isPending}
           title="Confirm match"
-          className="h-7 w-7 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 hover:text-emerald-300"
+          className="h-7 w-7 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
         >
           <Check size={14} />
         </Button>

@@ -444,7 +444,7 @@ function ServiceLink({ href, label, icon }: { href: string; label: string; icon:
 }
 
 const FLOW_VARIANTS = {
-  default: { border: "border-border bg-white/[0.02]", text: "text-foreground" },
+  default: { border: "border-border bg-foreground/[0.02]", text: "text-foreground" },
   ml: {
     border: "border-annotation/50 bg-annotation/5",
     text: "text-annotation",
@@ -643,7 +643,7 @@ export default function DocsPage() {
                 stage.ml ? "border-l-annotation/50" : "border-l-transparent"
               )}
             >
-              <div className="pt-0.5 font-mono text-xl font-semibold text-white/15">{stage.num}</div>
+              <div className="pt-0.5 font-mono text-xl font-semibold text-foreground/15">{stage.num}</div>
               <div>
                 <h3 className="mb-1 flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
                   {stage.title}
@@ -678,7 +678,7 @@ export default function DocsPage() {
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {FILETYPES.map((ft) => (
-            <Card key={ft.name} className="ring-white/10">
+            <Card key={ft.name} className="ring-foreground/10">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-foreground">
                   <span className="text-primary">{ft.icon}</span>
@@ -691,7 +691,7 @@ export default function DocsPage() {
                   {ft.extensions.map((ext) => (
                     <span
                       key={ext}
-                      className="rounded border border-border bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                      className="rounded border border-border bg-foreground/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
                     >
                       {ext}
                     </span>
@@ -722,7 +722,7 @@ export default function DocsPage() {
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {ANALYTICS.map((svc) => (
-            <Card key={svc.name} className={cn("ring-white/10", svc.engines && "sm:col-span-2")}>
+            <Card key={svc.name} className={cn("ring-foreground/10", svc.engines && "sm:col-span-2")}>
               <CardHeader>
                 <div className="flex items-start justify-between gap-2">
                   <CardTitle className="font-mono text-foreground">{svc.name}</CardTitle>
@@ -731,7 +731,7 @@ export default function DocsPage() {
                       "font-mono text-[11px] uppercase tracking-wide",
                       svc.role === "AI/ML"
                         ? "border-annotation/40 bg-annotation/10 text-annotation"
-                        : "border-white/15 bg-white/5 text-muted-foreground"
+                        : "border-foreground/15 bg-foreground/5 text-muted-foreground"
                     )}
                     variant="outline"
                   >
@@ -741,7 +741,7 @@ export default function DocsPage() {
                 <CardDescription>{svc.description}</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
-                <div className="rounded-md border border-border bg-white/[0.03] px-2.5 py-2 font-mono text-[11px] text-muted-foreground">
+                <div className="rounded-md border border-border bg-foreground/[0.03] px-2.5 py-2 font-mono text-[11px] text-muted-foreground">
                   {svc.tech}
                 </div>
                 {svc.engines && (
@@ -807,7 +807,7 @@ export default function DocsPage() {
           can read from per repository (DATASTORE__*); writes always go to Postgres.
         </p>
 
-        <Card className="ring-white/10">
+        <Card className="ring-foreground/10">
           <CardContent className="flex flex-col items-center gap-3 py-6">
             <FlowNode title="Raw data" subtitle="unknown files" />
             <ArrowDown size={14} className="text-muted-foreground" />

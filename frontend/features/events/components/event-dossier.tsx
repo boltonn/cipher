@@ -46,7 +46,7 @@ export function EventDossier({ eventId }: { eventId: string }) {
                 <meta.Icon size={22} />
               </span>
               <div className="space-y-2">
-                <h1 className="text-xl font-bold text-white">{event.title}</h1>
+                <h1 className="text-xl font-bold text-foreground">{event.title}</h1>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   <TypeBadge eventType={event.eventType} category={event.category} />
                   <span>

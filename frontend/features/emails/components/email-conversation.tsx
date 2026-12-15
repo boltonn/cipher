@@ -3,7 +3,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { fileQueryOptions } from "@/features/files/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { emailConversationQueryOptions, emailQueryOptions, useEmailConversation } from "../api";
@@ -24,8 +23,6 @@ export function EmailConversationRail({ fileId }: { fileId: string }) {
     void queryClient.prefetchQuery(emailQueryOptions(emailFileId));
     void queryClient.prefetchQuery(emailConversationQueryOptions(emailFileId));
   };
-  // keep the reader on the page they came from: the email page or the file page
-  const basePath = usePathname().startsWith("/emails/") ? "/emails" : "/files";
 
   if (!conversation || conversation.emails.length < 2) return null;
   const senders = new Set(conversation.emails.map((email) => email.fromAddress ?? email.fromName)).size;
@@ -58,7 +55,7 @@ export function EmailConversationRail({ fileId }: { fileId: string }) {
           return (
             <li key={email.fileId}>
               <Link
-                href={`${basePath}/${email.fileId}`}
+                href={`/files/${email.fileId}`}
                 aria-current={isOpen ? "page" : undefined}
                 onPointerEnter={() => prefetch(email.fileId)}
                 onFocus={() => prefetch(email.fileId)}

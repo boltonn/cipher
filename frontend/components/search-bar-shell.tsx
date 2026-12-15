@@ -20,6 +20,8 @@ interface SearchBarShellProps {
   isActive?: boolean;
   accent?: SearchBarAccent;
   icon: React.ReactNode;
+  /** Control placed before the search icon (e.g. a type filter), set off by a divider. */
+  leading?: React.ReactNode;
   children: React.ReactNode;
   onDragOver?: React.DragEventHandler<HTMLDivElement>;
   onDragLeave?: React.DragEventHandler<HTMLDivElement>;
@@ -36,6 +38,7 @@ export function SearchBarShell({
   isActive,
   accent = "indigo",
   icon,
+  leading,
   children,
   onDragOver,
   onDragLeave,
@@ -50,11 +53,15 @@ export function SearchBarShell({
       onDrop={onDrop}
     >
       <div
+        data-slot="search-bar"
         className={cn(
           "relative flex h-10 items-center gap-1 w-full rounded-lg border px-3 transition-colors duration-300",
           isActive ? ACTIVE_CLASSES[accent] : "bg-muted/40 border-border group-hover:border-foreground/20"
         )}
       >
+        {leading && (
+          <div className="-ml-2 mr-1 flex shrink-0 items-center border-r border-border/50 pr-1">{leading}</div>
+        )}
         <div className="flex items-center justify-center text-muted-foreground [&_svg]:size-4">
           {isActive ? <Loader2 className={cn("animate-spin", SPINNER_CLASSES[accent])} /> : icon}
         </div>

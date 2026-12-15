@@ -170,7 +170,7 @@ export default function FilePage({ params }: { params: Promise<{ id: string }> }
           <FileSidePanel
             file={{ ...file, type: "file" }}
             showText={false}
-            imageDetails={image && <FileImageDetails image={image} selection={selection} />}
+            imageDetails={image && <FileImageDetails image={image} selection={selection} fileId={id} />}
           />
         </aside>
       </div>

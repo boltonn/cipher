@@ -50,7 +50,7 @@ function BarList({ datasetId, section, items }: { datasetId: string; section: Se
                   {item.count.toLocaleString()} <span className="opacity-60">({pct.toFixed(0)}%)</span>
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
+              <div className="h-1.5 rounded-full bg-foreground/5 overflow-hidden">
                 <motion.div
                   className="h-full rounded-full bg-primary/50 group-hover:bg-primary"
                   animate={{ width: `${pct}%` }}

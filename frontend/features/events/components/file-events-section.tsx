@@ -16,7 +16,7 @@ export function FileEventsSection({ fileId }: { fileId: string }) {
   if (events.length === 0) return null;
 
   return (
-    <section className="space-y-2 rounded-xl border border-border/50 bg-black/40 p-4">
+    <section className="space-y-2 rounded-xl border border-border/50 bg-muted/60 dark:bg-black/40 p-4">
       <div className="flex items-center gap-2">
         <CalendarDays size={14} className="text-primary" />
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-foreground">Events</h4>

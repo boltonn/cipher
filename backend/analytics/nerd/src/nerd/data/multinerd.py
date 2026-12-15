@@ -7,8 +7,8 @@ from loguru import logger
 import pandas as pd
 import typer
 
-from nerd.schemas.enums import Mode
-from nerd.core.utils import get_sentence_hash
+from nerd.data.utils import Mode
+from nerd.data.utils import get_sentence_hash
 
 
 DATASET_NAME = "multinerd"
@@ -62,15 +62,14 @@ def download(huggingface_token:str, out_dir: Path):
     huggingface-cli download --repo-type dataset Babelscape/multinerd --local-dir
     """
     import huggingface_hub
-    from huggingface_hub import hf_hub_download
+    from huggingface_hub import snapshot_download
 
     huggingface_hub.login(token=huggingface_token)
-    hf_hub_download(
+    snapshot_download(
         repo_id=f"Babelscape/{DATASET_NAME}",
         repo_type="dataset",
         local_dir=out_dir,
-        local_dir_use_symlinks=False,
-        ignore_patterns=["*.py", "*.sh", "*.md", "README.md"]
+        ignore_patterns=["*.py", "*.sh", "*.md"],
     )
 
 
@@ -111,6 +110,8 @@ def format(
         for file_path in (in_dir / mode.value).glob("*.jsonl"):
             filename = file_path.name
             match = re.match(fr"^{mode}\_(\w{{2}})\.jsonl$", filename)
+            if match is None:
+                continue
             language = match.group(1)
             language = iso639.Language.match(language).part3  # Convert to ISO 639-3
             sub_out_dir = f"multinerd-{language}"

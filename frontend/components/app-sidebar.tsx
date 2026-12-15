@@ -142,13 +142,13 @@ export function AppSidebar() {
   const isAdmin = useIsAdmin();
 
   return (
-    <Sidebar className="border-r-0" collapsible="icon">
+    <Sidebar className="dark night-rail border-r-0" collapsible="icon">
       {/* Header */}
       <SidebarHeader className="h-14 justify-center border-b border-border px-3 bg-sidebar/85 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
         <Link href="/" className="flex items-center gap-2.5 group transition-opacity hover:opacity-80">
           <div className="relative h-8 w-8 shrink-0">
             <Image
-              src="/android-chrome-512x512.png"
+              src="/cipher-logo-256.png"
               alt="Cipher.ai logo"
               fill
               className="object-contain"

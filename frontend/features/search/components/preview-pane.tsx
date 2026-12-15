@@ -210,6 +210,7 @@ export function PreviewPane({
               setViewOverride(null);
               setShowMetadata(false);
             }}
+            data-selected={(fileViewMode === mode && !showMetadata) || undefined}
             className={switchClass(fileViewMode === mode && !showMetadata)}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -223,6 +224,7 @@ export function PreviewPane({
                 key={String(english)}
                 type="button"
                 onClick={() => setShowEnglish(english)}
+                data-selected={showEnglish === english || undefined}
                 className={switchClass(showEnglish === english)}
               >
                 {english && <Languages className="h-3.5 w-3.5 shrink-0" />}
@@ -379,7 +381,9 @@ function MetadataView({ file }: { file: FileBrowserItem }) {
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className="mx-auto max-w-2xl">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-white">{file.filename}</span>
+          <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-foreground">
+            {file.filename}
+          </span>
           <span className="shrink-0 rounded border border-primary/20 bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary">
             {file.filetype.toUpperCase()}
           </span>

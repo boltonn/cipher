@@ -77,7 +77,7 @@ function NavRow({ item }: { item: NavItem }) {
     <Link
       href={item.url}
       className={cn(
-        "group flex items-center gap-3 rounded-lg border border-border bg-white/[0.02] px-4 py-3",
+        "group flex items-center gap-3 rounded-lg border border-border bg-card dark:bg-foreground/[0.02] px-4 py-3",
         "transition-colors hover:border-primary/40 hover:bg-primary/5"
       )}
     >

@@ -5,9 +5,10 @@ from pathlib import Path
 import numpy as np
 from insightface.app import FaceAnalysis
 from insightface.app.common import Face
+from insightface.utils import face_align
 from PIL import Image
 
-from cipher.schemas._base.common import ModelDevice
+from cipher.schemas._base.common import ModelDevice, Sex
 from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.identity.face import FaceAnnotation, FaceLandmarks5
 from face.utils.align import is_face_backwards
@@ -33,7 +34,7 @@ class InsightFaceModel:
         model_dir: Path,
         device: ModelDevice,
         det_thresh: float = 0.3,
-        det_size: tuple[int] = (640, 640),
+        det_size: tuple[int, int] = (640, 640),
         get_pose: bool = False,
         get_age_and_sex: bool = False,
     ):
@@ -45,6 +46,7 @@ class InsightFaceModel:
             # the CUDAExecutionProvider can find libcudnn without env-var setup.
             onnxruntime.preload_dlls()
 
+        self._batch_recognition = device == ModelDevice.CPU
         self.get_pose = get_pose
         self.get_age_and_sex = get_age_and_sex
         allowed_modules = [
@@ -100,21 +102,36 @@ class InsightFaceModel:
             }
         if self.get_age_and_sex:
             annotation["age"] = face["age"]
-            annotation["sex"] = {0: "female", 1: "male"}[face["gender"]]
+            annotation["sex"] = {0: Sex.FEMALE, 1: Sex.MALE}[face["gender"]]
         return annotation
 
     def _get(self, bgr: np.ndarray, det_size: int | None) -> list[Face]:
-        """`FaceAnalysis.get` with an optional detector input size for this call only."""
-        if det_size is None:
+        """`FaceAnalysis.get` with an optional detector input size for this call only.
+
+        On CPU every face of the image is embedded in one recognition call (~24% faster on group photos).
+        On a GPU InsightFace's own per-face calls are faster: onnxruntime re-plans its memory whenever the
+        batch size changes, which costs more there than the calls saved.
+        """
+        if det_size is None and not self._batch_recognition:
             return self.model.get(bgr)
-        bboxes, kpss = self.model.det_model.detect(bgr, input_size=(det_size, det_size))
-        faces = []
-        for i in range(bboxes.shape[0]):
-            face = Face(bbox=bboxes[i, 0:4], kps=None if kpss is None else kpss[i], det_score=bboxes[i, 4])
-            for task, model in self.model.models.items():
-                if task != "detection":
-                    model.get(bgr, face)
-            faces.append(face)
+        bboxes, kpss = self.model.det_model.detect(
+            bgr, input_size=(det_size, det_size) if det_size else None, max_num=0, metric="default"
+        )
+        faces = [
+            Face(bbox=bboxes[i, 0:4], kps=None if kpss is None else kpss[i], det_score=bboxes[i, 4])
+            for i in range(bboxes.shape[0])
+        ]
+        for task, model in self.model.models.items():
+            if task == "detection" or (task == "recognition" and self._batch_recognition):
+                continue
+            for face in faces:
+                model.get(bgr, face)
+        recognition = self.model.models.get("recognition")
+        if self._batch_recognition and faces and recognition is not None:
+            size = recognition.input_size[0]
+            crops = [face_align.norm_crop(bgr, landmark=face.kps, image_size=size) for face in faces]
+            for face, embedding in zip(faces, recognition.get_feat(crops), strict=True):
+                face.embedding = embedding.flatten()
         return faces
 
     def infer(
@@ -134,8 +151,9 @@ class InsightFaceModel:
         """
         rgb = np.array(img.convert("RGB"))
         height, width = rgb.shape[:2]
-        # RGB to BGR for model
-        faces = self._get(rgb[..., ::-1], det_size)
+        # BGR for the model, copied contiguous once: a reversed-channel view made OpenCV copy the whole
+        # image again for every face it aligned (2.3x slower on a GPU for group photos)
+        faces = self._get(np.ascontiguousarray(rgb[..., ::-1]), det_size)
         faces = [self.standardize(f, height=height, width=width) for f in faces]
         faces = [f for f in faces if not is_face_backwards(f) and f["confidence"] >= min_conf]
         for face in faces:

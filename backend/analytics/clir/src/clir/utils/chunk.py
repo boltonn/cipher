@@ -15,7 +15,7 @@ from typing import Literal
 import torch
 from clir.models.registry import ModelConfig
 from clir.schemas import ConversationChunkTokenized
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_text_splitters import RecursiveCharacterTextSplitter, TextSplitter
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
 from cipher.schemas.content.message import MessageBase
@@ -26,7 +26,7 @@ def get_chunker(
     tokenizer: PreTrainedTokenizerBase,
     chunk_size: int | None = None,
     chunk_overlap: int = 0,
-) -> RecursiveCharacterTextSplitter:
+) -> TextSplitter:
     """Get a langchain RecursiveCharacterTextSplitter configured for the model/tokenizer."""
     return RecursiveCharacterTextSplitter.from_huggingface_tokenizer(
         tokenizer=tokenizer,
@@ -299,9 +299,10 @@ class MessageChunker:
         messages: list[MessageBase],
         token_map: dict[str, torch.Tensor],
     ) -> Iterator[ConversationChunkTokenized]:
+        size = self.max_messages_per_chunk or len(messages)
         i = 0
         while i < len(messages):
-            end = min(i + self.max_messages_per_chunk, len(messages))
+            end = min(i + size, len(messages))
             yield self._build_chunk(messages[i:end], token_map)
             i = end - self.overlap_messages if self.overlap_messages else end
 
@@ -310,6 +311,9 @@ class MessageChunker:
         messages: list[MessageBase],
         token_map: dict[str, torch.Tensor],
     ) -> Iterator[ConversationChunkTokenized]:
+        window = self.time_window
+        if window is None:
+            raise ValueError("time_window_minutes required for time strategy")
         current: list[MessageBase] = []
         start_time: datetime | None = None
 
@@ -321,7 +325,7 @@ class MessageChunker:
             if start_time is None:
                 start_time = msg_time
 
-            time_exceeded = msg_time - start_time > self.time_window
+            time_exceeded = msg_time - start_time > window
             count_exceeded = self.max_messages_per_chunk and len(current) >= self.max_messages_per_chunk
 
             if (time_exceeded or count_exceeded) and current:

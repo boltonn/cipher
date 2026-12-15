@@ -161,6 +161,13 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         row = await self.session.execute(sa_text("SELECT 1 FROM pg_class WHERE relname = :n"), {"n": name})
         return row.first() is not None
 
+    async def estimated_row_count(self) -> int:
+        """The planner's row estimate for `chunk` (instant, unlike `count(*)` on a large table)."""
+        row = await self.session.execute(
+            sa_text("SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE relname = 'chunk'")
+        )
+        return int(row.scalar() or 0)
+
     async def drop_search_indexes(self) -> None:
         """Drop the HNSW / tsvector / BM25 indexes before a bulk embed (rebuilt by `ensure_schema`)."""
         for name in _SEARCH_INDEXES:

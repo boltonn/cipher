@@ -12,16 +12,16 @@ get swept up in the same batch as everything else -- no special-casing.
 
 import re
 import shutil
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from tempfile import mkdtemp
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-import anyio
+from anyio import to_thread
 from loguru import logger
 from tqdm import tqdm
 
@@ -45,7 +45,7 @@ from cipher.utils.io import suffixed_path
 from cipher.utils.uri import MAX_IN_MEMORY_BYTES, is_local, local_copy, local_path, read_bytes
 
 if TYPE_CHECKING:
-    from kreuzberg import ExtractionResult
+    from kreuzberg import ExtractionConfig, ExtractionResult, FileExtractionConfig
     from sqlalchemy.ext.asyncio import AsyncSession
 
 # Shared with embed_text.py's CLIR chunker -- both take this as their
@@ -101,7 +101,9 @@ def _parse_xberg_datetime(value: str | None) -> datetime | None:
         return None
 
 
-def _normalize_bbox(raw: dict | None, page_width: float | None, page_height: float | None) -> BoundingBox | None:
+def _normalize_bbox(
+    raw: Mapping[str, Any] | None, page_width: float | None, page_height: float | None
+) -> BoundingBox | None:
     """Convert xberg's raw point-coordinate bbox into the project's shared [0, 1] `BoundingBox`.
 
     xberg reports x0/y0/x1/y1 in absolute page points; every other detector
@@ -139,7 +141,7 @@ def _prechunked_from_kreuzberg(chunks: list) -> list[PrechunkedSpan]:
 
 
 def _document_structure_from_kreuzberg(
-    document: dict | None, page_width: float | None, page_height: float | None
+    document: Mapping[str, Any] | None, page_width: float | None, page_height: float | None
 ) -> list[DocumentStructureNode] | None:
     """Project xberg's DocumentStructure nodes down to what a highlight UI needs."""
     if not document:
@@ -212,25 +214,37 @@ def _xberg_error(result: "ExtractionResult") -> str | None:
     return None
 
 
-def _extract_batch(sources: "list[str | tuple[bytes, str]]", config, **kwargs) -> "list[ExtractionResult]":
+def _extract_batch(
+    sources: "list[str | tuple[bytes, str]]",
+    config: "ExtractionConfig",
+    *,
+    file_configs: "list[FileExtractionConfig | None] | None" = None,
+    easyocr_kwargs: dict[str, Any] | None = None,
+) -> "list[ExtractionResult]":
     """Xberg's batch extraction over local paths and in-memory `(bytes, mime type)` alike, results in input order."""
     from kreuzberg import batch_extract_bytes_sync, batch_extract_files_sync
 
-    file_configs = kwargs.pop("file_configs", None)
-    results: list = [None] * len(sources)
-    for wanted, run in ((str, batch_extract_files_sync), (tuple, batch_extract_bytes_sync)):
-        picked = [i for i, source in enumerate(sources) if isinstance(source, wanted)]
-        if not picked:
-            continue
-        configs = [file_configs[i] for i in picked] if file_configs else None
-        if wanted is str:
-            found = run([sources[i] for i in picked], config=config, file_configs=configs, **kwargs)
-        else:
-            data, mime_types = zip(*(sources[i] for i in picked), strict=True)
-            found = run(list(data), list(mime_types), config=config, file_configs=configs, **kwargs)
-        for i, result in zip(picked, found, strict=True):
-            results[i] = result
-    return results
+    paths = [(i, source) for i, source in enumerate(sources) if isinstance(source, str)]
+    blobs = [(i, source) for i, source in enumerate(sources) if isinstance(source, tuple)]
+    found: dict[int, ExtractionResult] = {}
+    if paths:
+        results = batch_extract_files_sync(
+            [path for _, path in paths],
+            config=config,
+            file_configs=[file_configs[i] for i, _ in paths] if file_configs else None,
+            easyocr_kwargs=easyocr_kwargs,
+        )
+        found.update(zip([i for i, _ in paths], results, strict=True))
+    if blobs:
+        results = batch_extract_bytes_sync(
+            [data for _, (data, _) in blobs],
+            [mime_type for _, (_, mime_type) in blobs],
+            config=config,
+            file_configs=[file_configs[i] for i, _ in blobs] if file_configs else None,
+            easyocr_kwargs=easyocr_kwargs,
+        )
+        found.update(zip([i for i, _ in blobs], results, strict=True))
+    return [found[i] for i in range(len(sources))]
 
 
 def _run_batch(
@@ -596,7 +610,7 @@ async def extract_documents_workflow(
                     if is_local(uri):
                         xberg_paths.append(str(suffixed_path(local_path(uri), suffix, links_dir)))
                     elif (item.resource.get("size") or 0) <= MAX_IN_MEMORY_BYTES and item.resource.get("mime_type"):
-                        data = await anyio.to_thread.run_sync(read_bytes, uri)
+                        data = await to_thread.run_sync(read_bytes, uri)
                         xberg_paths.append((data, item.resource["mime_type"]))
                     else:
                         xberg_paths.append(str(copies.enter_context(local_copy(uri, suffix=suffix))))
@@ -607,7 +621,7 @@ async def extract_documents_workflow(
             with copies:
                 batch_error = "Batch extraction returned no result for this file"
                 try:
-                    results = await anyio.to_thread.run_sync(
+                    results = await to_thread.run_sync(
                         _run_batch,
                         xberg_paths,
                         use_chunking,

@@ -59,7 +59,9 @@ export function MergePersonDialog({ person, isOpen, onOpenChange, onMerged, init
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Merge Person</DialogTitle>
+          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
+            Merge Person
+          </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Fold two records of the same person into one. Use the swap button to choose which record is kept; the other
             is deleted.

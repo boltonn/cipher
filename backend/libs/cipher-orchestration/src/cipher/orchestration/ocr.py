@@ -324,7 +324,9 @@ def _copy_for(
                 "sent_from": own.sent_from if own else None,
                 "sent_to": own.sent_to if own else [],
             }
-        ),
+        )
+        if source.metadata
+        else None,
     )
 
 

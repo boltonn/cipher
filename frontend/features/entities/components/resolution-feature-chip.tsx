@@ -19,7 +19,7 @@ export function FeatureChip({ feature }: { feature: ResolutionFeature }) {
             "rounded-full border px-1.5 py-0.5 text-[11px]",
             conflict
               ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-annotation/30 bg-annotation/10 text-annotation-foreground dark:text-annotation"
+              : "border-annotation/30 bg-annotation/10 text-annotation"
           )}
         >
           {meta.label}

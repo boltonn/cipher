@@ -43,7 +43,7 @@ function RankedList({ entities, onFilter }: { entities: ProfileEntity[]; onFilte
         >
           <span
             aria-hidden
-            className="absolute inset-y-1 left-0 rounded-r-[4px] bg-primary/10 group-hover:bg-primary/15"
+            className="absolute bottom-0.5 left-0 h-[3px] rounded-full bg-primary dark:top-1 dark:bottom-1 dark:h-auto dark:rounded-l-none dark:rounded-r-[4px] dark:bg-primary/10 dark:group-hover:bg-primary/15"
             style={{ width: `${(entity.files / peak) * 100}%` }}
           />
           <Link

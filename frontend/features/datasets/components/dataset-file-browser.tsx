@@ -163,6 +163,7 @@ export function DatasetFileBrowser({ datasetId, filetype, filetypeGroup }: Datas
             type="button"
             onClick={() => switchViewMode("tree")}
             aria-label="Tree view"
+            data-selected={viewMode === "tree" || undefined}
             className={cn(
               "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
               viewMode === "tree" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"
@@ -174,6 +175,7 @@ export function DatasetFileBrowser({ datasetId, filetype, filetypeGroup }: Datas
             type="button"
             onClick={() => switchViewMode("table")}
             aria-label="Table view"
+            data-selected={viewMode === "table" || undefined}
             className={cn(
               "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
               viewMode === "table" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"

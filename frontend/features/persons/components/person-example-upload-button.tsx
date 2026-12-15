@@ -89,7 +89,7 @@ export function PersonExampleUploadButton({
       <Dialog open={!!pendingFile} onOpenChange={(open) => !open && setPendingFile(null)}>
         <DialogContent className="bg-card border-border sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">
+            <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
               Select a Face
             </DialogTitle>
           </DialogHeader>

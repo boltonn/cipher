@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from inspect import iscoroutinefunction
-from typing import Any, Concatenate, Self, overload
+from typing import Any, Self, overload
 
 type BatchFunction[T, R] = Callable[[list[T]], Sequence[R]] | Callable[[list[T]], Awaitable[Sequence[R]]]
 type BatchMethod[S, T, R] = Callable[[S, list[T]], Sequence[R]] | Callable[[S, list[T]], Awaitable[Sequence[R]]]
@@ -110,30 +110,6 @@ class Batcher[T, R]:
         for request, result in zip(batch, results, strict=True):
             if not request.future.done():
                 request.future.set_result(result)
-
-
-class Workers[S]:
-    """CPU-stage worker threads, each call borrowing one of a few pre-made copies of state that isn't thread-safe.
-
-    For preprocessing that needs such state (a fast tokenizer raises "Already borrowed" when shared across
-    threads): the copies are made once, up front, and at most `len(states)` calls run at a time.
-    """
-
-    def __init__(self, states: list[S]):
-        """Run calls with one of `states` each (one per concurrent call)."""
-        if not states:
-            raise ValueError("Workers needs at least one state")
-        self._idle: asyncio.Queue[S] = asyncio.Queue()
-        for state in states:
-            self._idle.put_nowait(state)
-
-    async def run[**P, V](self, func: Callable[Concatenate[S, P], V], *args: P.args, **kwargs: P.kwargs) -> V:
-        """Run `func(state, *args, **kwargs)` in a worker thread with a borrowed state."""
-        state = await self._idle.get()
-        try:
-            return await asyncio.to_thread(func, state, *args, **kwargs)
-        finally:
-            self._idle.put_nowait(state)
 
 
 class BatchedMethod[S, T, R]:

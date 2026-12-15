@@ -43,7 +43,7 @@ export function CreateTagDialog({ name, targetType, existing, onOpenChange, onCr
     <Dialog open={name !== null} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-md" onClick={(e) => e.stopPropagation()}>
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">New tag</DialogTitle>
+          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">New tag</DialogTitle>
           <DialogDescription className="text-xs">
             Tags are shared by everyone. The description shows in every tag picker.
           </DialogDescription>
@@ -83,9 +83,7 @@ function CreateTagForm({
   const submit = () => {
     const parsed = tagSchema.safeParse(draft);
     if (!parsed.success) {
-      setErrors(
-        Object.fromEntries(parsed.error.issues.map((issue) => [issue.path[0], issue.message])) as TagErrors
-      );
+      setErrors(Object.fromEntries(parsed.error.issues.map((issue) => [issue.path[0], issue.message])) as TagErrors);
       return;
     }
     const taken = existing.find((tag) => tag.toLowerCase() === parsed.data.name.toLowerCase());

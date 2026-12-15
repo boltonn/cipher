@@ -48,7 +48,7 @@ export function FiletypeBreakdownList({ items, selected, onSelect }: FiletypeBre
                 {item.count.toLocaleString()} <span className="text-muted-foreground">({pct.toFixed(0)}%)</span>
               </span>
             </div>
-            <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
+            <div className="h-1.5 rounded-full bg-foreground/5 overflow-hidden">
               <motion.div
                 className={cn("h-full rounded-full", isActive ? "bg-primary" : "bg-primary/50")}
                 animate={{ width: `${pct}%` }}

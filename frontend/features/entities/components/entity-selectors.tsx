@@ -157,7 +157,7 @@ export function EntitySelectors({
                       type="button"
                       aria-label={`Remove ${s.displayName}`}
                       disabled={detach.isPending}
-                      className="rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-black/20 hover:text-foreground hover:opacity-100 disabled:opacity-20"
+                      className="rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-foreground/10 hover:text-foreground hover:opacity-100 disabled:opacity-20"
                     >
                       <Unlink size={12} />
                     </button>

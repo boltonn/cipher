@@ -136,7 +136,7 @@ export function ResultsList({
             type="button"
             disabled={isFetching}
             onClick={onLoadMore}
-            className="flex w-full items-center justify-center gap-2 border-t border-border/50 py-3 text-xs italic text-muted-foreground transition-colors hover:bg-white/[0.03] hover:text-primary disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2 border-t border-border/50 py-3 text-xs italic text-muted-foreground transition-colors hover:bg-foreground/[0.03] hover:text-primary disabled:opacity-50"
           >
             {isFetching ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

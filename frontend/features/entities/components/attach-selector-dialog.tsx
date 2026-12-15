@@ -32,7 +32,9 @@ export function AttachSelectorDialog({ entityId, entityLabel, isOpen, onOpenChan
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="border-border bg-card sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-white">Add selector</DialogTitle>
+          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-foreground">
+            Add selector
+          </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Add a phone, email, handle, or other strong identifier to {entityLabel || "this person"}.
           </DialogDescription>

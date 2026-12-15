@@ -16,7 +16,7 @@ import pandas as pd
 import typer
 from tqdm import tqdm
 
-from nerd.core.utils import get_sentence_hash
+from nerd.data.utils import get_sentence_hash
 
 
 DATASET_NAME = "ontonotesv5"
@@ -470,27 +470,27 @@ class Ontonotes:
                 yield sentence
 
     def _conll_rows_to_sentence(self, conll_rows: list[str]) -> OntonotesSentence:
-        document_id: str = None
-        sentence_id: int = None
+        document_id: str | None = None
+        sentence_id: int | None = None
         # The words in the sentence.
         sentence: list[str] = []
         # The pos tags of the words in the sentence.
         pos_tags: list[str] = []
         # the pieces of the parse tree.
-        parse_pieces: list[str] = []
+        parse_pieces: list[str | None] = []
         # The lemmatised form of the words in the sentence which
         # have SRL or word sense information.
-        predicate_lemmas: list[str] = []
+        predicate_lemmas: list[str | None] = []
         # The FrameNet ID of the predicate.
-        predicate_framenet_ids: list[str] = []
+        predicate_framenet_ids: list[str | None] = []
         # The sense of the word, if available.
-        word_senses: list[float] = []
+        word_senses: list[float | None] = []
         # The current speaker, if available.
-        speakers: list[str] = []
+        speakers: list[str | None] = []
 
         verbal_predicates: list[str] = []
         span_labels: list[list[str]] = []
-        current_span_labels: list[str] = []
+        current_span_labels: list[str | None] = []
 
         # Cluster id -> list of (start_index, end_index) spans.
         clusters: DefaultDict[int, list[tuple[int, int]]] = defaultdict(list)
@@ -569,10 +569,10 @@ class Ontonotes:
         named_entities = span_labels[0]
         srl_frames = [(predicate, labels) for predicate, labels in zip(verbal_predicates, span_labels[1:])]
 
-        if all(parse_pieces):
-            parse_tree = "".join(parse_pieces)
-        else:
-            parse_tree = None
+        complete_pieces = [piece for piece in parse_pieces if piece is not None]
+        parse_tree = "".join(complete_pieces) if len(complete_pieces) == len(parse_pieces) else None
+        if document_id is None or sentence_id is None:
+            raise ValueError("A CONLL sentence needs at least one row")
         coref_span_tuples = {(cluster_id, span) for cluster_id, span_list in clusters.items() for span in span_list}
         return OntonotesSentence(
             document_id,
@@ -660,16 +660,17 @@ class Ontonotes:
             # get the actual propbank label.
             label = annotation.strip("()*")
 
+            current = current_span_labels[annotation_index]
             if "(" in annotation:
                 # Entering into a span for a particular semantic role label.
                 # We append the label and set the current span for this annotation.
                 bio_label = "B-" + label
                 span_labels[annotation_index].append(bio_label)
                 current_span_labels[annotation_index] = label
-            elif current_span_labels[annotation_index] is not None:
+            elif current is not None:
                 # If there's no '(' token, but the current_span_label is not None,
                 # then we are inside a span.
-                bio_label = "I-" + current_span_labels[annotation_index]
+                bio_label = "I-" + current
                 span_labels[annotation_index].append(bio_label)
             else:
                 # We're outside a span.

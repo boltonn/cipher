@@ -8,11 +8,12 @@ import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { CopyableId } from "@/components/copyable-id";
 import { cn } from "@/lib/utils";
-import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { filesService } from "../api";
 import type { FileBrowserItem, FileLocationTarget } from "../types";
 import type { OverlayBox } from "@/features/faces/components/face-image-overlay";
+import type { FacePublic } from "@/features/faces/types";
 import { FileImageDetails, useFileImageDetails } from "@/features/images/components/image-details";
 import { FileSidePanel } from "./file-side-panel";
 import { FileViewerContent, useFileViewerData } from "./file-viewer-content";
@@ -28,6 +29,11 @@ interface FileViewerDialogProps {
   hasPrev?: boolean;
   /** Where to jump on open -- e.g. a search result's chunk or a chat citation. */
   locationTarget?: FileLocationTarget;
+  /** Face to pre-select when the file is an analysed image. */
+  focusFaceId?: string;
+  /** Run a "find similar faces" search; defaults to navigating to /faces?similar=<id>. */
+  onFindSimilarFace?: (faceId: string) => void;
+  onCreatePersonFromFace?: (face: FacePublic) => void;
 }
 
 export function FileViewerDialog({
@@ -39,81 +45,100 @@ export function FileViewerDialog({
   hasNext = false,
   hasPrev = false,
   locationTarget,
+  focusFaceId,
+  onFindSimilarFace,
+  onCreatePersonFromFace,
 }: FileViewerDialogProps) {
   const fileUrl = file?.id ? filesService.getFileUrl(file.id) : undefined;
 
   const { textContent, isTextLoading, email, isEmailLoading, table, isTableLoading } = useFileViewerData(file, fileUrl);
 
-  const { image, selection } = useFileImageDetails({
-    id: file?.id,
-    filetypeGroup: file?.filetypeGroup ?? "",
-  });
-
-  if (!file) return null;
+  const { image, selection } = useFileImageDetails(
+    { id: file?.id, filetypeGroup: file?.filetypeGroup ?? "" },
+    { focusFaceId, onFindSimilarFace }
+  );
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-w-[95vw] md:max-w-[90vw] lg:max-w-[85vw] w-full h-[92vh]
         p-0 bg-card border-border overflow-hidden flex flex-col md:flex-row shadow-2xl
-        ring-1 ring-white/5 gap-0"
+        ring-1 ring-foreground/5 gap-0"
         aria-describedby={undefined}
       >
-        {/* Left: Viewer -- keyed by file so the width-measuring hook inside
+        {!file ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-4 bg-black">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <DialogTitle className="text-white tracking-wide uppercase text-[11px] font-semibold">Loading…</DialogTitle>
+          </div>
+        ) : (
+          <>
+            {/* Left: Viewer -- keyed by file so the width-measuring hook inside
             remounts fresh per file (its effect only runs once per mount) */}
-        <ViewerPane
-          key={file.id ?? file.path ?? file.filename}
-          file={file}
-          fileUrl={fileUrl}
-          textContent={textContent}
-          isTextLoading={isTextLoading}
-          email={email}
-          isEmailLoading={isEmailLoading}
-          table={table}
-          isTableLoading={isTableLoading}
-          onNext={onNext}
-          onPrev={onPrev}
-          hasNext={hasNext}
-          hasPrev={hasPrev}
-          locationTarget={locationTarget}
-          imageOverlayBoxes={selection.overlayBoxes}
-        />
+            <ViewerPane
+              key={file.id ?? file.path ?? file.filename}
+              file={file}
+              fileUrl={fileUrl}
+              textContent={textContent}
+              isTextLoading={isTextLoading}
+              email={email}
+              isEmailLoading={isEmailLoading}
+              table={table}
+              isTableLoading={isTableLoading}
+              onNext={onNext}
+              onPrev={onPrev}
+              hasNext={hasNext}
+              hasPrev={hasPrev}
+              locationTarget={locationTarget}
+              imageOverlayBoxes={selection.overlayBoxes}
+            />
 
-        {/* Right: Metadata Sidebar */}
-        <aside className="w-full md:w-100 border-l border-border/50 flex flex-col min-h-0 bg-popover relative">
-          <DialogHeader className="shrink-0 p-5 pb-4">
-            <div className="flex items-center justify-between mb-1">
-              <DialogTitle className="text-white tracking-wide uppercase text-[11px] font-semibold truncate">
-                {file.filename}
-              </DialogTitle>
-              <span className="text-[11px] font-mono text-primary bg-primary/10 px-2 py-0.5 rounded border border-primary/20 shrink-0 ml-2">
-                {file.filetype.toUpperCase()}
-              </span>
-            </div>
-            {file.id && (
-              <div className="flex items-center justify-between gap-2">
-                <CopyableId id={file.id} />
-                <Link
-                  href={file.filetypeGroup === "table" ? `/tables/${file.sha256}` : `/files/${file.id}`}
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline shrink-0"
-                >
-                  {file.filetypeGroup === "table" ? "Open table" : "Open file page"} <ExternalLink size={10} />
-                </Link>
-              </div>
-            )}
-          </DialogHeader>
+            {/* Right: Metadata Sidebar */}
+            <aside className="w-full md:w-100 border-l border-border/50 flex flex-col min-h-0 bg-popover relative">
+              <DialogHeader className="shrink-0 p-5 pb-4">
+                <div className="flex items-center justify-between mb-1">
+                  <DialogTitle className="text-foreground tracking-wide uppercase text-[11px] font-semibold truncate">
+                    {file.filename}
+                  </DialogTitle>
+                  <span className="text-[11px] font-mono text-primary bg-primary/10 px-2 py-0.5 rounded border border-primary/20 shrink-0 ml-2">
+                    {file.filetype.toUpperCase()}
+                  </span>
+                </div>
+                {file.id && (
+                  <div className="flex items-center justify-between gap-2">
+                    <CopyableId id={file.id} />
+                    <Link
+                      href={file.filetypeGroup === "table" ? `/tables/${file.sha256}` : `/files/${file.id}`}
+                      className="inline-flex items-center gap-1 text-xs text-primary hover:underline shrink-0"
+                    >
+                      {file.filetypeGroup === "table" ? "Open table" : "Open file page"} <ExternalLink size={10} />
+                    </Link>
+                  </div>
+                )}
+              </DialogHeader>
 
-          <Separator className="bg-white/5" />
+              <Separator className="bg-foreground/5" />
 
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="p-4">
-              <FileSidePanel
-                file={file}
-                imageDetails={image && <FileImageDetails image={image} selection={selection} />}
-              />
-            </div>
-          </ScrollArea>
-        </aside>
+              <ScrollArea className="min-h-0 flex-1">
+                <div className="p-4">
+                  <FileSidePanel
+                    file={file}
+                    imageDetails={
+                      image && (
+                        <FileImageDetails
+                          image={image}
+                          selection={selection}
+                          fileId={file.id}
+                          onCreatePerson={onCreatePersonFromFace}
+                        />
+                      )
+                    }
+                  />
+                </div>
+              </ScrollArea>
+            </aside>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

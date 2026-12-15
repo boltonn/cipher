@@ -28,7 +28,7 @@ export function DatasetDialog({ dataset, isOpen, onOpenChange }: DatasetDialogPr
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">
+          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
             {dataset ? "Edit dataset" : "New dataset"}
           </DialogTitle>
         </DialogHeader>

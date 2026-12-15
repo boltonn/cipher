@@ -10,7 +10,7 @@ import { FoundIn } from "./found-in";
  * file viewer dialog's Details tab and the search preview's metadata view. */
 export function FileMetadataPanel({ file }: { file: FileBrowserItem }) {
   return (
-    <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-4">
+    <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-border/50 space-y-4">
       <div className="flex items-center gap-2">
         <FileTextIcon size={14} className="text-emerald-500" />
         <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">File Metadata</h4>
@@ -28,7 +28,7 @@ export function FileMetadataPanel({ file }: { file: FileBrowserItem }) {
         )}
         <div className="space-y-1">
           <p className="text-[11px] text-muted-foreground font-bold uppercase">SHA256 Hash</p>
-          <p className="text-[11px] font-mono text-emerald-500/80 break-all bg-emerald-500/5 p-1.5 rounded border border-emerald-500/10 uppercase">
+          <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-500/80 break-all bg-emerald-500/5 p-1.5 rounded border border-emerald-500/10 uppercase">
             {file.sha256}
           </p>
         </div>

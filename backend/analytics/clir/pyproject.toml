@@ -16,6 +16,7 @@ dependencies = [
   "loguru",
   "peft",
   "sentence-transformers",
+  "tokenizers",
   "torch",
   "tqdm"
 ]

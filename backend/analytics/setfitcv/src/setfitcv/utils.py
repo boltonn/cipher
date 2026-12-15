@@ -1,7 +1,7 @@
 import contextlib
 import re
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 import chardet
 from loguru import logger
@@ -66,8 +66,8 @@ class ImageMetadataExtractor:
             if hasattr(img, attr):
                 tag_dict = getattr(img, attr)
                 for tag_id, value in tag_dict.items():
-                    tag_info = TiffTags.TAGS_V2.get(tag_id) or TiffTags.TAGS_V1.get(tag_id)
-                    name = tag_info.name if tag_info else str(tag_id)
+                    tag_info = TiffTags.TAGS_V2.get(tag_id)
+                    name = tag_info.name if tag_info else TiffTags.TAGS.get(tag_id, str(tag_id))
                     if name not in full_data or full_data[name] in [None, "", []]:
                         full_data[name] = ImageMetadataExtractor._ensure_json_safe(value)
 
@@ -123,7 +123,7 @@ class ImageMetadataExtractor:
     @staticmethod
     def _map_to_schema(data: dict) -> ExifMetadata:
         """Standardizes disparate keys into a common schema."""
-        results = {}
+        results: dict[str, Any] = {}
         field_map = {
             "Make": "camera_make",
             "Model": "camera_model",
@@ -191,7 +191,7 @@ class ImageMetadataExtractor:
             with contextlib.suppress(Exception):
                 results["gps_h_accuracy"] = float(data["GPSHPositioningError"])
 
-        return results
+        return cast(ExifMetadata, results)
 
     @staticmethod
     def _parse_coord(value: Any, ref: str) -> float | None:

@@ -35,8 +35,13 @@ train = [
   "accelerate",
   "datasets",
   "huggingface-hub",
+  "pandas",
   "peft",
+  "polars",
+  "python-iso639",
+  "rich",
   "seqeval",
+  "tqdm",
   "typer",
 ]
 

@@ -152,7 +152,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
         <div className="flex flex-col gap-2 min-w-0">
           <div className="flex items-center gap-2.5">
             <Database size={16} className="text-primary" />
-            <h1 className="text-xl font-bold text-white">{dataset.name}</h1>
+            <h1 className="text-xl font-bold text-foreground">{dataset.name}</h1>
           </div>
           <p className="text-sm text-muted-foreground">{dataset.description || "No description"}</p>
         </div>

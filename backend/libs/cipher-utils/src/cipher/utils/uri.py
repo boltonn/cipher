@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import BinaryIO
+from typing import Any, BinaryIO
 from urllib.parse import unquote, urlparse
 
 from pydantic import BaseModel, Field
@@ -89,7 +89,7 @@ def iter_range(uri: "str | Path | UPath", *, start: int, end: int, chunk_size: i
     remaining = end - start + 1
     found = to_uri(uri)
     # s3fs reads ahead one block per request: cap it at the range so a small range costs a small GET
-    options = {} if is_local(found) else {"block_size": min(remaining, 8 << 20)}
+    options: dict[str, Any] = {} if is_local(found) else {"block_size": min(remaining, 8 << 20)}
     with found.open("rb", **options) as source:
         source.seek(start)
         while remaining > 0 and (data := source.read(min(chunk_size, remaining))):

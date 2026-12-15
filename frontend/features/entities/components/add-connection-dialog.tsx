@@ -43,7 +43,9 @@ export function AddConnectionDialog({ entityId, entityLabel, isOpen, onOpenChang
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="border-border bg-card sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-white">Add connection</DialogTitle>
+          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-foreground">
+            Add connection
+          </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Add a relationship from {entityLabel || "this person"} to another entity.
           </DialogDescription>

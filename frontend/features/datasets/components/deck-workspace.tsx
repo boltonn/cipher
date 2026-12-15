@@ -62,7 +62,7 @@ export function DeckWorkspace({ deck }: { deck: Dataset }) {
         <div className="flex min-w-0 flex-col gap-2">
           <div className="flex items-center gap-2.5">
             <Layers size={16} className="text-primary" />
-            <h1 className="text-xl font-bold text-white">{deck.name}</h1>
+            <h1 className="text-xl font-bold text-foreground">{deck.name}</h1>
             <Badge variant="outline" className="h-6 border-border bg-muted/40 px-2 text-xs text-muted-foreground">
               Deck
             </Badge>

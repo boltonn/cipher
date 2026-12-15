@@ -19,4 +19,4 @@ class Settings(BaseServiceSettings):
         default=None, description="Device to use for the model", alias="FACE_MODEL_DEVICE"
     )
 
-    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=[])
+    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=())

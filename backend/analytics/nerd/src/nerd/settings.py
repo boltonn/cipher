@@ -31,7 +31,7 @@ class Settings(BaseServiceSettings):
         alias="NERD_AGGREGATION_STRATEGY",
     )
 
-    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=[])
+    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=())
 
     @property
     def resolved_model_dir(self) -> str:

@@ -122,7 +122,7 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
                     "h-7 rounded-lg border px-2.5 text-[11px] font-bold uppercase transition-all",
                     active
                       ? "bg-primary/20 border-primary/40 text-primary"
-                      : "bg-transparent border-border text-muted-foreground hover:text-foreground hover:border-white/20"
+                      : "bg-transparent border-border text-muted-foreground hover:text-foreground hover:border-foreground/20"
                   )}
                 >
                   {ft}

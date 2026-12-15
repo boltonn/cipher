@@ -105,7 +105,10 @@ export function DataTable<T>({
   const gridTemplateColumns = visibleColumns.map((c) => c.width ?? "1fr").join(" ");
 
   return (
-    <div className={cn("flex flex-col rounded-lg border border-border/50 overflow-hidden", className)}>
+    <div
+      data-slot="data-table"
+      className={cn("flex flex-col rounded-lg border border-border/50 overflow-hidden", className)}
+    >
       {/* Toolbar */}
       <div className="flex items-center justify-between px-3 py-2 bg-muted/40 border-b border-border/50">
         <div className="flex items-center gap-3">
@@ -161,7 +164,11 @@ export function DataTable<T>({
       </div>
 
       {/* Header row */}
-      <div className="grid gap-3 px-4 py-3 bg-muted/40 border-b border-border/50" style={{ gridTemplateColumns }}>
+      <div
+        data-slot="data-table-header"
+        className="grid gap-3 px-4 py-3 bg-muted/40 border-b border-border/50"
+        style={{ gridTemplateColumns }}
+      >
         {visibleColumns.map((column) => (
           <DataTableColumnHeader
             key={column.key}
@@ -202,7 +209,7 @@ export function DataTable<T>({
                   }}
                   className={cn(
                     "grid gap-3 px-4 items-center border-b border-border/50 absolute top-0 left-0 w-full",
-                    onRowClick && "cursor-pointer hover:bg-white/2"
+                    onRowClick && "cursor-pointer hover:bg-foreground/2"
                   )}
                   style={{
                     gridTemplateColumns,

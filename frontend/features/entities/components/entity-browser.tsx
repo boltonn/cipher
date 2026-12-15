@@ -112,8 +112,10 @@ export function EntityBrowser({
 
   return (
     <div className="space-y-4">
-      <SearchBarShell isActive={listQuery.isFetching} icon={<Search size={18} strokeWidth={1.5} />}>
-        <div className="flex shrink-0 items-center border-r border-border/50 pr-1">
+      <SearchBarShell
+        isActive={listQuery.isFetching}
+        icon={<Search size={18} strokeWidth={1.5} />}
+        leading={
           <Select value={filters.entityType ?? ALL_TYPES} onValueChange={changeType}>
             <SelectTrigger
               aria-label="Entity type"
@@ -142,8 +144,8 @@ export function EntityBrowser({
               })}
             </SelectContent>
           </Select>
-        </div>
-
+        }
+      >
         <SearchInput
           value={query}
           onSearch={(q) => {

@@ -158,7 +158,9 @@ export function CreatePersonDialog({
     <Dialog open={isOpen} onOpenChange={(open) => (open ? onOpenChange(open) : handleClose())}>
       <DialogContent className="bg-card border-border sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-white tracking-wide uppercase text-xs font-semibold">Create Person</DialogTitle>
+          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
+            Create Person
+          </DialogTitle>
           <DialogDescription className="text-muted-foreground text-xs">
             {sourceFace
               ? `This face will become the new person's primary reference photo.${
@@ -205,7 +207,7 @@ export function CreatePersonDialog({
                 disabled={isDetecting}
                 className={cn(
                   "w-full aspect-video rounded-xl border border-dashed flex items-center justify-center overflow-hidden transition-colors relative",
-                  previewUrl ? "border-annotation/40" : "border-border hover:border-white/20 bg-muted/40"
+                  previewUrl ? "border-annotation/40" : "border-border hover:border-foreground/20 bg-muted/40"
                 )}
               >
                 {isDetecting ? (

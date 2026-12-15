@@ -23,7 +23,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,6 +46,7 @@ from cipher.schemas.ingestion.enrichment import (
     EnrichableType,
     EnrichmentBatchItem,
     EnrichmentType,
+    ProcessingStatus,
 )
 
 if TYPE_CHECKING:
@@ -63,6 +64,10 @@ _DEFAULT_GROUPS = DEFAULT_FILETYPE_GROUPS[EnrichmentType.TEXT_EMBEDDING]
 # tokenizers release the GIL during encode, so threads (not processes) give
 # real parallelism without the IPC cost of shipping large text blobs around.
 _EXECUTOR = ThreadPoolExecutor(max_workers=4)
+
+# Drop and rebuild the chunk search indexes only when a load adds at least this share of the table's rows;
+# smaller loads insert into the live indexes (a full rebuild over every dataset's chunks takes minutes).
+REBUILD_INDEXES_SHARE = 0.2
 
 # Spam contributes noise chunks to the search index without triage value --
 # skipped by default, overridable per run (embed-text --skip-email-state).
@@ -88,7 +93,18 @@ def _truncate_to_pages(extracted: ExtractedText, max_pages: int | None) -> str:
     return extracted.content[: (len(extracted.content) * max_pages) // page_count]
 
 
-def _split_if_oversized(span: dict, chunker: "PlainTextChunker") -> list[dict]:
+class _Span(TypedDict):
+    """A piece of a file's text to embed: its offsets, and page/heading info when xberg chunked it."""
+
+    content: str
+    start_offset: int
+    end_offset: int
+    first_page: NotRequired[int | None]
+    last_page: NotRequired[int | None]
+    heading_path: NotRequired[list[str] | None]
+
+
+def _split_if_oversized(span: _Span, chunker: "PlainTextChunker") -> list[_Span]:
     """Re-split a span that exceeds the token budget.
 
     xberg's own chunker (prechunked) can size by characters rather than
@@ -132,7 +148,7 @@ def _has_content(text: str) -> bool:
     return _WORD_CHAR_RE.search(text) is not None
 
 
-def _spans_for(extracted: ExtractedText, chunker: "PlainTextChunker", max_pages: int | None = None) -> list[dict]:
+def _spans_for(extracted: ExtractedText, chunker: "PlainTextChunker", max_pages: int | None = None) -> list[_Span]:
     """Chunk boundaries either from xberg's own chunker (prechunked) or CLIR's now.
 
     `max_pages` caps how much of a long document gets embedded: prechunked
@@ -146,12 +162,12 @@ def _spans_for(extracted: ExtractedText, chunker: "PlainTextChunker", max_pages:
     rather than filtered at query time, since it's not worth embedding either.
     """
     if not extracted.prechunked:
-        spans = [
+        spans: list[_Span] = [
             {"content": s.content, "start_offset": s.start_offset, "end_offset": s.end_offset}
             for s in chunker.chunk(_truncate_to_pages(extracted, max_pages))
         ]
         return [s for s in spans if _has_content(s["content"])]
-    spans = [
+    spans: list[_Span] = [
         {
             "content": s.content,
             "start_offset": s.start_offset,
@@ -171,11 +187,11 @@ def _build_chunk(
     dataset_id: str,
     filetype: str,
     sha256: str,
-    span: dict,
+    span: _Span,
     chunk_index: int,
     embedding: list[float],
 ) -> TextChunk:
-    base = dict(
+    base: dict[str, Any] = dict(
         dataset_id=dataset_id,
         file_id=extracted.file_id,
         sha256=sha256,
@@ -399,7 +415,7 @@ async def _producer(
     extracted_text_repo = PostgresExtractedTextRepository(session=session)
     loop = asyncio.get_event_loop()
 
-    pending_spans: list[tuple[_PendingFile, dict, int]] = []
+    pending_spans: list[tuple[_PendingFile, _Span, int]] = []
 
     while True:
         batch = await enrichment_repo.get_pending_batch(
@@ -463,16 +479,24 @@ async def _producer(
     await queue.put(None)
 
 
+async def _embedder(queue: "asyncio.Queue", embedded: "asyncio.Queue", *, model: "TextEmbeddingPytorchModel") -> None:
+    """Embedder: run the model on span batches, so it keeps working while the consumer writes the last ones."""
+    while (work := await queue.get()) is not None:
+        contents = [span["content"] for _, span, _ in work]
+        embeddings = await asyncio.to_thread(model.encode, contents, task="retrieval", is_query=False)
+        await embedded.put((work, embeddings))
+    await embedded.put(None)
+
+
 async def _consumer(
-    queue: "asyncio.Queue",
+    embedded: "asyncio.Queue",
     session: "AsyncSession",
-    model: "TextEmbeddingPytorchModel",
     es_repo: "PostgresChunkRetrievalRepository",
     commit_batch_size: int,
     stats: dict,
     pbar: tqdm,
 ) -> None:
-    """Consumer: run GPU inference on span batches and persist completed files."""
+    """Consumer: turn embedded span batches into chunks and persist completed files."""
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     ready: list[_PendingFile] = []
     failed: list[_PendingFile] = []
@@ -492,7 +516,7 @@ async def _consumer(
                 logger.error(f"{failed_chunks} of {len(chunks)} chunks failed to index this flush")
         if ready:
             await enrichment_repo.mark_completed_batch([f.item.enrichment.id for f in ready])
-        await enrichment_repo.mark_failed({f.item.enrichment.id: f.error for f in failed})
+        await enrichment_repo.mark_failed({f.item.enrichment.id: f.error for f in failed if f.error is not None})
         await session.commit()
 
         stats["files"] += len(ready)
@@ -503,15 +527,8 @@ async def _consumer(
         ready.clear()
         failed.clear()
 
-    while True:
-        work = await queue.get()
-        if work is None:
-            queue.task_done()
-            break
-
-        contents = [span["content"] for _, span, _ in work]
-        embeddings = await asyncio.to_thread(model.encode, contents, task="retrieval", is_query=False)
-
+    while (item := await embedded.get()) is not None:
+        work, embeddings = item
         for (file_ctx, span, idx), emb in zip(work, embeddings, strict=True):
             # A failed file's remaining spans still count toward `seen` --
             # skipping them would leave `seen < total` forever, so the file
@@ -539,8 +556,6 @@ async def _consumer(
         if len(ready) + len(failed) >= commit_batch_size:
             await _flush()
 
-        queue.task_done()
-
     await _flush()
 
 
@@ -559,6 +574,31 @@ async def embed_summary_chunks(
     return done
 
 
+async def _is_large_load(
+    chunk_store: "PostgresChunkRetrievalRepository",
+    enrichment_repo: PostgresEnrichmentRepository,
+    *,
+    pending_files: int,
+) -> bool:
+    """True when the pending files should add at least `REBUILD_INDEXES_SHARE` of the chunk table's rows.
+
+    A large load is faster with the HNSW / tsvector / BM25 indexes dropped and rebuilt once at the end (and an
+    interrupted bulk write can't corrupt them); a small one is faster inserting into the live indexes.
+    New rows are estimated from the chunks per already-embedded file.
+    """
+    rows = await chunk_store.estimated_row_count()
+    stats = await enrichment_repo.get_enrichment_stats(enrichment_type=EnrichmentType.TEXT_EMBEDDING)
+    embedded_files = stats.get(EnrichmentType.TEXT_EMBEDDING, {}).get(ProcessingStatus.COMPLETED, 0)
+    chunks_per_file = rows / embedded_files if embedded_files else 1.0
+    expected = pending_files * max(chunks_per_file, 1.0)
+    large = expected >= REBUILD_INDEXES_SHARE * rows
+    logger.info(
+        f"~{expected:,.0f} new chunks into ~{rows:,} rows: "
+        + ("dropping search indexes, rebuilt after the load" if large else "keeping search indexes in place")
+    )
+    return large
+
+
 async def embed_text_workflow(
     session: "AsyncSession",
     dataset_id: str,
@@ -575,9 +615,9 @@ async def embed_text_workflow(
 ) -> int:
     """Chunk (if needed) and embed a dataset's extracted text into the chunk store (`chunk_retrieval` in `DATASTORE__*`).
 
-    Runs documents and emails as separate producer/consumer pipelines (each
-    with its own progress bar) so CPU tokenization and GPU embedding overlap
-    within a group instead of serializing per file.
+    Runs documents and emails as separate producer -> embedder -> consumer
+    pipelines (each with its own progress bar) so chunking, the model and the
+    database writes overlap within a group instead of taking turns.
 
     `max_pages` caps how much of a long document gets embedded (see
     `_spans_for`); `skip_email_states` drops whole emails (spam by default)
@@ -591,7 +631,6 @@ async def embed_text_workflow(
     _ranker = _cfg.text_ranker.value
     chunk_store = _chunk_store(session, ranker=_ranker)
     enrichment_repo = PostgresEnrichmentRepository(session=session)
-    _rebuild_search_indexes = False
 
     # A file only has ExtractedText once extract_emails_workflow /
     # extract_documents_workflow has processed it -- if extraction is still
@@ -619,9 +658,6 @@ async def embed_text_workflow(
         filetype_groups=filetype_groups,
     )
 
-    # Drop HNSW / tsvector / BM25 before a real load (rebuilt after): per-batch
-    # maintenance across thousands of small flushes is slow, and an interrupted
-    # write can leave HNSW / pg_search structures corrupt. Only when there's work.
     pending_total = 0
     for g in filetype_groups:
         pending_total += await enrichment_repo.count_pending(
@@ -630,9 +666,8 @@ async def embed_text_workflow(
             dataset_id=dataset_id,
             filetype_group_filter=g,
         )
-    if pending_total:
+    if pending_total and await _is_large_load(chunk_store, enrichment_repo, pending_files=pending_total):
         await chunk_store.drop_search_indexes()
-        _rebuild_search_indexes = True
 
     # The chunker needs its own tokenizer instance: a fast (Rust) tokenizer is
     # a single mutably-borrowed object, and the consumer's model.encode()
@@ -660,6 +695,7 @@ async def embed_text_workflow(
 
         stats = {"files": 0, "failed": 0, "chunks": 0, "skipped": 0}
         queue: asyncio.Queue = asyncio.Queue(maxsize=4)
+        embedded: asyncio.Queue = asyncio.Queue(maxsize=2)
 
         # _producer and _consumer run concurrently via gather, so each needs
         # its own AsyncSession -- a single session isn't safe for concurrent
@@ -684,10 +720,10 @@ async def embed_text_workflow(
                         stats=stats,
                         pbar=pbar,
                     ),
+                    _embedder(queue, embedded, model=model),
                     _consumer(
-                        queue=queue,
+                        embedded=embedded,
                         session=consumer_session,
-                        model=model,
                         # rebind to the consumer's own session (see _chunk_store)
                         es_repo=_chunk_store(consumer_session, ranker=_ranker),
                         commit_batch_size=commit_batch_size,
@@ -705,8 +741,8 @@ async def embed_text_workflow(
         total_chunks += stats["chunks"]
 
     logger.success(f"Embedded text for {total_count} files into {total_chunks} chunks ({total_failed} failed)")
-    if _rebuild_search_indexes and hasattr(chunk_store, "ensure_schema"):
-        await chunk_store.ensure_schema()  # rebuild HNSW / tsvector / BM25 now that the load is done
+    if pending_total:
+        await chunk_store.ensure_schema()  # rebuild whatever search index is missing (dropped above, or interrupted)
     summaries = await embed_summary_chunks(session, chunk_store, dataset_id=dataset_id, model=model)
     if summaries:
         logger.success(f"Embedded {summaries} summary chunks")

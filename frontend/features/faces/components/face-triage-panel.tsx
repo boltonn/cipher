@@ -53,7 +53,7 @@ export function FaceTriagePanel({ face, onFindSimilar, onCreatePerson }: FaceTri
       </div>
 
       {/* Assignment */}
-      <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-3">
+      <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-border/50 space-y-3">
         <PersonPicker
           value={face.personId}
           valueName={person?.name}
@@ -109,7 +109,7 @@ export function FaceTriagePanel({ face, onFindSimilar, onCreatePerson }: FaceTri
       <PotentialMatches faceId={face.id} />
 
       {/* Detection metadata */}
-      <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-4">
+      <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-border/50 space-y-4">
         <div className="flex items-center gap-2">
           <Gauge size={14} className="text-primary" />
           <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Detection</h4>
@@ -130,7 +130,7 @@ export function FaceTriagePanel({ face, onFindSimilar, onCreatePerson }: FaceTri
       </section>
 
       {face.pose && (
-        <section className="p-4 rounded-xl bg-black/40 border border-border/50 space-y-4">
+        <section className="p-4 rounded-xl bg-muted/60 dark:bg-black/40 border border-border/50 space-y-4">
           <div className="flex items-center gap-2">
             <Compass size={14} className="text-primary" />
             <h4 className="text-[11px] font-semibold text-foreground uppercase tracking-wide">Pose</h4>

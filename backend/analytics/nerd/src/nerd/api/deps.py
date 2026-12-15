@@ -1,11 +1,13 @@
 from collections.abc import AsyncGenerator
-from typing import Annotated
+from functools import partial
+from typing import Annotated, Any
 
 from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 
 from cipher.schemas._base.common import ModelDevice
+from cipher.utils.fastapi.batch import Batcher
 from nerd.model import NerdModel
 from nerd.schemas import EntitySpan
 from nerd.settings import Settings
@@ -13,10 +15,24 @@ from nerd.settings import Settings
 settings = Settings()
 
 
+# Most single-text requests packed into one `infer_batch` call (which splits them by `max_batch_tokens`)
+MAX_BATCH_TEXTS = 64
+
+
 class AsyncNerdModel(NerdModel):
+    """`NerdModel` for a service: concurrent single-text requests share packed forward passes."""
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self._batchers: dict[float, Batcher[str, list[EntitySpan]]] = {}
+
     async def infer_async(self, text: str, threshold: float = 0.5) -> list[EntitySpan]:
-        """Run the token-classification pipeline off the event loop (CPU/GPU bound)."""
-        return await run_in_threadpool(self.infer, text, threshold)
+        """Entity spans for one text, batched with other callers' texts (same threshold) in a worker thread."""
+        if threshold not in self._batchers:
+            self._batchers[threshold] = Batcher(
+                partial(self.infer_batch, threshold=threshold), max_batch_size=MAX_BATCH_TEXTS
+            )
+        return await self._batchers[threshold](text)
 
     async def infer_batch_async(self, texts: list[str], threshold: float = 0.5) -> list[list[EntitySpan]]:
         """Packed multi-text inference off the event loop."""

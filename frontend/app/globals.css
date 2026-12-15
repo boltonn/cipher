@@ -41,6 +41,7 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-night: var(--night);
   --color-annotation: var(--annotation);
   --color-annotation-foreground: var(--annotation-foreground);
   --color-highlight: var(--highlight);
@@ -65,8 +66,8 @@
      assignments) are always denoted with this color, kept distinct from
      --primary (indigo, user-driven UI) so machine-authored data reads as
      visually different from analyst-authored data at a glance. */
-  --annotation: oklch(0.769 0.188 70.08);
-  --annotation-foreground: oklch(0.2 0.02 70);
+  --annotation: oklch(0.585 0.195 47);
+  --annotation-foreground: oklch(0.99 0.01 70);
   /* Keyword / literal-match highlight for text-search results -- deliberately
      cyan, kept distinct from --primary (indigo, the semantic chunk-region
      highlight) and --annotation (amber, AI/ML output) so a keyword hit reads
@@ -76,43 +77,59 @@
   /* Admin-only surfaces (the sidebar admin launcher, /admin pages) -- rose, kept
      distinct from --primary (indigo), --annotation (amber, AI/ML) and
      --destructive (red) so elevated controls never pass for everyday UI. */
-  --admin: oklch(0.6 0.21 350);
+  --admin: oklch(0.55 0.21 350);
   --admin-foreground: oklch(0.98 0.01 350);
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.51 0.23 277);
-  --primary-foreground: oklch(0.96 0.02 272);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.58 0.22 27);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.79 0.1 275);
-  --chart-2: oklch(0.68 0.16 277);
-  --chart-3: oklch(0.59 0.2 277);
-  --chart-4: oklch(0.51 0.23 277);
-  --chart-5: oklch(0.46 0.21 277);
+  --scrollbar-thumb: var(--primary);
+  --panel: var(--card);
+  /* Hairline lift for white surfaces on the light page; dark mode separates
+     surfaces by brightness alone. */
+  --surface-shadow: 0 1px 2px 0 oklch(0.25 0.05 275 / 0.06), 0 6px 16px -8px oklch(0.25 0.05 275 / 0.14);
+  /* Light surface scale mirrors .dark: a cool, faintly indigo page so white
+     cards and popovers lift off it (card/page contrast matched to dark mode's,
+     ~1.12), with ink-blue text rather than neutral black. oklch is fine here --
+     its lightness compression only bites near black. */
+  --night: oklch(0.205 0.05 279);
+  --selected: oklch(0.335 0.105 279);
+  --selected-foreground: oklch(0.9 0.065 282);
+  --checked: oklch(0.45 0.18 277);
+  --selected-glimmer:
+    radial-gradient(130% 160% at 0% 0%, color-mix(in oklab, var(--glow-from) 30%, transparent), transparent 65%),
+    linear-gradient(180deg, oklch(0.37 0.115 279), oklch(0.3 0.095 279));
+  --background: #f8f9fc;
+  --foreground: oklch(0.29 0.125 279);
+  --card: oklch(0.997 0.004 276);
+  --card-foreground: oklch(0.29 0.125 279);
+  --popover: oklch(0.997 0.004 276);
+  --popover-foreground: oklch(0.29 0.125 279);
+  --primary: oklch(0.54 0.25 275);
+  --primary-foreground: oklch(0.98 0.01 272);
+  --secondary: #eceef5;
+  --secondary-foreground: oklch(0.29 0.125 279);
+  --muted: #f1f2f7;
+  --muted-foreground: oklch(0.35 0.13 278);
+  --accent: oklch(0.95 0.035 277);
+  --accent-foreground: oklch(0.42 0.2 277);
+  --destructive: oklch(0.55 0.22 27);
+  --border: oklch(0.76 0.08 277);
+  --input: oklch(0.66 0.11 277);
+  --ring: oklch(0.54 0.25 275);
+  --chart-1: oklch(0.66 0.17 277);
+  --chart-2: oklch(0.6 0.2 277);
+  --chart-3: oklch(0.54 0.24 276);
+  --chart-4: oklch(0.47 0.22 276);
+  --chart-5: oklch(0.41 0.19 276);
   /* Two-hue accent for gradients, glows and shimmer (Kokonut components): periwinkle -> violet. */
   --glow-from: oklch(0.7 0.16 258);
   --glow-to: oklch(0.53 0.25 300);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.51 0.23 277);
-  --sidebar-primary-foreground: oklch(0.96 0.02 272);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: oklch(0.945 0.009 275);
+  --sidebar-foreground: oklch(0.29 0.125 279);
+  --sidebar-primary: oklch(0.54 0.25 275);
+  --sidebar-primary-foreground: oklch(0.98 0.01 272);
+  --sidebar-accent: oklch(0.9 0.03 277);
+  --sidebar-accent-foreground: oklch(0.29 0.125 279);
+  --sidebar-border: oklch(0.875 0.012 275);
+  --sidebar-ring: oklch(0.51 0.23 277);
 }
 
 .dark {
@@ -123,6 +140,7 @@
      perceived brightness -- hex keeps each step's actual jump legible so
      elevated surfaces (cards, input bars, preview panes) read as clearly
      distinct from the page background instead of blending into it. */
+  --night: #0a0a0c;
   --background: #0a0a0c;
   --foreground: #f5f5f7;
   --card: #18181c;
@@ -138,10 +156,15 @@
   --accent: oklch(0.34 0.07 277);
   --accent-foreground: oklch(0.78 0.14 277);
   --destructive: oklch(0.704 0.191 22.216);
+  --annotation: oklch(0.769 0.188 70.08);
+  --annotation-foreground: oklch(0.2 0.02 70);
   --highlight: oklch(0.72 0.13 205);
   --highlight-foreground: oklch(0.96 0.02 220);
   --admin: oklch(0.7 0.18 350);
   --admin-foreground: oklch(0.2 0.03 350);
+  --scrollbar-thumb: var(--primary);
+  --panel: transparent;
+  --surface-shadow: 0 0 #0000;
   --border: rgba(255, 255, 255, 0.16);
   --input: rgba(255, 255, 255, 0.22);
   --ring: oklch(0.59 0.2 277);
@@ -168,6 +191,18 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+  [data-slot="card"] {
+    --tw-shadow: var(--surface-shadow);
+  }
+  .bg-card.border:is(.rounded-lg, .rounded-xl) {
+    box-shadow: var(--surface-shadow);
+  }
+  /* Bordered table wrappers: a white sheet in light mode, unchanged in dark. */
+  [data-slot="data-table"],
+  .border:is(.rounded-lg, .rounded-xl):has(> [data-slot="table-container"], > table) {
+    background-color: var(--panel);
+    box-shadow: var(--surface-shadow);
   }
   /* Tailwind v4 dropped cursor:pointer on buttons (upgrade guide / shadcn tailwind-v4 notes) -- restore it for everything clickable. */
   button:not(:disabled),
@@ -263,7 +298,7 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--primary);
+  background: var(--scrollbar-thumb);
   border-radius: 6px;
   border: 2px solid var(--background);
 }
@@ -275,7 +310,7 @@
 /* Firefox scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--primary) var(--background);
+  scrollbar-color: var(--scrollbar-thumb) var(--background);
 }
 
 @layer components {
@@ -287,5 +322,217 @@
   /* Target the container when the sidebar provider is collapsed */
   [data-state="collapsed"] .floating-trigger-container {
     left: 1.5rem; /* Equivalent to left-6 */
+  }
+}
+
+/* Light mode: faint amber (AI/ML) washes are mixed over white instead of being
+   see-through -- a translucent amber over the cool page turns grey-beige. Dark
+   mode keeps the plain translucent utilities. */
+:root:not(.dark) {
+  .bg-annotation\/\[0\.04\] {
+    background-color: color-mix(in oklab, var(--annotation) 4%, var(--card));
+  }
+  .bg-annotation\/5 {
+    background-color: var(--card);
+  }
+  :is(.border-annotation\/20, .border-annotation\/30, .border-annotation\/40) {
+    border-color: color-mix(in oklab, var(--annotation) 60%, transparent);
+  }
+  .bg-annotation\/10 {
+    background-color: color-mix(in oklab, var(--annotation) 12%, var(--card));
+  }
+}
+
+/* Light mode keeps the cipher's night: the app sidebar is scoped to .dark (real
+   dark-mode styling, so the logo and active-item glow carry over) and retinted
+   from dark mode's neutral black to deep indigo ink, with a faint aurora behind
+   the wordmark. In dark mode these overrides don't apply. */
+:root:not(.dark) .night-rail {
+  --night: oklch(0.205 0.05 279);
+  --sidebar: var(--night);
+  --sidebar-accent: oklch(0.3 0.085 279); /* = light --selected */
+  --sidebar-border: oklch(1 0 0 / 0.1);
+  --border: oklch(1 0 0 / 0.1);
+  --muted-foreground: oklch(0.78 0.035 279);
+  [data-slot="sidebar-inner"] {
+    background-image: radial-gradient(
+      90% 30% at 100% 100%,
+      color-mix(in oklab, var(--glow-to) 16%, transparent),
+      transparent 70%
+    );
+  }
+}
+:root:not(.dark) {
+  .night-rail [data-slot="sidebar-header"] {
+    background: transparent;
+  }
+}
+
+/* Light mode: everything "selected" -- the active segmented tab, selected
+   toggle buttons (bg-primary/10 text-primary, pressed bg-accent), the current
+   page, selected chips ([data-selected]) -- is the rail's active-item indigo
+   (--selected, same as the sidebar's selected nav item), with the dark palette
+   inside so counts and icons stay legible. Interactive controls (checkboxes,
+   switches, primary buttons) keep the vivid --primary. */
+:root:not(.dark)
+  [data-slot="tabs-list"]:not([data-variant="line"])
+  [data-slot="tabs-trigger"]:is([data-state="active"], [data-active]),
+:root:not(.dark) button.text-primary:is(.bg-primary\/10, .bg-primary\/15, .bg-primary\/20),
+:root:not(.dark) button[aria-pressed="true"].bg-accent,
+:root:not(.dark) button[aria-current="page"],
+:root:not(.dark) [data-selected] {
+  --foreground: var(--selected-foreground);
+  --muted-foreground: oklch(0.8 0.05 280);
+  --annotation: oklch(0.8 0.17 72);
+  --primary: oklch(0.8 0.11 277);
+  background-color: var(--selected);
+  background-image: var(--selected-glimmer);
+  color: var(--foreground);
+  border-color: oklch(0.48 0.14 279 / 0.55);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.1),
+    0 1px 3px oklch(0.205 0.05 279 / 0.25);
+}
+
+/* Light mode: dark mode's "glass" panels (large bordered rounded-xl/2xl surfaces
+   on a muted film -- dossier headers, dataset cards, search panes) become white
+   sheets; a muted film over the tinted page reads grey. Small rounded-lg muted
+   insets stay recessed. */
+:root:not(.dark)
+  :is(.rounded-xl, .rounded-2xl).border:is(.bg-muted\/20, .bg-muted\/30, .bg-muted\/40):not(.animate-pulse) {
+  background-color: var(--card);
+  box-shadow: var(--surface-shadow);
+}
+
+/* Light mode: no pastel. Translucent indigo/amber bar fills become solid, and
+   tinted chips (non-button) become crisp outlines with deep text, like the
+   entity badges. */
+:root:not(.dark) {
+  .rounded-full:is(.bg-primary\/50, .bg-primary\/60, .bg-primary\/70) {
+    background-color: var(--primary);
+  }
+  .rounded-full:is(.bg-annotation\/60, .bg-annotation\/70) {
+    background-color: var(--annotation);
+  }
+  :not(button).text-primary:is(.bg-primary\/10, .bg-primary\/15, .bg-primary\/20) {
+    background-color: color-mix(in oklab, var(--primary) 5%, var(--card));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent);
+    color: oklch(0.45 0.24 276);
+  }
+  :not(button).text-annotation:is(.bg-annotation\/10, .bg-annotation\/15, .bg-annotation\/20) {
+    background-color: color-mix(in oklab, var(--annotation) 5%, var(--card));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--annotation) 60%, transparent);
+  }
+}
+
+/* Light mode: faded text (color/NN) blends toward transparent, which on white
+   drains the indigo into grey. Each fade level becomes a solid, lighter shade
+   that keeps its saturation -- softer than full strength, never grey. */
+:root:not(.dark) {
+  :is(.text-foreground\/40, .text-foreground\/45, .text-foreground\/50, .text-muted-foreground\/50) {
+    color: oklch(0.46 0.12 278);
+  }
+  :is(.text-foreground\/60, .text-muted-foreground\/60) {
+    color: oklch(0.42 0.125 278);
+  }
+  :is(.text-foreground\/70, .text-muted-foreground\/70, .text-muted-foreground\/80) {
+    color: oklch(0.39 0.13 278);
+  }
+  .text-foreground\/80 {
+    color: oklch(0.38 0.13 279);
+  }
+  .text-foreground\/90 {
+    color: oklch(0.33 0.13 279);
+  }
+  :is(.text-primary\/50, .text-primary\/60) {
+    color: oklch(0.6 0.19 276);
+  }
+  :is(.text-primary\/70, .text-primary\/80, .text-primary\/85) {
+    color: oklch(0.56 0.22 276);
+  }
+}
+
+/* Light mode: table header rows get a cool band and a firmer bottom edge so
+   the header separates from the rows. */
+:root:not(.dark) {
+  thead[data-slot="table-header"] > tr,
+  [data-slot="data-table"] > [data-slot="data-table-header"] {
+    background-color: oklch(0.962 0.012 276);
+    border-bottom-color: var(--border);
+  }
+}
+
+/* Light mode: faded borders (border/NN) wash out to grey on white -- use a
+   solid lighter indigo instead; shadcn cards' ink ring uses the border color. */
+:root:not(.dark) {
+  :is(.border-border\/40, .border-border\/50, .border-border\/60, .border-input\/30) {
+    border-color: oklch(0.82 0.065 277);
+  }
+  [data-slot="card"] {
+    --tw-ring-color: var(--border);
+  }
+}
+
+/* Light mode: small "on" controls (checkbox, switch: a mid --checked indigo, lighter than the chip since
+   they come in stacks; calendar day) and selected content
+   (table rows, option cards, selected photos) use the same --selected indigo
+   -- filled for small controls, outlined for content. Action buttons keep the
+   vivid --primary. */
+:root:not(.dark) {
+  [data-slot="checkbox"]:is([data-checked], [data-state="checked"], [data-state="indeterminate"]),
+  [data-slot="switch"]:is([data-checked], [data-state="checked"]) {
+    background-color: var(--checked);
+    border-color: var(--checked);
+    color: oklch(0.98 0.01 279);
+  }
+  [data-slot="calendar"] [data-selected-single="true"] {
+    background-color: var(--selected);
+    color: var(--selected-foreground);
+  }
+  tr[data-state="selected"] {
+    background-color: color-mix(in oklab, var(--selected) 7%, var(--card));
+  }
+  :is(.bg-primary\/5, .bg-primary\/10, .bg-primary\/15):is(
+      .border-primary,
+      .border-primary\/30,
+      .border-primary\/40,
+      .border-primary\/50,
+      .border-primary\/60
+    ):not(.text-primary, .absolute, .ring-1, [data-selected]),
+  .has-data-checked\:border-primary:has([data-checked], [data-state="checked"]) {
+    background-color: color-mix(in oklab, var(--selected) 4%, var(--card));
+    border-color: var(--selected);
+    box-shadow: inset 0 0 0 1px var(--selected);
+  }
+  .border-primary\/60:not(.absolute) {
+    border-color: var(--selected);
+  }
+  .ring-primary {
+    --tw-ring-color: var(--selected);
+  }
+}
+
+/* Light mode: 2px frames on fields and outer containers so they hold their
+   shape on white (1.5px rounds to 1px on 1x screens); row dividers and inner
+   rules stay 1px. The search bar takes the firmer field border. */
+:root:not(.dark) {
+  :is(
+    [data-slot="search-bar"],
+    [data-slot="input"],
+    [data-slot="textarea"],
+    [data-slot="select-trigger"]:not([data-slot="search-bar"] *),
+    [data-slot="popover-trigger"].border:not([data-slot="search-bar"] *),
+    [data-slot="button"][data-variant="outline"]:not([data-slot="search-bar"] *),
+    [data-slot="data-table"],
+    .rounded-xl.border,
+    .rounded-lg.border:has(> table, > [data-slot="table-container"])
+  ):not(.border-0) {
+    border-width: 2px;
+  }
+  [data-slot="search-bar"].border-border {
+    border-color: var(--input);
+  }
+  [data-slot="card"] {
+    --tw-ring-shadow: 0 0 0 2px var(--border);
   }
 }

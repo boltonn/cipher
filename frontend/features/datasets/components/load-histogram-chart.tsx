@@ -89,7 +89,9 @@ export function LoadHistogramChart({ buckets, granularity, selectedBucket, onSel
                 <motion.div
                   className={cn(
                     "w-full rounded-t transition-colors min-h-[2px]",
-                    isActive ? "bg-primary" : "bg-primary/30 group-hover:bg-primary/60"
+                    isActive
+                      ? "bg-primary"
+                      : "bg-primary/85 group-hover:bg-primary dark:bg-primary/30 dark:group-hover:bg-primary/60"
                   )}
                   animate={{ height: `${heightPct}%` }}
                   transition={{ duration: 0.3, ease: "easeOut" }}

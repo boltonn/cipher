@@ -54,6 +54,7 @@ export function SearchToolbar({
                   key={mode}
                   type="button"
                   disabled={exactMatch}
+                  data-selected={isActive || undefined}
                   onClick={() => onSearchModeChange(mode)}
                   title={SEARCH_MODE_LABELS[mode]}
                   className={cn(

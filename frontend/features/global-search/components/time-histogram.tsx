@@ -105,7 +105,7 @@ export function TimeHistogram({ months, onSelect, className, height = 64 }: Time
           >
             <span
               className={cn(
-                "w-full rounded-t-[4px] bg-primary/70 transition-colors",
+                "w-full rounded-t-[4px] bg-primary/85 transition-colors dark:bg-primary/70",
                 "group-hover:bg-primary group-focus-visible:bg-primary",
                 bin.files === 0 && "bg-transparent"
               )}

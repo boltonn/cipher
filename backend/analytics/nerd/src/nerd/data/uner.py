@@ -122,8 +122,8 @@ def get_dataset_files(dataset:str, out_dir: Path):
     Returns:
         List[Path]: A list of paths to the downloaded files.
     """
-    import os
-    
+    import subprocess
+
     if dataset not in REGISTRY:
         raise ValueError(f"Dataset {dataset} not found in the UNER registry.")
     
@@ -136,8 +136,8 @@ def get_dataset_files(dataset:str, out_dir: Path):
     for file_name in files_to_download:
 
         url = f"{BASE_URL}/{dataset}/{branch}/{file_name}"
-        response = os.system(f'curl -L -o "{str(out_dir / file_name)}" "{url}"')
-        
+        response = subprocess.run(["curl", "-L", "-o", str(out_dir / file_name), url], check=False).returncode
+
         if response == 0:
             # If the download was successful, add the file path to the list
             downloaded_files.append(out_dir / file_name)
@@ -179,7 +179,7 @@ def convert_iob2_to_parquet(input_file: Path, out_dir: Path):
             if line.startswith("# newdoc id ="):
                 # New document, process previous sentence if exists
                 if tokens:
-                    md5 = hashlib.md5(text.encode()).hexdigest()
+                    md5 = hashlib.md5((text or " ".join(tokens)).encode()).hexdigest()
                     data.append({
                         "dataset": dataset_name,
                         "doc_id": doc_id,
@@ -199,7 +199,7 @@ def convert_iob2_to_parquet(input_file: Path, out_dir: Path):
             elif line.startswith("# sent_id ="):
                 # New sentence, process previous sentence if exists
                 if sent_id and tokens:
-                    md5 = hashlib.md5(text.encode()).hexdigest()
+                    md5 = hashlib.md5((text or " ".join(tokens)).encode()).hexdigest()
                     data.append({
                         "dataset": dataset_name,
                         "doc_id": doc_id,
@@ -326,9 +326,10 @@ def main(
             raw_dir = out_dir / "raw" / dataset_name
             processed_dir = out_dir / "processed" / f"{dataset_name}-{language}"
             logger.info(f"Processing dataset: {dataset_name}")
-            download(dataset=dataset_name, out_dir=raw_dir)
+            download(dataset=UNERDataset(dataset_name), out_dir=raw_dir)
             format(in_dir=raw_dir, out_dir=processed_dir)
     else:
+        language = get_language(dataset)
         raw_dir = out_dir / "raw" / dataset
         processed_dir = out_dir / "processed" / f"{dataset}-{language}"
         logger.info(f"Processing dataset: {dataset}")

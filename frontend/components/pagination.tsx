@@ -283,6 +283,7 @@ export const Pagination = (props: PaginationProps) => {
               key={pageNumber}
               variant={isCurrentPage ? "default" : "ghost"}
               size="icon"
+              aria-current={isCurrentPage ? "page" : undefined}
               className={cn(
                 "h-8 w-8 font-mono text-xs transition-all",
                 isCurrentPage

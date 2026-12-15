@@ -132,7 +132,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
               </span>
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h1 className="text-xl font-bold text-white">{entity.displayName}</h1>
+                  <h1 className="text-xl font-bold text-foreground">{entity.displayName}</h1>
                   {entity.isVerified && (
                     <Badge className="h-6 gap-1.5 border-none bg-primary/10 px-2.5 text-xs text-primary">
                       <BadgeCheck size={14} /> Verified

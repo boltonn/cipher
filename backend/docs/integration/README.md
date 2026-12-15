@@ -66,4 +66,4 @@ Things that will silently go wrong.
 | [organizations-scope.md](organizations-scope.md) | built: organizations list filters/table/top level, dataset scope on the org page |
 | [fixes.md](fixes.md) | small fixes worth porting |
 | [fastapi-lifespan-dependencies.md](fastapi-lifespan-dependencies.md) | built: FastAPI 0.168, connections + models as lifespan dependencies, per-repository `SessionDep`, `Annotated` route guards, `/api` router prefix |
-| [model-batching.md](model-batching.md) | built: typed `@batch` replaces the Ray Serve copy; setfitcv batch functions run off the event loop, text batches padded |
+| [model-batching.md](model-batching.md) | built: typed `@batch` replaces the Ray Serve copy; clir + setfitcv as CPU-thread → batched-model pipelines (clir queries ~20× on GPU), nerd `/infer` batched (~7×), face 2× (contiguous image) + concurrent `detect-faces` (2.7× end to end), clir retrieval LoRA merged (1.4–1.7×), `embed-text` embedder stage (59 → 102 chunks/s) |

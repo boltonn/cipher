@@ -29,7 +29,7 @@ function Chip({ children, conflict }: { children: ReactNode; conflict?: boolean 
         "rounded-full border px-1.5 py-0.5 text-[11px]",
         conflict
           ? "border-destructive/40 bg-destructive/10 text-destructive"
-          : "border-annotation/30 bg-annotation/10 text-annotation-foreground dark:text-annotation"
+          : "border-annotation/30 bg-annotation/10 text-annotation"
       )}
     >
       {children}
@@ -53,7 +53,7 @@ function MiniCandidate({
   return (
     <div className={cn("rounded-lg border border-border/60 p-2", dim && "opacity-50")}>
       <div className="flex items-center gap-2 text-xs">
-        <Icon size={13} className="shrink-0 text-sky-400" />
+        <Icon size={13} className="shrink-0 text-sky-600 dark:text-sky-400" />
         <span className="font-medium">{name}</span>
         <span className="text-[11px] uppercase tracking-wide text-muted-foreground/70">entity</span>
         <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{score}</span>
@@ -98,7 +98,7 @@ const SLIDES: { title: string; body: ReactNode }[] = [
           <NameChip>Greg Wexley</NameChip>
           <ArrowRight size={12} className="text-muted-foreground/50" />
           <span className="flex items-center gap-1 text-[11px]">
-            <User size={12} className="text-sky-400" /> entity “Greg W”
+            <User size={12} className="text-sky-600 dark:text-sky-400" /> entity “Greg W”
           </span>
         </div>
       </div>
@@ -412,7 +412,7 @@ export default function ResolutionGuidePage() {
         {Object.values(RESOLUTION_FEATURE_META).map((m) => (
           <div key={m.label} className="flex flex-col gap-1 p-3 sm:flex-row sm:gap-4">
             <dt className="sm:w-40 sm:shrink-0">
-              <span className="rounded-full border border-annotation/30 bg-annotation/10 px-1.5 py-0.5 text-[11px] text-annotation-foreground dark:text-annotation">
+              <span className="rounded-full border border-annotation/30 bg-annotation/10 px-1.5 py-0.5 text-[11px] text-annotation">
                 {m.label}
               </span>
               {m.veto && <span className="ml-1 text-[11px] uppercase tracking-wide text-destructive">can veto</span>}

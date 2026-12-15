@@ -118,11 +118,11 @@ function FileTextTab({ fileId }: { fileId?: string }) {
         </label>
       )}
       {showEntities && file?.datasetId ? (
-        <div className="max-h-125 overflow-auto rounded-lg border border-border/50 bg-black/40 text-[11px]">
+        <div className="max-h-125 overflow-auto rounded-lg border border-border/50 bg-muted/60 dark:bg-black/40 text-[11px]">
           <EntityMentionText fileId={fileId} datasetId={file.datasetId} />
         </div>
       ) : (
-        <pre className="text-[11px] font-mono text-foreground leading-relaxed whitespace-pre-wrap break-words p-3 rounded-lg bg-black/40 border border-border/50 max-h-125 overflow-auto">
+        <pre className="text-[11px] font-mono text-foreground leading-relaxed whitespace-pre-wrap break-words p-3 rounded-lg bg-muted/60 dark:bg-black/40 border border-border/50 max-h-125 overflow-auto">
           {data.text}
         </pre>
       )}

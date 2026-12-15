@@ -1,39 +1,47 @@
+"""The wrapper (retrieval adapter merged in) against Jina's own `encode` on the unmerged adapter model."""
+
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 from clir.models.pytorch import TextEmbeddingPytorchModel
-from clir.utils.chunk import get_chunker
-from clir.utils.embedding import normalize
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from transformers import AutoModel
 
-model_dir = Path.home() / "models" / "transformers" / "jina-embeddings-v5-text-small"
-model = TextEmbeddingPytorchModel(model_dir=model_dir, device="cuda")
+MODEL_DIR = Path.home() / "models" / "transformers" / "jina-embeddings-v5-text-small"
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+TEXTS = [
+    "Overview of climate change impacts on coastal cities",
+    "Greg Wexley approved the Rotterdam shipment budget on Friday",
+    "Quarterly pipeline review: delivery estimates for the northern warehouse",
+]
 
-chunker: RecursiveCharacterTextSplitter = get_chunker(
-    tokenizer=model.tokenizer,
-    chunk_size=512,
-    chunk_overlap=0,
-)
+pytestmark = pytest.mark.skipif(not MODEL_DIR.is_dir(), reason=f"model not downloaded to {MODEL_DIR}")
 
-text = "Overview of climate change impacts on coastal cities"
-query_embeddings = (
-    model.model.encode(
-        texts=[text],
-        task="retrieval",
-        prompt_name="query",
-    )
-    .to(torch.float32)
-    .cpu()
-    .numpy()
-)
 
-max_chunks = 10
-chunks = chunker.split_text(text=text)[:max_chunks]
-model_inputs = model.preprocess(chunks, is_query=True)
-embeddings = model.infer(model_inputs)
+@pytest.fixture(scope="module")
+def wrapper() -> TextEmbeddingPytorchModel:
+    return TextEmbeddingPytorchModel(model_dir=MODEL_DIR, device=DEVICE)
 
-embedding = embeddings[0]
-np.linalg.norm(embedding)
 
-np.linalg.norm(normalize(embedding))
+@pytest.fixture(scope="module")
+def reference() -> torch.nn.Module:
+    return AutoModel.from_pretrained(MODEL_DIR, local_files_only=True, trust_remote_code=True).to(DEVICE)
+
+
+@pytest.mark.parametrize("is_query", [True, False])
+def test_matches_reference_encode(
+    wrapper: TextEmbeddingPytorchModel, reference: torch.nn.Module, is_query: bool
+) -> None:
+    ours = wrapper.encode(TEXTS, task="retrieval", is_query=is_query)
+    theirs = reference.encode(texts=TEXTS, task="retrieval", prompt_name="query" if is_query else "document")
+    theirs = torch.nn.functional.normalize(theirs.float(), dim=-1).cpu().numpy()
+
+    assert wrapper.merged_task == "retrieval"
+    np.testing.assert_allclose(np.linalg.norm(ours, axis=1), 1.0, atol=1e-5)
+    assert (ours * theirs).sum(axis=1).min() > 0.995
+
+
+def test_other_tasks_refused(wrapper: TextEmbeddingPytorchModel) -> None:
+    with pytest.raises(ValueError, match="only 'retrieval'"):
+        wrapper.encode(["x"], task="clustering")

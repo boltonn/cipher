@@ -8,7 +8,7 @@ import { THEME_INIT_SCRIPT, ThemeProvider } from "@/providers/theme-provider";
 import type { Metadata } from "next";
 import Script from "next/script";
 import { MotionConfig } from "motion/react";
-import { Toaster } from "sonner";
+import { AppToaster } from "@/components/app-toaster";
 // Fonts are committed in app/fonts (no download, no package): the app builds and runs offline.
 import "./fonts/fonts.css";
 import "./globals.css";
@@ -64,7 +64,7 @@ export default function RootLayout({
                 </SidebarProvider>
               </ReactQueryProvider>
             </TooltipProvider>
-            <Toaster theme="dark" richColors closeButton />
+            <AppToaster />
           </ThemeProvider>
         </MotionConfig>
       </body>

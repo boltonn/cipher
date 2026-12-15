@@ -72,7 +72,7 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
               "relative rounded-lg overflow-hidden shrink-0 border-2 bg-muted transition-all bg-cover bg-center",
               i === safeIndex
                 ? "border-annotation shadow-[0_0_12px_rgba(245,158,11,0.4)]"
-                : "border-border hover:border-white/30"
+                : "border-border hover:border-foreground/30"
             )}
           >
             {face.isPrimary && (
@@ -97,7 +97,7 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
       {/* Big preview -- fixed size regardless of which face is selected;
           the face crop covers it (any mismatch trims the padding) */}
       <div
-        className="relative rounded-xl overflow-hidden bg-black group/hero shrink-0"
+        className={cn("relative rounded-xl overflow-hidden group/hero shrink-0", selected ? "bg-black" : "bg-muted/40")}
         style={{ height: HERO_HEIGHT, width: HERO_WIDTH }}
       >
         {selected ? (
@@ -112,7 +112,7 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
               href={facesService.getFaceViewUrl(selected.id)}
               target="_blank"
               rel="noreferrer"
-              className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1 rounded-full border border-border bg-black/60 px-2.5 text-[11px] text-foreground opacity-0 transition-opacity hover:text-annotation group-hover/hero:opacity-100"
+              className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1 rounded-full border border-border bg-black/60 px-2.5 text-[11px] text-white opacity-0 transition-opacity hover:text-annotation group-hover/hero:opacity-100"
             >
               <Maximize2 size={11} />
               Full photo
@@ -162,7 +162,7 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
                         })
                       }
                       disabled={setRepresentative.isPending}
-                      className="absolute top-2.5 left-2.5 h-7 w-7 rounded-full bg-black/60 border border-border text-foreground hover:bg-annotation/20 hover:text-annotation hover:border-annotation/40"
+                      className="absolute top-2.5 left-2.5 h-7 w-7 rounded-full bg-black/60 border border-border text-white hover:bg-annotation/20 hover:text-annotation hover:border-annotation/40"
                     >
                       <Star size={13} />
                     </Button>
@@ -184,7 +184,7 @@ export function PersonExamplesGallery({ personId, faces, isPending }: PersonExam
                       })
                     }
                     disabled={setRepresentative.isPending}
-                    className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-black/60 border border-border text-foreground hover:bg-destructive/20 hover:text-destructive hover:border-destructive/40"
+                    className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-black/60 border border-border text-white hover:bg-destructive/20 hover:text-destructive hover:border-destructive/40"
                   >
                     <X size={13} />
                   </Button>

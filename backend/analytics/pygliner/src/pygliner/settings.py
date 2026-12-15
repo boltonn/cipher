@@ -19,7 +19,7 @@ class Settings(BaseServiceSettings):
         default=None, description="Device to use for the model", alias="GLINER_MODEL_DEVICE"
     )
 
-    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=[])
+    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=())
 
     @property
     def resolved_model_dir(self) -> str:

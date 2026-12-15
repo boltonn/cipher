@@ -156,7 +156,7 @@ export function ImagesContainerInfinite({
 
       {selectedIndex !== null && (
         <ImageViewerDialog
-          image={images[selectedIndex]}
+          imageId={images[selectedIndex].id}
           isOpen={selectedIndex !== null}
           onOpenChange={(open) => !open && setSelectedIndex(null)}
           onNext={handleNext}
