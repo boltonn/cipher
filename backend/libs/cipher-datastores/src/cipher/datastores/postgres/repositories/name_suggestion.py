@@ -89,11 +89,11 @@ _OWNERS = text(
     ORDER BY m.file_id, m.id DESC, p.id DESC
     """
 )
+# unresolved name mentions per name, counted ahead of time (`name_group`; a name with none has no row)
 _UNRESOLVED_COUNTS = text(
     """
-    SELECT dataset_id, normalized_value, count(*) FROM mention
-    WHERE entity_id IS NULL AND entity_attribute = 'name' AND normalized_value = ANY(CAST(:names AS text[]))
-    GROUP BY 1, 2
+    SELECT dataset_id, normalized_value, mention_count FROM name_group
+    WHERE normalized_value = ANY(CAST(:names AS text[])) AND mention_count > 0
     """
 )
 _ENTITIES = text(

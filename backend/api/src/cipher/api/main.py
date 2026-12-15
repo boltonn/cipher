@@ -1,9 +1,6 @@
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from clir.api.deps import model_lifespan
-from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -12,10 +9,8 @@ from fastapi_offline import FastAPIOffline
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from cipher.api.deps.access import get_dataset_access
-from cipher.api.deps.datastores import datastores_lifespan
-from cipher.api.deps.elasticsearch import elasticsearch_lifespan
-from cipher.api.deps.postgres import postgres_lifespan
+from cipher.api.deps.access import DatasetAccessDep
+from cipher.api.deps.datastores import DatastoresReadyDep
 from cipher.api.routes import (
     admin,
     chat,
@@ -68,25 +63,14 @@ settings = Settings()
 service_info = get_package_info(name="cipher-api")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Combined startup: Postgres, Elasticsearch, the datastore registry (Neo4j, chunk store), then the text model.
-
-    documents.router and emails.router both need the same embedding model
-    for query-time semantic/hybrid search -- loading it once here (rather
-    than per-router) means two routers sharing one model, not two copies of
-    it loaded into memory.
-    """
-    async with postgres_lifespan(app), elasticsearch_lifespan(app), datastores_lifespan(app), model_lifespan(app):
-        yield
-
-
 app = FastAPIOffline(
     title="Cipher Backend API",
     version=service_info.version,
     description=service_info.description,
     root_path="/api",
-    lifespan=lifespan,
+    # Startup (Postgres, Elasticsearch, Neo4j, chunk store) runs as lifespan dependencies; the models
+    # load the same way, once, because routes ask for them (e.g. TextEmbeddingModelDep).
+    dependencies=[DatastoresReadyDep],
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
 app.add_middleware(QueryCaseMiddleware)
@@ -109,7 +93,7 @@ app.add_middleware(
 
 # Every route runs with the caller's dataset access applied to its Postgres transactions
 # (row-level security on knowledge rows), so none can forget it. See deps/access.py.
-SCOPED = [Depends(get_dataset_access)]
+SCOPED = [DatasetAccessDep]
 
 app.include_router(chat.router, dependencies=SCOPED)
 app.include_router(documents.router, dependencies=SCOPED)

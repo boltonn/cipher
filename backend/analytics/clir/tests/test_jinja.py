@@ -30,7 +30,7 @@ query_embeddings = (
 
 max_chunks = 10
 chunks = chunker.split_text(text=text)[:max_chunks]
-model_inputs = model.preprocess(chunks, is_query=True, task="retrieval")
+model_inputs = model.preprocess(chunks, is_query=True)
 embeddings = model.infer(model_inputs)
 
 embedding = embeddings[0]

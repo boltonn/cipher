@@ -71,12 +71,12 @@ def test_one_word_given_name_never_creates():
 def test_unit_order_ignores_arrival_order():
     """More mentions, then more words, then the key."""
     groups = [
-        _group(normalized_value="diane moyer", mention_ids=["m"] * 3),
+        _group(normalized_value="petra vasko", mention_ids=["m"] * 3),
         _group(normalized_value="medium", mention_ids=["m"] * 9),
         _group(normalized_value="ann lee", mention_ids=["m"] * 3),
     ]
     order = [g["normalized_value"] for g in sorted(groups, key=_unit_order)]
-    assert order == ["medium", "ann lee", "diane moyer"]
+    assert order == ["medium", "ann lee", "petra vasko"]
     assert order == [g["normalized_value"] for g in sorted(reversed(groups), key=_unit_order)]
 
 

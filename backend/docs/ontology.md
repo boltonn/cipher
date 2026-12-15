@@ -13,7 +13,7 @@ Every entity is an `entity` row (the shared fields) plus, for most types, one de
 |---|---|---|---|
 | `person` | `person` (`date_of_birth`, `sex`; faces point at it) | `name`, `alias`, `date_of_birth`, `nationality` | phone, email, passport, national_id, iban, bank_card, social_handle, crypto_address |
 | `organization` | `country` (ISO alpha-2); parent = its one `sub_org_of` edge | `name`, `alias` | phone, email, iban, bank_card, social_handle, ip, domain |
-| `location` | PostGIS point/geometry (optional: a street address has none), `name`, `category`, `address`, `city`, `admin_area`, `country`, `source` | `name`, `address`, `coordinate` | — |
+| `location` | GeoJSON shape stored as PostGIS geometry -- point, route (LineString) or area (Polygon); optional: a street address has none -- `name`, `category`, `address`, `city`, `admin_area`, `country`, `source` | `name`, `address`, `coordinate` | — |
 | `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes` | `value` | — |
 | `group` | `kind`, `key`, `platform`, `description` | `name` | phone, email, social_handle |
 | `vehicle` | `make`, `model`, `year`, `color`, `body_type`, `vin` | `name` | license_plate |
@@ -43,8 +43,19 @@ Dell                            #company
 **name group** (resolution) or a **community** (model output).
 
 **Locations** come from `source` = `name_mention` (a place name located by the gazetteer),
-`coordinate_mention` (coordinates in text or a table), `exif`, `geocoded`, `device_gps`. A gazetteer
-place is an entity's detail; only observed points are drawn on the map.
+`coordinate_mention` (coordinates in text or a table), `exif`, `geocoded`, `device_gps`, `cell_tower`.
+A gazetteer place is an entity's detail; only observed points are drawn on the map.
+
+A location's shape is its `geo_json`; `latitude`/`longitude` are derived from it (a point on its
+surface). A route or area can have **location parts**: child rows with `parent_id`, ordered by
+`sequence` (from 0) because their points often carry no time. A part takes its parent's file,
+dataset, source and selector unless it states its own, and is deleted with it.
+
+Most observed locations are not entities. `selector_type` + `selector_value` (normalized like
+`selector.normalized_value`) say whose observation a location is -- the phone a cell tower saw,
+the device a photo came from. It reaches a person through the graph (person → `has_selector` →
+selector entity with the same type and value) when that link exists, with nothing copied:
+`GET /entities/{id}/locations` (the person dossier's Locations section) and `GET /locations?entityId=`.
 
 ## 2. Selector types
 

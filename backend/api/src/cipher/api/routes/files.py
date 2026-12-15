@@ -11,7 +11,7 @@ from pyparse.parsers.email.quotes import find_quoted_blocks
 from pyparse.parsers.email.subjects import subject_key
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep
-from cipher.api.deps.authentication import AdminOnly, CurrentUserDep
+from cipher.api.deps.authentication import AdminUserDep, CurrentUserDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     ExtractedTextRepositoryDep,
@@ -183,7 +183,7 @@ class FiletypeUpdate(BaseModel):
     filetype: str
 
 
-@router.patch("/{id}/filetype", summary="Correct a file's filetype", response_model=File, dependencies=[AdminOnly])
+@router.patch("/{id}/filetype", summary="Correct a file's filetype", response_model=File, dependencies=[AdminUserDep])
 async def set_file_filetype(
     id: str,
     data: Annotated[FiletypeUpdate, Body(...)],
@@ -463,7 +463,7 @@ async def get_file_text(
     "/{id}/text",
     summary="Correct a file's extracted text",
     response_model=TextCorrectionSummary,
-    dependencies=[AdminOnly],
+    dependencies=[AdminUserDep],
 )
 async def correct_file_text(
     id: str,
@@ -514,7 +514,7 @@ async def correct_file_text(
     "/{id}/text/blocks/{index}",
     summary="Correct where an OCR text block sits",
     response_model=PageBlock,
-    dependencies=[AdminOnly],
+    dependencies=[AdminUserDep],
 )
 async def correct_block_box(
     id: str,

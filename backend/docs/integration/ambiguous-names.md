@@ -17,9 +17,26 @@
   already work in search, the graph and chat.
 
 - **Filter row under the search bar** (shared `components/filter-group.tsx`, also used by Search): Resolve has
-  Show (to resolve / ambiguous), Suggestion, "Mentions at least"; Verify has Type (entity-type icons) and
-  "Mentions at least". Both have an **Include promotional mail** switch, off by default: names seen only in mail
-  the client filed under promotions / updates / social / forums are left out until it is switched on.
+  Sort, Source, "Mentions at least" and an "Only names with a suggested entity" checkbox (`hasResolution=true`);
+  Verify has Sort, Type (entity-type icons), Source and "Mentions at least". The **Source** menu
+  (`mention-source-filter.tsx`, which also owns `HIDEABLE_SOURCE_TAGS`; `source-tags-toggle.tsx` is gone) ends
+  with an **Include promotional mail** checkbox, off by default: names seen only in mail the client filed under
+  promotions / updates / social / forums are left out until it is ticked.
+- **Ambiguous names toggle.** A switch in Resolve's filter row, "Ambiguous names (N)" (`ResolveFilters.list`),
+  always shown; every other filter stays as it is (the suggestion checkbox applies to both lists), and N is counted
+  with the same filters. An ambiguous card offers no whole-name decision (no suggestions to accept, no link or new
+  entity, no selection): its files are listed open for per-file decisions, plus Reopen and Not an entity.
+- **Resolve decisions relink only nearby addresses.** `resolve-names[/batch]` call
+  `link_header_selectors(dataset_id, entity_ids=[...])`: only the email addresses in the resolved entities' own
+  header slots are replanned, with all their evidence (whole files, so the mailing-list rule is unchanged), plus
+  those entities' contact records. Same result as the full sweep for those addresses
+  (`tests/test_scoped_header_links.py`); rag went from ~7 s per decision to 0.5-4 s. The `resolve-entities`
+  sweep still replans the whole dataset.
+- **"Link to existing entity…"** on each Resolve card (and "Other entity…" per file, "Link all to one entity…"
+  for a selection) is the shared `EntityPicker` (`GET /entities`, most-mentioned first, the Entities tab's search)
+  with the name typed in and the card's suggested entities pinned first (new `pinned`, `initialQuery`, `trigger`,
+  `align` props; `onSelect` now also passes the entity type). Selectors, vehicles and events are left out. It
+  replaced "Another entity…" (`GET /entities/search`).
 
 - **Sort and tab counts.** Both lists have a Sort dropdown of plain measures: Most files (default; then most mentions), Most mentions, Name; Verify also Newest (`EntitySortField.FILE_COUNT`, new). Where a name was found (email headers) is not a sort.
   The page keeps each list's filters, so the Verify and Resolve tab counts are what the filters show and change
@@ -31,7 +48,7 @@
   request. `list_entities` filters (`min_mentions`, the promotional-mail filter) and sorts (`mention_count`,
   `evidence`) on it. `cipher rekey --name-groups` recounts it too.
 
-- **Found in** dropdown on both lists (`found-in-filter.tsx`): Anywhere, Text, Email headers, Email signatures,
+- **Source** dropdown on both lists (`mention-source-filter.tsx`): Any, Text, Email headers, Email signatures,
   Identity documents, Contacts, Tables, Calendar files, Added by an analyst. Each maps to `mention.extractor`
   values; the API takes `extractors` (entity list and Resolve queue), matched against the precounted
   `extractors` column of `entity_evidence` / `name_group` (migration `0099_found_by_extractors`, GIN-indexed;

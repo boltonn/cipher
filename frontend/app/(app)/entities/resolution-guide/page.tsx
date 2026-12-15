@@ -173,7 +173,7 @@ const SLIDES: { title: string; body: ReactNode }[] = [
             tab.
           </li>
           <li className="rounded-lg border border-border/60 p-2">
-            <span className="font-medium text-foreground">No entity yet</span> — nothing matched and too little to go
+            <span className="font-medium text-foreground">No suggestion</span> — nothing matched and too little to go
             on. The name waits in the <b className="text-foreground">Resolve</b> tab for you to create an entity or
             discard it.
           </li>
@@ -283,12 +283,16 @@ const SLIDES: { title: string; body: ReactNode }[] = [
             → that suggestion is wrong; the name stays open for another decision.
           </li>
           <li>
-            <b className="text-foreground">Another entity…</b> → resolve to an existing entity that wasn&apos;t
-            suggested.
+            <b className="text-foreground">Link to existing entity…</b> → search every entity, as on the Entities tab
+            (the suggestions are listed first), and resolve the name to the one you pick.
           </li>
           <li>
-            <b className="text-foreground">Create a new</b> person / organization / location → a new entity from the
+            <b className="text-foreground">New entity:</b> person / organization / location → a new entity from the
             name, with all its mentions.
+          </li>
+          <li>
+            <b className="text-foreground">Ambiguous</b> → the name could be several entities (a surname two people
+            share). It leaves the queue unresolved; find it again from the “set aside as ambiguous” link.
           </li>
           <li>
             <b className="text-foreground">Not an entity</b> → discard the name (a slogan, a greeting, parser junk).

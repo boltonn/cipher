@@ -2,7 +2,7 @@ from cipher.names import pick_display_name, strip_titles
 
 
 def test_full_name_beats_more_common_first_name():
-    assert pick_display_name({"Diane": 40, "Diane Moyer": 3}, kind="person") == "Diane Moyer"
+    assert pick_display_name({"Petra": 40, "Petra Vasko": 3}, kind="person") == "Petra Vasko"
 
 
 def test_full_given_name_beats_initial():
@@ -11,10 +11,10 @@ def test_full_given_name_beats_initial():
 
 def test_own_spelling_then_casing_then_frequency():
     assert (
-        pick_display_name({"Diane Moyer": 2, "Diane MOYER": 5}, kind="person", own_names={"Diane MOYER"})
-        == "Diane MOYER"
+        pick_display_name({"Petra Vasko": 2, "Petra VASKO": 5}, kind="person", own_names={"Petra VASKO"})
+        == "Petra VASKO"
     )
-    assert pick_display_name({"DIANE MOYER": 9, "Diane Moyer": 1}, kind="person") == "Diane Moyer"
+    assert pick_display_name({"PETRA VASKO": 9, "Petra Vasko": 1}, kind="person") == "Petra Vasko"
     assert pick_display_name({"Vikram iyer": 3, "Vikram Iyer": 2}, kind="person") == "Vikram Iyer"
 
 
@@ -23,8 +23,8 @@ def test_accents_and_original_script_kept():
 
 
 def test_titles_dropped():
-    assert strip_titles("Dr. Diane Moyer") == "Diane Moyer"
-    assert pick_display_name({"Dr. Diane Moyer": 4}, kind="person") == "Diane Moyer"
+    assert strip_titles("Dr. Petra Vasko") == "Petra Vasko"
+    assert pick_display_name({"Dr. Petra Vasko": 4}, kind="person") == "Petra Vasko"
 
 
 def test_ties_are_alphabetical_not_arrival_order():

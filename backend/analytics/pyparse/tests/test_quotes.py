@@ -13,15 +13,15 @@ def _quoted(text: str, block) -> str:
 @pytest.mark.parametrize(
     ("attribution", "name", "address"),
     [
-        ("On Mon, Jul 21, 2025 at 7:28 AM Diane Moyer <diane@x.com> wrote:", "Diane Moyer", "diane@x.com"),
-        ("On Jul 21, 2025, at 7:28 AM, Diane Moyer <diane@x.com> wrote:", "Diane Moyer", "diane@x.com"),
-        ("Le lun. 21 juil. 2025 à 07:28, Diane Moyer <diane@x.com> a écrit :", "Diane Moyer", "diane@x.com"),
-        ("El lun, 21 jul 2025 a las 7:28, Diane Moyer (<diane@x.com>) escribió:", "Diane Moyer", "diane@x.com"),
-        ("Am Mo., 21. Juli 2025 um 07:28 Uhr schrieb Diane Moyer <diane@x.com>:", "Diane Moyer", "diane@x.com"),
-        ("пн, 21 июл. 2025 г. в 07:28, Diane Moyer <diane@x.com>:", "Diane Moyer", "diane@x.com"),
+        ("On Mon, Jul 21, 2025 at 7:28 AM Petra Vasko <petra@x.com> wrote:", "Petra Vasko", "petra@x.com"),
+        ("On Jul 21, 2025, at 7:28 AM, Petra Vasko <petra@x.com> wrote:", "Petra Vasko", "petra@x.com"),
+        ("Le lun. 21 juil. 2025 à 07:28, Petra Vasko <petra@x.com> a écrit :", "Petra Vasko", "petra@x.com"),
+        ("El lun, 21 jul 2025 a las 7:28, Petra Vasko (<petra@x.com>) escribió:", "Petra Vasko", "petra@x.com"),
+        ("Am Mo., 21. Juli 2025 um 07:28 Uhr schrieb Petra Vasko <petra@x.com>:", "Petra Vasko", "petra@x.com"),
+        ("пн, 21 июл. 2025 г. в 07:28, Petra Vasko <petra@x.com>:", "Petra Vasko", "petra@x.com"),
         ("21.07.2025 7:28, Мегана Флик пишет:", "Мегана Флик", None),
-        ("在 2025年7月21日周一 07:28，Diane Moyer <diane@x.com> 写道：", "Diane Moyer", "diane@x.com"),
-        ("‏في الاثنين، 21 يوليو 2025 في 7:28 ص كتب Diane Moyer <‎diane@x.com‎>:‏", "Diane Moyer", "diane@x.com"),
+        ("在 2025年7月21日周一 07:28，Petra Vasko <petra@x.com> 写道：", "Petra Vasko", "petra@x.com"),
+        ("‏في الاثنين، 21 يوليو 2025 في 7:28 ص كتب Petra Vasko <‎petra@x.com‎>:‏", "Petra Vasko", "petra@x.com"),
     ],
 )
 def test_reply_attributions_in_many_languages(attribution: str, name: str, address: str | None):
@@ -35,9 +35,9 @@ def test_reply_attributions_in_many_languages(attribution: str, name: str, addre
 
 def test_wrapped_plain_text_attribution():
     """Plain-text clients wrap a long attribution over two lines."""
-    text = "Fine.\n\nOn Mon, Jul 21, 2025 at 7:28 AM Diane Moyer <\ndiane@x.com> wrote:\n> Can we meet?\n"
+    text = "Fine.\n\nOn Mon, Jul 21, 2025 at 7:28 AM Petra Vasko <\npetra@x.com> wrote:\n> Can we meet?\n"
     [block] = find_quoted_blocks(text)
-    assert block.attribution.startswith("On Mon") and block.from_address == "diane@x.com"
+    assert block.attribution.startswith("On Mon") and block.from_address == "petra@x.com"
     assert block.date_sent == datetime(2025, 7, 21, 7, 28)
 
 
@@ -45,22 +45,22 @@ def test_reply_history_splits_into_one_block_per_message():
     """A thread's quoted history is a block per earlier message, newest first."""
     text = (
         "Third.\n\nOn Tue, Jul 22, 2025 at 9:00 AM Bob <bob@y.com> wrote:\nSecond.\n\n"
-        "On Mon, Jul 21, 2025 at 7:28 AM Diane <diane@x.com> wrote:\nFirst.\n"
+        "On Mon, Jul 21, 2025 at 7:28 AM Petra <petra@x.com> wrote:\nFirst.\n"
     )
     first, second = find_quoted_blocks(text)
     assert _quoted(text, first).endswith("Second.") and first.from_address == "bob@y.com"
-    assert _quoted(text, second).endswith("First.") and second.from_address == "diane@x.com"
+    assert _quoted(text, second).endswith("First.") and second.from_address == "petra@x.com"
 
 
 def test_outlook_original_message_and_header_blocks():
     """Outlook's separator + header block, its separator-less form, and localized labels."""
     text = (
-        "Thanks!\n\n-----Original Message-----\nFrom: Diane Moyer [mailto:diane@x.com]\n"
+        "Thanks!\n\n-----Original Message-----\nFrom: Petra Vasko [mailto:petra@x.com]\n"
         "Sent: Monday, July 21, 2025 7:28 AM\nTo: Greg\nSubject: lease\n\nKeep the lease?\n\n"
-        "От: Иван Петров <ivan@y.ru>\nОтправлено: 20 июля 2025 г. 10:00\nКому: Diane\nТема: аренда\n\nПривет\n"
+        "От: Иван Петров <ivan@y.ru>\nОтправлено: 20 июля 2025 г. 10:00\nКому: Petra\nТема: аренда\n\nПривет\n"
     )
     english, russian = find_quoted_blocks(text)
-    assert english.kind == QuoteKind.REPLY and english.from_name == "Diane Moyer"
+    assert english.kind == QuoteKind.REPLY and english.from_name == "Petra Vasko"
     assert english.date_sent == datetime(2025, 7, 21, 7, 28)
     assert _quoted(text, english).endswith("Keep the lease?")
     assert (russian.from_name, russian.from_address, russian.date_sent) == ("Иван Петров", "ivan@y.ru", None)
@@ -78,15 +78,15 @@ def test_outlook_original_message_and_header_blocks():
 )
 def test_forwards(intro: str):
     """Gmail/Thunderbird/Apple forwards in several languages are forward blocks with the original sender."""
-    text = f"FYI\n\n{intro}\nFrom: Diane Moyer <diane@x.com>\nDate: Mon, Jul 21, 2025 at 7:28 AM\nSubject: lease\nTo: Greg\n\nBody\n"
+    text = f"FYI\n\n{intro}\nFrom: Petra Vasko <petra@x.com>\nDate: Mon, Jul 21, 2025 at 7:28 AM\nSubject: lease\nTo: Greg\n\nBody\n"
     [block] = find_quoted_blocks(text)
-    assert block.kind == QuoteKind.FORWARD and block.from_address == "diane@x.com"
+    assert block.kind == QuoteKind.FORWARD and block.from_address == "petra@x.com"
     assert _quoted(text, block).startswith(intro) and _quoted(text, block).endswith("Body")
 
 
 def test_bottom_posted_reply_ends_with_its_quote():
     """When the writer answers below the `>` quote, their text is not part of the block."""
-    text = "On Mon, Jul 21, 2025 at 7:28 AM Diane <diane@x.com> wrote:\n> Can we meet?\n>\n> Tuesday?\n\nYes, Tuesday works.\n"
+    text = "On Mon, Jul 21, 2025 at 7:28 AM Petra <petra@x.com> wrote:\n> Can we meet?\n>\n> Tuesday?\n\nYes, Tuesday works.\n"
     [block] = find_quoted_blocks(text)
     assert _quoted(text, block).endswith("> Tuesday?")
 

@@ -9,7 +9,7 @@ from loguru import logger
 from upath import UPath
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdDep, invalidate_access
-from cipher.api.deps.authentication import AdminOnly, CurrentUserDep
+from cipher.api.deps.authentication import AdminUserDep, CurrentUserDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     DatasetProfileRepositoryDep,
@@ -84,7 +84,7 @@ router = APIRouter(
     summary="Create a new dataset",
     response_model=Dataset,
     response_model_by_alias=True,
-    dependencies=[AdminOnly],
+    dependencies=[AdminUserDep],
 )
 async def create_dataset(dataset: DatasetCreate, datastore: DatasetDatastoreDep) -> Dataset:
     """Admin: create a new dataset (everyone else files a dataset request)."""
@@ -442,7 +442,7 @@ async def get_datasets(
     summary="List a dataset's members",
     response_model=list[User],
     response_model_by_alias=True,
-    dependencies=[AdminOnly],
+    dependencies=[AdminUserDep],
 )
 async def get_dataset_users(id: DatasetIdDep, user_datastore: UserRepositoryDep) -> list[User]:
     """Admin: users with explicit membership in a dataset (admins can see it too, without being listed)."""
@@ -532,7 +532,7 @@ async def browse_dataset_files(
     summary="Delete dataset by ID",
     response_model=bool,
     response_model_by_alias=True,
-    dependencies=[AdminOnly],
+    dependencies=[AdminUserDep],
 )
 async def delete_dataset(
     id: str,
@@ -562,7 +562,7 @@ async def delete_dataset(
     return await datastore.delete_dataset(dataset_id=id)
 
 
-@router.put("/{id}", summary="Add or update a dataset", response_model=Dataset, dependencies=[AdminOnly])
+@router.put("/{id}", summary="Add or update a dataset", response_model=Dataset, dependencies=[AdminUserDep])
 async def update_dataset(id: str, data: DatasetUpdate, datastore: DatasetDatastoreDep) -> Dataset:
     """Admin: add or update a dataset."""
     logger.info(f"Updating dataset {id} with data: {data}")

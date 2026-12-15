@@ -6,14 +6,15 @@ registry; write routes keep the Postgres classes (`*DatastoreDep` in `deps/postg
 
 from collections import defaultdict
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from elasticsearch import AsyncElasticsearch
+from fastapi import Depends
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from cipher.api.deps.postgres import get_session
+from cipher.api.deps.elasticsearch import ElasticsearchClientDep
+from cipher.api.deps.postgres import PostgresReadyDep, get_session
 from cipher.api.settings import Settings
 from cipher.datastores import registry
 from cipher.datastores.base.comment import CommentRepository
@@ -45,6 +46,8 @@ from cipher.datastores.registry import Backend
 from cipher.schemas._base.exceptions import BackendNotImplementedError, ConfigurationError
 
 settings = Settings()
+# Set by the `datastores` lifespan dependency for the code that builds sessions and graph repositories
+# outside request injection (the write-through commit, `graph_repository`).
 _neo4j_driver = None
 _es_client = None
 
@@ -54,14 +57,10 @@ def backend_for(repository: str) -> Backend:
     return settings.datastore.backend_for(repository)
 
 
-@asynccontextmanager
-async def datastores_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Refuse to start on a backend choice with no implementation, open Neo4j if used, prepare the chunk store.
-
-    Runs after the Postgres and Elasticsearch lifespans (it uses both).
-    """
+async def datastores(es_client: ElasticsearchClientDep, _postgres: PostgresReadyDep) -> AsyncGenerator[None]:
+    """Lifespan dependency: refuse to start on a backend with no implementation, open Neo4j if used, prepare the chunk store."""
     global _neo4j_driver, _es_client
-    _es_client = app.state.es_client
+    _es_client = es_client
     problems = registry.check(settings.datastore)
     if problems:
         raise ConfigurationError("DATASTORE__* selects backends with no implementation:\n  " + "\n  ".join(problems))
@@ -82,12 +81,16 @@ async def datastores_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info(f"neo4j at {settings.neo4j.uri}")
     try:
         async with get_session() as session:
-            await chunk_retrieval_repository(session, request_app=app).ensure_schema()
+            await chunk_retrieval_repository(session, es_client=es_client).ensure_schema()
         yield
     finally:
         if _neo4j_driver is not None:
             await _neo4j_driver.close()
             _neo4j_driver = None
+        _es_client = None
+
+
+DatastoresReadyDep = Annotated[None, Depends(datastores, scope="lifespan")]
 
 
 def _projected() -> list:
@@ -133,7 +136,9 @@ def graph_repository(session: AsyncSession) -> GraphRepository:
     return cls(session=session)
 
 
-def chunk_retrieval_repository(session: AsyncSession, *, request_app: FastAPI) -> ChunkRetrievalRepository:
+def chunk_retrieval_repository(
+    session: AsyncSession, *, es_client: AsyncElasticsearch | None
+) -> ChunkRetrievalRepository:
     """The configured chunk store: Postgres over `chunk`, or Elasticsearch over the `cipher-chunks` read model."""
     backend = backend_for("chunk_retrieval")
     cls = registry.implementation("chunk_retrieval", backend)
@@ -145,7 +150,7 @@ def chunk_retrieval_repository(session: AsyncSession, *, request_app: FastAPI) -
     }
     if backend == Backend.ELASTICSEARCH:
         return cls(
-            client=request_app.state.es_client,
+            client=es_client,
             graph_repo=common["graph_repo"],
             graph_expand_entity_cap=common["graph_expand_entity_cap"],
         )
@@ -158,23 +163,25 @@ async def get_graph_repository() -> AsyncGenerator[GraphRepository, None]:
         yield graph_repository(session)
 
 
-async def get_chunk_retrieval_repository(request: Request) -> AsyncGenerator[ChunkRetrievalRepository, None]:
+async def get_chunk_retrieval_repository(
+    es_client: ElasticsearchClientDep,
+) -> AsyncGenerator[ChunkRetrievalRepository, None]:
     """The configured chunk store."""
     async with get_session() as session:
-        yield chunk_retrieval_repository(session, request_app=request.app)
+        yield chunk_retrieval_repository(session, es_client=es_client)
 
 
-def repository_dependency(repository: str) -> Callable[[Request], AsyncGenerator]:
+def repository_dependency(repository: str) -> Callable[..., AsyncGenerator]:
     """A dependency yielding `repository` on its configured backend: Postgres classes take a session, Elasticsearch a client."""
 
-    async def dependency(request: Request) -> AsyncGenerator:
+    async def dependency(es_client: ElasticsearchClientDep) -> AsyncGenerator:
         backend = backend_for(repository)
         cls = registry.implementation(repository, backend)
         if backend == Backend.POSTGRES:
             async with get_session() as session:
                 yield cls(session=session)
         elif backend == Backend.ELASTICSEARCH:
-            yield cls(client=request.app.state.es_client)
+            yield cls(client=es_client)
         else:
             raise BackendNotImplementedError(
                 repository=repository,

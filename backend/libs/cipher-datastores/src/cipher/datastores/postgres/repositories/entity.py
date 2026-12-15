@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.entity import EntityRepository, scope_tree
-from cipher.datastores.postgres.geo import geojson_to_geom, geom_to_geojson, point_to_geom
+from cipher.datastores.postgres.geo import geom_to_geojson
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.entity_evidence import (
     INLINE_RECOUNT_LIMIT,
@@ -32,6 +32,7 @@ from cipher.datastores.postgres.repositories.entity_name_key import (
     PostgresEntityNameKeyRepository,
     refresh_entity_name_keys,
 )
+from cipher.datastores.postgres.repositories.location import with_shape
 from cipher.datastores.postgres.repositories.mention import provenance_case
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
@@ -242,13 +243,8 @@ class PostgresEntityRepository(EntityRepository):
                 # Location detail is bridged by shared id (like person), not an
                 # entity_id FK: the detail row *is* the entity node's geo half.
                 detail_values.pop("entity_id", None)
-                geo_json = detail_values.pop("geo_json", None)
-                if geo_json is not None:
-                    detail_values["geom"] = geojson_to_geom(geo_json)
-                elif detail_values.get("latitude") is not None and detail_values.get("longitude") is not None:
-                    detail_values["geom"] = point_to_geom(
-                        latitude=detail_values["latitude"], longitude=detail_values["longitude"]
-                    )
+                detail_values.pop("children", None)
+                detail_values = with_shape(detail_values)
                 detail_values["id"] = row.id
             else:
                 detail_values["entity_id"] = row.id
@@ -1094,8 +1090,15 @@ class PostgresEntityRepository(EntityRepository):
         if not entity_ids:
             return []
         rows = await self.session.execute(
-            select(EntityRelationshipTable.src_entity_id, EntityTable.id, EntityTable.display_name)
+            select(
+                EntityRelationshipTable.src_entity_id,
+                EntityTable.id,
+                EntityTable.display_name,
+                SelectorTable.selector_type,
+                SelectorTable.normalized_value,
+            )
             .join(EntityTable, EntityTable.id == EntityRelationshipTable.dst_entity_id)
+            .join(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(
                 EntityRelationshipTable.src_entity_id.in_(entity_ids),
                 EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
@@ -1103,8 +1106,14 @@ class PostgresEntityRepository(EntityRepository):
             .order_by(EntityTable.display_name)
         )
         return [
-            OwnedSelector(owner_id=owner_id, selector_id=selector_id, display_name=display_name)
-            for owner_id, selector_id, display_name in rows.all()
+            OwnedSelector(
+                owner_id=owner_id,
+                selector_id=selector_id,
+                display_name=display_name,
+                selector_type=selector_type,
+                normalized_value=normalized_value,
+            )
+            for owner_id, selector_id, display_name, selector_type, normalized_value in rows.all()
         ]
 
     async def search_by_selector(
@@ -1357,9 +1366,7 @@ class PostgresEntityRepository(EntityRepository):
             return None
         patch = strip_null_bytes(data.model_dump(exclude_unset=True, by_alias=False))
         if entity.entity_type == EntityType.LOCATION:
-            patch.pop("geo_json", None)
-            if patch.get("latitude") is not None and patch.get("longitude") is not None:
-                patch["geom"] = point_to_geom(latitude=patch["latitude"], longitude=patch["longitude"])
+            patch = with_shape(patch)
         if entity.entity_type == EntityType.ORGANIZATION:
             # Most organizations are auto-created without a detail row -- create it on first edit.
             insert_stmt = pg_insert(OrganizationTable).values(entity_id=entity_id, **patch)

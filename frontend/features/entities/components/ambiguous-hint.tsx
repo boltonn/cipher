@@ -1,6 +1,6 @@
 import { InfoHint } from "@/features/graph/components/graph-controls";
 
-/** What marking a name ambiguous does, beside every Ambiguous button. */
+/** What marking a name ambiguous does: in the Verify intro and beside the Resolve "Show" filter. */
 export function AmbiguousHint() {
   return (
     <InfoHint

@@ -509,15 +509,19 @@ class ElasticsearchEntityRepository(EntityRepository):
             ),
             limit=10_000,
         )
-        names = await mget_sources(self.client, self.index, [s["dst_entity_id"] for s in page.sources])
+        selectors = await mget_sources(
+            self.client, self.index, [s["dst_entity_id"] for s in page.sources], include_search=True
+        )
         owned = [
             OwnedSelector(
                 owner_id=s["src_entity_id"],
                 selector_id=s["dst_entity_id"],
-                display_name=names[s["dst_entity_id"]]["display_name"],
+                display_name=selector["display_name"],
+                selector_type=selector["selector_type"],
+                normalized_value=selector["search"]["selector_value"],
             )
             for s in page.sources
-            if s["dst_entity_id"] in names
+            if (selector := selectors.get(s["dst_entity_id"])) and selector.get("selector_type")
         ]
         return sorted(owned, key=lambda selector: selector.display_name)
 

@@ -1,11 +1,11 @@
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated
 
 import numpy as np
 import torch
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends
 from loguru import logger
 from PIL import Image, ImageOps
 
@@ -88,32 +88,17 @@ class AsyncImageEmbeddingModel:
         return embedding
 
 
-@asynccontextmanager
-async def model_lifespan(app: FastAPI):
-    """Fastapi lifespan context manager to load and cleanup the model."""
+async def image_embedding_model() -> AsyncGenerator[AsyncImageEmbeddingModel]:
+    """Lifespan dependency: load the image embedding model once at startup, unload it at shutdown."""
     model = AsyncImageEmbeddingModel(
         model_dir=settings.model_dir,
         device=settings.device,
         heads_dir=settings.heads_dir if settings.classify else None,
     )
-    app.state.image_model = model
     logger.info("✅ Image embedding model loaded.")
-    yield
+    yield model
     model.unload()
-    del app.state.image_model
     logger.info("🛑 App shutdown. Cleaning up model.")
 
 
-# Dependency to access the model
-def get_image_embedding_model(request: Request) -> AsyncImageEmbeddingModel:
-    """Dependency to get the model from the app state.
-
-    Stored under a name distinct from face's `app.state.face_model` --
-    both routers can be mounted on the same app, and a shared generic
-    `app.state.model` attribute would let whichever lifespan runs last
-    silently overwrite the other's model reference.
-    """
-    return request.app.state.image_model
-
-
-ImageEmbeddingModelDep = Annotated[AsyncImageEmbeddingModel, Depends(get_image_embedding_model)]
+ImageEmbeddingModelDep = Annotated[AsyncImageEmbeddingModel, Depends(image_embedding_model, scope="lifespan")]

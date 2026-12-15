@@ -6,10 +6,14 @@ import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
 import { AmbiguousHint } from "./ambiguous-hint";
-import { type FoundIn, FoundInFilter, foundInExtractors } from "./found-in-filter";
+import {
+  HIDEABLE_SOURCE_TAGS,
+  type MentionSource,
+  MentionSourceFilter,
+  sourceExtractors,
+} from "./mention-source-filter";
 import { MentionThreshold } from "./mention-threshold";
 import { CorrespondentBadge } from "./correspondent-badge";
-import { HIDEABLE_SOURCE_TAGS, SourceTagsToggle } from "./source-tags-toggle";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -69,7 +73,7 @@ const VERIFY_MIN_MENTIONS = 10;
 /** The Verify list's filters; the page keeps them so the tab's count follows them. */
 export interface VerifyFilters {
   sortBy: VerifySort;
-  foundIn: FoundIn;
+  source: MentionSource;
   entityType?: EntityType;
   minMentions: number;
   excludeSourceTags?: string[];
@@ -93,7 +97,7 @@ const SORT_OPTIONS: FilterOption<VerifySort>[] = [
 
 export const VERIFY_DEFAULTS: VerifyFilters = {
   sortBy: "fileCount",
-  foundIn: "anywhere",
+  source: "any",
   minMentions: VERIFY_MIN_MENTIONS,
   excludeSourceTags: HIDEABLE_SOURCE_TAGS,
 };
@@ -105,7 +109,7 @@ export function verifyListParams(filters: VerifyFilters) {
     entityType: filters.entityType,
     excludeSourceTags: filters.excludeSourceTags,
     minMentions: filters.minMentions > 1 ? filters.minMentions : undefined,
-    extractors: foundInExtractors(filters.foundIn),
+    extractors: sourceExtractors(filters.source),
   };
 }
 
@@ -170,8 +174,9 @@ export function EntityVerifyList({
         <b>Auto-created entities</b> were made by the resolver for names that matched nothing. They already work in
         search, the graph and chat; verifying one marks it as checked. <b>Verify</b> keeps it as a real entity,{" "}
         <b>Edit</b> fixes its name, a <b>merge</b> folds a duplicate (e.g. “Dell Inc” into “Dell”) into the entity it
-        repeats, and <b>Ambiguous</b> takes apart a name that could be several entities. Tick rows to <b>Verify</b> or{" "}
-        <b>Merge</b> several at once — search “Dell” with mentions at least 1 to gather all its variants.
+        repeats, and <b>Ambiguous</b> <AmbiguousHint /> takes apart a name that could be several entities. Tick rows to{" "}
+        <b>Verify</b> or <b>Merge</b> several at once — search “Dell” with mentions at least 1 to gather all its
+        variants.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -216,10 +221,16 @@ export function EntityVerifyList({
             }}
           />
         </FilterGroup>
-        <FoundInFilter
-          value={filters.foundIn}
-          onChange={(foundIn) => {
-            onFiltersChange({ ...filters, foundIn });
+        <MentionSourceFilter
+          datasetIds={datasetIds}
+          value={filters.source}
+          onChange={(source) => {
+            onFiltersChange({ ...filters, source });
+            setPage(1);
+          }}
+          excludeSourceTags={excludeSourceTags}
+          onExcludeSourceTagsChange={(value) => {
+            setExcludeSourceTags(value);
             setPage(1);
           }}
         />
@@ -227,14 +238,6 @@ export function EntityVerifyList({
           value={minMentions}
           onChange={(value) => {
             setMinMentions(value);
-            setPage(1);
-          }}
-        />
-        <SourceTagsToggle
-          datasetIds={datasetIds}
-          value={excludeSourceTags}
-          onChange={(value) => {
-            setExcludeSourceTags(value);
             setPage(1);
           }}
         />
@@ -499,15 +502,14 @@ function VerifyRow({
         </Button>
         <Button
           size="sm"
-          variant="ghost"
+          variant="outline"
           disabled={ambiguous.isPending}
           onClick={() => ambiguous.mutate(entity.id)}
-          className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+          className="h-7 gap-1 text-[11px]"
           title="Could be several entities: take it apart and leave its mentions unresolved, suggestions kept"
         >
           <Shuffle size={12} /> Ambiguous
         </Button>
-        <AmbiguousHint />
         <Button
           size="sm"
           disabled={verify.isPending}

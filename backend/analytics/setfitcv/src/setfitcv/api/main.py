@@ -11,7 +11,7 @@ from cipher.utils.fastapi.middleware import (
     python_exception_handler,
     validation_exception_handler,
 )
-from setfitcv.api.deps import ImageEmbeddingModelDep, model_lifespan
+from setfitcv.api.deps import ImageEmbeddingModelDep
 from setfitcv.schemas import ClipTextRequest, EmbeddingsClassifyRequest, ImageInference
 from setfitcv.settings import Settings
 from setfitcv.utils import ImageMetadataExtractor
@@ -34,7 +34,6 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
-    lifespan=model_lifespan,
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)

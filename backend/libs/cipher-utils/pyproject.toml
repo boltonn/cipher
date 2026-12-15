@@ -11,7 +11,7 @@ dependencies = [
 [project.optional-dependencies]
 fastapi = [
     "aiohttp",
-    "fastapi",
+    "fastapi>=0.168.1",
     "fastapi-offline",
     "python-multipart",
     "uvicorn[standard]",

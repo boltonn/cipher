@@ -33,6 +33,7 @@ import { EntitySourcesSection, useEntitySourceTotal } from "@/features/entities/
 import { useEntityProfile, useEntityRelatedPage, useEntitySelectorsPage } from "@/features/entities/hooks/use-entities";
 import { FAMILY_ROLE_INVERSE } from "@/features/entities/types";
 import { PersonEventsSection } from "@/features/events/components/person-events-section";
+import { EntityLocationsSection } from "@/features/locations/components/entity-locations-section";
 import { EAGER_FACE_COUNT, FaceCard } from "@/features/faces/components/face-card";
 import { FaceSelectionBar } from "@/features/faces/components/face-selection-bar";
 import { useUnassignFaces } from "@/features/faces/hooks/use-assign-face";
@@ -463,6 +464,8 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
           </Section>
 
           <PersonEventsSection entityId={id} />
+
+          <EntityLocationsSection entityId={id} />
 
           <EntitySourcesSection entityId={id} from={`/persons/${id}`} textSearchHref={textSearchHref} />
 

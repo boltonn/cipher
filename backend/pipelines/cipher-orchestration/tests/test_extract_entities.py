@@ -155,18 +155,18 @@ def test_rescan_keeps_entity_of_the_same_span():
     """A span re-found at the same offsets keeps its entity."""
     from cipher.orchestration.extract_entities import entity_inheritance
 
-    entity_for = entity_inheritance([_old(10, 21, "diane moyer", "diane")], {})
-    assert entity_for(_new(10, 21, "diane moyer")) == "diane"
+    entity_for = entity_inheritance([_old(10, 21, "petra vasko", "petra")], {})
+    assert entity_for(_new(10, 21, "petra vasko")) == "petra"
 
 
 def test_rescan_repairs_a_fragment_to_the_names_entity():
-    """`n Moyer` (unresolved) and `Diane Moyer` (resolved) become one whole `Diane Moyer` on that entity."""
+    """`a Vasko` (unresolved) and `Petra Vasko` (resolved) become one whole `Petra Vasko` on that entity."""
     from cipher.orchestration.extract_entities import entity_inheritance
 
-    old = [_old(10, 21, "diane moyer", "diane"), _old(54, 61, "e moyer", None), _old(50, 61, "diane moyer", "diane")]
+    old = [_old(10, 21, "petra vasko", "petra"), _old(54, 61, "a vasko", None), _old(50, 61, "petra vasko", "petra")]
     entity_for = entity_inheritance(old, {})
-    assert entity_for(_new(50, 61, "diane moyer")) == "diane"
-    assert entity_for(_new(90, 101, "diane moyer")) == "diane"  # same name elsewhere in the text
+    assert entity_for(_new(50, 61, "petra vasko")) == "petra"
+    assert entity_for(_new(90, 101, "petra vasko")) == "petra"  # same name elsewhere in the text
 
 
 def test_rescan_falls_back_to_dataset_wide_unambiguous_name():

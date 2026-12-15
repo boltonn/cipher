@@ -1,4 +1,10 @@
-import type { BBox, Country, LocationFeatureCollection, LocationFilters } from "@/features/locations/types";
+import type {
+  BBox,
+  Country,
+  LocationFeatureCollection,
+  LocationFilters,
+  PaginatedLocations,
+} from "@/features/locations/types";
 import { apiClient } from "@/lib/api-client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
@@ -16,9 +22,22 @@ export const locationsService = {
           categories: filters.categories.length ? filters.categories : undefined,
           dateFrom: filters.dateFrom,
           dateTo: filters.dateTo,
+          entityId: filters.entityId,
           limit: 10000,
         },
       })
+      .then((res) => res.data),
+
+  // GET /locations?parentId= -> a location's parts (route waypoints, areas), in sequence
+  parts: (parentId: string): Promise<LocationFeatureCollection> =>
+    apiClient
+      .get<LocationFeatureCollection>(locationsBaseURL, { params: { parentId, limit: 10000 } })
+      .then((res) => res.data),
+
+  // GET /entities/{id}/locations -> one page of locations seen for the entity's selectors
+  forEntity: (entityId: string, page: number, limit: number): Promise<PaginatedLocations> =>
+    apiClient
+      .get<PaginatedLocations>(`/entities/${entityId}/locations`, { params: { page, limit } })
       .then((res) => res.data),
 
   countries: (): Promise<Country[]> =>
@@ -37,6 +56,25 @@ export function useLocations(filters: LocationFilters, bbox: BBox | undefined) {
     enabled: !!bbox,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+  });
+}
+
+/** The parts of the selected location (empty for a plain point). */
+export function useLocationParts(parentId: string | undefined) {
+  return useQuery({
+    queryKey: ["locations", "parts", parentId],
+    queryFn: () => locationsService.parts(parentId!),
+    enabled: !!parentId,
+    staleTime: 30_000,
+  });
+}
+
+/** One page of the locations seen for an entity's selectors (the dossier preview). */
+export function useEntityLocations(entityId: string, page: number, limit: number) {
+  return useQuery({
+    queryKey: ["locations", "entity", entityId, page, limit],
+    queryFn: () => locationsService.forEntity(entityId, page, limit),
+    placeholderData: keepPreviousData,
   });
 }
 

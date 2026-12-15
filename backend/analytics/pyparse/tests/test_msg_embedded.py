@@ -39,8 +39,8 @@ def test_attached_outlook_item_is_rebuilt_as_an_eml_with_its_own_attachment():
         {
             (*message, "__substg1.0_0037001F"): _unicode("Lease renewal"),
             (*message, "__substg1.0_1000001F"): _unicode("Please sign by Friday"),
-            (*message, "__substg1.0_0C1A001F"): _unicode("Diane Moyer"),
-            (*message, "__substg1.0_5D01001F"): _unicode("diane@x.com"),
+            (*message, "__substg1.0_0C1A001F"): _unicode("Petra Vasko"),
+            (*message, "__substg1.0_5D01001F"): _unicode("petra@x.com"),
             (*message, "__properties_version1.0"): b"\x00" * 24 + submit_time,
             (*recipient, "__substg1.0_3001001F"): _unicode("Greg"),
             (*recipient, "__substg1.0_39FE001F"): _unicode("greg@y.com"),
@@ -53,8 +53,8 @@ def test_attached_outlook_item_is_rebuilt_as_an_eml_with_its_own_attachment():
     metadata = email.metadata
     assert (metadata.title, metadata.sent_from.name, metadata.sent_from.value) == (
         "Lease renewal",
-        "Diane Moyer",
-        "diane@x.com",
+        "Petra Vasko",
+        "petra@x.com",
     )
     assert [cc.value for cc in metadata.cc] == ["greg@y.com"]
     assert metadata.date_sent.year == 2022

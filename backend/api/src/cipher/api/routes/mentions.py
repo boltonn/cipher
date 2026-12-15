@@ -1,9 +1,9 @@
 from collections import defaultdict
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 
-from cipher.api.deps.access import DatasetAccessDep, DatasetIdsQueryDep, MentionDep, require_mention
+from cipher.api.deps.access import DatasetAccessDep, DatasetIdsQueryDep, MentionDep
 from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.datastores import EntityMatchRepositoryDep, MentionRepositoryDep
 from cipher.api.deps.postgres import (
@@ -265,7 +265,7 @@ async def resolve_name_group(
         entity_id=entity_id,
         file_ids=body.file_ids,
     )
-    edges = await graph.link_header_selectors(body.dataset_id)
+    edges = await graph.link_header_selectors(body.dataset_id, entity_ids=[entity_id])
     return ResolveNameGroupResult(entity_id=entity_id, mentions_attached=attached, has_selector_edges=edges)
 
 
@@ -316,7 +316,8 @@ async def resolve_name_groups(
         )
         entity_ids.append(entity_id)
     for dataset_id in {g.dataset_id for g in body.groups}:
-        await graph.link_header_selectors(dataset_id)
+        resolved = [eid for g, eid in zip(body.groups, entity_ids, strict=True) if g.dataset_id == dataset_id]
+        await graph.link_header_selectors(dataset_id, entity_ids=resolved)
     return ResolveNameGroupsResult(entity_ids=entity_ids, mentions_attached=attached)
 
 
@@ -409,7 +410,7 @@ async def update_mention(
     return mention
 
 
-@router.delete("/{mention_id}", summary="Delete a mention", dependencies=[Depends(require_mention)])
+@router.delete("/{mention_id}", summary="Delete a mention", dependencies=[MentionDep])
 async def delete_mention(mention_id: str, datastore: MentionDatastoreDep, user: CurrentUserDep) -> dict:
     """Delete a mention span."""
     deleted = await datastore.delete_mention(mention_id, reviewed_by=user.id)
@@ -422,7 +423,7 @@ async def delete_mention(mention_id: str, datastore: MentionDatastoreDep, user: 
     "/{mention_id}/resolve",
     summary="Resolve a mention",
     response_model=Mention,
-    dependencies=[Depends(require_mention)],
+    dependencies=[MentionDep],
     **_BY_ALIAS,
 )
 async def resolve_mention(

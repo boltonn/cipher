@@ -81,9 +81,7 @@ async def run_question(question: str, *, dataset_ids: list[str], models: dict, m
     agent = build_agent()
     model = build_model(resolve_llm_settings(Settings().llm, model_id))
     async with AsyncExitStack() as stack:
-        chunks = chunk_retrieval_repository(
-            session=await stack.enter_async_context(get_session()), request_app=MagicMock()
-        )
+        chunks = chunk_retrieval_repository(await stack.enter_async_context(get_session()), es_client=None)
         repositories = {
             name: repository(session=await stack.enter_async_context(get_session()))
             for name, repository in REPOSITORIES.items()

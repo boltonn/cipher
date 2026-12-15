@@ -3,6 +3,7 @@
 import { DateRangePicker } from "@/components/date-range-picker";
 import { Button } from "@/components/ui/button";
 import { DatasetMultiSelectCombobox } from "@/features/datasets/components/dataset-multi-select-combobox";
+import { useEntity } from "@/features/entities/hooks/use-entities";
 import { useLocationCategories } from "@/features/locations/api";
 import { colorFor, labelFor, MarkerIcon } from "@/features/locations/lib/category-icons";
 import { legendEntries, type ColorField, type MarkerPalette } from "@/features/locations/lib/marker-style";
@@ -14,7 +15,7 @@ import {
   type LocationFilters,
 } from "@/features/locations/types";
 import { cn } from "@/lib/utils";
-import { SlidersHorizontal, X } from "lucide-react";
+import { Fingerprint, SlidersHorizontal, X } from "lucide-react";
 import { useState } from "react";
 
 /** Toggle chips for one multi-value filter (`sources` / `categories`). */
@@ -83,8 +84,10 @@ export function LocationsControls({
   const [open, setOpen] = useState(true);
 
   const { data: categories = [] } = useLocationCategories();
+  const { data: entity } = useEntity(filters.entityId);
 
   const activeFilters =
+    (filters.entityId ? 1 : 0) +
     filters.datasetIds.length +
     filters.sources.length +
     filters.categories.length +
@@ -101,7 +104,7 @@ export function LocationsControls({
         className="absolute left-4 top-4 z-20 flex items-center gap-2 rounded-lg border bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur hover:bg-popover"
       >
         <SlidersHorizontal size={13} className="text-primary" />
-        <span>{isFetching ? "Loading…" : `${count.toLocaleString()} points`}</span>
+        <span>{isFetching ? "Loading…" : `${count.toLocaleString()} locations`}</span>
         {activeFilters > 0 && (
           <span className="rounded-full bg-primary/15 px-1.5 text-[11px] font-bold text-primary">{activeFilters}</span>
         )}
@@ -137,6 +140,23 @@ export function LocationsControls({
       </div>
 
       <div className="space-y-2.5">
+        {filters.entityId && (
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-muted-foreground">Seen for the selectors of</label>
+            <div className="flex h-8 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/15 px-2 text-xs text-primary">
+              <Fingerprint size={13} className="shrink-0" />
+              <span className="flex-1 truncate">{entity?.displayName ?? "…"}</span>
+              <button
+                type="button"
+                aria-label="Show every location"
+                onClick={() => onChange({ ...filters, entityId: undefined })}
+                className="text-primary/70 hover:text-primary"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
         <div className="space-y-1">
           <label className="text-xs font-medium text-muted-foreground">Datasets</label>
           <DatasetMultiSelectCombobox
@@ -196,7 +216,7 @@ export function LocationsControls({
           ? "Loading…"
           : capped
             ? `Showing first ${count.toLocaleString()} — zoom in or filter for more`
-            : `${count.toLocaleString()} point${count === 1 ? "" : "s"}`}
+            : `${count.toLocaleString()} location${count === 1 ? "" : "s"}`}
       </p>
     </div>
   );

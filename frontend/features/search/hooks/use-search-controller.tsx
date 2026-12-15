@@ -30,7 +30,7 @@ function chunkSearchFilters(filters: SearchFilters): SearchFilters {
   };
 }
 
-/** "Diane Moyer or their addresses", "... or anyone within 1 hop" -- what the person filter keeps. */
+/** "Petra Vasko or their addresses", "... or anyone within 1 hop" -- what the person filter keeps. */
 function graphExpandLabel(graphExpand: GraphExpand, label: string | null | undefined): string {
   const hops = graphExpand.maxDepth - 1;
   const reach = hops > 0 ? `, or anyone within ${hops} hop${hops > 1 ? "s" : ""}` : " or their addresses";

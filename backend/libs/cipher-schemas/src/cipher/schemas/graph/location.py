@@ -1,10 +1,17 @@
-"""A single geolocated point, from any source (mirrors shadowbot's `Location`).
+"""A located thing from any source: a point, a route (LineString) or an area (Polygon).
 
 A `Location` is standalone: it may reference a source `file` (a photo's EXIF GPS),
 be the resolved detail of a knowledge-graph entity (`entity.location_id` points at
 it), both, or neither. When a location *is* an entity it shares the entity's id.
-Every location carries coordinates -- an address with no fix stays an unresolved
-mention until it is geocoded.
+
+`geo_json` is the shape; `latitude`/`longitude` are always derived from it (a point
+on its surface) for sorting and tables. A location can be made of child locations
+(a route's waypoints, the areas along it): children point at it with `parent_id`
+and are ordered by `sequence`, since their points may carry no time.
+
+`selector_type`/`selector_value` say whose observation this is (the phone a cell
+tower saw, the device a photo came from) without putting it in the graph: it shows
+up for a person once that selector is linked to them.
 """
 
 from datetime import datetime
@@ -15,7 +22,7 @@ from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.common import PaginatedResponse
-from cipher.schemas.graph.ontology import LocationSource
+from cipher.schemas.graph.ontology import LocationSource, SelectorType
 
 
 class LocationBase(BaseModel):
@@ -32,7 +39,10 @@ class LocationBase(BaseModel):
     )
     longitude: float | None = Field(default=None, ge=-180, le=180, description="Longitude in decimal degrees (WGS 84)")
     altitude: float | None = Field(default=None, description="Metres above sea level")
-    geo_json: Geometry | None = Field(default=None, description="Full geometry; set on read, optional on write")
+    geo_json: Geometry | None = Field(
+        default=None,
+        description="The shape (Point, LineString, Polygon, ...); latitude/longitude are derived from it when set",
+    )
     geohash: str | None = Field(default=None, max_length=12, description="Geohash of lat/lon, for coarse matching")
     precision_m: float | None = Field(default=None, ge=0, description="Approximate positional uncertainty in metres")
 
@@ -66,11 +76,20 @@ class LocationBase(BaseModel):
         default=None, ge=0, description="How long the observation lasted from `date_recorded` (a call, a stay)"
     )
 
+    parent_id: str | None = Field(default=None, description="The location this one is part of (a route's waypoint)")
+    sequence: int | None = Field(default=None, ge=0, description="Order among the parent's children, from 0")
+    selector_type: SelectorType | None = Field(default=None, description="Type of the selector that was observed here")
+    selector_value: str | None = Field(
+        default=None, description="The selector, normalized like `selector.normalized_value` (E.164 phone, IMEI, ...)"
+    )
+
 
 class LocationCreate(LocationBase):
-    """Location creation schema."""
+    """Location creation schema; `children` are written with it, in order (their `sequence` is their index)."""
 
-    pass
+    children: list["LocationCreate"] = Field(
+        default_factory=list, description="Parts of this location in order (a route's waypoints or areas)"
+    )
 
 
 class LocationUpdate(BaseModel):
@@ -79,6 +98,7 @@ class LocationUpdate(BaseModel):
     latitude: float | None = Field(default=None, ge=-90, le=90, description="Latitude in decimal degrees (WGS 84)")
     longitude: float | None = Field(default=None, ge=-180, le=180, description="Longitude in decimal degrees (WGS 84)")
     altitude: float | None = Field(default=None)
+    geo_json: Geometry | None = Field(default=None, description="New shape; replaces latitude/longitude")
     geohash: str | None = Field(default=None, max_length=12)
     precision_m: float | None = Field(default=None, ge=0)
     bearing: int | None = Field(default=None, ge=0, le=359)
@@ -98,6 +118,8 @@ class LocationUpdate(BaseModel):
     source_id: str | None = Field(default=None)
     date_recorded: datetime | None = Field(default=None)
     duration_seconds: float | None = Field(default=None, ge=0)
+    selector_type: SelectorType | None = Field(default=None)
+    selector_value: str | None = Field(default=None)
 
 
 class Location(LocationBase):
@@ -118,6 +140,13 @@ class Country(BaseModel):
     name: str
 
 
+class LocationSelector(BaseModel):
+    """A selector to match against a location's `selector_type` + `selector_value`."""
+
+    selector_type: SelectorType
+    selector_value: str
+
+
 class LocationQuery(BaseModel):
     """Filter surface for the map viewer."""
 
@@ -129,6 +158,12 @@ class LocationQuery(BaseModel):
     categories: list[str] = Field(default_factory=list)
     date_from: datetime | None = Field(default=None, description="Keep points with date_recorded at or after this")
     date_to: datetime | None = Field(default=None, description="Keep points with date_recorded at or before this")
+    parent_id: str | None = Field(
+        default=None, description="A location's children, in sequence; unset = top-level locations only"
+    )
+    selectors: list[LocationSelector] | None = Field(
+        default=None, description="Keep locations observed for one of these selectors; an empty list matches none"
+    )
     limit: int = Field(default=2_000, ge=1, le=10_000)
     page: int = Field(default=1, ge=1)
 

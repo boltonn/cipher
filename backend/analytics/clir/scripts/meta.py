@@ -11,9 +11,7 @@ from transformers import (
 
 logger.debug(f"Loading model from {settings.model_dir}...")
 initial_gpu_memory = torch.cuda.memory_allocated()
-model: PreTrainedModel = AutoModel.from_pretrained(
-    settings.model_dir, local_files_only=True
-)
+model: PreTrainedModel = AutoModel.from_pretrained(settings.model_dir, local_files_only=True)
 model.to("cuda")
 after_gpu_memory = torch.cuda.memory_allocated()
 memory_usage_mb = (after_gpu_memory - initial_gpu_memory) / (1024**2)

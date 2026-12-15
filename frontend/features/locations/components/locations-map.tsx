@@ -18,6 +18,23 @@ import { createRoot, type Root } from "react-dom/client";
  *  fall back to the plain circle layer (which stays fast at any count). */
 const PIN_CAP = 300;
 
+/** Polygon and MultiPolygon features (`geometry-type` names the Multi form separately). */
+const IS_AREA: maplibregl.ExpressionSpecification = ["in", ["geometry-type"], ["literal", ["Polygon", "MultiPolygon"]]];
+const IS_POINT: maplibregl.ExpressionSpecification = ["in", ["geometry-type"], ["literal", ["Point", "MultiPoint"]]];
+/** Numbered labels are HTML markers; past this many point parts only the circles are drawn. */
+const PART_LABEL_CAP = 200;
+
+/** Every [lng, lat] position of a geometry, for fitting the view. */
+function positions(geometry: GeoJSON.Geometry | null): [number, number][] {
+  if (!geometry) return [];
+  if (geometry.type === "GeometryCollection") return geometry.geometries.flatMap(positions);
+  const flatten = (c: unknown): [number, number][] =>
+    typeof (c as number[])[0] === "number"
+      ? [[(c as number[])[0], (c as number[])[1]]]
+      : (c as unknown[]).flatMap(flatten);
+  return flatten(geometry.coordinates);
+}
+
 function boundsToBBox(map: maplibregl.Map): BBox {
   const b = map.getBounds();
   return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
@@ -25,15 +42,19 @@ function boundsToBBox(map: maplibregl.Map): BBox {
 
 interface LocationsMapProps {
   features: LocationFeature[];
+  /** The selected location's parts (a route's waypoints and areas), drawn highlighted and numbered. */
+  parts: LocationFeature[];
   palette: MarkerPalette;
   onBoundsChange: (bbox: BBox) => void;
   onSelect: (feature: SelectedLocation) => void;
 }
 
-export function LocationsMap({ features, palette, onBoundsChange, onSelect }: LocationsMapProps) {
+export function LocationsMap({ features, parts, palette, onBoundsChange, onSelect }: LocationsMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const featuresRef = useRef(features);
+  const partsRef = useRef(parts);
+  const partMarkersRef = useRef<maplibregl.Marker[]>([]);
   const didFitRef = useRef(false);
   // Cluster-count labels are HTML markers, not a symbol layer -- symbol layers
   // need a glyph atlas (a network fetch); HTML uses the browser's own fonts and
@@ -70,11 +91,16 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
     onSelectRef.current = onSelect;
   });
 
-  const buildData = (): GeoJSON.FeatureCollection => ({
+  // Points cluster; routes and areas can't, so they get their own source.
+  const buildData = (points: boolean): GeoJSON.FeatureCollection => ({
     type: "FeatureCollection",
     features: featuresRef.current
-      .filter((f) => f.geometry)
+      .filter((f) => f.geometry && (f.geometry.type === "Point") === points)
       .map((f) => withMarkerColor(f, colorFieldRef.current, paletteRef.current)) as GeoJSON.Feature[],
+  });
+  const buildParts = (): GeoJSON.FeatureCollection => ({
+    type: "FeatureCollection",
+    features: partsRef.current.filter((f) => f.geometry) as GeoJSON.Feature[],
   });
 
   // --- one-time map setup ---
@@ -127,9 +153,39 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
     const addLocationLayers = () => {
       if (map.getSource("locations")) return;
       const p = paletteRef.current;
+      // Routes and areas sit under the points; the selected location's parts above everything.
+      map.addSource("shapes", { type: "geojson", data: buildData(false) });
+      map.addLayer({
+        id: "shape-fill",
+        type: "fill",
+        source: "shapes",
+        filter: IS_AREA,
+        paint: {
+          "fill-color": ["coalesce", ["get", "markerColor"], p.fallback],
+          "fill-opacity": 0.18,
+        },
+      });
+      map.addLayer({
+        id: "shape-line",
+        type: "line",
+        source: "shapes",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: {
+          "line-color": ["coalesce", ["get", "markerColor"], p.fallback],
+          "line-width": 3,
+          "line-opacity": 0.9,
+        },
+      });
+      // Invisible and wide: a thin route is otherwise hard to hover or click.
+      map.addLayer({
+        id: "shape-hit",
+        type: "line",
+        source: "shapes",
+        paint: { "line-color": "#000000", "line-width": 16, "line-opacity": 0 },
+      });
       map.addSource("locations", {
         type: "geojson",
-        data: buildData(),
+        data: buildData(true),
         cluster: true,
         clusterRadius: 50,
         clusterMaxZoom: 14,
@@ -160,6 +216,34 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
           "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff",
           "circle-stroke-opacity": 1,
+        },
+      });
+      map.addSource("parts", { type: "geojson", data: buildParts() });
+      map.addLayer({
+        id: "part-fill",
+        type: "fill",
+        source: "parts",
+        filter: IS_AREA,
+        paint: { "fill-color": p.cluster, "fill-opacity": 0.22 },
+      });
+      map.addLayer({
+        id: "part-line",
+        type: "line",
+        source: "parts",
+        filter: ["!", IS_POINT],
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": p.cluster, "line-width": 3 },
+      });
+      map.addLayer({
+        id: "part-point",
+        type: "circle",
+        source: "parts",
+        filter: IS_POINT,
+        paint: {
+          "circle-color": p.cluster,
+          "circle-radius": 5,
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff",
         },
       });
       pinsActiveRef.current = false; // circles were just painted opaque
@@ -349,6 +433,29 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
         (feat.geometry as GeoJSON.Point).coordinates as [number, number]
       );
     });
+    // Routes and areas: hover and click anywhere on the line or inside the area.
+    for (const layer of ["shape-fill", "shape-hit"]) {
+      map.on("mousemove", layer, (e) => {
+        map.getCanvas().style.cursor = "pointer";
+        const feat = e.features?.[0];
+        if (feat) setHover({ props: feat.properties as unknown as HoverTarget["props"], x: e.point.x, y: e.point.y });
+      });
+      map.on("mouseleave", layer, () => {
+        map.getCanvas().style.cursor = "";
+        setHover(null);
+      });
+      map.on("click", layer, (e) => {
+        const feat = e.features?.[0];
+        if (!feat) return;
+        const props = feat.properties as unknown as LocationProperties;
+        setHover(null);
+        onSelectRef.current({
+          ...(props as unknown as SelectedLocation),
+          lng: props.longitude ?? e.lngLat.lng,
+          lat: props.latitude ?? e.lngLat.lat,
+        });
+      });
+    }
     // These fire only in the >PIN_CAP fallback (no pins); with pins up, the pin
     // elements own hover/click.
     map.on("mousemove", "unclustered-point", (e) => {
@@ -378,6 +485,8 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
       clusterMarkers.clear();
       pointMarkers.forEach(removePin);
       pointMarkers.clear();
+      partMarkersRef.current.forEach((m) => m.remove());
+      partMarkersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
@@ -399,14 +508,38 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
     mapRef.current?.setStyle(mapStyle(styleId));
   }, [styleId]);
 
+  // --- the selected location's parts: highlighted shapes + a numbered label per point part ---
+  useEffect(() => {
+    partsRef.current = parts;
+    const map = mapRef.current;
+    if (!map) return;
+    (map.getSource("parts") as maplibregl.GeoJSONSource | undefined)?.setData(buildParts());
+    partMarkersRef.current.forEach((m) => m.remove());
+    const pointParts = parts.filter((f) => f.geometry?.type === "Point");
+    partMarkersRef.current =
+      pointParts.length > PART_LABEL_CAP
+        ? []
+        : pointParts.map((f) => {
+            const el = document.createElement("span");
+            el.textContent = String((f.properties.sequence ?? 0) + 1);
+            el.style.cssText =
+              "display:flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;" +
+              "border-radius:9px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.55);pointer-events:none;" +
+              `background:${paletteRef.current.cluster};color:#fff;font:700 11px/1 var(--font-sans,system-ui),sans-serif;`;
+            return new maplibregl.Marker({ element: el, offset: [0, -16] })
+              .setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number])
+              .addTo(map);
+          });
+  }, [parts]);
+
   // --- data / colour-field / theme updates ---
   useEffect(() => {
     featuresRef.current = features;
     const map = mapRef.current;
     if (!map) return;
 
-    const source = map.getSource("locations") as maplibregl.GeoJSONSource | undefined;
-    source?.setData(buildData());
+    (map.getSource("locations") as maplibregl.GeoJSONSource | undefined)?.setData(buildData(true));
+    (map.getSource("shapes") as maplibregl.GeoJSONSource | undefined)?.setData(buildData(false));
 
     if (map.getLayer("clusters")) {
       map.setPaintProperty("clusters", "circle-color", palette.cluster);
@@ -416,7 +549,7 @@ export function LocationsMap({ features, palette, onBoundsChange, onSelect }: Lo
     syncPointsRef.current();
 
     if (!didFitRef.current && features.length > 0) {
-      const coords = features.map((f) => f.geometry?.coordinates).filter(Boolean) as [number, number][];
+      const coords = features.flatMap((f) => positions(f.geometry));
       if (coords.length) {
         const bounds = coords.reduce((acc, c) => acc.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
         map.fitBounds(bounds, { padding: 64, maxZoom: 14, duration: 0 });

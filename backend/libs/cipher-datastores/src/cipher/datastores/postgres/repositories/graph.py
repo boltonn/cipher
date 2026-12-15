@@ -60,8 +60,9 @@ WITH slot AS (
            split_part(n.field_path, '[', 1) = 'header.from' AS is_sender
     FROM mention n
     JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path
-        AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL
+        AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL {m_file_filter}
     WHERE n.dataset_id = :dataset_id AND n.field_path LIKE 'header.%' AND n.selector_type IS NULL
+    {n_file_filter}
 ),
 list_label AS (
     SELECT file_id, lower(name) AS name FROM slot GROUP BY 1, 2 HAVING count(DISTINCT address_id) > 1
@@ -71,7 +72,24 @@ SELECT s.address_id, addr.display_name AS address, s.name, s.resolved_id, s.is_s
 FROM slot s
 JOIN entity addr ON addr.id = s.address_id
 WHERE NOT EXISTS (SELECT 1 FROM list_label l WHERE l.file_id = s.file_id AND l.name = lower(s.name))
+    {address_filter}
 GROUP BY 1, 2, 3, 4, 5
+"""
+
+# Scoped to some addresses: whole files (a mailing-list label is judged per file), then those addresses.
+# Both sides of the slot join take the file ids as a list, or the planner scans every email mention.
+_SCOPED_FILES = "AND {alias}.file_id = ANY(:file_ids)"
+_ADDRESS_FILES_SQL = """
+SELECT DISTINCT file_id FROM mention WHERE entity_id = ANY(:address_ids) AND field_path LIKE 'header.%'
+"""
+_SCOPED_ADDRESSES = "AND s.address_id = ANY(:address_ids)"
+
+_ACTOR_HEADER_ADDRESSES_SQL = """
+SELECT DISTINCT m.entity_id
+FROM mention n
+JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path
+    AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL
+WHERE n.dataset_id = :dataset_id AND n.entity_id = ANY(:entity_ids) AND n.field_path LIKE 'header.%'
 """
 
 # A pair of already-identified people sharing a single photo is a weak signal;
@@ -697,8 +715,25 @@ class PostgresGraphRepository(GraphRepository):
         await self.session.commit()
         return result.rowcount or 0
 
-    async def plan_header_selector_links(self, dataset_id: str) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
-        """`(to_link, to_unlink)` actor->selector pairs for a dataset -- see `link_header_selectors`."""
+    async def plan_header_selector_links(
+        self, dataset_id: str, *, entity_ids: list[str] | None = None
+    ) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+        """`(to_link, to_unlink)` actor->selector pairs for a dataset -- see `link_header_selectors`.
+
+        With `entity_ids`, only the selectors those actors appear with are replanned: every address
+        named in their email headers (all of its evidence, whoever it names) and their contact records.
+        """
+        scope: list[str] | None = None
+        scope_files: list[str] = []
+        if entity_ids is not None:
+            scope = list(
+                (
+                    await self.session.execute(
+                        text(_ACTOR_HEADER_ADDRESSES_SQL), {"dataset_id": dataset_id, "entity_ids": entity_ids}
+                    )
+                ).scalars()
+            )
+            scope_files = list((await self.session.execute(text(_ADDRESS_FILES_SQL), {"address_ids": scope})).scalars())
         actor = MentionTable.__table__.alias("a")
         selector = MentionTable.__table__.alias("s")
         # Contact cards (and other structured fields): a name next to its numbers in one
@@ -725,6 +760,11 @@ class PostgresGraphRepository(GraphRepository):
                 EntityTable.entity_type.in_(_ACTOR_TYPES),
                 selector.c.entity_type == EntityType.SELECTOR,
                 selector.c.entity_id.is_not(None),
+                *(
+                    [or_(any_of(actor.c.entity_id, entity_ids), any_of(selector.c.entity_id, scope or []))]
+                    if entity_ids is not None
+                    else []
+                ),
             )
             .distinct()
         )
@@ -733,8 +773,16 @@ class PostgresGraphRepository(GraphRepository):
         # Email headers: one pairing proves little -- decide from all of an address's evidence.
         evidence_rows = (
             await self.session.execute(
-                text(_HEADER_EVIDENCE_SQL),
-                {"dataset_id": dataset_id},
+                text(
+                    _HEADER_EVIDENCE_SQL.format(
+                        n_file_filter="" if scope is None else _SCOPED_FILES.format(alias="n"),
+                        m_file_filter="" if scope is None else _SCOPED_FILES.format(alias="m"),
+                        address_filter="" if scope is None else _SCOPED_ADDRESSES,
+                    )
+                ),
+                {"dataset_id": dataset_id}
+                if scope is None
+                else {"dataset_id": dataset_id, "address_ids": scope, "file_ids": scope_files},
             )
         ).all()
         evidence = [HeaderEvidence(**row._mapping) for row in evidence_rows]
@@ -777,7 +825,7 @@ class PostgresGraphRepository(GraphRepository):
         stale = {(r.src_entity_id, r.dst_entity_id) for r in existing} - keep
         return keep, {(actor, address) for actor, address in stale if address not in analyst_owned}
 
-    async def link_header_selectors(self, dataset_id: str) -> int:
+    async def link_header_selectors(self, dataset_id: str, *, entity_ids: list[str] | None = None) -> int:
         """Reconcile inferred `has_selector` edges between actors and the selectors they appear with.
 
         Contact-card names are linked to every selector in the same record. Email
@@ -786,10 +834,11 @@ class PostgresGraphRepository(GraphRepository):
         `selector_links`). Inferred edges that no longer qualify are removed; manual
         and other-source edges are never touched, and an address an analyst has
         linked by hand is left exactly as they set it. Called by the `resolve-entities`
-        sweep and after a Review-queue name resolution. Returns the number of pairs
-        linked.
+        sweep and after a Review-queue name resolution, which passes `entity_ids` (the entities
+        it just resolved names to) so only the addresses they appear with are replanned. Returns
+        the number of pairs linked.
         """
-        to_link, to_unlink = await self.plan_header_selector_links(dataset_id)
+        to_link, to_unlink = await self.plan_header_selector_links(dataset_id, entity_ids=entity_ids)
         values = [
             {
                 "dataset_id": dataset_id,

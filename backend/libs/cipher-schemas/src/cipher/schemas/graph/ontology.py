@@ -166,6 +166,7 @@ class LocationSource(StrEnum):
     GEOCODED = "geocoded"
     DEVICE_GPS = "device_gps"
     ADDRESS = "address"  # a street address read from a document or text; no coordinates
+    CELL_TOWER = "cell_tower"  # a cell site a phone connected to (carrier records, device logs)
 
 
 class RelationshipType(StrEnum):

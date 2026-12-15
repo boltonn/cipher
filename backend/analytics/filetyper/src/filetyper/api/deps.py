@@ -1,9 +1,8 @@
 import io
 import tempfile
-from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request, UploadFile
+from fastapi import Depends, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 
@@ -31,26 +30,11 @@ class AsyncFileTyper(FileTyper):
         return info
 
 
-@asynccontextmanager
-async def model_lifespan(app: FastAPI):
-    """Fastapi lifespan context manager to load and cleanup the model."""
+async def filetyper_model() -> AsyncFileTyper:
+    """Lifespan dependency: load Magika once at startup."""
     model = AsyncFileTyper()
-    app.state.filetyper_model = model
     logger.info("✅ Magika loaded.")
-    yield
-    logger.info("🛑 App shutdown. Cleaning up Magika.")
+    return model
 
 
-# Dependency to access the model
-def get_filetyper_model(request: Request) -> AsyncFileTyper:
-    """Dependency to get the model from the app state.
-
-    Stored under a name distinct from other packages' model dependencies
-    -- multiple routers can be mounted on the same app, and a shared
-    generic `app.state.model` attribute would let whichever lifespan runs
-    last silently overwrite the others' model references.
-    """
-    return request.app.state.filetyper_model
-
-
-FileTyperDep = Annotated[AsyncFileTyper, Depends(get_filetyper_model)]
+FileTyperDep = Annotated[AsyncFileTyper, Depends(filetyper_model, scope="lifespan")]

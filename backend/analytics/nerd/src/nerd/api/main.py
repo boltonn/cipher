@@ -7,7 +7,7 @@ from cipher.utils.fastapi.middleware import (
     python_exception_handler,
     validation_exception_handler,
 )
-from nerd.api.deps import NerdModelDep, model_lifespan, settings
+from nerd.api.deps import NerdModelDep, settings
 from nerd.schemas import EntitySpan, NerdBatchRequest, NerdRequest
 
 service_info = get_package_info("nerd")
@@ -27,7 +27,6 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
-    lifespan=model_lifespan,
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)

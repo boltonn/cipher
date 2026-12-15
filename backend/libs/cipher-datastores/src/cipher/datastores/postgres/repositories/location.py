@@ -1,14 +1,15 @@
 from typing import Any
+from uuid import uuid4
 
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, false, func, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.location import LocationRepository
-from cipher.datastores.postgres.geo import geojson_to_geom, geom_to_geojson, point_to_geom
+from cipher.datastores.postgres.geo import geojson_to_geom, geom_to_geojson, point_to_geom, representative_point
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
-from cipher.datastores.postgres.tables.location import LocationTable
+from cipher.datastores.postgres.tables.location import FILE_SOURCE_UNIQUE_WHERE, LocationTable
 from cipher.datastores.postgres.utils import strip_null_bytes
 from cipher.schemas.graph.location import Location, LocationCreate, LocationQuery, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
@@ -30,7 +31,12 @@ _UPSERT_KEYS = (
     "date_recorded",
     "duration_seconds",
     "attributes",
+    "selector_type",
+    "selector_value",
 )
+
+# What a child location takes from its parent when it doesn't say otherwise.
+_INHERITED = ("file_id", "dataset_id", "source", "selector_type", "selector_value")
 
 
 # A gazetteer place (a city/country centroid behind a place entity) is reference
@@ -41,15 +47,70 @@ _IS_OBSERVED_POINT = and_(
 )
 
 
-def _row_values(payload: LocationCreate) -> dict[str, Any]:
-    """LocationCreate -> column dict, resolving `geo_json`/lat-lon into a `geom`."""
-    values = strip_null_bytes(payload.model_dump(by_alias=False))
+def _query_filters(query: LocationQuery) -> list[Any]:
+    """WHERE clauses for a map query: observed locations only, top level unless `parent_id` asks for parts."""
+    where = [_IS_OBSERVED_POINT]
+    if query.parent_id is not None:
+        where.append(LocationTable.parent_id == query.parent_id)
+    else:
+        where.append(LocationTable.parent_id.is_(None))
+    if query.selectors is not None:
+        keys = [(s.selector_type.name, s.selector_value) for s in query.selectors]
+        where.append(tuple_(LocationTable.selector_type, LocationTable.selector_value).in_(keys) if keys else false())
+    if query.bbox is not None:
+        west, south, east, north = query.bbox
+        where.append(func.ST_Intersects(LocationTable.geom, func.ST_MakeEnvelope(west, south, east, north, 4326)))
+    if query.dataset_ids:
+        where.append(LocationTable.dataset_id.in_(query.dataset_ids))
+    if query.sources:
+        where.append(LocationTable.source.in_(query.sources))
+    if query.categories:
+        where.append(LocationTable.category.in_(query.categories))
+    if query.date_from is not None:
+        where.append(LocationTable.date_recorded >= query.date_from)
+    if query.date_to is not None:
+        where.append(LocationTable.date_recorded <= query.date_to)
+    return where
+
+
+def with_shape(values: dict[str, Any]) -> dict[str, Any]:
+    """Set `geom` from `geo_json` (deriving latitude/longitude/altitude from it) or else from lat/lon."""
     geo_json = values.pop("geo_json", None)
     if geo_json is not None:
         values["geom"] = geojson_to_geom(geo_json)
+        values["latitude"], values["longitude"], altitude = representative_point(geo_json)
+        if altitude is not None and values.get("altitude") is None:
+            values["altitude"] = altitude
     elif values.get("latitude") is not None and values.get("longitude") is not None:
         values["geom"] = point_to_geom(latitude=values["latitude"], longitude=values["longitude"])
     return values
+
+
+def _row_values(payload: LocationCreate) -> dict[str, Any]:
+    """LocationCreate -> column dict (children left out), resolving `geo_json`/lat-lon into a `geom`."""
+    values = strip_null_bytes(payload.model_dump(by_alias=False, exclude={"children"}))
+    values["id"] = str(uuid4())
+    return with_shape(values)
+
+
+def _child_rows(*, parent: dict[str, Any], children: list[LocationCreate]) -> list[dict[str, Any]]:
+    """Column dicts for `children` (and theirs) in order, inheriting provenance the child leaves unset."""
+    rows = []
+    for index, child in enumerate(children):
+        values = _row_values(child)
+        values["parent_id"] = parent["id"]
+        values["sequence"] = child.sequence if child.sequence is not None else index
+        for key in _INHERITED:
+            if key not in child.model_fields_set:
+                values[key] = parent[key]
+        rows += [values, *_child_rows(parent=values, children=child.children)]
+    return rows
+
+
+def _tree_rows(payload: LocationCreate) -> list[dict[str, Any]]:
+    """A location and all its parts as column dicts, parent first."""
+    values = _row_values(payload)
+    return [values, *_child_rows(parent=values, children=payload.children)]
 
 
 def location_from_row(row: LocationTable) -> Location:
@@ -77,76 +138,80 @@ class PostgresLocationRepository(LocationRepository):
         return result.scalar_one()
 
     async def add_location(self, payload: LocationCreate) -> Location:
-        """Insert a single location row."""
-        row = LocationTable(**_row_values(payload))
-        self.session.add(row)
+        """Insert a location and its parts (`children`)."""
+        rows = [LocationTable(**values) for values in _tree_rows(payload)]
+        self.session.add_all(rows)
         await self.session.commit()
-        await self.session.refresh(row)
-        return location_from_row(row)
+        await self.session.refresh(rows[0])
+        return location_from_row(rows[0])
 
     async def replace_file_locations(self, *, file_id: str, source: str, rows: list[LocationCreate]) -> int:
-        """Delete a file's points for one `source` and re-insert `rows` (many points per file).
+        """Delete a file's locations for one `source` and re-insert `rows` (many per file, with their parts).
 
-        Unlike `upsert_file_locations` (one point per file per source), this
+        Unlike `upsert_file_locations` (one location per file per source), this
         supports a document that mentions several coordinates. Idempotent per
         `(file_id, source)`. Does not commit.
         """
         await self.session.execute(
             delete(LocationTable).where(LocationTable.file_id == file_id, LocationTable.source == source)
         )
-        payloads = [_row_values(r) for r in rows]
+        payloads = [values for r in rows for values in _tree_rows(r)]
         if payloads:
             self.session.add_all(LocationTable(**p) for p in payloads)
         return len(payloads)
 
     async def upsert_file_locations(self, rows: list[LocationCreate]) -> int:
-        """Insert points keyed by their source file, updating on `(file_id, source)`.
+        """Insert locations keyed by their source file, updating on `(file_id, source)`.
 
         Idempotent: re-running an extractor over the same files refreshes the
-        coordinate rather than creating a duplicate.
+        shape rather than creating a duplicate; a location's parts are replaced.
         """
-        payloads = [_row_values(r) for r in rows if r.file_id is not None]
-        if not payloads:
-            return 0
         # One row per (file_id, source): a conflict-target key repeated in a
         # single INSERT ... ON CONFLICT is rejected by Postgres.
-        deduped = {(p["file_id"], p["source"]): p for p in payloads}
-        stmt = pg_insert(LocationTable).values(list(deduped.values()))
+        deduped = {(r.file_id, r.source): r for r in rows if r.file_id is not None}
+        if not deduped:
+            return 0
+        payloads = {key: _row_values(r) for key, r in deduped.items()}
+        stmt = pg_insert(LocationTable).values(list(payloads.values()))
         stmt = stmt.on_conflict_do_update(
             index_elements=["file_id", "source"],
-            index_where=text("source <> 'COORDINATE_MENTION'"),
+            index_where=text(FILE_SOURCE_UNIQUE_WHERE),
             set_={k: getattr(stmt.excluded, k) for k in _UPSERT_KEYS},
-        )
-        await self.session.execute(stmt)
+        ).returning(LocationTable.id, LocationTable.file_id, LocationTable.source)
+        stored_ids = {(file_id, source): id_ for id_, file_id, source in (await self.session.execute(stmt)).all()}
+        await self.session.execute(delete(LocationTable).where(LocationTable.parent_id.in_(stored_ids.values())))
+        children = [
+            values
+            for key, row in deduped.items()
+            for values in _child_rows(parent={**payloads[key], "id": stored_ids[key]}, children=row.children)
+        ]
+        if children:
+            self.session.add_all(LocationTable(**values) for values in children)
         await self.session.commit()
         return len(deduped)
 
     async def query_locations(self, query: LocationQuery) -> list[Location]:
-        """Observed points matching the viewer's filters (gazetteer places excluded)."""
-        where = [_IS_OBSERVED_POINT]
-        if query.bbox is not None:
-            west, south, east, north = query.bbox
-            where.append(func.ST_Intersects(LocationTable.geom, func.ST_MakeEnvelope(west, south, east, north, 4326)))
-        if query.dataset_ids:
-            where.append(LocationTable.dataset_id.in_(query.dataset_ids))
-        if query.sources:
-            where.append(LocationTable.source.in_(query.sources))
-        if query.categories:
-            where.append(LocationTable.category.in_(query.categories))
-        if query.date_from is not None:
-            where.append(LocationTable.date_recorded >= query.date_from)
-        if query.date_to is not None:
-            where.append(LocationTable.date_recorded <= query.date_to)
+        """Observed locations matching the viewer's filters (gazetteer places excluded).
 
+        Top-level locations newest first, or with `parent_id` that location's parts in sequence.
+        """
+        if query.parent_id is not None:
+            order = (LocationTable.sequence.nullslast(), LocationTable.date_recorded.nullslast(), LocationTable.id)
+        else:
+            order = (LocationTable.date_recorded.desc().nullslast(), LocationTable.id)
         stmt = (
             select(LocationTable)
-            .where(*where)
-            .order_by(LocationTable.date_recorded.desc().nullslast(), LocationTable.id)
+            .where(*_query_filters(query))
+            .order_by(*order)
             .offset((query.page - 1) * query.limit)
             .limit(query.limit)
         )
         rows = (await self.session.execute(stmt)).scalars().all()
         return [location_from_row(row) for row in rows]
+
+    async def count_locations(self, query: LocationQuery) -> int:
+        """How many locations `query_locations` would page through."""
+        return (await self.session.execute(select(func.count()).where(*_query_filters(query)))).scalar_one()
 
     async def get_categories(self) -> list[str]:
         """Distinct categories present among observed points, most common first."""
@@ -185,9 +250,7 @@ class PostgresLocationRepository(LocationRepository):
 
     async def update_location(self, location_id: str, data: LocationUpdate) -> Location | None:
         """Patch a location row."""
-        patch = strip_null_bytes(data.model_dump(exclude_unset=True, by_alias=False))
-        if patch.get("latitude") is not None and patch.get("longitude") is not None:
-            patch["geom"] = point_to_geom(latitude=patch["latitude"], longitude=patch["longitude"])
+        patch = with_shape(strip_null_bytes(data.model_dump(exclude_unset=True, by_alias=False)))
         if patch:
             await self.session.execute(update(LocationTable).where(LocationTable.id == location_id).values(**patch))
             await self.session.commit()

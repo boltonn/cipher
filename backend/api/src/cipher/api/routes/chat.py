@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 from clir.api.deps import TextEmbeddingModelDep
+from face.api.deps import FaceModelDep
 from fastapi import APIRouter, Form, Header, HTTPException, UploadFile
 from pydantic_ai import DeferredToolRequests
 from pydantic_ai.exceptions import ModelHTTPError
@@ -175,6 +176,7 @@ async def chat(
     extracted_text: ExtractedTextRepositoryDep,
     files: FileRepositoryDep,
     faces: FaceRepositoryDep,
+    face_model: FaceModelDep,
     x_api_key: str | None = Header(default=None),
 ) -> Response:
     """Stream a chat response, letting the agent call its tools to ground and cite its answer.
@@ -223,7 +225,7 @@ async def chat(
         autonomy=ChatAutonomy(body.get("autonomy") or ChatAutonomy.GUIDED),
         relevance=RelevanceJudgments.model_validate(body["relevance"]) if body.get("relevance") else None,
         faces=faces,
-        face_model=getattr(request.app.state, "face_model", None),
+        face_model=face_model,
         # pyvllm's `llm` server takes one image per request (`--limit-mm-per-prompt`).
         max_images=1 if llm_settings.provider == LLMProvider.LOCAL else None,
     )

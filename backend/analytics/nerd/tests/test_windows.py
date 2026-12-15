@@ -23,13 +23,13 @@ def _plan(text: str, budget: int = 40, overlap: int = 12):
 
 def test_short_text_is_one_window():
     """A text that fits is read in one piece, as before."""
-    *_, windows = _plan("Diane Moyer wrote to Greg.")
+    *_, windows = _plan("Petra Vasko wrote to Greg.")
     assert len(windows) == 1
 
 
 def test_windows_cover_every_token_and_overlap():
     """Every token is read, and each cut is read again by the next window."""
-    text = " ".join(f"Sentence number {i} mentions Diane Moyer today." for i in range(40))
+    text = " ".join(f"Sentence number {i} mentions Petra Vasko today." for i in range(40))
     offsets, _, _, windows = _plan(text)
     covered = set().union(*(range(s, e) for s, e in windows))
     assert covered == set(range(len(offsets)))
@@ -48,7 +48,7 @@ def test_never_cut_mid_word():
 
 def test_prefers_line_and_sentence_breaks():
     """With line breaks available, every cut lands on one."""
-    text = "\n".join(f"On Fri, Diane Moyer <diane{i}@example.com> wrote:" for i in range(30))
+    text = "\n".join(f"On Fri, Petra Vasko <petra{i}@example.com> wrote:" for i in range(30))
     offsets, _, strengths, windows = _plan(text, budget=64, overlap=32)
     for start, end in windows:
         assert start == 0 or strengths[start] >= 3
@@ -64,8 +64,8 @@ def test_one_giant_word_still_progresses():
 
 
 def test_dot_inside_an_address_is_not_a_sentence_end():
-    """`diane.k.moyer@gmail.com` has no sentence break; `wrote. Then` and `。` do."""
-    for text, expect in [("diane.k.moyer@gmail.com", False), ("wrote. Then", True), ("你好。我们", True)]:
+    """`petra.k.vasko@gmail.com` has no sentence break; `wrote. Then` and `。` do."""
+    for text, expect in [("petra.k.vasko@gmail.com", False), ("wrote. Then", True), ("你好。我们", True)]:
         offsets, word_ids = _tokens(text)
         assert (2 in break_strengths(text, offsets, word_ids)) is expect, text
 

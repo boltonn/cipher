@@ -1,11 +1,10 @@
-"""FastAPI lifespan and dependencies for the Elasticsearch datastore."""
+"""FastAPI lifespan and request dependencies for the Elasticsearch datastore."""
 
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from loguru import logger
+from elasticsearch import AsyncElasticsearch
+from fastapi import Depends, HTTPException
 
 from cipher.api.settings import Settings
 from cipher.datastores.elasticsearch.client import get_async_client
@@ -19,36 +18,31 @@ from cipher.schemas.content.message import Message
 settings = Settings()
 
 
-@asynccontextmanager
-async def elasticsearch_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Open one shared Elasticsearch client on `app.state` -- only when `DATASTORE__*` puts a repository on it.
+async def elasticsearch_client() -> AsyncGenerator[AsyncElasticsearch | None]:
+    """Lifespan dependency: one shared Elasticsearch client, opened only when `DATASTORE__*` puts a repository on it.
 
     All requests share the client's connection pool. With every repository on Postgres, Elasticsearch
-    is never contacted and `app.state.es_client` is None.
+    is never contacted and the client is None.
     """
     if not any(settings.datastore.backend_for(name) == Backend.ELASTICSEARCH for name in REPOSITORIES):
-        app.state.es_client = None
-        yield
+        yield None
         return
     if settings.elasticsearch is None:
         raise ConfigurationError("DATASTORE__* uses elasticsearch: set ELASTICSEARCH__HOST (and port/credentials)")
     async with get_async_client(config=settings.elasticsearch) as client:
-        app.state.es_client = client
-        yield
+        yield client
 
 
-async def get_message_repository(
-    request: Request,
-) -> AsyncGenerator[ElasticsearchMessageRepository, None]:
+ElasticsearchClientDep = Annotated[AsyncElasticsearch | None, Depends(elasticsearch_client, scope="lifespan")]
+
+
+def get_message_repository(client: ElasticsearchClientDep) -> ElasticsearchMessageRepository:
     """Dependency injector for ElasticsearchMessageRepository."""
-    try:
-        yield ElasticsearchMessageRepository(client=request.app.state.es_client)
-    except AttributeError as exc:
-        logger.exception(exc)
+    if client is None:
         raise HTTPException(
-            status_code=503,
-            detail="Elasticsearch client not initialized — is the lifespan registered?",
-        ) from exc
+            status_code=503, detail="Elasticsearch is not configured: no DATASTORE__* repository uses it."
+        )
+    return ElasticsearchMessageRepository(client=client)
 
 
 MessageDatastoreDep = Annotated[ElasticsearchMessageRepository, Depends(get_message_repository)]
@@ -56,7 +50,8 @@ MessageDatastoreDep = Annotated[ElasticsearchMessageRepository, Depends(get_mess
 
 __all__ = [
     "Message",
-    "elasticsearch_lifespan",
+    "elasticsearch_client",
+    "ElasticsearchClientDep",
     "get_message_repository",
     "MessageDatastoreDep",
 ]

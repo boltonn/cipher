@@ -1,7 +1,7 @@
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 from PIL import Image
@@ -20,31 +20,16 @@ class AsyncInsightFaceModel(InsightFaceModel):
         return await run_in_threadpool(self.infer, img, min_conf, min_size)
 
 
-@asynccontextmanager
-async def model_lifespan(app: FastAPI):
-    """Fastapi lifespan context manager to load and cleanup the model."""
+async def face_model() -> AsyncGenerator[AsyncInsightFaceModel]:
+    """Lifespan dependency: load the InsightFace model once at startup, unload it at shutdown."""
     model = AsyncInsightFaceModel(
         model_dir=settings.model_dir,
         device=settings.model_device or ModelDevice.CPU,
     )
-    app.state.face_model = model
     logger.info("✅ InsightFace model loaded.")
-    yield
+    yield model
     model.unload()
-    del app.state.face_model
     logger.info("🛑 App shutdown. Cleaning up InsightFace model.")
 
 
-# Dependency to access the model
-def get_face_model(request: Request) -> AsyncInsightFaceModel:
-    """Dependency to get the model from the app state.
-
-    Stored under a name distinct from setfitcv's `app.state.image_model` --
-    both routers can be mounted on the same app, and a shared generic
-    `app.state.model` attribute would let whichever lifespan runs last
-    silently overwrite the other's model reference.
-    """
-    return request.app.state.face_model
-
-
-FaceModelDep = Annotated[AsyncInsightFaceModel, Depends(get_face_model)]
+FaceModelDep = Annotated[AsyncInsightFaceModel, Depends(face_model, scope="lifespan")]

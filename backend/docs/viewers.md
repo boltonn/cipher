@@ -42,7 +42,7 @@ the open one highlighted, a click switches the message; header "Conversation · 
   (`quoted_copies.py`, the test NER uses to skip quoted copies). A shared subject alone never links.
   Such a list is labelled "linked by quoted text".
 
-Nothing is stored, so there's no backfill. Quoted blocks collapse to "Show quoted text (from Diane,
+Nothing is stored, so there's no backfill. Quoted blocks collapse to "Show quoted text (from Petra,
 3 Mar)" in the plain-text view. On `rag`, 16 of 30 sampled orphaned replies were linked; median 40 ms per
 open.
 
@@ -82,7 +82,7 @@ sample, so feedback is instant.
 | `/entities` | tabs **Entities** (evidence-ranked table), **Verify** (auto-created entities), **Email signatures**, **Resolve** (name groups to decide), each with an explainer; `/entities/resolution-guide` explains the scoring ([entity-resolution.md](entity-resolution.md)) |
 | `/entities/{id}` | the dossier: selectors with sent/received counts, mentions by file, related entities, faces, proposed links, merge suggestions |
 | `/organizations/{id}` | org chart (parent chain, sub-units, locations), its people, suggestions from email signatures and email domains |
-| `/locations` | MapLibre map of place entities and photo / table points, filtered by source and category; zoom in or filter past the server cap |
+| `/locations` | MapLibre map of observed locations: clustered points, routes (lines) and areas (polygons), filtered by source, category, dates and `?entityId=` (locations seen for that entity's selectors). Clicking a route or area opens its numbered parts; zoom in or filter past the server cap |
 | `/events` | month calendar (chips by category, cancelled struck through) and a table over one filter bar; a detail sheet with participants, places, provenance and **Mark verified** ([entities.md](entities.md) §5) |
 | `/graph` | **Explore**: seed entities, expand neighbours, find paths, inspect edges (Sigma v3 + graphology, layout in the browser). **Communities**: opens on the community map (one bubble per community, drawn from the summary graph-analytics stored, so it loads in milliseconds at any size); click one to draw its members at their stored positions plus the outside neighbours they email most. A large community draws its 1,000 most important members, 300 outside neighbours and 10,000 heaviest edges, and the header says so. Outliers list the dataset's strongest; picking one opens its community. Admins can **Recompute**. Selectors fold into their owner by default (**Show selectors** per owner); edge types are grouped into legend layers (interaction, affiliation, identity, family, co-occurrence, places and events). |
 

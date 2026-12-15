@@ -10,7 +10,7 @@ from cipher.utils.fastapi.middleware import (
     validation_exception_handler,
 )
 from cipher.utils.fastapi.settings import BaseServiceSettings
-from filetyper.api.deps import FileTyperDep, model_lifespan
+from filetyper.api.deps import FileTyperDep
 from filetyper.schemas import FilteTyperStrategy
 
 settings = BaseServiceSettings()
@@ -31,7 +31,6 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
-    lifespan=model_lifespan,
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)

@@ -69,6 +69,9 @@ async def _own_comment(id: str, access: DatasetAccessDep, datastore: CommentRepo
     return comment
 
 
+OwnCommentDep = Annotated[Comment, Depends(_own_comment)]
+
+
 @router.post("", summary="Add a comment", response_model=Comment, response_model_by_alias=True)
 async def create_comment(
     payload: CommentBase,
@@ -118,14 +121,14 @@ async def get_comments(
     summary="Update a comment",
     response_model=Comment,
     response_model_by_alias=True,
-    dependencies=[Depends(_own_comment)],
+    dependencies=[OwnCommentDep],
 )
 async def update_comment(id: str, data: CommentUpdate, datastore: CommentDatastoreDep):
     """Update your comment's content."""
     return await datastore.update_comment(comment_id=id, data=data)
 
 
-@router.delete("/{id}", summary="Delete comment by ID", dependencies=[Depends(_own_comment)])
+@router.delete("/{id}", summary="Delete comment by ID", dependencies=[OwnCommentDep])
 async def delete_comment(id: str, datastore: CommentDatastoreDep) -> bool:
     """Delete your comment."""
     return await datastore.delete_comment(comment_id=id)

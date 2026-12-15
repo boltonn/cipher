@@ -20,6 +20,10 @@ class LocationRepository(ABC):
         """Observed points (gazetteer places excluded) in a box, datasets, sources, categories and dates, newest first."""
 
     @abstractmethod
+    async def count_locations(self, query: LocationQuery) -> int:
+        """How many locations `query_locations` would page through."""
+
+    @abstractmethod
     async def get_categories(self) -> list[str]:
         """Categories among observed points, most common first."""
 

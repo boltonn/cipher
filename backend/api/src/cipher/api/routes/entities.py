@@ -12,6 +12,7 @@ from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.datastores import (
     EntityMatchRepositoryDep,
     EntityRepositoryDep,
+    LocationRepositoryDep,
     MentionRelationshipRepositoryDep,
     MentionRepositoryDep,
     NameSuggestionRepositoryDep,
@@ -27,6 +28,7 @@ from cipher.api.deps.postgres import (
     NameSuggestionDatastoreDep,
     RelationshipCandidateDatastoreDep,
 )
+from cipher.api.routes.locations import entity_selectors
 from cipher.api.utils import stored_country
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.schemas._base.base import camelize_keys
@@ -81,7 +83,7 @@ from cipher.schemas.graph.entity_relationship import (
 )
 from cipher.schemas.graph.entity_resolution import ResolutionExplanation
 from cipher.schemas.graph.group import GroupCreate, GroupCreated
-from cipher.schemas.graph.location import LocationUpdate
+from cipher.schemas.graph.location import LocationQuery, LocationUpdate, PaginatedLocationsResponse
 from cipher.schemas.graph.mention import (
     MentionedType,
     MentionProvenance,
@@ -212,7 +214,8 @@ async def search_entities(
                     )
                 )
         if q:
-            found.extend(await datastore.search_by_name(
+            found.extend(
+                await datastore.search_by_name(
                     dataset_id=dataset_id, query=q, limit=limit, exclude_selectors=exclude_selectors
                 )
             )
@@ -781,6 +784,27 @@ async def list_entity_selectors(
 ) -> PaginatedLinkedSelectorsResponse:
     """One page of the entity's selectors by name, each with its header (sent / received) and text usage counts."""
     return await datastore.list_selectors(entity_id, page=page, limit=limit)
+
+
+@router.get(
+    "/{entity_id}/locations",
+    summary="Locations seen for an entity's selectors",
+    response_model=PaginatedLocationsResponse,
+    **_BY_ALIAS,
+)
+async def list_entity_locations(
+    entity_id: str,
+    entities: EntityRepositoryDep,
+    locations: LocationRepositoryDep,
+    limit: Annotated[int, Query(ge=1, le=200)] = 25,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> PaginatedLocationsResponse:
+    """One page of the locations observed for the selectors the entity owns (a phone's cell towers), newest first."""
+    query = LocationQuery(selectors=await entity_selectors(entity_id, entities=entities), limit=limit, page=page)
+    total = await locations.count_locations(query)
+    return PaginatedLocationsResponse(
+        total=total, page=page, limit=limit, data=await locations.query_locations(query) if total else []
+    )
 
 
 @router.get(

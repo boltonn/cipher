@@ -1,7 +1,7 @@
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 
@@ -23,9 +23,8 @@ class AsyncNerdModel(NerdModel):
         return await run_in_threadpool(self.infer_batch, texts, threshold)
 
 
-@asynccontextmanager
-async def model_lifespan(app: FastAPI):
-    """FastAPI lifespan context manager to load and clean up the model."""
+async def nerd_model() -> AsyncGenerator[AsyncNerdModel]:
+    """Lifespan dependency: load the nerd model once at startup, unload it at shutdown."""
     model = AsyncNerdModel(
         model_dir=settings.resolved_model_dir,
         device=settings.model_device or ModelDevice.CPU,
@@ -33,21 +32,10 @@ async def model_lifespan(app: FastAPI):
         dtype=settings.model_dtype,
         max_batch_tokens=settings.max_batch_tokens,
     )
-    app.state.nerd_model = model
     logger.info("✅ nerd model ready.")
-    yield
+    yield model
     model.unload()
-    del app.state.nerd_model
     logger.info("🛑 App shutdown. Cleaning up nerd model.")
 
 
-def get_nerd_model(request: Request) -> AsyncNerdModel:
-    """Dependency to get the model from app state.
-
-    Stored under `app.state.nerd_model` -- a name distinct from other analytics
-    packages so multiple routers mounted on one app do not clobber each other.
-    """
-    return request.app.state.nerd_model
-
-
-NerdModelDep = Annotated[AsyncNerdModel, Depends(get_nerd_model)]
+NerdModelDep = Annotated[AsyncNerdModel, Depends(nerd_model, scope="lifespan")]

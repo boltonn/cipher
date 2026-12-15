@@ -1,4 +1,6 @@
 import bisect
+from collections import defaultdict
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import String, any_, asc, case, cast, delete, desc, func, or_, select, text, tuple_, update
@@ -40,7 +42,7 @@ from cipher.schemas.graph.mention import (
     ResolvedName,
     UnresolvedNameGroup,
 )
-from cipher.schemas.graph.ontology import EntityType
+from cipher.schemas.graph.ontology import EntityType, SelectorType
 from cipher.schemas.graph.selector import HeaderAddress, SelectorEvidence, SelectorOwner
 
 # Changing any of these is a relabel: the mention becomes analyst-authored.
@@ -871,6 +873,22 @@ class PostgresMentionRepository(MentionRepository):
             )
         )
         return [(start, end) for start, end in rows.tuples()]
+
+    async def selector_spans(
+        self, mentioned_ids: list[str], *, selector_types: Sequence[SelectorType]
+    ) -> dict[str, list[tuple[int, int]]]:
+        """`(start, end)` of the selectors of these types found in each of these texts, by text id."""
+        rows = await self.session.execute(
+            select(MentionTable.mentioned_id, MentionTable.start_offset, MentionTable.end_offset).where(
+                MentionTable.mentioned_id.in_(mentioned_ids),
+                MentionTable.selector_type.in_(list(selector_types)),
+                MentionTable.start_offset.is_not(None),
+            )
+        )
+        spans: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for mentioned_id, start, end in rows.tuples():
+            spans[mentioned_id].append((start, end))
+        return spans
 
     async def extractor_offsets(self, *, mentioned_id: str, extractor: str) -> set[tuple[str | None, int]]:
         """`(selector_type, start_offset)` of every span one extractor already wrote for this evidence row."""

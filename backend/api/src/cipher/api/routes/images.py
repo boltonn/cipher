@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
-from setfitcv.api.deps import ImageEmbeddingModelDep, model_lifespan
+from setfitcv.api.deps import ImageEmbeddingModelDep
 
 from cipher.api.deps.access import DatasetAccessDep, require_content_access
 from cipher.api.deps.datastores import FileRepositoryDep, ImageRepositoryDep
@@ -35,7 +35,6 @@ router = APIRouter(
     prefix="/images",
     tags=["images"],
     responses={418: {"description": "I'm a teapot"}},
-    lifespan=model_lifespan,
 )
 
 

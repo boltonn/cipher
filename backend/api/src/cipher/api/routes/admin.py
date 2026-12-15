@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from setfitcv.train import TrainingConfig
 
 from cipher.api.deps.access import invalidate_access
-from cipher.api.deps.authentication import AdminOnly, AdminUserDep
+from cipher.api.deps.authentication import AdminUserDep
 from cipher.api.deps.datastores import (
     TagRepositoryDep,
     UserRepositoryDep,
@@ -23,7 +23,7 @@ from cipher.schemas.ingestion.user import (
 )
 from cipher.schemas.interaction.tag import TagTargetType, TagTrainingReadiness
 
-router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[AdminOnly])
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[AdminUserDep])
 
 
 async def _existing_user(id: str, datastore: UserRepositoryDep) -> str:

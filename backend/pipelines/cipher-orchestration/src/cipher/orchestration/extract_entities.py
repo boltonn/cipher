@@ -44,8 +44,9 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import normalize_name, trim_name_span
-from cipher.orchestration.quoted_copies import QuotedCopies
+from cipher.orchestration.quoted_copies import QuotedCopies, blank_spans
 from cipher.schemas._base.common import ModelDevice
+from cipher.schemas.content.extraction import ExtractedText
 from cipher.schemas.content.text_correction import correction_filter
 from cipher.schemas.graph.mention import Mention, MentionCreate, MentionedType
 from cipher.schemas.graph.mention_relationship import MentionRelationshipCreate
@@ -181,6 +182,33 @@ def _build_extractor(
 # --------------------------------------------------------------------------- #
 # Span -> row mapping                                                         #
 # --------------------------------------------------------------------------- #
+# Selectors with an exact, validated span, blanked before extraction so a name never runs into one
+# (`Central"<dcentral@…`). Domains and plates stay readable: their spans also cover real names
+# (`Amazon.com Customer Service`, a `U17 BSC` team).
+MASKED_SELECTORS = (
+    SelectorType.EMAIL,
+    SelectorType.PHONE,
+    SelectorType.IP,
+    SelectorType.IBAN,
+    SelectorType.BANK_CARD,
+    SelectorType.IMEI,
+    SelectorType.IMSI,
+    SelectorType.MAC_ADDRESS,
+    SelectorType.CRYPTO_ADDRESS,
+    SelectorType.PASSPORT,
+    SelectorType.NATIONAL_ID,
+    SelectorType.DRIVING_LICENCE,
+    SelectorType.SOCIAL_HANDLE,
+)
+
+
+def _masked(
+    extracted: ExtractedText, *, quoted_copies: QuotedCopies, selector_spans: dict[str, list[tuple[int, int]]]
+) -> str:
+    """The text an extractor reads: quoted copies and `MASKED_SELECTORS` blanked, offsets unchanged."""
+    return blank_spans(quoted_copies.mask(extracted), spans=selector_spans.get(extracted.id, []))
+
+
 def _context(content: str, start: int, end: int) -> str:
     """A windowed snippet around a span (or a span pair), for the Review queue."""
     lo = max(0, start - _CONTEXT_WINDOW)
@@ -493,9 +521,17 @@ async def extract_entities_workflow(
             await session.commit()
 
             texts = await extracted_text_repo.get_by_file_ids([item.resource["id"] for item in batch])
+            selector_spans = await mention_repo.selector_spans(
+                [t.id for t in texts.values()], selector_types=MASKED_SELECTORS
+            )
+
             precomputed: dict[str, tuple[list[EntitySpan], list[RelationSpan]]] = {}
             if isinstance(engine, _NerdExtractor):
-                todo = {fid: quoted_copies.mask(t) for fid, t in texts.items() if t.content and t.content.strip()}
+                todo = {
+                    fid: _masked(t, quoted_copies=quoted_copies, selector_spans=selector_spans)
+                    for fid, t in texts.items()
+                    if t.content and t.content.strip()
+                }
                 try:
                     precomputed = dict(zip(todo, await engine.extract_batch(list(todo.values())), strict=True))
                 except Exception as e:
@@ -522,7 +558,9 @@ async def extract_entities_workflow(
                         await mention_repo.delete_extractor_mentions(mentioned_id=extracted.id, extractor=engine.name)
                         entity_for = entity_inheritance(old, dataset_names)
 
-                    spans, relations = precomputed.get(file_id) or await engine.extract(quoted_copies.mask(extracted))
+                    spans, relations = precomputed.get(file_id) or await engine.extract(
+                        _masked(extracted, quoted_copies=quoted_copies, selector_spans=selector_spans)
+                    )
                     written_mentions, written_relations = await persist_file_entities(
                         spans=spans,
                         relations=relations,

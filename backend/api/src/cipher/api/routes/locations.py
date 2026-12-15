@@ -1,8 +1,8 @@
-"""The geospatial surface: query geolocated points for the map viewer.
+"""The geospatial surface: query located points, routes and areas for the map viewer.
 
-The map shows observed coordinates: EXIF GPS, lat/longs written in text, geocoded
-addresses, device fixes. Gazetteer places (the city/country behind a resolved
-place name) keep a `location` row as their entity's detail but are not points.
+The map shows observed locations: EXIF GPS, lat/longs written in text, geocoded
+addresses, device fixes, cell towers. Gazetteer places (the city/country behind a
+resolved place name) keep a `location` row as their entity's detail but are not drawn.
 """
 
 from datetime import datetime
@@ -10,14 +10,45 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from cipher.api.deps.datastores import LocationRepositoryDep
+from cipher.api.deps.datastores import EntityRepositoryDep, LocationRepositoryDep
 from cipher.api.deps.postgres import LocationDatastoreDep
 from cipher.api.utils import stored_country
+from cipher.datastores.base.entity import EntityRepository
 from cipher.schemas._base.exceptions import EntityNotFoundError
-from cipher.schemas.graph.location import Country, Location, LocationQuery, LocationUpdate
+from cipher.schemas.graph.location import Country, Location, LocationQuery, LocationSelector, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
 
 router = APIRouter(prefix="/locations", tags=["locations"])
+
+
+# What a map feature carries; dumped by alias, so keys and enum values go out camelCase.
+_FEATURE_PROPERTIES = {
+    "id",
+    "name",
+    "category",
+    "source",
+    "date_recorded",
+    "duration_seconds",
+    "bearing",
+    "velocity",
+    "altitude",
+    "latitude",
+    "longitude",
+    "file_id",
+    "dataset_id",
+    "parent_id",
+    "sequence",
+    "selector_type",
+    "selector_value",
+}
+
+
+async def entity_selectors(entity_id: str, *, entities: EntityRepository) -> list[LocationSelector]:
+    """The selectors an entity `has_selector`-owns, as location selector keys (none: matches no location)."""
+    return [
+        LocationSelector(selector_type=owned.selector_type, selector_value=owned.normalized_value)
+        for owned in await entities.owned_selectors([entity_id])
+    ]
 
 
 def _parse_bbox(raw: str | None) -> tuple[float, float, float, float] | None:
@@ -34,16 +65,23 @@ def _parse_bbox(raw: str | None) -> tuple[float, float, float, float] | None:
 @router.get("", summary="Query locations as GeoJSON")
 async def query_locations(
     datastore: LocationRepositoryDep,
+    entities: EntityRepositoryDep,
     bbox: Annotated[str | None, Query(description="west,south,east,north in degrees")] = None,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     sources: Annotated[list[LocationSource] | None, Query()] = None,
     categories: Annotated[list[str] | None, Query()] = None,
     date_from: Annotated[datetime | None, Query(alias="dateFrom")] = None,
     date_to: Annotated[datetime | None, Query(alias="dateTo")] = None,
+    parent_id: Annotated[
+        str | None, Query(alias="parentId", description="A location's parts in sequence; unset = top-level only")
+    ] = None,
+    entity_id: Annotated[
+        str | None, Query(alias="entityId", description="Only locations seen for this entity's selectors")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=10000)] = 2000,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> dict[str, Any]:
-    """Return matching points as a GeoJSON FeatureCollection for the map."""
+    """Return matching locations (points, routes, areas) as a GeoJSON FeatureCollection for the map."""
     query = LocationQuery(
         bbox=_parse_bbox(bbox),
         dataset_ids=dataset_ids or [],
@@ -51,6 +89,8 @@ async def query_locations(
         categories=categories or [],
         date_from=date_from,
         date_to=date_to,
+        parent_id=parent_id,
+        selectors=await entity_selectors(entity_id, entities=entities) if entity_id else None,
         limit=limit,
         page=page,
     )
@@ -61,18 +101,8 @@ async def query_locations(
             "type": "Feature",
             "geometry": loc.geo_json.model_dump(mode="json") if loc.geo_json else None,
             "properties": {
-                "id": loc.id,
-                "name": loc.name,
-                "category": loc.category,
-                "source": loc.source,
-                "dateRecorded": loc.date_recorded.isoformat() if loc.date_recorded else None,
-                "durationSeconds": loc.duration_seconds,
-                "bearing": loc.bearing,
-                "velocity": loc.velocity,
-                "altitude": loc.altitude,
-                "fileId": loc.file_id,
+                **loc.model_dump(mode="json", by_alias=True, include=_FEATURE_PROPERTIES),
                 "imageId": image_ids.get(loc.file_id) if loc.file_id else None,
-                "datasetId": loc.dataset_id,
             },
         }
         for loc in locations

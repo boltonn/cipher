@@ -8,7 +8,7 @@ from cipher.utils.fastapi.middleware import (
     validation_exception_handler,
 )
 from cipher.utils.fastapi.settings import BaseServiceSettings
-from clir.api.deps import TextEmbeddingModelDep, model_lifespan
+from clir.api.deps import TextEmbeddingModelDep
 from clir.schemas import EmbeddingsRequest
 
 settings = BaseServiceSettings()
@@ -28,7 +28,6 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
-    lifespan=model_lifespan,
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)

@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from clir.api.deps import TextEmbeddingModelDep, model_lifespan
+from clir.api.deps import TextEmbeddingModelDep
 from fastapi import APIRouter, Body, Depends, HTTPException, Path
 
 from cipher.api.deps.elasticsearch import MessageDatastoreDep
@@ -23,7 +23,6 @@ router = APIRouter(
     prefix="/messages",
     tags=["messages"],
     responses={418: {"description": "I'm a teapot"}},
-    lifespan=model_lifespan,
 )
 
 

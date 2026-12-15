@@ -1,6 +1,7 @@
 "use client";
 
 import { filesService } from "@/features/files/api";
+import { labelFor } from "@/features/locations/lib/category-icons";
 import type { LocationProperties } from "@/features/locations/types";
 import { format } from "date-fns";
 
@@ -27,7 +28,7 @@ export function LocationHoverCard({ target }: { target: HoverTarget | null }) {
         <img src={thumb} alt="" className="h-28 w-full object-cover" />
       )}
       <div className="space-y-0.5 p-2.5">
-        <p className="truncate text-sm font-medium">{props.name ?? "Photo location"}</p>
+        <p className="truncate text-sm font-medium">{props.name ?? labelFor("source", props.source)}</p>
         <p className="text-xs text-muted-foreground">{when}</p>
         <p className="text-xs text-muted-foreground">Click for details</p>
       </div>

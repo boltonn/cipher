@@ -40,10 +40,7 @@ export function useEntityList(params: EntitySearchParameters, enabled = true) {
   });
 }
 
-export function useEntitySearch(
-  opts: EntitySearchOptions,
-  enabled = true
-) {
+export function useEntitySearch(opts: EntitySearchOptions, enabled = true) {
   return useQuery({
     queryKey: ["entities", "search", opts],
     queryFn: () => entitiesService.search(opts),

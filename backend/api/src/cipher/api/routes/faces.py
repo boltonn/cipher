@@ -1,7 +1,7 @@
 from io import BytesIO
 from typing import Annotated
 
-from face.api.deps import FaceModelDep, model_lifespan
+from face.api.deps import FaceModelDep
 from face.utils.align import landmarks_turn
 from face.utils.detection import open_upright
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
@@ -54,7 +54,6 @@ router = APIRouter(
     prefix="/faces",
     tags=["faces"],
     responses={418: {"description": "I'm a teapot"}},
-    lifespan=model_lifespan,
 )
 
 # Per-face crop thumbnail, so a grid of face cards loads ~10 KB images instead
@@ -119,7 +118,7 @@ async def require_face(
     await _require_faces(face_ids=[id], access=access, datastore=datastore, file_datastore=file_datastore)
 
 
-FaceAccess = Depends(require_face)
+FaceAccessDep = Annotated[None, Depends(require_face)]
 
 
 @router.get(
@@ -229,7 +228,7 @@ async def unreject_faces(
     return FaceRejectionResult(updated=updated)
 
 
-@router.get("/{id}", summary="Get face by ID", response_model=Face, dependencies=[FaceAccess])
+@router.get("/{id}", summary="Get face by ID", response_model=Face, dependencies=[FaceAccessDep])
 async def get_face_by_id(id: str, datastore: FaceRepositoryDep):
     """Get a single face by its ID."""
     face = await datastore.get_face_by_id(face_id=id)
@@ -238,7 +237,7 @@ async def get_face_by_id(id: str, datastore: FaceRepositoryDep):
     return face
 
 
-@router.get("/{id}/view", summary="Download the source image a face was detected in", dependencies=[FaceAccess])
+@router.get("/{id}/view", summary="Download the source image a face was detected in", dependencies=[FaceAccessDep])
 async def download_face_source_image(
     id: str,
     datastore: FaceRepositoryDep,
@@ -262,7 +261,7 @@ async def download_face_source_image(
     )
 
 
-@router.get("/{id}/thumbnail", summary="Small JPEG crop of just the face", dependencies=[FaceAccess])
+@router.get("/{id}/thumbnail", summary="Small JPEG crop of just the face", dependencies=[FaceAccessDep])
 async def get_face_thumbnail(
     id: str,
     datastore: FaceRepositoryDep,
@@ -308,7 +307,7 @@ async def get_faces(params: BaseFaceSearchParameters, access: DatasetAccessDep, 
     summary="Find faces similar to an existing face by ID",
     response_model=PaginatedFaceSimilarityResponse,
     response_model_by_alias=True,
-    dependencies=[FaceAccess],
+    dependencies=[FaceAccessDep],
 )
 async def similarity_search_faces_by_id(
     id: str,
@@ -398,7 +397,7 @@ async def similarity_search_faces_by_upload(
 
 
 @router.patch(
-    "/{id}/assign", summary="Assign (or unassign) a face to a person", response_model=Face, dependencies=[FaceAccess]
+    "/{id}/assign", summary="Assign (or unassign) a face to a person", response_model=Face, dependencies=[FaceAccessDep]
 )
 async def assign_face(
     id: str,
@@ -441,7 +440,7 @@ async def assign_faces(
     "/{id}/representative",
     summary="Mark or unmark a face as representative/primary for its person",
     response_model=Face,
-    dependencies=[FaceAccess],
+    dependencies=[FaceAccessDep],
 )
 async def set_face_representative(id: str, data: FaceRepresentativeUpdate, datastore: FaceDatastoreDep):
     """Curate which of a person's assigned faces are used as reference faces."""
@@ -454,7 +453,7 @@ async def set_face_representative(id: str, data: FaceRepresentativeUpdate, datas
     return face
 
 
-@router.delete("/{id}", summary="Delete face by ID", dependencies=[FaceAccess])
+@router.delete("/{id}", summary="Delete face by ID", dependencies=[FaceAccessDep])
 async def delete_face(id: str, datastore: FaceDatastoreDep, graph_datastore: GraphDatastoreDep) -> bool:
     """Delete a face by its ID."""
     face = await datastore.get_face_by_id(face_id=id)

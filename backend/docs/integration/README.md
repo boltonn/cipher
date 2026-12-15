@@ -58,9 +58,11 @@ Things that will silently go wrong.
 | [docs-page.md](docs-page.md) | built |
 | [entity-sources.md](entity-sources.md) | built |
 | [events-in-graph.md](events-in-graph.md) | built |
+| [location-shapes.md](location-shapes.md) | built: GeoJSON shapes, location parts, location selector, `cell_tower`, map lines/areas + parts, dossier Locations |
 | [chat-attachments.md](chat-attachments.md) | built: scans by OCR, read in parts, upload as a dataset |
 | [merge-rules.md](merge-rules.md) | built: merge by default by rule, unmerge name group, NER counter trim |
 | [ambiguous-names.md](ambiguous-names.md) | built: ambiguous name groups (Verify / Resolve), lists open on the most-mentioned |
 | [contact-details.md](contact-details.md) | built: phones from mail addressed to a person, phone kind, lived-at dates, header handles |
 | [organizations-scope.md](organizations-scope.md) | built: organizations list filters/table/top level, dataset scope on the org page |
 | [fixes.md](fixes.md) | small fixes worth porting |
+| [fastapi-lifespan-dependencies.md](fastapi-lifespan-dependencies.md) | built: FastAPI 0.168, startup resources + models as lifespan dependencies, `Annotated` route guards |

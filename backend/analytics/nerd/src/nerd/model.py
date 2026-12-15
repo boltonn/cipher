@@ -12,7 +12,7 @@ sentence, word; never mid-word (`nerd.windows`). They're decoded *once*: each
 token takes its prediction from the window where it has the most context on
 both sides (BERT's "max context" rule), and BIO merging runs over the stitched
 document. A window edge is never a span boundary, so a name straddling it
-can't come back as a fragment (``e Moyer`` from a window starting mid-``Diane``).
+can't come back as a fragment (``a Vasko`` from a window starting mid-``Petra``).
 
 Word-level pooling matters because BIO-run merging treats any ``B-`` tag
 preceded by a character gap as the start of a new entity (needed to keep

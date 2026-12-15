@@ -229,7 +229,7 @@ async def _extract_email_selectors(
             )
         )
 
-        if name := display_name_without_address(participant.name or ""):
+        if name := (participant.name or "").strip():
             # A display name on an address is an actor name of unknown kind --
             # "Greg Wexley" and "Medium Daily Digest" are indistinguishable here.
             # Leave entity_type null so it lands in Review as an untyped name for
@@ -242,6 +242,10 @@ async def _extract_email_selectors(
             name_field_path = field_path
             if relayed := split_relayed_name(name, address=participant.value):
                 name, address, name_field_path = relayed[0], None, f"{field_path}{RELAYED_SUFFIX}"
+            # An address is a selector, never a name: `Ann Lee (ann@firm.com)` keeps `Ann Lee`, a bare
+            # address (or `news@site.com via SurveyMonkey`) leaves no name at all.
+            if not (name := display_name_without_address(name)):
+                continue
             mentions.append(
                 MentionCreate(
                     dataset_id=dataset_id,

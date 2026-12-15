@@ -8,7 +8,7 @@ from cipher.utils.fastapi.middleware import (
     python_exception_handler,
     validation_exception_handler,
 )
-from pygliner.api.deps import PyglinerModelDep, model_lifespan, settings
+from pygliner.api.deps import PyglinerModelDep, settings
 from pygliner.schemas import ClassifyRequest, EntitySpan, ExtractRequest, ExtractResponse, NerRequest
 
 service_info = get_package_info("pygliner")
@@ -28,7 +28,6 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
-    lifespan=model_lifespan,
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)

@@ -395,7 +395,7 @@ def _next_nonblank(lines: list[str], index: int) -> int:
 
 
 def _parse_from(value: str) -> tuple[str | None, str | None]:
-    """`Diane Moyer <m@x.com>`, `Diane Moyer [mailto:m@x.com]`, `"Moyer, Diane"`, or a bare address."""
+    """`Petra Vasko <m@x.com>`, `Petra Vasko [mailto:m@x.com]`, `"Vasko, Petra"`, or a bare address."""
     value = re.sub(r"\[mailto:([^\]]+)\]", r"<\1>", value.strip().strip("*"))
     name, address = parseaddr(value)
     address = address if _ADDRESS_RE.fullmatch(address or "") else None
@@ -407,7 +407,7 @@ def _parse_from(value: str) -> tuple[str | None, str | None]:
 
 
 def _author_from_attribution(attribution: str) -> tuple[str | None, str | None]:
-    """The quoted author in "On <date>, Diane Moyer <m@x.com> wrote:" and its localized forms."""
+    """The quoted author in "On <date>, Petra Vasko <m@x.com> wrote:" and its localized forms."""
     flat = " ".join(attribution.split()).strip(_DIRECTION_MARKS)
     address_match = _ADDRESS_RE.search(flat)
     address = address_match.group(0).lower() if address_match else None

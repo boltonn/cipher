@@ -166,13 +166,13 @@ analyst would, never from which spelling arrived first:
 
 | | People | Organizations |
 |---|---|---|
-| 1 | Most complete: given name and surname, a full given name over an initial, more name words (`Diane Moyer` over a more common `Diane`) | The full name over its acronym (`Food and Drug Administration` over `FDA`) |
+| 1 | Most complete: given name and surname, a full given name over an initial, more name words (`Petra Vasko` over a more common `Petra`) | The full name over its acronym (`Food and Drug Administration` over `FDA`) |
 | 2 | — | The everyday name over the legal one (`DoorDash` over `DoorDash, Inc`) |
 | 3 | Its own spelling: a structured field such as an email header display name | same |
 | 4 | Well-formed: mixed case, every name word capitalized (particles like `van` excepted), accents and original script kept | Mixed case (`Corsair` over `CORSAIR`, unless every sighting is in capitals) |
 | 5 | Most mentions, then alphabetical | same |
 
-Titles are dropped from a person's name (`Dr. Diane Moyer` → `Diane Moyer`). The name is picked when an
+Titles are dropped from a person's name (`Dr. Petra Vasko` → `Petra Vasko`). The name is picked when an
 entity is created, re-picked among spellings on its name key at the end of every run, and re-picked
 from both sides on every merge (`fold_entity`). A name an analyst typed (`entity.is_display_name_set`,
 set by `PATCH /entities/{id}`) or a verified entity's name is never changed; on a merge the target's
@@ -224,7 +224,7 @@ One `enrichment_run` row (`entity_resolution`) with a bar per step: *Same names*
 | Tab | Question | Rows |
 |---|---|---|
 | **Verify** | *Is this auto-created entity real, or a duplicate?* | Auto-created entities, biggest first, each with its merge suggestions (**merge** / **keep apart**), plus **verify** (`POST /entities/{id}/promote`), edit, mark invalid |
-| **Resolve** | *Which entity is this name?* | One card per unit with unresolved names: **accept** / **reject** a suggestion, resolve to another entity, **create new entity**, or **not an entity**. A choice applies to every mention in the group. **Decide per file** lists the files instead (`GET /mentions/unresolved-names/files`), each with the full names already resolved in it offered first, and a choice touches only that file (`fileIds` on `resolve-names` / `dismiss-names`) -- for a name that means different people in different files |
+| **Resolve** | *Which entity is this name?* | One card per unit with unresolved names: **accept** / **reject** a suggestion, **link to an existing entity** (the Entities tab search, suggestions listed first), **create new entity**, set it aside as **ambiguous**, or **not an entity**. A choice applies to every mention in the group. **Decide per file** lists the files instead (`GET /mentions/unresolved-names/files`), each with the full names already resolved in it offered first, and a choice touches only that file (`fileIds` on `resolve-names` / `dismiss-names`) -- for a name that means different people in different files |
 
 Do Verify first so later resolutions point at checked entities, then run `resolve-entities` again: folded
 aliases send old spellings straight to the surviving entity.

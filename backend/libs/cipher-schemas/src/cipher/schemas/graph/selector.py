@@ -96,6 +96,8 @@ class OwnedSelector(BaseModel):
     owner_id: str = Field(description="The entity that owns the selector")
     selector_id: str = Field(description="The selector entity, e.g. an email address node")
     display_name: str
+    selector_type: SelectorType
+    normalized_value: str = Field(description="Canonical form, the key `location.selector_value` matches")
 
 
 class HeaderAddress(BaseModel):

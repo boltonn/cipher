@@ -98,6 +98,7 @@ dev = [
     "psutil",
     "pytest",
     "pytest-asyncio",
+    "pytest-env",
     "pytest-loguru",
     "ruff",
     "ty",
@@ -148,6 +149,8 @@ line-ending = "auto"
 asyncio_mode = "auto"
 testpaths = ["api/tests"]
 addopts = "--import-mode=importlib"
+# pyarrow's bundled jemalloc background thread segfaults once enough native libraries are loaded.
+env = ["JE_ARROW_MALLOC_CONF=background_thread:false"]
 
 [tool.ty.environment]
 python-version = "3.12"
@@ -160,7 +163,6 @@ exclude = [
 ]
 
 [tool.ty.rules]
-# Pre-existing backlog (~470 diagnostics at adoption on 2026-08-28); the CI `ty`
 # job is non-blocking until this is burned down. Tighten to a gate once green.
 unresolved-import = "warn"
 unresolved-attribute = "warn"

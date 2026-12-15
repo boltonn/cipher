@@ -70,5 +70,3 @@ async def require_admin(user: CurrentUserDep) -> User:
 
 
 AdminUserDep = Annotated[User, Depends(require_admin)]
-AdminOnly = Depends(require_admin)
-"""For `dependencies=[AdminOnly]` on routes that don't need the admin user itself."""

@@ -9,7 +9,7 @@ People: never a bare surname-first spelling another spelling shows the order of 
 name over its short form -- `Gregory` over `Greg` -- more name words),
 then the person's own spelling (a structured field such as an email header), then well-formed
 (mixed case, accents and original script kept), then most common, then alphabetical. Titles are
-dropped from the result (`Dr. Diane Moyer` -> `Diane Moyer`).
+dropped from the result (`Dr. Petra Vasko` -> `Petra Vasko`).
 
 Organizations: the full name over its acronym (`Food and Drug Administration` over `FDA`), the
 everyday name over the legal one (`DoorDash` over `DoorDash, Inc`), then the organization's own
@@ -29,7 +29,7 @@ NameKind = Literal["person", "organization", "other"]
 
 
 def _well_formed(name: str) -> bool:
-    """Mixed case (or a script without case): not `DIANE MOYER` or `diane moyer`."""
+    """Mixed case (or a script without case): not `PETRA VASKO` or `petra vasko`."""
     return not name.isupper() and not name.islower()
 
 
@@ -83,7 +83,7 @@ def _organization_rank(name: str, *, acronyms: set[str]) -> tuple:
 
 
 def strip_titles(name: str) -> str:
-    """`Dr. Diane Moyer` -> `Diane Moyer`; a name that is only a title is kept."""
+    """`Dr. Petra Vasko` -> `Petra Vasko`; a name that is only a title is kept."""
     prefixes = set(parse_name(name).prefixes)
     words = name.split()
     while len(words) > 1 and fold(words[0]).strip(".") in prefixes:

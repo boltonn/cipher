@@ -8,19 +8,23 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
-from cipher.schemas.graph.ontology import LocationSource
+from cipher.schemas.graph.ontology import LocationSource, SelectorType
+
+FILE_SOURCE_UNIQUE_WHERE = "source <> 'COORDINATE_MENTION' AND parent_id IS NULL"
 
 
 class LocationTable(Base):
-    """A single geolocated point, from any source (mirrors shadowbot's `location`).
+    """A located thing from any source: a point, route or area (mirrors shadowbot's `location`).
 
     Standalone: a row may hang off a source `file` (a photo's EXIF GPS), a
     resolved knowledge-graph entity (`entity.location_id` points here, sharing
     this row's id), both, or neither. `geom` is a generic GiST-indexed geometry;
-    `latitude`/`longitude` are the denormalized representative point. Every row
-    has coordinates -- an address with no fix stays an unresolved mention until
-    it is geocoded. `(file_id, source)` is unique so a re-run of an extractor
-    upserts rather than duplicates.
+    `latitude`/`longitude` are the denormalized representative point (none for an
+    address with no fix). Child rows (`parent_id`, ordered by `sequence`) are the
+    parts of a route or area and go with it on delete. `selector_type` +
+    `selector_value` say whose observation it is without a graph node. A top-level
+    `(file_id, source)` is unique so a re-run of an extractor upserts rather than
+    duplicates.
     """
 
     __tablename__ = "location"
@@ -67,6 +71,16 @@ class LocationTable(Base):
 
     date_recorded: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    parent_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("location.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    selector_type: Mapped[SelectorType | None] = mapped_column(
+        Enum(SelectorType, native_enum=False, length=32), nullable=True
+    )
+    selector_value: Mapped[str | None] = mapped_column(String, nullable=True)
+
     date_created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -78,15 +92,23 @@ class LocationTable(Base):
     )
 
     __table_args__ = (
-        # One point per (file, source) for single-fix sources (EXIF, device GPS);
-        # `coordinate_mention` is exempt -- a document can name many coordinates. The
-        # column is a non-native Enum, so it stores the member *name*.
+        # One top-level location per (file, source) for single-fix sources (EXIF, device
+        # GPS); `coordinate_mention` is exempt -- a document can name many coordinates --
+        # and so are children, the parts of a route. The column is a non-native Enum, so
+        # it stores the member *name*.
         Index(
             "uq_location_file_source",
             "file_id",
             "source",
             unique=True,
-            postgresql_where=text("source <> 'COORDINATE_MENTION'"),
+            postgresql_where=text(FILE_SOURCE_UNIQUE_WHERE),
+        ),
+        Index(
+            "ix_location_selector",
+            "selector_type",
+            "selector_value",
+            "date_recorded",
+            postgresql_where=text("selector_value IS NOT NULL"),
         ),
         Index("ix_location_geom", "geom", postgresql_using="gist"),
         Index("ix_location_source_source_id", "source", "source_id"),

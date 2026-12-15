@@ -1,9 +1,9 @@
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 import numpy as np
 import torch
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from loguru import logger
 
@@ -83,28 +83,13 @@ class AsyncTextEmbeddingModel:
         return embeddings.tolist()
 
 
-@asynccontextmanager
-async def model_lifespan(app: FastAPI):
-    """Load the model on startup and store it in the app state."""
+async def text_embedding_model() -> AsyncGenerator[AsyncTextEmbeddingModel]:
+    """Lifespan dependency: load the text embedding model once at startup, unload it at shutdown."""
     model = AsyncTextEmbeddingModel(model_dir=settings.model_dir, device=settings.model_device)
-    app.state.text_embedding_model = model
     logger.info("✅ Text embedding model loaded.")
-    yield
+    yield model
     model.unload()
-    del app.state.text_embedding_model
     logger.info("🛑 App shutdown. Cleaning up model.")
 
 
-def get_text_embedding_model(request: Request) -> AsyncTextEmbeddingModel:
-    """Get the model from the app state.
-
-    Stored under a name distinct from other packages' model dependencies
-    (e.g. setfitcv's `app.state.image_model`, face's `app.state.face_model`)
-    -- multiple routers can be mounted on the same app, and a shared generic
-    `app.state.model` attribute would let whichever lifespan runs last
-    silently overwrite the others' model references.
-    """
-    return request.app.state.text_embedding_model
-
-
-TextEmbeddingModelDep = Annotated[AsyncTextEmbeddingModel, Depends(get_text_embedding_model)]
+TextEmbeddingModelDep = Annotated[AsyncTextEmbeddingModel, Depends(text_embedding_model, scope="lifespan")]

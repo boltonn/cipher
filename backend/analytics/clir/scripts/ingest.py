@@ -6,14 +6,13 @@ import numpy as np
 import pandas as pd
 from clir.utils.embedding import normalize
 from loguru import logger
-from tqdm import tqdm
-
 from rogue.datastores.elasticsearch.client import get_client
 from rogue.datastores.elasticsearch.config import ElasticsearchConfig
 from rogue.datastores.elasticsearch.repositories.message import (
     ElasticsearchMessageRepository,
 )
 from rogue.schemas.message import ConversationChunk
+from tqdm import tqdm
 
 path = Path.home() / "data" / "mobile" / "chunks_256.parquet"
 df = pd.read_parquet(path)

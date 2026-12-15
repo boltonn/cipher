@@ -2,7 +2,7 @@
 
 A reply carries its thread's history; when those earlier messages are in the dataset
 too, extracting from the quoted copies counts every name once per reply (the 13k
-"Diane Moyer" mentions). Those blocks are blanked char-for-char before extraction, so
+"Petra Vasko" mentions). Those blocks are blanked char-for-char before extraction, so
 offsets stay valid. A quoted message with no file of its own is the only copy and is
 always extracted.
 
@@ -149,7 +149,11 @@ class QuotedCopies:
 
     def mask(self, extracted: ExtractedText) -> str:
         """The text with covered quoted blocks blanked (newlines kept, so lines and offsets don't move)."""
-        content = extracted.content
-        for start, end in self.covered(extracted):
-            content = content[:start] + _NOT_NEWLINE.sub(" ", content[start:end]) + content[end:]
-        return content
+        return blank_spans(extracted.content, spans=self.covered(extracted))
+
+
+def blank_spans(content: str, *, spans: list[tuple[int, int]]) -> str:
+    """`content` with these `(start, end)` spans blanked char-for-char (newlines kept, so offsets don't move)."""
+    for start, end in spans:
+        content = content[:start] + _NOT_NEWLINE.sub(" ", content[start:end]) + content[end:]
+    return content

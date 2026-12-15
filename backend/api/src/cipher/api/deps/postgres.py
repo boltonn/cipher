@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Form
+from fastapi import Depends, Form
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
@@ -113,7 +113,7 @@ _RANKER_EXTENSION: dict[TextRanker, str] = {
 }
 
 
-async def init_db_from_settings():
+async def init_db_from_settings() -> None:
     """Create all tables and the extensions the running configuration needs.
 
     The core extensions are required. The one extra extension for the configured
@@ -428,11 +428,8 @@ def face_similarity_params_form(
 FaceSimilaritySearchFormParametersDep = Annotated[FaceSimilaritySearchParameters, Depends(face_similarity_params_form)]
 
 
-@asynccontextmanager
-async def postgres_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Lifespan context manager to initialize the Postgres database."""
-    await init_db_from_settings()
-    yield
+PostgresReadyDep = Annotated[None, Depends(init_db_from_settings, scope="lifespan")]
+"""Lifespan dependency: the database's extensions and tables exist before the first request."""
 
 
 __all__ = [
@@ -491,5 +488,5 @@ __all__ = [
     "TableMappingDatastoreDep",
     "TranslationDatastoreDep",
     "FaceSimilaritySearchFormParametersDep",
-    "postgres_lifespan",
+    "PostgresReadyDep",
 ]

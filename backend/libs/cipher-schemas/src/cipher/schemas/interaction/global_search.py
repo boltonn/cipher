@@ -100,7 +100,7 @@ class AssistCitation(BaseModel):
 class SearchSuggestion(BaseModel):
     """A narrower search the AI read out of the wording -- offered, never applied automatically."""
 
-    label: str = Field(description="What it would narrow to, e.g. `email · March 2026 · Diane Moyer`")
+    label: str = Field(description="What it would narrow to, e.g. `email · March 2026 · Petra Vasko`")
     request: SearchRequest
 
 

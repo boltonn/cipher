@@ -1,4 +1,5 @@
-from cipher.schemas.content.email import MailingList, split_relayed_name
+from cipher.schemas.content.email import MailingList, display_name_without_address, split_relayed_name
+from cipher.schemas.graph.ontology import EntityType, guess_actor_type
 
 
 def test_groups_io_list_post():
@@ -72,3 +73,16 @@ def test_distribution_list_addresses():
     assert not is_distribution_list_address("dlee@corp.com")
     assert not is_distribution_list_address("handle-dl@corp.com")
     assert not is_distribution_list_address("dl.ferris@att.net")  # a person: Dana L. Ferris
+
+
+def test_display_name_without_address():
+    assert display_name_without_address("gwexley04@gmail.com") is None
+    assert display_name_without_address("'<gwexley04@gmail.com>'") is None
+    assert display_name_without_address("Greg Wexley (gwexley04@gmail.com)") == "Greg Wexley"
+    assert display_name_without_address("Wexley, Greg [mailto:gwexley04@gmail.com]") == "Wexley, Greg"
+    assert display_name_without_address("Greg @ Corner Shop") == "Greg @ Corner Shop"
+
+
+def test_an_address_is_not_an_actor():
+    assert guess_actor_type("gwexley04@gmail.com") is None
+    assert guess_actor_type("Greg Wexley") == EntityType.PERSON

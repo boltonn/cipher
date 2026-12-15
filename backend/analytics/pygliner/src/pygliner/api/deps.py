@@ -1,7 +1,7 @@
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends
 from loguru import logger
 
 from cipher.schemas._base.common import ModelDevice
@@ -11,25 +11,12 @@ from pygliner.settings import Settings
 settings = Settings()
 
 
-@asynccontextmanager
-async def model_lifespan(app: FastAPI):
-    """FastAPI lifespan context manager: load the GLiNER2.5 checkpoint once."""
+async def pygliner_model() -> AsyncGenerator[GlinerModel]:
+    """Lifespan dependency: load the GLiNER2.5 checkpoint once at startup, unload it at shutdown."""
     model = GlinerModel(model_dir=settings.resolved_model_dir, device=settings.model_device or ModelDevice.CPU)
-    app.state.pygliner_model = model
-    yield
+    yield model
     model.unload()
-    del app.state.pygliner_model
     logger.info("🛑 App shutdown. Cleaning up pygliner model.")
 
 
-def get_pygliner_model(request: Request) -> GlinerModel:
-    """Dependency to get the model from app state.
-
-    Stored under `app.state.pygliner_model` -- a name distinct from other
-    analytics packages so multiple routers mounted on one app do not clobber
-    each other.
-    """
-    return request.app.state.pygliner_model
-
-
-PyglinerModelDep = Annotated[GlinerModel, Depends(get_pygliner_model)]
+PyglinerModelDep = Annotated[GlinerModel, Depends(pygliner_model, scope="lifespan")]

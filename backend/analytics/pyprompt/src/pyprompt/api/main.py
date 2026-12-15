@@ -7,7 +7,7 @@ from cipher.utils.fastapi.middleware import (
     python_exception_handler,
     validation_exception_handler,
 )
-from pyprompt.api.deps import PromptRunnerDep, runner_lifespan, settings
+from pyprompt.api.deps import PromptRunnerDep, settings
 from pyprompt.errors import PromptError
 from pyprompt.schemas import (
     CombinedExtraction,
@@ -36,7 +36,6 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
-    lifespan=runner_lifespan,
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)

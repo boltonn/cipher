@@ -32,6 +32,7 @@ import {
   ParkingCircle,
   Pill,
   Plane,
+  RadioTower,
   Scale,
   Shield,
   ShieldAlert,
@@ -66,6 +67,7 @@ const SOURCE_ICONS: Record<string, LucideIcon> = {
   nameMention: MapPinned,
   geocoded: MapPin,
   deviceGps: Navigation,
+  cellTower: RadioTower,
 };
 
 const SOURCE_COLORS: Record<string, string> = {
@@ -74,6 +76,7 @@ const SOURCE_COLORS: Record<string, string> = {
   nameMention: "#7048e8", // violet
   geocoded: "#0c8599", // teal
   deviceGps: "#2f9e44", // green
+  cellTower: "#c2255c", // pink
 };
 
 // Gazetteer levels (`city` ... `country`) come from `resolve-locations`; the POI
@@ -174,32 +177,28 @@ const SOURCE_LABELS: Record<string, string> = {
   exif: "Photo EXIF",
   geocoded: "Geocoded address",
   deviceGps: "Device GPS",
+  cellTower: "Cell tower",
 };
 
-function key(value: string | null | undefined): string | null {
-  return value ? value.toLowerCase() : null;
+/** Look up a value: sources are an enum, camelCase on the wire as the tables are keyed; categories are free text. */
+function lookup<T>(field: Field, sources: Record<string, T>, categories: Record<string, T>, value: string) {
+  return field === "source" ? sources[value] : categories[value.toLowerCase()];
 }
 
 /** Icon for a `source` / `category` value. Falls back to a generic pin. */
 export function iconFor(field: Field, value: string | null | undefined): LucideIcon {
-  const k = key(value);
-  if (!k) return MapPin;
-  const table = field === "source" ? SOURCE_ICONS : CATEGORY_ICONS;
-  return table[k] ?? MapPin;
+  return (value && lookup(field, SOURCE_ICONS, CATEGORY_ICONS, value)) || MapPin;
 }
 
 /** Display label for a `source` / `category` value. */
 export function labelFor(field: Field, value: string): string {
-  const label = field === "source" ? SOURCE_LABELS[value.toLowerCase()] : undefined;
+  const label = field === "source" ? SOURCE_LABELS[value] : undefined;
   return label ?? humanize(value).replace(/^\w/, (c) => c.toUpperCase());
 }
 
 /** Fixed display colour for a `source` / `category` value. */
 export function colorFor(field: Field, value: string | null | undefined): string {
-  const k = key(value);
-  if (!k) return FALLBACK_COLOR;
-  const table = field === "source" ? SOURCE_COLORS : CATEGORY_COLORS;
-  return table[k] ?? FALLBACK_COLOR;
+  return (value && lookup(field, SOURCE_COLORS, CATEGORY_COLORS, value)) || FALLBACK_COLOR;
 }
 
 /**

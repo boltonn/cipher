@@ -57,7 +57,7 @@ def test_the_senders_own_address_is_not_new():
 def test_no_cue_no_candidate():
     """A note with no farewell, no sender name and no NER hits is never sent to the model."""
     body = "Stop being a narcissist.\nYou've had over 3 months.\n"
-    assert find_candidate(body, sender_name="Diane Moyer", sender_address="diane.k.moyer@gmail.com") is None
+    assert find_candidate(body, sender_name="Petra Vasko", sender_address="petra.k.vasko@gmail.com") is None
 
 
 def test_ner_person_and_org_are_a_signer_and_a_payload():

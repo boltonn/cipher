@@ -115,3 +115,7 @@ None.
   mapping lost `search.category`, and old indexes that dynamically mapped `search.detail` reject pre-1970 dates.
 - Hierarchy scoping follows the units' datasets, never the edge's (older manual edges have empty `dataset_ids`).
 - Putting a unit under a new parent replaces its old one; nothing asks first.
+- Name suggestions (`/organizations/{id}/name-suggestions`): `base/name_suggestion.rows_for_units()` drops
+  rows outside the organization's units right after the guesses are read, before the per-row lookups
+  (Postgres and Elasticsearch both use it); `assemble_suggestions` still filters exactly. Unresolved-mention
+  counts come from `name_group.mention_count`, not a `count(*)` over `mention` (2.5-60 s -> 0.4 s on enron).
