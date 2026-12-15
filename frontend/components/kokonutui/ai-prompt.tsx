@@ -204,7 +204,8 @@ function carryEffort(from: PromptModel | undefined, to: PromptModel, effort: str
 }
 
 // Decorative: the icon sits next to the model name, which carries the label.
-const CLAUDE_ICON = (
+// CIPHER: exported so the sidebar model switcher shows the same mark.
+export const CLAUDE_ICON = (
   <svg
     aria-hidden="true"
     fill="#D57156"

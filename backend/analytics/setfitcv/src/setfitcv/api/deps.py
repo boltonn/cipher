@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from io import BytesIO
 from pathlib import Path
@@ -33,24 +34,26 @@ class AsyncImageEmbeddingModel:
         max_batch_size=settings.max_batch_size,
         batch_wait_timeout_s=settings.batch_timeout,
     )
-    async def _handle_image_batch(self, tensor_list: list[torch.Tensor]):
+    def _handle_image_batch(self, tensor_list: list[torch.Tensor]) -> list[list[float]]:
         # Concatenate individual [1, 3, 224, 224] tensors into one [N, 3, 224, 224]
-        batched_tensors = torch.cat(tensor_list, dim=0)
-        return self._model.embed_imgs_batch(batched_tensors)
+        return self._model.embed_imgs_batch(torch.cat(tensor_list, dim=0))
 
     @batch(
         max_batch_size=settings.max_batch_size,
         batch_wait_timeout_s=settings.batch_timeout,
     )
-    async def _handle_text_batch(self, tensor_list: list[torch.Tensor]):
-        batched_tensors = torch.cat(tensor_list, dim=0)
+    def _handle_text_batch(self, tensor_list: list[torch.Tensor]) -> list[list[float]]:
+        # Right-pad [1, L] token ids of differing lengths; CLIP's causal mask and EOS pooling ignore the padding
+        batched_tensors = torch.nn.utils.rnn.pad_sequence(
+            [tensor[0] for tensor in tensor_list], batch_first=True, padding_value=self._model.tokenizer.pad_token_id
+        )
         return self._model.embed_txt_batch(batched_tensors)
 
     @batch(
         max_batch_size=settings.max_batch_size,
         batch_wait_timeout_s=settings.batch_timeout,
     )
-    async def _handle_image_score_batch(self, tensor_list: list[torch.Tensor]):
+    def _handle_image_score_batch(self, tensor_list: list[torch.Tensor]) -> list[tuple[list[float], dict[str, float]]]:
         if self.heads is None:
             raise ValueError("No tag heads loaded (set IMAGE_HEADS_DIR)")
         embeddings, scores = self._model.embed_and_score_imgs_batch(torch.cat(tensor_list, dim=0), self.heads)
@@ -60,8 +63,7 @@ class AsyncImageEmbeddingModel:
         """The image embedding plus every tag head's score, from one batched GPU pass."""
         if self.heads is None:
             raise ValueError("No tag heads loaded (set IMAGE_HEADS_DIR)")
-        img = ImageOps.exif_transpose(Image.open(BytesIO(image_bytes)).convert("RGB"))
-        return await self._handle_image_score_batch(self._model.preprocess_imgs([img]))
+        return await self._handle_image_score_batch(await asyncio.to_thread(self._pixels, image_bytes))
 
     def classify_embeddings(self, embeddings: list[list[float]]) -> list[dict[str, float]]:
         """Score stored embeddings with the tag heads (CPU; no image needed)."""
@@ -69,26 +71,22 @@ class AsyncImageEmbeddingModel:
             raise ValueError("No tag heads loaded (set IMAGE_HEADS_DIR)")
         return self.heads.as_dicts(self.heads.score(np.asarray(embeddings, dtype=np.float32)))
 
-    async def infer_image(self, image_bytes: bytes) -> list[float]:
-        """Infer the image embedding for a single image byte input."""
-        # 1. CPU-bound Preprocessing (Immediate)
-        img = Image.open(BytesIO(image_bytes)).convert("RGB")
-        img = ImageOps.exif_transpose(img)
-        # Returns tensor of shape [1, 3, 224, 224]
-        processed_tensor = self._model.preprocess_imgs([img])
+    def _pixels(self, image_bytes: bytes) -> torch.Tensor:
+        """Worker thread: decode, apply EXIF orientation, and preprocess to a [1, 3, 224, 224] tensor."""
+        image = ImageOps.exif_transpose(Image.open(BytesIO(image_bytes)).convert("RGB"))
+        return self._model.preprocess_imgs([image])
 
-        # 2. Queue for GPU Batching
-        embedding = await self._handle_image_batch(processed_tensor)
-        return embedding
+    async def infer_image(self, image_bytes: bytes) -> list[float]:
+        """Embed one image: preprocessed in a worker thread, then batched with other callers for the model."""
+        return await self._handle_image_batch(await asyncio.to_thread(self._pixels, image_bytes))
 
     async def infer_text(self, text: str) -> list[float]:
-        """Infer the text embedding for a single text input."""
-        # 1. CPU-bound Tokenization
-        processed_tensor = self._model.preprocess_txt([text])["input_ids"]
+        """Embed one text, batched with other callers for the model.
 
-        # 2. Queue for GPU Batching
-        embedding = await self._handle_text_batch(processed_tensor)
-        return embedding
+        Tokenized on the event loop: CLIP text stops at 77 tokens (~0.1 ms), less than a hop to a worker thread,
+        and only the loop uses this tokenizer, so it is never shared across threads.
+        """
+        return await self._handle_text_batch(self._model.preprocess_txt([text])["input_ids"])
 
 
 async def image_embedding_model() -> AsyncGenerator[AsyncImageEmbeddingModel]:

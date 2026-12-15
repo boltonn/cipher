@@ -79,7 +79,7 @@ def chat_config() -> AgentConfig:
     local_model = settings.llm.model if settings.llm.provider == LLMProvider.LOCAL else None
     models += [
         m.model_copy(update={"has_key": True})
-        if local_model is None
+        if local_model is None or m.id == f"local:{local_model}"
         else ModelOption(
             id=f"local:{local_model}",
             provider=LLMProvider.LOCAL,

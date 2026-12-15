@@ -6,28 +6,19 @@ import AIPrompt, { type PromptModel } from "@/components/kokonutui/ai-prompt";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DatasetMultiSelectCombobox } from "@/features/datasets/components/dataset-multi-select-combobox";
 import { DatasetUploadDialog } from "@/features/datasets/components/dataset-upload-dialog";
-import { ChatGptIcon, GoogleGeminiIcon, LaptopIcon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatStatus, UIMessage } from "ai";
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useAgentConfig } from "../api";
 import { useChatStore } from "../hooks/use-chat-store";
 import { useModelOptions } from "../hooks/use-model-options";
+import { providerIcon } from "../lib/model-icons";
 import { ATTACHMENT_ACCEPT, attachmentKey, toFileParts } from "../lib/attachments";
 import type { AttachmentReading } from "../types";
 import { AttachmentIcon, AttachmentReadingLine } from "./attachment-reading";
 import { ApiKeyPopover } from "./api-key-popover";
 import { AutonomyToggle } from "./autonomy-toggle";
-
-/** Provider marks for the model menu. Claude models get Kokonut's own Claude mark. */
-const PROVIDER_ICONS: Record<string, IconSvgElement> = {
-  openai: ChatGptIcon,
-  google: GoogleGeminiIcon,
-  local: LaptopIcon,
-};
 
 const toolButton =
   "flex size-8 shrink-0 items-center justify-center rounded-full text-foreground/70 transition-colors duration-150 hover:bg-foreground/5 hover:text-foreground";
@@ -57,21 +48,16 @@ export function ChatInput({
 }: ChatInputProps) {
   const storedModel = useChatStore((state) => state.model);
   const setModel = useChatStore((state) => state.setModel);
-  const { options, effectiveModel } = useModelOptions();
-  const { data: agentConfig } = useAgentConfig();
+  const { options, effectiveModel, describe } = useModelOptions();
   const model = effectiveModel(storedModel);
   const queryClient = useQueryClient();
   const [datasetFiles, setDatasetFiles] = useState<File[] | null>(null);
   const readingOf = (file: File) => queryClient.getQueryData<AttachmentReading>(attachmentKey(file, model));
 
-  const describe = (id: string, provider: string) => {
-    if (provider === "local") return "Runs on this machine";
-    return agentConfig?.models.find((m) => m.id === id)?.hasKey ? "Uses the server's key" : "Needs an API key";
-  };
   const models: PromptModel[] = options.map((option) => ({
     name: option.label,
-    description: describe(option.id, option.provider),
-    icon: PROVIDER_ICONS[option.provider] && <HugeiconsIcon icon={PROVIDER_ICONS[option.provider]} />,
+    description: describe(option),
+    icon: providerIcon(option.provider),
   }));
   const idFor = (name: string) => options.find((option) => option.label === name)?.id;
 

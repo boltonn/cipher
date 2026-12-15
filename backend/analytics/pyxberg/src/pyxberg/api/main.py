@@ -60,13 +60,12 @@ async def info() -> ServiceInfo:
 @app.post("/extract", response_model_exclude_none=True)
 async def extract(file: UploadFile, options: Annotated[ExtractRequest, Depends()]) -> ExtractResponse:
     """Extract text, tables, and structure from an uploaded document."""
-    from kreuzberg import ExtractionConfig, OcrConfig, extract_bytes
+    from kreuzberg import OcrConfig, extract_bytes
+
+    from pyxberg.config import extraction_config
 
     data = await file.read()
-    config = ExtractionConfig(
-        disable_ocr=options.disable_ocr,  # ty: ignore[unknown-argument] -- kreuzberg 4.9.9 stub omits it; the binding takes it
-        ocr=OcrConfig(language=options.ocr_language),
-    )
+    config = extraction_config(disable_ocr=options.disable_ocr, ocr=OcrConfig(language=options.ocr_language))
     result = await extract_bytes(data, mime_type=file.content_type or "application/octet-stream", config=config)
     return ExtractResponse(
         content=result.content,

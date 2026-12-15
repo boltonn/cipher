@@ -4,12 +4,23 @@ import json
 import statistics
 from pathlib import Path
 from time import perf_counter
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 import typer
 from loguru import logger
 
 app = typer.Typer(help="Extract text, tables, and structure from a local file using xberg.")
+
+
+class BenchmarkRow(TypedDict):
+    """One file's extraction timing in a `benchmark` report."""
+
+    path: str
+    size_bytes: int
+    extraction_ms: float
+    content_length: int | None
+    page_count: int | None
+    error: str | None
 
 
 @app.command("extract")
@@ -20,9 +31,11 @@ def extract(
     show_tables: Annotated[bool, typer.Option(help="Print extracted tables as markdown")] = False,
 ):
     """Extract a single file and print its content, metadata, and table/language/page summary."""
-    from kreuzberg import ExtractionConfig, OcrConfig, extract_file_sync
+    from kreuzberg import OcrConfig, extract_file_sync
 
-    config = ExtractionConfig(disable_ocr=disable_ocr, ocr=OcrConfig(language=ocr_language))
+    from pyxberg.config import extraction_config
+
+    config = extraction_config(disable_ocr=disable_ocr, ocr=OcrConfig(language=ocr_language))
     result = extract_file_sync(str(path), config=config)
 
     typer.echo(result.content)
@@ -51,14 +64,16 @@ def benchmark(
     real numbers on hand for this codebase's own files if/when comparing
     against another extractor (e.g. unstructured.io) later.
     """
-    from kreuzberg import ExtractionConfig, OcrConfig, extract_file_sync
+    from kreuzberg import OcrConfig, extract_file_sync
 
-    config = ExtractionConfig(disable_ocr=disable_ocr, ocr=OcrConfig(language=ocr_language))
+    from pyxberg.config import extraction_config
+
+    config = extraction_config(disable_ocr=disable_ocr, ocr=OcrConfig(language=ocr_language))
     paths = [p for p in sorted(directory.glob(glob)) if p.is_file()]
     if not paths:
         raise typer.BadParameter(f"No files found under {directory} matching {glob!r}")
 
-    rows = []
+    rows: list[BenchmarkRow] = []
     for path in paths:
         size_bytes = path.stat().st_size
         start = perf_counter()

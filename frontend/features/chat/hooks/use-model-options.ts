@@ -12,5 +12,9 @@ export function useModelOptions() {
   const labelFor = (modelId: string) => options.find((m) => m.id === modelId)?.label ?? modelId;
   const effectiveModel = (modelId: string) =>
     agentConfig && !options.some((m) => m.id === modelId) ? agentConfig.defaultModelId : modelId;
-  return { options, labelFor, effectiveModel };
+  const describe = (option: ModelOption) => {
+    if (option.provider === "local") return "Runs on this machine";
+    return agentConfig?.models.find((m) => m.id === option.id)?.hasKey ? "Uses the server's key" : "Needs an API key";
+  };
+  return { options, labelFor, effectiveModel, describe };
 }

@@ -57,13 +57,17 @@ def _family_name(surname: str | None) -> str:
 
 async def _people(session: AsyncSession, dataset_id: str) -> list[tuple[str, str]]:
     """`(entity_id, name)` for the dataset's people, including verified people mentioned in it."""
-    mentioned = select(MentionTable.entity_id).where(
-        MentionTable.dataset_id == dataset_id, MentionTable.entity_id.is_not(None)
+    # EXISTS, not IN: inside the OR, Postgres can't hash an IN list and compared every person with every
+    # mention (146k x 483k on rag, hours); EXISTS is one index lookup per person (under a second)
+    mentioned = (
+        select(MentionTable.id)
+        .where(MentionTable.dataset_id == dataset_id, MentionTable.entity_id == EntityTable.id)
+        .exists()
     )
     rows = await session.execute(
         select(EntityTable.id, EntityTable.display_name).where(
             EntityTable.entity_type == EntityType.PERSON,
-            or_(EntityTable.dataset_id == dataset_id, EntityTable.id.in_(mentioned.scalar_subquery())),
+            or_(EntityTable.dataset_id == dataset_id, mentioned),
         )
     )
     return [(r.id, r.display_name) for r in rows]

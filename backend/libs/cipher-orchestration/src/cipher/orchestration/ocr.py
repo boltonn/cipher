@@ -208,10 +208,11 @@ def _locate_blocks(blocks: list[PageBlock], text: str, offset: int) -> list[Page
 
 def _native_page_texts(path: Path) -> dict[int, str]:
     """Per-page text from xberg itself, for the pages of a mixed PDF that weren't OCR'd."""
-    from kreuzberg import ExtractionConfig, PageConfig, extract_file_sync
+    from kreuzberg import PageConfig, extract_file_sync
+    from pyxberg.config import extraction_config
 
     result = extract_file_sync(
-        str(path), config=ExtractionConfig(disable_ocr=True, pages=PageConfig(extract_pages=True))
+        str(path), config=extraction_config(disable_ocr=True, pages=PageConfig(extract_pages=True))
     )
     return {page["page_number"]: page["content"] or "" for page in result.pages or []}
 

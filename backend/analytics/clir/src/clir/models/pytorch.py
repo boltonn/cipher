@@ -87,6 +87,8 @@ class TextEmbeddingPytorchModel(Model):
             dtype=dtype,
             attn_implementation=attn_impl,
         ).to(self.device)
+        self.model.eval()
+        self._active_task: str | None = None
 
         self.tokenizer: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(
             model_dir, use_fast=True, local_files_only=True, trust_remote_code=True
@@ -157,6 +159,18 @@ class TextEmbeddingPytorchModel(Model):
             "attention_mask": attention_mask,
         }
 
+    def collate(self, sequences: list[list[int]]) -> dict[str, torch.Tensor]:
+        """Right-pad token id lists into one batch (pinned on CUDA so the copy to the GPU doesn't block)."""
+        pad_id = self.tokenizer.pad_token_id if self.tokenizer.pad_token_id is not None else 0
+        input_ids = torch.full((len(sequences), max(map(len, sequences))), pad_id, dtype=torch.long)
+        attention_mask = torch.zeros_like(input_ids)
+        for row, ids in enumerate(sequences):
+            input_ids[row, : len(ids)] = torch.tensor(ids, dtype=torch.long)
+            attention_mask[row, : len(ids)] = 1
+        if self.device == ModelDevice.CUDA:
+            return {"input_ids": input_ids.pin_memory(), "attention_mask": attention_mask.pin_memory()}
+        return {"input_ids": input_ids, "attention_mask": attention_mask}
+
     def infer(
         self,
         inputs: dict[str, torch.Tensor],
@@ -164,14 +178,13 @@ class TextEmbeddingPytorchModel(Model):
         truncate_dim: int | None = None,
     ) -> np.ndarray:
         """Run the model forward pass and return embeddings. Expects preprocessed inputs."""
-        device_inputs = {k: v.to(self.device) for k, v in inputs.items()}
+        device_inputs = {k: v.to(self.device, non_blocking=True) for k, v in inputs.items()}
 
-        # CRITICAL: This is the Jina v5 way of handling 'tasks'
-        # It swaps the underlying LoRA weights for the specific batch
-        if hasattr(self.model, "set_adapter"):
+        # Jina v5 tasks are LoRA adapters; switching costs ~20 ms, so only on a change of task
+        if task != self._active_task and hasattr(self.model, "set_adapter"):
             self.model.set_adapter([task])
+            self._active_task = task
 
-        self.model.eval()
         with torch.inference_mode():
             outputs = self.model(**device_inputs)
             hidden = outputs.last_hidden_state

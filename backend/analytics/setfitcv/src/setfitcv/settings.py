@@ -16,10 +16,13 @@ class Settings(BaseServiceSettings):
         alias="IMAGE_EMBEDDING_MODEL_DIR",
     )
     max_batch_size: int = Field(
-        default=1, description="Maximum batch size for batching", alias="IMAGE_EMBEDDING_MAX_BATCH_SIZE"
+        default=32, description="Most requests per model call", ge=1, alias="IMAGE_EMBEDDING_MAX_BATCH_SIZE"
     )
     batch_timeout: float = Field(
-        default=0, description="Timeout for batching in seconds", alias="IMAGE_EMBEDDING_BATCH_TIMEOUT"
+        default=0,
+        description="Seconds a request may wait for others to batch with (0: only those already queued)",
+        ge=0,
+        alias="IMAGE_EMBEDDING_BATCH_TIMEOUT",
     )
     device: ModelDevice | None = Field(
         default=None, description="Device to use for the model", alias="IMAGE_EMBEDDING_MODEL_DEVICE"
@@ -33,4 +36,4 @@ class Settings(BaseServiceSettings):
         alias="IMAGE_CLASSIFY",
     )
 
-    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=[])
+    model_config = SettingsConfigDict(env_file=".env", protected_namespaces=())

@@ -1,7 +1,7 @@
 "use client";
 
 import { SidebarAdminLauncher } from "@/components/sidebar-admin-launcher";
-import { SidebarModelSwitcher } from "@/components/sidebar-model-switcher";
+import { SidebarAccountMenu } from "@/components/sidebar-account-menu";
 import {
   Sidebar,
   SidebarContent,
@@ -21,8 +21,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { useIsAdmin, useMe } from "@/features/users/hooks/use-me";
-import { getInitials } from "@/features/users/utils";
+import { useIsAdmin } from "@/features/users/hooks/use-me";
 import { NAV, type NavItem } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { ChevronRight } from "lucide-react";
@@ -93,9 +92,9 @@ function MenuItem({ item, pathname }: { item: NavigationItem; pathname: string }
             onClick={() => setOpen((value) => !value)}
             aria-label={open ? `Collapse ${item.title}` : `Expand ${item.title}`}
             aria-expanded={open}
-            className="top-2"
+            className="top-2.5 right-2 size-4 text-muted-foreground hover:bg-transparent hover:text-foreground [&>svg]:size-3.5"
           >
-            <ChevronRight className={cn("transition-transform", open && "rotate-90")} />
+            <ChevronRight className={cn("transition-transform duration-200", open && "rotate-90")} />
           </SidebarMenuAction>
           {open && (
             <SidebarMenuSub>
@@ -140,7 +139,6 @@ const separatorClassName =
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { data: user, isLoading } = useMe();
   const isAdmin = useIsAdmin();
 
   return (
@@ -201,16 +199,7 @@ export function AppSidebar() {
           </Fragment>
         ))}
 
-        {/* Model (quick switcher, mirrors chat's model store) */}
-        <SidebarGroup className="mt-auto">
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarModelSwitcher />
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator className={separatorClassName} />
+        <SidebarSeparator className={cn(separatorClassName, "mt-auto")} />
 
         {/* Config & Help */}
         <SidebarGroup>
@@ -225,30 +214,8 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
-      {/* Footer */}
-      <SidebarFooter className="border-t border-border px-4 py-3 group-data-[collapsible=icon]:px-2">
-        <div className="flex items-center gap-3 group-data-[collapsible=icon]:justify-center">
-          {isLoading ? (
-            <div className="h-8 w-8 rounded-full bg-muted animate-pulse shrink-0" />
-          ) : (
-            <div className="h-8 w-8 rounded-full bg-linear-to-br from-primary to-purple-600 flex items-center justify-center text-xs font-semibold text-white shrink-0">
-              {getInitials(user?.name)}
-            </div>
-          )}
-          <div className="flex flex-col flex-1 min-w-0 group-data-[collapsible=icon]:hidden">
-            {isLoading ? (
-              <>
-                <div className="h-3 w-20 bg-muted animate-pulse rounded mb-1" />
-                <div className="h-2 w-24 bg-muted animate-pulse rounded" />
-              </>
-            ) : (
-              <>
-                <span className="text-sm font-medium text-foreground truncate">{user?.name || "Unknown User"}</span>
-                <span className="text-xs text-muted-foreground truncate">{user?.email || "No email linked"}</span>
-              </>
-            )}
-          </div>
-        </div>
+      <SidebarFooter className="border-t border-border p-2">
+        <SidebarAccountMenu />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

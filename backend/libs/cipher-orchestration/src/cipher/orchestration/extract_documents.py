@@ -297,23 +297,27 @@ def _run_batch(
             easyocr_kwargs = {"languages": ocr.languages}
             if ocr.model_dir:
                 easyocr_kwargs["model_storage_directory"] = str(ocr.model_dir)
-    base = {
-        "chunking": chunking,
-        "include_document_structure": True,
-        "pdf_options": PdfConfig(hierarchy=HierarchyConfig(include_bbox=True)),
-        "max_concurrent_extractions": max_concurrent_extractions,
-        # per-page output is what `_image_pages` reads, and xberg silently ignores
-        # `force_ocr_pages` without it
-        "pages": PageConfig(extract_pages=True),
-    }
-    results = _extract_batch(paths, ExtractionConfig(**base))
+
+    def config(ocr_config: OcrConfig | None = None) -> ExtractionConfig:
+        return ExtractionConfig(
+            chunking=chunking,
+            include_document_structure=True,
+            pdf_options=PdfConfig(hierarchy=HierarchyConfig(include_bbox=True)),
+            max_concurrent_extractions=max_concurrent_extractions,
+            # per-page output is what `_image_pages` reads, and xberg silently ignores
+            # `force_ocr_pages` without it
+            pages=PageConfig(extract_pages=True),
+            ocr=ocr_config,
+        )
+
+    results = _extract_batch(paths, config())
     image_pages = [_image_pages(result) for result in results]
 
     to_ocr = [i for i, pages in enumerate(image_pages) if pages] if use_ocr else []
     if to_ocr:
         ocr_results = _extract_batch(
             [paths[i] for i in to_ocr],
-            ExtractionConfig(**base, ocr=ocr_config),
+            config(ocr_config),
             file_configs=[FileExtractionConfig(force_ocr_pages=image_pages[i]) for i in to_ocr],
             easyocr_kwargs=easyocr_kwargs,
         )

@@ -72,6 +72,10 @@ Bugs fixed on the way (port them too):
 - `routes/organizations.py`: a skipped sub-unit is `SubUnitSkipped(entity_id=...)` (was `organization_id=`, a 500).
 - `routes/files.py` filetype correction: `mime_type` falls back to `application/octet-stream` (column is NOT NULL).
 - `clir/api/deps.py`: `AsyncTextEmbeddingModel.infer(task="retrieval")` by default (was None).
+- `pyxberg/config.py` (new) `extraction_config(*, disable_ocr, ocr, pages)`: sets `disable_ocr` on the built
+  `ExtractionConfig`, since kreuzberg's stub (4.9.9-4.10.4) leaves it out of `__init__` and `ocr=None` still
+  runs OCR. Used by pyxberg's API and CLI and `cipher.orchestration.ocr`; `extract_documents.py` builds its
+  configs with keyword arguments in place of an untyped dict.
 
 Scripts: `scripts/benchmarks/eval_agent.py`, `eval_agent_routing.py`, `seed_entities_demo.py` import
 `get_session` from `cipher.api.deps.connections`; `eval_agent.py` passes `stores=Datastores()`.
