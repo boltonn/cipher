@@ -10,7 +10,7 @@ If the target lacks one of these, the proposal's numbers or steps don't hold:
 | Relies on | Where here |
 |---|---|
 | Measured step rates | `enrichment_run` table + `run_recorder.record_run`, `cipher rates` / `cipher estimate` (`schemas/ingestion/estimation.py`) |
-| Per-step container images | uv extras per stage in `pipelines/cipher-orchestration/pyproject.toml` (`ensure_stage_env` today) |
+| Per-step container images | uv extras per stage in `libs/cipher-orchestration/pyproject.toml` (`ensure_stage_env` today) |
 | Read models on Elasticsearch | the datastore registry (`DATASTORE__*`), every repository implemented on ES |
 | Access in every store | `dataset_ids` + Postgres row-level security (docs/access-control.md) |
 | OCR on CPU | `pyocr` Indra engine (`cipher ocr --engine indra`) |

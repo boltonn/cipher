@@ -4,11 +4,13 @@
 
 ## What it adds
 No user-visible change. Startup resources (Postgres init, the Elasticsearch client, the datastore
-registry and Neo4j, the text/image/face models, and each analytic service's model) are now FastAPI
+registry and Neo4j, the text/image/face models, and each analytic service's model) are FastAPI
 lifespan dependencies, `Depends(fn, scope="lifespan")`, instead of `@asynccontextmanager` lifespans
-that stored things on `app.state`. FastAPI builds each one once at startup, in dependency order, and
-hands it to routes through the same `*Dep` aliases. Route guards in `dependencies=[...]` lists are
-`Annotated` aliases now (`AdminUserDep`, `FaceAccessDep`, `MentionDep`, `OwnCommentDep`, `DatasetAccessDep`).
+that stored things on `app.state` or in module globals. FastAPI builds each one once at startup, in
+dependency order, and hands it to routes through `*Dep` aliases. Each repository dependency gets its
+session from `SessionDep`. Route guards in `dependencies=[...]` lists are `Annotated` aliases
+(`AdminUserDep`, `FaceAccessDep`, `MentionDep`, `OwnCommentDep`, `DatasetAccessDep`). The API serves its
+routes, docs and static files under an `/api` router prefix instead of the deprecated `root_path`.
 
 ## Requires in the target
 FastAPI ≥ 0.168 (lifespan dependencies came in 0.166, `Annotated` items in `dependencies=` in 0.167).
@@ -26,29 +28,53 @@ pygliner, pyprompt), the `model_lifespan(app)` / `runner_lifespan(app)` context 
 `get_*(request)` getter that read `request.app.state.<name>` are gone. In their place is one function
 that yields (or returns) the model, plus the `*Dep` alias pointing at it with `scope="lifespan"`:
 `text_embedding_model`, `image_embedding_model`, `face_model`, `filetyper_model`, `nerd_model`,
-`pygliner_model`, `prompt_runner`. Each `api/main.py` drops `lifespan=` and the import.
+`pygliner_model`, `prompt_runner`. Each `api/main.py` drops `lifespan=` and passes its handlers as
+`FastAPI(exception_handlers={...})` (typed) instead of `app.add_exception_handler(...)`.
 
 API:
+- `deps/connections.py` (new, copy whole): `Datastores` (ES client + Neo4j driver), the engine
+  (`get_async_engine_from_settings`), `init_db_from_settings` + `PostgresReadyDep`, the projecting
+  session (`projected_session`, `get_session(stores)` for startup/background tasks/scripts), the
+  `datastores` lifespan dependency + `DatastoresDep`, and `SessionDep` (`Depends(new_session, use_cache=False)`:
+  every repository still gets a session of its own).
 - `deps/elasticsearch.py`: `elasticsearch_lifespan` → `elasticsearch_client()` lifespan dependency
   (yields the client, or None when no repository uses Elasticsearch) + `ElasticsearchClientDep`.
   `get_message_repository` takes the client and raises 503 when it is None.
-- `deps/postgres.py`: `postgres_lifespan` → `PostgresReadyDep` (lifespan dependency on `init_db_from_settings`).
-- `deps/datastores.py`: `datastores_lifespan(app)` → `datastores(es_client, _postgres)` lifespan
-  dependency + `DatastoresReadyDep`. `chunk_retrieval_repository(session, es_client=...)` takes the
-  client instead of `request_app`. `repository_dependency` and `get_chunk_retrieval_repository` take
-  `ElasticsearchClientDep` instead of `Request`. The module keeps `_es_client` / `_neo4j_driver`, set
-  by the lifespan dependency, for code that builds sessions and graph repositories outside request
-  injection (the write-through commit, `graph_repository`).
-- `main.py`: the combined `lifespan` is gone. The app takes `dependencies=[DatastoresReadyDep]`, and
-  `SCOPED = [DatasetAccessDep]`.
+- `deps/postgres.py`: the engine, `get_session`, `init_db_from_settings` and `postgres_lifespan` moved
+  to `connections.py`. Each `get_*_repository()` is `async def get_x(session: SessionDep) -> Repo`.
+  `get_graph_repository` also takes `DatastoresDep`.
+- `deps/datastores.py`: no module globals and no lifespan. `graph_repository(session, *, stores)` and
+  `chunk_retrieval_repository(session, *, stores)` take the `Datastores`. `repository_dependency`,
+  `get_graph_repository` and `get_chunk_retrieval_repository` take `SessionDep` + `DatastoresDep`.
+- `deps/access.py` (`get_dataset_access`), `deps/authentication.py` (`get_current_user`),
+  `routes/enrichments.py` (`run_enrichment` → background task): take `DatastoresDep` and open
+  `get_session(stores)` where they used a bare `get_session()`.
+- `main.py`: no combined `lifespan`, no `root_path`. `API_PREFIX = "/api"`; every router is included
+  into `api = APIRouter(prefix=API_PREFIX)` (health/info too), then `app.include_router(api)`. Docs
+  URLs (`docs_url`, `redoc_url`, `openapi_url`, `swagger_ui_oauth2_redirect_url`, `static_url`) and the
+  `assets` mount carry the prefix. The app takes `dependencies=[DatastoresDep]`, `SCOPED = [DatasetAccessDep]`.
+  The `/logo.png` route is gone (the file never existed; it returned 500).
 - `routes/faces.py`, `images.py`, `messages.py`: no `lifespan=` on the router. The model loads because
   a route asks for its `*Dep`.
 - `routes/chat.py`: `face_model: FaceModelDep` instead of `getattr(request.app.state, "face_model", None)`.
+- `routes/files.py` (`PUT /files/{id}/text`): `correct_text` gets one `SessionDep` session and a chunk
+  store built on it, instead of `chunk_datastore.session` (Postgres-only).
 - `deps/authentication.py`: `AdminOnly` removed. Use `dependencies=[AdminUserDep]` (files, datasets, admin).
 - `routes/faces.py`: `FaceAccess` → `FaceAccessDep = Annotated[None, Depends(require_face)]`.
 - `routes/mentions.py`: `dependencies=[MentionDep]`. `routes/comments.py`: `OwnCommentDep`.
+- `routes/{entities,events,mentions,mention_relationships,organizations}.py`: `**_BY_ALIAS` removed
+  (`response_model_by_alias` already defaults to True).
 
-Scripts: `scripts/benchmarks/eval_agent.py` calls `chunk_retrieval_repository(session, es_client=None)`.
+Bugs fixed on the way (port them too):
+- `base/retrieval.py` + Elasticsearch `chunk_retrieval.py`: `delete_by_dataset_id` is on the interface
+  and the Elasticsearch store (dataset delete crashed on that backend).
+- `base/entity.py`: `search_by_name` declares `exclude_selectors` (both stores already took it).
+- `routes/organizations.py`: a skipped sub-unit is `SubUnitSkipped(entity_id=...)` (was `organization_id=`, a 500).
+- `routes/files.py` filetype correction: `mime_type` falls back to `application/octet-stream` (column is NOT NULL).
+- `clir/api/deps.py`: `AsyncTextEmbeddingModel.infer(task="retrieval")` by default (was None).
+
+Scripts: `scripts/benchmarks/eval_agent.py`, `eval_agent_routing.py`, `seed_entities_demo.py` import
+`get_session` from `cipher.api.deps.connections`; `eval_agent.py` passes `stores=Datastores()`.
 
 ## Config, services, dependencies
 Only the FastAPI floor. Never run `uv sync --all-packages` on a mixed CPU/GPU env. Relock with `uv lock
@@ -57,24 +83,30 @@ Only the FastAPI floor. Never run `uv sync --all-packages` on a mixed CPU/GPU en
 ## Order
 1. Raise the FastAPI floor, relock, install.
 2. Port the analytic `deps.py` + `main.py` files (each service still runs standalone).
-3. Port `deps/elasticsearch.py`, `deps/postgres.py`, `deps/datastores.py`, then `main.py` and the routers.
+3. Add `deps/connections.py`; port `deps/elasticsearch.py`, `deps/postgres.py`, `deps/datastores.py`,
+   `deps/access.py`, `deps/authentication.py`, then `main.py` and the routers.
 4. Swap the `dependencies=[...]` guards to their aliases.
 
 ## Check it works
-- `cipher-serve` log at startup: `datastore postgres: ...`, then `✅ Text embedding model loaded.`,
-  `✅ Image embedding model loaded.`, `✅ InsightFace model loaded.` (once each), then `Application startup complete.`
+- `cipher-serve` log at startup: no `root_path` deprecation warning; `datastore postgres: ...`, then
+  `✅ Text embedding model loaded.`, `✅ Image embedding model loaded.`, `✅ InsightFace model loaded.`
+  (once each), then `Application startup complete.`
+- `GET /api/docs`, `/api/openapi.json`, `/api/static-offline-docs/swagger-ui-bundle.js` → 200; `GET /health`
+  (no prefix) → 404.
 - `POST /api/search/semantic {"query": "..."}` and `POST /api/images/search/text {"query": "..."}` → 200 with results.
 - `GET /api/faces/nope`, `DELETE /api/mentions/nope`, `PATCH /api/comments/nope` → 404. `GET /api/admin/users`
-  as a non-admin (`X-User-Id`) → 403.
-- `/api/openapi.json`: guard dependencies add no extra parameters (`/faces/{id}` lists only `id`).
+  as a non-admin (`X-User-Id`) → 403; `GET /api/datasets` as that user → 200.
+- `/api/openapi.json`: guard dependencies add no extra parameters (`/api/faces/{id}` lists only `id`).
 
 ## Gotchas
 - A lifespan dependency is built only if some route (or the app's `dependencies=`) uses it. Startup-only
-  work with no route that reads it goes in `FastAPI(dependencies=[...])`, like `DatastoresReadyDep`.
+  work with no route that reads it goes in `FastAPI(dependencies=[...])`, like `DatastoresDep`.
 - A lifespan dependency can depend only on other lifespan dependencies (no `Request`, headers or params).
 - In tests, run the lifespan (`with TestClient(app) as client:`). Without it a lifespan dependency
   raises "was not initialized". `httpx.ASGITransport` alone does not run the lifespan.
-- `FastAPI(root_path="/api")` now warns that it is deprecated. It was left in place on purpose: the
-  suggested `--root-path /api` (uvicorn) prepends the prefix to every path. The frontend calls
-  `http://localhost:8000/api/...` directly, so that would make `/api/api/...` and every route would 404.
-  Moving off it means mounting the routes under an `/api` prefix instead.
+- `SessionDep` must keep `use_cache=False`. Cached, every repository in a request would share one
+  session, and one repository's commit would end another's transaction.
+- Code outside request injection gets no Elasticsearch projection unless it passes the `Datastores`:
+  `get_session(stores)`. Plain `get_session()` (scripts) writes Postgres only.
+- Don't swap the `/api` prefix for uvicorn's `--root-path /api`. That prepends the prefix to every path,
+  and the frontend calls `http://host:8000/api/...` directly, so every route would 404 as `/api/api/...`.

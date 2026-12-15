@@ -103,7 +103,7 @@ def _lingua(languages: frozenset[str] | None = None) -> "LinguaDetector":
     except ImportError as exc:
         raise RuntimeError(
             "LANGUAGE_DETECTOR=lingua needs lingua: `uv sync --extra language-detection-lingua` in "
-            "pipelines/cipher-orchestration"
+            "libs/cipher-orchestration"
         ) from exc
     if languages:
         chosen = [Language.from_iso_code_639_1(getattr(IsoCode639_1, code.upper())) for code in sorted(languages)]
@@ -119,7 +119,7 @@ def _fasttext(model_path: Path) -> "_FastText":
         import fasttext
     except ImportError as exc:
         raise RuntimeError(
-            "Language detection needs fastText: `uv sync --extra language-detection` in pipelines/cipher-orchestration"
+            "Language detection needs fastText: `uv sync --extra language-detection` in libs/cipher-orchestration"
         ) from exc
     path = model_path.expanduser()
     if not path.is_file():

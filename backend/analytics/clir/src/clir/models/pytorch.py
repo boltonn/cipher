@@ -71,15 +71,13 @@ class TextEmbeddingPytorchModel(Model):
         model_dir = Path(model_dir)
         assert model_dir.exists(), f"Model directory {model_dir} does not exist."
 
-        if device is None:
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.device = device
+        self.device = device or (ModelDevice.CUDA if torch.cuda.is_available() else ModelDevice.CPU)
 
         if config is None:
             config = get_model_config_from_name(model_dir)
         self.config = config
 
-        dtype = _resolve_dtype(device)
+        dtype = _resolve_dtype(self.device)
         attn_impl = _resolve_attn_implementation()
 
         self.model: PreTrainedModel = AutoModel.from_pretrained(
@@ -88,7 +86,7 @@ class TextEmbeddingPytorchModel(Model):
             trust_remote_code=True,
             dtype=dtype,
             attn_implementation=attn_impl,
-        ).to(device)
+        ).to(self.device)
 
         self.tokenizer: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(
             model_dir, use_fast=True, local_files_only=True, trust_remote_code=True
@@ -102,7 +100,7 @@ class TextEmbeddingPytorchModel(Model):
         del self.tokenizer
         torch.cuda.empty_cache()
 
-    def _get_task_id(self, task: str) -> int:
+    def _get_task_id(self, task: str) -> int | None:
         """Lookup for LoRA task IDs from the model config."""
         lora_adaptations = getattr(self.model.config, "lora_adaptations", None)
         if not lora_adaptations:

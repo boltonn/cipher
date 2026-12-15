@@ -13,7 +13,7 @@ humans -- every phrase from every language is checked against every email.
   fixed words so they don't swallow body text.
 
 To add a language: add one entry to each dict, then run
-`uv run pytest pipelines/cipher-orchestration/tests/test_signature_cues.py`.
+`uv run pytest libs/cipher-orchestration/tests/test_signature_cues.py`.
 """
 
 FAREWELLS: dict[str, tuple[str, ...]] = {

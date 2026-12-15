@@ -31,10 +31,12 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
+    exception_handlers={
+        RequestValidationError: validation_exception_handler,
+        Exception: python_exception_handler,
+    },
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
-app.add_exception_handler(RequestValidationError, validation_exception_handler)
-app.add_exception_handler(Exception, python_exception_handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -65,7 +67,7 @@ async def filetype(
     """Infer the file type information from an uploaded file."""
     if strategy == FilteTyperStrategy.EXTENSION:
         # For extension-based inference, we can use the filename from UploadFile
-        ext = Path(file.filename).suffix
+        ext = Path(file.filename or "").suffix
         return typer.custom.match_extension(ext)
     return await typer.infer_async(file=file, strategy=strategy)
 

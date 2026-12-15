@@ -64,7 +64,7 @@ build order; there's no dependency between them.
   OCR),
   `indra.py`. Tests: `tests/test_pages.py`, `tests/fixtures/`.
 
-**Pipelines** (`pipelines/cipher-orchestration/src/cipher/orchestration/`)
+**Orchestration** (`libs/cipher-orchestration/src/cipher/orchestration/`)
 - new `language.py` (fastText lid.176 per chunk, lingua optional: `LanguageDetector`), `detect_language.py`, `translate.py`
   (`translate_chunks`, `file_segments`, `translated_document`, `translate_workflow`).
 - `cli.py`: `cipher detect-language`, `cipher translate` (`--all-pages`: `translate_file_pages` per file).

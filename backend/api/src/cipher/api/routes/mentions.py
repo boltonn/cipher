@@ -30,6 +30,7 @@ from cipher.schemas.graph.mention import (
     MentionResolve,
     MentionSearchParameters,
     MentionUpdate,
+    NamedPersonFiles,
     PaginatedMentionsResponse,
     PaginatedNameGroupFilesResponse,
     ResolveNameGroupRequest,
@@ -44,7 +45,6 @@ from cipher.schemas.interaction.tag import TagSource
 
 router = APIRouter(prefix="/mentions", tags=["mentions"])
 
-_BY_ALIAS = {"response_model_by_alias": True}
 
 _DETAIL_CREATE_MODEL = {
     EntityType.ORGANIZATION: OrganizationCreate,
@@ -62,7 +62,7 @@ def _trimmed_span(*, surface_text: str, start_offset: int | None, end_offset: in
     return {"surface_text": stripped, "start_offset": start_offset, "end_offset": start_offset + len(stripped)}
 
 
-@router.get("", summary="List mentions", response_model=PaginatedMentionsResponse, **_BY_ALIAS)
+@router.get("", summary="List mentions", response_model=PaginatedMentionsResponse)
 async def list_mentions(
     params: Annotated[MentionSearchParameters, Query()], access: DatasetAccessDep, datastore: MentionRepositoryDep
 ) -> PaginatedMentionsResponse:
@@ -70,7 +70,7 @@ async def list_mentions(
     return await datastore.list_mentions(access.scoped(params))
 
 
-@router.post("", summary="Create a mention", response_model=Mention, **_BY_ALIAS)
+@router.post("", summary="Create a mention", response_model=Mention)
 async def create_mention(mention: MentionCreate, access: DatasetAccessDep, datastore: MentionDatastoreDep) -> Mention:
     """Record an analyst-authored mention span, keyed into its name group / selector value.
 
@@ -98,7 +98,6 @@ async def create_mention(mention: MentionCreate, access: DatasetAccessDep, datas
     "/unresolved-names",
     summary="Review queue, grouped by name",
     response_model=PaginatedResolveQueueResponse,
-    **_BY_ALIAS,
 )
 async def list_unresolved_names(
     datastore: MentionRepositoryDep,
@@ -198,21 +197,39 @@ async def set_unresolved_name_ambiguous(
     "/unresolved-names/files",
     summary="Files of one unresolved name, for deciding per file",
     response_model=PaginatedNameGroupFilesResponse,
-    **_BY_ALIAS,
 )
 async def list_name_group_files(
     mentions: MentionDatastoreDep,
     access: DatasetAccessDep,
     dataset_id: Annotated[str, Query(alias="datasetId")],
     normalized_value: Annotated[str, Query(alias="normalizedValue")],
+    unclaimed: Annotated[
+        bool, Query(description="Leave out files naming exactly one full name (decided per person instead)")
+    ] = False,
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> PaginatedNameGroupFilesResponse:
     """Each file holding the name's unresolved mentions, with the full names in it the name could stand for."""
     access.require(dataset_id)
     return await mentions.name_group_files(
-        dataset_id=dataset_id, normalized_value=normalized_value, limit=limit, page=page
+        dataset_id=dataset_id, normalized_value=normalized_value, unclaimed=unclaimed, limit=limit, page=page
     )
+
+
+@router.get(
+    "/unresolved-names/named-people",
+    summary="People named in full in one unresolved name's files",
+    response_model=list[NamedPersonFiles],
+)
+async def list_name_group_named_people(
+    mentions: MentionDatastoreDep,
+    access: DatasetAccessDep,
+    dataset_id: Annotated[str, Query(alias="datasetId")],
+    normalized_value: Annotated[str, Query(alias="normalizedValue")],
+) -> list[NamedPersonFiles]:
+    """Each person named in full alongside the name, with the files where they are the only such person."""
+    access.require(dataset_id)
+    return await mentions.name_group_named_people(dataset_id=dataset_id, normalized_value=normalized_value)
 
 
 async def _require_actor(*, entities: EntityDatastoreDep, entity_id: str | None) -> None:
@@ -230,7 +247,6 @@ async def _require_actor(*, entities: EntityDatastoreDep, entity_id: str | None)
     "/resolve-names",
     summary="Resolve a whole name group",
     response_model=ResolveNameGroupResult,
-    **_BY_ALIAS,
 )
 async def resolve_name_group(
     body: ResolveNameGroupRequest,
@@ -285,7 +301,6 @@ async def dismiss_name_group(
     "/resolve-names/batch",
     summary="Resolve several name groups at once",
     response_model=ResolveNameGroupsResult,
-    **_BY_ALIAS,
 )
 async def resolve_name_groups(
     body: ResolveNameGroupsRequest,
@@ -334,7 +349,7 @@ async def dismiss_name_groups(
     return {"deleted": deleted}
 
 
-@router.get("/{mention_id}", summary="Get a mention", response_model=Mention, **_BY_ALIAS)
+@router.get("/{mention_id}", summary="Get a mention", response_model=Mention)
 async def get_mention(mention: MentionDep) -> Mention:
     """Fetch a single mention."""
     return mention
@@ -344,7 +359,6 @@ async def get_mention(mention: MentionDep) -> Mention:
     "/{mention_id}/resolution",
     summary="Why this mention did or didn't resolve",
     response_model=MentionResolution,
-    **_BY_ALIAS,
 )
 async def get_mention_resolution(
     mention_id: str, mention: MentionDep, matches: EntityMatchRepositoryDep
@@ -385,7 +399,7 @@ async def get_mention_resolution(
     )
 
 
-@router.patch("/{mention_id}", summary="Update a mention", response_model=Mention, **_BY_ALIAS)
+@router.patch("/{mention_id}", summary="Update a mention", response_model=Mention)
 async def update_mention(
     mention_id: str, current: MentionDep, data: MentionUpdate, datastore: MentionDatastoreDep, user: CurrentUserDep
 ) -> Mention:
@@ -424,7 +438,6 @@ async def delete_mention(mention_id: str, datastore: MentionDatastoreDep, user: 
     summary="Resolve a mention",
     response_model=Mention,
     dependencies=[MentionDep],
-    **_BY_ALIAS,
 )
 async def resolve_mention(
     mention_id: str,

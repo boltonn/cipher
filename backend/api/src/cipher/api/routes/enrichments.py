@@ -4,11 +4,11 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from loguru import logger
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdQueryDep
+from cipher.api.deps.connections import Datastores, DatastoresDep, get_session
 from cipher.api.deps.postgres import (
     EnrichmentDatastoreDep,
     EnrichmentRunDatastoreDep,
     EntityMatchDatastoreDep,
-    get_session,
 )
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.graph.event import EVENT_FILE_TAG
@@ -66,12 +66,12 @@ async def get_enrichment_config() -> EnrichmentConfig:
     )
 
 
-async def _run_enrichment(enrichment_type: EnrichmentType, dataset_id: str) -> None:
+async def _run_enrichment(enrichment_type: EnrichmentType, dataset_id: str, stores: Datastores) -> None:
     """Background worker: open a fresh session and run the matching workflow."""
     from cipher.orchestration.extract_exif_locations import extract_exif_locations_workflow
 
     try:
-        async with get_session() as session:
+        async with get_session(stores) as session:
             if enrichment_type == EnrichmentType.EXIF_LOCATION:
                 count = await extract_exif_locations_workflow(session=session, dataset_id=dataset_id)
                 logger.success(f"EXIF location run finished for {dataset_id}: {count} files")
@@ -81,7 +81,7 @@ async def _run_enrichment(enrichment_type: EnrichmentType, dataset_id: str) -> N
 
 @router.post("/run", status_code=202)
 async def run_enrichment(
-    request: EnrichmentRunRequest, access: DatasetAccessDep, background_tasks: BackgroundTasks
+    request: EnrichmentRunRequest, access: DatasetAccessDep, background_tasks: BackgroundTasks, stores: DatastoresDep
 ) -> dict[str, str]:
     """Trigger a model-free enrichment for a dataset; it runs in the background."""
     access.require(request.dataset_id)
@@ -90,7 +90,7 @@ async def run_enrichment(
             status_code=400,
             detail=f"{request.enrichment_type} cannot be triggered from the API (run it via the CLI).",
         )
-    background_tasks.add_task(_run_enrichment, request.enrichment_type, request.dataset_id)
+    background_tasks.add_task(_run_enrichment, request.enrichment_type, request.dataset_id, stores)
     return {"status": "started", "detail": f"{_RUNNABLE[request.enrichment_type]} started for {request.dataset_id}"}
 
 
@@ -117,7 +117,7 @@ def _to_progress(
     return DatasetEnrichmentProgress(
         dataset_id=dataset_id,
         enrichment_type=enrichment_type,
-        counts={k.value: v for k, v in counts.items()},
+        counts=counts,
         total=total,
         completed=completed,
         progress=(resolved / total) if total else 0.0,

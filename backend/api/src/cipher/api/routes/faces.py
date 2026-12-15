@@ -341,13 +341,15 @@ async def detect_faces_in_upload(file: UploadFile, model: FaceModelDep):
 
     detected = []
     for annotation in annotations:
+        if annotation["embedding"] is None:
+            continue
         face_create = face_annotation_to_face_create(annotation, image_id="")
         detected.append(
             DetectedFace(
                 bounding_box=face_create.bounding_box,
                 landmarks=face_create.landmarks,
-                confidence=face_create.detection_confidence,
-                embedding=face_create.embedding,
+                confidence=annotation["confidence"],
+                embedding=annotation["embedding"],
             )
         )
     detected.sort(key=lambda f: f.confidence, reverse=True)

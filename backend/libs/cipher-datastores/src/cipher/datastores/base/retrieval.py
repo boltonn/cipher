@@ -53,6 +53,10 @@ class ChunkRetrievalRepository(ABC):
         """Each detected passage language (ISO 639-1) with the number of files that have text in it, most first."""
 
     @abstractmethod
+    async def delete_by_dataset_id(self, dataset_id: str) -> int:
+        """Delete every text chunk in a dataset (summaries, an LLM call each, survive); the number deleted."""
+
+    @abstractmethod
     async def ensure_schema(self) -> None:
         """Create the backend's index/mapping if absent (idempotent, startup-safe).
 

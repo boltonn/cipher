@@ -16,7 +16,7 @@
 
 ## Files
 - New: `libs/cipher-places/src/cipher/places/address.py`, `tests/test_address.py`;
-  `pipelines/cipher-orchestration/src/cipher/orchestration/address_links.py` (`link_addresses`, `AddressPlaces`),
+  `libs/cipher-orchestration/src/cipher/orchestration/address_links.py` (`link_addresses`, `AddressPlaces`),
   `tests/test_address_links.py`; migration `0093_location_optional_coords`.
 - Changed: `schemas/graph/location.py` (latitude/longitude optional), `schemas/graph/ontology.py`
   (`LocationSource.ADDRESS`, `RelationshipType.LIVES_AT` spec/example/label), `schemas/graph/entity_relationship.py`

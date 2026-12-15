@@ -1,4 +1,5 @@
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Annotated
 
 import numpy as np
@@ -7,6 +8,7 @@ from fastapi import Depends
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from loguru import logger
 
+from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.batch import batch
 from clir.models.pytorch import TextEmbeddingPytorchModel
 from clir.settings import Settings
@@ -17,7 +19,7 @@ settings = Settings()
 
 
 class AsyncTextEmbeddingModel:
-    def __init__(self, model_dir: str, device: str):
+    def __init__(self, model_dir: Path, device: ModelDevice | None = None):
         self._model = TextEmbeddingPytorchModel(model_dir=model_dir, device=device)
         # self._collator = DataCollatorWithPadding(
         #     tokenizer=self._model.tokenizer,
@@ -40,13 +42,13 @@ class AsyncTextEmbeddingModel:
     async def infer(
         self,
         text: str,
-        chunk_size: int = None,
+        chunk_size: int | None = None,
         chunk_overlap: int = 0,
         max_chunks: int = 10,
         normalized: bool = True,
         average: bool = True,
         is_query: bool = True,
-        task: str | None = None,
+        task: str = "retrieval",
     ) -> list[float]:
         """Batch inference for text embedding model.
 

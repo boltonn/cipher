@@ -26,8 +26,8 @@ from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy import select
 
 from cipher.api.deps.authentication import CurrentUserDep, forget_users, settings
+from cipher.api.deps.connections import Datastores, DatastoresDep, get_session
 from cipher.api.deps.datastores import MentionRepositoryDep, UserRepositoryDep
-from cipher.api.deps.postgres import get_session
 from cipher.datastores.base.file import FileRepository
 from cipher.datastores.postgres.scope import Scope, restrict_to
 from cipher.datastores.postgres.tables.dataset import DatasetTable
@@ -150,16 +150,16 @@ class DatasetAccess:
         return model.model_copy(update={"dataset_ids": self.scope(model.dataset_ids)})
 
 
-async def _get_open_dataset_ids() -> frozenset[str]:
+async def _get_open_dataset_ids(stores: Datastores) -> frozenset[str]:
     cached = _open_datasets.get("open")
     if cached is not None:
         return cached
-    async with get_session() as session:
+    async with get_session(stores) as session:
         rows = await session.execute(select(DatasetTable.id).where(DatasetTable.is_open))
         return _open_datasets.set("open", frozenset(rows.scalars()))
 
 
-async def get_dataset_access(user: CurrentUserDep, users: UserRepositoryDep) -> DatasetAccess:
+async def get_dataset_access(user: CurrentUserDep, users: UserRepositoryDep, stores: DatastoresDep) -> DatasetAccess:
     """The current user's dataset access (from the caches when warm), applied to the request's transactions."""
     if user.is_admin:
         access = DatasetAccess(user=user, dataset_ids=None)
@@ -167,7 +167,7 @@ async def get_dataset_access(user: CurrentUserDep, users: UserRepositoryDep) -> 
         dataset_ids = _memberships.get(user.id)
         if dataset_ids is None:
             dataset_ids = _memberships.set(user.id, frozenset(await users.get_dataset_ids(user_id=user.id)))
-        access = DatasetAccess(user=user, dataset_ids=dataset_ids, open_ids=await _get_open_dataset_ids())
+        access = DatasetAccess(user=user, dataset_ids=dataset_ids, open_ids=await _get_open_dataset_ids(stores))
     access.restrict()
     return access
 

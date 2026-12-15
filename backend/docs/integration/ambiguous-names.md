@@ -85,3 +85,16 @@ documents gain `is_ambiguous` and `mention_count` (re-project them after porting
 
 - Only alphabetic one-word names qualify (`wexley213` is a handle, not a surname).
 - After porting, the migration counts every entity once (it needs `mention` unlocked: stop pipeline runs first).
+
+- **Ambiguous names decided per person, then per file.** `GET /mentions/unresolved-names/named-people`
+  (`name_group_named_people`) lists each person named in full in the name's files (`Wexley` -> Greg Wexley),
+  with the files where that person is the *only* such full name; the card shows "Link in these N files"
+  (`resolve-names` with `fileIds`). `GET /mentions/unresolved-names/files?unclaimed=true` lists the rest one by
+  one (files naming none or several); each row also has `startOffset` for a "Fix span" link
+  (`/files/{id}?focus=<offset>`, new tab: the mention popover's "Adjust mention span"). Ambiguous cards open
+  one at a time (the first by default). Candidates are found first, then only their mentions in those files
+  (0.07 s on a 342-file name; the old per-file subquery took 1.5 s).
+- **Quoted names in nerd.** Quotes not inside a word are blanked before inference (`analytics/nerd`
+  `_mask`); `'Greg Wexley'` came back as `Wexley`. Existing data: `cipher extract-entities --rescan
+  --matching "['\"‘’“”«»„‚‹›\`´][[:upper:]]"` (new `--matching` option), then `resolve-entities`.
+

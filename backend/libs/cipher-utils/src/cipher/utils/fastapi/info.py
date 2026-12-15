@@ -13,7 +13,7 @@ def get_package_info(name: str) -> ServiceInfo:
     """Get package info from metadata."""
     package = metadata(name)
     return ServiceInfo(
-        title=package.get("Name"),
-        version=package.get("Version"),
-        description=package.get("Summary"),
+        title=package["Name"],
+        version=package["Version"],
+        description=package.get("Summary") or "",
     )

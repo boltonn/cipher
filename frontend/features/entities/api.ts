@@ -35,6 +35,7 @@ import type {
   PaginatedLinkedSelectorsResponse,
   PaginatedRelatedEntitiesResponse,
   PaginatedRelationshipsResponse,
+  NamedPersonFiles,
   PaginatedNameGroupFilesResponse,
   PaginatedUnresolvedNamesResponse,
   EntityType,
@@ -496,11 +497,24 @@ export const mentionsService = {
       .then((res) => res.data),
 
   /** Files of one unresolved name, most mentions first, for deciding per file. */
-  listNameGroupFiles: (params: { datasetId: string; normalizedValue: string; limit?: number; page?: number }) =>
+  listNameGroupFiles: (params: {
+    datasetId: string;
+    normalizedValue: string;
+    /** leave out files naming exactly one full name (decided per person instead) */
+    unclaimed?: boolean;
+    limit?: number;
+    page?: number;
+  }) =>
     apiClient
       .get<PaginatedNameGroupFilesResponse>(`${mentionsBaseURL}/unresolved-names/files`, {
         params: { limit: 10, page: 1, ...params },
       })
+      .then((res) => res.data),
+
+  /** People named in full in one name's files, each with the files where they are the only one. */
+  listNameGroupNamedPeople: (params: { datasetId: string; normalizedValue: string }) =>
+    apiClient
+      .get<NamedPersonFiles[]>(`${mentionsBaseURL}/unresolved-names/named-people`, { params })
       .then((res) => res.data),
 
   /** Mark a name group ambiguous (out of the queue, suggestions kept), or reopen it. */

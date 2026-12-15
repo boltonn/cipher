@@ -15,6 +15,7 @@ their entities. See docs/search.md.
 """
 
 from datetime import UTC, datetime, time, timedelta
+from enum import Enum
 from typing import override
 
 from sqlalchemy import text
@@ -107,7 +108,7 @@ GROUP BY file_id
 """
 
 
-def _values(names: list[str] | None, enum: type) -> list[str]:
+def _values(names: list[str] | None, enum: type[Enum]) -> list[str]:
     """Enum member names (as SQL returns them) to the values documents store."""
     return sorted(enum[name].value for name in names or [])
 
@@ -183,6 +184,17 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
     @override
     async def ensure_schema(self) -> None:
         await ensure_index(self.client, CHUNKS)
+
+    @override
+    async def delete_by_dataset_id(self, dataset_id: str) -> int:
+        response = await self.client.delete_by_query(
+            index=self.index,
+            query=bool_query(filters=[{"term": {"dataset_id": dataset_id}}, {"term": {"is_summary": False}}]),
+            refresh=True,
+            ignore_unavailable=True,
+            conflicts="proceed",
+        )
+        return response.get("deleted", 0)
 
     @override
     async def spans_for_file(self, file_id: str) -> list[ChunkSpan]:
@@ -348,25 +360,38 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             "date_from": None,
             "date_to": None,
         }
-        common = dict(
-            filters=query.filters.model_copy(update=handled_here),
-            page=query.page,
-            limit=query.limit,
-            sort_order=query.sort_order,
-        )
+        filters = query.filters.model_copy(update=handled_here)
         text = (query.text or "").strip()
         if mode == RetrievalMode.SEMANTIC and has_vec:
             request = ChunkSemanticSearchRequest(
-                embedding=query.embedding, min_similarity=query.min_similarity, **common
+                embedding=query.embedding,
+                min_similarity=query.min_similarity,
+                filters=filters,
+                page=query.page,
+                limit=query.limit,
+                sort_order=query.sort_order,
             )
             page = await self.es.search_semantic(request, extra_filter=extra_filter)
         elif mode == RetrievalMode.HYBRID and has_vec:
             request = ChunkHybridSearchRequest(
-                query=text, embedding=query.embedding, min_similarity=query.min_similarity, **common
+                query=text,
+                embedding=query.embedding,
+                min_similarity=query.min_similarity,
+                filters=filters,
+                page=query.page,
+                limit=query.limit,
+                sort_order=query.sort_order,
             )
             page = await self.es.search_hybrid(request, extra_filter=extra_filter)
         else:
-            request = ChunkTextSearchRequest(query=text, min_similarity=query.min_similarity, **common)
+            request = ChunkTextSearchRequest(
+                query=text,
+                min_similarity=query.min_similarity,
+                filters=filters,
+                page=query.page,
+                limit=query.limit,
+                sort_order=query.sort_order,
+            )
             page = await self.es.search_text(request, extra_filter=extra_filter)
         return await self._with_file_labels(page)
 

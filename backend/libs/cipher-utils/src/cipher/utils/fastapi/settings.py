@@ -24,7 +24,7 @@ class LogConfig(BaseModel):
 
     @field_validator("level", mode="before")
     @classmethod
-    def uppercase_level(cls, value: LogLevel) -> LogLevel:
+    def uppercase_level(cls, value: str) -> str:
         """Ensure log level is uppercase."""
         return value.upper()
 

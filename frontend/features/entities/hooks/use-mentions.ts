@@ -100,7 +100,7 @@ export function useResolveNameGroup(onSuccess?: () => void) {
 
 /** Files of one unresolved name, for deciding per file. */
 export function useNameGroupFiles(
-  params: { datasetId: string; normalizedValue: string; page: number },
+  params: { datasetId: string; normalizedValue: string; unclaimed?: boolean; page: number },
   enabled: boolean
 ) {
   return useQuery({
@@ -108,6 +108,14 @@ export function useNameGroupFiles(
     queryFn: () => mentionsService.listNameGroupFiles(params),
     enabled,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useNameGroupNamedPeople(params: { datasetId: string; normalizedValue: string }, enabled: boolean) {
+  return useQuery({
+    queryKey: ["mentions", "name-group-named-people", params],
+    queryFn: () => mentionsService.listNameGroupNamedPeople(params),
+    enabled,
   });
 }
 

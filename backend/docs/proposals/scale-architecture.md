@@ -196,7 +196,7 @@ Message shape: `{"datasetId", "step", "fileIds": [...≤100], "attempt"}`, sent 
 | Container images | one per analytic + 5 | `cipher-<step>` for every queue worker (one Dockerfile, `--build-arg EXTRA=<uv extra>`, shared base layer), plus `cipher-api`, `cipher-frontend`, `cipher-sandbox`, `cipher-models`, `cipher-vllm` |
 | Stateful | 3 (+1) | RDS Postgres + replica, ECK Elasticsearch, S3 (+ optional Neo4j) |
 
-All of it is about **29 Kubernetes workloads**, one image per queue worker plus 5 shared images. The images are built from the uv extras that already exist in `pipelines/cipher-orchestration/pyproject.toml`; each pod bakes its extra instead of `ensure_stage_env` at runtime.
+All of it is about **29 Kubernetes workloads**, one image per queue worker plus 5 shared images. The images are built from the uv extras that already exist in `libs/cipher-orchestration/pyproject.toml`; each pod bakes its extra instead of `ensure_stage_env` at runtime.
 
 ## 7. Resources
 

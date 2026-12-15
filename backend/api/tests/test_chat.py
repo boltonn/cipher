@@ -7,7 +7,7 @@ import pytest
 @pytest.mark.skip(reason="manual smoke test: requires a running cipher-serve on :8000")
 async def test_stream():
     """A simple test to demonstrate how to consume the streaming endpoint."""
-    url = "http://localhost:8000/chat"  # Update to your actual host/port
+    url = "http://localhost:8000/api/chat"  # Update to your actual host/port
 
     # Mock Vercel AI SDK body
     payload = {

@@ -1,6 +1,6 @@
 """Span merging: BIO tags to name spans, with the boundaries a name never has trimmed off."""
 
-from nerd.model import NerdModel, _mask_urls
+from nerd.model import NerdModel, _mask
 
 
 def test_list_counter_is_not_part_of_the_name():
@@ -14,6 +14,14 @@ def test_list_counter_is_not_part_of_the_name():
 
 def test_addresses_and_urls_are_blanked_in_place():
     text = "Greg Wexley gwexley04@gmail.com http://www.wexley.example"
-    masked = _mask_urls(text)
+    masked = _mask(text)
     assert len(masked) == len(text)
     assert masked.rstrip() == "Greg Wexley"
+
+
+def test_quotes_around_a_name_are_blanked_but_not_inside_a_word():
+    """`'Greg Wexley'` lost its first name (the word started with the quote); `O'Wexley's` keeps both."""
+    text = "Cc: 'Greg Wexley'; \"Zoe O'Wexley's\" and \u2018Dana Quillfield\u2019"
+    masked = _mask(text)
+    assert len(masked) == len(text)
+    assert masked == "Cc:  Greg Wexley ;  Zoe O'Wexley's  and  Dana Quillfield "

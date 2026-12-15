@@ -34,10 +34,12 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
+    exception_handlers={
+        RequestValidationError: validation_exception_handler,
+        Exception: python_exception_handler,
+    },
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
-app.add_exception_handler(RequestValidationError, validation_exception_handler)
-app.add_exception_handler(Exception, python_exception_handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -113,9 +115,8 @@ async def extract_exif(
     img: UploadFile,
 ):
     """Extract EXIF metadata from a single image."""
-    img = await img.read()
-    img = Image.open(BytesIO(img)).convert("RGB")
-    metadata = ImageMetadataExtractor.extract_metadata(img)
+    image = Image.open(BytesIO(await img.read())).convert("RGB")
+    metadata = ImageMetadataExtractor.extract_metadata(image)
     return metadata
 
 

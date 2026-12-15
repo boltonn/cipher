@@ -9,6 +9,7 @@ from fastapi import Depends
 from loguru import logger
 from PIL import Image, ImageOps
 
+from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.batch import batch
 from setfitcv.heads import TagHeads
 from setfitcv.model import CLIP
@@ -18,7 +19,7 @@ settings = Settings()
 
 
 class AsyncImageEmbeddingModel:
-    def __init__(self, model_dir: Path | str, device: str | None = None, heads_dir: Path | None = None):
+    def __init__(self, model_dir: Path | str, device: ModelDevice | None = None, heads_dir: Path | None = None):
         self._model = CLIP(model_dir=Path(model_dir), device=device)
         self.heads = TagHeads.load(heads_dir) if heads_dir else None
         if self.heads is not None:
@@ -50,6 +51,8 @@ class AsyncImageEmbeddingModel:
         batch_wait_timeout_s=settings.batch_timeout,
     )
     async def _handle_image_score_batch(self, tensor_list: list[torch.Tensor]):
+        if self.heads is None:
+            raise ValueError("No tag heads loaded (set IMAGE_HEADS_DIR)")
         embeddings, scores = self._model.embed_and_score_imgs_batch(torch.cat(tensor_list, dim=0), self.heads)
         return list(zip(embeddings, scores, strict=True))
 

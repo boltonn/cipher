@@ -38,10 +38,8 @@ from cipher.schemas.interaction.tag import TagSource
 
 router = APIRouter(prefix="/events", tags=["events"])
 
-_BY_ALIAS = {"response_model_by_alias": True}
 
-
-@router.get("", summary="List events", response_model=PaginatedEventsResponse, **_BY_ALIAS)
+@router.get("", summary="List events", response_model=PaginatedEventsResponse)
 async def list_events(
     params: Annotated[EventSearchParameters, Query()], datastore: EventRepositoryDep
 ) -> PaginatedEventsResponse:
@@ -49,7 +47,7 @@ async def list_events(
     return await datastore.list_events(params)
 
 
-@router.get("/calendar", summary="Events in a date window", response_model=list[Event], **_BY_ALIAS)
+@router.get("/calendar", summary="Events in a date window", response_model=list[Event])
 async def calendar_events(
     params: Annotated[EventSearchParameters, Query()], datastore: EventRepositoryDep
 ) -> list[Event]:
@@ -57,7 +55,7 @@ async def calendar_events(
     return await datastore.calendar_events(params)
 
 
-@router.get("/months", summary="Event counts per month", response_model=list[EventMonthCount], **_BY_ALIAS)
+@router.get("/months", summary="Event counts per month", response_model=list[EventMonthCount])
 async def event_months(
     datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
@@ -77,7 +75,7 @@ async def category_values(
     return await datastore.list_category_values(dataset_ids=dataset_ids, q=q, limit=limit)
 
 
-@router.get("/participants", summary="Participants on events", response_model=list[EventParticipantOption], **_BY_ALIAS)
+@router.get("/participants", summary="Participants on events", response_model=list[EventParticipantOption])
 async def participant_options(
     datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
@@ -88,7 +86,7 @@ async def participant_options(
     return await datastore.list_participant_options(dataset_ids=dataset_ids, q=q, limit=limit)
 
 
-@router.get("/places", summary="Places on events", response_model=list[EventPlaceOption], **_BY_ALIAS)
+@router.get("/places", summary="Places on events", response_model=list[EventPlaceOption])
 async def place_options(
     datastore: EventRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
@@ -110,7 +108,7 @@ async def tag_values(
     return await datastore.list_tag_values(dataset_ids=dataset_ids, q=q, limit=limit)
 
 
-@router.post("", summary="Create an event", response_model=Event, **_BY_ALIAS)
+@router.post("", summary="Create an event", response_model=Event)
 async def create_event(payload: EventCreate, user: CurrentUserDep, datastore: EventDatastoreDep) -> Event:
     """Record an event (analyst-authored, or written by an extraction pass); its tags are the user's."""
     return await datastore.add_event(payload, source=TagSource.user(user.id))
@@ -123,7 +121,7 @@ async def mark_events_invalid(payload: EventIdsRequest, user: CurrentUserDep, da
     return Response(status_code=204)
 
 
-@router.get("/{event_id}", summary="Get an event", response_model=EventWithLinks, **_BY_ALIAS)
+@router.get("/{event_id}", summary="Get an event", response_model=EventWithLinks)
 async def get_event(event_id: str, datastore: EventRepositoryDep, entities: EntityRepositoryDep) -> EventWithLinks:
     """Fetch one event with its participants and places, and whether it is in the graph."""
     event = await datastore.get_event_with_links(event_id)
@@ -132,7 +130,7 @@ async def get_event(event_id: str, datastore: EventRepositoryDep, entities: Enti
     return event.model_copy(update={"is_in_graph": await entities.get_entity(event_id) is not None})
 
 
-@router.post("/{event_id}/graph", summary="Add an event to the graph", response_model=Entity, **_BY_ALIAS)
+@router.post("/{event_id}/graph", summary="Add an event to the graph", response_model=Entity)
 async def add_event_to_graph(event_id: str, entities: EntityDatastoreDep) -> Entity:
     """Make the event a graph node: an `event` entity with the event's id.
 
@@ -152,7 +150,7 @@ async def remove_event_from_graph(
     return Response(status_code=204)
 
 
-@router.patch("/{event_id}", summary="Update an event", response_model=Event, **_BY_ALIAS)
+@router.patch("/{event_id}", summary="Update an event", response_model=Event)
 async def update_event(event_id: str, data: EventUpdate, user: CurrentUserDep, datastore: EventDatastoreDep) -> Event:
     """Patch an event's fields (time, status, details, verification, tags)."""
     event = await datastore.update_event(event_id, data, user_id=user.id)
@@ -173,7 +171,6 @@ async def delete_event(event_id: str, user: CurrentUserDep, datastore: EventData
     "/{event_id}/participants",
     summary="List participants",
     response_model=list[EventParticipant],
-    **_BY_ALIAS,
 )
 async def list_participants(event_id: str, datastore: EventRepositoryDep) -> list[EventParticipant]:
     """People and organisations attached to the event."""
@@ -184,7 +181,6 @@ async def list_participants(event_id: str, datastore: EventRepositoryDep) -> lis
     "/{event_id}/participants",
     summary="Attach a participant",
     response_model=EventParticipant,
-    **_BY_ALIAS,
 )
 async def add_participant(
     event_id: str, payload: EventParticipantCreate, datastore: EventDatastoreDep
@@ -203,13 +199,13 @@ async def delete_participant(participant_id: str, datastore: EventDatastoreDep) 
     return Response(status_code=204)
 
 
-@router.get("/{event_id}/places", summary="List places", response_model=list[EventPlace], **_BY_ALIAS)
+@router.get("/{event_id}/places", summary="List places", response_model=list[EventPlace])
 async def list_places(event_id: str, datastore: EventRepositoryDep) -> list[EventPlace]:
     """Places attached to the event (venue, origin, destination)."""
     return await datastore.list_places(event_id)
 
 
-@router.post("/{event_id}/places", summary="Attach a place", response_model=EventPlace, **_BY_ALIAS)
+@router.post("/{event_id}/places", summary="Attach a place", response_model=EventPlace)
 async def add_place(event_id: str, payload: EventPlaceCreate, datastore: EventDatastoreDep) -> EventPlace:
     """Attach a place to the event (resolved location or bare text)."""
     if await datastore.get_event(event_id) is None:

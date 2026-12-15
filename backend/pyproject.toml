@@ -59,7 +59,7 @@ members = [
     "libs/cipher-places",
     "libs/cipher-schemas",
     "libs/cipher-utils",
-    "pipelines/cipher-orchestration",
+    "libs/cipher-orchestration",
     "api",
     "analytics/clir",
     "analytics/pyalpr",

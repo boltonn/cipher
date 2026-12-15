@@ -25,8 +25,6 @@ from cipher.schemas.graph.mention_relationship import (
 
 router = APIRouter(tags=["mention relationships"])
 
-_BY_ALIAS = {"response_model_by_alias": True}
-
 
 async def _view(
     relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
@@ -38,6 +36,13 @@ async def _view(
     return view
 
 
+def _found(view: MentionRelationshipView | None, relation_id: str) -> MentionRelationshipView:
+    """The view a write returned; 404 when the relationship went away in between."""
+    if view is None:
+        raise EntityNotFoundError("MentionRelationship", relation_id)
+    return view
+
+
 def _unprocessable(exc: ValueError) -> HTTPException:
     return HTTPException(status_code=422, detail=str(exc))
 
@@ -46,7 +51,6 @@ def _unprocessable(exc: ValueError) -> HTTPException:
     "/email-signatures",
     summary="Email-signature review queue",
     response_model=PaginatedEmailSignaturesResponse,
-    **_BY_ALIAS,
 )
 async def list_email_signatures(
     params: Annotated[EmailSignatureSearchParameters, Query()],
@@ -62,7 +66,6 @@ async def list_email_signatures(
     "/email-signatures/{file_id}",
     summary="Where an email's email signature is",
     response_model=EmailSignature,
-    **_BY_ALIAS,
 )
 async def get_email_signature(
     file_id: str, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
@@ -79,7 +82,6 @@ async def get_email_signature(
     "/mention-relationships",
     summary="Relationships between mentions of a file",
     response_model=list[MentionRelationshipView],
-    **_BY_ALIAS,
 )
 async def list_mention_relationships(
     file_id: Annotated[str, Query(alias="fileId")],
@@ -94,7 +96,6 @@ async def list_mention_relationships(
     "/mention-relationships",
     summary="Draw a relationship between two mentions",
     response_model=MentionRelationshipView,
-    **_BY_ALIAS,
 )
 async def create_mention_relationship(
     draft: MentionRelationshipDraft,
@@ -117,7 +118,6 @@ async def create_mention_relationship(
     "/mention-relationships/{relation_id}",
     summary="Correct a relationship",
     response_model=MentionRelationshipView,
-    **_BY_ALIAS,
 )
 async def update_mention_relationship(
     relation_id: str,
@@ -128,7 +128,7 @@ async def update_mention_relationship(
     """Change a pending relationship's type, attributes (role) or direction."""
     await _view(relation_id, access, relations)
     try:
-        return await relations.update_relation(relation_id, patch)
+        return _found(await relations.update_relation(relation_id, patch), relation_id)
     except ValueError as exc:
         raise _unprocessable(exc) from exc
 
@@ -137,7 +137,6 @@ async def update_mention_relationship(
     "/mention-relationships/{relation_id}/accept",
     summary="Accept a relationship",
     response_model=MentionRelationshipView,
-    **_BY_ALIAS,
 )
 async def accept_mention_relationship(
     relation_id: str, user: CurrentUserDep, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
@@ -145,7 +144,7 @@ async def accept_mention_relationship(
     """Add it to the graph as an entity edge; both ends must be resolved first."""
     await _view(relation_id, access, relations)
     try:
-        return await relations.accept(relation_id, reviewed_by=user.id)
+        return _found(await relations.accept(relation_id, reviewed_by=user.id), relation_id)
     except ValueError as exc:
         raise _unprocessable(exc) from exc
 
@@ -154,28 +153,26 @@ async def accept_mention_relationship(
     "/mention-relationships/{relation_id}/reject",
     summary="Reject a relationship",
     response_model=MentionRelationshipView,
-    **_BY_ALIAS,
 )
 async def reject_mention_relationship(
     relation_id: str, user: CurrentUserDep, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
 ) -> MentionRelationshipView:
     """Not a real relationship; never offered again."""
     await _view(relation_id, access, relations)
-    return await relations.reject(relation_id, reviewed_by=user.id)
+    return _found(await relations.reject(relation_id, reviewed_by=user.id), relation_id)
 
 
 @router.post(
     "/mention-relationships/{relation_id}/reopen",
     summary="Reopen a reviewed relationship",
     response_model=MentionRelationshipView,
-    **_BY_ALIAS,
 )
 async def reopen_mention_relationship(
     relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
 ) -> MentionRelationshipView:
     """Back to pending; an accepted one's analyst-made edge is removed."""
     await _view(relation_id, access, relations)
-    return await relations.reopen(relation_id)
+    return _found(await relations.reopen(relation_id), relation_id)
 
 
 @router.delete("/mention-relationships/{relation_id}", summary="Delete a drawn relationship")

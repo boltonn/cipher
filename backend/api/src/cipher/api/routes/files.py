@@ -12,11 +12,13 @@ from pyparse.parsers.email.subjects import subject_key
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep
 from cipher.api.deps.authentication import AdminUserDep, CurrentUserDep
+from cipher.api.deps.connections import DatastoresDep, SessionDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     ExtractedTextRepositoryDep,
     FileRepositoryDep,
     ImageRepositoryDep,
+    chunk_retrieval_repository,
 )
 from cipher.api.deps.postgres import (
     EnrichmentDatastoreDep,
@@ -204,7 +206,7 @@ async def set_file_filetype(
         sha256=file.sha256,
         filetype=info["filetype"],
         filetype_group=info["filetype_group"],
-        mime_type=info["mime_type"],
+        mime_type=info["mime_type"] or "application/octet-stream",
     )
     await datastore.session.commit()
     await enrichments.delete_unfinished_for_files(file_ids=file_ids)
@@ -472,7 +474,8 @@ async def correct_file_text(
     user: CurrentUserDep,
     datastore: FileDatastoreDep,
     extracted_text_datastore: ExtractedTextDatastoreDep,
-    chunk_datastore: ChunkRetrievalRepositoryDep,
+    session: SessionDep,
+    stores: DatastoresDep,
     model: TextEmbeddingModelDep,
 ):
     """Admin: replace an OCR'd text on every copy of the file's content, moving its mentions and chunks along.
@@ -492,11 +495,11 @@ async def correct_file_text(
         raise HTTPException(status_code=422, detail="Only text read by OCR can be corrected")
     try:
         summary = await correct_text(
-            chunk_datastore.session,
+            session,
             file_id=id,
             content=body.content,
             corrected_by=user.id,
-            chunk_store=chunk_datastore,
+            chunk_store=chunk_retrieval_repository(session, stores=stores),
             rerun=body.rerun,
             embed=model.encode_passages,
             tokenizer=model.tokenizer,

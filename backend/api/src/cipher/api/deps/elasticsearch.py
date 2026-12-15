@@ -36,7 +36,7 @@ async def elasticsearch_client() -> AsyncGenerator[AsyncElasticsearch | None]:
 ElasticsearchClientDep = Annotated[AsyncElasticsearch | None, Depends(elasticsearch_client, scope="lifespan")]
 
 
-def get_message_repository(client: ElasticsearchClientDep) -> ElasticsearchMessageRepository:
+async def get_message_repository(client: ElasticsearchClientDep) -> ElasticsearchMessageRepository:
     """Dependency injector for ElasticsearchMessageRepository."""
     if client is None:
         raise HTTPException(

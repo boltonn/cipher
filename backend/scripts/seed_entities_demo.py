@@ -29,7 +29,7 @@ from pathlib import Path
 import httpx
 from sqlalchemy import func, select
 
-from cipher.api.deps.postgres import get_session
+from cipher.api.deps.connections import get_session
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 

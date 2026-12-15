@@ -56,7 +56,13 @@ class EntityRepository(ABC):
 
     @abstractmethod
     async def search_by_name(
-        self, *, dataset_id: str | None, query: str, limit: int = 10, entity_type: EntityType | None = None
+        self,
+        *,
+        dataset_id: str | None,
+        query: str,
+        limit: int = 10,
+        entity_type: EntityType | None = None,
+        exclude_selectors: bool = False,
     ) -> list[EntitySearchResult]:
         """Fuzzy name search, best match first."""
 

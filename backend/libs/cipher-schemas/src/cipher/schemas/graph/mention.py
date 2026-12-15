@@ -326,6 +326,12 @@ class NamedPerson(BaseModel):
     display_name: str
 
 
+class NamedPersonFiles(NamedPerson):
+    """A person named in full in some of a one-word name's files -- the only such person in each of them."""
+
+    file_ids: list[str] = Field(description="Files where this is the one full name the name could stand for")
+
+
 class NameGroupFile(BaseModel):
     """One file where an unresolved name appears -- the unit of a per-file decision."""
 
@@ -334,6 +340,7 @@ class NameGroupFile(BaseModel):
     mention_count: int = Field(description="Unresolved mentions of the name in this file")
     context: str | None = Field(default=None, description="Context of the first mention, for display")
     surface: str | None = Field(default=None, description="The name as written in `context`")
+    start_offset: int | None = Field(default=None, description="Where that first mention starts in the file's text")
     named_people: list[NamedPerson] = Field(
         default_factory=list, description="Full names in this file the one-word name could stand for"
     )

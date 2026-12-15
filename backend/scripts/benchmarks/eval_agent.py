@@ -27,11 +27,12 @@ from pydantic_ai import DeferredToolRequests, DeferredToolResults, capture_run_m
 from pydantic_ai.messages import ModelResponse, ThinkingPart, ToolCallPart, ToolReturnPart
 from setfitcv.api.deps import AsyncImageEmbeddingModel
 from setfitcv.settings import Settings as ImageModelSettings
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.api.agent import ChatDeps, build_agent, build_model, resolve_llm_settings
 from cipher.api.deps.access import DatasetAccess
+from cipher.api.deps.connections import Datastores, get_session
 from cipher.api.deps.datastores import chunk_retrieval_repository, graph_repository
-from cipher.api.deps.postgres import get_session
 from cipher.api.settings import Settings
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
 from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
@@ -42,19 +43,7 @@ from cipher.datastores.postgres.repositories.extracted_text import PostgresExtra
 from cipher.datastores.postgres.repositories.file import PostgresFileRepository
 from cipher.datastores.postgres.repositories.image import PostgresImageRepository
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
-
-REPOSITORIES = {
-    "datasets": PostgresDatasetRepository,
-    "dataset_profiles": PostgresDatasetProfileRepository,
-    "files": PostgresFileRepository,
-    "images": PostgresImageRepository,
-    "events": PostgresEventRepository,
-    "entities": PostgresEntityRepository,
-    "entity_matches": PostgresEntityMatchRepository,
-    "mentions": PostgresMentionRepository,
-    "extracted_text": PostgresExtractedTextRepository,
-}
-
+from cipher.schemas._base.common import ModelDevice
 
 _MAX_PLANS = 2
 
@@ -81,17 +70,26 @@ async def run_question(question: str, *, dataset_ids: list[str], models: dict, m
     agent = build_agent()
     model = build_model(resolve_llm_settings(Settings().llm, model_id))
     async with AsyncExitStack() as stack:
-        chunks = chunk_retrieval_repository(await stack.enter_async_context(get_session()), es_client=None)
-        repositories = {
-            name: repository(session=await stack.enter_async_context(get_session()))
-            for name, repository in REPOSITORIES.items()
-        } | {"graph": graph_repository(session=await stack.enter_async_context(get_session()))}
+        stores = Datastores()
+
+        async def session() -> AsyncSession:
+            return await stack.enter_async_context(get_session(stores))
+
         deps = ChatDeps(
             access=DatasetAccess(user=MagicMock(), dataset_ids=frozenset(dataset_ids)),
-            chunks=chunks,
+            chunks=chunk_retrieval_repository(await session(), stores=stores),
             embedding_model=models["text"],
             image_model=models["image"],
-            **repositories,
+            datasets=PostgresDatasetRepository(session=await session()),
+            dataset_profiles=PostgresDatasetProfileRepository(session=await session()),
+            files=PostgresFileRepository(session=await session()),
+            images=PostgresImageRepository(session=await session()),
+            events=PostgresEventRepository(session=await session()),
+            entities=PostgresEntityRepository(session=await session()),
+            entity_matches=PostgresEntityMatchRepository(session=await session()),
+            mentions=PostgresMentionRepository(session=await session()),
+            extracted_text=PostgresExtractedTextRepository(session=await session()),
+            graph=graph_repository(await session(), stores=stores),
         )
         started = time.perf_counter()
         error, output, messages = None, "", []
@@ -155,8 +153,8 @@ async def main() -> None:
         [line.strip() for line in args.questions.read_text().splitlines() if line.strip()] if args.questions else []
     )
     models = {
-        "text": AsyncTextEmbeddingModel(model_dir=TextModelSettings().model_dir, device="cpu"),
-        "image": AsyncImageEmbeddingModel(model_dir=ImageModelSettings().model_dir, device="cpu"),
+        "text": AsyncTextEmbeddingModel(model_dir=TextModelSettings().model_dir, device=ModelDevice.CPU),
+        "image": AsyncImageEmbeddingModel(model_dir=ImageModelSettings().model_dir, device=ModelDevice.CPU),
     }
     with args.out.open("w") if args.out else open("/dev/null", "w") as out:
         for question in questions:

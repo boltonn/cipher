@@ -28,7 +28,6 @@ from cipher.schemas.graph.organization import (
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
-_BY_ALIAS = {"response_model_by_alias": True}
 
 _ScopeDatasetIds = Annotated[
     list[str] | None, Query(alias="datasetIds", description="Only units and edges in these datasets")
@@ -39,7 +38,6 @@ _ScopeDatasetIds = Annotated[
     "/{organization_id}/structure",
     summary="An organization's hierarchy, locations and people",
     response_model=OrganizationStructure,
-    **_BY_ALIAS,
 )
 async def get_organization_structure(organization_id: str, datastore: EntityRepositoryDep) -> OrganizationStructure:
     """Parent chain (`sub_org_of` upward), sub-units, `located_in` locations and `employed_by`/`member_of` people."""
@@ -55,7 +53,6 @@ async def get_organization_structure(organization_id: str, datastore: EntityRepo
     "/{organization_id}/sub-units",
     summary="Put organizations under this one",
     response_model=SubUnitsResult,
-    **_BY_ALIAS,
 )
 async def add_sub_units(
     organization_id: str, request: SubUnitsRequest, user: CurrentUserDep, entities: EntityDatastoreDep
@@ -71,7 +68,7 @@ async def add_sub_units(
         try:
             await entities.set_organization_parent(unit_id, organization_id, reviewed_by=user.id)
         except ValueError as exc:
-            skipped.append(SubUnitSkipped(organization_id=unit_id, reason=str(exc)))
+            skipped.append(SubUnitSkipped(entity_id=unit_id, reason=str(exc)))
     return SubUnitsResult(moved=len(dict.fromkeys(request.unit_ids)) - len(skipped), skipped=skipped)
 
 
@@ -88,7 +85,6 @@ async def remove_parent(organization_id: str, entities: EntityDatastoreDep) -> N
     "/{organization_id}/suggestions",
     summary="Pending people suggested for an organization unit",
     response_model=list[OrganizationSuggestion],
-    **_BY_ALIAS,
 )
 async def list_organization_suggestions(
     organization_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep, dataset_ids: _ScopeDatasetIds = None
@@ -102,7 +98,6 @@ async def list_organization_suggestions(
     "/{organization_id}/name-suggestions",
     summary="Signature relationships on this unit whose names are not settled yet",
     response_model=list[NameSuggestion],
-    **_BY_ALIAS,
 )
 async def list_organization_name_suggestions(
     organization_id: str,
@@ -130,7 +125,6 @@ async def _require_organization(organization_id: str, datastore: EntityRepositor
     "/{organization_id}/tree",
     summary="The whole organization hierarchy this unit belongs to",
     response_model=OrganizationTree,
-    **_BY_ALIAS,
 )
 async def get_organization_tree(
     organization_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep, dataset_ids: _ScopeDatasetIds = None
@@ -147,7 +141,6 @@ async def get_organization_tree(
     "/{organization_id}/people",
     summary="People within or connected to an organization unit",
     response_model=PaginatedOrganizationPeople,
-    **_BY_ALIAS,
 )
 async def list_organization_people(
     organization_id: str,

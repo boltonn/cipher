@@ -118,8 +118,6 @@ from cipher.schemas.interaction.tag import TagSource
 
 router = APIRouter(prefix="/entities", tags=["entities"])
 
-_BY_ALIAS = {"response_model_by_alias": True}
-
 
 def _normalize_selector_value(
     selector_type: SelectorType, raw: str, region_hint: str | None
@@ -134,7 +132,7 @@ def _normalize_selector_value(
     return normalize_selector(selector_type, raw, region_hint)
 
 
-@router.post("", summary="Create an entity node", response_model=Entity, **_BY_ALIAS)
+@router.post("", summary="Create an entity node", response_model=Entity)
 async def create_entity(
     entity: EntityCreate, user: CurrentUserDep, access: DatasetAccessDep, datastore: EntityDatastoreDep
 ) -> Entity:
@@ -143,7 +141,7 @@ async def create_entity(
     return await datastore.create_entity(entity, source=TagSource.user(user.id))
 
 
-@router.post("/attach", summary="Add entities to a dataset or deck", response_model=EntityAttachResult, **_BY_ALIAS)
+@router.post("/attach", summary="Add entities to a dataset or deck", response_model=EntityAttachResult)
 async def attach_entities(
     request: EntityAttachRequest, access: DatasetAccessDep, datastore: EntityDatastoreDep
 ) -> EntityAttachResult:
@@ -165,7 +163,7 @@ async def detach_entity(
         )
 
 
-@router.post("/groups", summary="Save a set of people as a group", response_model=GroupCreated, **_BY_ALIAS)
+@router.post("/groups", summary="Save a set of people as a group", response_model=GroupCreated)
 async def create_group(
     request: GroupCreate, user: CurrentUserDep, access: DatasetAccessDep, groups: GroupDatastoreDep
 ) -> GroupCreated:
@@ -175,7 +173,7 @@ async def create_group(
     return GroupCreated(entity=entity, member_count=member_count)
 
 
-@router.get("", summary="List/filter entities", response_model=PaginatedEntitiesResponse, **_BY_ALIAS)
+@router.get("", summary="List/filter entities", response_model=PaginatedEntitiesResponse)
 async def list_entities(
     params: Annotated[EntitySearchParameters, Query()], datastore: EntityRepositoryDep
 ) -> PaginatedEntitiesResponse:
@@ -187,7 +185,6 @@ async def list_entities(
     "/search",
     summary="Resolve a name or selector to entities",
     response_model=list[EntitySearchResult],
-    **_BY_ALIAS,
 )
 async def search_entities(
     datastore: EntityRepositoryDep,
@@ -225,9 +222,7 @@ async def search_entities(
     return sorted(best.values(), key=lambda result: result.score, reverse=True)[:limit]
 
 
-@router.get(
-    "/ontology", summary="Entity-layer registry (types, relationships, roles)", response_model=Ontology, **_BY_ALIAS
-)
+@router.get("/ontology", summary="Entity-layer registry (types, relationships, roles)", response_model=Ontology)
 async def get_ontology() -> Ontology:
     """The relationship types, endpoint constraints, and role vocabularies the connection UI is built from."""
     return build_ontology()
@@ -237,7 +232,6 @@ async def get_ontology() -> Ontology:
     "/breakdown",
     summary="Entity / selector counts for a dataset",
     response_model=EntityBreakdown,
-    **_BY_ALIAS,
 )
 async def get_entity_breakdown(
     datastore: EntityRepositoryDep,
@@ -253,7 +247,6 @@ async def get_entity_breakdown(
     "/selector-regions",
     summary="Phone regions valid for selector normalization",
     response_model=list[SelectorRegion],
-    **_BY_ALIAS,
 )
 async def list_selector_regions() -> list[SelectorRegion]:
     """ISO-3166-1 alpha-2 regions the phone normalizer accepts, each with its calling code.
@@ -270,9 +263,7 @@ async def list_selector_regions() -> list[SelectorRegion]:
     )
 
 
-@router.get(
-    "/matches", summary="Entity resolution review queue", response_model=PaginatedEntityMatchesResponse, **_BY_ALIAS
-)
+@router.get("/matches", summary="Entity resolution review queue", response_model=PaginatedEntityMatchesResponse)
 async def list_entity_matches(
     params: Annotated[EntityMatchSearchParameters, Query()], datastore: EntityMatchRepositoryDep
 ) -> PaginatedEntityMatchesResponse:
@@ -284,7 +275,6 @@ async def list_entity_matches(
     "/matches/groups",
     summary="Grouped resolution review queue",
     response_model=PaginatedEntityMatchGroupsResponse,
-    **_BY_ALIAS,
 )
 async def list_entity_match_groups(
     params: Annotated[EntityMatchSearchParameters, Query()], datastore: EntityMatchRepositoryDep
@@ -330,7 +320,6 @@ async def dismiss_entity_match_name_group(
     "/relationship-candidates",
     summary="Relationship review queue",
     response_model=PaginatedRelationshipCandidatesResponse,
-    **_BY_ALIAS,
 )
 async def list_relationship_candidates(
     params: Annotated[RelationshipCandidateSearchParameters, Query()],
@@ -344,7 +333,6 @@ async def list_relationship_candidates(
     "/relationship-candidates/{candidate_id}/evidence",
     summary="Source passages behind a proposed edge",
     response_model=list[RelationshipEvidence],
-    **_BY_ALIAS,
 )
 async def list_relationship_candidate_evidence(
     candidate_id: str,
@@ -371,7 +359,6 @@ async def list_relationship_candidate_evidence(
     "/name-suggestions/unplaced",
     summary="Signature employers that are not an organization yet",
     response_model=list[NameSuggestion],
-    **_BY_ALIAS,
 )
 async def list_unplaced_name_suggestions(
     access: DatasetAccessDep, names: NameSuggestionRepositoryDep
@@ -384,7 +371,6 @@ async def list_unplaced_name_suggestions(
     "/name-suggestions/evidence",
     summary="Source passages behind a name-level suggestion",
     response_model=list[RelationshipEvidence],
-    **_BY_ALIAS,
 )
 async def list_name_suggestion_evidence(
     ids: Annotated[list[str], Query(alias="ids")], access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
@@ -397,7 +383,6 @@ async def list_name_suggestion_evidence(
     "/name-suggestions/accept",
     summary="Accept a name-level suggestion",
     response_model=NameSuggestionAccepted,
-    **_BY_ALIAS,
 )
 async def accept_name_suggestion(
     body: NameSuggestionAccept, user: CurrentUserDep, access: DatasetAccessDep, names: NameSuggestionDatastoreDep
@@ -437,14 +422,13 @@ async def resolve_relationship_candidate(
     "/{entity_id}/attributes",
     summary="Every value the data gives an entity's attributes, and conflicts",
     response_model=list[EntityAttributeValues],
-    **_BY_ALIAS,
 )
 async def get_entity_attributes(entity_id: str, datastore: EntityDatastoreDep) -> list[EntityAttributeValues]:
     """Date of birth, sex, nationality, place of birth...: each value with its files ("also seen")."""
     return await datastore.attribute_values(entity_id)
 
 
-@router.get("/{entity_id}", summary="Get an entity", response_model=Entity, **_BY_ALIAS)
+@router.get("/{entity_id}", summary="Get an entity", response_model=Entity)
 async def get_entity(entity_id: str, datastore: EntityRepositoryDep) -> Entity:
     """Fetch a single entity node."""
     entity = await datastore.get_entity(entity_id)
@@ -453,7 +437,7 @@ async def get_entity(entity_id: str, datastore: EntityRepositoryDep) -> Entity:
     return entity
 
 
-@router.patch("/{entity_id}", summary="Update an entity", response_model=Entity, **_BY_ALIAS)
+@router.patch("/{entity_id}", summary="Update an entity", response_model=Entity)
 async def update_entity(
     entity_id: str, data: EntityUpdate, user: CurrentUserDep, datastore: EntityDatastoreDep
 ) -> Entity:
@@ -493,7 +477,7 @@ async def update_entity_detail(entity_id: str, body: dict, datastore: EntityData
         data = model.model_validate(body)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if "country" in data.model_fields_set:
+    if isinstance(data, OrganizationUpdate | LocationUpdate) and "country" in data.model_fields_set:
         data = data.model_copy(update={"country": stored_country(data.country)})
     try:
         detail = await datastore.update_detail(entity_id, data)
@@ -533,7 +517,7 @@ async def delete_entity(
     return {"deleted": True, "mentionsDeleted": deleted_mentions}
 
 
-@router.get("/{entity_id}/profile", summary="Entity dossier", response_model=EntityProfile, **_BY_ALIAS)
+@router.get("/{entity_id}/profile", summary="Entity dossier", response_model=EntityProfile)
 async def get_entity_profile(entity_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep) -> EntityProfile:
     """Aggregate view: attributes, selectors, mention counts, related entities, linked faces.
 
@@ -546,7 +530,7 @@ async def get_entity_profile(entity_id: str, access: DatasetAccessDep, datastore
     return profile.model_copy(update={"top_mentions": [m for m in profile.top_mentions if access.allows(m.dataset_id)]})
 
 
-@router.post("/{entity_id}/promote", summary="Promote a provisional entity", response_model=Entity, **_BY_ALIAS)
+@router.post("/{entity_id}/promote", summary="Promote a provisional entity", response_model=Entity)
 async def promote_entity(entity_id: str, user: CurrentUserDep, datastore: EntityDatastoreDep) -> Entity:
     """Keep a provisional entity as a new canonical one (a person gets its own person page).
 
@@ -591,6 +575,8 @@ async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreD
             counts = await datastore.retype_entity(entity_id, body.entity_type)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if counts is None:
+            raise EntityNotFoundError("Entity", entity_id)
         totals["retyped"] += 1
         totals["mentions"] += counts["mentions"]
         totals["edges_removed"] += counts["edges_removed"]
@@ -665,7 +651,6 @@ async def unresolve_entity_name(
     "/{entity_id}/merge-candidates",
     summary="Canonical entities this provisional entity may duplicate",
     response_model=list[EntityMatch],
-    **_BY_ALIAS,
 )
 async def get_entity_merge_candidates(entity_id: str, datastore: EntityMatchRepositoryDep) -> list[EntityMatch]:
     """Merge proposals filed against this entity by `dedupe-entities` (empty unless it's a stub)."""
@@ -676,7 +661,6 @@ async def get_entity_merge_candidates(entity_id: str, datastore: EntityMatchRepo
     "/{entity_id}/related",
     summary="Paginated neighbours of an entity",
     response_model=PaginatedRelatedEntitiesResponse,
-    **_BY_ALIAS,
 )
 async def list_related_entities(
     entity_id: str,
@@ -713,7 +697,6 @@ async def list_related_entities(
     "/{entity_id}/selectors",
     summary="Attach a selector to an actor entity",
     response_model=SelectorMention,
-    **_BY_ALIAS,
 )
 async def attach_selector(
     entity_id: str,
@@ -774,7 +757,6 @@ async def attach_selector(
     "/{entity_id}/selectors",
     summary="Selectors linked to an entity",
     response_model=PaginatedLinkedSelectorsResponse,
-    **_BY_ALIAS,
 )
 async def list_entity_selectors(
     entity_id: str,
@@ -790,7 +772,6 @@ async def list_entity_selectors(
     "/{entity_id}/locations",
     summary="Locations seen for an entity's selectors",
     response_model=PaginatedLocationsResponse,
-    **_BY_ALIAS,
 )
 async def list_entity_locations(
     entity_id: str,
@@ -811,7 +792,6 @@ async def list_entity_locations(
     "/{entity_id}/names",
     summary="Names the evidence uses for an entity",
     response_model=list[ResolvedName],
-    **_BY_ALIAS,
 )
 async def entity_names(
     entity_id: str, datastore: EntityRepositoryDep, mentions: MentionRepositoryDep, matches: EntityMatchRepositoryDep
@@ -828,7 +808,10 @@ async def entity_names(
         rules |= {
             m.normalized_value: m.explanation
             for m in page.data
-            if m.decision_source == DecisionSource.SYSTEM_AUTO and m.explanation and m.explanation.auto_rule
+            if m.normalized_value
+            and m.decision_source == DecisionSource.SYSTEM_AUTO
+            and m.explanation
+            and m.explanation.auto_rule
         }
         if params.page * params.limit >= page.total:
             break
@@ -849,7 +832,6 @@ async def entity_names(
     "/{entity_id}/same-phone",
     summary="The same phone number written differently (with or without its country code)",
     response_model=list[Entity],
-    **_BY_ALIAS,
 )
 async def same_phone(entity_id: str, datastore: EntityDatastoreDep) -> list[Entity]:
     """Phone selectors whose digits end with this one's (or this one's end with theirs), at least 7 digits."""
@@ -860,7 +842,6 @@ async def same_phone(entity_id: str, datastore: EntityDatastoreDep) -> list[Enti
     "/{entity_id}/selector-evidence",
     summary="Header usage and current owners of candidate selectors",
     response_model=list[SelectorEvidence],
-    **_BY_ALIAS,
 )
 async def selector_evidence(
     entity_id: str, mentions: MentionRepositoryDep, ids: Annotated[list[str], Query()]
@@ -925,7 +906,6 @@ async def detach_selector(entity_id: str, selector_id: str, graph: GraphDatastor
     "/{entity_id}/mentions",
     summary="Mentions of an entity",
     response_model=PaginatedMentionsResponse,
-    **_BY_ALIAS,
 )
 async def list_entity_mentions(
     entity_id: str,
@@ -957,7 +937,6 @@ async def list_entity_mentions(
     "/{entity_id}/sources",
     summary="Files holding evidence for an entity",
     response_model=PaginatedEntitySourceFilesResponse,
-    **_BY_ALIAS,
 )
 async def list_entity_sources(
     entity_id: str,
@@ -979,7 +958,6 @@ async def list_entity_sources(
     "/{entity_id}/relationships",
     summary="Confirmed edges touching an entity",
     response_model=PaginatedRelationshipsResponse,
-    **_BY_ALIAS,
 )
 async def list_entity_relationships(
     entity_id: str,
@@ -1001,15 +979,13 @@ async def list_entity_relationships(
     )
 
 
-@router.post(
-    "/top-connections", summary="Rank strongest connections", response_model=TopConnectionsResponse, **_BY_ALIAS
-)
+@router.post("/top-connections", summary="Rank strongest connections", response_model=TopConnectionsResponse)
 async def top_connections(request: TopConnectionsRequest, datastore: GraphDatastoreDep) -> TopConnectionsResponse:
     """Rank the seeds' neighbours by summed edge weight; seeds may be actors or bare selectors."""
     return await datastore.top_connections(request)
 
 
-@router.get("/{entity_id}/graph", summary="Bounded graph traversal", response_model=GraphResponse, **_BY_ALIAS)
+@router.get("/{entity_id}/graph", summary="Bounded graph traversal", response_model=GraphResponse)
 async def traverse_entity_graph(
     entity_id: str,
     datastore: GraphDatastoreDep,
@@ -1058,7 +1034,6 @@ async def traverse_entity_graph(
     "/{entity_id}/relationships",
     summary="Assert an edge from an entity",
     response_model=EntityRelationship,
-    **_BY_ALIAS,
 )
 async def create_entity_relationship(
     entity_id: str,

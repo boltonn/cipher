@@ -28,10 +28,12 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
+    exception_handlers={
+        RequestValidationError: validation_exception_handler,
+        Exception: python_exception_handler,
+    },
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
-app.add_exception_handler(RequestValidationError, validation_exception_handler)
-app.add_exception_handler(Exception, python_exception_handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -61,8 +63,8 @@ async def infer(
     min_size: int = 30,
 ) -> list[FaceAnnotation]:
     """Detect and embed faces in a single image."""
-    img = open_upright(await img.read())
-    return await model.infer_async(img=img, min_conf=min_conf, min_size=min_size)
+    image = open_upright(await img.read())
+    return await model.infer_async(img=image, min_conf=min_conf, min_size=min_size)
 
 
 def main():

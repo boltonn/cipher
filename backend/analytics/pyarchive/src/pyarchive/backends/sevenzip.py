@@ -341,7 +341,9 @@ class _Run:
         if process.stdin is not None:
             process.stdin.write(_password_input(password) or b"")
             process.stdin.close()
-        watch = _Watch(process, self.store.scratch_dir, self.progress.bytes_in_total, self.limits, self.progress.bytes_out)
+        watch = _Watch(
+            process, self.store.scratch_dir, self.progress.bytes_in_total, self.limits, self.progress.bytes_out
+        )
         watch.start()
         locked: list[tuple[_Listed, str]] = []
         current: tuple[str, bool] | None = None  # (path, written)

@@ -68,7 +68,7 @@ def get_error_response(exc) -> dict:
     return error_response
 
 
-async def entity_exists_handler(request: Request, exc: EntityAlreadyExistsError):
+async def entity_exists_handler(request: Request, exc: EntityAlreadyExistsError) -> JSONResponse:
     """Handles entity already exists errors."""
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,  # 409 is better for "already exists"
@@ -76,7 +76,7 @@ async def entity_exists_handler(request: Request, exc: EntityAlreadyExistsError)
     )
 
 
-async def merge_conflict_handler(request: Request, exc: MergeConflictError):
+async def merge_conflict_handler(request: Request, exc: MergeConflictError) -> JSONResponse:
     """A merge needs the analyst to pick between two values; `conflicts` lists them."""
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
@@ -88,7 +88,7 @@ async def merge_conflict_handler(request: Request, exc: MergeConflictError):
     )
 
 
-async def entity_not_found_handler(request: Request, exc: EntityNotFoundError):
+async def entity_not_found_handler(request: Request, exc: EntityNotFoundError) -> JSONResponse:
     """Handles entity not found errors."""
     return JSONResponse(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -101,7 +101,7 @@ async def entity_not_found_handler(request: Request, exc: EntityNotFoundError):
     )
 
 
-async def backend_not_implemented_handler(request: Request, exc: BackendNotImplementedError):
+async def backend_not_implemented_handler(request: Request, exc: BackendNotImplementedError) -> JSONResponse:
     """A repository or method the configured backend has not built (`notImplemented`) or never will (`notSupported`)."""
     return JSONResponse(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
@@ -115,7 +115,7 @@ async def backend_not_implemented_handler(request: Request, exc: BackendNotImple
     )
 
 
-async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     """`HTTPException`s get the same `{code, detail}` body as the typed errors."""
     return JSONResponse(
         status_code=exc.status_code,
@@ -124,7 +124,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     )
 
 
-async def validation_exception_handler(request: Request, exc: RequestValidationError):
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """Handling error in validating requests."""
     logger.exception(exc.errors())
     return JSONResponse(
@@ -133,7 +133,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
 
 
-async def python_exception_handler(request: Request, exc: Exception):
+async def python_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handling any internal error."""
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

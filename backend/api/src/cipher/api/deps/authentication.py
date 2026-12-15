@@ -4,10 +4,11 @@ from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
+from cipher.api.deps.connections import Datastores, DatastoresDep, get_session
 from cipher.api.deps.datastores import UserRepositoryDep
-from cipher.api.deps.postgres import get_session
 from cipher.api.settings import DevelopmentMode, Settings
 from cipher.datastores.postgres.repositories.user import PostgresUserRepository
+from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.ingestion.user import User, UserCreate, UserUpdate
 from cipher.utils.cache import TTLCache
 
@@ -23,18 +24,22 @@ def forget_users() -> None:
     _users.clear()
 
 
-async def _dev_admin() -> User:
-    async with get_session() as session:
+async def _dev_admin(stores: Datastores) -> User:
+    async with get_session(stores) as session:
         datastore = PostgresUserRepository(session=session)
         user = await datastore.get_or_create(user=DEV_ADMIN)
-        if not user.is_admin:
-            user = await datastore.update(user_id=user.id, data=UserUpdate(is_admin=True))
-    return user
+        if user.is_admin:
+            return user
+        admin = await datastore.update(user_id=user.id, data=UserUpdate(is_admin=True))
+    if admin is None:
+        raise EntityNotFoundError(entity_name="User", identifier=user.id)
+    return admin
 
 
 async def get_current_user(
     request: Request,
     users: UserRepositoryDep,
+    stores: DatastoresDep,
     x_user_id: Annotated[str | None, Header(include_in_schema=False)] = None,
 ) -> User:
     """The authenticated user, from the `X-User-Id` header set by the auth proxy in front of the API.
@@ -47,7 +52,7 @@ async def get_current_user(
     if x_user_id is None:
         if settings.mode != DevelopmentMode.DEV:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in.")
-        user = _users.get(DEV_ADMIN.email) or _users.set(DEV_ADMIN.email, await _dev_admin())
+        user = _users.get(DEV_ADMIN.email) or _users.set(DEV_ADMIN.email, await _dev_admin(stores))
     else:
         user = _users.get(x_user_id) or await users.get_by_id(user_id=x_user_id)
         if user is None:

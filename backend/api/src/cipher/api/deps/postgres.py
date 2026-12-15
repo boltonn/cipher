@@ -1,14 +1,9 @@
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends, Form
-from loguru import logger
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from cipher.api.settings import Settings, TextRanker
+from cipher.api.deps.connections import DatastoresDep, SessionDep
 from cipher.datastores.postgres.repositories.comment import PostgresCommentRepository
 from cipher.datastores.postgres.repositories.database_metrics import PostgresDatabaseMetricsRepository
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
@@ -44,7 +39,6 @@ from cipher.datastores.postgres.repositories.table_mapping import PostgresTableM
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.repositories.translation import PostgresTranslationRepository
 from cipher.datastores.postgres.repositories.user import PostgresUserRepository
-from cipher.datastores.postgres.tables.base import Base
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.image import Image, ImageSimilaritySearchParameters, ImageSortField
 from cipher.schemas.identity.face import Face, FaceSimilaritySearchParameters, FaceSortField
@@ -55,39 +49,6 @@ from cipher.schemas.ingestion.enrichment import Enrichment
 from cipher.schemas.ingestion.file import File
 from cipher.schemas.ingestion.user import User, UserDatasetAccess
 from cipher.schemas.interaction.comment import Comment
-
-settings = Settings()
-
-
-@lru_cache(maxsize=1)
-def get_async_engine_from_settings() -> AsyncEngine:
-    """Return a cached AsyncEngine; called once per process."""
-    database_url = (
-        f"postgresql+asyncpg://{settings.postgres.username}:{settings.postgres.password}"
-        f"@{settings.postgres.host}:{settings.postgres.port}/{settings.postgres.database}"
-    )
-    engine = create_async_engine(
-        database_url,
-        pool_size=settings.postgres.pool_size,
-        max_overflow=settings.postgres.max_overflow,
-        pool_pre_ping=True,
-    )
-    return engine
-
-
-@asynccontextmanager
-async def get_session():
-    """Provide a session per request using the cached engine.
-
-    expire_on_commit=False: repository methods that commit and then return
-    the just-written ORM object (via .returning() or similar) would otherwise
-    trigger a lazy-load on attribute access post-commit, which fails outside
-    an awaited context (MissingGreenlet).
-    """
-    from cipher.api.deps.datastores import projected_session
-
-    async with projected_session(get_async_engine_from_settings()) as session:
-        yield session
 
 
 async def end_transactions(*repositories: object) -> None:
@@ -105,220 +66,152 @@ async def end_transactions(*repositories: object) -> None:
                 await session.rollback()
 
 
-# The Postgres extension each keyword ranker needs; `core` needs none.
-_RANKER_EXTENSION: dict[TextRanker, str] = {
-    TextRanker.BIGM: "pg_bigm",
-    TextRanker.PGROONGA: "pgroonga",
-    TextRanker.PG_SEARCH: "pg_search",
-}
-
-
-async def init_db_from_settings() -> None:
-    """Create all tables and the extensions the running configuration needs.
-
-    The core extensions are required. The one extra extension for the configured
-    keyword ranker (`RETRIEVAL__TEXT_RANKER`) is *attempted*: if its package
-    isn't installed the retrieval layer downgrades one rung
-    (`_effective_ranker`), so it's logged, not fatal. `core` needs nothing extra
-    and is always silent. See docs/search.md.
-    """
-    ranker_ext = _RANKER_EXTENSION.get(settings.retrieval.text_ranker)
-    async with get_async_engine_from_settings().begin() as conn:
-        for ext in ("vector", "pg_trgm", "postgis", "unaccent"):
-            await conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {ext}"))
-        if ranker_ext is not None:
-            try:
-                # SAVEPOINT: a missing extension aborts its statement, and in
-                # Postgres that poisons the whole transaction ("current
-                # transaction is aborted") -- isolate it so `create_all` still runs.
-                async with conn.begin_nested():
-                    await conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {ranker_ext}"))
-            except Exception as exc:  # noqa: BLE001 -- package may not be installed; retrieval downgrades
-                logger.warning(
-                    f"Keyword ranker {settings.retrieval.text_ranker.value!r} needs Postgres extension "
-                    f"{ranker_ext!r}, which is unavailable ({exc.__class__.__name__}); retrieval will "
-                    f"downgrade one rung. See docs/search.md."
-                )
-        await conn.run_sync(Base.metadata.create_all)
-
-
-async def get_dataset_repository() -> AsyncGenerator[PostgresDatasetRepository, None]:
+async def get_dataset_repository(session: SessionDep) -> PostgresDatasetRepository:
     """Dependency injector for PostgresDatasetRepository."""
-    async with get_session() as session:
-        yield PostgresDatasetRepository(session=session)
+    return PostgresDatasetRepository(session=session)
 
 
-async def get_enrichment_repository() -> AsyncGenerator[PostgresEnrichmentRepository, None]:
+async def get_enrichment_repository(session: SessionDep) -> PostgresEnrichmentRepository:
     """Dependency injector for PostgresEnrichmentRepository."""
-    async with get_session() as session:
-        yield PostgresEnrichmentRepository(session=session)
+    return PostgresEnrichmentRepository(session=session)
 
 
-async def get_file_repository() -> AsyncGenerator[PostgresFileRepository, None]:
+async def get_file_repository(session: SessionDep) -> PostgresFileRepository:
     """Dependency injector for PostgresFileRepository."""
-    async with get_session() as session:
-        yield PostgresFileRepository(session=session)
+    return PostgresFileRepository(session=session)
 
 
-async def get_enrichment_run_repository() -> AsyncGenerator[PostgresEnrichmentRunRepository, None]:
+async def get_enrichment_run_repository(session: SessionDep) -> PostgresEnrichmentRunRepository:
     """Dependency injector for PostgresEnrichmentRunRepository."""
-    async with get_session() as session:
-        yield PostgresEnrichmentRunRepository(session=session)
+    return PostgresEnrichmentRunRepository(session=session)
 
 
-async def get_extracted_text_repository() -> AsyncGenerator[PostgresExtractedTextRepository, None]:
+async def get_extracted_text_repository(session: SessionDep) -> PostgresExtractedTextRepository:
     """Dependency injector for PostgresExtractedTextRepository."""
-    async with get_session() as session:
-        yield PostgresExtractedTextRepository(session=session)
+    return PostgresExtractedTextRepository(session=session)
 
 
-async def get_search_record_repository() -> AsyncGenerator[PostgresSearchRecordRepository, None]:
+async def get_search_record_repository(session: SessionDep) -> PostgresSearchRecordRepository:
     """Dependency injector for PostgresSearchRecordRepository."""
-    async with get_session() as session:
-        yield PostgresSearchRecordRepository(session=session)
+    return PostgresSearchRecordRepository(session=session)
 
 
-async def get_dataset_profile_repository() -> AsyncGenerator[PostgresDatasetProfileRepository, None]:
+async def get_dataset_profile_repository(session: SessionDep) -> PostgresDatasetProfileRepository:
     """Dependency injector for PostgresDatasetProfileRepository."""
-    async with get_session() as session:
-        yield PostgresDatasetProfileRepository(session=session)
+    return PostgresDatasetProfileRepository(session=session)
 
 
-async def get_image_repository() -> AsyncGenerator[PostgresImageRepository, None]:
+async def get_image_repository(session: SessionDep) -> PostgresImageRepository:
     """Dependency injector for PostgresImageRepository."""
-    async with get_session() as session:
-        yield PostgresImageRepository(session=session)
+    return PostgresImageRepository(session=session)
 
 
-async def get_database_metrics_repository() -> AsyncGenerator[PostgresDatabaseMetricsRepository, None]:
+async def get_database_metrics_repository(session: SessionDep) -> PostgresDatabaseMetricsRepository:
     """Dependency injector for PostgresDatabaseMetricsRepository."""
-    async with get_session() as session:
-        yield PostgresDatabaseMetricsRepository(session=session)
+    return PostgresDatabaseMetricsRepository(session=session)
 
 
-async def get_user_repository() -> AsyncGenerator[PostgresUserRepository, None]:
+async def get_user_repository(session: SessionDep) -> PostgresUserRepository:
     """Dependency injector for PostgresUserRepository."""
-    async with get_session() as session:
-        yield PostgresUserRepository(session=session)
+    return PostgresUserRepository(session=session)
 
 
-async def get_face_repository() -> AsyncGenerator[PostgresFaceRepository, None]:
+async def get_face_repository(session: SessionDep) -> PostgresFaceRepository:
     """Dependency injector for PostgresFaceRepository."""
-    async with get_session() as session:
-        yield PostgresFaceRepository(session=session)
+    return PostgresFaceRepository(session=session)
 
 
-async def get_person_repository() -> AsyncGenerator[PostgresPersonRepository, None]:
+async def get_person_repository(session: SessionDep) -> PostgresPersonRepository:
     """Dependency injector for PostgresPersonRepository."""
-    async with get_session() as session:
-        yield PostgresPersonRepository(session=session)
+    return PostgresPersonRepository(session=session)
 
 
-async def get_comment_repository() -> AsyncGenerator[PostgresCommentRepository, None]:
+async def get_comment_repository(session: SessionDep) -> PostgresCommentRepository:
     """Dependency injector for PostgresCommentRepository."""
-    async with get_session() as session:
-        yield PostgresCommentRepository(session=session)
+    return PostgresCommentRepository(session=session)
 
 
-async def get_face_match_repository() -> AsyncGenerator[PostgresFaceMatchRepository, None]:
+async def get_face_match_repository(session: SessionDep) -> PostgresFaceMatchRepository:
     """Dependency injector for PostgresFaceMatchRepository."""
-    async with get_session() as session:
-        yield PostgresFaceMatchRepository(session=session)
+    return PostgresFaceMatchRepository(session=session)
 
 
-async def get_entity_repository() -> AsyncGenerator[PostgresEntityRepository, None]:
+async def get_entity_repository(session: SessionDep) -> PostgresEntityRepository:
     """Dependency injector for PostgresEntityRepository."""
-    async with get_session() as session:
-        yield PostgresEntityRepository(session=session)
+    return PostgresEntityRepository(session=session)
 
 
-async def get_mention_repository() -> AsyncGenerator[PostgresMentionRepository, None]:
+async def get_mention_repository(session: SessionDep) -> PostgresMentionRepository:
     """Dependency injector for PostgresMentionRepository."""
-    async with get_session() as session:
-        yield PostgresMentionRepository(session=session)
+    return PostgresMentionRepository(session=session)
 
 
-async def get_location_repository() -> AsyncGenerator[PostgresLocationRepository, None]:
+async def get_location_repository(session: SessionDep) -> PostgresLocationRepository:
     """Dependency injector for PostgresLocationRepository."""
-    async with get_session() as session:
-        yield PostgresLocationRepository(session=session)
+    return PostgresLocationRepository(session=session)
 
 
-async def get_graph_repository() -> AsyncGenerator[PostgresGraphRepository, None]:
+async def get_graph_repository(session: SessionDep, stores: DatastoresDep) -> PostgresGraphRepository:
     """The graph repository for writes: Postgres, or Neo4j traversal over Postgres (it inherits the writes)."""
     from cipher.api.deps.datastores import graph_repository
 
-    async with get_session() as session:
-        repository = graph_repository(session)
-        yield (
-            repository if isinstance(repository, PostgresGraphRepository) else PostgresGraphRepository(session=session)
-        )
+    repository = graph_repository(session, stores=stores)
+    return repository if isinstance(repository, PostgresGraphRepository) else PostgresGraphRepository(session=session)
 
 
-async def get_graph_analytics_repository() -> AsyncGenerator[PostgresGraphAnalyticsRepository, None]:
+async def get_graph_analytics_repository(session: SessionDep) -> PostgresGraphAnalyticsRepository:
     """Dependency injector for PostgresGraphAnalyticsRepository."""
-    async with get_session() as session:
-        yield PostgresGraphAnalyticsRepository(session=session)
+    return PostgresGraphAnalyticsRepository(session=session)
 
 
-async def get_group_repository() -> AsyncGenerator[PostgresGroupRepository, None]:
+async def get_group_repository(session: SessionDep) -> PostgresGroupRepository:
     """Dependency injector for PostgresGroupRepository."""
-    async with get_session() as session:
-        yield PostgresGroupRepository(session=session)
+    return PostgresGroupRepository(session=session)
 
 
-async def get_relationship_candidate_repository() -> AsyncGenerator[PostgresRelationshipCandidateRepository, None]:
+async def get_relationship_candidate_repository(session: SessionDep) -> PostgresRelationshipCandidateRepository:
     """Dependency injector for PostgresRelationshipCandidateRepository."""
-    async with get_session() as session:
-        yield PostgresRelationshipCandidateRepository(session=session)
+    return PostgresRelationshipCandidateRepository(session=session)
 
 
-async def get_mention_relationship_repository() -> AsyncGenerator[PostgresMentionRelationshipRepository, None]:
+async def get_mention_relationship_repository(session: SessionDep) -> PostgresMentionRelationshipRepository:
     """Dependency injector for PostgresMentionRelationshipRepository."""
-    async with get_session() as session:
-        yield PostgresMentionRelationshipRepository(session=session)
+    return PostgresMentionRelationshipRepository(session=session)
 
 
-async def get_name_suggestion_repository() -> AsyncGenerator[PostgresNameSuggestionRepository, None]:
+async def get_name_suggestion_repository(session: SessionDep) -> PostgresNameSuggestionRepository:
     """Dependency injector for PostgresNameSuggestionRepository."""
-    async with get_session() as session:
-        yield PostgresNameSuggestionRepository(session=session)
+    return PostgresNameSuggestionRepository(session=session)
 
 
-async def get_entity_match_repository() -> AsyncGenerator[PostgresEntityMatchRepository, None]:
+async def get_entity_match_repository(session: SessionDep) -> PostgresEntityMatchRepository:
     """Dependency injector for PostgresEntityMatchRepository."""
-    async with get_session() as session:
-        yield PostgresEntityMatchRepository(session=session)
+    return PostgresEntityMatchRepository(session=session)
 
 
-async def get_event_repository() -> AsyncGenerator[PostgresEventRepository, None]:
+async def get_event_repository(session: SessionDep) -> PostgresEventRepository:
     """Dependency injector for PostgresEventRepository."""
-    async with get_session() as session:
-        yield PostgresEventRepository(session=session)
+    return PostgresEventRepository(session=session)
 
 
-async def get_tag_repository() -> AsyncGenerator[PostgresTagRepository, None]:
+async def get_tag_repository(session: SessionDep) -> PostgresTagRepository:
     """Dependency injector for PostgresTagRepository."""
-    async with get_session() as session:
-        yield PostgresTagRepository(session=session)
+    return PostgresTagRepository(session=session)
 
 
-async def get_table_mapping_repository() -> AsyncGenerator[PostgresTableMappingRepository, None]:
+async def get_table_mapping_repository(session: SessionDep) -> PostgresTableMappingRepository:
     """Dependency injector for PostgresTableMappingRepository."""
-    async with get_session() as session:
-        yield PostgresTableMappingRepository(session=session)
+    return PostgresTableMappingRepository(session=session)
 
 
-async def get_identity_document_repository() -> AsyncGenerator[PostgresIdentityDocumentRepository, None]:
+async def get_identity_document_repository(session: SessionDep) -> PostgresIdentityDocumentRepository:
     """Dependency injector for PostgresIdentityDocumentRepository."""
-    async with get_session() as session:
-        yield PostgresIdentityDocumentRepository(session=session)
+    return PostgresIdentityDocumentRepository(session=session)
 
 
-async def get_translation_repository() -> AsyncGenerator[PostgresTranslationRepository, None]:
+async def get_translation_repository(session: SessionDep) -> PostgresTranslationRepository:
     """Dependency injector for PostgresTranslationRepository."""
-    async with get_session() as session:
-        yield PostgresTranslationRepository(session=session)
+    return PostgresTranslationRepository(session=session)
 
 
 TranslationDatastoreDep = Annotated[PostgresTranslationRepository, Depends(get_translation_repository)]
@@ -428,10 +321,6 @@ def face_similarity_params_form(
 FaceSimilaritySearchFormParametersDep = Annotated[FaceSimilaritySearchParameters, Depends(face_similarity_params_form)]
 
 
-PostgresReadyDep = Annotated[None, Depends(init_db_from_settings, scope="lifespan")]
-"""Lifespan dependency: the database's extensions and tables exist before the first request."""
-
-
 __all__ = [
     "User",
     "UserDatasetAccess",
@@ -443,9 +332,7 @@ __all__ = [
     "FaceMatch",
     "Person",
     "Comment",
-    "get_session",
     "end_transactions",
-    "get_async_engine_from_settings",
     "get_dataset_repository",
     "get_enrichment_repository",
     "get_enrichment_run_repository",
@@ -488,5 +375,4 @@ __all__ = [
     "TableMappingDatastoreDep",
     "TranslationDatastoreDep",
     "FaceSimilaritySearchFormParametersDep",
-    "PostgresReadyDep",
 ]

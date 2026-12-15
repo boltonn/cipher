@@ -30,10 +30,12 @@ app = FastAPI(
     title=service_info.title,
     version=service_info.version,
     description=service_info.description,
+    exception_handlers={
+        RequestValidationError: validation_exception_handler,
+        Exception: python_exception_handler,
+    },
 )
 app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
-app.add_exception_handler(RequestValidationError, validation_exception_handler)
-app.add_exception_handler(Exception, python_exception_handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -62,7 +64,7 @@ async def extract(file: UploadFile, options: Annotated[ExtractRequest, Depends()
 
     data = await file.read()
     config = ExtractionConfig(
-        disable_ocr=options.disable_ocr,
+        disable_ocr=options.disable_ocr,  # ty: ignore[unknown-argument] -- kreuzberg 4.9.9 stub omits it; the binding takes it
         ocr=OcrConfig(language=options.ocr_language),
     )
     result = await extract_bytes(data, mime_type=file.content_type or "application/octet-stream", config=config)

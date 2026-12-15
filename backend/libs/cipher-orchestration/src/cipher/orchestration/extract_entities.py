@@ -42,6 +42,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresMentionRelationshipRepository,
     PostgresMentionRepository,
 )
+from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import normalize_name, trim_name_span
 from cipher.orchestration.quoted_copies import QuotedCopies, blank_spans
@@ -461,6 +462,7 @@ async def extract_entities_workflow(
     device: ModelDevice = ModelDevice.CPU,
     filetype_groups: Sequence[str] = DEFAULT_FILETYPE_GROUPS[EnrichmentType.ENTITY_EXTRACTION],
     rescan: bool = False,
+    matching: str | None = None,
 ) -> int:
     """Run NER + relation extraction over a dataset's text. Returns files processed.
 
@@ -470,7 +472,9 @@ async def extract_entities_workflow(
     ``rescan`` re-extracts already-processed files: each text's mentions from this
     extractor are replaced (atomically, per file) by fresh ones that inherit their
     predecessors' entities (`entity_inheritance`); hand-corrected texts are left alone,
-    and auto-created entities left with no evidence are dropped at the end.
+    and auto-created entities left with no evidence are dropped at the end. ``matching`` (a
+    Postgres regular expression) limits a rescan to the texts it matches, e.g. only texts a
+    model fix changes.
     """
     engine = _build_extractor(
         extractor,
@@ -490,9 +494,15 @@ async def extract_entities_workflow(
     relation_repo = PostgresMentionRelationshipRepository(session=session)
     dataset_names: dict[tuple[str, str], str] = {}
     if rescan:
-        file_ids = list(
-            (await session.execute(select(FileTable.id).where(FileTable.dataset_id == dataset_id))).scalars()
-        )
+        files = select(FileTable.id).where(FileTable.dataset_id == dataset_id)
+        if matching:
+            files = files.where(
+                select(ExtractedTextTable.id)
+                .where(ExtractedTextTable.file_id == FileTable.id, ExtractedTextTable.content.regexp_match(matching))
+                .exists()
+            )
+        file_ids = list((await session.execute(files)).scalars())
+        logger.info(f"Rescanning {len(file_ids):,} files")
         for start in range(0, len(file_ids), 10_000):
             await enrichment_repo.requeue(file_ids[start : start + 10_000], EnrichmentType.ENTITY_EXTRACTION)
         await session.commit()

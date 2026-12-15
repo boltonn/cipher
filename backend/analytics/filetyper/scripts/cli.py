@@ -6,9 +6,7 @@ from filetyper.aiml import MagikaFileTyper
 
 app = typer.Typer()
 
-DEFAULT_REGISTRY_PATH = (
-    Path(__file__).parent / "src" / "filetyper" / "data" / "registry.json"
-)
+DEFAULT_REGISTRY_PATH = Path(__file__).parent / "src" / "filetyper" / "data" / "registry.json"
 
 
 @app.command()
@@ -25,9 +23,7 @@ def export_registry(
 ):
     """Export Magika's knowledge base into a sorted JSON format."""
     if path.exists():
-        typer.confirm(
-            f"{path} already exists. Do you want to overwrite it?", abort=True
-        )
+        typer.confirm(f"{path} already exists. Do you want to overwrite it?", abort=True)
     model = MagikaFileTyper()
     model.export_filetype_info(path=path)
 

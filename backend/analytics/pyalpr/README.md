@@ -62,7 +62,7 @@ Download (the same URLs each library fetches from; all checked 2026-12-06):
 | `CLOSE_UP_FRACTION` | 0.2 |
 | `CONFIDENT` | 0.85 |
 
-Install: `uv sync --extra plate-detection` from `pipelines/cipher-orchestration` (the `cuda` extra
+Install: `uv sync --extra plate-detection` from `libs/cipher-orchestration` (the `cuda` extra
 adds onnxruntime-gpu).
 
 ## Precision

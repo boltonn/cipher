@@ -41,8 +41,7 @@ own API. → [viewers](backend/docs/viewers.md), [search](backend/docs/search.md
 backend/           Python workspace (uv)
   analytics/       independently deployable ML services (clir, setfitcv, face, nerd, pygliner, pyprompt, pyvllm, …)
   api/             FastAPI API (`cipher-serve`)
-  libs/            shared packages: cipher-schemas, cipher-datastores, cipher-utils, cipher-names, cipher-places
-  pipelines/       cipher-orchestration: the `cipher` CLI and workers
+  libs/            shared packages: cipher-schemas, cipher-datastores, cipher-utils, cipher-names, cipher-places, cipher-orchestration (the `cipher` CLI and workers)
   scripts/         dev scripts (demo data, mbox splitting); benchmarks/ holds evals and timing runs
   docs/            how it works (start at backend/docs/README.md)
 frontend/          Next.js app

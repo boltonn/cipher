@@ -14,7 +14,7 @@ from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import outside_source_tags
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.name_group import NameGroupTable
-from cipher.datastores.postgres.utils import normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import any_of, normalize_name, strip_null_bytes
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, EmailCountRequest, EmailCounts
@@ -32,6 +32,7 @@ from cipher.schemas.graph.mention import (
     MentionSearchParameters,
     MentionUpdate,
     NamedPerson,
+    NamedPersonFiles,
     NameGroupCandidate,
     NameGroupFile,
     NameGroupSummary,
@@ -156,7 +157,7 @@ def _name_group_filter(dataset_id: str, normalized_value: str, file_ids: list[st
         MentionTable.normalized_value == normalized_value,
     ]
     if file_ids is not None:
-        clauses.append(MentionTable.file_id.in_(file_ids))
+        clauses.append(any_of(MentionTable.file_id, file_ids))
     return clauses
 
 
@@ -165,19 +166,44 @@ _NAME_FILES_BASE = """
     WHERE dataset_id = :ds AND entity_id IS NULL AND entity_attribute = 'name'
       AND normalized_value = :nv AND file_id IS NOT NULL
 """
-_NAME_FILES_COUNT_SQL = "SELECT count(DISTINCT file_id)" + _NAME_FILES_BASE
+# Files of a one-word name, and each resolved person in them whose full name it could be short for
+# (`Wexley` -> Greg Wexley). Candidates first (few), then only their mentions in those files.
+_NAMED_IN_FILES = f"""
+m AS (SELECT file_id, count(*) AS n, min(id) AS first_id {_NAME_FILES_BASE} GROUP BY file_id),
+cand AS (
+    SELECT id, display_name FROM entity
+    WHERE entity_type = 'PERSON'
+      AND (display_name_normalized LIKE :nv || ' %' OR display_name_normalized LIKE '% ' || :nv)
+),
+pairs AS (
+    SELECT DISTINCT om.file_id, c.id AS entity_id, c.display_name
+    FROM cand c JOIN mention om ON om.dataset_id = :ds AND om.entity_id = c.id AND om.entity_attribute = 'name'
+    WHERE om.file_id IN (SELECT file_id FROM m)
+)"""
 _NAME_FILES_SQL = f"""
-WITH m AS (SELECT file_id, count(*) AS n, min(id) AS first_id {_NAME_FILES_BASE} GROUP BY file_id)
-SELECT m.file_id, f.filename, m.n, fm.context, fm.surface_text,
-       coalesce((
-           SELECT jsonb_agg(DISTINCT jsonb_build_object('entity_id', e.id, 'display_name', e.display_name))
-           FROM mention om JOIN entity e ON e.id = om.entity_id
-           WHERE om.file_id = m.file_id AND om.entity_attribute = 'name' AND e.entity_type = 'PERSON'
-             AND (e.display_name_normalized LIKE :nv || ' %' OR e.display_name_normalized LIKE '% ' || :nv)
-       ), '[]'::jsonb) AS named
-FROM m JOIN file f ON f.id = m.file_id JOIN mention fm ON fm.id = m.first_id
-ORDER BY m.n DESC, f.filename, m.file_id
+WITH {_NAMED_IN_FILES},
+named AS (
+    SELECT m.*, coalesce(
+        (SELECT jsonb_agg(jsonb_build_object('entity_id', p.entity_id, 'display_name', p.display_name))
+         FROM pairs p WHERE p.file_id = m.file_id),
+        '[]'::jsonb
+    ) AS named
+    FROM m
+),
+listed AS (SELECT * FROM named WHERE NOT :unclaimed OR jsonb_array_length(named) <> 1)
+SELECT l.file_id, f.filename, l.n, fm.context, fm.surface_text, fm.start_offset, l.named,
+       count(*) OVER () AS total
+FROM listed l JOIN file f ON f.id = l.file_id JOIN mention fm ON fm.id = l.first_id
+ORDER BY l.n DESC, f.filename, l.file_id
 LIMIT :limit OFFSET :offset
+"""
+_NAME_PEOPLE_SQL = f"""
+WITH {_NAMED_IN_FILES},
+alone AS (SELECT file_id FROM pairs GROUP BY file_id HAVING count(*) = 1)
+SELECT p.entity_id, p.display_name, array_agg(p.file_id ORDER BY p.file_id) AS file_ids
+FROM pairs p JOIN alone USING (file_id)
+GROUP BY 1, 2
+ORDER BY count(*) DESC, 2
 """
 
 
@@ -794,18 +820,30 @@ class PostgresMentionRepository(MentionRepository):
         return result.rowcount or 0
 
     async def name_group_files(
-        self, *, dataset_id: str, normalized_value: str, limit: int = 10, page: int = 1
+        self,
+        *,
+        dataset_id: str,
+        normalized_value: str,
+        unclaimed: bool = False,
+        limit: int = 10,
+        page: int = 1,
     ) -> PaginatedNameGroupFilesResponse:
         """Files holding a name group's unresolved mentions, most mentions first.
 
         Each carries the full person names in it that the name could stand for (`Daniel` -> Daniel
-        Park named in that file).
+        Park named in that file). `unclaimed` leaves out the files where exactly one is named -- those
+        are decided together per person (`name_group_named_people`).
         """
-        params = {"ds": dataset_id, "nv": normalized_value, "limit": limit, "offset": (page - 1) * limit}
-        total = (await self.session.execute(text(_NAME_FILES_COUNT_SQL), params)).scalar_one()
+        params = {
+            "ds": dataset_id,
+            "nv": normalized_value,
+            "unclaimed": unclaimed,
+            "limit": limit,
+            "offset": (page - 1) * limit,
+        }
         rows = (await self.session.execute(text(_NAME_FILES_SQL), params)).mappings().all()
         return PaginatedNameGroupFilesResponse(
-            total=total,
+            total=rows[0]["total"] if rows else 0,
             page=page,
             limit=limit,
             data=[
@@ -815,11 +853,21 @@ class PostgresMentionRepository(MentionRepository):
                     mention_count=r["n"],
                     context=r["context"],
                     surface=r["surface_text"],
+                    start_offset=r["start_offset"],
                     named_people=[NamedPerson(**p) for p in r["named"]],
                 )
                 for r in rows
             ],
         )
+
+    async def name_group_named_people(self, *, dataset_id: str, normalized_value: str) -> list[NamedPersonFiles]:
+        """Each person named in full in a one-word name's files, with the files where they are the only one.
+
+        `Wexley` in 300 files, 180 of them also naming Greg Wexley and no other Wexley: one decision for
+        those 180. Files naming two candidates are left to decide one by one.
+        """
+        rows = await self.session.execute(text(_NAME_PEOPLE_SQL), {"ds": dataset_id, "nv": normalized_value})
+        return [NamedPersonFiles(**row) for row in rows.mappings()]
 
     async def delete_by_entity(self, entity_id: str) -> int:
         """Discard every mention resolved to one entity (analyst marks the entity invalid)."""

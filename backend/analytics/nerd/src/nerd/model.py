@@ -56,8 +56,16 @@ _URL_RE = re.compile(r"(?:https?://|www\.)\S+|[\w.%+'-]+@[\w-]+(?:\.[\w-]+)+", r
 LABEL_FLOORS: dict[str, float] = {"organization.name": 0.6, "location.name": 0.6}
 
 
-def _mask_urls(text: str) -> str:
-    return _URL_RE.sub(lambda m: " " * len(m.group()), text)
+# A quote around a name is never part of it, but the model tags a word by its first sub-token: in
+# `'Greg Wexley'` that is the quote, so the first name was dropped (`Wexley` alone). A quote is kept
+# only inside a word (`O'Brien`, `Wexley's`); every other one is blanked the same way.
+_WRAPPING_QUOTE_RE = re.compile(r"""(?<![^\W\d_])['"‘’“”«»„‚‹›`´]|['"‘’“”«»„‚‹›`´](?![^\W\d_])""")
+
+
+def _mask(text: str) -> str:
+    """URLs, email addresses and quotes around words blanked char-for-char, so offsets still index `text`."""
+    text = _URL_RE.sub(lambda m: " " * len(m.group()), text)
+    return _WRAPPING_QUOTE_RE.sub(" ", text)
 
 
 class NerdModel:
@@ -252,7 +260,7 @@ class NerdModel:
         windows: list[tuple[int, int, int]] = []
         if live:
             enc = self._tokenizer(
-                [_mask_urls(texts[i]) for i in live],  # same length -- offsets still index the original
+                [_mask(texts[i]) for i in live],  # same length -- offsets still index the original
                 add_special_tokens=False,
                 return_offsets_mapping=True,
                 verbose=False,

@@ -488,7 +488,7 @@ async def get_dataset_staging(id: DatasetIdDep, datastore: DatasetRepositoryDep)
 async def get_dataset_enrichment_estimates(
     id: DatasetIdDep,
     dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileRepositoryDep,
+    file_datastore: FileDatastoreDep,
     enrichment_datastore: EnrichmentDatastoreDep,
     run_datastore: EnrichmentRunDatastoreDep,
     accelerator: RunDevice = RunDevice.CUDA,

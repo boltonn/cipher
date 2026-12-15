@@ -342,7 +342,7 @@ about** (cheap, recall-first); the LLM decides **whether there is an email signa
 
 **Adding a language:** add its sign-off phrases (lowercase, no punctuation) to `FAREWELLS` and its
 quoted-reply openers to `REPLY_MARKERS` in `signature_cues.py`, then run
-`pipelines/cipher-orchestration/tests/test_signature_cues.py`. The model already reads any language; the
+`libs/cipher-orchestration/tests/test_signature_cues.py`. The model already reads any language; the
 lists only decide which emails reach it. **Measuring:** `scripts/make_signature_demo_emails.py` (67
 synthetic emails in 8 languages) and `scripts/benchmarks/eval_signatures.py --concurrency 8`, which writes nothing.
 

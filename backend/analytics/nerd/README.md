@@ -16,6 +16,16 @@ the `analytics/*` workspace pattern.
 `extract-entities` takes an `--extractor` switch; all three emit the shared
 `cipher.schemas.spans.EntitySpan`.
 
+## What the model sees
+
+Before inference, URLs, email addresses and quotes that aren't inside a word are blanked
+char-for-char (`_mask` in `model.py`), so every span offset still indexes the original text.
+A quote around a name is never part of it, but the model tags a word by its first sub-token:
+in `'Greg Wexley'` that sub-token was the quote, so the first name was dropped and only
+`Wexley` came back. Apostrophes inside a word (`O'Brien`, `Wexley's`) are kept. Name keys
+fold quotes too (`normalize_name`). To re-run old texts after a fix like this, use
+`cipher extract-entities --rescan --matching '<regex>'` to rescan only the texts it changes.
+
 ## Run
 
 ```

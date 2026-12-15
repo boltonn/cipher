@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class CLIP:
-    def __init__(self, model_dir: Path, device: ModelDevice = None, warmup: bool = True):
+    def __init__(self, model_dir: Path, device: ModelDevice | None = None, warmup: bool = True):
         if device is not None and device not in ModelDevice:
             raise ValueError(f"Invalid device specified: {device}")
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -88,4 +88,8 @@ class CLIP:
 
 def _projected(features: torch.Tensor | BaseModelOutputWithPooling) -> torch.Tensor:
     """The projected CLIP embedding: transformers>=5 wraps it in `pooler_output`, 4.x returns the tensor."""
-    return features if isinstance(features, torch.Tensor) else features.pooler_output
+    if isinstance(features, torch.Tensor):
+        return features
+    if features.pooler_output is None:
+        raise ValueError("CLIP returned no pooler_output to project")
+    return features.pooler_output

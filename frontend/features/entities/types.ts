@@ -747,6 +747,11 @@ export interface NamedPerson {
   displayName: string;
 }
 
+/** A person named in full in some of a one-word name's files -- the only such person in each of them. */
+export interface NamedPersonFiles extends NamedPerson {
+  fileIds: string[];
+}
+
 /** One file where an unresolved name appears -- the unit of a per-file decision. */
 export interface NameGroupFile {
   fileId: string;
@@ -755,6 +760,8 @@ export interface NameGroupFile {
   context?: string | null;
   /** the name as written in `context` */
   surface?: string | null;
+  /** where that first mention starts in the file's text (the file page's `?focus=`) */
+  startOffset?: number | null;
   /** full names in this file the one-word name could stand for */
   namedPeople: NamedPerson[];
 }

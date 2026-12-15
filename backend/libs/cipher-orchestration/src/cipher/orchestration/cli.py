@@ -1644,6 +1644,10 @@ def extract_entities_cmd(
             help="Re-extract already-processed files, keeping each name's resolved entity; hand-corrected texts are skipped"
         ),
     ] = False,
+    matching: Annotated[
+        str | None,
+        typer.Option(help="With --rescan: only texts matching this Postgres regular expression (what a fix changes)"),
+    ] = None,
 ):
     """Run NER + relation extraction over a dataset's extracted text.
 
@@ -1687,6 +1691,7 @@ def extract_entities_cmd(
                     device=device,
                     batch_size=batch_size,
                     rescan=rescan,
+                    matching=matching,
                 )
             logger.success(f"Extracted entity mentions for {run.units} files")
 

@@ -31,11 +31,13 @@ analytics/     # ML analytics services (each independently deployable)
   setfitcv/    # Image embedding and classification via CLIP
 api/           # FastAPI REST API (entry: cipher-serve)
 scripts/       # dev scripts; benchmarks/ = evals and timing runs (analytic-specific scripts live in analytics/<name>/scripts)
-packages/
-  cipher-orchestration # Combining analytics applied to data ingestion into a datastore with CLI utilities
-  cipher-datastores/  # DB layer: PostgreSQL (pgvector) + Elasticsearch
-  cipher-schemas/     # Pydantic v2 models shared across all services
-  cipher-utils/       # FastAPI, AWS, or other general utilities applicable to backend or multiple services
+libs/
+  cipher-orchestration/ # Pipeline steps applying analytics to data into the datastores, the `cipher` CLI and workers
+  cipher-datastores/    # DB layer: PostgreSQL (pgvector) + Elasticsearch
+  cipher-schemas/       # Pydantic v2 models shared across all services
+  cipher-utils/         # FastAPI, AWS, or other general utilities applicable to backend or multiple services
+  cipher-names/         # Multilingual personal-name normalization and comparison for entity resolution
+  cipher-places/        # Offline multilingual gazetteer for location resolution
 ```
 
 ### Design Principles / Preferences

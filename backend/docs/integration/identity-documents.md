@@ -114,7 +114,7 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
   - `cli.py`: the `read-identity-documents` command.
   - new `tests/test_read_identity_documents.py`.
 - **Later 2026-12-11**:
-  - new `pipelines/.../identity_document_records.py` (`DocumentRecorder`, `name_forms`, `claims`,
+  - new `libs/cipher-orchestration/.../identity_document_records.py` (`DocumentRecorder`, `name_forms`, `claims`,
     `NUMBER_SELECTOR`; no OCR/model imports, so the API uses it) and `identity_document_links.py`;
     `resolution.py` `_links` gains the four steps.
   - schemas: `SelectorType.DRIVING_LICENCE` (PERSON may hold it; PERSON `mention_attributes` gains
@@ -135,7 +135,7 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
 - **2026-12-12**:
   - pyiddoc `mrz.py`: `field_check_digit(name, value)` (exported); line-count error reads as a sentence;
     test in `tests/test_mrz.py`.
-  - new `pipelines/.../identity_document_checks.py`: `check_mrz(mrz, *, fields)`, `CHECKED_BY`,
+  - new `libs/cipher-orchestration/.../identity_document_checks.py`: `check_mrz(mrz, *, fields)`, `CHECKED_BY`,
     `mrz_values` (moved out of `read_identity_documents.py`, which imports them); pyiddoc only, so the API
     can use it. Tests `tests/test_identity_document_checks.py`.
   - schemas: `MrzCheckRequest`, `MrzCheckResult`; `IdentityDocumentCorrection.mrz`.
@@ -170,7 +170,7 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
 - Every ground-truth MRZ in DocXPand-25k (13,441 zones, `RP_CARD_TD2` excluded) parses with all checks
   passing and no repairs.
 - `scripts/benchmarks/eval_identity_documents.py --per-template 1 --out <dir>` runs end to end.
-- `uv run --no-sync pytest pipelines/cipher-orchestration/tests/test_read_identity_documents.py analytics/pyselectors/tests`
+- `uv run --no-sync pytest libs/cipher-orchestration/tests/test_read_identity_documents.py analytics/pyselectors/tests`
 - On a dataset with documents: `cipher read-identity-documents --dataset-name <d> --limit 8`, then read the
   `identity_document` rows. A passport with a clean MRZ has `is_mrz_valid` true, `fields.document_number.source`
   `mrz` and record mentions (`extractor = 'iddoc'`). Then `cipher resolve-entities`: its summary shows
@@ -180,7 +180,7 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
 - `GET /identity-documents?datasetIds=<d>` returns camelCase keys including `fields` (`givenNames`).
 - `POST /identity-documents/check-mrz` with the ICAO TD3 specimen returns `isMrzValid: true`; change one
   date digit and that check fails with `digit` / `computed`.
-- `uv run pytest pipelines/cipher-orchestration/tests/test_identity_document_checks.py tests/test_birth_date_twins.py`
+- `uv run pytest libs/cipher-orchestration/tests/test_identity_document_checks.py tests/test_birth_date_twins.py`
 
 ## How a field is chosen
 1. An MRZ value whose own check and the composite check pass wins. The model's different value is
@@ -296,7 +296,7 @@ two values of a one-value attribute are flagged. Design: knowledge-model.md §2.
 - Conflict card: unchecked documents whose date is another's with day and month swapped get a **Swap day and
   month** button (a normal correction).
 - Tests: `pyiddoc/tests/test_printed.py::test_numeric_dates_follow_the_issuing_countrys_order`,
-  `pipelines/cipher-orchestration/tests/test_swapped_birth_dates.py`.
+  `libs/cipher-orchestration/tests/test_swapped_birth_dates.py`.
 
 ## Person place of birth + nationalities, settled conflicts (2026-12-13)
 - Migration `0094_person_birth_place`: `person.place_of_birth` (string, as a document states it) and

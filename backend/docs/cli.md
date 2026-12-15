@@ -61,7 +61,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | Command | What it does | Notable options |
 |---|---|---|
 | `extract-selectors` | Phones, emails, websites, IBANs, … from text, as selector mentions. Links each website to the organization named like it. Phones get a country only when the number states one. | `--filetype-group`, `--rescan` |
-| `extract-entities` | Person / organization / location names (NER) and relations; skips quoted copies of emails already in the dataset. | `--extractor nerd\|gliner\|llm`, `--threshold`, `--rescan` (keeps resolutions) |
+| `extract-entities` | Person / organization / location names (NER) and relations; skips quoted copies of emails already in the dataset. | `--extractor nerd\|gliner\|llm`, `--threshold`, `--rescan` (keeps resolutions), `--matching` (rescan only texts matching a regex) |
 | `extract-llm` | Entities, relations and events in one LLM call per email (fewer calls than `extract-entities --extractor llm` + `extract-events --llm`). | `--tasks`, `--docs`, `--limit`, `--yes` |
 | `extract-events` | Events from `.ics` files; `--llm` adds email bodies behind a GLiNER gate. | `--llm`, `--llm-only`, `--gate-threshold` |
 | `extract-contact-entities` | vCards → contacts → resolver-ready mentions. | |

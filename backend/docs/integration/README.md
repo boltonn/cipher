@@ -26,7 +26,7 @@ Tables / columns / indexes added or changed, with the migration file each is in.
 match the target's chain: re-create each migration on the target's head, keeping its body.
 
 ## Files
-Grouped by layer: schemas, datastores, pipelines/CLI, analytics, API, frontend, docs.
+Grouped by layer: schemas, datastores, orchestration/CLI, analytics, API, frontend, docs.
 New files are copied whole; for changed files, say exactly what changed (function, field, route).
 
 ## Config, services, dependencies
@@ -65,4 +65,4 @@ Things that will silently go wrong.
 | [contact-details.md](contact-details.md) | built: phones from mail addressed to a person, phone kind, lived-at dates, header handles |
 | [organizations-scope.md](organizations-scope.md) | built: organizations list filters/table/top level, dataset scope on the org page |
 | [fixes.md](fixes.md) | small fixes worth porting |
-| [fastapi-lifespan-dependencies.md](fastapi-lifespan-dependencies.md) | built: FastAPI 0.168, startup resources + models as lifespan dependencies, `Annotated` route guards |
+| [fastapi-lifespan-dependencies.md](fastapi-lifespan-dependencies.md) | built: FastAPI 0.168, connections + models as lifespan dependencies, per-repository `SessionDep`, `Annotated` route guards, `/api` router prefix |

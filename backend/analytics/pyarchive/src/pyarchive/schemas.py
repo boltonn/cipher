@@ -25,7 +25,9 @@ class ArchiveLimits(BaseModel):
         default=64 * MIB, description="Ratio only applies past this many bytes (text and sparse files compress hard)"
     )
     max_entries: int = Field(default=1_000_000, description="Most members one archive may list")
-    min_free_bytes: int = Field(default=10 * GIB, description="Stop when the output store's disk has less free than this")
+    min_free_bytes: int = Field(
+        default=10 * GIB, description="Stop when the output store's disk has less free than this"
+    )
     disk_check_bytes: int = Field(default=256 * MIB, description="How often (in bytes written) free disk is re-checked")
     max_memory_bytes: int = Field(default=16 * GIB, description="Address-space cap for a sandboxed decoder (7zz)")
     sandbox: ArchiveSandbox = Field(
@@ -63,7 +65,8 @@ class ExtractedMember(BaseModel):
     filename: str = Field(description="Basename of the member")
     stored: StoredFile | None = Field(default=None, description="Where the content went; None when skipped")
     is_encrypted: bool = Field(
-        default=False, description="Encrypted in the archive (its stored file, when there is one, is the decrypted content)"
+        default=False,
+        description="Encrypted in the archive (its stored file, when there is one, is the decrypted content)",
     )
     skip_reason: MemberSkipReason | None = Field(default=None)
     error: str | None = Field(default=None, description="What went wrong, for a corrupt member")
