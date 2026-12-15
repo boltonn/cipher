@@ -202,6 +202,36 @@ export interface OntologyEntityType {
   examples: string[];
 }
 
+export type GroupKind =
+  | "emailAlias"
+  | "mailingList"
+  | "distributionList"
+  | "sharedMailbox"
+  | "chatGroup"
+  | "broadcastChannel"
+  | "club"
+  | "analystSet";
+
+export type GroupRole = "owner" | "admin" | "member";
+
+/** A field a kind of group needs (or may carry) beyond a name. */
+export interface OntologyGroupField {
+  name: string;
+  description: string;
+  isRequired: boolean;
+}
+
+/** One kind of group, read from its model in schemas/graph/group.py. */
+export interface OntologyGroupKind {
+  kind: GroupKind;
+  label: string;
+  description: string;
+  memberEntityTypes: EntityType[];
+  memberSelectorTypes: SelectorType[];
+  fields: OntologyGroupField[];
+  roles: GroupRole[];
+}
+
 export interface Ontology {
   entityTypes: EntityType[];
   entities: OntologyEntityType[];
@@ -210,6 +240,7 @@ export interface Ontology {
   relationships: OntologyRelationship[];
   /** Edges computed at read time (participantIn) -- never stored or added by hand */
   derivedRelationships: OntologyRelationship[];
+  groupKinds: OntologyGroupKind[];
 }
 
 export type TraversalDirection = "out" | "in" | "both";
@@ -225,15 +256,24 @@ export type EntityMatchStatus = "pending" | "confirmed" | "rejected";
 export interface GroupCreatePayload {
   datasetId: string;
   name: string;
+  /** what kind of group; omitted = an analyst set */
+  kind?: GroupKind;
   description?: string;
   memberIds: string[];
   /** stored on each member edge, e.g. savedCommunity */
   evidence?: string;
+  /** the group's email address (email alias, mailing list, distribution list, shared mailbox) */
+  address?: string;
+  /** the app (chat group, broadcast channel) */
+  platform?: string;
+  chatId?: string;
+  /** a broadcast channel's public handle */
+  handle?: string;
 }
 
 export interface GroupCreated {
   entity: Entity;
-  /** people added as members; other kinds of node are skipped */
+  /** members added; entities this kind of group can't take are skipped */
   memberCount: number;
 }
 
@@ -575,6 +615,8 @@ export interface EntitySearchParameters {
   selectorType?: SelectorType;
   selectorSubtype?: SelectorSubtype;
   tags?: string[];
+  /** Entities with none of these tags. */
+  negativeTags?: string[];
   isVerified?: boolean;
   /** Auto-created by the resolver, not yet verified or merged (selectors excluded). */
   provisional?: boolean;

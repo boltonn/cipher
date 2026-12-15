@@ -122,8 +122,8 @@ entitlement sync) apply after the next sync and the API's membership cache (`ACC
 
 ### Keeping both backends identical
 
-`api/tests/test_read_model_contract.py` (`CIPHER_READ_MODEL_CONTRACT=1`, live Postgres +
-Elasticsearch, `CIPHER_READ_MODEL_DATASET` default `rag`) syncs, then requires identical results from
+`api/tests/test_postgres_elasticsearch_match.py` (dev Postgres + Elasticsearch from `.env`; skips when
+Elasticsearch isn't reachable; runs on the dataset with the most mentions) syncs, then requires identical results from
 both backends for every exact-result method. To make that possible, Postgres was made deterministic rather
 than Elasticsearch approximate: every list has an `id` tie-breaker; text sorts use `COLLATE "C"`;
 `ILIKE` escapes match ES `wildcard`; distinct counts use a paged composite aggregation, never
@@ -144,10 +144,10 @@ neighbours, then applies `min_similarity` and its sort; totals count matches wit
 |---|---|---|
 | `WINDOW` | 1000 | neighbours a search ranks |
 | `IMAGE_OVERSAMPLE`, `FACE_OVERSAMPLE` | 20 | Postgres candidates per wanted hit |
-| `CHUNK_OVERSAMPLE` | 10 | |
+| `CHUNK_OVERSAMPLE` | 4 | 2,000 candidates for the 500-chunk pool: 0.98 of the top 10 in ~70 ms on 1.2M chunks (10 = 5,000, ~220 ms, same top 10) |
 | `RESCORE_OVERSAMPLE` | 3 | Elasticsearch |
 
-Recall against exact search: images recall@25 0.985, faces 1.0, chunks recall@200 0.996.
+Recall: images recall@25 0.985 and faces 1.0 against exact search; chunks 0.98 of the top 10 and 0.983 of the 500-chunk pool against a 20,000-candidate re-rank.
 
 ---
 

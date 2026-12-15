@@ -43,6 +43,7 @@ libs/
 ### Design Principles / Preferences
 
 * Everything is typed
+  * fix every type error you come across (`uv run --no-sync ty check <paths>` in backend/, `tsc --noEmit` in frontend/), including ones that predate your change in files you touch or check -- don't report them as pre-existing, and don't wait to be asked
 * Pydantic first particularly where validation is required
   * datetime fields should start with date_
   * use default= instead of something implicit like None

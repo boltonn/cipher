@@ -63,3 +63,86 @@ None.
   was already read); `enrichment` has a PENDING `IDENTITY_DOCUMENT` row for every copy without a document. `cipher read-identity-documents` reads it.
 - Type a new name in a tag field: "Create tag" opens the dialog; a duplicate name (any case) is refused.
 - The file page of a read passport shows an "Identity documents" card that opens the review dialog.
+
+## Tag icons (2026-12-15)
+
+Described tags can carry an icon, shown beside the tag name in pickers, filters and chips (icon-only on image cards).
+
+- Migration `0102_tag_definition_icon`: nullable `tag_definition.icon` (`String(32)`), a lucide icon name in kebab-case.
+- Schemas (`interaction/tag.py`): `icon` on `TagDefinition` and `TagDefinitionCreate`; new `TagDefinitionUpdate`
+  (name, target_type, icon). Built-in tags set their icon in code (`id-card`, `scan-text`, `calendar-days`).
+- Repository: `definitions()` returns `icon`, `define()` stores it, new `update_definition()` (404 for built-in and
+  undescribed names).
+- API: `PATCH /tags/definitions` (204).
+- Frontend: `features/tags/tag-icons.tsx` (curated `TAG_ICONS` map, `TagIcon`, `tagIconLookup`) and
+  `components/tag-icon-picker.tsx`; `TagsInput` takes `renderTagIcon`; the "New tag" dialog has the picker; the admin
+  tag-training table edits icons of described tags. Unknown icon names fall back to the plain tag icon.
+- Checks: `libs/cipher-datastores/tests/test_tag_vocabulary.py` (icon round trip, built-in update refused).
+
+## Image tag filter: is / is not + verified (2026-12-15)
+
+Image tag filters are two lists plus one boolean instead of three lists: `tags` (is) and `negative_tags` (is not),
+judged by `is_verified` (true: an analyst's label; false: unlabelled, a model score against `min_tag_score`; null:
+either -- the same word and shape as the events filter). `predicted_tags` is gone. On images only people write labels
+(models write `tag_scores`), so `image.tags` / `negative_tags` are the verified decisions.
+
+- Schema (`content/image.py`): `BaseImageSearchParameters.is_verified: bool | None = None`; `min_tag_score` also
+  bounds "unverified not" (score below it).
+- Postgres image repository: `_tag_filters` / `_predicted_expr` read only the image row (`tag_scores`, `tags`,
+  `negative_tags`) -- the old `tag`-table subquery inside an OR took ~27 s for "has X, not Y"; now ~30 ms.
+  Elasticsearch mirrors it. `tag_score` sort uses `tags[0]` unless `is_verified` is true.
+- New `ImageRepository.get_tags` (both stores) + `GET /images/tags`: the tags images carry (labels either way or
+  scores), by name -- so the image filter never offers text tags such as `event`.
+- API form dependency (`deps/postgres.py`): `isVerified` replaces `predictedTags`.
+- Frontend: `features/tags/tag-filter.ts` (positive/negative, `toggledTagFilterState`, `withoutTagFilters`),
+  `tag-filter-combobox.tsx` (✓ / ⊘ per row, stable order, Clear, `options`, Any · Verified · Unverified via
+  `showVerified`), `useImageTags`; score sort only for unverified.
+- Checks: `api/tests/test_postgres_elasticsearch_match.py` compares both stores for every `is_verified` and `get_tags` (its
+  `get_session` import now comes from `cipher.api.deps.connections`).
+
+## One tag chip and one tag filter everywhere (2026-12-15)
+
+- `features/tags/components/tag-chips.tsx` (new): `TagChip` (icon + name, `sm`/`md`) and `TagChips` (icons from the
+  vocabulary, `max` + "+N", `wrap`). Used by image cards, entity/person/organization pages, the entities and
+  persons tables, person cards, the org chart, the event sheet and text search results (replacing eight
+  hand-drawn `#tag` badges).
+- Entities and Organizations use `TagFilterCombobox` (✓ / ⊘, no Verified switch); `tag-filter.tsx` was removed.
+  Entity search takes `negative_tags` (Postgres `NOT tags ?| array`, Elasticsearch `must_not terms`).
+- Create person uses `ProvenanceTagsInput` (`targetType="entity"`), like every other tag editor.
+
+## New tag dialog: name format, similar tags, icon suggestion (2026-12-15)
+
+- Schema (`interaction/tag.py`): `tag_name()` (lower case, non-letters/digits -> `_`); `TagDefinitionCreate.name`
+  is stored through it. New `TagSimilarRequest` / `TagSimilar`.
+- API (`routes/tags.py`): `POST /tags/definitions/similar` embeds `"name words: description"` with the text model
+  (`encode_passages`, vectors cached per text in-process) and returns described tags at cosine >= 0.5, best 5.
+  Calibrated on sample pairs: same thing in other words 0.55-0.69, unrelated <= 0.47. ~0.2-0.5 s.
+- Postgres tag repository `definitions()`: counts distinct (tag, target) pairs in a subquery (1.4 s -> 0.18 s with
+  0.5M `event` labels); every tag picker loads it.
+- Frontend: `features/tags/tag-name.ts` (`tagName` mirrors the backend, `similarTagNames`: same words, plural, typo,
+  shared 4+ letter word); `suggestTagIcon` + `ICON_KEYWORDS` in `tag-icons.tsx`; `create-tag-dialog.tsx` shows
+  "Saved as", a suggested icon, and a "Similar tags" box (name matches instantly, meaning on blur, amber) with
+  "Use this tag"; props `definitions` + `onChosen(name)`. `TagIconPicker` takes `suggested`.
+
+## Tagging anywhere you annotate (2026-12-15)
+
+- `features/tags/hooks/use-tag-chooser.tsx` (new): `useTagChooser(targetType)` resolves typed text to a vocabulary tag
+  or opens the New tag dialog first; `TagOption` lists a tag with icon + description. Used by the image bulk
+  "Tag" bar (`image-selection-bar.tsx`) and the Annotate bar (`image-annotate-bar.tsx`), which took free text.
+- `features/tags/components/entity-tags.tsx` (new): chips + "Add tags"/"Edit tags" popover with
+  `ProvenanceTagsInput`, saving immediately; on the entity, organization and person pages.
+- `components/ui/dialog.tsx` `DialogTitle` owns the small all-caps title style; per-dialog title classes were
+  removed (titles that show a file name / subject add `normal-case`).
+
+## One table of every tag (2026-12-15)
+
+- Migration `0103_tag_registry`: `tag_definition.description` nullable, new `date_updated`; seeds the built-in tags
+  (name, description, icon) and backfills one row per distinct `(target_type, tag)` in `tag`.
+- Table `tag_definition` = every tag per target type. Postgres tag repository `_register()` inserts a row
+  (`ON CONFLICT DO NOTHING`) whenever `label()` (creator = the person for a user label), `score()` or
+  `replace_scores()` applies a tag. `definitions()` reads only these rows (+ code overlay for built-ins) with live
+  counts. `define()` describes a new tag or an in-use undescribed one (409 only for built-in / already described);
+  `update_definition()` sets the icon of any non-built-in tag.
+- Frontend: the admin tag table offers the icon picker for any non-built-in tag; the New tag dialog describes an
+  undescribed in-use name instead of refusing it.
+- Check: `SELECT target_type, name, description IS NOT NULL, created_by, date_updated FROM tag_definition`.

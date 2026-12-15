@@ -3,7 +3,7 @@
 Unlike people/organizations, places have an authoritative reference list, so
 this is lookup, not scoring: each unresolved `location` `name` mention is
 resolved *per mention* (`cipher.places.Gazetteer.resolve`, using the ~40 chars
-either side -- `Dover, DE 19904` vs a `US, UK, DE` country list) and attached
+either side -- `Thistlebury, DE 19998` vs a `US, UK, DE` country list) and attached
 to that place's entity. Ambiguous names (`Georgia`, `Washington`, a bare
 `Wilmington`) are left unresolved rather than guessed.
 

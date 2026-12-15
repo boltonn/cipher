@@ -261,7 +261,7 @@ def image_similarity_params_form(
     filetypes: Annotated[list[str] | None, Form()] = None,
     tags: Annotated[list[str] | None, Form()] = None,
     negative_tags: Annotated[list[str] | None, Form(alias="negativeTags")] = None,
-    predicted_tags: Annotated[list[str] | None, Form(alias="predictedTags")] = None,
+    is_verified: Annotated[bool | None, Form(alias="isVerified")] = None,
     min_tag_score: Annotated[float, Form(alias="minTagScore", ge=0.0, le=1.0)] = 0.5,
 ):
     """Dependency injector for ImageSimilaritySearchParameters from form data.
@@ -283,7 +283,7 @@ def image_similarity_params_form(
             "filetypes": filetypes,
             "tags": tags,
             "negative_tags": negative_tags,
-            "predicted_tags": predicted_tags,
+            "is_verified": is_verified,
             "min_tag_score": min_tag_score,
         }
     )

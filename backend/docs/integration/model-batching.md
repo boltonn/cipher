@@ -106,6 +106,11 @@ None.
 - `libs/cipher-orchestration/src/cipher/orchestration/embed_text.py`: `_embedder` stage between producer and
   consumer (its own `asyncio.Queue(maxsize=2)`); the consumer only builds and writes chunks. Spans are a
   `_Span` `TypedDict`.
+  `_is_large_load` decides whether to drop the search indexes (see Gotchas).
+- `libs/cipher-datastores/.../repositories/chunk_retrieval.py`: `estimated_row_count()` (`pg_class.reltuples`);
+  `scored_chunk` typed.
+- `libs/cipher-datastores/src/cipher/datastores/postgres/utils.py`: `affected_rows(result)`, the rows an
+  UPDATE / DELETE changed, typed (`session.execute` returns a `Result` without `rowcount`).
 - `analytics/clir/src/clir/api/deps.py`:
   - `AsyncTextEmbeddingModel` chunks and tokenizes with the model's raw Rust `tokenizers.Tokenizer`
     (`tokenizer.json`; same ids and chunks as the HF tokenizer, ~5× faster to chunk with) via
@@ -163,7 +168,13 @@ become `@batch()`.
   chunks are compute-bound instead.
 - Merge in float32, not bf16: bf16 merging drifts further (merged vs stored minimum cosine 0.9973 on a
   different sample, against 0.9988 for the adapter model on the same one).
-- `embed-text` drops the chunk table's HNSW / tsvector / BM25 indexes before any run with pending work and
-  rebuilds them after, over every dataset's chunks. On the dev database (1.2M chunks, 39 GB) that is
-  ~10 minutes, even for 300 files. Unchanged here.
+- `embed-text` used to drop the chunk table's HNSW / tsvector / BM25 indexes before any run with pending work
+  and rebuild them after, over every dataset's chunks: ~10 minutes on the dev database (1.2M chunks, 39 GB),
+  even for 300 files. Now `_is_large_load` drops them only when the load should add at least
+  `REBUILD_INDEXES_SHARE` (20%) of the table's rows (estimated from chunks per embedded file and the
+  planner's row count, `estimated_row_count`); smaller loads insert into the live indexes (50 inserts with
+  every index: 0.03 s committed). `ensure_schema` runs after every load with work, so an index an earlier
+  run left dropped is rebuilt. 300 files, whole command on GPU: 27 s, down from 10+ minutes.
+- `cipher embed-text` defaults to `--device cpu` (`TEXT_EMBEDDING_MODEL_DEVICE`): ~2.5 chunks/s. Pass
+  `--device cuda` on a GPU box.
 - A batch function must return one result per item, in order; otherwise every caller gets a `ValueError`.

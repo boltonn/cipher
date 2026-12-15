@@ -439,7 +439,7 @@ function NameGroupCard({
             aria-label={`Select ${group.surface}`}
           />
         )}
-        <span className="rounded bg-annotation/15 px-1 font-mono text-foreground">{group.surface}</span>
+        <span className="text-sm font-semibold text-foreground">{group.surface}</span>
         <span className="text-[11px] text-muted-foreground">
           {group.mentionCount.toLocaleString()} mention
           {group.mentionCount === 1 ? "" : "s"} · {group.fileCount.toLocaleString()} file
@@ -448,8 +448,8 @@ function NameGroupCard({
         {group.isCorrespondent && <CorrespondentBadge />}
         {showDataset && <DatasetName datasetId={datasetId} />}
         {group.suggestedType && (
-          <span className="rounded-full border border-border/60 px-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
-            looks like {group.suggestedType}
+          <span className="rounded-full border border-border/60 px-1.5 text-[11px] text-muted-foreground">
+            Looks like {group.suggestedType}
           </span>
         )}
         {isAmbiguous && (
@@ -794,7 +794,7 @@ function ResolutionRow({
           {resolution.entityName ?? resolution.entityId.slice(0, 8)}
         </Link>
         {meta && (
-          <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground/70">{meta.label}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground">{meta.label}</span>
         )}
         {autoCreated && (
           <span

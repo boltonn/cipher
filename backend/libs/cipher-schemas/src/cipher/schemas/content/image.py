@@ -169,10 +169,12 @@ class BaseImageSearchParameters(PageParams):
     date_to: datetime | None = Field(None, description="Filter images before this date")
     datasets: list[str] | None = Field(None, description="Dataset IDs to filter")
     filetypes: list[str] | None = Field(None, description="File types to filter")
-    tags: list[str] | None = Field(default=None, description="Labelled with any of these tags")
-    negative_tags: list[str] | None = Field(default=None, description="Labelled as not any of these tags")
-    predicted_tags: list[str] | None = Field(
-        default=None, description="Unlabelled for, and scored at least `min_tag_score` on, any of these tags"
+    tags: list[str] | None = Field(default=None, description="Is any of these tags (by `is_verified`)")
+    negative_tags: list[str] | None = Field(default=None, description="Is not any of these tags (by `is_verified`)")
+    is_verified: bool | None = Field(
+        default=None,
+        description="True: an analyst labelled it; False: no label, a model scored it at least (is) or below (is not) "
+        "`min_tag_score`; None: either",
     )
     min_tag_score: float = Field(default=0.5, ge=0, le=1, description="Score a predicted tag must reach")
     limit: int = Field(10, description="Number of results to return", ge=1, le=100)

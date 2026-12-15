@@ -130,6 +130,7 @@ class NerdModel:
     @classmethod
     def _pool_words(
         cls,
+        text: str,
         offsets: list[tuple[int, int]],
         tags: list[str],
         scores: list[float],
@@ -137,8 +138,9 @@ class NerdModel:
     ) -> tuple[list[tuple[int, int]], list[str], list[float]]:
         """Pool sub-word tokens to whole words.
 
-        A word's tag/score come from its first sub-token (HF's ``"first"`` strategy); its span covers every
-        sub-token's characters, so a mid-word tag flip can no longer truncate it.
+        A word's tag/score come from its first sub-token holding a letter or digit (HF's ``"first"`` strategy,
+        minus glued leading punctuation: in ``(Adam`` the ``(`` piece is tagged O while ``Adam`` is B-person);
+        its span covers every sub-token's characters, so a mid-word tag flip can no longer truncate it.
         """
         real = [(o, t, s, w) for o, t, s, w in zip(offsets, tags, scores, word_ids, strict=True) if o[0] != o[1]]
         if not real:
@@ -151,14 +153,20 @@ class NerdModel:
         word_tags: list[str] = []
         word_scores: list[float] = []
         prev_word_id: int | None = None
+        word_has_alnum = False
         for (a, b), tag, sc, wid in real:
+            is_alnum = any(c.isalnum() for c in text[a:b])
             if wid == prev_word_id:
                 start, _ = word_offsets[-1]
                 word_offsets[-1] = (start, b)
+                if is_alnum and not word_has_alnum:
+                    word_tags[-1], word_scores[-1] = tag, sc
+                    word_has_alnum = True
             else:
                 word_offsets.append((a, b))
                 word_tags.append(tag)
                 word_scores.append(sc)
+                word_has_alnum = is_alnum
             prev_word_id = wid
         return word_offsets, word_tags, word_scores
 
@@ -310,6 +318,7 @@ class NerdModel:
             _, offsets, word_ids = encodings[i]
             order = sorted(best[i])
             offs, tags, scs = self._pool_words(
+                text,
                 [offsets[t] for t in order],
                 [best[i][t][1] for t in order],
                 [best[i][t][2] for t in order],

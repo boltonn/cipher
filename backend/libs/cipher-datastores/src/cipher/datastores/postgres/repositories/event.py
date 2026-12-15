@@ -9,7 +9,14 @@ from cipher.datastores.postgres.tables.event_participant import EventParticipant
 from cipher.datastores.postgres.tables.event_place import EventPlaceTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.location import LocationTable
-from cipher.datastores.postgres.utils import contains_pattern, normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import (
+    affected_rows,
+    contains_pattern,
+    engine_of,
+    normalize_name,
+    required,
+    strip_null_bytes,
+)
 from cipher.schemas._base.common import ModelTagType, SortOrder
 from cipher.schemas.graph.event import (
     EVENT_FILE_TAG,
@@ -46,7 +53,7 @@ class PostgresEventRepository(EventRepository):
 
     async def create_table(self):
         """Create the event tables using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(EventTable.metadata.create_all)
 
     async def get_count(self) -> int:
@@ -66,7 +73,7 @@ class PostgresEventRepository(EventRepository):
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.EVENT, target_id=row.id, tags=payload.tags, source=source
             )
-            return await self.get_event(row.id)
+            return required(await self.get_event(row.id), entity_name="Event", identifier=row.id)
         return Event.model_validate(row)
 
     async def get_event(self, event_id: str) -> Event | None:
@@ -337,7 +344,7 @@ class PostgresEventRepository(EventRepository):
             )
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def add_participant(self, *, event_id: str, payload: EventParticipantCreate) -> EventParticipant:
         """Attach a person/organisation to an event."""
@@ -368,7 +375,7 @@ class PostgresEventRepository(EventRepository):
             delete(EventParticipantTable).where(EventParticipantTable.id == participant_id)
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def unresolved_participants(self, dataset_id: str) -> list[EventParticipant]:
         """Every `entity_id IS NULL` participant on the dataset's events, for `resolve-event-links`."""
@@ -443,7 +450,7 @@ class PostgresEventRepository(EventRepository):
         """Remove a place row."""
         result = await self.session.execute(delete(EventPlaceTable).where(EventPlaceTable.id == place_id))
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     @staticmethod
     def _filters(params: EventSearchParameters) -> list:

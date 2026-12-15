@@ -27,6 +27,8 @@ export const imagesService = {
 
   // GET /images/filetypes - distinct file types actually present among images
   getFiletypes: () => apiClient.get<string[]>(`${imagesBaseURL}/filetypes`).then((res) => res.data),
+  // GET /images/tags - classification tags images carry (labelled or scored)
+  getTags: () => apiClient.get<string[]>(`${imagesBaseURL}/tags`).then((res) => res.data),
 
   // POST /images - Non KNN search with JSON body
   searchGeneral: (params: BaseImageSearchParameters) =>
@@ -92,6 +94,15 @@ export function useImageFiletypes() {
   return useQuery({
     queryKey: ["images", "filetypes"],
     queryFn: imagesService.getFiletypes,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** The classification tags images carry (labelled or scored), by name -- not the text tags files carry. */
+export function useImageTags() {
+  return useQuery({
+    queryKey: ["images", "tags"],
+    queryFn: imagesService.getTags,
     staleTime: 5 * 60_000,
   });
 }

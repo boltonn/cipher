@@ -45,7 +45,7 @@ export function EnrichmentFailuresDialog({ datasetId, enrichmentType, label, onC
         )}
       >
         <DialogHeader className="pr-16">
-          <DialogTitle className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-destructive">
+          <DialogTitle className="flex items-center gap-2 text-destructive">
             <AlertTriangle size={14} />
             {label} — failures
           </DialogTitle>

@@ -14,7 +14,7 @@ from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import outside_source_tags
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.name_group import NameGroupTable
-from cipher.datastores.postgres.utils import any_of, normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import affected_rows, any_of, normalize_name, strip_null_bytes
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, EmailCountRequest, EmailCounts
@@ -324,6 +324,8 @@ class PostgresMentionRepository(MentionRepository):
             starts = [r.start_offset for r in rows]
             ends = [r.end_offset for r in rows]
             for m in group:
+                if m.start_offset is None:
+                    continue
                 i = bisect.bisect_right(starts, m.start_offset) - 1
                 if 0 <= i < len(starts) and starts[i] <= m.start_offset < ends[i]:
                     m.chunk_id = rows[i].id
@@ -354,7 +356,7 @@ class PostgresMentionRepository(MentionRepository):
             {"ds": dataset_id},
         )
         await self.session.commit()
-        return (own.rowcount or 0) + (shared.rowcount or 0)
+        return affected_rows(own) + affected_rows(shared)
 
     async def file_ids_for_values(
         self, *, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None = None
@@ -515,7 +517,7 @@ class PostgresMentionRepository(MentionRepository):
             .execution_options(synchronize_session=False)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def unresolved_name_groups(self, *, dataset_id: str, entity_types: list[EntityType]) -> list[dict]:
         """Group a dataset's unresolved `name` mentions by name key (`normalized_value`) -- the resolution unit.
@@ -713,7 +715,7 @@ class PostgresMentionRepository(MentionRepository):
             .values(is_ambiguous=is_ambiguous, ambiguity_reviewed_by=reviewed_by, date_computed=func.now())
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def _counted_name_group_page(
         self,
@@ -809,7 +811,7 @@ class PostgresMentionRepository(MentionRepository):
             .values(entity_id=entity_id)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def delete_names(self, *, dataset_id: str, normalized_value: str, file_ids: list[str] | None = None) -> int:
         """Discard every unresolved `name` mention of one value (in `file_ids`, if given): 'not an entity'."""
@@ -817,7 +819,7 @@ class PostgresMentionRepository(MentionRepository):
             delete(MentionTable).where(*_name_group_filter(dataset_id, normalized_value, file_ids))
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def name_group_files(
         self,
@@ -873,7 +875,7 @@ class PostgresMentionRepository(MentionRepository):
         """Discard every mention resolved to one entity (analyst marks the entity invalid)."""
         result = await self.session.execute(delete(MentionTable).where(MentionTable.entity_id == entity_id))
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def has_extractor_mentions(self, *, mentioned_id: str, extractor: str) -> bool:
         """Whether one extractor already wrote mentions for this evidence row (re-run guard)."""
@@ -896,7 +898,7 @@ class PostgresMentionRepository(MentionRepository):
         result = await self.session.execute(
             delete(MentionTable).where(MentionTable.mentioned_id == mentioned_id, MentionTable.extractor == extractor)
         )
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def unambiguous_name_entities(self, *, dataset_id: str, extractor: str) -> dict[tuple[str, str], str]:
         """`(entity_type, normalized_value)` -> entity, for names whose resolved mentions all point at one entity."""
@@ -911,7 +913,11 @@ class PostgresMentionRepository(MentionRepository):
             .group_by(MentionTable.entity_type, MentionTable.normalized_value)
             .having(func.count(func.distinct(MentionTable.entity_id)) == 1)
         )
-        return {(str(entity_type), value): entity_id for entity_type, value, entity_id in rows.tuples()}
+        return {
+            (str(entity_type), value): entity_id
+            for entity_type, value, entity_id in rows.tuples()
+            if value is not None and entity_id is not None
+        }
 
     async def text_spans(self, *, mentioned_id: str) -> list[tuple[int, int]]:
         """`(start, end)` of every mention anchored in this text, whoever wrote it."""
@@ -920,7 +926,7 @@ class PostgresMentionRepository(MentionRepository):
                 MentionTable.mentioned_id == mentioned_id, MentionTable.start_offset.is_not(None)
             )
         )
-        return [(start, end) for start, end in rows.tuples()]
+        return [(start, end) for start, end in rows.tuples() if start is not None and end is not None]
 
     async def selector_spans(
         self, mentioned_ids: list[str], *, selector_types: Sequence[SelectorType]
@@ -935,7 +941,8 @@ class PostgresMentionRepository(MentionRepository):
         )
         spans: dict[str, list[tuple[int, int]]] = defaultdict(list)
         for mentioned_id, start, end in rows.tuples():
-            spans[mentioned_id].append((start, end))
+            if start is not None and end is not None:
+                spans[mentioned_id].append((start, end))
         return spans
 
     async def extractor_offsets(self, *, mentioned_id: str, extractor: str) -> set[tuple[str | None, int]]:
@@ -947,7 +954,7 @@ class PostgresMentionRepository(MentionRepository):
                 MentionTable.start_offset.is_not(None),
             )
         )
-        return {(selector_type, start) for selector_type, start in rows.tuples()}
+        return {(selector_type, start) for selector_type, start in rows.tuples() if start is not None}
 
     async def update_mention(
         self, mention_id: str, data: MentionUpdate, *, reviewed_by: str | None = None
@@ -1000,7 +1007,7 @@ class PostgresMentionRepository(MentionRepository):
         """Delete all mentions for a dataset (used by reset-entities)."""
         result = await self.session.execute(delete(MentionTable).where(MentionTable.dataset_id == dataset_id))
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def count_emails(self, request: EmailCountRequest) -> EmailCounts:
         """Count distinct emails matching `request`, bucketed by party or period.
@@ -1136,10 +1143,14 @@ class PostgresMentionRepository(MentionRepository):
 
     async def file_ids_for_entities(self, *, dataset_id: str | None, entity_ids: list[str]) -> list[str]:
         """Files with a mention resolved to any of `entity_ids`, headers and metadata included."""
-        stmt = select(MentionTable.file_id).where(MentionTable.entity_id.in_(entity_ids)).distinct()
+        stmt = (
+            select(MentionTable.file_id)
+            .where(MentionTable.entity_id.in_(entity_ids), MentionTable.file_id.is_not(None))
+            .distinct()
+        )
         if dataset_id:
             stmt = stmt.where(MentionTable.dataset_id == dataset_id)
-        return list((await self.session.execute(stmt)).scalars().all())
+        return [file_id for file_id in (await self.session.execute(stmt)).scalars() if file_id is not None]
 
     async def header_addresses_for_name(
         self, *, name: str, dataset_id: str | None, exclude_owner: str | None = None, limit: int = 6

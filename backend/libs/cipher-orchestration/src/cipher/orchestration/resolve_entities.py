@@ -48,7 +48,7 @@ from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
-from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.postgres.utils import affected_rows, engine_of, normalize_name
 from cipher.names import (
     entity_keys,
     fold,
@@ -60,6 +60,7 @@ from cipher.names import (
     short_name_refers_to,
     to_latin,
 )
+from cipher.names.display import NameKind
 from cipher.orchestration.ambiguous_names import mark_ambiguous_names, take_apart_shared_words
 from cipher.orchestration.entity_resolution import (
     CandidateScoringInput,
@@ -90,7 +91,7 @@ _REVIEW_ROWS_PER_GROUP = 5
 _KEY_PROBE_CHUNK = 10000  # single-column key values per IN clause
 
 
-_NAME_KINDS = {EntityType.PERSON: "person", EntityType.ORGANIZATION: "organization"}
+_NAME_KINDS: dict[EntityType, NameKind] = {EntityType.PERSON: "person", EntityType.ORGANIZATION: "organization"}
 
 
 def _group_name(group: dict) -> str:
@@ -119,7 +120,7 @@ def _name_words(names: list[str]) -> _NameWords:
     as_given: Counter = Counter()
     for name in {normalize_name(n): n for n in names}.values():
         parsed = parse_name(name)
-        if parsed.given and parsed.primary_surname:
+        if parsed.given_primary and parsed.primary_surname:
             as_surname[fold(to_latin(parsed.primary_surname))] += 1
             as_given[fold(to_latin(parsed.given_primary))] += 1
     return _NameWords(
@@ -664,12 +665,12 @@ async def _resolve_group(
         ):
             plan, (top, rule) = "auto", ruled[0]
 
-    if plan == "auto":
+    if plan == "auto" and top is not None:
         out["mentions_attached"] += await mention_repo.attach_many(group["mention_ids"], top.entity_id)
         match = _group_match(
             group, top, dataset_id=dataset_id, considered=len(live), runner_up=runner_up, config=config
         )
-        if rule:
+        if rule and match.explanation is not None:
             explanation = match.explanation.model_copy(update={"band": ResolutionBand.AUTO, "auto_rule": rule})
             match = match.model_copy(update={"explanation": explanation})
             out["names_attached_by_rule"] += 1
@@ -765,7 +766,7 @@ async def reconcile_resolved_name_groups(session: AsyncSession, dataset_id: str)
     """
     result = await session.execute(text(_RECONCILE_SQL), {"ds": dataset_id})
     await session.commit()
-    return result.rowcount or 0
+    return affected_rows(result)
 
 
 _APPLY_CONFIRMED_SQL = """
@@ -802,7 +803,7 @@ async def _apply_confirmed_name_groups(
     """
     result = await session.execute(text(_APPLY_CONFIRMED_SQL), {"ds": dataset_id, "shared": sorted(shared_given)})
     await session.commit()
-    return result.rowcount or 0
+    return affected_rows(result)
 
 
 # `(step, done, total)` as a step advances -- the run's live progress
@@ -1265,7 +1266,9 @@ async def _apply_sure_merges(session: AsyncSession, dataset_id: str, merges: lis
             matched_name, matched_key = rows[absorbed].display_name, rows[absorbed].display_name_normalized
             await fold_entity(session, source_id=absorbed, target_id=survivor, keep_target_on_conflict=True)
             link = why[absorbed]
-            for key in [k for k in keys if " " in k]:  # a one-word short name (`Daniel`) is never settled name-wide
+            for key in [
+                k for k in keys if k and " " in k
+            ]:  # a one-word short name (`Daniel`) is never settled name-wide
                 await ematch_repo.create_name_group_match(
                     EntityMatchCreate(
                         dataset_id=dataset_id,
@@ -1401,7 +1404,7 @@ async def _score_entity_unit(
                 if sure_merges is not None
                 else None
             )
-            if rule is not None:
+            if rule is not None and sure_merges is not None:
                 survivor, absorbed = (row.id, sc.entity_id) if row_survives else (sc.entity_id, row.id)
                 explanation = build_explanation(
                     sc, candidates_considered=len(live), runner_up_score=runner_up, config=config
@@ -1457,7 +1460,7 @@ async def _run_units(
     async def _one(item) -> Counter:  # noqa: ANN001
         nonlocal done
         async with sem:
-            result = await _isolated(session.bind, label(item), work, item)
+            result = await _isolated(engine_of(session), label(item), work, item)
         done += 1
         if done % 50 == 0 or done == total:
             await report(step, done, total)

@@ -24,7 +24,7 @@ None. Reads `mention` (index on `entity_id` leading, e.g. `ix_mention_entity_att
   `base/mention.py`; Postgres (one grouped SQL, `CONTENT_DATE_SQL` desc, file id tiebreak) and
   Elasticsearch (composite agg on `file_id` + `mget` of `cipher-texts` metadata, same order) implementations.
 - API `routes/entities.py`: `GET /entities/{id}/sources?limit&page`, scoped with `access.scope(None)`.
-- tests `api/tests/test_read_model_contract.py`: `entity_sources` added to `test_mentions` parity.
+- tests `api/tests/test_postgres_elasticsearch_match.py`: `entity_sources` added to `test_mentions` parity.
 - frontend: `features/entities/components/entity-sources.tsx` (new: `EntitySourcesSection`,
   `useEntitySourceTotal`, extractor → label map, AI/ML extractors in the annotation color);
   `getSources` in `api.ts`; `useEntitySources` in `hooks/use-entities.ts`; types in `types.ts`.

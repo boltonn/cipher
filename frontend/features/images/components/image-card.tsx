@@ -4,6 +4,8 @@ import { useImageLoaded } from "@/components/image-loading";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
+import { useTagDefinitions } from "@/features/tags/hooks/use-tag-definitions";
+import { tagIconLookup } from "@/features/tags/tag-icons";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -14,6 +16,7 @@ import { useState } from "react";
 import { IMAGE_SIZE, imagesService, useUpdateImageTags } from "../api";
 import type { AnnotationLabel } from "../hooks/use-image-annotation";
 import { ImagePublic, ImageSimilarityResult } from "../types";
+import { TagChip } from "@/features/tags/components/tag-chips";
 
 interface ImageCardProps {
   image: ImagePublic | ImageSimilarityResult;
@@ -55,7 +58,9 @@ export const ImageCard: React.FC<ImageCardProps> = ({
   );
   const imageUrl = imagesService.getImageUrl(image.id, IMAGE_SIZE.thumbnail);
   const { isLoaded, onLoad } = useImageLoaded(imageUrl);
-  const visibleTags = image.tags.slice(0, 3);
+  const { data: tagDefinitions = [] } = useTagDefinitions("content");
+  const iconOf = tagIconLookup(tagDefinitions);
+  const visibleTags = image.tags.slice(0, 2);
   const remainingCount = image.tags.length - visibleTags.length;
   const isEmbedded = !!image.embeddingModel;
   const similarityScore = "similarityScore" in image ? image.similarityScore : undefined;
@@ -192,12 +197,7 @@ export const ImageCard: React.FC<ImageCardProps> = ({
               </Badge>
             ))}
             {visibleTags.map((tag) => (
-              <Badge
-                key={tag}
-                className="bg-primary/10 text-primary text-[11px] border-none px-1.5 py-0 uppercase font-bold tracking-tight"
-              >
-                {tag}
-              </Badge>
+              <TagChip key={tag} tag={tag} icon={iconOf(tag)} />
             ))}
             {remainingCount > 0 && (
               <span className="text-[11px] text-muted-foreground font-bold ml-1">+{remainingCount}</span>

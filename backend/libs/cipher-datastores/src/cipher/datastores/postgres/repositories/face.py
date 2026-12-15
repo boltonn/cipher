@@ -11,6 +11,7 @@ from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.datastores.postgres.vectors import candidates, nearest
 from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import SortOrder, UriResponse
@@ -47,7 +48,7 @@ class PostgresFaceRepository(FaceRepository):
 
     async def create_table(self):
         """Create the face table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(FaceTable.metadata.create_all)
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
 
@@ -305,7 +306,7 @@ class PostgresFaceRepository(FaceRepository):
         )
         await self._reject_pending_matches(face_ids, reviewed_by)
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def unreject_faces(self, face_ids: list[str], *, min_similarity: float = DEFAULT_FACE_SIMILARITY) -> int:
         """Clear not-a-face on these faces, then release auto-rejections nothing supports any more."""
@@ -315,7 +316,7 @@ class PostgresFaceRepository(FaceRepository):
             .values(date_rejected=None, rejection_method=None, rejection_confidence=None)
         )
         await self.session.commit()
-        return (result.rowcount or 0) + await self.release_unsupported_auto_rejections(min_similarity=min_similarity)
+        return affected_rows(result) + await self.release_unsupported_auto_rejections(min_similarity=min_similarity)
 
     @staticmethod
     def _manual_exemplars():
@@ -337,7 +338,7 @@ class PostgresFaceRepository(FaceRepository):
             .values(date_rejected=None, rejection_method=None, rejection_confidence=None)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def auto_reject_similar(
         self,
@@ -428,7 +429,7 @@ class PostgresFaceRepository(FaceRepository):
         """Delete a face by ID."""
         result = await self.session.execute(delete(FaceTable).where(FaceTable.id == face_id))
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     @staticmethod
     def _to_face_public(
@@ -917,7 +918,7 @@ class PostgresFaceRepository(FaceRepository):
                 .where(FaceTable.id.in_(part))
                 .values(person_id=person_id, assignment_method=method, assignment_confidence=confidence)
             )
-            total += result.rowcount or 0
+            total += affected_rows(result)
         await self.session.commit()
         return total
 

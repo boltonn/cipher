@@ -5,10 +5,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from loguru import logger
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import any_, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
+from cipher.datastores.postgres.utils import affected_rows
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.estimation import RateStat, RunDevice, work_unit
 from cipher.schemas.ingestion.run_plan import (
@@ -120,7 +121,7 @@ class PostgresEnrichmentRunRepository:
             .values(device=str(device), unit=str(unit), date_heartbeat=datetime.now(UTC))
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def heartbeat(self, run_ids: list[str], *, log_tails: dict[str, str] | None = None) -> dict[str, str]:
         """Stamp `date_heartbeat` on these live runs; returns each one's status (to notice `cancelling`).
@@ -181,7 +182,7 @@ class PostgresEnrichmentRunRepository:
             ),
         ):
             result = await self.session.execute(update(EnrichmentRunTable).where(*lost, *where).values(**values))
-            closed += result.rowcount or 0
+            closed += affected_rows(result)
         await self.session.commit()
         return closed
 
@@ -427,7 +428,7 @@ class PostgresEnrichmentRunRepository:
         )
         dependents = await self._cancel_dependents(run_id) if run_id else 0
         await self.session.commit()
-        return (waiting.rowcount or 0) + (running.rowcount or 0) + dependents
+        return affected_rows(waiting) + affected_rows(running) + dependents
 
     async def _cancel_dependents(self, run_id: str) -> int:
         """Cancel the queued steps of the same plan that wait (directly or not) on this step: they could never start."""
@@ -442,7 +443,7 @@ class PostgresEnrichmentRunRepository:
                 .where(
                     EnrichmentRunTable.plan_id == row.plan_id,
                     EnrichmentRunTable.status == RunStatus.QUEUED.value,
-                    EnrichmentRunTable.depends_on.any(step_type),
+                    literal(step_type) == any_(EnrichmentRunTable.depends_on),
                 )
                 .values(status=RunStatus.CANCELLED.value, date_completed=datetime.now(UTC))
                 .returning(EnrichmentRunTable.enrichment_type)
@@ -482,7 +483,7 @@ class PostgresEnrichmentRunRepository:
             )
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def claim_next(
         self,
@@ -519,7 +520,7 @@ class PostgresEnrichmentRunRepository:
         now = datetime.now(UTC)
         run_id = (await self.session.execute(text(_NEXT_QUEUED), params)).scalar()
         if run_id is not None:
-            row = await self.session.get(EnrichmentRunTable, run_id)
+            row = await self.session.get_one(EnrichmentRunTable, run_id)
             row.status = RunStatus.RUNNING.value
             row.worker = worker
             row.date_started = now
@@ -535,7 +536,7 @@ class PostgresEnrichmentRunRepository:
         if joined_id is None:
             await self.session.commit()
             return None
-        source = await self.session.get(EnrichmentRunTable, joined_id)
+        source = await self.session.get_one(EnrichmentRunTable, joined_id)
         row = EnrichmentRunTable(
             plan_id=source.plan_id,
             enrichment_type=source.enrichment_type,

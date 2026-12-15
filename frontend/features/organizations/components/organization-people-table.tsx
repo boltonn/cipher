@@ -3,7 +3,9 @@
 import { DataTable } from "@/components/data-table/data-table";
 import type { DataTableColumn, DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
 import { Badge } from "@/components/ui/badge";
-import type { RelationshipType } from "@/features/entities/types";
+import { useOntology } from "@/features/entities/hooks/use-entities";
+import type { OntologyRelationship } from "@/features/entities/types";
+import { personOrganizationRelationships } from "@/features/organizations/components/relationship-filter";
 import type { OrganizationPerson, RelationshipSource } from "@/features/organizations/types";
 import { cn, humanize } from "@/lib/utils";
 import { BadgeCheck } from "lucide-react";
@@ -12,7 +14,6 @@ import { useRouter } from "next/navigation";
 
 const label = (value: string) => humanize(value);
 
-const RELATIONSHIP_OPTIONS: RelationshipType[] = ["employedBy", "memberOf", "owns"];
 const SOURCE_OPTIONS: RelationshipSource[] = ["manual", "import", "extraction", "selectorInference", "coMention"];
 /** Edges a model proposed rather than a person or a structured record. */
 const AI_SOURCES = new Set<RelationshipSource>(["extraction", "coMention"]);
@@ -25,7 +26,10 @@ const formatDate = (value: string | null) =>
       })
     : "—";
 
-function columns(onSelectUnit: (id: string) => void): DataTableColumn<OrganizationPerson>[] {
+function columns(
+  onSelectUnit: (id: string) => void,
+  relationships: OntologyRelationship[]
+): DataTableColumn<OrganizationPerson>[] {
   return [
     {
       key: "displayName",
@@ -82,10 +86,7 @@ function columns(onSelectUnit: (id: string) => void): DataTableColumn<Organizati
       sortable: true,
       filterable: true,
       width: "1.2fr",
-      enumOptions: RELATIONSHIP_OPTIONS.map((value) => ({
-        value,
-        label: label(value),
-      })),
+      enumOptions: relationships.map((rel) => ({ value: rel.relationshipType, label: rel.label })),
       render: (row) => (
         <Badge
           variant="outline"
@@ -96,7 +97,8 @@ function columns(onSelectUnit: (id: string) => void): DataTableColumn<Organizati
               : "border-border bg-muted/40 text-muted-foreground"
           )}
         >
-          {label(row.relationshipType)}
+          {relationships.find((rel) => rel.relationshipType === row.relationshipType)?.label ??
+            label(row.relationshipType)}
         </Badge>
       ),
     },
@@ -177,9 +179,10 @@ export function OrganizationPeopleTable({
   onSelectUnit: (id: string) => void;
 }) {
   const router = useRouter();
+  const { data: ontology } = useOntology();
   return (
     <DataTable
-      columns={columns(onSelectUnit)}
+      columns={columns(onSelectUnit, personOrganizationRelationships(ontology))}
       data={rows}
       getRowId={(row) => row.relationshipId}
       total={total}

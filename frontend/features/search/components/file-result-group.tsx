@@ -10,6 +10,7 @@ import { SOURCE_ORIGIN, sourceLabel } from "./source-filter";
 import { textOffsets } from "@/lib/text-offsets";
 import type { ChunkTranslation } from "@/features/translation/types";
 import { languageName } from "@/lib/languages";
+import { TagChips } from "@/features/tags/components/tag-chips";
 
 interface FileResultGroupProps {
   group: GroupedFileResult;
@@ -120,14 +121,7 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
             {(topChunk.score * 100).toFixed(1)}%
           </div>
         )}
-        {group.tags.map((tag) => (
-          <span
-            key={tag}
-            className="rounded border border-primary/20 bg-primary/20 px-1.5 py-0.5 text-[11px] text-primary"
-          >
-            {tag}
-          </span>
-        ))}
+        <TagChips tags={group.tags} targetType="content" className="contents" />
         {[...group.messageStates, ...group.sourceTags].map((value) => (
           <span
             key={value}

@@ -29,12 +29,12 @@ export interface BaseImageSearchParameters {
   dateTo?: string;
   datasets?: string[];
   filetypes?: string[];
-  /** Labelled with any of these. */
+  /** Is any of these (by `isVerified`). */
   tags?: string[];
-  /** Labelled as not any of these. */
+  /** Is not any of these (by `isVerified`). */
   negativeTags?: string[];
-  /** Unlabelled, and a model scored at least `minTagScore` on any of these. */
-  predictedTags?: string[];
+  /** true: an analyst labelled it; false: unlabelled, a model scored it against `minTagScore`; omitted: either. */
+  isVerified?: boolean;
   minTagScore?: number;
   sortBy?: ImageSortFieldType;
   sortOrder?: SortOrderType;

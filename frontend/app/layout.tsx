@@ -3,6 +3,7 @@ import { QuickSearch } from "@/features/global-search/components/quick-search";
 import { PageHeaderProvider } from "@/components/page-header";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { TitleTooltips } from "@/components/title-tooltips";
 import { ReactQueryProvider } from "@/providers/react-query-provider";
 import { THEME_INIT_SCRIPT, ThemeProvider } from "@/providers/theme-provider";
 import type { Metadata } from "next";
@@ -52,17 +53,19 @@ export default function RootLayout({
         <MotionConfig reducedMotion="user">
           <ThemeProvider defaultTheme="dark">
             <TooltipProvider>
-              <ReactQueryProvider>
-                <SidebarProvider>
-                  <AppSidebar />
-                  <QuickSearch />
-                  <PageHeaderProvider>
-                    <SidebarInset id="main-content" className="h-screen overflow-hidden">
-                      {children}
-                    </SidebarInset>
-                  </PageHeaderProvider>
-                </SidebarProvider>
-              </ReactQueryProvider>
+              <TitleTooltips>
+                <ReactQueryProvider>
+                  <SidebarProvider>
+                    <AppSidebar />
+                    <QuickSearch />
+                    <PageHeaderProvider>
+                      <SidebarInset id="main-content" className="h-screen overflow-hidden">
+                        {children}
+                      </SidebarInset>
+                    </PageHeaderProvider>
+                  </SidebarProvider>
+                </ReactQueryProvider>
+              </TitleTooltips>
             </TooltipProvider>
             <AppToaster />
           </ThemeProvider>

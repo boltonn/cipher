@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { toast } from "sonner";
 import { tagService } from "../api";
-import type { TagDefinitionCreate, TagTargetType } from "../types";
+import type { TagDefinitionCreate, TagDefinitionUpdate, TagTargetType } from "../types";
 
 /** The tag vocabulary for a kind of target: what each tag means and whether labelling it queues a step. */
 export function useTagDefinitions(targetType: TagTargetType) {
@@ -21,5 +21,15 @@ export function useCreateTagDefinition() {
     mutationFn: (payload: TagDefinitionCreate) => tagService.define(payload),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["tags"] }),
     onError: (error) => toast.error(isAxiosError(error) ? humanErrorMessage(error) : "Couldn't add that tag"),
+  });
+}
+
+/** Change a described tag's icon; every tag chip and picker refreshes. */
+export function useUpdateTagDefinition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: TagDefinitionUpdate) => tagService.updateDefinition(payload),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["tags"] }),
+    onError: (error) => toast.error(isAxiosError(error) ? humanErrorMessage(error) : "Couldn't change that tag"),
   });
 }

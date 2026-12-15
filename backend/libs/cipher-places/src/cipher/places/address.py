@@ -1,17 +1,20 @@
 """Street addresses: parse the printed forms (letters, forms, licences) and tell when two are one place.
 
 Offline and rule-based, for US-style addresses (house number, street, city, state, ZIP), which is what
-envelopes, letterheads and US documents print. An address split over lines (`12 Quillfield Ln` /
-`Dover, DE 19904`), glued onto one line, or followed by junk (a phone number, `USA`) parses the same.
+envelopes, letterheads and US documents print; addresses in Cyrillic, Arabic, Persian or Chinese, or
+transliterated with `ul.` / `d.` / `kv.`, go to `address_world`. An address split over lines (`12 Quillfield Ln` /
+`Thistlebury, DE 19998`), glued onto one line, or followed by junk (a phone number, `USA`) parses the same.
 
 Two readings of one address rarely agree letter for letter (`Quillfield Ln` vs a misread `QUILLFIELD LO`,
-ZIP `19904` vs a misread `19944`), so `same_address` asks for the same house number and either the same
+ZIP `19998` vs a misread `19948`), so `same_address` asks for the same house number and either the same
 ZIP or the same city and state, and no contradicting street name.
 """
 
 import re
 
 from pydantic import BaseModel, Field
+
+from cipher.places.address_world import is_world_address, parse_world_address
 
 US_STATES = frozenset(
     [
@@ -134,22 +137,24 @@ _BREAKS = re.compile(r"\s*(?:[\r\n|>]+\s*)+")
 class ParsedAddress(BaseModel):
     """The parts of one street address, upper-cased, the street suffix in its USPS short form."""
 
-    house_number: str = Field(description="`149`, `12B`")
+    house_number: str = Field(description="`418`, `12B`")
     street: str | None = Field(default=None, description="`QUILLFIELD LN`")
     unit: str | None = Field(default=None, description="`APT 403`")
     city: str | None = Field(default=None)
     state: str | None = Field(default=None, description="US state code")
-    postcode: str | None = Field(default=None, description="ZIP, five digits")
-    country: str | None = Field(default=None, description="ISO 3166-1 alpha-2 when known (US)")
+    postcode: str | None = Field(default=None, description="ZIP or the country's postcode")
+    country: str | None = Field(default=None, description="ISO 3166-1 alpha-2 when known")
 
     @property
     def street_line(self) -> str:
-        """`149 QUILLFIELD LN APT 4`."""
+        """`418 QUILLFIELD LN APT 4`; the number after a street outside the Latin script (`ЛЕСНАЯ 5`)."""
+        if self.street and not self.street.isascii() and not self.house_number.startswith("PO BOX"):
+            return " ".join(part for part in (self.street, self.house_number, self.unit) if part)
         return " ".join(part for part in (self.house_number, self.street, self.unit) if part)
 
     @property
     def label(self) -> str:
-        """`149 QUILLFIELD LN, DOVER, DE 19904`."""
+        """`418 QUILLFIELD LN, THISTLEBURY, DE 19998`."""
         place = " ".join(part for part in (self.state, self.postcode) if part)
         return ", ".join(part for part in (self.street_line, self.city, place) if part)
 
@@ -187,6 +192,8 @@ def parse_address(text: str) -> ParsedAddress | None:
         text: An address as printed, on one line or several; text before the house number and after
             the ZIP (labels, phone numbers, `USA`) is ignored.
     """
+    if is_world_address(text) and (parts := parse_world_address(text)):
+        return ParsedAddress.model_validate(parts)
     flat = _BREAKS.sub(" , ", text.upper()).replace(".", " ")
     flat = re.sub(r"\s*,\s*", " , ", flat)
     house, box = _HOUSE.search(flat), _PO_BOX.search(flat)
@@ -225,9 +232,9 @@ def parse_address(text: str) -> ParsedAddress | None:
         city_words = city_words[:-1]
     if street is None and not house_number.startswith("PO BOX"):
         later = [w for s in segments[1:] for w in s if w != state]
-        if later:  # `12 Quillfield Ro | Dover, DE`: the line break ends the street
+        if later:  # `12 Quillfield Ro | Thistlebury, DE`: the line break ends the street
             street, city_words = " ".join(head), later
-        elif len(head) >= 2 and (state or zip_match):  # `12 QUILLFIELD RO DOVER, DE`: the last word is the city
+        elif len(head) >= 2 and (state or zip_match):  # `12 QUILLFIELD RO THISTLEBURY, DE`: the last word is the city
             street, city_words = " ".join(w for w in head[:-1] if w != state), [head[-1]]
     city = " ".join(city_words).strip(" ,") or None
     if city and (len(city) > 40 or any(ch.isdigit() for ch in city)):

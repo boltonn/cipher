@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Autocomplete, AutocompleteContent, AutocompleteInput, AutocompleteItem } from "@/components/ui/autocomplete";
 import { Button } from "@/components/ui/button";
-import { useTagNames } from "@/features/tags/hooks/use-tag-names";
+import { TagOption, useTagChooser } from "@/features/tags/hooks/use-tag-chooser";
 import { Ban, Check, Loader2, Save, Tag, X } from "lucide-react";
 import { useState } from "react";
 import type { ImageAnnotation } from "../hooks/use-image-annotation";
@@ -40,8 +40,9 @@ export function ImageAnnotateBar({ annotation, loadedImages, onExit }: ImageAnno
     setDraft(tag);
   }
   const [dialog, setDialog] = useState<PendingDialog | null>(null);
-  const { data: names = [] } = useTagNames("content");
-  const suggestions = names.filter((name) => name.toLowerCase().includes(draft.trim().toLowerCase()));
+  const chooser = useTagChooser("content");
+  const suggestions = chooser.definitions.filter((t) => t.name.toLowerCase().includes(draft.trim().toLowerCase()));
+  const pick = (text: string) => chooser.choose(text, annotation.setTag);
   const restCount = annotation.rest(loadedImages).length;
 
   const save = async () => {
@@ -58,22 +59,26 @@ export function ImageAnnotateBar({ annotation, loadedImages, onExit }: ImageAnno
           <AutocompleteInput
             value={draft}
             onValueChange={setDraft}
-            onEnter={(value) => annotation.setTag(value)}
-            onBlur={() => draft.trim() !== tag && annotation.setTag(draft)}
+            onEnter={pick}
+            onBlur={() => {
+              const known = chooser.find(draft);
+              if (known && known.name !== tag) annotation.setTag(known.name);
+            }}
             placeholder="Tag to label…"
             disabled={hasChanges}
             className="h-8"
           />
           {suggestions.length > 0 && (
             <AutocompleteContent>
-              {suggestions.map((name) => (
-                <AutocompleteItem key={name} value={name} onSelect={() => annotation.setTag(name)}>
-                  {name}
+              {suggestions.map((option) => (
+                <AutocompleteItem key={option.name} value={option.name} onSelect={() => annotation.setTag(option.name)}>
+                  <TagOption tag={option} />
                 </AutocompleteItem>
               ))}
             </AutocompleteContent>
           )}
         </Autocomplete>
+        {chooser.dialog}
 
         <span className="flex items-center gap-2 text-[11px] font-bold tabular-nums">
           <span className="flex items-center gap-0.5 text-primary">

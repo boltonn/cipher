@@ -73,6 +73,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useMemo, useState } from "react";
 import { humanize } from "@/lib/utils";
+import { EntityTags } from "@/features/tags/components/entity-tags";
 
 const SOURCE_LABELS: Record<PersonSourceType, string> = {
   manual: "Added manually",
@@ -235,12 +236,6 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
         }
         actions={
           <>
-            <Button asChild variant="outline" className="h-9 gap-2 text-xs">
-              <Link href="#sources">
-                <FileText size={14} />
-                Sources
-              </Link>
-            </Button>
             <Button variant="outline" onClick={() => setIsEditOpen(true)} className="h-9 gap-2 text-xs">
               <Pencil size={14} />
               Edit
@@ -327,19 +322,7 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
 
               {profile && <EntityDatasets entityId={profile.entity.id} datasetIds={profile.entity.datasetIds} />}
 
-              {person.tags.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {person.tags.map((tag) => (
-                    <Badge
-                      key={tag}
-                      variant="outline"
-                      className="h-7 border-border bg-muted/40 px-3 text-sm text-foreground"
-                    >
-                      #{tag}
-                    </Badge>
-                  ))}
-                </div>
-              )}
+              <EntityTags entityId={person.id} tags={person.tags} isPerson />
             </div>
           </div>
 

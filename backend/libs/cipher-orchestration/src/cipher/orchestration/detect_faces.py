@@ -29,6 +29,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresFaceRepository,
     PostgresImageRepository,
 )
+from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas.content.image import ImageCreate
 from cipher.schemas.identity.face import FaceAnnotation, face_annotation_to_face_create
@@ -230,7 +231,7 @@ async def detect_faces(
     # _producer and _consumer run concurrently via gather, so each needs its
     # own AsyncSession -- a single session isn't safe for concurrent use and
     # will corrupt its transaction state under interleaved commits/queries.
-    engine = session.bind
+    engine = engine_of(session)
     async with AsyncSession(engine, expire_on_commit=False) as producer_session:  # noqa: SIM117
         async with AsyncSession(engine, expire_on_commit=False) as consumer_session:
             with tqdm(total=pending_count, desc="Detecting faces") as progress:

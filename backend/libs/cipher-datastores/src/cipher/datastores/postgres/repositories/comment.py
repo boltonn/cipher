@@ -4,6 +4,7 @@ from sqlalchemy.orm import selectinload
 
 from cipher.datastores.base.comment import CommentRepository
 from cipher.datastores.postgres.tables.comment import CommentTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas.interaction.comment import (
     Comment,
     CommentableType,
@@ -21,7 +22,7 @@ class PostgresCommentRepository(CommentRepository):
 
     async def create_table(self):
         """Create the comment table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(CommentTable.metadata.create_all)
 
     async def add_comment(self, comment: CommentCreate) -> Comment:
@@ -67,7 +68,7 @@ class PostgresCommentRepository(CommentRepository):
         """Delete a comment by ID."""
         result = await self.session.execute(delete(CommentTable).where(CommentTable.id == comment_id))
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def delete_by_commentable(self, commentable_type: CommentableType, commentable_id: str) -> int:
         """Delete every comment on a resource.
@@ -82,4 +83,4 @@ class PostgresCommentRepository(CommentRepository):
         )
         result = await self.session.execute(stmt)
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)

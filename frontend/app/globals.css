@@ -65,9 +65,13 @@
   /* AI/ML-generated annotations (auto detections, model output, automatic
      assignments) are always denoted with this color, kept distinct from
      --primary (indigo, user-driven UI) so machine-authored data reads as
-     visually different from analyst-authored data at a glance. */
-  --annotation: oklch(0.585 0.195 47);
-  --annotation-foreground: oklch(0.99 0.01 70);
+     visually different from analyst-authored data at a glance. In light mode
+     it is gold and only ever a fill, ring or icon: text marked AI is warm ink
+     (--annotation-ink), since amber text dark enough to read on white turns brown. */
+  --annotation: oklch(0.8 0.15 80);
+  --annotation-foreground: oklch(0.28 0.06 60);
+  --annotation-ink: oklch(0.3 0.06 60);
+  --annotation-icon: oklch(0.7 0.16 68);
   /* Keyword / literal-match highlight for text-search results -- deliberately
      cyan, kept distinct from --primary (indigo, the semantic chunk-region
      highlight) and --annotation (amber, AI/ML output) so a keyword hit reads
@@ -158,6 +162,8 @@
   --destructive: oklch(0.704 0.191 22.216);
   --annotation: oklch(0.769 0.188 70.08);
   --annotation-foreground: oklch(0.2 0.02 70);
+  --annotation-ink: var(--annotation);
+  --annotation-icon: var(--annotation);
   --highlight: oklch(0.72 0.13 205);
   --highlight-foreground: oklch(0.96 0.02 220);
   --admin: oklch(0.7 0.18 350);
@@ -370,7 +376,7 @@
 
 /* Light mode: everything "selected" -- the active segmented tab, selected
    toggle buttons (bg-primary/10 text-primary, pressed bg-accent), the current
-   page, selected chips ([data-selected]) -- is the rail's active-item indigo
+   page, selected chips ([data-selected-chip]; not [data-selected], which cmdk sets on every option) -- is the rail's active-item indigo
    (--selected, same as the sidebar's selected nav item), with the dark palette
    inside so counts and icons stay legible. Interactive controls (checkboxes,
    switches, primary buttons) keep the vivid --primary. */
@@ -380,10 +386,13 @@
 :root:not(.dark) button.text-primary:is(.bg-primary\/10, .bg-primary\/15, .bg-primary\/20),
 :root:not(.dark) button[aria-pressed="true"].bg-accent,
 :root:not(.dark) button[aria-current="page"],
-:root:not(.dark) [data-selected] {
+:root:not(.dark) button.text-annotation:is(.bg-annotation\/10, .bg-annotation\/15, .bg-annotation\/20),
+:root:not(.dark) [data-selected-chip] {
   --foreground: var(--selected-foreground);
   --muted-foreground: oklch(0.8 0.05 280);
   --annotation: oklch(0.8 0.17 72);
+  --annotation-ink: var(--annotation);
+  --annotation-icon: var(--annotation);
   --primary: oklch(0.8 0.11 277);
   background-color: var(--selected);
   background-image: var(--selected-glimmer);
@@ -414,14 +423,29 @@
   .rounded-full:is(.bg-annotation\/60, .bg-annotation\/70) {
     background-color: var(--annotation);
   }
-  :not(button).text-primary:is(.bg-primary\/10, .bg-primary\/15, .bg-primary\/20) {
+  :not(button, .group\/chip).text-primary:is(.bg-primary\/10, .bg-primary\/15, .bg-primary\/20) {
     background-color: color-mix(in oklab, var(--primary) 5%, var(--card));
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent);
     color: oklch(0.45 0.24 276);
   }
-  :not(button).text-annotation:is(.bg-annotation\/10, .bg-annotation\/15, .bg-annotation\/20) {
-    background-color: color-mix(in oklab, var(--annotation) 5%, var(--card));
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--annotation) 60%, transparent);
+  :not(button, .group\/chip).text-annotation:is(.bg-annotation\/10, .bg-annotation\/15, .bg-annotation\/20) {
+    background-color: var(--card);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--annotation) 80%, oklch(0.6 0.12 65));
+  }
+  /* AI marks inside text: a clear highlighter gold, not a cream wash. */
+  :is(mark, span).bg-annotation\/25 {
+    background-color: oklch(0.89 0.13 92);
+  }
+}
+
+/* Light mode: AI-marked text is warm ink and its icons gold (see --annotation). */
+:root:not(.dark) {
+  :is(.text-annotation, .text-annotation\/60, .text-annotation\/70, .text-annotation\/80, .hover\:text-annotation:hover) {
+    color: var(--annotation-ink);
+  }
+  :is(.text-annotation, .hover\:text-annotation:hover) > svg,
+  svg:is(.text-annotation, .text-annotation\/60, .text-annotation\/70, .text-annotation\/80) {
+    color: var(--annotation-icon);
   }
 }
 
@@ -445,10 +469,13 @@
     color: oklch(0.33 0.13 279);
   }
   :is(.text-primary\/50, .text-primary\/60) {
-    color: oklch(0.6 0.19 276);
+    color: oklch(0.55 0.2 276);
   }
   :is(.text-primary\/70, .text-primary\/80, .text-primary\/85) {
-    color: oklch(0.56 0.22 276);
+    color: oklch(0.5 0.22 276);
+  }
+  :is(.text-admin\/60, .text-admin\/70, .text-admin\/80) {
+    color: var(--admin);
   }
 }
 
@@ -498,7 +525,7 @@
       .border-primary\/40,
       .border-primary\/50,
       .border-primary\/60
-    ):not(.text-primary, .absolute, .ring-1, [data-selected]),
+    ):not(.text-primary, .absolute, .ring-1, [data-selected-chip]),
   .has-data-checked\:border-primary:has([data-checked], [data-state="checked"]) {
     background-color: color-mix(in oklab, var(--selected) 4%, var(--card));
     border-color: var(--selected);
@@ -520,6 +547,7 @@
     [data-slot="search-bar"],
     [data-slot="input"],
     [data-slot="textarea"],
+    .group\/autocomplete,
     [data-slot="select-trigger"]:not([data-slot="search-bar"] *),
     [data-slot="popover-trigger"].border:not([data-slot="search-bar"] *),
     [data-slot="button"][data-variant="outline"]:not([data-slot="search-bar"] *),
@@ -532,7 +560,134 @@
   [data-slot="search-bar"].border-border {
     border-color: var(--input);
   }
+  /* joined segments share one seam: the 2px rule above would undo the group's border-l-0 / border-t-0 */
+  [data-slot="button-group"]:not([data-orientation="vertical"]) > [data-slot="button"]:not(:first-child) {
+    border-left-width: 0;
+  }
+  [data-slot="button-group"][data-orientation="vertical"] > [data-slot="button"]:not(:first-child) {
+    border-top-width: 0;
+  }
+  /* a selected segment fills edge to edge (no darker rim or drop shadow spilling onto its neighbours) */
+  [data-slot="button-group"] > button:is([aria-pressed="true"], .text-primary.bg-primary\/10) {
+    border-color: var(--selected);
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.1);
+  }
   [data-slot="card"] {
     --tw-ring-shadow: 0 0 0 2px var(--border);
   }
+}
+
+/* Light mode: placeholders stay a step lighter than secondary text so an
+   empty field never reads as filled in. */
+:root:not(.dark) ::placeholder {
+  color: oklch(0.52 0.1 278);
+}
+
+/* Light mode: an "on" AI toggle is the selected chip in gold -- the same
+   glimmer, with dark ink text and icons. */
+:root:not(.dark) button.text-annotation:is(.bg-annotation\/10, .bg-annotation\/15, .bg-annotation\/20) {
+  --annotation-icon: var(--annotation-foreground);
+  background-color: oklch(0.8 0.15 80);
+  background-image:
+    radial-gradient(130% 160% at 0% 0%, oklch(0.97 0.08 95 / 0.5), transparent 65%),
+    linear-gradient(180deg, oklch(0.84 0.14 84), oklch(0.77 0.15 76));
+  color: var(--annotation-foreground);
+  border-color: oklch(0.68 0.14 72 / 0.7);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.35),
+    0 1px 3px oklch(0.55 0.12 70 / 0.3);
+}
+
+/* Light mode: inline mention chips are solid chips in their type's colour --
+   a deep shade of the hue (--h, --c) with light text, like the selected chip
+   but coloured by entity type. */
+:root:not(.dark) .group\/chip {
+  --h: 257;
+  --c: 0.04;
+  background-color: oklch(0.42 var(--c) var(--h));
+  background-image: linear-gradient(180deg, oklch(1 0 0 / 0.1), transparent);
+  border-color: oklch(0.52 calc(var(--c) * 1.1) var(--h));
+  color: oklch(0.95 calc(var(--c) * 0.45) var(--h));
+  font-weight: 600;
+  &.text-sky-700 {
+    --h: 237;
+    --c: 0.12;
+  }
+  &.text-violet-700 {
+    --h: 293;
+    --c: 0.17;
+  }
+  &.text-teal-700 {
+    --h: 185;
+    --c: 0.09;
+  }
+  &.text-pink-700 {
+    --h: 354;
+    --c: 0.17;
+  }
+  &.text-red-700 {
+    --h: 25;
+    --c: 0.17;
+  }
+  &.text-lime-700 {
+    --h: 130;
+    --c: 0.12;
+  }
+  &.text-primary {
+    --h: 277;
+    --c: 0.17;
+  }
+  &.text-annotation {
+    --annotation-icon: var(--annotation-foreground);
+    background-color: oklch(0.83 0.14 82);
+    background-clip: padding-box;
+    border-color: oklch(0.7 0.15 74);
+    color: var(--annotation-foreground);
+  }
+}
+
+/* Light mode: tooltips are flat deep-indigo labels (calmer than the selected
+   chip -- no glimmer or ring) with the dark palette inside, instead of a white
+   card with a faint grey ring. */
+:root:not(.dark) [data-slot="tooltip-content"] {
+  --foreground: oklch(0.95 0.02 280);
+  --popover-foreground: oklch(0.95 0.02 280);
+  --muted-foreground: oklch(0.8 0.05 280);
+  --primary: oklch(0.8 0.11 277);
+  --annotation: oklch(0.82 0.15 70);
+  --annotation-ink: var(--annotation);
+  --annotation-icon: var(--annotation);
+  --admin: oklch(0.8 0.14 350);
+  --border: oklch(1 0 0 / 0.14);
+  background-color: oklch(0.27 0.075 279);
+  color: var(--foreground);
+  box-shadow: 0 2px 8px -2px oklch(0.205 0.05 279 / 0.3);
+}
+
+/* Light mode: mentions not yet linked to an entity are the light version of
+   the linked chip -- a pale tint of the type's hue, deep type-coloured text,
+   dashed outline in the same hue. */
+:root:not(.dark) .group\/chip[data-unlinked] {
+  background-color: oklch(0.93 calc(var(--c) * 0.4) var(--h));
+  background-image: none;
+  background-clip: border-box;
+  color: oklch(0.42 calc(var(--c) * 1.1) var(--h));
+  border-color: oklch(0.55 var(--c) var(--h));
+  &.text-annotation {
+    background-color: oklch(0.96 0.05 88);
+    color: var(--annotation-ink);
+    border-color: oklch(0.72 0.15 75);
+  }
+}
+
+/* Light mode: faint input fills (bg-input/NN) turn lavender now that --input is
+   an indigo border colour -- use the muted surface instead. */
+:root:not(.dark) :is(.bg-input\/30, .bg-input\/50) {
+  background-color: var(--muted);
+}
+
+/* Light mode: destructive-tinted chips ("not <tag>") -- crisp outline, no pink wash. */
+:root:not(.dark) :not(button).text-destructive:is(.bg-destructive\/10, .bg-destructive\/15, .bg-destructive\/20) {
+  background-color: color-mix(in oklab, var(--destructive) 5%, var(--card));
+  border-color: color-mix(in oklab, var(--destructive) 60%, transparent);
 }

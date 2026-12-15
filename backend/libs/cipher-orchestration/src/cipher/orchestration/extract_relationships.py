@@ -39,6 +39,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
+from cipher.datastores.postgres.utils import affected_rows
 from cipher.orchestration.mailing_lists import link_distribution_lists, link_mailing_lists
 from cipher.schemas.content.email import EmailMetadata
 from cipher.schemas.graph.ontology import RelationshipSource, RelationshipType, SelectorType
@@ -178,7 +179,7 @@ async def reset_selector_communication_edges(session: "AsyncSession", dataset_id
         dataset_id, EnrichmentType.RELATIONSHIP_EXTRACTION
     )
     await session.commit()
-    return result.rowcount or 0
+    return affected_rows(result)
 
 
 async def extract_relationships_workflow(

@@ -10,7 +10,7 @@ from cipher.datastores.postgres.geo import geojson_to_geom, geom_to_geojson, poi
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.location import FILE_SOURCE_UNIQUE_WHERE, LocationTable
-from cipher.datastores.postgres.utils import strip_null_bytes
+from cipher.datastores.postgres.utils import affected_rows, engine_of, strip_null_bytes
 from cipher.schemas.graph.location import Location, LocationCreate, LocationQuery, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
 
@@ -129,7 +129,7 @@ class PostgresLocationRepository(LocationRepository):
 
     async def create_table(self):
         """Create the location table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(LocationTable.metadata.create_all)
 
     async def get_count(self) -> int:
@@ -221,7 +221,7 @@ class PostgresLocationRepository(LocationRepository):
             .group_by(LocationTable.category)
             .order_by(func.count().desc(), LocationTable.category.collate("C"))
         )
-        return list((await self.session.execute(stmt)).scalars().all())
+        return [category for category in (await self.session.execute(stmt)).scalars() if category is not None]
 
     async def image_ids_for_files(self, file_ids: list[str]) -> dict[str, str]:
         """Map file_id -> image content id (sha256) for files that are images.
@@ -260,7 +260,7 @@ class PostgresLocationRepository(LocationRepository):
         """Delete a location row."""
         result = await self.session.execute(delete(LocationTable).where(LocationTable.id == location_id))
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def find_by_name(self, name: str, *, dataset_id: str | None = None) -> Location | None:
         """Exact (case-insensitive) match on a named location; prefers a dataset-agnostic row.

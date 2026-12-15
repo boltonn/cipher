@@ -17,6 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useTagImages } from "@/features/images/api";
 import type { ModelTagType } from "@/features/images/types";
 import { tagService } from "@/features/tags/api";
+import { TagOption, useTagChooser } from "@/features/tags/hooks/use-tag-chooser";
 import type { TagFilterState } from "@/features/tags/types";
 import type { GridSelection } from "@/hooks/use-grid-selection";
 import { Check, Loader2, Tag, X } from "lucide-react";
@@ -68,7 +69,13 @@ export function ImageSelectionBar({
     if (authors.length > 0) setPendingClear({ tag: tag.trim(), authors });
     else label(tag);
   };
-  const suggestions = knownTags.filter((tag) => tag.toLowerCase().includes(draft.trim().toLowerCase()));
+  const chooser = useTagChooser("content");
+  const known = chooser.find(draft);
+  const byName = new Map(chooser.definitions.map((tag) => [tag.name, tag]));
+  const suggestions = [...new Set([...knownTags, ...byName.keys()])].filter((tag) =>
+    tag.toLowerCase().includes(draft.trim().toLowerCase())
+  );
+  const add = (text: string) => chooser.choose(text, (tag) => label(tag, "positive"));
 
   return (
     <SelectionBar selection={selection} loadedIds={loadedIds}>
@@ -89,7 +96,7 @@ export function ImageSelectionBar({
             <AutocompleteInput
               value={draft}
               onValueChange={setDraft}
-              onEnter={(tag) => label(tag, "positive")}
+              onEnter={add}
               placeholder="Tag name…"
               className="h-9"
             />
@@ -97,7 +104,7 @@ export function ImageSelectionBar({
               <AutocompleteContent>
                 {suggestions.map((tag) => (
                   <AutocompleteItem key={tag} value={tag} onSelect={() => setDraft(tag)}>
-                    {tag}
+                    <TagOption tag={byName.get(tag) ?? { name: tag, icon: null, description: null }} />
                   </AutocompleteItem>
                 ))}
               </AutocompleteContent>
@@ -108,7 +115,7 @@ export function ImageSelectionBar({
               size="sm"
               className="h-7 flex-1 text-[11px]"
               disabled={!draft.trim() || tagImages.isPending}
-              onClick={() => label(draft, "positive")}
+              onClick={() => add(draft)}
             >
               Add tag
             </Button>
@@ -116,12 +123,13 @@ export function ImageSelectionBar({
               size="sm"
               variant="outline"
               className="h-7 flex-1 text-[11px]"
-              disabled={!draft.trim() || tagImages.isPending}
-              onClick={() => clear(draft)}
+              disabled={!known || tagImages.isPending}
+              onClick={() => known && clear(known.name)}
             >
               Remove tag
             </Button>
           </div>
+          {chooser.dialog}
         </PopoverContent>
       </Popover>
       {reviewTag && reviewTagState !== "positive" && (

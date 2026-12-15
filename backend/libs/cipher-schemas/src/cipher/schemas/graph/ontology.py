@@ -26,8 +26,9 @@ class EntityType(StrEnum):
     LOCATION = "location"
     SELECTOR = "selector"
     GROUP = "group"
-    """A set of participants with somewhere to send to: a mailing list, chat group, channel, shared
-    mailbox, or a set an analyst saved. An organization is a kind of group, stored separately."""
+    """People who belong together without being a formal organization: a mailing list, chat group,
+    channel, shared mailbox, a team or club, or a set an analyst saved. An organization is a kind of
+    group, stored separately."""
     VEHICLE = "vehicle"
     """A car, truck, boat or aircraft; identified by its plate (a selector) or VIN."""
     EVENT = "event"
@@ -218,6 +219,33 @@ class PhoneKind(StrEnum):
     FAX = "fax"
 
 
+class GroupKind(StrEnum):
+    """What kind of group; each kind is its own model in `schemas/graph/group.py` (what it needs, who can join).
+
+    An organization is also a group but has its own entity type and table.
+    """
+
+    EMAIL_ALIAS = "email_alias"
+    MAILING_LIST = "mailing_list"
+    DISTRIBUTION_LIST = "distribution_list"
+    SHARED_MAILBOX = "shared_mailbox"
+    CHAT_GROUP = "chat_group"
+    BROADCAST_CHANNEL = "broadcast_channel"
+    CLUB = "club"
+    ANALYST_SET = "analyst_set"
+
+
+class GroupRole(StrEnum):
+    """A member's standing in a group, stored as ``attributes['role']`` on its ``member_of`` edge.
+
+    The creator is the owner member; a group may have several admins. Absent = an ordinary member.
+    """
+
+    OWNER = "owner"
+    ADMIN = "admin"
+    MEMBER = "member"
+
+
 class FamilyRole(StrEnum):
     """How the source person stands to the target on a ``family_of`` edge.
 
@@ -384,8 +412,11 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.GROUP,
         label_singular="group",
         label_plural="groups",
-        description="A set of participants with somewhere to send to: mailing list, chat group, channel, "
-        "shared mailbox, or a set an analyst saved. Not an organization.",
+        description=(
+            "People who belong together without being a formal organization: a mailing list, chat group or "
+            "channel, a shared mailbox, a rec sports team, a cooking club, or a set an analyst saved. It may have "
+            "addresses or handles of its own, or none."
+        ),
         allowed_selector_types=frozenset({SelectorType.EMAIL, SelectorType.PHONE, SelectorType.SOCIAL_HANDLE}),
         mention_attributes=frozenset({"name"}),
     ),
@@ -428,9 +459,9 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=frozenset({EntityType.SELECTOR}),
         inverse_label="selector_of",
         description=(
-            "An actor uses this selector (phone/email/passport/...); a group is reached at it (a list address); "
-            "a vehicle carries this plate. For a phone, `attributes.phone_kind` is home, work, mobile or fax when "
-            "the data labels it."
+            "A person, organization or group uses this identifier: a phone number, email address, passport, bank "
+            "account, social handle and so on. A group is reached at its list address, and a vehicle carries its "
+            "plate. A phone is labelled home, work, mobile or fax when the data says which."
         ),
     ),
     RelationshipType.MEMBER_OF: RelationshipSpec(
@@ -440,7 +471,13 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=frozenset({EntityType.PERSON}),
         allowed_dst=_GROUP_TYPES,
         inverse_label="has_member",
-        description="A person belongs to an organization or a group (mailing list, chat group, channel).",
+        description=(
+            "A person belongs to an organization or group without necessarily working for it: a club, association, "
+            "union, party, board, gym or loyalty program, or a group such as a mailing list or chat group they post "
+            "to. Also used when a contact card names a company but nothing shows the person works there. A group's "
+            "members may also be addresses, phones or handles (an alias's inboxes, a chat's numbers), as its kind "
+            "allows; in a group the role is owner, admin or member."
+        ),
     ),
     RelationshipType.EMPLOYED_BY: RelationshipSpec(
         relationship_type=RelationshipType.EMPLOYED_BY,
@@ -449,7 +486,10 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=frozenset({EntityType.PERSON}),
         allowed_dst=frozenset({EntityType.ORGANIZATION}),
         inverse_label="employs",
-        description="A person is employed by an organization or one of its units; `attributes.role` is the title.",
+        description=(
+            "A person works for an organization or one of its units, as an email signature, staff list or similar "
+            "record shows. Their job title is kept as the role."
+        ),
     ),
     RelationshipType.SUB_ORG_OF: RelationshipSpec(
         relationship_type=RelationshipType.SUB_ORG_OF,
@@ -459,8 +499,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=frozenset({EntityType.ORGANIZATION}),
         inverse_label="has_sub_org",
         description=(
-            "A sub-organization (a division, branch, office or subsidiary) sits under its parent "
-            "organization. The edge is the hierarchy's only record; each organization has at most one parent."
+            "A division, branch, office or subsidiary sits under its parent organization. Each organization has at "
+            "most one parent."
         ),
     ),
     RelationshipType.LOCATED_IN: RelationshipSpec(
@@ -471,7 +511,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=frozenset({EntityType.LOCATION}),
         inverse_label="location_of",
         description=(
-            "An entity is at or within a location: an org at its office building, a building in a city, a city "
+            "Something is at or inside a place: an organization at its office building, a building in a city, a city "
             "in a country."
         ),
     ),
@@ -483,10 +523,9 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=frozenset({EntityType.LOCATION}),
         inverse_label="home_of",
         description=(
-            "A person's home address: the address on their identity document, or one printed under their name "
-            "(a letter, an envelope, a form). `date_observed_start` / `date_observed_end` are when they lived "
-            "there, as far as the evidence (or an analyst) says; either may be unknown. Two people at one address "
-            "is evidence in resolution."
+            "A person's home address, from an identity document or an address printed under their name (a letter, "
+            "an envelope, a form). The dates, when known, are when they lived there. A shared address counts as "
+            "evidence when deciding whether two records are the same person."
         ),
     ),
     RelationshipType.EMAILED: RelationshipSpec(
@@ -497,8 +536,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="emailed_by",
         description=(
-            "One email address sent another email (to/cc/bcc); a reply is its own edge back. People are reached "
-            "through `has_selector`."
+            "One email address sent email to another (to, cc or bcc); a reply is a separate link back. People "
+            "connect to their own addresses through has selector."
         ),
         weight="emails sent source -> destination",
     ),
@@ -509,7 +548,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_COMMS_ENDPOINT_TYPES,
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="called_by",
-        description="One phone number called another (call records).",
+        description="One phone number called another, from call records.",
         weight="calls placed source -> destination",
     ),
     RelationshipType.MESSAGED: RelationshipSpec(
@@ -519,7 +558,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_COMMS_ENDPOINT_TYPES,
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="messaged_by",
-        description="One phone number or handle messaged another (SMS, chat).",
+        description="One phone number or account messaged another (SMS, chat).",
         weight="messages sent source -> destination",
     ),
     RelationshipType.PAID: RelationshipSpec(
@@ -529,7 +568,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_COMMS_ENDPOINT_TYPES,
         allowed_dst=_COMMS_ENDPOINT_TYPES,
         inverse_label="paid_by",
-        description="One account (IBAN, card, crypto address) paid another (transaction records).",
+        description="One account (bank account, card, crypto wallet) paid another, from transaction records.",
         weight="payments source -> destination",
     ),
     RelationshipType.FAMILY_OF: RelationshipSpec(
@@ -539,8 +578,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=frozenset({EntityType.PERSON}),
         allowed_dst=frozenset({EntityType.PERSON}),
         description=(
-            "Two people are family. `attributes.role` reads from the source's side (parent, sibling, spouse, ...); "
-            "the other side's role is its inverse."
+            "Two people are family. The role says how the first stands to the second (parent, sibling, spouse, ...); "
+            "the reverse is implied."
         ),
     ),
     RelationshipType.APPEARS_IN_PHOTO_WITH: RelationshipSpec(
@@ -550,8 +589,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=frozenset({EntityType.PERSON}),
         allowed_dst=frozenset({EntityType.PERSON}),
         description=(
-            "Two people were detected in the same image by face recognition -- either "
-            "face may still be an unconfirmed (pending) match. Excluded from default graph traversal."
+            "Face recognition found both people in the same photo; either face may still be an unconfirmed match. "
+            "Not followed by default when exploring the graph."
         ),
         weight="shared photos",
     ),
@@ -562,8 +601,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_ALL_TYPES,
         allowed_dst=_ALL_TYPES,
         description=(
-            "Two entities are mentioned in the same chunk of text (source `co_mention`) -- the classic "
-            "co-occurrence knowledge graph. No producer ships yet. Excluded from default graph traversal."
+            "Two entities are named in the same piece of text, optionally within a set distance of each other. "
+            "It makes many links, so it is off by default when exploring the graph."
         ),
         weight="shared chunks",
     ),
@@ -575,8 +614,8 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_dst=frozenset({EntityType.ORGANIZATION, EntityType.LOCATION, EntityType.VEHICLE}),
         inverse_label="owned_by",
         description=(
-            "A person or organization owns a company, a property or a vehicle. An account or number someone uses "
-            "is `has_selector`."
+            "A person or organization owns a company, a property or a vehicle. Phone numbers and accounts someone "
+            "uses are has selector, not owns."
         ),
     ),
     RelationshipType.USES: RelationshipSpec(
@@ -586,7 +625,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
         allowed_src=_ACTOR_TYPES,
         allowed_dst=frozenset({EntityType.VEHICLE}),
         inverse_label="used_by",
-        description="A person drives, or an organization runs, a vehicle it may not own (a company car, a rental).",
+        description="A person drives, or an organization runs, a vehicle it doesn't necessarily own (a company car, a rental).",
     ),
 }
 
@@ -594,10 +633,10 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
 # `entity_relationship` -- so it is not in `RELATIONSHIPS` (the add-connection registry).
 # It is drawn only to events an analyst added to the graph (`entity.event_id`).
 PARTICIPANT_IN_DESCRIPTION = (
-    "A person/org takes part in an event an analyst added to the graph (meeting, trip, call, ...); "
-    "`attributes.role` is organizer, attendee, traveler, host or guest, `attributes.rsvp_status` the invite "
-    "response, and the observed dates are the event's. Walk two hops (person -> event -> person) for who met whom. "
-    "Events nobody added have no node and no edge: use the events search for those."
+    "A person or organization takes part in an event an analyst added to the graph (a meeting, trip, call, ...). "
+    "The role is organizer, attendee, traveler, host or guest, the RSVP status is their answer to the invite, and "
+    "the dates are the event's. Go person -> event -> person to see who met whom. Events nobody added to the graph "
+    "have no link; find those in the events search."
 )
 
 # Worked examples for the docs page and docs/ontology.md: (source, source type, destination, destination type, note).
@@ -626,7 +665,7 @@ RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, st
         ("Acme Finance Dubai", _O, "Acme HQ, Sheikh Zayed Rd", _L, "the branch works from this building"),
         ("Acme HQ, Sheikh Zayed Rd", _L, "Dubai", _L, None),
     ),
-    RelationshipType.LIVES_AT: (("Greg Wexley", _P, "12 Quillfield Ln, Dover, DE 19904", _L, "on his licence"),),
+    RelationshipType.LIVES_AT: (("Greg Wexley", _P, "12 Quillfield Ln, Thistlebury, DE 19998", _L, "on his licence"),),
     RelationshipType.OWNS: (
         ("Acme Holdings", _O, "Acme HQ, Sheikh Zayed Rd", _L, "owns the building"),
         ("Greg Wexley", _P, "Wexley Consulting LLC", _O, "owns the company"),
@@ -650,7 +689,7 @@ ENTITY_EXAMPLES: dict[EntityType, tuple[str, ...]] = {
     EntityType.ORGANIZATION: ("Dell", "Dell Technical Division", "Dell Financial Services LLC"),
     EntityType.LOCATION: ("Acme HQ, Sheikh Zayed Rd", "Dubai", "25.197, 55.274"),
     EntityType.SELECTOR: ("gwexley04@gmail.com", "+971 50 123 4567", "DE89 3704 0044 0532 0130 00"),
-    EntityType.GROUP: ("Acme Alumni mailing list", "Family WhatsApp group"),
+    EntityType.GROUP: ("Acme Alumni mailing list", "Family WhatsApp group", "Tuesday night five-a-side team"),
     EntityType.VEHICLE: ("White Toyota Hilux", "Sara's Range Rover"),
     EntityType.EVENT: ("Board meeting, 1 May 2024", "Flight DXB-LHR, 3 Jun 2024"),
 }
@@ -927,24 +966,52 @@ RELATION_LABEL_TO_TYPE: dict[str, RelationshipType] = {
 }
 
 
-def validate_relationship(*, relationship_type: RelationshipType, src_type: EntityType, dst_type: EntityType) -> None:
-    """Check that an edge of this type is allowed between these endpoint types.
+def validate_relationship(
+    *, relationship_type: RelationshipType, src_type: EntityType, dst_type: EntityType, role: str | None = None
+) -> None:
+    """Check that an edge of this type is allowed between these endpoint types, with this role.
+
+    A selector may be ``member_of`` a group (an alias's addresses, a chat's phones); which selectors a
+    particular kind of group takes is checked by ``cipher.schemas.graph.group.check_member``.
 
     Args:
         relationship_type: The edge type.
         src_type: Entity type of the edge source.
         dst_type: Entity type of the edge destination.
+        role: The edge's ``attributes['role']``, when it has one.
 
     Raises:
-        ValueError: If the relationship type is unknown or the endpoints are not permitted.
+        ValueError: If the relationship type is unknown, the endpoints are not permitted, or the role is not
+            one this edge takes.
     """
     spec = RELATIONSHIPS.get(relationship_type)
     if spec is None:
         raise ValueError(f"Unknown relationship type: {relationship_type}")
-    if src_type not in spec.allowed_src or dst_type not in spec.allowed_dst:
-        if spec.symmetric and dst_type in spec.allowed_src and src_type in spec.allowed_dst:
-            return
+    is_group_member = (
+        relationship_type == RelationshipType.MEMBER_OF
+        and src_type == EntityType.SELECTOR
+        and dst_type == EntityType.GROUP
+    )
+    is_allowed = src_type in spec.allowed_src and dst_type in spec.allowed_dst
+    is_allowed_reversed = spec.symmetric and dst_type in spec.allowed_src and src_type in spec.allowed_dst
+    if not (is_group_member or is_allowed or is_allowed_reversed):
         raise ValueError(f"Relationship '{relationship_type}' is not allowed from '{src_type}' to '{dst_type}'")
+    if role is not None:
+        role_enum = role_enum_for(relationship_type=relationship_type, dst_type=dst_type)
+        if role_enum is None:
+            raise ValueError(f"{relationship_type} edges take no role")
+        if role not in {r.value for r in role_enum}:
+            raise ValueError(f"role must be one of: {', '.join(r.value for r in role_enum)}")
+
+
+def role_enum_for(*, relationship_type: RelationshipType, dst_type: EntityType) -> type[StrEnum] | None:
+    """The enum an edge's ``attributes['role']`` must belong to; None = the edge takes no role.
+
+    A ``member_of`` edge into a group takes a ``GroupRole``; into an organization it takes none.
+    """
+    if relationship_type == RelationshipType.MEMBER_OF:
+        return GroupRole if dst_type == EntityType.GROUP else None
+    return RELATIONSHIP_ROLE_ENUM.get(relationship_type)
 
 
 RELATIONSHIP_LABELS: dict[RelationshipType, str] = {
@@ -1010,6 +1077,26 @@ class OntologyRelationship(BaseModel):
     examples: list[RelationshipExample] = Field(default_factory=list)
 
 
+class OntologyGroupField(BaseModel):
+    """A field a kind of group needs (or may carry) beyond a name."""
+
+    name: str
+    description: str
+    is_required: bool
+
+
+class OntologyGroupKind(BaseModel):
+    """Wire form of one group kind's model: what it is, who can join, what it needs."""
+
+    kind: GroupKind
+    label: str
+    description: str
+    member_entity_types: list[EntityType]
+    member_selector_types: list[SelectorType]
+    fields: list[OntologyGroupField] = Field(default_factory=list)
+    roles: list[GroupRole] = Field(default_factory=lambda: list(GroupRole))
+
+
 class Ontology(BaseModel):
     """The full entity-layer registry, served so the frontend never hard-codes it."""
 
@@ -1020,6 +1107,9 @@ class Ontology(BaseModel):
     relationships: list[OntologyRelationship]
     derived_relationships: list[OntologyRelationship] = Field(
         default_factory=list, description="Edges computed at read time, never stored or added by hand"
+    )
+    group_kinds: list[OntologyGroupKind] = Field(
+        default_factory=list, description="Each kind of group, from its model in schemas/graph/group.py"
     )
 
 

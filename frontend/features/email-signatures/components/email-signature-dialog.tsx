@@ -25,7 +25,7 @@ export function EmailSignatureDialog({
       <DialogContent className="flex max-h-[calc(100vh-3rem)] flex-col gap-3 border-border bg-card sm:max-w-[min(96rem,calc(100vw-3rem))]">
         <DialogHeader className="shrink-0 flex-row items-start gap-3 space-y-0 pr-8">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate">{signature?.subject ?? "Email signature"}</DialogTitle>
+            <DialogTitle className="truncate normal-case">{signature?.subject ?? "Email signature"}</DialogTitle>
             <DialogDescription className="truncate text-xs">
               {[signature?.sender, signature?.dateSent && new Date(signature.dateSent).toLocaleDateString()]
                 .filter(Boolean)

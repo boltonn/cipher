@@ -36,7 +36,7 @@ from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.identity_document import IdentityDocumentTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.person import PersonTable
-from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.postgres.utils import affected_rows, normalize_name
 from cipher.names import fold, parse_name, same_person
 from cipher.orchestration.identity_document_records import EXTRACTOR, name_forms
 from cipher.schemas._base.common import Sex
@@ -84,7 +84,7 @@ async def attach_record_attributes(session: AsyncSession, dataset_id: str) -> in
         text(_ATTACH_RECORD_ATTRIBUTES), {"dataset_id": dataset_id, "attributes": _PERSON_ATTRIBUTES}
     )
     await session.commit()
-    return result.rowcount or 0
+    return affected_rows(result)
 
 
 def _as_date(value: str) -> date | None:
@@ -230,7 +230,7 @@ async def merge_birth_date_twins(session: AsyncSession, dataset_id: str) -> int:
 
 
 async def _add_aliases(session: AsyncSession, person_id: str, forms: list[str]) -> None:
-    person = await session.get(EntityTable, person_id)
+    person = await session.get_one(EntityTable, person_id)
     known = {normalize_name(n) for n in [person.display_name, *(person.aliases or [])]}
     new = [form for form in forms if normalize_name(form) not in known]
     if new:
@@ -287,7 +287,7 @@ async def link_identity_documents(session: AsyncSession, dataset_id: str) -> int
     )
     linked = 0
     for document_id, person_id in rows.all():
-        row = await session.get(IdentityDocumentTable, document_id)
+        row = await session.get_one(IdentityDocumentTable, document_id)
         document = IdentityDocument.model_validate(row, from_attributes=True)
         await _add_aliases(session, person_id, name_forms(document))
         face_id = await _portrait(session, row, person_id) if row.page_number == 1 else row.face_id
@@ -328,7 +328,9 @@ async def swap_transposed_birth_dates(session: AsyncSession, dataset_id: str) ->
         )
     ).all()
     for document_id, checked in rows:
-        row = await session.get(IdentityDocumentTable, document_id)
+        row = await session.get_one(IdentityDocumentTable, document_id)
+        if row.date_of_birth is None:
+            continue
         original = row.date_of_birth.isoformat()
         row.date_of_birth = checked
         row.fields = dict(row.fields) | {

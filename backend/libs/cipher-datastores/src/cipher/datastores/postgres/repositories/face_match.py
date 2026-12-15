@@ -8,6 +8,7 @@ from cipher.datastores.base.face_match import FaceMatchRepository
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.identity.face import FaceAssignmentMethod
 from cipher.schemas.identity.face_match import (
@@ -30,7 +31,7 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
 
     async def create_table(self):
         """Create the face_match table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(FaceMatchTable.metadata.create_all)
 
     async def get_count(self) -> int:
@@ -174,7 +175,7 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
         """Delete a candidate match by ID."""
         result = await self.session.execute(delete(FaceMatchTable).where(FaceMatchTable.id == match_id))
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def delete_automatic_pending(self, *, dataset_id: str | None = None) -> int:
         """Delete still-pending machine-proposed matches -- the undo for the batch matcher.
@@ -199,4 +200,4 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
             )
         result = await self.session.execute(delete(FaceMatchTable).where(*where))
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)

@@ -18,7 +18,7 @@ from cipher.orchestration.address_links import link_addresses
 from cipher.schemas.graph.entity_relationship import RelationshipCandidateMethod
 from cipher.schemas.graph.ontology import EntityType, RelationshipType
 
-LETTER = "Dear sir,\n\nThomas Q Wexley\n12 Quillfield Ridge Rd\nDover, DE 19904\n\nYours"
+LETTER = "Dear sir,\n\nThomas Q Wexley\n12 Quillfield Hollow Rd\nThistlebury, DE 19998\n\nYours"
 
 
 async def test_a_licence_address_and_a_letters_address_block_meet_at_one_place():
@@ -87,7 +87,7 @@ async def test_a_licence_address_and_a_letters_address_block_meet_at_one_place()
 
         mention("Thomas Q Wexley", entity_type="PERSON", attribute="name", entity_id=writer)
         address_mention = mention(
-            "12 Quillfield Ridge Rd\nDover, DE 19904", entity_type="LOCATION", attribute="address"
+            "12 Quillfield Hollow Rd\nThistlebury, DE 19998", entity_type="LOCATION", attribute="address"
         )
         session.add(
             IdentityDocumentTable(
@@ -95,7 +95,7 @@ async def test_a_licence_address_and_a_letters_address_block_meet_at_one_place()
                 sha256=uuid4().hex * 2,
                 document_type="DRIVING_LICENCE",
                 person_id=holder,
-                details={"address": "12 QUILLFIELD RO DOVER, DE 19944-1669"},
+                details={"address": "12 QUILLFIELD RO THISTLEBURY, DE 19948-1669"},
             )
         )
         await session.flush()

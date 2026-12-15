@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 interface TagsInputProps {
   value: string[];
@@ -38,6 +38,8 @@ interface TagsInputProps {
   isLoadingSuggestions?: boolean;
   /** Who/what set a tag, shown on hover; `isModel` paints the chip in the AI/ML annotation color. */
   describeTag?: (tag: string) => { label: string; isModel?: boolean } | undefined;
+  /** An icon drawn before a tag's name, on chips and suggestions. */
+  renderTagIcon?: (tag: string) => ReactNode;
   /** A message when removing `tag` needs confirming (e.g. another user added it); undefined removes at once. */
   confirmRemove?: (tag: string) => string | undefined;
 }
@@ -60,6 +62,7 @@ export function TagsInput({
   describeSuggestion,
   onCreateTag,
   describeTag,
+  renderTagIcon,
   confirmRemove,
 }: TagsInputProps) {
   const [draft, setDraft] = useState("");
@@ -107,6 +110,7 @@ export function TagsInput({
                   about?.isModel ? "bg-annotation/15 text-annotation" : "bg-primary/10 text-primary"
                 )}
               >
+                {renderTagIcon?.(tag)}
                 {tag}
                 <button
                   type="button"
@@ -157,11 +161,10 @@ export function TagsInput({
               const description = describeSuggestion?.(tag);
               return (
                 <AutocompleteItem key={tag} value={tag} onSelect={() => add(tag)} className="items-start">
+                  {renderTagIcon && <span className="mt-0.5 flex shrink-0">{renderTagIcon(tag)}</span>}
                   <div className="min-w-0">
                     <div>{tag}</div>
-                    {description && (
-                      <div className="line-clamp-2 text-[11px] text-muted-foreground">{description}</div>
-                    )}
+                    {description && <div className="line-clamp-2 text-[11px] text-muted-foreground">{description}</div>}
                   </div>
                 </AutocompleteItem>
               );

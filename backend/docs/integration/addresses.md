@@ -4,8 +4,8 @@
 - An offline parser for US-style street addresses (`cipher.places.address`): house number (or PO box),
   street with its USPS suffix, unit, city, state, ZIP; text before the number and after the ZIP is ignored.
   `same_address` treats two readings as one place when the house numbers match, the ZIPs or the city and state
-  match, and the streets' first words don't differ (a licence's misread `QUILLFIELD RO … 19944` meets a letter's
-  `Quillfield Ridge Rd … 19904`).
+  match, and the streets' first words don't differ (a licence's misread `QUILLFIELD RO … 19948` meets a letter's
+  `Quillfield Hollow Rd … 19998`).
 - **Address places**: `location` rows with `source = address`, `category = address`, no coordinates (columns
   now nullable), the parsed address in `attributes.address`, bridged to a `location` entity of the dataset.
 - `lives_at` (person → location): an identity document's address is its holder's (edge); an address printed
@@ -14,8 +14,16 @@
 - Resolution feature `shared_address`: strong (+3.0) when both people have a `lives_at` edge to one place,
   moderate (+2.0) when one side is a suggestion. `lives_at` neighbours no longer count for `co_mention_prior`.
 
+- **2026-12-15: addresses outside the US** (`cipher.places.address_world`): Cyrillic (RU, UA, BY, KZ, BG, RS, MK),
+  Arabic, Persian and Chinese addresses, and ones transliterated with two or more of `ul.` / `d.` / `kv.` / `g.`,
+  parse by each country's own markers (house `д.` / `буд.` / `бр.` / `бл.` / `پلاک` / `مبنى` / `号`; unit `кв.` / `ап.` /
+  `واحد` / `室`; street before or after its type word; PO boxes `а/я` / `ص.ب` / `صندوق پستی`) and postcode shape, so
+  part order doesn't matter. Digits are normalized (Persian, Arabic-Indic, full-width), country comes from the
+  script and the country's own letters/words (None when plain Cyrillic could be Russia, Belarus or Kazakhstan).
+  `ParsedAddress.street_line` puts a non-Latin street before its number. Formats: `analytics/nerd/address-formats.md`.
+
 ## Files
-- New: `libs/cipher-places/src/cipher/places/address.py`, `tests/test_address.py`;
+- New: `libs/cipher-places/src/cipher/places/address.py`, `address_world.py` (12-15), `tests/test_address.py`;
   `libs/cipher-orchestration/src/cipher/orchestration/address_links.py` (`link_addresses`, `AddressPlaces`),
   `tests/test_address_links.py`; migration `0093_location_optional_coords`.
 - Changed: `schemas/graph/location.py` (latitude/longitude optional), `schemas/graph/ontology.py`

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CountrySelect } from "@/features/locations/components/country-select";
-import { TagFilter } from "@/features/tags/components/tag-filter";
+import { TagFilterCombobox } from "@/features/tags/components/tag-filter-combobox";
 import { SELECTOR_TYPES, type EntityType, type SelectorSubtype, type SelectorType } from "@/features/entities/types";
 import { CalendarRange, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +18,7 @@ export interface EntityFilters {
   selectorSubtype?: SelectorSubtype;
   country?: string;
   tags?: string[];
+  negativeTags?: string[];
   dobFrom?: string;
   dobTo?: string;
 }
@@ -28,7 +29,15 @@ const ALL = "__all__";
 
 /** Filters that only make sense once an entity type is chosen. */
 function hasTypeScopedFilter(f: EntityFilters) {
-  return !!f.selectorType || !!f.selectorSubtype || !!f.country || !!f.tags?.length || !!f.dobFrom || !!f.dobTo;
+  return (
+    !!f.selectorType ||
+    !!f.selectorSubtype ||
+    !!f.country ||
+    !!f.tags?.length ||
+    !!f.negativeTags?.length ||
+    !!f.dobFrom ||
+    !!f.dobTo
+  );
 }
 
 /** Any refinement beyond the bare entity-type scope. */
@@ -70,10 +79,15 @@ export function EntitySearchFilters({ value, onChange, queryActive, onClear }: E
       {type === "organization" && (
         <>
           <Field label="Tags" className="w-64">
-            <TagFilter
+            <TagFilterCombobox
               targetType="entity"
-              value={value.tags ?? []}
-              onChange={(tags) => set({ tags: tags.length ? tags : undefined })}
+              value={{ tags: value.tags, negativeTags: value.negativeTags }}
+              onChange={(next) =>
+                set({
+                  tags: next.tags?.length ? next.tags : undefined,
+                  negativeTags: next.negativeTags?.length ? next.negativeTags : undefined,
+                })
+              }
             />
           </Field>
           <Field label="Country" className="w-52">

@@ -77,7 +77,7 @@ export function GraphToolbar(props: GraphToolbarProps) {
         {props.seeds.map((seed) => (
           <span
             key={seed.id}
-            data-selected=""
+            data-selected-chip=""
             className="flex h-7 items-center overflow-hidden rounded-full border border-primary/40 bg-primary/10 text-xs"
           >
             <button

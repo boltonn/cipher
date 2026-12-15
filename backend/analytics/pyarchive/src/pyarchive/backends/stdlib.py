@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from functools import partial
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 from filetyper.compression import DECODERS
 
@@ -44,7 +44,7 @@ STREAM_ERRORS = (EOFError, OSError, zlib.error, lzma.LZMAError, tarfile.TarError
 _DECODER_BY_ENCODING = {encoding: open_decoded for encoding, open_decoded in DECODERS.values()}
 
 
-def copy_to_store(source: BinaryIO, store: OutputStore, guard: Guard) -> StoredFile:
+def copy_to_store(source: IO[bytes], store: OutputStore, guard: Guard) -> StoredFile:
     """Stream `source` into the store under the guard; a raised limit or read error discards the partial file."""
     return write_chunks(iter(partial(source.read, CHUNK_SIZE), b""), store, guard)
 
@@ -107,11 +107,11 @@ def iter_zip(
 
 def _zip_declared_entries(raw: CountingReader) -> int:
     """Entry count from the end-of-central-directory record, read before zipfile loads every entry into memory."""
-    endrec = zipfile._EndRecData(raw)  # noqa: SLF001 -- the stdlib's own EOCD reader (zip64-aware)
+    endrec = zipfile._EndRecData(raw)  # noqa: SLF001  # ty: ignore[unresolved-attribute] -- the stdlib's own EOCD reader (zip64-aware), not in its stubs
     raw.seek(0)
     if not endrec:
         raise ArchiveCorruptError("no zip end-of-central-directory record")
-    return endrec[zipfile._ECD_ENTRIES_TOTAL]  # noqa: SLF001
+    return endrec[zipfile._ECD_ENTRIES_TOTAL]  # noqa: SLF001  # ty: ignore[unresolved-attribute]
 
 
 def _zip_member(
@@ -200,7 +200,7 @@ def iter_tar(
         try:
             with open_decoded(raw, compression) as stream, tarfile.open(fileobj=stream, mode="r|") as archive:
                 while (info := archive.next()) is not None:
-                    archive.members.clear()
+                    archive.members.clear()  # ty: ignore[unresolved-attribute] -- streamed members, not in the stubs
                     if info.isdir():
                         continue
                     guard.check_entries(progress.members_done + 1)
@@ -237,8 +237,10 @@ def _tar_member(
         member.skip_reason = MemberSkipReason.ALREADY_DONE
     else:
         guard.start_member(declared_size=info.size)
-        source = archive.extractfile(info)
-        member.stored = copy_to_store(source, store, guard)
+        if (source := archive.extractfile(info)) is None:
+            member.skip_reason = MemberSkipReason.SPECIAL
+        else:
+            member.stored = copy_to_store(source, store, guard)
     return member
 
 

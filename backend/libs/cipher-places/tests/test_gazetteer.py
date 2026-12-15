@@ -86,7 +86,7 @@ def test_keys_and_codes():
 @pytest.mark.parametrize(
     ("surface", "before", "after", "expected"),
     [
-        ("DE", "Dover, ", " 19904", "us-de"),  # state in address position
+        ("DE", "Thistlebury, ", " 19998", "us-de"),  # state in address position
         ("DE", "", " 19807", "us-de"),
         ("DE", "", "", None),  # Germany or Delaware, no context -> abstain
         ("DE", "FR, ", ", AU", "de"),  # list of country codes -> Germany

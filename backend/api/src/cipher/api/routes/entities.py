@@ -6,6 +6,7 @@ import phonenumbers
 from fastapi import APIRouter, HTTPException, Query
 from loguru import logger
 from pyselectors.normalize import normalize_selector
+from sqlalchemy.exc import IntegrityError
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
@@ -82,7 +83,12 @@ from cipher.schemas.graph.entity_relationship import (
     TraversalDirection,
 )
 from cipher.schemas.graph.entity_resolution import ResolutionExplanation
-from cipher.schemas.graph.group import GroupCreate, GroupCreated
+from cipher.schemas.graph.group import (
+    GroupCreate,
+    GroupCreated,
+    group_kind_label,
+    group_kinds_reference,
+)
 from cipher.schemas.graph.location import LocationQuery, LocationUpdate, PaginatedLocationsResponse
 from cipher.schemas.graph.mention import (
     MentionedType,
@@ -94,7 +100,6 @@ from cipher.schemas.graph.mention import (
 )
 from cipher.schemas.graph.mention_relationship import RelationshipEvidence
 from cipher.schemas.graph.ontology import (
-    RELATIONSHIP_ROLE_ENUM,
     EntityType,
     Ontology,
     RelationshipSource,
@@ -163,13 +168,43 @@ async def detach_entity(
         )
 
 
-@router.post("/groups", summary="Save a set of people as a group", response_model=GroupCreated)
+@router.post("/groups", summary="Create a group", response_model=GroupCreated)
 async def create_group(
-    request: GroupCreate, user: CurrentUserDep, access: DatasetAccessDep, groups: GroupDatastoreDep
+    request: GroupCreate,
+    user: CurrentUserDep,
+    access: DatasetAccessDep,
+    groups: GroupDatastoreDep,
+    entities: EntityDatastoreDep,
 ) -> GroupCreated:
-    """A `group` entity (default kind `analyst_set`) whose members are the people among `memberIds`."""
+    """A `group` entity of any kind (default `analyst_set`); members are the `memberIds` its kind takes.
+
+    An email kind's `address` (or a channel's `handle`) becomes the group's own selector and its key.
+    """
     access.require(request.dataset_id)
-    entity, member_count = await groups.create_group(request, reviewed_by=user.id)
+    selector_id, key = None, request.group_key()
+    if (own := request.own_selector()) is not None:
+        normalized, attributes = _normalize_selector_value(own.selector_type, own.raw_value, None)
+        if not normalized:
+            raise HTTPException(
+                status_code=422, detail=f"'{own.raw_value}' is not a valid {own.selector_type} selector"
+            )
+        selector, _ = await entities.get_or_create_selector(
+            dataset_id=request.dataset_id,
+            selector_type=own.selector_type,
+            selector_subtype=own.selector_subtype,
+            raw_value=own.raw_value.strip(),
+            normalized_value=normalized,
+            attributes=attributes or None,
+        )
+        selector_id, key = selector.id, normalized
+    try:
+        entity, member_count = await groups.create_group(
+            request, reviewed_by=user.id, key=key, platform=request.group_platform(), selector_id=selector_id
+        )
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=409, detail=f"This dataset already has a {group_kind_label(request.kind)} with that identifier"
+        ) from exc
     return GroupCreated(entity=entity, member_count=member_count)
 
 
@@ -224,8 +259,8 @@ async def search_entities(
 
 @router.get("/ontology", summary="Entity-layer registry (types, relationships, roles)", response_model=Ontology)
 async def get_ontology() -> Ontology:
-    """The relationship types, endpoint constraints, and role vocabularies the connection UI is built from."""
-    return build_ontology()
+    """The relationship types, endpoint constraints, role vocabularies and group kinds the connection UI is built from."""
+    return build_ontology().model_copy(update={"group_kinds": group_kinds_reference()})
 
 
 @router.get(
@@ -1041,8 +1076,9 @@ async def create_entity_relationship(
     user: CurrentUserDep,
     datastore: GraphDatastoreDep,
     entities: EntityDatastoreDep,
+    groups: GroupDatastoreDep,
 ) -> EntityRelationship:
-    """Manually assert a typed edge; validated against the ontology's endpoint rules."""
+    """Manually assert a typed edge; validated against the ontology's endpoint rules and the group's kind."""
     if relationship.src_entity_id != entity_id:
         raise HTTPException(status_code=422, detail="src_entity_id must match the path entity")
     relationship = relationship.model_copy(update={"source": RelationshipSource.MANUAL})
@@ -1055,20 +1091,11 @@ async def create_entity_relationship(
             relationship_type=relationship.relationship_type,
             src_type=src.entity_type,
             dst_type=dst.entity_type,
+            role=relationship.attributes.get("role"),
         )
+        await groups.check_member(relationship_type=relationship.relationship_type, member=src, group=dst)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    role = relationship.attributes.get("role")
-    if role is not None:
-        role_enum = RELATIONSHIP_ROLE_ENUM.get(relationship.relationship_type)
-        if role_enum is None:
-            raise HTTPException(status_code=422, detail=f"{relationship.relationship_type} edges take no role")
-        try:
-            role_enum(role)
-        except ValueError as exc:
-            valid = ", ".join(r.value for r in role_enum)
-            raise HTTPException(status_code=422, detail=f"role must be one of: {valid}") from exc
 
     if relationship.relationship_type == RelationshipType.SUB_ORG_OF:
         try:

@@ -46,17 +46,27 @@ class TagTable(Base):
 
 
 class TagDefinitionTable(Base):
-    """A tag an analyst added to the vocabulary, with what it means (built-in tags are defined in code)."""
+    """Every tag for a kind of target in one place: built-in, described, or only applied so far.
+
+    A row is added the first time anything applies a tag; analysts describe it. Built-in tags are seeded rows,
+    but their description, icon and step live in code (`BUILT_IN_TAGS`) and win in the app.
+    """
 
     __tablename__ = "tag_definition"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
     target_type: Mapped[TagTargetType] = mapped_column(Enum(TagTargetType, native_enum=False), nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
-    description: Mapped[str] = mapped_column(String, nullable=False)
-    created_by: Mapped[str | None] = mapped_column(String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
+    description: Mapped[str | None] = mapped_column(String, nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(
+        String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True, comment="Who first applied or described it"
+    )
     date_created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    date_updated: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)
     )
 
     __table_args__ = (Index("uq_tag_definition_name", "target_type", text("lower(name)"), unique=True),)

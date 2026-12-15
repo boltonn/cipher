@@ -34,6 +34,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresExtractedTextRepository,
     PostgresFileRepository,
 )
+from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.extract_documents import DEFAULT_CHUNK_SIZE
 from cipher.orchestration.settings import settings
 from cipher.schemas.content.document import DocumentMetadata, DocumentTextChunk
@@ -680,7 +681,7 @@ async def embed_text_workflow(
         min_chunk_tokens=min_chunk_tokens,
     )
 
-    engine = session.bind
+    engine = engine_of(session)
     total_count = total_failed = total_chunks = 0
 
     for group in filetype_groups:

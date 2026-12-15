@@ -30,7 +30,7 @@ export function PaginationModeToggle({
             size="icon"
             onClick={onToggle}
             aria-label={mode === "infinite" ? "Switch to paginated mode" : "Switch to infinite scroll mode"}
-            className={cn("h-9 w-9 border-border/50 bg-muted/40 text-muted-foreground", accentClassName, className)}
+            className={cn("h-8 w-8 border-border/50 bg-muted/40 text-muted-foreground", accentClassName, className)}
           >
             {mode === "infinite" ? <InfinityIcon size={16} /> : <Zap size={16} />}
           </Button>

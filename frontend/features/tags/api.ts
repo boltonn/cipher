@@ -3,6 +3,9 @@ import type {
   Tag,
   TagDefinition,
   TagDefinitionCreate,
+  TagDefinitionUpdate,
+  TagSimilar,
+  TagSimilarRequest,
   TagStats,
   TagStepStatus,
   TagTarget,
@@ -34,6 +37,15 @@ export const tagService = {
   define: async (payload: TagDefinitionCreate): Promise<TagDefinition> => {
     const { data } = await apiClient.post<TagDefinition>("/tags/definitions", payload);
     return data;
+  },
+  /** Described tags close in meaning to one being written (name + description), best first. */
+  similar: async (payload: TagSimilarRequest): Promise<TagSimilar[]> => {
+    const { data } = await apiClient.post<TagSimilar[]>("/tags/definitions/similar", payload);
+    return data;
+  },
+  /** Set a described tag's icon (404 for built-in or undescribed tags). */
+  updateDefinition: async (payload: TagDefinitionUpdate): Promise<void> => {
+    await apiClient.patch("/tags/definitions", payload);
   },
   /** Where the steps a target's tags start stand on it (e.g. identity document reading). */
   steps: async (target: TagTarget): Promise<TagStepStatus[]> => {

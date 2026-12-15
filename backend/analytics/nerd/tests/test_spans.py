@@ -25,3 +25,15 @@ def test_quotes_around_a_name_are_blanked_but_not_inside_a_word():
     masked = _mask(text)
     assert len(masked) == len(text)
     assert masked == "Cc:  Greg Wexley ;  Zoe O'Wexley's  and  Dana Quillfield "
+
+
+def test_glued_leading_punctuation_does_not_tag_the_word():
+    """`(Greg Wexley)` lost its first name: the word took the O of its `(` piece, not the B- of `Greg`."""
+    text = "a pilot (Greg Wexley) and [Zoe Wexley]"
+    offsets = [(0, 1), (2, 7), (8, 9), (9, 13), (14, 20), (20, 21), (22, 25), (26, 27), (27, 30), (31, 37), (37, 38)]
+    word_ids = [0, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6]
+    tags = ["O", "O", "O", "B-person", "I-person", "O", "O", "O", "B-person", "I-person", "O"]
+    model = NerdModel.__new__(NerdModel)
+    offs, word_tags, scores = NerdModel._pool_words(text, offsets, tags, [0.9] * len(tags), word_ids)
+    spans = model._merge(text, offs, word_tags, scores)
+    assert [text[s:e] for s, e, _, _ in spans] == ["Greg Wexley", "Zoe Wexley"]

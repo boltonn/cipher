@@ -3,6 +3,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.tables.contact import ContactTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas.content.contact import Contact, ContactCreate
 
 
@@ -14,7 +15,7 @@ class PostgresContactRepository:
 
     async def create_table(self):
         """Create the contact table and initialize the ParadeDB BM25 index."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(ContactTable.metadata.create_all)
 
             await conn.execute(
@@ -115,4 +116,4 @@ class PostgresContactRepository:
         """Delete a contact and commit the transaction."""
         result = await self.session.execute(delete(ContactTable).where(ContactTable.id == contact_id))
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0

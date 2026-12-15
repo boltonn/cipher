@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Literal, Self, TypedDict
+from typing import Literal, TypedDict
 
 from pydantic import Field, field_validator
 
@@ -28,7 +28,7 @@ class EmailClient(StrEnum):
     UNKNOWN = "unknown"
 
     @classmethod
-    def detect(cls, headers: dict[str, str]) -> Self:
+    def detect(cls, headers: dict[str, str]) -> EmailClient:
         """Identify the exporting client from a lowercased header-name dict."""
         if "x-gmail-labels" in headers or "x-gm-thrid" in headers:
             return cls.GMAIL
@@ -61,7 +61,7 @@ class MessageState(StrEnum):
     STARRED = "starred"
 
     @classmethod
-    def from_folder(cls, folder: str | None) -> Self | None:
+    def from_folder(cls, folder: str | None) -> MessageState | None:
         r"""Outlook/Exchange: infer state from an `X-Folder` path, e.g. ``\Sent Items``."""
         if not folder:
             return None
@@ -81,7 +81,7 @@ class MessageState(StrEnum):
         return next((v for k, v in _mapping.items() if k in lower), None)
 
     @classmethod
-    def all_from_gmail_labels(cls, labels: list[str]) -> list[Self]:
+    def all_from_gmail_labels(cls, labels: list[str]) -> list[MessageState]:
         """Gmail: every state its `X-Gmail-Labels` carry, most definitive first.
 
         A location label (trash/spam/draft/sent) ranks above a flag label
@@ -101,7 +101,7 @@ class MessageState(StrEnum):
         return [state for names, state in _priority if names & lowered]
 
     @classmethod
-    def from_gmail_labels(cls, labels: list[str]) -> Self | None:
+    def from_gmail_labels(cls, labels: list[str]) -> MessageState | None:
         """Gmail: the single most definitive state (see `all_from_gmail_labels`); None for plain `Inbox`."""
         return next(iter(cls.all_from_gmail_labels(labels)), None)
 
@@ -125,13 +125,13 @@ class EmailCategory(StrEnum):
     BILLS = "bills"
 
     @classmethod
-    def from_gmail_labels(cls, labels: list[str]) -> list[Self]:
+    def from_gmail_labels(cls, labels: list[str]) -> list[EmailCategory]:
         """Gmail: `Category Promotions` etc. in `X-Gmail-Labels`."""
         lowered = _normalized_labels(labels)
         return [category for category in cls if f"category {category.value}" in lowered]
 
     @classmethod
-    def for_email(cls, client: EmailClient, labels: list[str]) -> list[Self]:
+    def for_email(cls, client: EmailClient, labels: list[str]) -> list[EmailCategory]:
         """The client's categories for an email in the common vocabulary; empty when the client has none."""
         if client == EmailClient.GMAIL:
             return cls.from_gmail_labels(labels)

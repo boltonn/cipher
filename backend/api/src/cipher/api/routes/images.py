@@ -48,6 +48,12 @@ async def get_image_filetypes(access: DatasetAccessDep, datastore: ImageReposito
     return await datastore.get_filetypes(datasets=access.scope(None))
 
 
+@router.get("/tags", summary="Get the tags images carry (labelled or scored)", response_model=list[str])
+async def get_image_tags(access: DatasetAccessDep, datastore: ImageRepositoryDep):
+    """Image classification tags in the user's datasets -- not the text tags files carry -- by name."""
+    return await datastore.get_tags(datasets=access.scope(None))
+
+
 @router.get("/{id}", summary="Get image by ID", response_model=Image)
 async def get_image_by_id(
     id: str, access: DatasetAccessDep, file_datastore: FileRepositoryDep, datastore: ImageRepositoryDep

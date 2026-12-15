@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cipher.datastores.base.user import UserRepository
 from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.datastores.postgres.tables.user import UserDatasetAccessTable, UserTable
-from cipher.datastores.postgres.utils import contains_pattern
+from cipher.datastores.postgres.utils import affected_rows, contains_pattern
 from cipher.schemas._base.exceptions import EntityAlreadyExistsError
 from cipher.schemas.ingestion.user import PaginatedUsersResponse, User, UserCreate, UsersRequest, UserUpdate
 
@@ -23,7 +23,7 @@ class PostgresUserRepository(UserRepository):
     async def create(self, user: UserCreate) -> User:
         """Create a new user; raises if the email is taken."""
         if await self.get_by_email(email=user.email) is not None:
-            raise EntityAlreadyExistsError(f"User already exists: {user.email}")
+            raise EntityAlreadyExistsError("User", "email", user.email)
         user_table = UserTable(**user.model_dump())
         self.session.add(user_table)
         await self.session.commit()
@@ -59,7 +59,7 @@ class PostgresUserRepository(UserRepository):
         """Delete a user by ID. Returns True if deleted, False if not found."""
         result = await self.session.execute(delete(UserTable).where(UserTable.id == user_id))
         await self.session.commit()
-        return (result.rowcount or 0) > 0
+        return affected_rows(result) > 0
 
     async def list_users(self, request: UsersRequest) -> PaginatedUsersResponse:
         """List users by name, optionally filtered by a name/email match."""
@@ -157,7 +157,7 @@ class PostgresUserRepository(UserRepository):
             )
         )
         await self.session.commit()
-        return (result.rowcount or 0) > 0
+        return affected_rows(result) > 0
 
     async def set_dataset_access(self, user_id: str, dataset_ids: list[str]) -> list[str]:
         """Make a user's memberships exactly `dataset_ids` -- the entry point for an entitlement sync.

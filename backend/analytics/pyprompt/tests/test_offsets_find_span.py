@@ -3,9 +3,9 @@ from pyprompt.offsets import find_span
 
 def test_exact_then_case_insensitive():
     """Verbatim text is found as is, then ignoring case."""
-    text = "Welcome to Gold's Gym Tysons!"
-    assert text[slice(*find_span(text, "Gold's Gym Tysons"))] == "Gold's Gym Tysons"
-    assert text[slice(*find_span(text, "gold's gym tysons"))] == "Gold's Gym Tysons"
+    text = "Welcome to Corvassin's Gym Larkhaven!"
+    assert text[slice(*find_span(text, "Corvassin's Gym Larkhaven"))] == "Corvassin's Gym Larkhaven"
+    assert text[slice(*find_span(text, "corvassin's gym larkhaven"))] == "Corvassin's Gym Larkhaven"
 
 
 def test_inflected_word_endings_match_and_return_the_source_form():

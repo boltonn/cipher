@@ -21,13 +21,14 @@ from cipher.datastores.postgres.tables.location import LocationTable
 from cipher.datastores.postgres.tables.tag import TagDefinitionTable, TagTable
 from cipher.datastores.postgres.tables.user import UserTable
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas._base.exceptions import EntityAlreadyExistsError
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.interaction.tag import (
     BUILT_IN_TAGS,
     TAG_STEPS,
     TagDefinition,
     TagDefinitionCreate,
+    TagDefinitionUpdate,
     TagPublic,
     TagSource,
     TagSourceType,
@@ -135,6 +136,7 @@ class PostgresTagRepository(TagRepository):
                     set_={"label": stmt.excluded.label, "date_updated": stmt.excluded.date_updated},
                 )
             )
+            await self._register(target_type=target_type, names=[tag], source=source)
         await self.refresh(target_type=target_type, target_ids=target_ids)
         step = TAG_STEPS.get((target_type, tag))
         if step and label == ModelTagType.POSITIVE and source.type == TagSourceType.USER:
@@ -186,65 +188,89 @@ class PostgresTagRepository(TagRepository):
         return statuses
 
     async def definitions(self, *, target_type: TagTargetType) -> list[TagDefinition]:
-        """The vocabulary for a kind of target: built-in tags, analysts' described tags, then other names in use."""
-        counts = dict(
-            (
-                await self.session.execute(
-                    select(TagTable.tag, func.count(func.distinct(TagTable.target_id)))
-                    .where(TagTable.target_type == target_type)
-                    .group_by(TagTable.tag)
-                )
-            )
-            .tuples()
-            .all()
+        """The vocabulary for a kind of target: every tag in use plus built-ins, with counts; most used first."""
+        # Distinct pairs first: a hash aggregate, not count(DISTINCT) sorting every row (1.4 s -> 0.2 s at 0.5M rows)
+        pairs = (
+            select(TagTable.tag, TagTable.target_id).where(TagTable.target_type == target_type).distinct().subquery()
         )
-        described = (
-            await self.session.scalars(select(TagDefinitionTable).where(TagDefinitionTable.target_type == target_type))
-        ).all()
+        counts = dict(
+            (await self.session.execute(select(pairs.c.tag, func.count()).group_by(pairs.c.tag))).tuples().all()
+        )
         definitions = {
             tag.name: tag.model_copy(update={"count": counts.get(tag.name, 0)})
             for tag in BUILT_IN_TAGS
             if tag.target_type == target_type
         }
-        for row in described:
+        rows = await self.session.scalars(
+            select(TagDefinitionTable).where(TagDefinitionTable.target_type == target_type)
+        )
+        for row in rows:
             definitions.setdefault(
                 row.name,
                 TagDefinition(
-                    name=row.name, target_type=target_type, description=row.description, count=counts.get(row.name, 0)
+                    name=row.name,
+                    target_type=target_type,
+                    description=row.description,
+                    icon=row.icon,
+                    count=counts.get(row.name, 0),
                 ),
             )
-        for name, count in counts.items():
-            definitions.setdefault(name, TagDefinition(name=name, target_type=target_type, count=count))
         return sorted(definitions.values(), key=lambda tag: (-tag.count, tag.name))
 
     async def define(self, definition: TagDefinitionCreate, *, user_id: str) -> TagDefinition:
-        """Add a described tag; 409 (`EntityAlreadyExistsError`) when the name is taken, ignoring case."""
+        """Describe a tag: a new one, or one in use that nobody described yet.
+
+        409 (`EntityAlreadyExistsError`) when the name, ignoring case, is built in or already described.
+        """
         name = definition.name.strip()
-        taken = {tag.name.lower() for tag in BUILT_IN_TAGS if tag.target_type == definition.target_type}
-        if name.lower() in taken or await self.session.scalar(
-            select(TagDefinitionTable.id).where(
-                TagDefinitionTable.target_type == definition.target_type,
-                func.lower(TagDefinitionTable.name) == name.lower(),
-            )
-        ):
+        if name.lower() in {tag.name.lower() for tag in BUILT_IN_TAGS if tag.target_type == definition.target_type}:
             raise EntityAlreadyExistsError("tag", "name", name)
-        self.session.add(
-            TagDefinitionTable(
-                target_type=definition.target_type,
-                name=name,
-                description=definition.description.strip(),
-                created_by=user_id,
-            )
+        row = await self._definition_row(target_type=definition.target_type, name=name)
+        if row is not None and row.description:
+            raise EntityAlreadyExistsError("tag", "name", name)
+        if row is None:
+            row = TagDefinitionTable(target_type=definition.target_type, name=name)
+            self.session.add(row)
+        row.description = definition.description.strip()
+        row.icon = definition.icon
+        row.created_by = row.created_by or user_id
+        described = TagDefinition(
+            name=row.name, target_type=definition.target_type, description=row.description, icon=row.icon
         )
         await self.session.commit()
         count = await self.session.scalar(
             select(func.count(func.distinct(TagTable.target_id))).where(
-                TagTable.target_type == definition.target_type, TagTable.tag == name
+                TagTable.target_type == definition.target_type, TagTable.tag == described.name
             )
         )
-        return TagDefinition(
-            name=name, target_type=definition.target_type, description=definition.description.strip(), count=count or 0
+        return described.model_copy(update={"count": count or 0})
+
+    async def update_definition(self, change: TagDefinitionUpdate) -> None:
+        """Set a tag's icon; 404 (`EntityNotFoundError`) for built-in tags (their icons live in code) or unknown names."""
+        is_built_in = any(
+            tag.target_type == change.target_type and tag.name.lower() == change.name.strip().lower()
+            for tag in BUILT_IN_TAGS
         )
+        row = await self._definition_row(target_type=change.target_type, name=change.name.strip())
+        if row is None or is_built_in:
+            raise EntityNotFoundError("tag definition", change.name)
+        row.icon = change.icon
+        await self.session.commit()
+
+    async def _definition_row(self, *, target_type: TagTargetType, name: str) -> TagDefinitionTable | None:
+        return await self.session.scalar(
+            select(TagDefinitionTable).where(
+                TagDefinitionTable.target_type == target_type,
+                func.lower(TagDefinitionTable.name) == name.lower(),
+            )
+        )
+
+    async def _register(self, *, target_type: TagTargetType, names: list[str], source: TagSource | None = None) -> None:
+        """Give every applied tag a vocabulary row (nothing when it has one, ignoring case); a person is its creator."""
+        created_by = source.name if source and source.type == TagSourceType.USER else None
+        rows = [{"target_type": target_type, "name": name, "created_by": created_by} for name in dict.fromkeys(names)]
+        if rows:
+            await self.session.execute(pg_insert(TagDefinitionTable).values(rows).on_conflict_do_nothing())
 
     async def score(self, *, target_type: TagTargetType, tag: str, scores: dict[str, float], model: str) -> None:
         """Record a model's confidence that `tag` applies, keyed by target id."""
@@ -271,6 +297,7 @@ class PostgresTagRepository(TagRepository):
                 set_={"score": stmt.excluded.score, "date_updated": stmt.excluded.date_updated},
             )
         )
+        await self._register(target_type=target_type, names=[tag])
         await self.refresh(target_type=target_type, target_ids=list(scores))
         await self.session.commit()
 
@@ -316,6 +343,7 @@ class PostgresTagRepository(TagRepository):
         ]
         for start in range(0, len(rows), _INSERT_CHUNK):  # stays under Postgres' bind-parameter limit
             await self.session.execute(pg_insert(TagTable).values(rows[start : start + _INSERT_CHUNK]))
+        await self._register(target_type=target_type, names=[tag for tag, by_target in scores.items() if by_target])
         await self.refresh(target_type=target_type, target_ids=target_ids)
         await self.session.commit()
 

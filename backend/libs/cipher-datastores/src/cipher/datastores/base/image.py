@@ -51,6 +51,10 @@ class ImageRepository(ABC):
         """The file types images come in, in `datasets` (None: all)."""
 
     @abstractmethod
+    async def get_tags(self, datasets: list[str] | None = None) -> list[str]:
+        """The tags images carry -- labelled either way or scored by a model -- in `datasets` (None: all), by name."""
+
+    @abstractmethod
     async def capture_months(self, *, datasets: list[str] | None) -> CaptureMonths:
         """Images per month they were taken, and how many have no capture date."""
 

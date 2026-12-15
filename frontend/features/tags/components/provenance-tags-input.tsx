@@ -8,6 +8,7 @@ import { tagService } from "../api";
 import { useTagDefinitions } from "../hooks/use-tag-definitions";
 import { useTagProvenance } from "../hooks/use-tag-provenance";
 import type { TagStepStatus, TagTarget, TagTargetType } from "../types";
+import { TagIcon, tagIconLookup } from "../tag-icons";
 import { CreateTagDialog } from "./create-tag-dialog";
 
 type ProvenanceTagsInputProps = Omit<
@@ -42,6 +43,7 @@ export function ProvenanceTagsInput({ target, targetType, onChange, ...props }: 
   const { data: definitions = [] } = useTagDefinitions(kind);
   const [creating, setCreating] = useState<string | null>(null);
   const byName = new Map(definitions.map((tag) => [tag.name, tag]));
+  const iconOf = tagIconLookup(definitions);
 
   const change = async (tags: string[]) => {
     const startsStep = tags.some((name) => !props.value.includes(name) && byName.get(name)?.step);
@@ -66,16 +68,17 @@ export function ProvenanceTagsInput({ target, targetType, onChange, ...props }: 
         onChange={(tags) => void change(tags)}
         suggestions={definitions.map((tag) => tag.name)}
         describeSuggestion={(tag) => byName.get(tag)?.description ?? undefined}
+        renderTagIcon={(tag) => <TagIcon icon={iconOf(tag)} />}
         onCreateTag={setCreating}
       />
       <CreateTagDialog
         name={creating}
         targetType={kind}
-        existing={definitions.map((tag) => tag.name)}
+        definitions={definitions}
         onOpenChange={(open) => !open && setCreating(null)}
-        onCreated={(tag) => {
+        onChosen={(name) => {
           setCreating(null);
-          void change([...props.value, tag.name]);
+          if (!props.value.includes(name)) void change([...props.value, name]);
         }}
       />
     </>

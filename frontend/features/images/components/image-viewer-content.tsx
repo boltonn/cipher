@@ -62,7 +62,7 @@ export function ImageViewerContent({ image, className, overlayBoxes }: ImageView
         href={imagesService.getImageUrl(image.id)}
         target="_blank"
         rel="noopener noreferrer"
-        className="absolute right-3 top-3 flex items-center gap-1 rounded border border-border bg-black/60 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur hover:text-primary"
+        className="absolute right-3 top-3 flex items-center gap-1 rounded border border-white/20 bg-black/60 px-2 py-1 text-[11px] text-white/80 backdrop-blur hover:border-white/40 hover:text-white"
         title="Open the original file at full resolution"
       >
         <Maximize size={12} /> Full resolution
@@ -72,7 +72,7 @@ export function ImageViewerContent({ image, className, overlayBoxes }: ImageView
           {chips.map((chip) => (
             <span
               key={chip}
-              className="rounded border border-border bg-black/60 px-2 py-1 font-mono text-[11px] text-primary backdrop-blur"
+              className="rounded border border-white/20 bg-black/60 px-2 py-1 font-mono text-[11px] text-indigo-200 backdrop-blur"
             >
               {chip}
             </span>

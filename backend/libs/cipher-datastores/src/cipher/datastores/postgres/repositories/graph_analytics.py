@@ -13,7 +13,7 @@ from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
-from cipher.datastores.postgres.utils import any_of
+from cipher.datastores.postgres.utils import affected_rows, any_of
 from cipher.names import is_role_address
 from cipher.schemas.graph.analytics import (
     CommunityEdge,
@@ -216,7 +216,7 @@ class PostgresGraphAnalyticsRepository:
                     ],
                 },
             )
-            written += result.rowcount
+            written += affected_rows(result)
         await self.session.commit()
         return written
 

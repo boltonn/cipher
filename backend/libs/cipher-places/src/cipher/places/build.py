@@ -26,6 +26,7 @@ import json
 import urllib.request
 import zipfile
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -112,11 +113,11 @@ class _Index:
     def add(
         self,
         place: Place,
-        names: list[str | None],
-        codes: list[str | None] = (),
+        names: Sequence[str | None],
+        codes: Sequence[str | None] = (),
         *,
-        alternates: list[str] = (),
-        admin_names: list[str | None] = (),
+        alternates: Sequence[str] = (),
+        admin_names: Sequence[str | None] = (),
     ) -> int:
         idx = len(self.places)
         self.places.append(place)

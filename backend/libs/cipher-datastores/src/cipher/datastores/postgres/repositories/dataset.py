@@ -2,14 +2,15 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 
 from loguru import logger
-from sqlalchemy import asc, delete, desc, func, literal, or_, select, update
+from sqlalchemy import any_, asc, delete, desc, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset import DatasetRepository
 from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.user import UserDatasetAccessTable, UserTable
-from cipher.datastores.postgres.utils import contains_pattern
+from cipher.datastores.postgres.utils import affected_rows, contains_pattern, engine_of
 from cipher.schemas.ingestion.dataset import (
     Dataset,
     DatasetCreate,
@@ -36,12 +37,12 @@ class PostgresDatasetRepository(DatasetRepository):
 
     async def create_table(self):
         """Create the dataset table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(DatasetTable.metadata.create_all)
 
     async def delete_table(self):
         """Drop the dataset table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(DatasetTable.metadata.drop_all)
 
     async def get_count(self) -> int:
@@ -50,15 +51,25 @@ class PostgresDatasetRepository(DatasetRepository):
         return result.scalar_one()
 
     async def delete_dataset(self, dataset_id: str) -> bool:
-        """Delete a dataset by ID (and from every user's selection). Returns True if deleted, False if not found."""
+        """Delete a dataset by ID (and from every user's selection). Returns True if deleted, False if not found.
+
+        Images (and their faces) are keyed by content, not dataset: the ones no other dataset's file still has
+        are deleted with it.
+        """
+        sha256s = select(FileTable.sha256).where(FileTable.dataset_id == dataset_id).distinct()
+        image_ids = list((await self.session.execute(sha256s)).scalars())
         await self.session.execute(
             update(UserTable)
-            .where(UserTable.selected_dataset_ids.any(dataset_id))
+            .where(literal(dataset_id) == any_(UserTable.selected_dataset_ids))
             .values(selected_dataset_ids=func.array_remove(UserTable.selected_dataset_ids, dataset_id))
         )
         result = await self.session.execute(delete(DatasetTable).where(DatasetTable.id == dataset_id))
+        if image_ids:
+            still_held = select(FileTable.sha256).where(FileTable.sha256 == ImageTable.id).exists()
+            images = await self.session.execute(delete(ImageTable).where(ImageTable.id.in_(image_ids), ~still_held))
+            logger.info(f"Deleted {affected_rows(images)} images no other dataset holds")
         await self.session.commit()
-        return result.rowcount > 0
+        return affected_rows(result) > 0
 
     async def add_dataset(self, dataset: DatasetCreate) -> Dataset:
         """Add a new dataset if it doesn't exist, otherwise return the existing dataset."""
@@ -198,15 +209,7 @@ class PostgresDatasetRepository(DatasetRepository):
             for dataset_table, file_count, total_size_bytes, filetype_count, member_count, has_access in data_result.all()
         ]
 
-        total_pages = (total_count + request.limit - 1) // request.limit
-
-        return PaginatedDatasetsResponse(
-            total=total_count,
-            page=request.page,
-            limit=request.limit,
-            total_pages=total_pages,
-            data=datasets,
-        )
+        return PaginatedDatasetsResponse(total=total_count, page=request.page, limit=request.limit, data=datasets)
 
     async def get_dataset_stats(self, dataset_id: str, request: DatasetStatsRequest) -> DatasetStatsResponse:
         """Aggregate a dataset's files by filetype, group, and load time bucket.

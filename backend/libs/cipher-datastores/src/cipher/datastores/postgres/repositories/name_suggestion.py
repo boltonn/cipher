@@ -31,6 +31,7 @@ from cipher.datastores.postgres.repositories.graph import PostgresGraphRepositor
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
+from cipher.datastores.postgres.utils import affected_rows
 from cipher.schemas.graph.entity import EntityCreate
 from cipher.schemas.graph.ontology import EntitySource, RelationshipSource, RelationshipType
 from cipher.schemas.graph.organization import (
@@ -256,4 +257,4 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
             .values(date_reviewed=datetime.now(UTC), is_accepted=is_accepted, reviewed_by=reviewed_by)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)

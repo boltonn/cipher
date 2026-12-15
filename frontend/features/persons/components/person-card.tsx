@@ -6,6 +6,7 @@ import { Person } from "@/features/persons/types";
 import { cn, formatCalendarDate } from "@/lib/utils";
 import { BadgeCheck, Check, ScanFace, UserRound, UserRoundPen } from "lucide-react";
 import Link from "next/link";
+import { TagChips } from "@/features/tags/components/tag-chips";
 
 interface PersonCardProps {
   person: Person;
@@ -123,14 +124,7 @@ export function PersonCard({ person, isSelected, isSelectionActive, onToggleSele
             {isClustered ? <ScanFace size={12} /> : <UserRoundPen size={12} />}
             {isClustered ? "Face clustering" : "Manual"}
           </span>
-          {person.tags.length > 0 && (
-            <span
-              className="truncate text-[11px] text-muted-foreground"
-              title={person.tags.map((t) => `#${t}`).join(" ")}
-            >
-              · {person.tags.map((t) => `#${t}`).join(" ")}
-            </span>
-          )}
+          <TagChips tags={person.tags} targetType="entity" max={2} wrap={false} />
         </div>
       </div>
     </Link>

@@ -11,6 +11,7 @@ from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.message import MessageTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas.ingestion.enrichment import (
     EnrichableType,
     Enrichment,
@@ -69,7 +70,7 @@ class PostgresEnrichmentRepository:
 
     async def create_table(self):
         """Create the enrichment table."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(EnrichmentTable.metadata.create_all)
 
     async def queue_enrichments_for_resource(
@@ -298,7 +299,7 @@ class PostgresEnrichmentRepository:
             )
         result = await self.session.execute(statement)
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def gated_stage_counts(
         self, *, dataset_id: str, enrichment_type: EnrichmentType, scored_tag: str, calendar_filetype: str | None = None
@@ -467,14 +468,14 @@ class PostgresEnrichmentRepository:
             )
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def delete_enrichments(self, enrichment_ids: list[str]) -> int:
         """Delete enrichments."""
         statement = delete(EnrichmentTable).where(EnrichmentTable.id.in_(enrichment_ids))
         result = await self.session.execute(statement)
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def delete_unfinished_for_files(self, file_ids: list[str]) -> int:
         """Drop these files' not-yet-completed enrichment rows, e.g. ones queued under a wrong filetype."""
@@ -485,7 +486,7 @@ class PostgresEnrichmentRepository:
                 EnrichmentTable.status != ProcessingStatus.COMPLETED,
             )
         )
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def delete_by_type(
         self,
@@ -509,7 +510,7 @@ class PostgresEnrichmentRepository:
         )
         result = await self.session.execute(statement)
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def delete_by_dataset_files(self, dataset_id: str) -> int:
         """Delete FILE-type enrichments for every file in a dataset.
@@ -525,7 +526,7 @@ class PostgresEnrichmentRepository:
         )
         result = await self.session.execute(statement)
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def count_pending(
         self,
@@ -681,7 +682,7 @@ class PostgresEnrichmentRepository:
             )
             .values(status=ProcessingStatus.PENDING, retry_count=0, error_message=None, date_updated=datetime.now(UTC))
         )
-        return result.rowcount
+        return affected_rows(result)
 
     async def requeue(self, file_ids: list[str], enrichment_type: EnrichmentType, create_missing: bool = False) -> int:
         """Put these files' `enrichment_type` rows back to PENDING (fresh retries), e.g. after their text changed.

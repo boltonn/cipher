@@ -86,7 +86,7 @@ function Review({ suggestion: s, onDone }: { suggestion: NameSuggestion; onDone:
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-sm font-semibold">
+        <DialogTitle>
           {s.source.name} <span className="font-normal text-muted-foreground">{verb(s)}</span> {s.target.name}
         </DialogTitle>
         <DialogDescription className="text-xs text-muted-foreground">

@@ -5,14 +5,14 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import type { EntitySearchParameters } from "@/features/entities/types";
 import { CountrySelect } from "@/features/locations/components/country-select";
-import { TagFilter } from "@/features/tags/components/tag-filter";
+import { TagFilterCombobox } from "@/features/tags/components/tag-filter-combobox";
 import { RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 
-export type OrganizationFilterValues = Pick<EntitySearchParameters, "tags" | "country" | "isVerified">;
+export type OrganizationFilterValues = Pick<EntitySearchParameters, "tags" | "negativeTags" | "country" | "isVerified">;
 
 export const organizationFiltersActive = (f: OrganizationFilterValues) =>
-  !!f.tags?.length || !!f.country || f.isVerified !== undefined;
+  !!f.tags?.length || !!f.negativeTags?.length || !!f.country || f.isVerified !== undefined;
 
 interface OrganizationFiltersProps {
   value: OrganizationFilterValues;
@@ -29,19 +29,30 @@ export function OrganizationFilters({ value, onChange, onClear, showClear }: Org
   return (
     <div className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-xl border border-border/60 bg-muted/20 px-4 py-3">
       <Field label="Tags" className="w-72">
-        <TagFilter
+        <TagFilterCombobox
           targetType="entity"
-          value={value.tags ?? []}
-          onChange={(tags) => set({ tags: tags.length ? tags : undefined })}
+          value={{ tags: value.tags, negativeTags: value.negativeTags }}
+          onChange={(next) =>
+            set({
+              tags: next.tags?.length ? next.tags : undefined,
+              negativeTags: next.negativeTags?.length ? next.negativeTags : undefined,
+            })
+          }
         />
       </Field>
       <Field label="Country" className="w-56">
         <CountrySelect value={value.country} onChange={(country) => set({ country })} />
       </Field>
-      <label className="flex h-9 items-center gap-2 text-[11px] text-muted-foreground">
-        <Switch size="sm" checked={!!value.isVerified} onCheckedChange={(on) => set({ isVerified: on || undefined })} />
-        Verified only
-      </label>
+      <Field label="Review">
+        <label className="flex h-9 items-center gap-2 rounded-lg border-2 border-border bg-muted/40 px-3 text-xs text-muted-foreground dark:border">
+          <Switch
+            size="sm"
+            checked={!!value.isVerified}
+            onCheckedChange={(on) => set({ isVerified: on || undefined })}
+          />
+          Verified only
+        </label>
+      </Field>
       {showClear && (
         <Button
           variant="ghost"

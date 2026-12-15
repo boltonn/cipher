@@ -69,7 +69,7 @@ export function FileViewerDialog({
         {!file ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-4 bg-black">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            <DialogTitle className="text-white tracking-wide uppercase text-[11px] font-semibold">Loading…</DialogTitle>
+            <DialogTitle className="text-white text-[11px]">Loading…</DialogTitle>
           </div>
         ) : (
           <>
@@ -95,11 +95,9 @@ export function FileViewerDialog({
 
             {/* Right: Metadata Sidebar */}
             <aside className="w-full md:w-100 border-l border-border/50 flex flex-col min-h-0 bg-popover relative">
-              <DialogHeader className="shrink-0 p-5 pb-4">
+              <DialogHeader className="shrink-0 p-5 pr-12 pb-4">
                 <div className="flex items-center justify-between mb-1">
-                  <DialogTitle className="text-foreground tracking-wide uppercase text-[11px] font-semibold truncate">
-                    {file.filename}
-                  </DialogTitle>
+                  <DialogTitle className="truncate text-[11px] normal-case">{file.filename}</DialogTitle>
                   <span className="text-[11px] font-mono text-primary bg-primary/10 px-2 py-0.5 rounded border border-primary/20 shrink-0 ml-2">
                     {file.filetype.toUpperCase()}
                   </span>

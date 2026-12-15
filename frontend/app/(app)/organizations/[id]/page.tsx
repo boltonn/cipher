@@ -8,7 +8,6 @@ import { PageHeader } from "@/components/page-header";
 import { PageError, PageLoading } from "@/components/page-loading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,10 +31,10 @@ import type { RelationshipType } from "@/features/entities/types";
 import { indexTree, OrgChart, pathTo } from "@/features/organizations/components/org-chart";
 import { useCountryName } from "@/features/locations/components/country-select";
 import { OrganizationPeopleTable } from "@/features/organizations/components/organization-people-table";
+import { RelationshipFilter } from "@/features/organizations/components/relationship-filter";
 import { OrganizationSuggestions } from "@/features/organizations/components/organization-suggestions";
 import { useOrganizationPeople, useOrganizationTree } from "@/features/organizations/hooks/use-organization";
 import type {
-  OrganizationAffiliation,
   OrganizationPeopleParameters,
   OrganizationPeopleSortKey,
   RelationshipSource,
@@ -59,15 +58,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useMemo, useState } from "react";
-
-const AFFILIATIONS: {
-  value: OrganizationAffiliation | undefined;
-  label: string;
-}[] = [
-  { value: undefined, label: "All" },
-  { value: "member", label: "Members" },
-  { value: "connected", label: "Connected" },
-];
+import { EntityTags } from "@/features/tags/components/entity-tags";
 
 /** The table's per-column filters, in the backend's people-parameters shape. */
 function toPeopleFilters(filters: DataTableFilters): Partial<OrganizationPeopleParameters> {
@@ -202,12 +193,6 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
                 </Link>
               </Button>
             )}
-            <Button asChild variant="outline" className="h-9 gap-2 text-xs">
-              <Link href="#sources">
-                <FileText size={14} />
-                Sources
-              </Link>
-            </Button>
             <Button
               variant="outline"
               onClick={() => setEditOpen(true)}
@@ -247,11 +232,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
                 {f}
               </span>
             ))}
-            {entity.tags.map((t) => (
-              <Badge key={t} variant="outline" className="h-6 border-border bg-muted/40 px-2.5 text-xs text-foreground">
-                #{t}
-              </Badge>
-            ))}
+            <EntityTags entityId={entity.id} tags={entity.tags} className="contents" />
           </div>
           {entity.notes && <p className="text-sm leading-relaxed text-foreground">{entity.notes}</p>}
           <EntityDatasets entityId={entity.id} datasetIds={entity.datasetIds} />
@@ -306,25 +287,13 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
             </span>
           </nav>
 
-          <ButtonGroup>
-            {AFFILIATIONS.map(({ value, label }) => (
-              <Button
-                key={label}
-                variant="outline"
-                size="sm"
-                aria-pressed={view.affiliation === value}
-                onClick={() => update({ affiliation: value })}
-                className={cn(
-                  "h-8 border-border text-xs",
-                  view.affiliation === value
-                    ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
-                    : "bg-muted/40 text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {label}
-              </Button>
-            ))}
-          </ButtonGroup>
+          <RelationshipFilter
+            value={(filters.relationshipType as RelationshipType[] | undefined) ?? []}
+            onChange={(types) => {
+              setFilters((prev) => ({ ...prev, relationshipType: types.length ? types : undefined }));
+              update({});
+            }}
+          />
 
           <label className={cn("flex items-center gap-2 text-xs text-muted-foreground", !hasSubUnits && "opacity-50")}>
             Include sub-units

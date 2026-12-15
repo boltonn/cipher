@@ -10,6 +10,7 @@ from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.entity_match import (
     DecisionSource,
@@ -35,7 +36,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
 
     async def create_table(self):
         """Create the entity_match table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(EntityMatchTable.metadata.create_all)
 
     async def create_match(self, match: EntityMatchCreate) -> EntityMatch:
@@ -137,7 +138,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             conds.append(EntityMatchTable.entity_id.notin_(keep_entity_ids))
         result = await self.session.execute(delete(EntityMatchTable).where(*conds))
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     # --- entity->entity merge proposals (dedupe-entities) --------------------
 
@@ -230,7 +231,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             conds.append(EntityMatchTable.entity_id.notin_(keep_entity_ids))
         result = await self.session.execute(delete(EntityMatchTable).where(*conds))
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def list_for_provisional(self, *, provisional_entity_id: str) -> list[EntityMatch]:
         """Merge proposals for one provisional entity (the entity-page panel), best first."""
@@ -483,7 +484,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         return PaginatedEntityMatchesResponse(total=total, page=request.page, limit=request.limit, data=data)
 
     async def _apply_decision(
-        self, match_id: str, *, status: EntityMatchStatus, reviewed_by: str, review_note: str | None
+        self, match_id: str, *, status: EntityMatchStatus, reviewed_by: str | None, review_note: str | None
     ) -> EntityMatchTable | None:
         """Apply one confirm/reject (no commit). Confirming also attaches + rejects siblings."""
         now = datetime.now(UTC)
@@ -648,7 +649,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             .values(**reopen)
         )
         await self.session.commit()
-        return detached.rowcount or 0
+        return affected_rows(detached)
 
     async def resolve_match(self, match_id: str, review: EntityMatchReview) -> EntityMatch | None:
         """Confirm or reject one candidate. On confirm: attach + merge provisional + reject siblings."""
@@ -693,7 +694,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def _merge(self, *, canonical_id: str, provisional_id: str) -> None:
         """Fold a provisional entity into the canonical one, keeping its name as an alias."""
@@ -703,4 +704,4 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         """Delete all candidate resolutions for a dataset (used by reset-entities)."""
         result = await self.session.execute(delete(EntityMatchTable).where(EntityMatchTable.dataset_id == dataset_id))
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)

@@ -17,7 +17,7 @@ import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/compon
 import { useCreateMention, useDeleteMention, useUpdateMention } from "@/features/entities/hooks/use-mentions";
 import { SELECTOR_TYPES, type EntityType, type Mention, type SelectorType } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
-import { Check, HelpCircle, Link2, Loader2, X } from "lucide-react";
+import { Check, HelpCircle, Link2Off, Loader2, X } from "lucide-react";
 import { forwardRef, Fragment, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -121,8 +121,9 @@ interface MentionChipProps {
 /**
  * One labelled span in running text, the way an NER labelling tool shows it: the type
  * icon (click to relabel), the text (click to resolve it to an entity), and × to say
- * it isn't an entity at all. Resolved spans take their type's colour; unresolved ones
- * stay dashed -- amber when a model proposed them, primary when an analyst drew them.
+ * it isn't an entity at all. Linked spans are solid in their type's colour; spans not yet
+ * linked to an entity are hollow and dashed in the same colour (type says what, outline says
+ * "needs linking"); untyped ones fall back to amber (model) / primary (analyst).
  */
 export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(function MentionChip(
   { mention, duplicates = [], text, children, onOpen },
@@ -160,14 +161,17 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
   return (
     <span
       ref={ref}
+      data-unlinked={!resolved || undefined}
       className={cn(
         // inline, not inline-flex: a span over a line break wraps like the text it labels
-        "group/chip mx-[1px] inline rounded-md border py-[1px] pl-0.5 pr-0.5 align-baseline font-sans text-[0.82em] font-medium leading-tight [box-decoration-break:clone]",
+        "group/chip relative mx-[1px] inline rounded-md border py-[1px] pl-0.5 pr-1 align-baseline font-sans text-[0.82em] font-medium leading-tight [box-decoration-break:clone]",
         resolved && meta
           ? cn(meta.bgClass, meta.textClass, meta.borderClass)
-          : mention.extractor === "manual"
-            ? "border-dashed border-primary/50 bg-primary/10 text-primary"
-            : "border-dashed border-annotation/50 bg-annotation/10 text-annotation"
+          : meta
+            ? cn(meta.textClass, "border-dashed border-current/60 bg-transparent")
+            : mention.extractor === "manual"
+              ? "border-dashed border-primary/50 bg-primary/10 text-primary"
+              : "border-dashed border-annotation/50 bg-annotation/10 text-annotation"
       )}
     >
       <DropdownMenu>
@@ -178,7 +182,7 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
             aria-label={`${meta?.label ?? "Unlabelled"} -- change type`}
             title="Change type"
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm align-[-0.2em] opacity-80 hover:bg-foreground/10 hover:opacity-100"
+            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm align-[-0.1em] opacity-80 hover:bg-foreground/10 hover:opacity-100"
           >
             {busy ? <Loader2 size={10} className="animate-spin" /> : <Glyph size={10} />}
           </button>
@@ -201,12 +205,12 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
           e.preventDefault();
           open(e.currentTarget);
         }}
-        title={resolved ? "Change the entity it refers to" : "Resolve to an entity"}
+        title={resolved ? "Change the entity it refers to" : "Not linked to an entity yet -- click to link"}
         className="cursor-pointer select-text whitespace-pre-wrap rounded-sm px-0.5 text-left hover:underline focus-visible:outline-1 focus-visible:outline-ring"
       >
         {children ?? labelText(text)}
       </span>
-      {!resolved && <Link2 size={9} aria-hidden className="inline shrink-0 opacity-50" />}
+      {!resolved && <Link2Off size={9} aria-hidden className="mr-0.5 inline shrink-0 align-[-0.05em] opacity-70" />}
       <button
         type="button"
         disabled={busy}
@@ -216,9 +220,9 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
         }}
         aria-label="Not an entity -- remove this label"
         title="Not an entity"
-        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm align-[-0.2em] opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive focus-visible:opacity-100 group-hover/chip:opacity-70"
+        className="absolute -top-1.5 -right-1.5 z-10 flex size-3.5 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 shadow-sm transition-opacity hover:border-destructive/50 hover:text-destructive focus-visible:opacity-100 group-hover/chip:opacity-100"
       >
-        <X size={10} />
+        <X size={8} strokeWidth={2.5} />
       </button>
     </span>
   );

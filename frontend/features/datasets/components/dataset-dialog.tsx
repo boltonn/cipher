@@ -28,9 +28,7 @@ export function DatasetDialog({ dataset, isOpen, onOpenChange }: DatasetDialogPr
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
-            {dataset ? "Edit dataset" : "New dataset"}
-          </DialogTitle>
+          <DialogTitle>{dataset ? "Edit dataset" : "New dataset"}</DialogTitle>
         </DialogHeader>
         {/* keyed by isOpen so each time the dialog opens it remounts with fresh state from `dataset` */}
         <DatasetForm key={String(isOpen)} dataset={dataset} onDone={() => onOpenChange(false)} />

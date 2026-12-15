@@ -27,7 +27,7 @@ from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
-from cipher.datastores.postgres.utils import contains_pattern
+from cipher.datastores.postgres.utils import affected_rows, contains_pattern, engine_of, required
 from cipher.schemas.graph.entity_relationship import (
     RelationshipCandidateCreate,
     RelationshipCandidateMethod,
@@ -95,7 +95,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
 
     async def create_table(self):
         """Create the mention_relationship table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(MentionRelationshipTable.metadata.create_all)
 
     async def add_batch(self, relations: list[MentionRelationshipCreate]) -> int:
@@ -363,7 +363,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
         )
         self.session.add(row)
         await self.session.commit()
-        return await self.get_view(row.id)
+        return required(await self.get_view(row.id), entity_name="Relationship", identifier=row.id)
 
     async def update_relation(
         self, relation_id: str, patch: MentionRelationshipUpdate
@@ -416,7 +416,9 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                         EntityTable.id.in_([view.src.entity_id, view.dst.entity_id])
                     )
                 )
-            ).all()
+            )
+            .tuples()
+            .all()
         )
         ordered = _legal_endpoints(
             view.relationship_type,
@@ -505,7 +507,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             )
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def _review(self, ids: list[str], *, is_accepted: bool, reviewed_by: str | None) -> int:
         result = await self.session.execute(
@@ -514,7 +516,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             .values(date_reviewed=datetime.now(UTC), is_accepted=is_accepted, reviewed_by=reviewed_by)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def _ends(self, src_id: str, dst_id: str) -> tuple[MentionTable, MentionTable]:
         rows = {
@@ -611,7 +613,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             delete(MentionRelationshipTable).where(MentionRelationshipTable.dataset_id == dataset_id)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
 
 _SRC = aliased(MentionTable, name="src_mention")

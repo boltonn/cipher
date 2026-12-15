@@ -3,7 +3,7 @@
 import { DateRangePicker } from "@/components/date-range-picker";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { useImageFiletypes } from "@/features/images/api";
+import { useImageFiletypes, useImageTags } from "@/features/images/api";
 import { ImageFilters } from "@/features/images/hooks/use-search-controller";
 import { TagFilterCombobox } from "@/features/tags/components/tag-filter-combobox";
 import { hasTagFilters } from "@/features/tags/tag-filter";
@@ -38,6 +38,7 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
   className,
 }) => {
   const { data: filetypes } = useImageFiletypes();
+  const { data: imageTags } = useImageTags();
 
   const [prevMinSimilarity, setPrevMinSimilarity] = useState(params.minSimilarity);
   const [localSimilarity, setLocalSimilarity] = useState(params.minSimilarity ?? 0);
@@ -141,9 +142,10 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
           <TagFilterCombobox
             value={params}
             onChange={(tagFilters) => setParams((prev) => ({ ...prev, ...tagFilters }))}
-            allowPredicted
+            options={imageTags}
+            showVerified
           />
-          {!!params.predictedTags?.length && (
+          {hasTagFilters(params) && params.isVerified !== true && (
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between">
                 <Label htmlFor="image-tag-score-slider" className="text-[11px] text-muted-foreground">

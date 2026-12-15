@@ -6,6 +6,8 @@ face matches, date of birth and sex. Analyst merges, resolution and rekeying all
 """
 
 from collections import Counter
+from datetime import date, time
+from enum import Enum
 
 from sqlalchemy import and_, delete, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +25,7 @@ from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.person import PersonTable
-from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.postgres.utils import affected_rows, normalize_name
 from cipher.schemas._base.exceptions import MergeConflictError
 from cipher.schemas.graph.entity_match import EntityMatchStatus
 from cipher.schemas.graph.ontology import EntityType
@@ -64,9 +66,9 @@ async def _repoint_edge_table(session: AsyncSession, table, *, source_id: str, t
         )
     moved = 0
     for col in ("src_entity_id", "dst_entity_id"):
-        moved += (
+        moved += affected_rows(
             await session.execute(update(table).where(getattr(table, col) == source_id).values({col: target_id}))
-        ).rowcount or 0
+        )
     return moved
 
 
@@ -80,11 +82,11 @@ async def repoint_entity_references(session: AsyncSession, *, source_id: str, ta
     delete. Runs inside the caller's transaction; does not commit. Returns
     per-table repointed counts.
     """
-    mentions = (
+    mentions = affected_rows(
         await session.execute(
             update(MentionTable).where(MentionTable.entity_id == source_id).values(entity_id=target_id)
         )
-    ).rowcount or 0
+    )
 
     relationships = await _repoint_edge_table(
         session, EntityRelationshipTable, source_id=source_id, target_id=target_id
@@ -105,15 +107,15 @@ async def repoint_entity_references(session: AsyncSession, *, source_id: str, ta
             ),
         )
     )
-    event_participants = (
+    event_participants = affected_rows(
         await session.execute(
             update(EventParticipantTable)
             .where(EventParticipantTable.entity_id == source_id)
             .values(entity_id=target_id)
         )
-    ).rowcount or 0
+    )
 
-    comments = (
+    comments = affected_rows(
         await session.execute(
             update(CommentTable)
             .where(
@@ -122,7 +124,7 @@ async def repoint_entity_references(session: AsyncSession, *, source_id: str, ta
             )
             .values(commentable_id=target_id)
         )
-    ).rowcount or 0
+    )
 
     return {
         "mentions": mentions,
@@ -197,7 +199,7 @@ async def _repoint_entity_matches(session: AsyncSession, *, source_id: str, targ
                 _collides(existing, column="entity_id", target_id=target_id, key_cols=key_cols),
             )
         )
-    moved = (await session.execute(update(t).where(t.entity_id == source_id).values(entity_id=target_id))).rowcount or 0
+    moved = affected_rows(await session.execute(update(t).where(t.entity_id == source_id).values(entity_id=target_id)))
 
     await session.execute(
         delete(t).where(
@@ -340,31 +342,33 @@ async def _person_values(
 
 def _plain(value: object) -> str:
     """A conflict value as the wire shows it (ISO date, enum value)."""
-    if hasattr(value, "isoformat"):
+    if isinstance(value, date | time):
         return value.isoformat()
-    return getattr(value, "value", str(value))
+    if isinstance(value, Enum):
+        return str(value.value)
+    return str(value)
 
 
 async def _move_faces(session: AsyncSession, *, source_id: str, target_id: str) -> dict[str, int]:
     """Move a person's faces and face matches; moved faces lose their representative / primary flags."""
-    faces = (
+    faces = affected_rows(
         await session.execute(
             update(FaceTable)
             .where(FaceTable.person_id == source_id)
             .values(person_id=target_id, is_representative=False, is_primary=False)
         )
-    ).rowcount or 0
+    )
     await session.execute(
         delete(FaceMatchTable).where(
             FaceMatchTable.person_id == source_id,
             FaceMatchTable.face_id.in_(select(FaceMatchTable.face_id).where(FaceMatchTable.person_id == target_id)),
         )
     )
-    matches = (
+    matches = affected_rows(
         await session.execute(
             update(FaceMatchTable).where(FaceMatchTable.person_id == source_id).values(person_id=target_id)
         )
-    ).rowcount or 0
+    )
     return {"faces": faces, "face_matches": matches}
 
 

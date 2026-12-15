@@ -8,7 +8,7 @@ from cipher.datastores.base.image import ImageRepository
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION, ImageTable
-from cipher.datastores.postgres.tables.tag import TagTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.datastores.postgres.vectors import nearest
 from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import ModelTagType, SortOrder, UriResponse
@@ -53,28 +53,40 @@ def _tag_score(tag: str):
     return ImageTable.tag_scores[tag].astext.cast(Float)
 
 
-def _predicted_expr(tags: list[str], min_tag_score: float):
-    """Build an "image has an unlabelled prediction for any of `tags`" filter.
+def _predicted_expr(tags: list[str], *, min_tag_score: float, is_positive: bool):
+    """Build an "image is unlabelled for, and scored at least (or below) `min_tag_score` on, any of `tags`" filter.
 
-    The scores come from `tag`, an index range scan on `ix_tag_score`; the label checks use
-    the GIN indexes on `tags` / `negative_tags`.
+    Reads the image's own `tag_scores` / `tags` / `negative_tags` copies -- never the `tag` table, whose
+    subqueries Postgres can't flatten inside an OR (a per-image re-scan, ~27 s on 1.6k images).
     """
     return or_(
         *(
             and_(
-                ImageTable.id.in_(
-                    select(TagTable.target_id).where(
-                        TagTable.target_type == TagTargetType.CONTENT,
-                        TagTable.tag == tag,
-                        TagTable.score >= min_tag_score,
-                    )
-                ),
+                (_tag_score(tag) >= min_tag_score) if is_positive else (_tag_score(tag) < min_tag_score),
                 ~ImageTable.tags.has_key(tag),
                 ~ImageTable.negative_tags.has_key(tag),
             )
             for tag in tags
         )
     )
+
+
+def _tag_filters(request: BaseImageSearchParameters) -> list:
+    """Is / is not any of the filtered tags, by an analyst's label, an unlabelled model score, or either."""
+    filters = []
+    for tags, labels, is_positive in (
+        (request.tags, ImageTable.tags, True),
+        (request.negative_tags, ImageTable.negative_tags, False),
+    ):
+        if not tags:
+            continue
+        labelled = labels.has_any(array(tags))
+        if request.is_verified:
+            filters.append(labelled)
+            continue
+        predicted = _predicted_expr(tags, min_tag_score=request.min_tag_score, is_positive=is_positive)
+        filters.append(predicted if request.is_verified is False else or_(labelled, predicted))
+    return filters
 
 
 def _file_scoped_expr(datasets: list[str] | None, filetypes: list[str] | None):
@@ -101,12 +113,7 @@ def _search_filters(request: BaseImageSearchParameters) -> list:
         filters.append(ImageTable.date_taken >= request.date_from)
     if request.date_to:
         filters.append(ImageTable.date_taken <= request.date_to)
-    if request.tags:
-        filters.append(ImageTable.tags.has_any(array(request.tags)))
-    if request.negative_tags:
-        filters.append(ImageTable.negative_tags.has_any(array(request.negative_tags)))
-    if request.predicted_tags:
-        filters.append(_predicted_expr(request.predicted_tags, request.min_tag_score))
+    filters += _tag_filters(request)
     return filters
 
 
@@ -124,7 +131,7 @@ class PostgresImageRepository(ImageRepository):
 
     async def create_table(self):
         """Create the image table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(ImageTable.metadata.create_all)
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
 
@@ -145,11 +152,25 @@ class PostgresImageRepository(ImageRepository):
         result = await self.session.execute(stmt.group_by(FileTable.filetype).order_by(FileTable.filetype.collate("C")))
         return list(result.scalars().all())
 
+    async def get_tags(self, datasets: list[str] | None = None) -> list[str]:
+        """The tags images carry -- labelled either way or scored by a model -- in `datasets` (None: all), by name."""
+        scope = "AND EXISTS (SELECT 1 FROM file f WHERE f.sha256 = i.id AND f.dataset_id = ANY(:datasets))"
+        result = await self.session.execute(
+            text(
+                "SELECT t.tag FROM image i, LATERAL ("
+                "SELECT jsonb_array_elements_text(i.tags) UNION SELECT jsonb_array_elements_text(i.negative_tags) "
+                "UNION SELECT jsonb_object_keys(i.tag_scores)) AS t(tag) "
+                f'WHERE true {scope if datasets else ""} GROUP BY t.tag ORDER BY t.tag COLLATE "C"'
+            ),
+            {"datasets": datasets} if datasets else {},
+        )
+        return list(result.scalars().all())
+
     async def delete_image(self, image_id: str) -> bool:
         """Delete image content by ID (sha256) -- removes it for every file that shares it."""
         result = await self.session.execute(delete(ImageTable).where(ImageTable.id == image_id))
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def add_image(self, image: ImageCreate, file_id: str) -> Image:
         """Add image content for `file_id`.
@@ -447,9 +468,9 @@ class PostgresImageRepository(ImageRepository):
         count_query = select(func.count()).select_from(ImageTable).where(*filters)
         total_count = (await self.session.execute(count_query)).scalar_one()
 
-        # `tag_score` ranks by the first predicted tag's score, so predictions are reviewed in confidence order.
-        is_score_sort = request.sort_by == ImageSortField.TAG_SCORE and request.predicted_tags
-        sort_column = _tag_score(request.predicted_tags[0]) if is_score_sort else ImageTable.date_taken
+        # `tag_score` ranks by the first filtered tag's score, so predictions are reviewed in confidence order.
+        is_score_sort = request.sort_by == ImageSortField.TAG_SCORE and request.tags and not request.is_verified
+        sort_column = _tag_score(request.tags[0]) if is_score_sort else ImageTable.date_taken
         direction = sort_column.desc() if request.sort_order == SortOrder.DESC else sort_column.asc()
         # ImageTable.id is unique -- append it so offset pagination is
         # deterministic even when the sort key is null or shared.
@@ -464,13 +485,10 @@ class PostgresImageRepository(ImageRepository):
         result = await self.session.execute(paginated_query)
         images = [ImagePublic.model_validate(img.__dict__) for img in result.scalars().all()]
 
-        total_pages = (total_count + request.limit - 1) // request.limit
-
         return PaginatedImagesResponse(
             total=total_count,
             page=request.page,
             limit=request.limit,
-            total_pages=total_pages,
             data=images,
         )
 
@@ -539,12 +557,9 @@ class PostgresImageRepository(ImageRepository):
             for image, similarity_score in rows
         ]
 
-        total_pages = (total_count + request.limit - 1) // request.limit
-
         return PaginatedImageSimilarityResponse(
             total=total_count,
             page=request.page,
             limit=request.limit,
-            total_pages=total_pages,
             data=images,
         )

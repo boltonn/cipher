@@ -29,7 +29,7 @@ export function MakeSubUnitsDialog({ units, datasetIds, isOpen, onOpenChange, on
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="border-border bg-card sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-foreground">
+          <DialogTitle>
             Make {units.length} {units.length === 1 ? "organization a sub-unit" : "organizations sub-units"}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">

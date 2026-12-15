@@ -5,9 +5,10 @@ columns on `image`, `file`, `entity` and `event` are read copies kept in sync by
 repository, so filtering and display never pay for the provenance.
 """
 
+import re
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import ModelTagType
@@ -110,12 +111,52 @@ HAS_TEXT_TAG = "has_text"
 IDENTITY_DOCUMENT_TAG = "identity_document"
 
 
+def tag_name(name: str) -> str:
+    """A tag's stored form: lower case, words joined by underscores ("Boarding Pass" -> "boarding_pass")."""
+    return re.sub(r"[\W_]+", "_", name.strip().lower()).strip("_")
+
+
 class TagDefinitionCreate(BaseModel):
     """A new tag for the shared vocabulary: its name and what it means."""
 
-    name: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=64, description="Stored lower case with underscores")
     target_type: TagTargetType
     description: str = Field(min_length=1, max_length=500)
+    icon: str | None = Field(
+        default=None, max_length=32, description="Icon name (lucide, kebab-case) shown with the tag"
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _stored_name(cls, name: str) -> str:
+        if not (stored := tag_name(name)):
+            raise ValueError("a tag name needs a letter or digit")
+        return stored
+
+
+class TagSimilarRequest(BaseModel):
+    """A tag being written, to find existing tags that mean the same."""
+
+    target_type: TagTargetType
+    name: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=500)
+
+
+class TagSimilar(BaseModel):
+    """An existing described tag close in meaning to one being written."""
+
+    name: str
+    description: str
+    icon: str | None = Field(default=None)
+    score: float = Field(description="Cosine similarity of name + description, 0-1")
+
+
+class TagDefinitionUpdate(BaseModel):
+    """Change how a described tag is shown."""
+
+    name: str = Field(min_length=1, max_length=64)
+    target_type: TagTargetType
+    icon: str | None = Field(default=None, max_length=32, description="Icon name; null clears it")
 
 
 class TagDefinition(BaseModel):
@@ -124,6 +165,7 @@ class TagDefinition(BaseModel):
     name: str
     target_type: TagTargetType
     description: str | None = Field(default=None, description="What the tag means; null for an undescribed tag")
+    icon: str | None = Field(default=None, description="Icon name (lucide, kebab-case) shown with the tag")
     step: EnrichmentType | None = Field(default=None, description="The step a user's label queues for the content")
     is_built_in: bool = Field(default=False, description="Defined in code (models write it or a step reads it)")
     count: int = Field(default=0, description="Targets tagged or scored with it")
@@ -144,6 +186,7 @@ BUILT_IN_TAGS: tuple[TagDefinition, ...] = (
         target_type=TagTargetType.CONTENT,
         description="A passport, national ID card, driving licence, visa or residence permit. "
         "Labelling a file queues identity document reading for it.",
+        icon="id-card",
         step=EnrichmentType.IDENTITY_DOCUMENT,
         is_built_in=True,
     ),
@@ -151,12 +194,14 @@ BUILT_IN_TAGS: tuple[TagDefinition, ...] = (
         name=HAS_TEXT_TAG,
         target_type=TagTargetType.CONTENT,
         description="An image with text worth reading by OCR.",
+        icon="scan-text",
         is_built_in=True,
     ),
     TagDefinition(
         name=EVENT_FILE_TAG,
         target_type=TagTargetType.CONTENT,
         description="Text about an event someone takes part in (a meeting, trip, booking, gathering).",
+        icon="calendar-days",
         is_built_in=True,
     ),
 )

@@ -38,6 +38,7 @@ from pyarchive.schemas import (
     ArchiveProgress,
     ExtractedMember,
     MemberSkipReason,
+    MissingDependencyError,
     SandboxUnavailableError,
 )
 
@@ -76,10 +77,16 @@ class _Listed:
 
 def _jailed(binary: Path, args: list[str], archive: Path, scratch: Path, limits: ArchiveLimits) -> subprocess.Popen:
     """Start `7zz <args>` in the jail (or bare, with the sandbox off); checks (and logs) which layers applied."""
-    pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "cwd": scratch}
     if limits.sandbox == ArchiveSandbox.OFF:
         _warn_once(("off",), "7-Zip runs without its sandbox (--sandbox off): no network block or file access limits")
-        return subprocess.Popen([str(binary), *args], env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}, **pipes)  # noqa: S603
+        return subprocess.Popen(  # noqa: S603
+            [str(binary), *args],
+            env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=scratch,
+        )
     report_read, report_write = os.pipe()
     command = jail.jail_command(
         [str(binary), *args],
@@ -90,7 +97,14 @@ def _jailed(binary: Path, args: list[str], archive: Path, scratch: Path, limits:
         max_memory_bytes=limits.max_memory_bytes,
         report_fd=report_write,
     )
-    process = subprocess.Popen(command, pass_fds=(report_write,), **pipes)  # noqa: S603 -- fixed argv, no shell
+    process = subprocess.Popen(  # noqa: S603 -- fixed argv, no shell
+        command,
+        pass_fds=(report_write,),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=scratch,
+    )
     os.close(report_write)
     with os.fdopen(report_read) as report:
         outcome = report.read()
@@ -251,6 +265,8 @@ def iter_sevenzip(
         ArchiveEncryptedError / ArchiveCorruptError / ArchiveLimitError / SandboxUnavailableError
     """
     binary, path = binary or find_sevenzip(), path.resolve()  # the jail runs in the scratch dir
+    if binary is None:
+        raise MissingDependencyError("7z / rar / iso / cab archives need 7-Zip: install `7zz` (or set SEVENZIP_PATH)")
     scratch = Path(mkdtemp(prefix="7zz-", dir=store.scratch_dir))
     try:
         listed, opened_with = list_members(binary, path, scratch, limits, passwords)
@@ -282,7 +298,9 @@ def iter_sevenzip(
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _member(entry: _Listed, member_path: str, **fields: object) -> ExtractedMember:
+def _member(
+    entry: _Listed, member_path: str, *, skip_reason: MemberSkipReason | None = None, error: str | None = None
+) -> ExtractedMember:
     return ExtractedMember(
         member_path=member_path,
         filename=PurePosixPath(member_path).name,
@@ -290,7 +308,8 @@ def _member(entry: _Listed, member_path: str, **fields: object) -> ExtractedMemb
         is_encrypted=entry.is_encrypted,
         date_last_updated=entry.modified,
         date_created=entry.created,
-        **fields,
+        skip_reason=skip_reason,
+        error=error,
     )
 
 
@@ -380,8 +399,11 @@ class _Run:
                 raise tripped
             return self.done(member)
 
+        stdout = process.stdout
+        if stdout is None:
+            raise RuntimeError("7-Zip started without a stdout pipe")
         try:
-            for raw_line in process.stdout:
+            for raw_line in stdout:
                 line = raw_line.decode("utf-8", errors="replace").rstrip("\n")
                 if line[:2] in ("- ", "T "):
                     if (member := settle()) is not None:

@@ -4,6 +4,7 @@ import type { OrganizationTree, OrganizationTreeNode } from "@/features/organiza
 import { cn } from "@/lib/utils";
 import { BadgeCheck, ChevronDown, ChevronRight, Users } from "lucide-react";
 import { useState } from "react";
+import { TagChips } from "@/features/tags/components/tag-chips";
 
 /** Above this many units, start with everything below the second level folded. */
 const FOLD_ABOVE = 30;
@@ -175,13 +176,17 @@ function UnitCard({
           </span>
           {node.entity.isVerified && <BadgeCheck size={12} className="shrink-0 text-primary" />}
         </span>
-        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground first-letter:uppercase">
-          {node.suggestionId ? (
-            <span className="normal-case text-annotation">suggested · review below</span>
-          ) : (
-            node.tags.join(", ") || "organization"
-          )}
-        </span>
+        {node.suggestionId || !node.tags.length ? (
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground first-letter:uppercase">
+            {node.suggestionId ? (
+              <span className="normal-case text-annotation">suggested · review below</span>
+            ) : (
+              "organization"
+            )}
+          </span>
+        ) : (
+          <TagChips tags={node.tags} targetType="entity" max={2} wrap={false} className="mt-1" />
+        )}
         <span className="mt-1.5 flex items-center gap-1 text-[11px] tabular-nums text-muted-foreground">
           <Users size={11} className="shrink-0" />
           <span className="text-foreground">{node.memberCount}</span>

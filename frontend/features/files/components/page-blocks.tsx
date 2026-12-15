@@ -200,7 +200,7 @@ export function PageBlockDialog({
     >
       <DialogContent className="border-border bg-card sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle className="text-sm">
+          <DialogTitle>
             {block?.label.replace("-", " ")} · page {block?.page}
           </DialogTitle>
           <DialogDescription className="text-xs">

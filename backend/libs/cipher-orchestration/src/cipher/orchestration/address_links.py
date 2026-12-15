@@ -4,7 +4,7 @@ Runs in `resolve-entities`' links step, after identity documents meet their hold
 
 1. **Address places.** Each address mention (`location` / `address`) that parses (`cipher.places.address`)
    resolves to one address location of the dataset: readings of one address (`12 Quillfield Rd`,
-   `12 QUILLFIELD RO DOVER, DE`) share it (`same_address`). An address location has no coordinates.
+   `12 QUILLFIELD RO THISTLEBURY, DE`) share it (`same_address`). An address location has no coordinates.
 2. **Addresses on identity documents** are the holder's: a `lives_at` edge, dated by the document's issue
    date (they lived there then). An analyst can set when they moved in and out on the edge.
 3. **Addresses printed under a name** (a letter's address block, an envelope) are suggested: a `lives_at`

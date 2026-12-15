@@ -1,13 +1,14 @@
-"""Both backends of each read repository return identical results on the same data.
+"""Postgres and Elasticsearch return identical results for every read repository on the same data.
 
-Needs live Postgres and Elasticsearch: `CIPHER_READ_MODEL_CONTRACT=1 uv run pytest api/tests/test_read_model_contract.py`.
-Syncs the read-model indices first, then compares every exact-result method on the largest dataset.
+Runs against the dev Postgres and Elasticsearch from `.env`, and skips when Elasticsearch isn't configured or
+reachable. Copies Postgres into Elasticsearch first (slow), then compares every exact-result method on the dataset
+with the most mentions.
 Name search is compared by overlap only: Elasticsearch ranks across scripts, Postgres by trigram.
 See docs/datastores.md.
 """
 
-import os
 from datetime import timedelta
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -22,14 +23,18 @@ from cipher.schemas.graph.mention import MentionSearchParameters
 from cipher.schemas.ingestion.file import FileBrowserRequest, FileInstanceSortField
 
 pytestmark = [
-    pytest.mark.skipif(not os.environ.get("CIPHER_READ_MODEL_CONTRACT"), reason="needs live Postgres + Elasticsearch"),
     pytest.mark.asyncio(loop_scope="module"),
 ]
 
 
+def _cases(*cases: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+    """Keyword-argument cases for one search, typed so they splat into any request model."""
+    return cases
+
+
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def backends():
-    from cipher.api.deps.postgres import get_session
+    from cipher.api.deps.connections import get_session
     from cipher.api.settings import Settings
     from cipher.datastores.elasticsearch.client import get_async_client
     from cipher.datastores.elasticsearch.projections import PROJECTIONS
@@ -87,7 +92,12 @@ async def backends():
     from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
     from cipher.datastores.postgres.repositories.user import PostgresUserRepository
 
-    async with get_async_client(Settings().elasticsearch) as client, get_session() as session:
+    elasticsearch = Settings().elasticsearch
+    if elasticsearch is None:
+        pytest.skip("no ELASTICSEARCH__* settings")
+    async with get_async_client(elasticsearch) as client, get_session() as session:
+        if not await client.ping():
+            pytest.skip("Elasticsearch is not reachable")
         for projection in PROJECTIONS.values():
             await sync(session, client, projection, reconcile=True)
         await client.indices.refresh(index="cipher-*")
@@ -199,11 +209,13 @@ async def test_entities(backends):
         if sort_by == EntitySortField.RELEVANCE:
             continue
         order = SortOrder.ASC if sort_by == EntitySortField.DISPLAY_NAME else SortOrder.DESC
-        for extra in (
+        for extra in _cases(
             {},
             {"exclude_source_tags": ["promotions", "spam"]},
             {"provisional": True},
             {"entity_type": "organization"},
+            {"tags": ["vendor"]},
+            {"negative_tags": ["vendor"]},
             {"entity_type": "organization", "is_top_level": True},
             {"entity_type": "organization", "is_top_level": False},
         ):
@@ -226,7 +238,7 @@ async def test_entities(backends):
     assert sorted(await postgres.owned_selectors(owners), key=key) == sorted(
         await elasticsearch.owned_selectors(owners), key=key
     )
-    named = await _named_dataset(session)
+    named = await _busiest_dataset(session)
     surname = (await _top_person_name(session, named)).split()[-1]
     found = {r.id for r in await postgres.search_by_name(dataset_id=named, query=surname, limit=10)}
     assert (
@@ -243,7 +255,7 @@ async def test_mentions(backends):
     )
     (mention_id,) = await _one(session, "SELECT id FROM mention LIMIT 1")
     await _same(pair, "get_mention", mention_id=mention_id)
-    for params in (
+    for params in _cases(
         {"entity_id": top},
         {"dataset_ids": [dataset_id], "resolved": False, "entity_attribute": "name"},
         {"dataset_ids": [dataset_id], "provenance": "email_header"},
@@ -252,7 +264,9 @@ async def test_mentions(backends):
     for page in (1, 3):
         await _same(pair, "entity_sources", entity_id=top, dataset_ids=[dataset_id], page=page, limit=20)
     surname = (await _top_person_name(session, dataset_id)).split()[-1]
-    for params in ({}, {"exclude_source_tags": ["promotions", "spam"]}, {"has_resolution": True}, {"query": surname}):
+    for params in _cases(
+        {}, {"exclude_source_tags": ["promotions", "spam"]}, {"has_resolution": True}, {"query": surname}
+    ):
         await _same(pair, "unresolved_name_group_page", dataset_ids=[dataset_id], limit=25, **params)
     await _same(pair, "names_for_entity", entity_id=top)
     names = [
@@ -281,11 +295,11 @@ async def test_entity_matches(backends):
         session,
         "SELECT dataset_id, normalized_value FROM entity_match WHERE mention_id IS NULL AND normalized_value IS NOT NULL LIMIT 1",
     )
-    for params in ({}, {"status": None, "sort_by": "date_created"}):
+    for params in _cases({}, {"status": None, "sort_by": "date_created"}):
         await _same(
             pair, "list_matches", request=EntityMatchSearchParameters(dataset_ids=[dataset_id], limit=30, **params)
         )
-    for params in ({}, {"include_provisional_entities": True}):
+    for params in _cases({}, {"include_provisional_entities": True}):
         await _same(
             pair, "list_match_groups", request=EntityMatchSearchParameters(dataset_ids=[dataset_id], limit=15, **params)
         )
@@ -310,7 +324,7 @@ async def test_relationships(backends):
     (top,) = await _one(
         session, "SELECT src_entity_id FROM entity_relationship GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
     )
-    for params in ({"entity_id": top}, {"dataset_id": dataset_id, "relationship_type": "emailed"}):
+    for params in _cases({"entity_id": top}, {"dataset_id": dataset_id, "relationship_type": "emailed"}):
         await _same(pair, "list_relationships", request=RelationshipSearchParameters(limit=40, **params))
 
 
@@ -333,7 +347,9 @@ async def test_files(backends):
     listing = await pair[0].folder_summary(dataset_ids=[dataset_id], path=root)
     deeper = listing.folders[0].path if listing.folders else root
     await _same(pair, "folder_summary", dataset_ids=[dataset_id], path=deeper)
-    for params in ({}, {"name": "re_"}, {"filetype_groups": ["email"], "filetypes": ["EML"]}, {"path_prefix": deeper}):
+    for params in _cases(
+        {}, {"name": "re_"}, {"filetype_groups": ["email"], "filetypes": ["EML"]}, {"path_prefix": deeper}
+    ):
         await _same(pair, "find_files", dataset_ids=[dataset_id], limit=30, **params)
     for path in (None, root, deeper):
         for sort_by in FileInstanceSortField:
@@ -392,7 +408,11 @@ async def test_extracted_text(backends):
 
 
 async def test_images(backends):
-    from cipher.schemas.content.image import BaseImageSearchParameters, ImageSimilaritySearchRequest, ImageSortField
+    from cipher.schemas.content.image import (
+        BaseImageSearchParameters,
+        ImageSimilaritySearchRequest,
+        ImageSortField,
+    )
 
     session, pair = backends["session"], backends["image"]
     (dataset_id,) = await _one(
@@ -416,13 +436,28 @@ async def test_images(backends):
         ("capture_months", {"datasets": [dataset_id]}),
     ):
         await _same(pair, method, **kwargs)
-    searches = [{}, {"datasets": [dataset_id], "filetypes": ["jpg", "JPEG"]}, {"sort_order": "asc", "page": 2}]
+    searches: list[dict[str, Any]] = [
+        {},
+        {"datasets": [dataset_id], "filetypes": ["jpg", "JPEG"]},
+        {"sort_order": "asc", "page": 2},
+    ]
     if tagged:
-        searches.append({"predicted_tags": [tagged.tag], "min_tag_score": 0.2, "sort_by": ImageSortField.TAG_SCORE})
+        for is_verified in (None, True, False):
+            searches.append(
+                {
+                    "tags": [tagged.tag],
+                    "is_verified": is_verified,
+                    "min_tag_score": 0.2,
+                    "sort_by": ImageSortField.TAG_SCORE,
+                }
+            )
+        searches.append({"negative_tags": [tagged.tag], "min_tag_score": 0.2})
+    await _same(pair, "get_tags")
+    await _same(pair, "get_tags", datasets=[dataset_id])
     for params in searches:
         await _same(pair, "search_images", request=BaseImageSearchParameters(limit=30, **params))
     embedding = await pair[0].get_embedding_by_image_id(image_id)
-    for params in ({}, {"min_similarity": 0.6}, {"datasets": [dataset_id], "sort_by": ImageSortField.DATE_TAKEN}):
+    for params in _cases({}, {"min_similarity": 0.6}, {"datasets": [dataset_id], "sort_by": ImageSortField.DATE_TAKEN}):
         request = ImageSimilaritySearchRequest(embedding=embedding, limit=25, **params)
         if request.sort_by == ImageSortField.SIMILARITY:
             await _neighbours(pair, "search_similar_images", request=request)
@@ -450,7 +485,7 @@ async def test_faces_and_persons(backends):
     await _same(faces, "get_face_uri", face_id=face_id)
     await _same(faces, "get_image_ids", face_ids=[face_id, "missing"])
     await _same(faces, "get_representative_faces", person_id=person_id)
-    for params in (
+    for params in _cases(
         {},
         {"datasets": [dataset_id], "sort_by": FaceSortField.DATE_CREATED},
         {"unassigned_only": True, "min_size": 40, "min_quality": 0.3},
@@ -459,18 +494,18 @@ async def test_faces_and_persons(backends):
         {"image_id": image_id},
     ):
         await _same(faces, "search_faces", request=BaseFaceSearchParameters(limit=40, **params))
-    for params in ({}, {"min_similarity": 0.4}, {"unassigned_only": True}):
+    for params in _cases({}, {"min_similarity": 0.4}, {"unassigned_only": True}):
         await _neighbours(
             faces, "search_similar_faces", request=FaceIdKnnSearchRequest(face_id=face_id, limit=30, **params)
         )
     matches = backends["face_match"]
     (match_id,) = await _one(session, "SELECT id FROM face_match LIMIT 1")
     await _same(matches, "get_match_by_id", match_id=match_id)
-    for params in ({}, {"status": "pending"}, {"person_id": person_id, "sort_by": "date_created"}):
+    for params in _cases({}, {"status": "pending"}, {"person_id": person_id, "sort_by": "date_created"}):
         await _same(matches, "list_matches", request=FaceMatchSearchParameters(limit=30, **params))
     persons = backends["person"]
     await _same(persons, "get_person_by_id", person_id=person_id)
-    for params in ({}, {"query": "a"}, {"unnamed": True}, {"unnamed": False, "sort_by": PersonSortField.NAME}):
+    for params in _cases({}, {"query": "a"}, {"unnamed": True}, {"unnamed": False, "sort_by": PersonSortField.NAME}):
         await _same(persons, "search_persons", request=PersonSearchParameters(limit=30, **params))
     await _close(persons, "suggest_merge_candidates", person_id=person_id, min_similarity=0.2, limit=8)
 
@@ -483,7 +518,7 @@ async def test_relationship_review(backends):
     candidate = await _one(session, "SELECT id, src_entity_id, dataset_id FROM entity_relationship_candidate LIMIT 1")
     if candidate:
         await _same(candidates, "get_by_id", candidate_id=candidate.id)
-        for params in (
+        for params in _cases(
             {},
             {"entity_id": candidate.src_entity_id},
             {"dataset_id": candidate.dataset_id, "status": "pending"},
@@ -501,7 +536,7 @@ async def test_relationship_review(backends):
     await _same(relations, "list_for_file", file_id=file_id)
     await _same(relations, "get_view", relation_id=relation_id)
     await _same(relations, "get_email_signature", file_id=file_id)
-    for params in ({}, {"is_pending": True}, {"query": "inc"}, {"page": 2}):
+    for params in _cases({}, {"is_pending": True}, {"query": "inc"}, {"page": 2}):
         await _same(relations, "list_email_signatures", params=EmailSignatureSearchParameters(limit=20, **params))
     edge = await _one(
         session,
@@ -560,7 +595,7 @@ async def test_events(backends):
     )
     for method in ("get_event", "get_event_with_links", "list_participants", "list_places"):
         await _same(pair, method, event_id=event_id)
-    searches = [
+    searches: list[dict[str, Any]] = [
         {},
         {"dataset_ids": [dataset_id], "sort_by": EventSortField.TITLE, "sort_order": "asc"},
         {"sort_by": EventSortField.EVENT_TYPE, "page": 2},
@@ -588,7 +623,7 @@ async def test_locations(backends):
     (location_id,) = await _one(session, "SELECT id FROM location LIMIT 1")
     await _same(pair, "get_location", location_id=location_id)
     await _same(pair, "get_categories")
-    for params in ({}, {"bbox": (-125.0, 24.0, -66.0, 50.0)}, {"limit": 50, "page": 2}):
+    for params in _cases({}, {"bbox": (-125.0, 24.0, -66.0, 50.0)}, {"limit": 50, "page": 2}):
         await _same(pair, "query_locations", query=LocationQuery(**params))
     files = [
         r[0]
@@ -707,9 +742,9 @@ async def test_global_search(backends):
         await _same(pair, "places_by_name", query=query)
 
 
-async def _named_dataset(session) -> str:
-    name = os.environ.get("CIPHER_READ_MODEL_DATASET", "rag")
-    (dataset_id,) = await _one(session, f"SELECT id FROM dataset WHERE name = '{name}'")
+async def _busiest_dataset(session) -> str:
+    """The dataset with the most mentions -- the one every comparison runs on."""
+    (dataset_id,) = await _one(session, "SELECT dataset_id FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
     return dataset_id
 
 
@@ -729,7 +764,7 @@ async def test_entity_dossier_and_organizations(backends):
     from cipher.schemas.graph.organization import OrganizationPeopleParameters, OrganizationPeopleSortField
 
     session, pair = backends["session"], backends["entity"]
-    dataset_id = await _named_dataset(session)
+    dataset_id = await _busiest_dataset(session)
     ids = (
         (
             await session.execute(
@@ -785,7 +820,7 @@ async def test_mention_evidence_and_email_counts(backends):
     from cipher.schemas.content.email import EmailCountGroupBy, EmailCountRequest
 
     session, pair = backends["session"], backends["mention"]
-    dataset_id = await _named_dataset(session)
+    dataset_id = await _busiest_dataset(session)
     selectors = (
         (
             await session.execute(
@@ -807,7 +842,7 @@ async def test_mention_evidence_and_email_counts(backends):
         f"SELECT m.entity_id FROM mention m JOIN entity e ON e.id = m.entity_id WHERE m.dataset_id = '{dataset_id}' "
         "AND m.field_path LIKE 'header.from%' AND e.entity_type = 'PERSON' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
     )
-    for extra in ({}, {"sent_from": [sender]}, {"sent_to": [sender], "date_from": date(2015, 1, 1)}):
+    for extra in _cases({}, {"sent_from": [sender]}, {"sent_to": [sender], "date_from": date(2015, 1, 1)}):
         for group_by in EmailCountGroupBy:
             request = EmailCountRequest(dataset_ids=[dataset_id], group_by=group_by, limit=15, **extra)
             await _same(pair, "count_emails", request=request)
@@ -821,13 +856,13 @@ async def test_chunk_filters(backends):
     session = backends["session"]
     postgres = PostgresChunkRetrievalRepository(session=session)
     elasticsearch = ElasticsearchChunkRetrievalRepository(client=backends["client"])
-    dataset_id = await _named_dataset(session)
+    dataset_id = await _busiest_dataset(session)
     (entity_id,) = await _one(
         session,
         f"SELECT entity_id FROM mention WHERE dataset_id = '{dataset_id}' AND chunk_id IS NOT NULL "
         "AND entity_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
     )
-    for filters in (
+    for filters in _cases(
         {},
         {"entity_ids": [entity_id]},
         {"entity_types": ["person"]},

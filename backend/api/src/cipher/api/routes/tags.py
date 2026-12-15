@@ -2,6 +2,8 @@
 
 from typing import Annotated
 
+import numpy as np
+from clir.api.deps import TextEmbeddingModelDep
 from fastapi import APIRouter, Query
 
 from cipher.api.deps.access import DatasetAccessDep, require_content_access
@@ -14,14 +16,24 @@ from cipher.api.deps.postgres import FileDatastoreDep, TagDatastoreDep
 from cipher.schemas.interaction.tag import (
     TagDefinition,
     TagDefinitionCreate,
+    TagDefinitionUpdate,
     TagLabelAuthorsRequest,
     TagPublic,
+    TagSimilar,
+    TagSimilarRequest,
     TagStats,
     TagStepStatus,
     TagTargetType,
 )
 
 router = APIRouter(prefix="/tags", tags=["tags"])
+
+SIMILAR_TAG_SCORE = 0.5
+_tag_vectors: dict[str, np.ndarray] = {}
+
+
+def _tag_text(name: str, description: str) -> str:
+    return f"{name.replace('_', ' ')}: {description}".strip(": ")
 
 
 @router.get(
@@ -79,6 +91,39 @@ async def create_tag_definition(
 ) -> TagDefinition:
     """409 when a tag of that name (ignoring case) already exists for the target kind."""
     return await datastore.define(body, user_id=user.id)
+
+
+@router.post(
+    "/definitions/similar",
+    summary="Described tags that mean about the same as one being written",
+    response_model=list[TagSimilar],
+    response_model_by_alias=True,
+)
+async def similar_tag_definitions(
+    body: TagSimilarRequest, model: TextEmbeddingModelDep, datastore: TagDatastoreDep
+) -> list[TagSimilar]:
+    """Compares name + description with every described tag of the kind (vectors cached per text); best first."""
+    described = [d for d in await datastore.definitions(target_type=body.target_type) if d.description]
+    texts = [_tag_text(d.name, d.description or "") for d in described]
+    missing = [
+        text for text in dict.fromkeys([_tag_text(body.name, body.description), *texts]) if text not in _tag_vectors
+    ]
+    for text, vector in zip(missing, await model.encode_passages(missing), strict=True):
+        _tag_vectors[text] = np.asarray(vector) / np.linalg.norm(vector)
+    query = _tag_vectors[_tag_text(body.name, body.description)]
+    scored = [
+        TagSimilar(
+            name=d.name, description=d.description or "", icon=d.icon, score=round(float(query @ _tag_vectors[text]), 3)
+        )
+        for d, text in zip(described, texts, strict=True)
+    ]
+    return sorted((s for s in scored if s.score >= SIMILAR_TAG_SCORE), key=lambda s: -s.score)[:5]
+
+
+@router.patch("/definitions", summary="Change how a described tag is shown (its icon)", status_code=204)
+async def update_tag_definition(body: TagDefinitionUpdate, _user: CurrentUserDep, datastore: TagDatastoreDep) -> None:
+    """404 for built-in tags (their icons live in code) and names nobody described."""
+    await datastore.update_definition(body)
 
 
 @router.get(

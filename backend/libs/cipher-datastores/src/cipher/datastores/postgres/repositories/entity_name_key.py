@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.tables.entity import EntityTable, resolvable_in
 from cipher.datastores.postgres.tables.entity_name_key import EntityNameKeyTable
+from cipher.datastores.postgres.utils import affected_rows
 from cipher.names import entity_keys
 from cipher.schemas.graph.ontology import EntityType
 
@@ -121,6 +122,9 @@ class PostgresEntityNameKeyRepository:
         """
         if not keys:
             return []
+        if dataset_id is None and not cross_dataset:
+            raise ValueError("Blocking candidates need a dataset_id unless cross_dataset")
+        scope = None if cross_dataset else dataset_id
         pairs = list(keys)
         ek = EntityNameKeyTable
         key_pair = tuple_(ek.key_type, ek.key)
@@ -133,8 +137,8 @@ class PostgresEntityNameKeyRepository:
         )
 
         where = [key_pair.in_(pairs), key_pair.not_in(hot)]
-        if not cross_dataset:
-            where.append(resolvable_in(dataset_id))
+        if scope is not None:
+            where.append(resolvable_in(scope))
         if entity_type is not None:
             where.append(EntityTable.entity_type == entity_type)
         if exclude_entity_id is not None:
@@ -159,4 +163,4 @@ class PostgresEntityNameKeyRepository:
         """Drop every key row (used by `cipher rekey --name-keys --purge-name-keys`)."""
         result = await self.session.execute(delete(EntityNameKeyTable))
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)

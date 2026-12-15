@@ -210,8 +210,10 @@ class Gazetteer:
             start = part.start() + part.group().find(core)
             end = start + len(core)
             place = self.resolve(core, before=address[:start], after=address[end:])
-            rank = _SPECIFICITY.get(place.kind.value, 3) if place else None
-            if place and (best is None or rank < best[0]):
+            if place is None:
+                continue
+            rank = _SPECIFICITY.get(place.kind.value, 3)
+            if best is None or rank < best[0]:
                 best = (rank, place, start, end)
         return best[1:] if best else None
 

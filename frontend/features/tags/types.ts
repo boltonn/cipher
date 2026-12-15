@@ -47,13 +47,15 @@ export interface Tag extends TagTarget {
 }
 
 /** How a tag filter matches: labelled this, labelled not this, or a model prediction nobody labelled yet. */
-export type TagFilterState = "positive" | "negative" | "predicted";
+/** Whether a filtered tag must apply (`positive`) or must not (`negative`). */
+export type TagFilterState = "positive" | "negative";
 
 /** Tag filters split by state -- the same fields the backend search params take. */
 export interface TagFilterValue {
   tags?: string[];
   negativeTags?: string[];
-  predictedTags?: string[];
+  /** true: an analyst labelled it; false: only a model scored it; omitted: either. */
+  isVerified?: boolean;
 }
 
 /** A tag in the vocabulary of one kind of target (`TagDefinition`). */
@@ -62,6 +64,8 @@ export interface TagDefinition {
   targetType: TagTargetType;
   /** What the tag means; null for a name in use that nobody described. */
   description: string | null;
+  /** Icon name (lucide, kebab-case) shown with the tag; null for none. */
+  icon: string | null;
   /** The step an analyst's label queues for the content (e.g. `identityDocument`). */
   step: string | null;
   /** Defined in code: models write it or a step reads it. */
@@ -74,6 +78,14 @@ export interface TagDefinitionCreate {
   name: string;
   targetType: TagTargetType;
   description: string;
+  icon?: string | null;
+}
+
+/** Change how a described tag is shown (`TagDefinitionUpdate`). */
+export interface TagDefinitionUpdate {
+  name: string;
+  targetType: TagTargetType;
+  icon: string | null;
 }
 
 /** Where a tag's step stands on one piece of content (`TagStepStatus`). */
@@ -84,4 +96,19 @@ export interface TagStepStatus {
   pending: number;
   /** Copies where the step already found something (nothing to queue). */
   found: number;
+}
+
+export interface TagSimilarRequest {
+  targetType: TagTargetType;
+  name: string;
+  description: string;
+}
+
+/** An existing described tag close in meaning to one being written. */
+export interface TagSimilar {
+  name: string;
+  description: string;
+  icon: string | null;
+  /** Cosine similarity of name + description, 0-1. */
+  score: number;
 }

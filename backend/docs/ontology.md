@@ -39,7 +39,8 @@ Dell                            #company
 ```
 
 **Groups** (`GroupKind`): `mailing_list`, `distribution_list`, `shared_mailbox`, `chat_group`,
-`broadcast_channel`, `analyst_set`. A group is found in the data or saved by an analyst; it is not a
+`broadcast_channel`, `analyst_set`, `club` (a rec sports team, cooking club, book group). A group may have
+addresses or handles of its own, or none. It is found in the data or saved by an analyst; it is not a
 **name group** (resolution) or a **community** (model output).
 
 **Locations** come from `source` = `name_mention` (a place name located by the gazetteer),
@@ -82,8 +83,8 @@ Patterns, checksums and cue words live in `analytics/pyselectors`.
 | Type | Direction (inverse) | Source → destination | Meaning |
 |---|---|---|---|
 | `has_selector` | directed (`selector_of`) | person, organization, group, vehicle → selector | uses this identifier; a group is reached at it; a vehicle carries this plate. Shared selectors are resolution evidence |
-| `member_of` | directed (`has_member`) | person → organization, group | belongs to |
-| `employed_by` | directed (`employs`) | person → organization | `attributes.role` = title |
+| `member_of` | directed (`has_member`) | person → organization, group | belongs to, not necessarily works for: club, association, board, loyalty program, list posting; also a contact card's company with no proof of employment |
+| `employed_by` | directed (`employs`) | person → organization | works for (email signature, staff list); `attributes.role` = title |
 | `sub_org_of` | directed (`has_sub_org`) | organization → organization | a unit under its parent; at most one per organization |
 | `located_in` | directed (`location_of`) | person, organization, location → location | at or within a place |
 | `lives_at` | directed (`home_of`) | person → location | a home address: on the person's identity document (edge), or printed under their name in a letter (suggestion, `address_block`) |
@@ -95,7 +96,7 @@ Patterns, checksums and cue words live in `analytics/pyselectors`.
 | `paid` | directed (`paid_by`) | selector → selector | `weight` = payments |
 | `family_of` | symmetric | person ↔ person | `attributes.role` from the source's side (parent, sibling, spouse) |
 | `appears_in_photo_with` | symmetric | person ↔ person | shared photos; not walked by default |
-| `co_mention_of` | symmetric | any ↔ any | same chunk; reserved, no producer yet; not walked by default |
+| `co_mention_of` | symmetric | any ↔ any | same piece of text, optionally within a set distance; off by default in traversal (too many edges); no producer yet |
 | `participant_in` | directed | person, organization → event | read from `event_participant`, never stored; only to events added to the graph |
 
 **Communication is between selectors**, so it exists before anyone is resolved and never needs

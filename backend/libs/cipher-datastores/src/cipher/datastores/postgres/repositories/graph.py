@@ -16,7 +16,7 @@ from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
-from cipher.datastores.postgres.utils import any_of
+from cipher.datastores.postgres.utils import affected_rows, any_of, engine_of
 from cipher.names import is_role_address
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas._base.review import ReviewStatus
@@ -129,7 +129,7 @@ class PostgresGraphRepository(GraphRepository):
 
     async def create_table(self):
         """Create the entity_relationship table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(EntityRelationshipTable.metadata.create_all)
 
     async def upsert_relationship(
@@ -189,7 +189,7 @@ class PostgresGraphRepository(GraphRepository):
             )
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def list_relationships(self, request: RelationshipSearchParameters) -> PaginatedRelationshipsResponse:
         """List confirmed edges, optionally filtered to those touching one entity."""
@@ -301,7 +301,7 @@ class PostgresGraphRepository(GraphRepository):
             delete(EntityRelationshipTable).where(EntityRelationshipTable.id == relationship_id)
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def neighbors(
         self,
@@ -399,7 +399,7 @@ class PostgresGraphRepository(GraphRepository):
                 any_of(SelectorTable.entity_id, entity_ids)
             )
         )
-        return dict(rows.all())
+        return dict(rows.tuples().all())
 
     async def _sole_selector_counts(self, entity_ids: set[str]) -> dict[str, int]:
         """Actor -> how many selectors only it owns (what consolidation folds into it)."""
@@ -419,7 +419,7 @@ class PostgresGraphRepository(GraphRepository):
             )
             .group_by(EntityRelationshipTable.src_entity_id)
         )
-        return dict(rows.all())
+        return dict(rows.tuples().all())
 
     async def _role_address_ids(self, entity_ids: set[str]) -> set[str]:
         rows = await self.session.execute(
@@ -695,6 +695,7 @@ class PostgresGraphRepository(GraphRepository):
                 date_updated=participant.date_created,
             )
             for participant, event in (await self.session.execute(stmt)).tuples().all()
+            if participant.entity_id is not None
         ]
 
     async def _graph_nodes(self, node_ids: set[str]) -> list[GraphNode]:
@@ -713,7 +714,7 @@ class PostgresGraphRepository(GraphRepository):
             delete(EntityRelationshipTable).where(EntityRelationshipTable.dataset_id == dataset_id)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def plan_header_selector_links(
         self, dataset_id: str, *, entity_ids: list[str] | None = None

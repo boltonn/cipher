@@ -5,7 +5,7 @@ import gc
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresImageRepository,
     PostgresLocationRepository,
 )
+from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.exif_location import exif_location_create
 from cipher.orchestration.image_heads import DEFAULT_MIN_STORED_SCORE, write_head_scores
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
@@ -39,7 +40,7 @@ def _sync_prepare_image(uri: str, preprocessor, min_image_side: int):
         img = Image.open(BytesIO(img_bytes)).convert("RGB")
         if is_below_min_side(img, min_image_side):
             return None
-        meta = {"width": img.width, "height": img.height}
+        meta: dict[str, Any] = {"width": img.width, "height": img.height}
         exif_meta = ImageMetadataExtractor.extract_metadata(img)
         if exif_meta:
             meta |= exif_meta
@@ -91,7 +92,7 @@ async def _producer(
         results = await asyncio.gather(*tasks)
 
         tensor_list, metadata_list, items = [], [], []
-        failed: dict[str, str | Exception] = {}
+        failed: dict[str, str | BaseException] = {}
         skipped: list[str] = []
         for item, res in zip(batch, results, strict=True):
             if res is None:
@@ -220,7 +221,7 @@ async def embed_images(
     # _producer and _consumer run concurrently via gather, so each needs its
     # own AsyncSession -- a single session isn't safe for concurrent use and
     # will corrupt its transaction state under interleaved commits/queries.
-    engine = session.bind
+    engine = engine_of(session)
     async with AsyncSession(engine, expire_on_commit=False) as producer_session:  # noqa: SIM117
         async with AsyncSession(engine, expire_on_commit=False) as consumer_session:
             await asyncio.gather(

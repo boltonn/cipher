@@ -25,7 +25,7 @@ export function DatasetSelect({
       onChange={onChange}
       placeholder={placeholder}
       className="w-52"
-      triggerClassName={cn("h-8", className)}
+      triggerClassName={cn("h-9", className)}
     />
   );
 }

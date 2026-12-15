@@ -98,7 +98,7 @@ export function FileTextCorrection({
       <Dialog open={review != null} onOpenChange={(open) => !open && setReview(null)}>
         <DialogContent className="border-border bg-card sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-sm">Save corrected text?</DialogTitle>
+            <DialogTitle>Save corrected text?</DialogTitle>
             <DialogDescription className="text-xs">{review && reviewIntro(review)}</DialogDescription>
           </DialogHeader>
           {review && <CorrectionReview summary={review} />}

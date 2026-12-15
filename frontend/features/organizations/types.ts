@@ -45,7 +45,6 @@ export interface OrganizationPeopleParameters {
   includeSubUnits: boolean;
   /** Only edges found in these datasets. */
   datasetIds?: string[];
-  affiliation?: OrganizationAffiliation;
   relationshipTypes?: RelationshipType[];
   sources?: RelationshipSource[];
   query?: string;

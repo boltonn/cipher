@@ -36,9 +36,9 @@ type ImageSearchKeyPaginated = [
   } & ImageFilters,
 ];
 
-/** Predictions are reviewed most-confident first; everything else keeps the default sort. */
+/** Unverified predictions are reviewed most-confident first; everything else keeps the default sort. */
 const withSort = (filters: ImageFilters): ImageFilters =>
-  filters.predictedTags?.length ? { ...filters, sortBy: "tagScore" } : filters;
+  filters.isVerified === false && filters.tags?.length ? { ...filters, sortBy: "tagScore" } : filters;
 
 export const useSearchController = (
   mode: PaginationModeType = "infinite",

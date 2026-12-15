@@ -36,7 +36,7 @@ export function MergePersonsDialog({ persons, isOpen, onOpenChange, onMerged }: 
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-foreground">Merge {persons.length} people</DialogTitle>
+          <DialogTitle>Merge {persons.length} people</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Choose the record to keep. Faces, matches, events, comments, mentions and connections from the others move
             onto it, and the others are deleted.

@@ -31,7 +31,7 @@ export function AttachmentViewer({ open, onClose }: { open: OpenAttachment | nul
     <Dialog open={open !== null} onOpenChange={(isOpen) => !isOpen && close()}>
       <DialogContent className="flex h-[85vh] flex-col border-border bg-card sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle className="truncate text-sm">{name}</DialogTitle>
+          <DialogTitle className="truncate normal-case">{name}</DialogTitle>
           <DialogDescription className="text-xs">
             Attachment {open?.number}
             {open?.page ? ` · page ${open.page}` : ""} · this chat only

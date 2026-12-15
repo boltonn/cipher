@@ -253,8 +253,6 @@ async def people(
             continue
         is_member = edge["relationship_type"] in _MEMBERSHIP
         role = (edge.get("attributes") or {}).get("role")
-        if request.affiliation is not None and is_member != (request.affiliation == OrganizationAffiliation.MEMBER):
-            continue
         if request.relationship_types and edge["relationship_type"] not in {
             t.value for t in request.relationship_types
         }:

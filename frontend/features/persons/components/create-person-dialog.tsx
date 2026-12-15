@@ -15,7 +15,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { TagsInput } from "@/components/tags-input";
+import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { facesService } from "@/features/faces/api";
 import { FaceImageWithOverlay } from "@/features/faces/components/face-image-overlay";
 import { FacePickerContent } from "@/features/faces/components/face-picker";
@@ -158,9 +158,7 @@ export function CreatePersonDialog({
     <Dialog open={isOpen} onOpenChange={(open) => (open ? onOpenChange(open) : handleClose())}>
       <DialogContent className="bg-card border-border sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-foreground tracking-wide uppercase text-xs font-semibold">
-            Create Person
-          </DialogTitle>
+          <DialogTitle>Create Person</DialogTitle>
           <DialogDescription className="text-muted-foreground text-xs">
             {sourceFace
               ? `This face will become the new person's primary reference photo.${
@@ -299,7 +297,12 @@ export function CreatePersonDialog({
 
             <Field>
               <FieldLabel className={FIELD_LABEL}>Tags</FieldLabel>
-              <TagsInput value={tags} onChange={setTags} placeholder="person-of-interest, witness..." />
+              <ProvenanceTagsInput
+                targetType="entity"
+                value={tags}
+                onChange={setTags}
+                placeholder="person-of-interest, witness..."
+              />
             </Field>
 
             <div className="flex items-center gap-1.5 text-[11px] text-primary/80">

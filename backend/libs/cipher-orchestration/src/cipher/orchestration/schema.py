@@ -11,6 +11,7 @@ from sqlalchemy import text
 # Base.metadata, in FK-dependency order, as a side effect.
 import cipher.datastores.postgres.tables as tables  # noqa: F401
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.utils import engine_of
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,7 +36,7 @@ ALEMBIC_DIR = Path(__file__).resolve().parents[5] / "libs" / "cipher-datastores"
 
 async def create_tables(session: "AsyncSession") -> None:
     """Create every registered table plus the extensions and extras the models need (idempotent)."""
-    async with session.bind.begin() as conn:
+    async with engine_of(session).begin() as conn:
         for extension in EXTENSIONS:
             await conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {extension}"))
         await conn.run_sync(Base.metadata.create_all)

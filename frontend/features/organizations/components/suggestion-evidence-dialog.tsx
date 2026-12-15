@@ -44,7 +44,7 @@ export function SuggestionEvidenceDialog({
         {suggestion && (
           <>
             <DialogHeader>
-              <DialogTitle className="text-sm font-semibold">
+              <DialogTitle>
                 {suggestion.entity.displayName}
                 <span className="font-normal text-muted-foreground"> {humanize(suggestion.relationshipType)} </span>
                 {suggestion.unit.displayName}

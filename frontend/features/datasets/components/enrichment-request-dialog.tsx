@@ -35,7 +35,7 @@ export function EnrichmentRequestDialog({ isOpen, onOpenChange, ...props }: Enri
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-sm font-semibold">Request enrichment</DialogTitle>
+          <DialogTitle>Request enrichment</DialogTitle>
           <DialogDescription className="text-xs">
             Running analytics from the app isn&apos;t available yet, so this files a GitHub issue for whoever runs the
             pipeline. Each analytic runs over every eligible file in the dataset.

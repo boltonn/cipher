@@ -1,12 +1,15 @@
 import re
 import unicodedata
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import ColumnElement, String, any_, literal
+from sqlalchemy import ColumnElement, CursorResult, Result, String, any_, literal
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.orm import QueryableAttribute
 
 from cipher.names import strip_copy_marker
+from cipher.schemas._base.exceptions import EntityNotFoundError
 
 _WS_RE = re.compile(r"\s+")
 _QUOTES = "'\"`\u2018\u2019\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a"
@@ -137,6 +140,23 @@ def contains_pattern(value: str) -> str:
     return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def any_of(column: ColumnElement, values: Iterable[str]) -> ColumnElement[bool]:
+def any_of(column: ColumnElement[Any] | QueryableAttribute[Any], values: Iterable[str]) -> ColumnElement[bool]:
     """`column = ANY(:values)` with one array parameter -- `in_()` binds one per value and asyncpg caps a query at 32767."""
     return column == any_(literal(list(values), type_=ARRAY(String)))
+
+
+def affected_rows(result: Result[Any]) -> int:
+    """Rows an UPDATE / DELETE / INSERT changed (`session.execute` types its result without `rowcount`)."""
+    return cast(CursorResult[Any], result).rowcount or 0
+
+
+def engine_of(session: AsyncSession) -> AsyncEngine:
+    """The engine a session is bound to (sessions here are always bound to an engine, never a connection)."""
+    return cast(AsyncEngine, session.bind)
+
+
+def required[T](value: T | None, *, entity_name: str, identifier: str) -> T:
+    """`value`, or `EntityNotFoundError` when a row the caller just wrote or selected is gone."""
+    if value is None:
+        raise EntityNotFoundError(entity_name, identifier)
+    return value

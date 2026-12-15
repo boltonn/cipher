@@ -1,6 +1,5 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PersonAvatar } from "@/features/persons/components/person-avatar";
@@ -9,6 +8,7 @@ import type { GridSelection } from "@/hooks/use-grid-selection";
 import { cn, humanize, formatCalendarDate } from "@/lib/utils";
 import { BadgeCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { TagChips } from "@/features/tags/components/tag-chips";
 
 /** Compact row list of people -- the table alternative to the card grid. */
 export function PersonsTable({ persons, selection }: { persons: Person[]; selection?: GridSelection }) {
@@ -82,20 +82,7 @@ export function PersonsTable({ persons, selection }: { persons: Person[]; select
                 <TableCell className="capitalize text-muted-foreground">{humanize(p.source)}</TableCell>
                 <TableCell>
                   {p.tags.length > 0 ? (
-                    <span className="flex flex-wrap gap-1">
-                      {p.tags.slice(0, 3).map((t) => (
-                        <Badge
-                          key={t}
-                          variant="outline"
-                          className="h-5 border-border bg-muted/40 px-1.5 py-0 text-[11px] text-muted-foreground"
-                        >
-                          #{t}
-                        </Badge>
-                      ))}
-                      {p.tags.length > 3 && (
-                        <span className="text-[11px] text-muted-foreground">+{p.tags.length - 3}</span>
-                      )}
-                    </span>
+                    <TagChips tags={p.tags} targetType="entity" max={3} />
                   ) : (
                     <span className="text-muted-foreground">—</span>
                   )}

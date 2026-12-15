@@ -45,7 +45,7 @@ long pipeline (e.g. `resolve-entities`) holds a transaction open.
   `/people`, `/suggestions`, `/name-suggestions`. `datasetIds` query param (`_ScopeDatasetIds`) on tree,
   suggestions and name-suggestions; people reads it from its params. All go
   through `access.scope()`.
-- **tests** `api/tests/test_read_model_contract.py`: parity for `is_top_level` and the scoped tree, suggestions
+- **tests** `api/tests/test_postgres_elasticsearch_match.py`: parity for `is_top_level` and the scoped tree, suggestions
   and people.
 - **frontend** `app/(app)/organizations/page.tsx` (rewritten); new
   `features/organizations/components/organization-filters.tsx` and `organizations-table.tsx`;

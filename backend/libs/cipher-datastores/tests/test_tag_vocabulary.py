@@ -12,13 +12,14 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas._base.exceptions import EntityAlreadyExistsError
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.interaction.tag import (
     BUILT_IN_TAGS,
     IDENTITY_DOCUMENT_TAG,
     TAG_STEPS,
     TagDefinitionCreate,
+    TagDefinitionUpdate,
     TagSource,
     TagTargetType,
 )
@@ -156,3 +157,76 @@ async def test_described_tags_join_the_vocabulary_and_names_stay_unique(session)
     await tags.define(
         TagDefinitionCreate(name=name, target_type=TagTargetType.ENTITY, description="Another."), user_id=user_id
     )
+
+
+async def test_described_tags_carry_an_icon_and_built_in_icons_stay_in_code(session):
+    from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+
+    user_id, _, _ = await _content(session, copies=0, read=0)
+    tags = PostgresTagRepository(session)
+    name = f"tag_test_{uuid4().hex[:8]}"
+    created = await tags.define(
+        TagDefinitionCreate(name=name, target_type=TagTargetType.CONTENT, description="A test tag.", icon="receipt"),
+        user_id=user_id,
+    )
+    assert created.icon == "receipt"
+    await tags.update_definition(TagDefinitionUpdate(name=name.upper(), target_type=TagTargetType.CONTENT, icon="car"))
+    vocabulary = {tag.name: tag for tag in await tags.definitions(target_type=TagTargetType.CONTENT)}
+    assert vocabulary[name].icon == "car"
+    assert vocabulary[IDENTITY_DOCUMENT_TAG].icon == "id-card"
+    with pytest.raises(EntityNotFoundError):
+        await tags.update_definition(
+            TagDefinitionUpdate(name=IDENTITY_DOCUMENT_TAG, target_type=TagTargetType.CONTENT, icon="car")
+        )
+
+
+async def test_applied_tags_are_registered_and_can_be_described_later(session):
+    from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+
+    user_id, sha256, _ = await _content(session, copies=1, read=0)
+    tags = PostgresTagRepository(session)
+    by_person, by_model = f"tag_test_{uuid4().hex[:8]}", f"tag_test_{uuid4().hex[:8]}"
+    await tags.label(
+        target_type=TagTargetType.CONTENT,
+        target_ids=[sha256],
+        tag=by_person,
+        label=ModelTagType.POSITIVE,
+        source=TagSource.user(user_id),
+        commit=False,
+    )
+    await tags.score(target_type=TagTargetType.CONTENT, tag=by_model, scores={sha256: 0.9}, model="test-model")
+    rows = dict(
+        (
+            await session.execute(
+                text("SELECT name, created_by FROM tag_definition WHERE name IN (:a, :b)"),
+                {"a": by_person, "b": by_model},
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert rows == {by_person: user_id, by_model: None}
+    vocabulary = {tag.name: tag for tag in await tags.definitions(target_type=TagTargetType.CONTENT)}
+    assert (vocabulary[by_person].description, vocabulary[by_person].count) == (None, 1)
+    described = await tags.define(
+        TagDefinitionCreate(name=by_model, target_type=TagTargetType.CONTENT, description="Now described."),
+        user_id=user_id,
+    )
+    assert (described.description, described.count) == ("Now described.", 1)
+    await tags.update_definition(TagDefinitionUpdate(name=by_person, target_type=TagTargetType.CONTENT, icon="car"))
+    with pytest.raises(EntityNotFoundError):
+        await tags.update_definition(
+            TagDefinitionUpdate(name=IDENTITY_DOCUMENT_TAG, target_type=TagTargetType.CONTENT, icon="car")
+        )
+
+
+def test_tag_names_are_stored_lower_case_with_underscores():
+    from cipher.schemas.interaction.tag import TagDefinitionCreate, TagTargetType, tag_name
+
+    assert tag_name("  Boarding Pass ") == "boarding_pass"
+    assert tag_name("e-ticket / PDF") == "e_ticket_pdf"
+    assert tag_name("Überweisung") == "überweisung"
+    created = TagDefinitionCreate(name="Travel  Papers", target_type=TagTargetType.CONTENT, description="Visas.")
+    assert created.name == "travel_papers"
+    with pytest.raises(ValueError):
+        TagDefinitionCreate(name="--", target_type=TagTargetType.CONTENT, description="Nothing.")

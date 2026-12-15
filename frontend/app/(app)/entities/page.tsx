@@ -127,7 +127,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
                   <ClipboardCheck size={13} />
                   Verify
                   {verifyCount > 0 && (
-                    <Badge className="h-4 min-w-4 bg-annotation/15 px-1.5 text-[11px] font-medium tabular-nums text-annotation">
+                    <Badge className="h-4 min-w-4 bg-foreground/10 px-1.5 text-[11px] font-medium tabular-nums text-foreground">
                       {formatCompactNumber(verifyCount)}
                     </Badge>
                   )}
@@ -144,7 +144,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
                   <GitMerge size={13} />
                   Resolve
                   {resolveCount > 0 && (
-                    <Badge className="h-4 min-w-4 bg-annotation/15 px-1.5 text-[11px] font-medium tabular-nums text-annotation">
+                    <Badge className="h-4 min-w-4 bg-foreground/10 px-1.5 text-[11px] font-medium tabular-nums text-foreground">
                       {formatCompactNumber(resolveCount)}
                     </Badge>
                   )}
@@ -229,7 +229,7 @@ type EntityTab = "table" | "verify" | "emailSignatures" | "identityDocuments" | 
 const TAB_EXPLAINERS: Record<EntityTab, { question: string; body: string }> = {
   table: {
     question: "What do we know?",
-    body: "Every entity — one record per real person, organization, location or identifier — ranked by its mentions. Amber “to resolve” means name groups have a pending resolution to it; ⊘ marks one invalid.",
+    body: "Every entity — one record per real person, organization, location or identifier — ranked by its mentions. “to resolve” (gold icon) means name groups have a pending resolution to it; ⊘ marks one invalid.",
   },
   verify: {
     question: "Are these entities real?",

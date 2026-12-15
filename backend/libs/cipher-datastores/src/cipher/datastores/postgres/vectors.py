@@ -7,10 +7,12 @@ per embedding kind is `DATASTORE__VECTORS__*` (`cipher.datastores.vector_search`
 """
 
 from collections.abc import Sequence
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import ColumnElement, Index, Select, cast, func, literal, select, text as sa_text
 from sqlalchemy.dialects.postgresql import BIT
+from sqlalchemy.orm import QueryableAttribute
 
 
 def quantized_index(name: str, *, column: str, dims: int) -> Index:
@@ -31,20 +33,20 @@ def quantized_index_sql(name: str, *, table: str, column: str, dims: int) -> str
     )
 
 
-def _bits(vector: ColumnElement, dims: int) -> ColumnElement:
+def _bits(vector: ColumnElement[Any] | QueryableAttribute[Any], dims: int) -> ColumnElement[Any]:
     return cast(func.binary_quantize(vector), BIT(dims))
 
 
 def candidates(
     *,
-    id_column: ColumnElement,
-    embedding: ColumnElement,
-    query: Sequence[float] | ColumnElement,
+    id_column: QueryableAttribute[Any],
+    embedding: QueryableAttribute[Any],
+    query: Sequence[float] | ColumnElement[Any] | QueryableAttribute[Any],
     dims: int,
     where: list,
     limit: int,
     oversample: int,
-    joins: list[tuple] = (),
+    joins: Sequence[tuple] = (),
 ) -> Select:
     """Ids of the `limit * oversample` rows nearest `query` by Hamming distance, for an exact re-rank.
 
@@ -52,7 +54,7 @@ def candidates(
     is not over the same table), since this is a separate subquery. `query` is a vector or a column of
     an enclosing query (a lateral anchor).
     """
-    if not isinstance(query, ColumnElement):
+    if not isinstance(query, ColumnElement | QueryableAttribute):
         query = cast(literal([float(x) for x in query], Vector(dims)), Vector(dims))
     vector = query
     statement = select(id_column)
@@ -77,15 +79,15 @@ def candidates_sql(*, table: str, alias: str, column: str, dims: int, scope: str
 
 def nearest(
     *,
-    id_column: ColumnElement,
-    embedding: ColumnElement,
+    id_column: QueryableAttribute[Any],
+    embedding: QueryableAttribute[Any],
     distance: ColumnElement,
-    query: Sequence[float] | ColumnElement,
+    query: Sequence[float] | ColumnElement[Any] | QueryableAttribute[Any],
     dims: int,
     where: list,
     limit: int,
     oversample: int,
-    joins: list[tuple] = (),
+    joins: Sequence[tuple] = (),
 ) -> Select:
     """Ids of the `limit` rows nearest `query` that pass `where`: a quantized shortlist, re-ranked by `distance`."""
     shortlist = candidates(

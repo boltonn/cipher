@@ -17,7 +17,7 @@ from cipher.places import Gazetteer
 
 gaz = Gazetteer.load()  # CIPHER_GAZETTEER_PATH overrides the default path
 gaz.resolve("Wilmington", after=", DE 19807")  # Wilmington, Delaware
-gaz.resolve("DE", before="Dover, ")  # Delaware (address position)
+gaz.resolve("DE", before="Thistlebury, ")  # Delaware (address position)
 gaz.resolve("DE", before="FR, ")  # None -- Germany or Delaware?
 gaz.resolve("Georgia")  # None -- country or US state?
 ```
@@ -32,6 +32,14 @@ Names are matched in their dictionary form in any indexed language; a name that
 matches nothing is retried as its lemma (Russian/Ukrainian case forms, via
 `pymorphy3`), without an attached Arabic/Persian prefix, or with a Chinese
 `省`/`市` suffix (`variants.py`).
+
+## Street addresses
+
+`cipher.places.address.parse_address` reads a printed street address into its parts (house number or PO
+box, street, unit, city, state, postcode, country) and `same_address` tells when two readings are one place.
+US-style addresses use USPS suffixes and ZIPs; Cyrillic, Arabic, Persian and Chinese addresses (and
+transliterated `ul. … d. … kv. …`) go through `address_world`, which reads each country's own markers and
+postcode shape (`backend/analytics/nerd/address-formats.md`).
 
 ## Adding your own places
 

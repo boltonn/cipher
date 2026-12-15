@@ -40,9 +40,7 @@ export function EditEntityDialog({ entity, detail, isOpen, onOpenChange }: EditE
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto border-border bg-card sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-foreground">
-            Edit {entity.entityType}
-          </DialogTitle>
+          <DialogTitle>Edit {entity.entityType}</DialogTitle>
         </DialogHeader>
         <EditEntityForm key={String(isOpen)} entity={entity} detail={detail} onDone={() => onOpenChange(false)} />
       </DialogContent>

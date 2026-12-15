@@ -157,7 +157,8 @@ class EntitySearchParameters(PageParams):
     selector_subtype: SelectorSubtype | None = Field(
         default=None, description="Only for entity_type=selector (telegram, btc_address, ...)"
     )
-    tags: list[str] | None = Field(default=None)
+    tags: list[str] | None = Field(default=None, description="Entities with any of these tags")
+    negative_tags: list[str] | None = Field(default=None, description="Entities with none of these tags")
     is_verified: bool | None = Field(default=None)
     provisional: bool | None = Field(
         default=None, description="Auto-created by the resolver and not yet verified or merged (selectors excluded)"

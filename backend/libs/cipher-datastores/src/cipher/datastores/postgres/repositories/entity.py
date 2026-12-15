@@ -1,4 +1,6 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import (
     Text,
@@ -17,8 +19,9 @@ from sqlalchemy import (
     union_all,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
+from sqlalchemy.dialects.postgresql import ARRAY, array, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import QueryableAttribute
 
 from cipher.datastores.base.entity import EntityRepository, scope_tree
 from cipher.datastores.postgres.geo import geom_to_geojson
@@ -50,7 +53,7 @@ from cipher.datastores.postgres.tables.organization import OrganizationTable
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.tables.vehicle import VehicleTable
-from cipher.datastores.postgres.utils import contains_pattern, normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import affected_rows, contains_pattern, normalize_name, required, strip_null_bytes
 from cipher.names import entity_keys
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas._base.exceptions import EntityNotFoundError
@@ -123,15 +126,20 @@ _DETAIL_TABLE = {
 }
 
 
-def _detail_key(entity_type: EntityType):
-    """Column on the detail table that equals the entity node's id.
+# Column on each detail table that equals the entity node's id: location detail is bridged by shared id
+# (`location.id == entity.id`); the others hang off an `entity_id` FK.
+_DETAIL_KEY: dict[EntityType, QueryableAttribute[str]] = {
+    EntityType.ORGANIZATION: OrganizationTable.entity_id,
+    EntityType.LOCATION: LocationTable.id,
+    EntityType.SELECTOR: SelectorTable.entity_id,
+    EntityType.GROUP: GroupTable.entity_id,
+    EntityType.VEHICLE: VehicleTable.entity_id,
+}
 
-    Location detail is bridged by shared id (`location.id == entity.id`); the
-    others hang off an `entity_id` FK.
-    """
-    if entity_type == EntityType.LOCATION:
-        return LocationTable.id
-    return _DETAIL_TABLE[entity_type].entity_id
+
+def _detail_key(entity_type: EntityType) -> QueryableAttribute[str]:
+    """Column on the detail table that equals the entity node's id."""
+    return _DETAIL_KEY[entity_type]
 
 
 _NAME_TRGM_FLOOR = 0.3
@@ -269,7 +277,7 @@ class PostgresEntityRepository(EntityRepository):
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.ENTITY, target_id=result.id, tags=tags, source=source
             )
-            return await self.get_entity(result.id)
+            return required(await self.get_entity(result.id), entity_name="Entity", identifier=result.id)
         return result
 
     async def get_entity(self, entity_id: str) -> Entity | None:
@@ -349,7 +357,7 @@ class PostgresEntityRepository(EntityRepository):
             target_type=TagTargetType.ENTITY, target_ids=[entity_id]
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def attach_to_dataset(self, *, entity_ids: list[str], dataset_id: str) -> int:
         """Add a dataset or deck to these entities (the ones the caller can see). Returns how many were added."""
@@ -359,7 +367,7 @@ class PostgresEntityRepository(EntityRepository):
             .values(dataset_ids=EntityTable.dataset_ids + [dataset_id])
         )
         await self.session.commit()
-        return result.rowcount
+        return affected_rows(result)
 
     async def detach_from_dataset(self, entity_id: str, *, dataset_id: str) -> bool:
         """Take a dataset or deck off an entity; False when it has mentions there (unresolve those first).
@@ -406,7 +414,7 @@ class PostgresEntityRepository(EntityRepository):
             )
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)
 
     async def delete_nonmanual_by_dataset_id(self, dataset_id: str) -> dict[str, int]:
         """Drop a dataset's extraction-built entities (+ their detail) for reset-entities.
@@ -433,7 +441,7 @@ class PostgresEntityRepository(EntityRepository):
         )
         ent_result = await self.session.execute(delete(EntityTable).where(EntityTable.id.in_(doomed)))
         await self.session.commit()
-        return {"entities": ent_result.rowcount or 0, "locations": loc_result.rowcount or 0}
+        return {"entities": affected_rows(ent_result), "locations": affected_rows(loc_result)}
 
     async def _list_stats(
         self,
@@ -522,7 +530,9 @@ class PostgresEntityRepository(EntityRepository):
                 .exists()
             )
         if request.tags:
-            where.append(EntityTable.tags.overlap(request.tags))
+            where.append(EntityTable.tags.has_any(array(request.tags)))
+        if request.negative_tags:
+            where.append(~EntityTable.tags.has_any(array(request.negative_tags)))
         if request.query:
             floor = normalize_name(request.query)
             where.append(
@@ -725,7 +735,7 @@ class PostgresEntityRepository(EntityRepository):
         *,
         request: EntitySearchParameters,
         total: int,
-        rows: list,
+        rows: Sequence[Any],
         mention_where: list,
         evidence=None,  # noqa: ANN001
     ) -> PaginatedEntitiesResponse:
@@ -753,7 +763,7 @@ class PostgresEntityRepository(EntityRepository):
             raise EntityNotFoundError("Entity", entity_id)
         spec = ONTOLOGY.get(entity.entity_type)
         attributes = sorted((spec.mention_attributes if spec else frozenset()) - {"name"})
-        if not attributes:
+        if spec is None or not attributes:
             return []
         rows = await self.session.execute(
             text(
@@ -990,6 +1000,9 @@ class PostgresEntityRepository(EntityRepository):
         phonetic / surname / ...) -> name trigram. Returns deduped
         `ResolutionCandidate`s with `blocked_by` set; scoring is R2.
         """
+        if dataset_id is None and not cross_dataset:
+            raise ValueError("Resolution candidates need a dataset_id unless cross_dataset")
+        scope = None if cross_dataset else dataset_id
         normalized = normalized_value or normalize_name(name)
         acc: dict[str, dict] = {}  # entity_id -> {"blocked_by": set, "trigram": float | None}
 
@@ -1009,9 +1022,9 @@ class PostgresEntityRepository(EntityRepository):
                 )
                 .distinct()
             )
-            if not cross_dataset:
+            if scope is not None:
                 actor_q = actor_q.join(EntityTable, EntityTable.id == EntityRelationshipTable.src_entity_id).where(
-                    resolvable_in(dataset_id)
+                    resolvable_in(scope)
                 )
             for (eid,) in (await self.session.execute(actor_q)).all():
                 _mark(eid, "selector")
@@ -1026,8 +1039,8 @@ class PostgresEntityRepository(EntityRepository):
             )
             if entity_type is not None:
                 exact_q = exact_q.where(EntityTable.entity_type == entity_type)
-            if not cross_dataset:
-                exact_q = exact_q.where(resolvable_in(dataset_id))
+            if scope is not None:
+                exact_q = exact_q.where(resolvable_in(scope))
             for (eid,) in (await self.session.execute(exact_q.limit(limit))).all():
                 _mark(eid, "name_exact")
 
@@ -1331,7 +1344,7 @@ class PostgresEntityRepository(EntityRepository):
         if invalid:
             await self.session.execute(delete(EntityRelationshipTable).where(EntityRelationshipTable.id.in_(invalid)))
         await self.session.commit()
-        return {"mentions": mentions.rowcount or 0, "edges_removed": len(invalid)}
+        return {"mentions": affected_rows(mentions), "edges_removed": len(invalid)}
 
     async def merge_entities(
         self, *, canonical_id: str, provisional_id: str, choices: dict[str, object] | None = None
@@ -1632,7 +1645,6 @@ class PostgresEntityRepository(EntityRepository):
         person = EntityTable.__table__.alias("person")
         unit = EntityTable.__table__.alias("unit")
         role = rel.attributes["role"].astext
-        is_member = rel.relationship_type.in_(MEMBERSHIP_RELATIONSHIPS)
         mention_where = [MentionTable.entity_id == person.c.id]
         if request.dataset_ids:
             mention_where.append(MentionTable.dataset_id.in_(request.dataset_ids))
@@ -1642,8 +1654,6 @@ class PostgresEntityRepository(EntityRepository):
         )
 
         where = []
-        if request.affiliation is not None:
-            where.append(is_member if request.affiliation == OrganizationAffiliation.MEMBER else ~is_member)
         if request.relationship_types:
             where.append(rel.relationship_type.in_(request.relationship_types))
         if request.sources:

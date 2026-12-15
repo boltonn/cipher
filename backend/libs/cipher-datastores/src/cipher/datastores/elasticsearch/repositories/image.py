@@ -126,6 +126,29 @@ def _nested(path: str, query: dict) -> dict:
     return {"nested": {"path": path, "query": query}}
 
 
+def _predicted(tags: list[str], *, min_tag_score: float, is_positive: bool) -> dict:
+    """Unlabelled for, and scored at least (or below) `min_tag_score` on, any of `tags`."""
+    score = {"gte" if is_positive else "lt": min_tag_score}
+    unlabelled = [
+        bool_query(
+            filters=[
+                _nested(
+                    "search.predictions",
+                    bool_query(
+                        filters=[
+                            {"term": {"search.predictions.tag": tag}},
+                            {"range": {"search.predictions.score": score}},
+                        ]
+                    ),
+                )
+            ],
+            must_not=[{"term": {"tags": tag}}, {"term": {"negative_tags": tag}}],
+        )
+        for tag in tags
+    ]
+    return bool_query(should=unlabelled, minimum_should_match=1)
+
+
 def _filters(request: BaseImageSearchParameters) -> list[dict]:
     """The Postgres filters: file-level ones must hold for one file; a prediction counts only while unlabelled."""
     filters = []
@@ -136,29 +159,18 @@ def _filters(request: BaseImageSearchParameters) -> list[dict]:
     if request.date_from or request.date_to:
         bounds = {"gte": request.date_from, "lte": request.date_to}
         filters.append({"range": {"date_taken": {k: v.isoformat() for k, v in bounds.items() if v}}})
-    if request.tags:
-        filters += terms("tags", request.tags)
-    if request.negative_tags:
-        filters += terms("negative_tags", request.negative_tags)
-    if request.predicted_tags:
-        unlabelled = [
-            bool_query(
-                filters=[
-                    _nested(
-                        "search.predictions",
-                        bool_query(
-                            filters=[
-                                {"term": {"search.predictions.tag": tag}},
-                                {"range": {"search.predictions.score": {"gte": request.min_tag_score}}},
-                            ]
-                        ),
-                    )
-                ],
-                must_not=[{"term": {"tags": tag}}, {"term": {"negative_tags": tag}}],
-            )
-            for tag in request.predicted_tags
-        ]
-        filters.append(bool_query(should=unlabelled, minimum_should_match=1))
+    for tags, labels, is_positive in ((request.tags, "tags", True), (request.negative_tags, "negative_tags", False)):
+        if not tags:
+            continue
+        labelled = bool_query(filters=terms(labels, tags))
+        if request.is_verified:
+            filters.append(labelled)
+            continue
+        predicted = _predicted(tags, min_tag_score=request.min_tag_score, is_positive=is_positive)
+        if request.is_verified is False:
+            filters.append(predicted)
+        else:
+            filters.append(bool_query(should=[labelled, predicted], minimum_should_match=1))
     return filters
 
 
@@ -267,6 +279,31 @@ class ElasticsearchImageRepository(ImageRepository):
         return [b["key"] for b in response["aggregations"]["files"]["scoped"]["types"]["buckets"]]
 
     @override
+    async def get_tags(self, datasets: list[str] | None = None) -> list[str]:
+        scope = [_nested("search.files", bool_query(filters=terms("search.files.dataset_id", datasets or None)))]
+        by_name = {"size": 10_000, "order": {"_key": "asc"}}
+        response = await self.client.search(
+            index=self.index,
+            query=bool_query(filters=scope),
+            size=0,
+            aggs={
+                "labelled": {"terms": {"field": "tags", **by_name}},
+                "rejected": {"terms": {"field": "negative_tags", **by_name}},
+                "scored": {
+                    "nested": {"path": "search.scores"},
+                    "aggs": {"tags": {"terms": {"field": "search.scores.tag", **by_name}}},
+                },
+            },
+        )
+        aggregations = response["aggregations"]
+        buckets = [
+            *aggregations["labelled"]["buckets"],
+            *aggregations["rejected"]["buckets"],
+            *aggregations["scored"]["tags"]["buckets"],
+        ]
+        return sorted({bucket["key"] for bucket in buckets}, key=lambda tag: tag.encode())
+
+    @override
     async def capture_months(self, *, datasets: list[str] | None) -> CaptureMonths:
         scope = [_nested("search.files", bool_query(filters=terms("search.files.dataset_id", datasets or None)))]
         response = await self.client.search(
@@ -286,8 +323,8 @@ class ElasticsearchImageRepository(ImageRepository):
 
     @override
     async def search_images(self, request: BaseImageSearchParameters) -> PaginatedImagesResponse:
-        if request.sort_by == ImageSortField.TAG_SCORE and request.predicted_tags:
-            tag = request.predicted_tags[0]
+        if request.sort_by == ImageSortField.TAG_SCORE and request.tags and not request.is_verified:
+            tag = request.tags[0]
             sort = [
                 {
                     "search.scores.score": {
@@ -312,7 +349,6 @@ class ElasticsearchImageRepository(ImageRepository):
             total=found.total,
             page=request.page,
             limit=request.limit,
-            total_pages=(found.total + request.limit - 1) // request.limit,
             data=[from_source({**source, "file_id": None}, ImagePublic) for source in found.sources],
         )
 
@@ -341,7 +377,6 @@ class ElasticsearchImageRepository(ImageRepository):
             total=total,
             page=request.page,
             limit=request.limit,
-            total_pages=(total + request.limit - 1) // request.limit,
             data=[
                 ImageSimilarityResult(
                     **from_source({**hit["_source"], "file_id": None}, ImagePublic).model_dump(),

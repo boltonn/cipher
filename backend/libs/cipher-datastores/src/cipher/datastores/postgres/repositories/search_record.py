@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.search_record import SearchRecordRepository
 from cipher.datastores.postgres.tables.search import SearchTable, new_search_id
+from cipher.datastores.postgres.utils import affected_rows
 from cipher.schemas.interaction.search_record import PaginatedSearchHistory, SearchRecord, SearchRequest
 
 
@@ -111,4 +112,4 @@ class PostgresSearchRecordRepository(SearchRecordRepository):
             delete(SearchTable).where(SearchTable.date_saved.is_(None), SearchTable.date_last_run < cutoff)
         )
         await self.session.commit()
-        return result.rowcount
+        return affected_rows(result)

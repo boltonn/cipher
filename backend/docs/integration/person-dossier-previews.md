@@ -26,7 +26,7 @@ None.
   with `entity_type=selector`, sorted by name, + `_selector_mention_counts`) and Elasticsearch (`list_related` +
   `_selector_mentions`). Both `list_related` implementations honour `exclude_entity_type`.
 - API `routes/entities.py`: `GET /entities/{id}/selectors?page&limit`; `/related` takes `excludeEntityType`.
-- tests `api/tests/test_read_model_contract.py`: `list_selectors` and an `exclude_entity_type` case in the dossier
+- tests `api/tests/test_postgres_elasticsearch_match.py`: `list_selectors` and an `exclude_entity_type` case in the dossier
   parity test.
 - frontend: `hooks/use-client-page.ts` (new: `PREVIEW_PAGE_SIZE`, `useClientPage` for lists loaded whole, e.g.
   names); `useEntitySelectorsPage`, `useEntityRelatedPage` (`hooks/use-entities.ts`) with `getSelectors` /

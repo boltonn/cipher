@@ -5,7 +5,7 @@ seekable stream (only the byte ranges they need), while `7zz` gets a local temp 
 """
 
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from pathlib import Path
 
 from filetyper.compression import MISSING_DECODERS
@@ -78,7 +78,7 @@ def extract(
     skip: Callable[[str], bool] | None = None,
     on_progress: Callable[[ArchiveProgress], None] | None = None,
     passwords: Sequence[str] = (),
-) -> Iterator[ExtractedMember]:
+) -> Generator[ExtractedMember]:
     """Stream an archive's members into the output store, one `ExtractedMember` per regular member.
 
     Nested archives are not opened: a member that is itself an archive is just a member.

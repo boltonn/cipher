@@ -139,23 +139,23 @@ QUIET_EMAILS = 2
 MEMBERSHIPS: list[tuple[str, str, str, str]] = [
     (
         "en",
-        "Gold's Gym <welcome@goldsgym.com>",
-        "Welcome to Gold's Gym Tysons",
-        "Hi Nick,\n\nWelcome to Gold's Gym Tysons! Your membership is now active and your member card is attached.\n"
-        "Your home club: Gold's Gym Tysons, 8389 Leesburg Pike, Vienna, VA 22182.\n\nSee you soon,\nThe Gold's Gym Team",
+        "Corvassin's Gym <welcome@corvassin.example>",
+        "Welcome to Corvassin's Gym Larkhaven",
+        "Hi Greg,\n\nWelcome to Corvassin's Gym Larkhaven! Your membership is now active and your member card is attached.\n"
+        "Your home club: Corvassin's Gym Larkhaven, 4410 Quillfield Pike, Larkhaven, VA 22991.\n\nSee you soon,\nThe Corvassin's Gym Team",
     ),
     (
         "en",
-        "Gold's Gym <offers@goldsgym.com>",
+        "Corvassin's Gym <offers@corvassin.example>",
         "First month free",
-        "Hi Nick,\n\nJoin Gold's Gym today and get your first month free! Offer ends Sunday.\n"
-        "Gold's Gym, 8389 Leesburg Pike, Vienna, VA 22182\nUnsubscribe",
+        "Hi Greg,\n\nJoin Corvassin's Gym today and get your first month free! Offer ends Sunday.\n"
+        "Corvassin's Gym, 4410 Quillfield Pike, Larkhaven, VA 22991\nUnsubscribe",
     ),
     (
         "de",
         "TSV Hamburg <mitglieder@tsv-hamburg.de>",
         "Willkommen im Verein",
-        "Hallo Nick,\n\nherzlich willkommen im TSV Hamburg von 1888 e.V.! Deine Mitgliedschaft ist ab sofort aktiv.\n"
+        "Hallo Greg,\n\nherzlich willkommen im TSV Hamburg von 1888 e.V.! Deine Mitgliedschaft ist ab sofort aktiv.\n"
         "Geschäftsstelle: TSV Hamburg von 1888 e.V., Sportallee 7, 22335 Hamburg\n\nSportliche Grüße\nDein Vorstand",
     ),
     (

@@ -137,13 +137,15 @@ and only for events an analyst added to the graph (§5); other events have no no
 
 ### Groups
 
-A **group** is an entity type: a set of participants with somewhere to send to
+A **group** is an entity type: people who belong together without being a formal organization -- a
+mailing list, chat group, channel, shared mailbox, team or club -- with or without an address of its own
 ([ontology.md](ontology.md)).
 
 | Source | Kind | How |
 |---|---|---|
 | `List-Id` / `List-Post` / Google Groups headers | `mailing_list` | `extract-relationships`: one group per normalized `List-Id`, `has_selector` → the list address, `member_of` from posters who resolve to one person. Relayed senders (`"Alex via Tidewater Sports" <mailer@…>`) are credited to the poster's name. |
 | `dl-…` / `dl_…` addresses (Exchange naming) | `distribution_list` | `extract-relationships`, named after the display name senders used; members unknown |
+| a team or club named in the data | `club` | no extraction step yet; `POST /entities/groups` with `kind: club` |
 | an analyst's selection or a community | `analyst_set` | **Save as group** on the graph page (`POST /entities/groups`); steers the next communities run |
 
 A group's traffic stays selector → selector (`emailed` to the list address); the graph roll-up draws it

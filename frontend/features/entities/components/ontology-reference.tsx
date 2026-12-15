@@ -7,6 +7,7 @@ import type {
   GraphNodeType,
   Ontology,
   OntologyEntityType,
+  OntologyGroupKind,
   OntologyRelationship,
   RelationshipExample,
   RelationshipType,
@@ -21,6 +22,7 @@ import {
   CircleDashed,
   CornerDownRight,
   Scale,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -201,6 +203,56 @@ function EntityCard({ entity }: { entity: OntologyEntityType }) {
   );
 }
 
+function GroupKindCard({ groupKind }: { groupKind: OntologyGroupKind }) {
+  return (
+    <article id={groupKind.kind} className="scroll-mt-20 rounded-xl border border-border bg-card p-4">
+      <h3 className="text-sm font-semibold text-foreground">{groupKind.label}</h3>
+      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+        <InlineText text={groupKind.description} />
+      </p>
+      <div className="mt-3">
+        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          Who can join
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {groupKind.memberEntityTypes.map((type) => (
+            <EntityTypeBadge key={type} type={type} />
+          ))}
+          {groupKind.memberSelectorTypes.map((type) => {
+            const { Icon, label } = SELECTOR_TYPE_META[type];
+            return (
+              <span
+                key={type}
+                className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground"
+              >
+                <Icon size={11} />
+                {label}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+      {groupKind.fields.length > 0 && (
+        <dl className="mt-3 space-y-1.5 text-xs">
+          {groupKind.fields.map((field) => (
+            <div key={field.name}>
+              <dt className="font-medium text-foreground">
+                {humanize(field.name)}
+                <span className="ml-1.5 font-normal text-muted-foreground">
+                  {field.isRequired ? "required" : "optional"}
+                </span>
+              </dt>
+              <dd className="text-muted-foreground">
+                <InlineText text={field.description} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </article>
+  );
+}
+
 function SectionTitle({ id, icon: Icon, title, info }: { id: string; icon: LucideIcon; title: string; info: string }) {
   return (
     <div id={id} className="mb-4 scroll-mt-20">
@@ -291,6 +343,7 @@ export function OntologyReference({ ontology }: { ontology: Ontology }) {
       <nav className="flex flex-wrap gap-1.5">
         {[
           { id: "entity-types", label: "Entity types" },
+          { id: "group-kinds", label: "Group kinds" },
           ...RELATIONSHIP_LAYERS.map((l) => ({ id: l.id, label: l.label })),
           { id: "not-edges", label: "Not edge types" },
         ].map((item) => (
@@ -318,6 +371,20 @@ export function OntologyReference({ ontology }: { ontology: Ontology }) {
         </div>
         <div className="mt-3">
           <OrganizationHierarchy />
+        </div>
+      </section>
+
+      <section>
+        <SectionTitle
+          id="group-kinds"
+          icon={UsersRound}
+          title="Group kinds"
+          info="A group is people who belong together without being a formal organization. Each kind says what it needs and who can join; a member can be an owner, an admin or an ordinary member."
+        />
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          {ontology.groupKinds.map((groupKind) => (
+            <GroupKindCard key={groupKind.kind} groupKind={groupKind} />
+          ))}
         </div>
       </section>
 

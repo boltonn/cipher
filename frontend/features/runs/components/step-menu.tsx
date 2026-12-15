@@ -1,13 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -175,7 +169,7 @@ function StepDetails({ step, label }: { step: PlanRun; label: string }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
+        <DialogTitle className="flex items-center gap-2">
           {RUN_STATUS_ICON[step.status]} {label} · {RUN_STATUS_LABEL[step.status]}
         </DialogTitle>
         <DialogDescription className="text-xs">
@@ -228,7 +222,7 @@ function StepLog({ step, label }: { step: PlanRun; label: string }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-sm font-semibold">{label}: log</DialogTitle>
+        <DialogTitle>{label}: log</DialogTitle>
         <DialogDescription className="text-xs">
           The last lines it printed{LIVE.includes(step.status) ? ", refreshed while it runs" : ""}
           {process && ` · full log on ${process.host}: ${process.log}`}

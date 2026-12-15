@@ -75,7 +75,11 @@ export function PageHeaderSlot({ className }: { className?: string }) {
           />
           <div ref={ctx?.setLeftEl} className="flex min-w-0 items-center gap-3" />
         </div>
-        <div ref={ctx?.setRightEl} className="flex shrink-0 items-center gap-2" />
+        {/* one control height for every page's header actions */}
+        <div
+          ref={ctx?.setRightEl}
+          className="flex shrink-0 items-center gap-2 [&_[data-slot=button]]:h-9 [&_[data-slot=button][data-size^=icon]]:w-9 [&_[data-slot=select-trigger]]:h-9"
+        />
       </div>
     </div>
   );

@@ -461,7 +461,7 @@ export function IdentityDocumentDialog({
       <DialogContent className="flex h-[calc(100vh-3rem)] flex-col gap-3 border-border bg-card sm:max-w-[min(90rem,calc(100vw-3rem))]">
         <DialogHeader className="shrink-0 flex-row items-start gap-3 space-y-0 pr-8">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate">
+            <DialogTitle className="truncate normal-case">
               {document
                 ? `${IDENTITY_DOCUMENT_TYPE_LABELS[document.documentType]}${
                     document.personName ? ` · ${document.personName}` : ""

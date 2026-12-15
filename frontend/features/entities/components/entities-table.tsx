@@ -1,6 +1,5 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -14,6 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
+import { TagChips } from "@/features/tags/components/tag-chips";
 
 export type EntitySortOrder = "asc" | "desc";
 
@@ -163,19 +163,7 @@ export function EntitiesTable({
                       <span className="truncate">{e.displayName}</span>
                       {e.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                     </Link>
-                    {e.tags.length > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {e.tags.slice(0, 3).map((t) => (
-                          <Badge
-                            key={t}
-                            variant="outline"
-                            className="h-4 border-border bg-muted/40 px-1 text-[11px] text-muted-foreground"
-                          >
-                            #{t}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
+                    <TagChips tags={e.tags} targetType="entity" max={3} className="mt-1" />
                   </TableCell>
                   <TableCell>
                     <EntityTypeBadge
@@ -232,14 +220,14 @@ export function EntitiesTable({
                     {e.pendingMatchCount > 0 ? (
                       <Button
                         size="sm"
-                        variant="outline"
+                        variant="ghost"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           onOpenResolve?.(e);
                         }}
-                        className="h-6 gap-1 border-annotation/40 bg-annotation/10 px-2 text-[11px] text-annotation hover:bg-annotation/20 hover:text-annotation"
+                        className="-ml-1.5 h-6 gap-1 px-1.5 text-[11px] font-normal text-muted-foreground tabular-nums hover:bg-annotation/10 hover:text-annotation"
                       >
-                        <GitMerge size={11} />
+                        <GitMerge size={11} className="text-annotation/70" />
                         {e.pendingMatchCount} to resolve
                       </Button>
                     ) : (

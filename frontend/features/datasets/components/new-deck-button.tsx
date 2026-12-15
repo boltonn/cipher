@@ -30,9 +30,7 @@ export function NewDeckButton() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="border-border bg-card sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-xs font-semibold uppercase tracking-wide text-foreground">
-              New deck
-            </DialogTitle>
+            <DialogTitle>New deck</DialogTitle>
           </DialogHeader>
           <DeckForm key={String(open)} onDone={() => setOpen(false)} />
         </DialogContent>

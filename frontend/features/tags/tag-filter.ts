@@ -1,12 +1,11 @@
 import type { TagFilterState, TagFilterValue } from "./types";
 
-const FIELDS: Record<TagFilterState, keyof TagFilterValue> = {
+const FIELDS: Record<TagFilterState, "tags" | "negativeTags"> = {
   positive: "tags",
   negative: "negativeTags",
-  predicted: "predictedTags",
 };
 
-/** Every filtered tag with its state, in the order positive, negative, predicted. */
+/** Every filtered tag with its state, positive first. */
 export function tagFilterEntries(value: TagFilterValue): { tag: string; state: TagFilterState }[] {
   return (Object.keys(FIELDS) as TagFilterState[]).flatMap((state) =>
     (value[FIELDS[state]] ?? []).map((tag) => ({ tag, state }))
@@ -17,14 +16,14 @@ export function tagFilterState(value: TagFilterValue, tag: string): TagFilterSta
   return tagFilterEntries(value).find((entry) => entry.tag === tag)?.state;
 }
 
-/** Put `tag` in `state`'s list (and out of the others); `undefined` drops it. Empty lists become undefined. */
+/** Put `tag` in `state`'s list (and out of the other); `undefined` drops it. Empty lists become undefined. */
 export function withTagFilterState(
   value: TagFilterValue,
   tag: string,
   state: TagFilterState | undefined
 ): TagFilterValue {
-  const next: TagFilterValue = {};
-  for (const [fieldState, field] of Object.entries(FIELDS) as [TagFilterState, keyof TagFilterValue][]) {
+  const next: TagFilterValue = { ...value };
+  for (const [fieldState, field] of Object.entries(FIELDS) as [TagFilterState, "tags" | "negativeTags"][]) {
     const tags = (value[field] ?? []).filter((t) => t !== tag);
     if (fieldState === state) tags.push(tag);
     next[field] = tags.length ? tags : undefined;
@@ -32,15 +31,17 @@ export function withTagFilterState(
   return next;
 }
 
-/** Click order: off -> positive -> negative -> (predicted) -> off. */
-export function nextTagFilterState(
-  state: TagFilterState | undefined,
-  allowPredicted: boolean
+/** Clicking a state's button turns it on, or off when it is already on. */
+export function toggledTagFilterState(
+  current: TagFilterState | undefined,
+  clicked: TagFilterState
 ): TagFilterState | undefined {
-  if (state === undefined) return "positive";
-  if (state === "positive") return "negative";
-  if (state === "negative" && allowPredicted) return "predicted";
-  return undefined;
+  return current === clicked ? undefined : clicked;
+}
+
+/** No tag filters, and back to verified or not. */
+export function withoutTagFilters(value: TagFilterValue): TagFilterValue {
+  return { ...value, tags: undefined, negativeTags: undefined, isVerified: undefined };
 }
 
 export function hasTagFilters(value: TagFilterValue): boolean {

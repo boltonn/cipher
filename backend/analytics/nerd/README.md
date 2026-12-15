@@ -22,7 +22,9 @@ Before inference, URLs, email addresses and quotes that aren't inside a word are
 char-for-char (`_mask` in `model.py`), so every span offset still indexes the original text.
 A quote around a name is never part of it, but the model tags a word by its first sub-token:
 in `'Greg Wexley'` that sub-token was the quote, so the first name was dropped and only
-`Wexley` came back. Apostrophes inside a word (`O'Brien`, `Wexley's`) are kept. Name keys
+`Wexley` came back. Apostrophes inside a word (`O'Brien`, `Wexley's`) are kept. Other
+punctuation glued to a word (`(Greg`, `[Greg`, `-Greg`) is left in the text: a word takes its
+tag from its first sub-token holding a letter or digit, not from the punctuation piece. Name keys
 fold quotes too (`normalize_name`). To re-run old texts after a fix like this, use
 `cipher extract-entities --rescan --matching '<regex>'` to rescan only the texts it changes.
 
@@ -50,6 +52,39 @@ tag flip (e.g. "Delaware" as "Dela"+"ware") from truncating the span. Measured
 on real + gold data, the model's confidence is already well-calibrated at the
 default `threshold=0.5` (88-99% precision across languages) -- raising it buys
 almost no precision and steadily costs recall, so leave it at 0.5.
+
+## Gold texts
+
+`labeling-guide.md` defines every label and its boundaries (addresses especially); it is both the
+reviewer's guide and the local LLM labeller's instructions. `scripts/gold.py select` picks texts
+from a dataset by shape (newsletter footers, reply chains, tables, other) into a checklist of app
+links; review each in the app, tick it, then `gold.py export` writes `~/data/ner/gold/gold.jsonl`
+(real data -- never in the repo) and `gold.py score` reports exact/overlap P/R/F1 per label for nerd
+run as the pipeline runs it, or for another labeller's spans (`--predictions`).
+
+`address-formats.md` records how addresses are really written in each target country (orders, terms,
+postcodes, Latin forms, dirty variants, sources); `nerd.data.world_addresses` generates fakes from it.
+
+## Training data from real text
+
+Everything runs on local models only, and the real and swapped text stays under `~/data/ner`:
+
+1. `scripts/corpus.py --dataset rag` exports distinct texts, dropping repeated templates after 3
+   (SimHash) and the gold texts.
+2. `scripts/llm_label.py` labels them with the local LLM (resumable).
+3. `scripts/synth.py swap` replaces every person, organization and address with a fake of the same shape
+   (`nerd.data.pii_swap`). Faker supplies the parts, drawn from about 30 locales. The real span sets the
+   form: casing, initials, digit counts, `St`/`Street`, units, separators and line breaks. Real name words
+   left outside spans are swapped too, emails and URLs are blanked as nerd does at inference, and digit
+   runs of 6 or more are randomized.
+4. `scripts/translate_marked.py` translates a sample into each target language. Spans are wrapped in
+   `<per>`/`<org>`/`<loc>`/`<adr>` tags after person names become that language's names and addresses
+   become that country's addresses. A translation is kept only if every tag comes back, with person and
+   address contents unchanged.
+5. `scripts/synth.py bio` writes training-repo rows: whitespace words (Chinese per character),
+   ≤250 words cut at paragraph breaks, never inside a span.
+
+Run it with `uv run --no-sync --offline --with faker ...`, since Faker is not a dependency.
 
 ## Training
 

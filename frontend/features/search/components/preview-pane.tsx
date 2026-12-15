@@ -210,7 +210,7 @@ export function PreviewPane({
               setViewOverride(null);
               setShowMetadata(false);
             }}
-            data-selected={(fileViewMode === mode && !showMetadata) || undefined}
+            data-selected-chip={(fileViewMode === mode && !showMetadata) || undefined}
             className={switchClass(fileViewMode === mode && !showMetadata)}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -224,7 +224,7 @@ export function PreviewPane({
                 key={String(english)}
                 type="button"
                 onClick={() => setShowEnglish(english)}
-                data-selected={showEnglish === english || undefined}
+                data-selected-chip={showEnglish === english || undefined}
                 className={switchClass(showEnglish === english)}
               >
                 {english && <Languages className="h-3.5 w-3.5 shrink-0" />}

@@ -65,6 +65,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { TagChips } from "@/features/tags/components/tag-chips";
 
 interface EventDetailSheetProps {
   eventId: string | null;
@@ -168,7 +169,7 @@ function EventReadView({
   const update = useUpdateEvent(event.id);
   const markInvalid = useDeleteEvent(onInvalid);
   const dateRange = formatDateRange(event);
-  const labels = [...event.categories, ...event.tags.map((t) => `#${t}`)];
+  const hasLabels = event.categories.length > 0 || event.tags.length > 0;
   return (
     <div className="flex min-h-full flex-col">
       <SheetHeader className="gap-3 border-b border-border px-6 pt-5 pb-4 pr-12">
@@ -242,19 +243,20 @@ function EventReadView({
 
         {event.details && <TypedDetails details={event.details} />}
 
-        {labels.length > 0 && (
+        {hasLabels && (
           <DetailBlock title="Labels">
             <FactRow label="Tags">
               <div className="flex flex-wrap gap-1">
-                {labels.map((label) => (
+                {event.categories.map((category) => (
                   <Badge
-                    key={label}
+                    key={category}
                     variant="outline"
                     className="h-6 border-border bg-muted/40 px-2 text-xs font-normal text-muted-foreground"
                   >
-                    {label}
+                    {category}
                   </Badge>
                 ))}
+                <TagChips tags={event.tags} targetType="event" className="contents" />
               </div>
             </FactRow>
           </DetailBlock>

@@ -81,6 +81,7 @@ export default function OrganizationsPage() {
   };
   const filters: OrganizationFilterValues = {
     tags: params.tags,
+    negativeTags: params.negativeTags,
     country: params.country,
     isVerified: params.isVerified,
   };

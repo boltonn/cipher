@@ -57,9 +57,11 @@ Postgres 18 you manage with the extensions in [assets/README.md](assets/README.m
 
 ```bash
 # 1. Postgres 18 with pgvector, pg_search and PostGIS (the ParadeDB image has them all).
-#    shm >= 1 GB, or HNSW index builds fail.
+#    shm >= 1 GB, or HNSW index builds fail. shared_buffers big enough to hold the chunk search
+#    indexes (the 128 MB default re-reads them on every search); ~1/8 of RAM.
 docker run -d --name cipher-postgres --shm-size=1g -p 5432:5432 \
-  -e POSTGRES_USER=cipher -e POSTGRES_PASSWORD=cipher -e POSTGRES_DB=cipher paradedb/paradedb
+  -e POSTGRES_USER=cipher -e POSTGRES_PASSWORD=cipher -e POSTGRES_DB=cipher paradedb/paradedb \
+  -c shared_buffers=8GB
 
 # 2. Python workspace
 cd backend
@@ -153,8 +155,9 @@ uv run alembic revision -m "what changed"    # column or data changes need a rev
 An empty database can skip the history: `cipher create-tables --stamp-head`. Each statement waits at most
 `ALEMBIC_LOCK_TIMEOUT` (10 s) for a lock rather than blocking live queries.
 
-**Contract test** for the Elasticsearch read model: `CIPHER_READ_MODEL_CONTRACT=1` (live Postgres +
-Elasticsearch; `CIPHER_READ_MODEL_DATASET` picks the dataset).
+**Postgres/Elasticsearch match test**: `api/tests/test_postgres_elasticsearch_match.py` checks both stores answer
+alike; it runs with the other tests when Elasticsearch is reachable (slow: it copies Postgres into Elasticsearch
+first) and skips otherwise.
 
 **Conventions** (typing, Pydantic-first schemas, API casing, terminology, frontend patterns) are in
 [CLAUDE.md](CLAUDE.md); the vocabulary is [backend/docs/glossary.md](backend/docs/glossary.md). Recipes:

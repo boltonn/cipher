@@ -10,6 +10,7 @@ from cipher.datastores.postgres.tables.entity_relationship import EntityRelation
 from cipher.datastores.postgres.tables.entity_relationship_candidate import (
     EntityRelationshipCandidateTable,
 )
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas.graph.entity_relationship import (
     EntityRelationshipCreate,
     PaginatedRelationshipCandidatesResponse,
@@ -30,7 +31,7 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
 
     async def create_table(self):
         """Create the entity_relationship_candidate table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(EntityRelationshipCandidateTable.metadata.create_all)
 
     async def create_batch(self, candidates: list[RelationshipCandidateCreate]) -> int:
@@ -97,7 +98,9 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
                 await self.session.execute(
                     select(EntityTable.id, EntityTable.display_name).where(EntityTable.id.in_(ids))
                 )
-            ).all()
+            )
+            .tuples()
+            .all()
         )
         data = [
             RelationshipCandidate.model_validate(r).model_copy(
@@ -175,4 +178,4 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
             delete(EntityRelationshipCandidateTable).where(EntityRelationshipCandidateTable.dataset_id == dataset_id)
         )
         await self.session.commit()
-        return result.rowcount or 0
+        return affected_rows(result)

@@ -17,7 +17,14 @@ from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.person import PersonTable
-from cipher.datastores.postgres.utils import contains_pattern, normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import (
+    affected_rows,
+    contains_pattern,
+    engine_of,
+    normalize_name,
+    required,
+    strip_null_bytes,
+)
 from cipher.datastores.postgres.vectors import nearest
 from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import SortOrder
@@ -73,7 +80,7 @@ class PostgresPersonRepository(PersonRepository):
 
     async def create_table(self):
         """Create the person table using SQLAlchemy metadata."""
-        async with self.session.bind.begin() as conn:
+        async with engine_of(self.session).begin() as conn:
             await conn.run_sync(PersonTable.metadata.create_all)
 
     async def get_count(self) -> int:
@@ -127,11 +134,11 @@ class PostgresPersonRepository(PersonRepository):
             aliases=person.aliases,
         )
         await self.session.commit()
-        if person.tags:
+        if person.tags and source is not None:
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.ENTITY, target_id=person_id, tags=person.tags, source=source
             )
-        return await self.get_person_by_id(person_id)
+        return required(await self.get_person_by_id(person_id), entity_name="Person", identifier=person_id)
 
     async def get_person_by_id(self, person_id: str) -> Person | None:
         """Retrieve a person by ID."""
@@ -162,7 +169,7 @@ class PostgresPersonRepository(PersonRepository):
             update(PersonTable).where(PersonTable.id == person_id).values(**person_values, date_updated=func.now())
         )
         if "name" in changes or "aliases" in changes:
-            entity = await self.session.get(EntityTable, person_id)
+            entity = await self.session.get_one(EntityTable, person_id)
             await self.session.refresh(entity)
             await refresh_entity_name_keys(
                 self.session,
@@ -186,7 +193,7 @@ class PostgresPersonRepository(PersonRepository):
             delete(EntityTable).where(EntityTable.id == person_id, EntityTable.entity_type == EntityType.PERSON)
         )
         await self.session.commit()
-        return bool(result.rowcount)
+        return affected_rows(result) > 0
 
     async def _release_faces(self, person_ids: list[str]) -> int:
         """Unlink the faces of persons about to be deleted and drop their pending matches. Returns faces unlinked."""
@@ -206,7 +213,7 @@ class PostgresPersonRepository(PersonRepository):
                 FaceMatchTable.person_id.in_(person_ids), FaceMatchTable.status == FaceMatchStatus.PENDING
             )
         )
-        return faces.rowcount or 0
+        return affected_rows(faces)
 
     async def merge_persons(
         self, *, target_id: str, source_id: str, choices: dict[str, object] | None = None
@@ -341,6 +348,8 @@ class PostgresPersonRepository(PersonRepository):
         ]
         best: dict[str, float] = {}
         for embedding in mine:
+            if embedding is None:
+                continue
             vector = [float(x) for x in embedding]
             distance = FaceTable.embedding.max_inner_product(vector)
             window = nearest(

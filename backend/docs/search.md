@@ -224,7 +224,7 @@ doesn't cover).
 | `DATASTORE__OVERRIDES='{"chunk_retrieval": "elasticsearch"}'` | postgres | which store answers chunk search |
 | `RETRIEVAL__TEXT_RANKER` | `pg_search` | keyword ranker (Postgres only) |
 | `RETRIEVAL__GRAPH_EXPAND_ENTITY_CAP` | 10,000 | maximum entities a graph expansion may reach |
-| `DATASTORE__VECTORS__WINDOW` / `__CHUNK_OVERSAMPLE` | 1000 / 10 | vector recall vs speed ([datastores.md](datastores.md) §3) |
+| `DATASTORE__VECTORS__WINDOW` / `__CHUNK_OVERSAMPLE` | 1000 / 4 | vector recall vs speed ([datastores.md](datastores.md) §3) |
 | `SEARCH__LANE_BUDGET_MS` | 1000 | per-lane time budget on the search page |
 | `SEARCH__HISTORY_RETENTION_DAYS` | 14 | unsaved search records kept this long |
 

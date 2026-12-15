@@ -14,7 +14,9 @@ index paths are added. A ranker whose extension isn't installed downgrades a run
 """
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
 
 from loguru import logger
 from sqlalchemy import text as sa_text
@@ -26,7 +28,7 @@ from cipher.datastores.postgres.repositories.mention import (
     correspondence_predicates,
 )
 from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
-from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.postgres.utils import affected_rows, normalize_name
 from cipher.datastores.postgres.vectors import candidates_sql, quantized_index_sql
 from cipher.datastores.vector_search import vector_search
 from cipher.schemas._base.common import PaginatedResponse
@@ -82,9 +84,11 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
 
-def scored_chunk(row: dict, meta: dict, score: float, mention_spans: list[MentionSpan]):
+def scored_chunk(
+    row: Mapping[str, Any], meta: Mapping[str, Any], score: float, mention_spans: list[MentionSpan]
+) -> ScoredDocumentTextChunk | ScoredEmailTextChunk:
     """Rebuild a Scored{Document,Email}TextChunk from a `chunk` row + `extracted_text.metadata`."""
-    common = dict(
+    common: dict[str, Any] = dict(
         id=row["id"],
         dataset_id=row["dataset_id"],
         file_id=row["file_id"],
@@ -191,8 +195,8 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 sa_text("UPDATE chunk SET text_tsv = to_tsvector('simple', unaccent(text)) WHERE text_tsv IS NULL")
             )
             await self.session.commit()
-            if filled.rowcount:
-                logger.info(f"backfilled text_tsv on {filled.rowcount} chunks for the {self.text_ranker} ranker")
+            if backfilled := affected_rows(filled):
+                logger.info(f"backfilled text_tsv on {backfilled} chunks for the {self.text_ranker} ranker")
 
         if not await self._index_exists(_TSV_INDEX):
             await self.session.execute(sa_text(f"CREATE INDEX {_TSV_INDEX} ON chunk USING gin (text_tsv)"))
@@ -299,7 +303,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         res = await self.session.execute(
             sa_text("DELETE FROM chunk WHERE file_id = :f AND NOT is_summary"), {"f": file_id}
         )
-        return res.rowcount or 0
+        return affected_rows(res)
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
         """Delete every text chunk in a dataset; summaries (an LLM call each) survive (standalone -- commits)."""
@@ -307,7 +311,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             sa_text("DELETE FROM chunk WHERE dataset_id = :d AND NOT is_summary"), {"d": dataset_id}
         )
         await self.session.commit()
-        return res.rowcount or 0
+        return affected_rows(res)
 
     async def attach_duplicate(self, *, dataset_id: str, sha256: str, file_id: str) -> bool:
         """Add `file_id` to the `duplicate_file_ids` of this content's chunks. Caller commits."""
@@ -320,7 +324,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             ),
             {"f": file_id, "d": dataset_id, "s": sha256},
         )
-        return (res.rowcount or 0) > 0
+        return affected_rows(res) > 0
 
     async def summary_for(self, *, dataset_id: str, sha256: str) -> TextChunk | None:
         """The dataset's summary chunk for this content, if one was written."""
@@ -973,9 +977,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             sa_text("SELECT id, tags, source_tags, message_states FROM file WHERE id = ANY(cast(:file_ids AS text[]))"),
             {"file_ids": [r.file_id for r in results]},
         )
-        by_file = {row.id: row for row in file_rows.all()}
+        file_states = {row.id: row for row in file_rows.all()}
         for result in results:
-            if row := by_file.get(result.file_id):
+            if row := file_states.get(result.file_id):
                 result.tags, result.source_tags, result.message_states = row.tags, row.source_tags, row.message_states
         return PaginatedFileSearchResponse(
             total=total,

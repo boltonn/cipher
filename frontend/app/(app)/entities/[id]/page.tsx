@@ -43,6 +43,7 @@ import Link from "next/link";
 import { notFound, redirect, RedirectType, useRouter, useSearchParams } from "next/navigation";
 import { use, useState } from "react";
 import { useCountryName } from "@/features/locations/components/country-select";
+import { EntityTags } from "@/features/tags/components/entity-tags";
 
 export default function EntityDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -146,16 +147,6 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
             </div>
             <div className="flex items-center gap-2">
               <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-9 gap-2 border-border/50 bg-muted/40 text-xs font-medium text-muted-foreground hover:text-primary"
-              >
-                <Link href="#sources">
-                  <FileText size={14} /> Sources
-                </Link>
-              </Button>
-              <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setEditOpen(true)}
@@ -186,15 +177,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
 
           {entity.notes && <p className="text-sm leading-relaxed text-foreground">{entity.notes}</p>}
 
-          {entity.tags.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {entity.tags.map((t) => (
-                <Badge key={t} variant="outline" className="h-7 border-border bg-muted/40 px-3 text-sm text-foreground">
-                  #{t}
-                </Badge>
-              ))}
-            </div>
-          )}
+          <EntityTags entityId={entity.id} tags={entity.tags} />
 
           <EntityDatasets entityId={id} datasetIds={entity.datasetIds} />
 

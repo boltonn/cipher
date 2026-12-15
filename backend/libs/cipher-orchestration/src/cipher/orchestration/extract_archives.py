@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import anyio
+from anyio import to_thread
 from loguru import logger
 from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -41,6 +42,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, ProcessingStatus
 from cipher.schemas.ingestion.file import CompressionInfo, FileCreate
 from cipher.utils.output import OutputStore
@@ -119,7 +121,7 @@ def _missing_rows(dataset_id: str):  # noqa: ANN202 -- SQL expression
 async def missing_dependencies(session: AsyncSession, dataset_id: str) -> dict[str, int]:
     """What the dataset's archives still need installed -> how many archives wait on it."""
     reasons = (await session.scalars(select(EnrichmentTable.error_message).where(_missing_rows(dataset_id)))).all()
-    return dict(Counter(MEMBERS_KEPT.sub("", reason).removeprefix(MISSING) for reason in reasons))
+    return dict(Counter(MEMBERS_KEPT.sub("", reason).removeprefix(MISSING) for reason in reasons if reason))
 
 
 class _RunProgress:
@@ -186,15 +188,15 @@ async def extract_archives_workflow(
         .values(status=ProcessingStatus.PENDING, error_message=None, date_updated=datetime.now(UTC))
     )
     await session.commit()
-    if retried.rowcount:
-        logger.info(f"Retrying {retried.rowcount} archive(s) that waited on a missing tool")
+    if affected_rows(retried):
+        logger.info(f"Retrying {affected_rows(retried)} archive(s) that waited on a missing tool")
     passwords = load_passwords(passwords_file)
-    if passwords and (requeued := await _requeue_encrypted(session, dataset_id, passwords_file)):
+    if passwords and passwords_file and (requeued := await _requeue_encrypted(session, dataset_id, passwords_file)):
         logger.info(f"Passwords file changed: {requeued} archive(s) with encrypted members queued again")
         counts["requeued_encrypted"] = requeued
     while await queue_archive_extraction(session, dataset_id) or await _pending(enrichment_repo, dataset_id):
         total = await _pending(enrichment_repo, dataset_id)
-        progress = _RunProgress(session.bind, run_id, total)
+        progress = _RunProgress(engine_of(session), run_id, total)
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(progress.write_forever)
             with tqdm(total=total, desc=f"Unpacking (pass {counts['passes'] + 1})", unit=" archive") as pbar:
@@ -270,7 +272,7 @@ async def _requeue_encrypted(session: AsyncSession, dataset_id: str, passwords_f
         .values(status=ProcessingStatus.PENDING, error_message=None, date_updated=datetime.now(UTC))
     )
     await session.commit()
-    return result.rowcount
+    return affected_rows(result)
 
 
 async def _pending(enrichment_repo: PostgresEnrichmentRepository, dataset_id: str) -> int:
@@ -310,7 +312,7 @@ async def _process(
             counts["decoded"] += 1
             return ProcessingStatus.COMPLETED, copied
         try:
-            stored = await anyio.to_thread.run_sync(
+            stored = await to_thread.run_sync(
                 lambda: decode_to_store(
                     to_uri(file["uri"]),
                     compression.encoding,
@@ -420,7 +422,7 @@ async def _extract_members(
     try:
         exhausted = False
         while not exhausted:
-            chunk, exhausted = await anyio.to_thread.run_sync(
+            chunk, exhausted = await to_thread.run_sync(
                 _next_rows, members, file, prefix, file_typer, counts, encrypted
             )
             await file_repo.bulk_upsert_files(chunk)
@@ -461,7 +463,7 @@ def _next_rows(
         seen += 1
         encrypted["members"] += member.is_encrypted
         if member.stored is None:
-            counts[f"member_skip:{member.skip_reason.value}"] += 1
+            counts[f"member_skip:{member.skip_reason.value if member.skip_reason else 'unknown'}"] += 1
             continue
         with local_copy(member.stored.uri) as member_file:
             described = file_typer.describe(

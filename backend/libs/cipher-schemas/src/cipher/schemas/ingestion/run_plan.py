@@ -20,6 +20,10 @@ from cipher.schemas.ingestion.dataset_request import (
     ANALYTIC_COMMANDS,
     ANALYTIC_PARAM_MODELS,
     AnalyticRequest,
+    EntityExtractionParams,
+    EventExtractionParams,
+    OcrParams,
+    TableExtractionParams,
     _AnalyticParams,
 )
 from cipher.schemas.ingestion.enrichment import ENRICHMENT_DEPENDENCIES, RESOLUTION_RUN, EnrichmentType
@@ -162,15 +166,15 @@ def step_requirements(step_type: str, parameters: dict[str, Any]) -> StepRequire
         EnrichmentType.IDENTITY_DOCUMENT.value,
     }
     match step_type:
-        case EnrichmentType.ENTITY_EXTRACTION.value:
+        case EnrichmentType.ENTITY_EXTRACTION.value if isinstance(params, EntityExtractionParams):
             uses_llm = params.extractor == "llm"
             is_gpu = not uses_llm
-        case EnrichmentType.EVENT_EXTRACTION.value:
+        case EnrichmentType.EVENT_EXTRACTION.value if isinstance(params, EventExtractionParams):
             uses_llm = params.llm
             is_gpu = params.llm and params.gate
-        case EnrichmentType.OCR.value:
+        case EnrichmentType.OCR.value if isinstance(params, OcrParams):
             is_gpu = params.engine == OcrEngine.JINA
-        case EnrichmentType.TABLE_EXTRACTION.value:
+        case EnrichmentType.TABLE_EXTRACTION.value if isinstance(params, TableExtractionParams):
             detectors = {name.strip() for name in params.detectors.split(",")}
             uses_llm = "llm" in detectors
             is_gpu = bool(detectors & {"gliner", "nerd"})

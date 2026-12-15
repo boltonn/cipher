@@ -1,20 +1,23 @@
 """Limit accounting and throttled progress for one archive."""
 
+import io
 import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO
+from types import TracebackType
+from typing import BinaryIO, cast
 
 from pyarchive.schemas import ArchiveLimit, ArchiveLimitError, ArchiveLimits, ArchiveProgress
 
 PROGRESS_INTERVAL_SECONDS = 0.5
 
 
-class CountingReader:
+class CountingReader(io.RawIOBase, BinaryIO):
     """Wraps the raw archive file, counting compressed bytes read (for the ratio guard and progress)."""
 
     def __init__(self, raw: BinaryIO) -> None:
+        super().__init__()
         self._raw = raw
         self.bytes_read = 0
 
@@ -24,9 +27,9 @@ class CountingReader:
         self.bytes_read += len(data)
         return data
 
-    def readinto(self, buffer: bytearray | memoryview) -> int:
+    def readinto(self, buffer: bytearray | memoryview) -> int:  # ty: ignore[invalid-method-override]
         """Read into a buffer and count."""
-        n = self._raw.readinto(buffer)
+        n = cast(io.BufferedIOBase, self._raw).readinto(buffer)  # opened with open("rb"): always buffered
         self.bytes_read += n or 0
         return n
 
@@ -55,7 +58,9 @@ class CountingReader:
         """Usable where a decoder stream would be; closing stays with whoever opened the raw file."""
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
+    ) -> None:
         """Leave the raw file open for its owner."""
 
 

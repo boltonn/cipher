@@ -16,7 +16,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects.postgresql import JSONB, array
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, QueryableAttribute, mapped_column, relationship
 
 from cipher.datastores.postgres.tables.base import Base
 
@@ -112,7 +112,9 @@ class FileTable(Base):
     )
 
 
-def outside_source_tags(file_id: ColumnElement[str], tags: list[str]) -> ColumnElement[bool]:
+def outside_source_tags(
+    file_id: ColumnElement[str] | QueryableAttribute[str] | QueryableAttribute[str | None], tags: list[str]
+) -> ColumnElement[bool]:
     """SQL test that the file behind ``file_id`` carries none of these source tags (any-of exclude).
 
     A row with no file (``file_id`` NULL) passes.

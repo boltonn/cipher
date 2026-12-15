@@ -6,7 +6,7 @@ dataset-agnostic nodes), and nested `evidence` rows -- one per (dataset, file so
 mention / file counts -- so dataset and source-tag filters sum exactly.
 """
 
-from typing import override
+from typing import Any, override
 
 from pydantic_core import to_jsonable_python
 from sqlalchemy import text
@@ -145,8 +145,8 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                 for k in ("dataset_id", "source_tags", "mention_count", "file_count", "is_correspondent", "extractors")
             }
         )
-    relationships = dict((await session.execute(text(_RELATIONSHIPS), {"ids": ids})).all())
-    pending = dict((await session.execute(text(_PENDING), {"ids": ids})).all())
+    relationships = dict((await session.execute(text(_RELATIONSHIPS), {"ids": ids})).tuples().all())
+    pending = dict((await session.execute(text(_PENDING), {"ids": ids})).tuples().all())
     entities = {row["id"]: Entity.model_validate(dict(row)) for row in rows}
     details = await PostgresEntityRepository(session=session).detail_dicts(list(entities.values()))
     docs = []
@@ -287,6 +287,7 @@ class ElasticsearchEntityRepository(EntityRepository):
         if request.provisional is not None:
             filters.append({"term": {"search.is_canonical": not request.provisional}})
         must_not = [{"term": {"entity_type": EntityType.SELECTOR.value}}] if request.provisional else []
+        must_not += terms("tags", request.negative_tags)
         if request.date_of_birth_from or request.date_of_birth_to:
             bounds = {"gte": request.date_of_birth_from, "lte": request.date_of_birth_to}
             filters.append({"range": {"search.date_of_birth": {k: v.isoformat() for k, v in bounds.items() if v}}})
@@ -332,6 +333,7 @@ class ElasticsearchEntityRepository(EntityRepository):
             "filter": _evidence_filter(request.dataset_ids, request.exclude_source_tags),
         }
         sort_by = request.sort_by
+        sort: list[dict[str, Any] | str]
         if sort_by == EntitySortField.RELEVANCE and request.query:
             sort = [{"search.is_canonical": "desc"}, "_score", {"search.name_key": "asc"}]
         elif sort_by in (EntitySortField.MENTION_COUNT, EntitySortField.FILE_COUNT, EntitySortField.EVIDENCE):
@@ -675,7 +677,7 @@ class ElasticsearchEntityRepository(EntityRepository):
             ):
                 edges.append({**edge, "direction": direction, "neighbour_id": edge[neighbour]})
         neighbours = await mget_sources(self.client, self.index, [e["neighbour_id"] for e in edges])
-        kept = [
+        kept: list[dict[str, Any]] = [
             e
             for e in edges
             if e["neighbour_id"] in neighbours

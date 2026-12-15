@@ -119,7 +119,6 @@ class OrganizationPeopleParameters(PageParams):
 
     include_sub_units: bool = Field(default=True, description="Also include people on every unit below this one")
     dataset_ids: list[str] | None = Field(default=None, description="Only edges found in these datasets")
-    affiliation: OrganizationAffiliation | None = Field(default=None, description="None returns both")
     relationship_types: list[RelationshipType] | None = Field(default=None)
     sources: list[RelationshipSource] | None = Field(default=None)
     query: str | None = Field(default=None, description="Substring match on the person's name")

@@ -12,6 +12,7 @@ from cipher.api.deps.postgres import (
     EntityDatastoreDep,
     GraphAnalyticsDatastoreDep,
     GraphDatastoreDep,
+    GroupDatastoreDep,
 )
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.analytics import (
@@ -122,16 +123,20 @@ async def update_relationship(
     access: DatasetAccessDep,
     graph: GraphDatastoreDep,
     entities: EntityDatastoreDep,
+    groups: GroupDatastoreDep,
 ) -> EntityRelationship:
-    """A new type must be allowed between the two ends (ontology); the edge becomes the analyst's."""
+    """A new type must be allowed between the two ends (ontology, group kind); the edge becomes the analyst's."""
     relationship = await _editable_relationship(relationship_id, access, graph)
     if update.relationship_type and update.relationship_type != relationship.relationship_type:
         src = await entities.get_entity(relationship.src_entity_id)
         dst = await entities.get_entity(relationship.dst_entity_id)
+        if src is None or dst is None:
+            raise EntityNotFoundError("Entity", relationship.dst_entity_id if src else relationship.src_entity_id)
         try:
             validate_relationship(
                 relationship_type=update.relationship_type, src_type=src.entity_type, dst_type=dst.entity_type
             )
+            await groups.check_member(relationship_type=update.relationship_type, member=src, group=dst)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
