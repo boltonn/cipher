@@ -131,7 +131,7 @@ const data = {
     { label: "Knowledge", items: NAV.knowledge },
     { label: "Manage", items: NAV.manage },
   ],
-  settings: NAV.help,
+  help: NAV.help.filter((item) => item.url !== "/settings"),
 };
 
 const separatorClassName =
@@ -206,7 +206,7 @@ export function AppSidebar() {
           <SidebarGroupLabel className="text-muted-foreground">Help</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {data.settings.map((item) => (
+              {data.help.map((item) => (
                 <MenuItem key={item.title} item={item} pathname={pathname} />
               ))}
             </SidebarMenu>
