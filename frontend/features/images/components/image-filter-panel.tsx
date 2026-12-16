@@ -1,15 +1,14 @@
 "use client";
 
 import { DateRangePicker } from "@/components/date-range-picker";
-import { Label } from "@/components/ui/label";
-import { Slider } from "@/components/ui/slider";
+import { NumberStepper } from "@/components/ui/number-stepper";
 import { useImageFiletypes, useImageTags } from "@/features/images/api";
 import { ImageFilters } from "@/features/images/hooks/use-search-controller";
 import { TagFilterCombobox } from "@/features/tags/components/tag-filter-combobox";
 import { hasTagFilters } from "@/features/tags/tag-filter";
 import { cn } from "@/lib/utils";
 import { Filter, X } from "lucide-react";
-import React, { useState } from "react";
+import React from "react";
 
 const DEFAULT_MIN_TAG_SCORE = 0.5;
 
@@ -39,19 +38,6 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
 }) => {
   const { data: filetypes } = useImageFiletypes();
   const { data: imageTags } = useImageTags();
-
-  const [prevMinSimilarity, setPrevMinSimilarity] = useState(params.minSimilarity);
-  const [localSimilarity, setLocalSimilarity] = useState(params.minSimilarity ?? 0);
-  const [prevMinTagScore, setPrevMinTagScore] = useState(params.minTagScore);
-  const [localTagScore, setLocalTagScore] = useState(params.minTagScore ?? DEFAULT_MIN_TAG_SCORE);
-  if (params.minTagScore !== prevMinTagScore) {
-    setPrevMinTagScore(params.minTagScore);
-    setLocalTagScore(params.minTagScore ?? DEFAULT_MIN_TAG_SCORE);
-  }
-  if (params.minSimilarity !== prevMinSimilarity) {
-    setPrevMinSimilarity(params.minSimilarity);
-    setLocalSimilarity(params.minSimilarity ?? 0);
-  }
 
   const hasActiveFilters = hasActiveImageFilters(params);
 
@@ -146,24 +132,15 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
             showVerified
           />
           {hasTagFilters(params) && params.isVerified !== true && (
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="image-tag-score-slider" className="text-[11px] text-muted-foreground">
-                  Min score
-                </Label>
-                <span className="text-[11px] font-mono font-bold text-annotation tabular-nums">
-                  {(localTagScore * 100).toFixed(0)}%
-                </span>
-              </div>
-              <Slider
-                id="image-tag-score-slider"
-                value={[localTagScore]}
-                min={0}
-                max={1}
-                step={0.01}
-                onValueChange={([v]) => setLocalTagScore(v)}
-                onValueCommit={([v]) => updateParam("minTagScore", v)}
-                className="py-2"
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground">Min score</span>
+              <NumberStepper
+                label="minimum tag score"
+                unit="%"
+                max={100}
+                step={5}
+                value={Math.round((params.minTagScore ?? DEFAULT_MIN_TAG_SCORE) * 100)}
+                onCommit={(v) => updateParam("minTagScore", v / 100)}
               />
             </div>
           )}
@@ -173,30 +150,24 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
       {/* Similarity */}
       <div className="mt-6 pt-6 border-t border-border flex flex-col gap-2 max-w-md">
         <div className="flex items-center justify-between gap-2">
-          <Label
-            htmlFor="image-similarity-slider"
+          <span
             className={cn(
               "text-[11px] font-bold uppercase tracking-wide",
               isSimilarityMode ? "text-primary" : "text-muted-foreground"
             )}
           >
-            Min Similarity
-          </Label>
-          <span className="text-[11px] font-mono font-bold text-primary tabular-nums shrink-0">
-            {(localSimilarity * 100).toFixed(0)}%
+            Min similarity
           </span>
+          <NumberStepper
+            label="minimum similarity"
+            unit="%"
+            max={100}
+            step={5}
+            value={Math.round((params.minSimilarity ?? 0) * 100)}
+            onCommit={(v) => updateParam("minSimilarity", v / 100)}
+            disabled={!isSimilarityMode}
+          />
         </div>
-        <Slider
-          id="image-similarity-slider"
-          value={[localSimilarity]}
-          min={0}
-          max={1}
-          step={0.01}
-          onValueChange={([v]) => setLocalSimilarity(v)}
-          onValueCommit={([v]) => updateParam("minSimilarity", v)}
-          className="py-2"
-          disabled={!isSimilarityMode}
-        />
         {!isSimilarityMode && (
           <span className="text-[11px] text-muted-foreground italic">
             Only applies to similarity searches (text, image, or find-similar)

@@ -18,11 +18,12 @@ from cipher.schemas.graph.ontology import (
     GroupRole,
     OntologyGroupField,
     OntologyGroupKind,
-    SelectorSubtype,
     SelectorType,
 )
 
-_DISTRIBUTION_LIST_RE = re.compile(r"^dl[-_]", re.IGNORECASE)
+DISTRIBUTION_LIST_PATTERN = r"^dl[-_]"
+"""A `dl-`/`dl_` address prefix (case-insensitive): Exchange's naming for a distribution list."""
+_DISTRIBUTION_LIST_RE = re.compile(DISTRIBUTION_LIST_PATTERN, re.IGNORECASE)
 
 
 def is_distribution_list_address(address: str) -> bool:
@@ -45,25 +46,27 @@ class MemberTypes(BaseModel):
     def describe(self) -> str:
         """Who can join, in words: `people or email addresses`."""
         names = [_ENTITY_MEMBER_NAMES[t] for t in sorted(self.entity_types)]
-        names += [_SELECTOR_MEMBER_NAMES.get(t, f"{t.value.replace('_', ' ')}s") for t in sorted(self.selector_types)]
+        names += [_plural(_selector_member_name(t)) for t in sorted(self.selector_types)]
         return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
 
 
 _ENTITY_MEMBER_NAMES = {EntityType.PERSON: "people"}
-_SELECTOR_MEMBER_NAMES = {
-    SelectorType.EMAIL: "email addresses",
-    SelectorType.PHONE: "phone numbers",
-    SelectorType.SOCIAL_HANDLE: "social handles",
+_SELECTOR_MEMBER_NAME = {
+    SelectorType.EMAIL: "email address",
+    SelectorType.PHONE: "phone number",
+    SelectorType.SOCIAL_HANDLE: "social handle",
 }
+
+
+def _selector_member_name(selector_type: SelectorType) -> str:
+    return _SELECTOR_MEMBER_NAME.get(selector_type, selector_type.value.replace("_", " "))
+
+
+def _plural(noun: str) -> str:
+    return f"{noun}es" if noun.endswith("s") else f"{noun}s"
+
+
 _PEOPLE = MemberTypes(entity_types=frozenset({EntityType.PERSON}))
-
-
-class GroupSelector(BaseModel):
-    """A group's own address or handle, as typed; the API normalizes it before linking."""
-
-    selector_type: SelectorType
-    raw_value: str
-    selector_subtype: SelectorSubtype | None = Field(default=None)
 
 
 class GroupBase(BaseModel):
@@ -94,80 +97,26 @@ class _GroupCreate(BaseModel):
     )
     evidence: str = Field(default="manual", description="Stored on each member_of edge, e.g. saved_community")
 
-    def own_selector(self) -> GroupSelector | None:
-        """The group's own address or handle, linked by `has_selector` and used as its key; None if it has none."""
-        return None
 
-    def group_platform(self) -> str | None:
-        """email, telegram, ...; None when the kind has no platform."""
-        return getattr(self, "platform", None)
+class EmailGroupCreate(_GroupCreate):
+    """An email address that reaches several people: an alias, mailing list, distribution list or shared mailbox.
 
-    def group_key(self) -> str | None:
-        """What identifies it in the data when it has no selector (a chat id); None = a fresh uuid."""
-        return getattr(self, "chat_id", None)
+    Members are the people behind it or the addresses it reaches. `extract-relationships` creates these from
+    list headers (`List-Id`) and `dl-…` addresses. The data rarely says who made one, so an owner is optional.
+    """
 
-
-class _EmailGroupCreate(_GroupCreate):
     member_types: ClassVar[MemberTypes] = MemberTypes(
         entity_types=frozenset({EntityType.PERSON}), selector_types=frozenset({SelectorType.EMAIL})
     )
 
+    kind: GroupKind = Field(default=GroupKind.EMAIL_GROUP)
     address: str = Field(min_length=3, description="The group's email address; it becomes the group's selector")
-
-    def own_selector(self) -> GroupSelector:
-        """Its email address."""
-        return GroupSelector(selector_type=SelectorType.EMAIL, raw_value=self.address)
-
-    def group_platform(self) -> str:
-        """Always email."""
-        return "email"
-
-
-class EmailAliasCreate(_EmailGroupCreate):
-    """An email address that forwards to a few named inboxes (`team-ops@acme.com`).
-
-    Members are the addresses it expands to, or the people behind them. The data rarely says who made it,
-    so an owner is optional.
-    """
-
-    kind: GroupKind = Field(default=GroupKind.EMAIL_ALIAS)
-
-
-class MailingListCreate(_EmailGroupCreate):
-    """A mailing list people subscribe and post to (a `List-Id` header, a Google Group).
-
-    Members are the posters and subscribers, as addresses or people. `extract-relationships` creates these
-    from list headers.
-    """
-
-    kind: GroupKind = Field(default=GroupKind.MAILING_LIST)
-
-
-class DistributionListCreate(_EmailGroupCreate):
-    """A company distribution list (an Exchange `dl-finance@...` address). Members are usually unknown."""
-
-    kind: GroupKind = Field(default=GroupKind.DISTRIBUTION_LIST)
-
-
-class SharedMailboxCreate(_GroupCreate):
-    """One inbox several people read and answer from (`support@acme.com`). Members are the people with access."""
-
-    kind: GroupKind = Field(default=GroupKind.SHARED_MAILBOX)
-    address: str = Field(min_length=3, description="The mailbox's email address; it becomes the group's selector")
-
-    def own_selector(self) -> GroupSelector:
-        """Its email address."""
-        return GroupSelector(selector_type=SelectorType.EMAIL, raw_value=self.address)
-
-    def group_platform(self) -> str:
-        """Always email."""
-        return "email"
 
 
 class ChatGroupCreate(_GroupCreate):
-    """A group chat on a messaging app (a family WhatsApp group, a Slack channel).
+    """A group or channel on a messaging app (a family WhatsApp group, a Slack channel, a Telegram channel).
 
-    Members are people, or the phone numbers and handles seen in the chat.
+    The platform says which app. Members are people, or the phone numbers and handles seen in the chat.
     """
 
     member_types: ClassVar[MemberTypes] = MemberTypes(
@@ -178,30 +127,6 @@ class ChatGroupCreate(_GroupCreate):
     kind: GroupKind = Field(default=GroupKind.CHAT_GROUP)
     platform: str = Field(min_length=1, description="The app: whatsapp, telegram, signal, slack, ...")
     chat_id: str | None = Field(default=None, description="The app's id for the chat, when the data gives it")
-
-
-class BroadcastChannelCreate(_GroupCreate):
-    """A one-to-many channel people follow (a public Telegram channel).
-
-    Members are subscribers, as people or handles; the owner posts.
-    """
-
-    member_types: ClassVar[MemberTypes] = MemberTypes(
-        entity_types=frozenset({EntityType.PERSON}), selector_types=frozenset({SelectorType.SOCIAL_HANDLE})
-    )
-
-    kind: GroupKind = Field(default=GroupKind.BROADCAST_CHANNEL)
-    platform: str = Field(min_length=1, description="The app: telegram, whatsapp, ...")
-    handle: str | None = Field(
-        default=None, description="The channel's public handle (`@acmenews`); it becomes the group's selector"
-    )
-
-    def own_selector(self) -> GroupSelector | None:
-        """Its public handle, when known."""
-        if not self.handle:
-            return None
-        subtype = next((s for s in SelectorSubtype if s.value == self.platform.lower()), None)
-        return GroupSelector(selector_type=SelectorType.SOCIAL_HANDLE, raw_value=self.handle, selector_subtype=subtype)
 
 
 class ClubCreate(_GroupCreate):
@@ -222,12 +147,8 @@ class AnalystSetCreate(_GroupCreate):
 
 
 GROUP_MODELS: dict[GroupKind, type[_GroupCreate]] = {
-    GroupKind.EMAIL_ALIAS: EmailAliasCreate,
-    GroupKind.MAILING_LIST: MailingListCreate,
-    GroupKind.DISTRIBUTION_LIST: DistributionListCreate,
-    GroupKind.SHARED_MAILBOX: SharedMailboxCreate,
+    GroupKind.EMAIL_GROUP: EmailGroupCreate,
     GroupKind.CHAT_GROUP: ChatGroupCreate,
-    GroupKind.BROADCAST_CHANNEL: BroadcastChannelCreate,
     GroupKind.CLUB: ClubCreate,
     GroupKind.ANALYST_SET: AnalystSetCreate,
 }
@@ -243,12 +164,8 @@ def _group_kind_tag(value: Any) -> str | None:
 
 
 GroupCreate = Annotated[
-    Annotated[EmailAliasCreate, Tag(GroupKind.EMAIL_ALIAS.value)]
-    | Annotated[MailingListCreate, Tag(GroupKind.MAILING_LIST.value)]
-    | Annotated[DistributionListCreate, Tag(GroupKind.DISTRIBUTION_LIST.value)]
-    | Annotated[SharedMailboxCreate, Tag(GroupKind.SHARED_MAILBOX.value)]
+    Annotated[EmailGroupCreate, Tag(GroupKind.EMAIL_GROUP.value)]
     | Annotated[ChatGroupCreate, Tag(GroupKind.CHAT_GROUP.value)]
-    | Annotated[BroadcastChannelCreate, Tag(GroupKind.BROADCAST_CHANNEL.value)]
     | Annotated[ClubCreate, Tag(GroupKind.CLUB.value)]
     | Annotated[AnalystSetCreate, Tag(GroupKind.ANALYST_SET.value)],
     Discriminator(_group_kind_tag),
@@ -262,7 +179,7 @@ class GroupCreated(BaseModel):
 
 
 def group_kind_label(kind: GroupKind) -> str:
-    """`email_alias` -> `email alias`."""
+    """`email_group` -> `email group`."""
     return kind.value.replace("_", " ")
 
 
@@ -274,13 +191,15 @@ def check_member(*, kind: GroupKind, entity_type: EntityType, selector_type: Sel
     """
     member_types = GROUP_MODELS[kind].member_types
     if not member_types.allows(entity_type=entity_type, selector_type=selector_type):
-        member = selector_type.value.replace("_", " ") if selector_type else entity_type.value
+        member = _selector_member_name(selector_type) if selector_type else entity_type.value
         raise ValueError(
-            f"A {group_kind_label(kind)} takes {member_types.describe()} as members, not {_article(member)}"
+            f"{with_article(group_kind_label(kind)).capitalize()} takes {member_types.describe()} as members, "
+            f"not {with_article(member)}"
         )
 
 
-def _article(noun: str) -> str:
+def with_article(noun: str) -> str:
+    """`email alias` -> `an email alias`."""
     return f"{'an' if noun[0] in 'aeiou' else 'a'} {noun}"
 
 

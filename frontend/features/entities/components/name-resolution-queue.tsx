@@ -19,6 +19,7 @@ import { MentionThreshold } from "./mention-threshold";
 import { Switch } from "@/components/ui/switch";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { AutoCreatedBadge } from "@/features/entities/components/auto-created-badge";
 import { FeatureChip } from "@/features/entities/components/resolution-feature-chip";
 import { useResolveMatch, useResolveMatchesBatch } from "@/features/entities/hooks/use-entity-matches";
 import {
@@ -783,7 +784,7 @@ function ResolutionRow({
   const pct = Math.round(resolution.similarityScore * 100);
 
   return (
-    <li className={cn("rounded-md border p-2", primary ? "border-border bg-muted/40" : "border-border/50")}>
+    <li className={cn("rounded-md border p-2", primary ? "border-input bg-card shadow-xs" : "border-border/50")}>
       <div className="flex items-center gap-2 text-xs">
         {meta?.Icon && <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} aria-hidden />}
         <Link
@@ -793,16 +794,9 @@ function ResolutionRow({
         >
           {resolution.entityName ?? resolution.entityId.slice(0, 8)}
         </Link>
-        {meta && (
-          <span className="shrink-0 text-[11px] text-muted-foreground">{meta.label}</span>
-        )}
+        {meta && <span className="shrink-0 text-[11px] text-muted-foreground">{meta.label}</span>}
         {autoCreated && (
-          <span
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-annotation/40 px-1 text-[11px] text-annotation"
-            title="Auto-created by the resolver and not verified yet — check it on the Verify tab"
-          >
-            <Sparkles size={9} /> auto-created
-          </span>
+          <AutoCreatedBadge title="Auto-created by the resolver and not verified yet — check it on the Verify tab" />
         )}
         <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">{pct}%</span>
         <Button size="sm" disabled={disabled} onClick={onAccept} className="h-6 gap-1 px-2 text-[11px]">

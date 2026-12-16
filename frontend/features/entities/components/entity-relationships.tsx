@@ -398,7 +398,7 @@ export function RelationshipSuggestions({ entityId }: { entityId: string }) {
                 {otherName}
               </Link>
               {s.explanation?.reason && (
-                <span className="truncate rounded-full border border-annotation/40 px-1.5 text-[11px] text-annotation">
+                <span className="truncate rounded-full border border-annotation/30 bg-annotation/10 px-1.5 text-[11px] text-annotation">
                   {s.explanation.reason}
                 </span>
               )}

@@ -38,9 +38,12 @@ Dell                            #company
 └─ Dell Financial Services LLC  #subsidiary  sub_org_of → Dell
 ```
 
-**Groups** (`GroupKind`): `mailing_list`, `distribution_list`, `shared_mailbox`, `chat_group`,
-`broadcast_channel`, `analyst_set`, `club` (a rec sports team, cooking club, book group). A group may have
-addresses or handles of its own, or none. It is found in the data or saved by an analyst; it is not a
+**Groups** (`GroupKind`, one Pydantic model each in `schemas/graph/group.py`): `email_group` (an
+alias, mailing list, distribution list or shared mailbox), `chat_group` (any messaging app; its
+`platform` says which), `club` (a rec sports team, cooking club, book group), `analyst_set`. Each model
+says what the kind needs and who can join (people, and for some kinds email addresses, phones or handles); members carry a role (`owner`,
+`admin`, `member`). A group may have addresses or handles of its own, or none. It is found in the data or
+saved by an analyst; it is not a
 **name group** (resolution) or a **community** (model output).
 
 **Locations** come from `source` = `name_mention` (a place name located by the gazetteer),
@@ -83,7 +86,7 @@ Patterns, checksums and cue words live in `analytics/pyselectors`.
 | Type | Direction (inverse) | Source → destination | Meaning |
 |---|---|---|---|
 | `has_selector` | directed (`selector_of`) | person, organization, group, vehicle → selector | uses this identifier; a group is reached at it; a vehicle carries this plate. Shared selectors are resolution evidence |
-| `member_of` | directed (`has_member`) | person → organization, group | belongs to, not necessarily works for: club, association, board, loyalty program, list posting; also a contact card's company with no proof of employment |
+| `member_of` | directed (`has_member`) | person → organization, group; selector → group | belongs to, not necessarily works for: club, association, board, loyalty program, list posting; also a contact card's company with no proof of employment. Into a group: the kind decides who can join, `attributes.role` = owner/admin/member |
 | `employed_by` | directed (`employs`) | person → organization | works for (email signature, staff list); `attributes.role` = title |
 | `sub_org_of` | directed (`has_sub_org`) | organization → organization | a unit under its parent; at most one per organization |
 | `located_in` | directed (`location_of`) | person, organization, location → location | at or within a place |

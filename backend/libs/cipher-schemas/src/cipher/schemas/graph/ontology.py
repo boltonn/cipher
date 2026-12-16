@@ -225,12 +225,8 @@ class GroupKind(StrEnum):
     An organization is also a group but has its own entity type and table.
     """
 
-    EMAIL_ALIAS = "email_alias"
-    MAILING_LIST = "mailing_list"
-    DISTRIBUTION_LIST = "distribution_list"
-    SHARED_MAILBOX = "shared_mailbox"
+    EMAIL_GROUP = "email_group"
     CHAT_GROUP = "chat_group"
-    BROADCAST_CHANNEL = "broadcast_channel"
     CLUB = "club"
     ANALYST_SET = "analyst_set"
 

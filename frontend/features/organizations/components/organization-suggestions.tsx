@@ -113,7 +113,7 @@ export function NameSuggestionRow({ suggestion: n, onReview }: { suggestion: Nam
             {n.relationshipType === "subOrgOf" ? "under" : n.relationshipType === "memberOf" ? "member of" : "at"}
           </span>
           <span className="text-foreground">{n.target.name}</span>
-          <span className="rounded-sm border border-annotation/40 px-1 text-[11px] text-annotation">
+          <span className="rounded-sm border border-annotation/30 bg-annotation/10 px-1 text-[11px] text-annotation">
             {n.extractor === "membership" ? "membership email" : "email signature"} · {n.sightings}×
           </span>
         </div>
@@ -189,7 +189,7 @@ function SuggestionRow({
           >
             {s.unit.displayName}
           </button>
-          <span className="rounded-sm border border-annotation/40 px-1 text-[11px] text-annotation">
+          <span className="rounded-sm border border-annotation/30 bg-annotation/10 px-1 text-[11px] text-annotation">
             {METHOD_LABEL[s.method]} · {Math.round(s.confidence * 100)}%
           </span>
         </div>

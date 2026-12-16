@@ -2,14 +2,14 @@
 
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Slider } from "@/components/ui/slider";
+import { NumberStepper } from "@/components/ui/number-stepper";
 import { Switch } from "@/components/ui/switch";
 import { FaceFilters } from "@/features/faces/hooks/use-search-controller";
 import { DEFAULT_MIN_SIMILARITY } from "@/features/faces/types";
 import { PersonMultiSelectCombobox } from "@/features/persons/components/person-multi-select-combobox";
 import { cn } from "@/lib/utils";
 import { Filter, X } from "lucide-react";
-import React, { useState } from "react";
+import React from "react";
 
 const DEFAULT_MIN_SIZE = 0;
 const DEFAULT_MIN_QUALITY = 0;
@@ -35,27 +35,6 @@ interface FaceFilterPanelProps {
 
 /** Filter controls content -- rendered inside a Popover triggered from the search bar. */
 export const FaceFilterPanel: React.FC<FaceFilterPanelProps> = ({ params, setParams, isSimilarityMode, className }) => {
-  const [prevMinSimilarity, setPrevMinSimilarity] = useState(params.minSimilarity);
-  const [localSimilarity, setLocalSimilarity] = useState(params.minSimilarity ?? DEFAULT_MIN_SIMILARITY);
-  if (params.minSimilarity !== prevMinSimilarity) {
-    setPrevMinSimilarity(params.minSimilarity);
-    setLocalSimilarity(params.minSimilarity ?? DEFAULT_MIN_SIMILARITY);
-  }
-
-  const [prevMinSize, setPrevMinSize] = useState(params.minSize);
-  const [localMinSize, setLocalMinSize] = useState(params.minSize ?? DEFAULT_MIN_SIZE);
-  if (params.minSize !== prevMinSize) {
-    setPrevMinSize(params.minSize);
-    setLocalMinSize(params.minSize ?? DEFAULT_MIN_SIZE);
-  }
-
-  const [prevMinQuality, setPrevMinQuality] = useState(params.minQuality);
-  const [localMinQuality, setLocalMinQuality] = useState(params.minQuality ?? DEFAULT_MIN_QUALITY);
-  if (params.minQuality !== prevMinQuality) {
-    setPrevMinQuality(params.minQuality);
-    setLocalMinQuality(params.minQuality ?? DEFAULT_MIN_QUALITY);
-  }
-
   const hasActiveFilters = hasActiveFaceFilters(params);
 
   const updateParam = <K extends keyof FaceFilters>(key: K, value: FaceFilters[K]) => {
@@ -183,86 +162,52 @@ export const FaceFilterPanel: React.FC<FaceFilterPanelProps> = ({ params, setPar
         </div>
 
         {/* Thresholds */}
-        <div className="flex flex-col gap-5 min-w-0">
-          <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-4 min-w-0">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Thresholds</span>
+          <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
               <span
-                id="face-similarity-label"
                 className={cn(
-                  "text-[11px] font-bold uppercase tracking-wide truncate",
+                  "text-[11px] uppercase tracking-wide truncate",
                   isSimilarityMode ? "text-annotation" : "text-muted-foreground"
                 )}
               >
-                Min Similarity
+                Min similarity
               </span>
-              <span
-                aria-hidden="true"
-                className="text-[11px] font-mono font-bold text-annotation tabular-nums shrink-0"
-              >
-                {(localSimilarity * 100).toFixed(0)}%
-              </span>
+              <NumberStepper
+                label="minimum similarity"
+                unit="%"
+                max={100}
+                step={5}
+                value={Math.round((params.minSimilarity ?? DEFAULT_MIN_SIMILARITY) * 100)}
+                onCommit={(v) => updateParam("minSimilarity", v / 100)}
+                disabled={!isSimilarityMode}
+              />
             </div>
-            <Slider
-              aria-labelledby="face-similarity-label"
-              value={[localSimilarity]}
-              min={0}
-              max={1}
-              step={0.01}
-              onValueChange={([v]) => setLocalSimilarity(v)}
-              onValueCommit={([v]) => updateParam("minSimilarity", v)}
-              className="py-2"
-              disabled={!isSimilarityMode}
-            />
             {!isSimilarityMode && (
               <span className="text-[11px] text-muted-foreground italic">Only applies to similarity searches</span>
             )}
           </div>
-
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span
-                id="face-min-size-label"
-                className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground truncate"
-              >
-                Min Resolution
-              </span>
-              <span aria-hidden="true" className="text-[11px] font-mono font-bold text-primary tabular-nums shrink-0">
-                {localMinSize}px
-              </span>
-            </div>
-            <Slider
-              aria-labelledby="face-min-size-label"
-              value={[localMinSize]}
-              min={0}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] uppercase tracking-wide text-muted-foreground truncate">Min resolution</span>
+            <NumberStepper
+              label="minimum resolution"
+              unit="px"
               max={500}
               step={10}
-              onValueChange={([v]) => setLocalMinSize(v)}
-              onValueCommit={([v]) => updateParam("minSize", v || undefined)}
-              className="py-2"
+              value={params.minSize ?? DEFAULT_MIN_SIZE}
+              onCommit={(v) => updateParam("minSize", v || undefined)}
             />
           </div>
-
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span
-                id="face-min-quality-label"
-                className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground truncate"
-              >
-                Min Quality
-              </span>
-              <span aria-hidden="true" className="text-[11px] font-mono font-bold text-primary tabular-nums shrink-0">
-                {(localMinQuality * 100).toFixed(0)}%
-              </span>
-            </div>
-            <Slider
-              aria-labelledby="face-min-quality-label"
-              value={[localMinQuality]}
-              min={0}
-              max={1}
-              step={0.05}
-              onValueChange={([v]) => setLocalMinQuality(v)}
-              onValueCommit={([v]) => updateParam("minQuality", v || undefined)}
-              className="py-2"
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] uppercase tracking-wide text-muted-foreground truncate">Min quality</span>
+            <NumberStepper
+              label="minimum quality"
+              unit="%"
+              max={100}
+              step={5}
+              value={Math.round((params.minQuality ?? DEFAULT_MIN_QUALITY) * 100)}
+              onCommit={(v) => updateParam("minQuality", v / 100 || undefined)}
             />
           </div>
         </div>

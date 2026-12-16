@@ -342,7 +342,7 @@
     background-color: var(--card);
   }
   :is(.border-annotation\/20, .border-annotation\/30, .border-annotation\/40) {
-    border-color: color-mix(in oklab, var(--annotation) 60%, transparent);
+    border-color: oklch(0.74 0.15 74);
   }
   .bg-annotation\/10 {
     background-color: color-mix(in oklab, var(--annotation) 12%, var(--card));
@@ -429,18 +429,24 @@
     color: oklch(0.45 0.24 276);
   }
   :not(button, .group\/chip).text-annotation:is(.bg-annotation\/10, .bg-annotation\/15, .bg-annotation\/20) {
-    background-color: var(--card);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--annotation) 80%, oklch(0.6 0.12 65));
+    background-color: oklch(0.93 0.09 88);
+    box-shadow: inset 0 0 0 1px oklch(0.72 0.15 74);
   }
   /* AI marks inside text: a clear highlighter gold, not a cream wash. */
   :is(mark, span).bg-annotation\/25 {
-    background-color: oklch(0.89 0.13 92);
+    background-color: oklch(0.86 0.15 88);
   }
 }
 
 /* Light mode: AI-marked text is warm ink and its icons gold (see --annotation). */
 :root:not(.dark) {
-  :is(.text-annotation, .text-annotation\/60, .text-annotation\/70, .text-annotation\/80, .hover\:text-annotation:hover) {
+  :is(
+    .text-annotation,
+    .text-annotation\/60,
+    .text-annotation\/70,
+    .text-annotation\/80,
+    .hover\:text-annotation:hover
+  ) {
     color: var(--annotation-ink);
   }
   :is(.text-annotation, .hover\:text-annotation:hover) > svg,
@@ -539,6 +545,22 @@
   }
 }
 
+/* Light mode: filled action buttons are a deep indigo with the selected tab's
+   sheen, one step lighter than --selected so actions and selections stay
+   distinct -- the vivid --primary read as a lighter, separate blue next to the
+   night rail. */
+:root:not(.dark) [data-slot="button"].bg-primary {
+  background-color: oklch(0.42 0.16 278);
+  background-image: linear-gradient(180deg, oklch(0.46 0.17 278), oklch(0.39 0.15 278));
+  color: oklch(0.98 0.01 279);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.14),
+    0 1px 2px oklch(0.205 0.05 279 / 0.3);
+  &:hover:not(:disabled) {
+    background-image: linear-gradient(180deg, oklch(0.5 0.18 278), oklch(0.43 0.16 278));
+  }
+}
+
 /* Light mode: 2px frames on fields and outer containers so they hold their
    shape on white (1.5px rounds to 1px on 1x screens); row dividers and inner
    rules stay 1px. The search bar takes the firmer field border. */
@@ -609,27 +631,27 @@
   border-color: oklch(0.52 calc(var(--c) * 1.1) var(--h));
   color: oklch(0.95 calc(var(--c) * 0.45) var(--h));
   font-weight: 600;
-  &.text-sky-700 {
+  &.text-sky-800 {
     --h: 237;
     --c: 0.12;
   }
-  &.text-violet-700 {
+  &.text-violet-800 {
     --h: 293;
     --c: 0.17;
   }
-  &.text-teal-700 {
+  &.text-teal-800 {
     --h: 185;
     --c: 0.09;
   }
-  &.text-pink-700 {
+  &.text-pink-800 {
     --h: 354;
     --c: 0.17;
   }
-  &.text-red-700 {
+  &.text-red-800 {
     --h: 25;
     --c: 0.17;
   }
-  &.text-lime-700 {
+  &.text-lime-800 {
     --h: 130;
     --c: 0.12;
   }

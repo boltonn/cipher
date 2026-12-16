@@ -44,7 +44,7 @@ export function DatasetsContainer({
     return (
       <div className="flex items-center justify-center gap-2 text-muted-foreground py-16">
         <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        <span className="text-xs font-mono">Searching datasets...</span>
+        <span className="text-xs">Searching datasets…</span>
       </div>
     );
   }

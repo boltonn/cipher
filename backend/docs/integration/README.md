@@ -58,6 +58,7 @@ Things that will silently go wrong.
 | [docs-page.md](docs-page.md) | built |
 | [entity-sources.md](entity-sources.md) | built |
 | [events-in-graph.md](events-in-graph.md) | built |
+| [group-kinds.md](group-kinds.md) | built |
 | [location-shapes.md](location-shapes.md) | built: GeoJSON shapes, location parts, location selector, `cell_tower`, map lines/areas + parts, dossier Locations |
 | [chat-attachments.md](chat-attachments.md) | built: scans by OCR, read in parts, upload as a dataset |
 | [merge-rules.md](merge-rules.md) | built: merge by default by rule, unmerge name group, NER counter trim |

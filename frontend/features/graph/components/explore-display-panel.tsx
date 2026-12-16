@@ -3,12 +3,12 @@
 import { Fragment } from "react";
 import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
+import { NumberStepper } from "@/components/ui/number-stepper";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { GRAPH_NODE_TYPES, type RelationshipType, type TraversalDirection } from "@/features/entities/types";
 import {
   ChoiceRow,
   InfoHint,
-  NumberStepper,
   PanelSection,
   SelectAll,
   ToggleRow,
@@ -178,7 +178,7 @@ export function ExploreDisplayPanel(props: ExploreDisplayProps) {
                   checked={checked}
                   onCheckedChange={() => set("entityTypes", toggled(filters.entityTypes, type))}
                   icon={meta.Icon}
-                  iconColor={meta.color}
+                  iconClassName={meta.textClass}
                   label={`${meta.label}s`}
                   count={counts.get(type)}
                 />

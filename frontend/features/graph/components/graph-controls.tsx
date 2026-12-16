@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import { BookOpen, ChevronDown, ChevronsLeft, Info, Loader2, Minus, Plus, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronsLeft, Info, Loader2, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 /**
@@ -231,7 +231,7 @@ export function ToggleRow({
   indeterminate,
   onCheckedChange,
   icon: Icon,
-  iconColor,
+  iconClassName,
   label,
   count,
   info,
@@ -244,7 +244,7 @@ export function ToggleRow({
   indeterminate?: boolean;
   onCheckedChange: (checked: boolean) => void;
   icon?: LucideIcon;
-  iconColor?: string;
+  iconClassName?: string;
   label: ReactNode;
   count?: number;
   info?: ReactNode;
@@ -269,7 +269,7 @@ export function ToggleRow({
             disabled={disabled}
           />
         )}
-        {Icon && <Icon size={13} className="shrink-0" style={iconColor ? { color: iconColor } : undefined} />}
+        {Icon && <Icon size={13} className={cn("shrink-0", iconClassName)} />}
         <span className="truncate">{label}</span>
       </label>
       {info && <InfoHint text={info} figure={infoFigure} />}
@@ -393,80 +393,6 @@ export function GraphSidePanel({ tabs, active, onActiveChange, collapsed, onColl
         }}
         onDrag={(delta) => setWidth(Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, dragFrom.current + delta)))}
       />
-    </div>
-  );
-}
-
-/**
- * A number with − / + buttons (or the Up / Down keys). Clicks and key presses are batched: `onCommit` fires once
- * the user pauses, and a typed value commits on Enter or blur -- so a refetching filter isn't hit on every tick.
- */
-export function NumberStepper({
-  value,
-  onCommit,
-  min = 0,
-  max = 9999,
-  label,
-}: {
-  value: number;
-  onCommit: (value: number) => void;
-  min?: number;
-  max?: number;
-  label: string;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const shown = draft ?? String(value);
-  const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
-  const commit = (raw: string) => {
-    if (timer.current) clearTimeout(timer.current);
-    const n = Number(raw);
-    setDraft(null);
-    if (Number.isFinite(n) && clamp(n) !== value) onCommit(clamp(n));
-  };
-  const step = (delta: number) => {
-    const next = String(clamp((Number(shown) || 0) + delta));
-    setDraft(next);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => commit(next), 500);
-  };
-  const button =
-    "flex w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40";
-  return (
-    <div className="flex h-7 items-stretch overflow-hidden rounded-md border border-border">
-      <button
-        type="button"
-        aria-label={`Lower ${label}`}
-        onClick={() => step(-1)}
-        disabled={Number(shown) <= min}
-        className={button}
-      >
-        <Minus size={12} />
-      </button>
-      <input
-        aria-label={label}
-        inputMode="numeric"
-        value={shown}
-        onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") commit(shown);
-          else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-            e.preventDefault();
-            step(e.key === "ArrowUp" ? 1 : -1);
-          }
-        }}
-        onBlur={() => draft !== null && commit(shown)}
-        className="w-10 border-x border-border bg-transparent text-center text-xs tabular-nums outline-none"
-      />
-      <button
-        type="button"
-        aria-label={`Raise ${label}`}
-        onClick={() => step(1)}
-        disabled={Number(shown) >= max}
-        className={button}
-      >
-        <Plus size={12} />
-      </button>
     </div>
   );
 }

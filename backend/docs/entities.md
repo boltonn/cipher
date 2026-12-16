@@ -141,11 +141,31 @@ A **group** is an entity type: people who belong together without being a formal
 mailing list, chat group, channel, shared mailbox, team or club -- with or without an address of its own
 ([ontology.md](ontology.md)).
 
+**Each kind is a Pydantic model** in `schemas/graph/group.py`: `EmailGroupCreate` (an alias, mailing
+list, distribution list or shared mailbox), `ChatGroupCreate` (any messaging app; `platform` says which),
+`ClubCreate`, `AnalystSetCreate`. Its docstring and field descriptions are the documentation -- `GET /entities/ontology`
+serves them as `groupKinds` and the `/docs/ontology` page renders them -- and the model is the check:
+
+- **Creating** (`POST /entities/groups`): the body is a union chosen by `kind` (any casing; no kind =
+  `analyst_set`). A kind's required fields fail validation when missing (`address` on an email group,
+  `platform` on a chat group). An email group's address is normalized, linked by `has_selector`, and
+  becomes its `key` (a chat group's key is its `chatId`); a second group of the same kind with the same
+  key is a 409.
+  `memberIds` the kind can't take are skipped.
+- **Members**: each model's `member_types` says who can join -- people only for a club, people or email
+  addresses for an email group, people, phones or handles for a chat group, people or any selector for an
+  analyst set. A selector may be `member_of` a group but never an organization
+  (`validate_relationship`); `PostgresGroupRepository.check_member` applies the kind's rule when an
+  analyst adds or retypes an edge.
+- **Roles**: `member_of.attributes.role` into a group is `owner`, `admin` or `member` (`GroupRole`); the
+  creator is the owner member. Into an organization `member_of` takes no role. No kind requires an
+  owner: the data rarely says who made an alias or list.
+
 | Source | Kind | How |
 |---|---|---|
-| `List-Id` / `List-Post` / Google Groups headers | `mailing_list` | `extract-relationships`: one group per normalized `List-Id`, `has_selector` → the list address, `member_of` from posters who resolve to one person. Relayed senders (`"Alex via Tidewater Sports" <mailer@…>`) are credited to the poster's name. |
-| `dl-…` / `dl_…` addresses (Exchange naming) | `distribution_list` | `extract-relationships`, named after the display name senders used; members unknown |
-| a team or club named in the data | `club` | no extraction step yet; `POST /entities/groups` with `kind: club` |
+| `List-Id` / `List-Post` / Google Groups headers | `email_group` | `extract-relationships`: one group per normalized `List-Id`, `has_selector` → the list address, `member_of` from posters who resolve to one person. Relayed senders (`"Alex via Tidewater Sports" <mailer@…>`) are credited to the poster's name. |
+| `dl-…` / `dl_…` addresses (Exchange naming) | `email_group` | `extract-relationships`, named after the display name senders used; members unknown |
+| an analyst | any kind | `POST /entities/groups` with the kind's fields; no extraction step yet for chat groups or clubs |
 | an analyst's selection or a community | `analyst_set` | **Save as group** on the graph page (`POST /entities/groups`); steers the next communities run |
 
 A group's traffic stays selector → selector (`emailed` to the list address); the graph roll-up draws it

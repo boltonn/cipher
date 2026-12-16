@@ -84,10 +84,13 @@ from cipher.schemas.graph.entity_relationship import (
 )
 from cipher.schemas.graph.entity_resolution import ResolutionExplanation
 from cipher.schemas.graph.group import (
+    ChatGroupCreate,
+    EmailGroupCreate,
     GroupCreate,
     GroupCreated,
     group_kind_label,
     group_kinds_reference,
+    with_article,
 )
 from cipher.schemas.graph.location import LocationQuery, LocationUpdate, PaginatedLocationsResponse
 from cipher.schemas.graph.mention import (
@@ -178,32 +181,32 @@ async def create_group(
 ) -> GroupCreated:
     """A `group` entity of any kind (default `analyst_set`); members are the `memberIds` its kind takes.
 
-    An email kind's `address` (or a channel's `handle`) becomes the group's own selector and its key.
+    An email group's `address` becomes its own selector and its key; a chat group's key is its `chatId`.
     """
     access.require(request.dataset_id)
-    selector_id, key = None, request.group_key()
-    if (own := request.own_selector()) is not None:
-        normalized, attributes = _normalize_selector_value(own.selector_type, own.raw_value, None)
+    selector_id, key, platform = None, None, None
+    if isinstance(request, EmailGroupCreate):
+        normalized, attributes = _normalize_selector_value(SelectorType.EMAIL, request.address, None)
         if not normalized:
-            raise HTTPException(
-                status_code=422, detail=f"'{own.raw_value}' is not a valid {own.selector_type} selector"
-            )
+            raise HTTPException(status_code=422, detail=f"'{request.address}' is not a valid email address")
         selector, _ = await entities.get_or_create_selector(
             dataset_id=request.dataset_id,
-            selector_type=own.selector_type,
-            selector_subtype=own.selector_subtype,
-            raw_value=own.raw_value.strip(),
+            selector_type=SelectorType.EMAIL,
+            raw_value=request.address.strip(),
             normalized_value=normalized,
             attributes=attributes or None,
         )
-        selector_id, key = selector.id, normalized
+        selector_id, key, platform = selector.id, normalized, "email"
+    elif isinstance(request, ChatGroupCreate):
+        key, platform = request.chat_id, request.platform
     try:
         entity, member_count = await groups.create_group(
-            request, reviewed_by=user.id, key=key, platform=request.group_platform(), selector_id=selector_id
+            request, reviewed_by=user.id, key=key, platform=platform, selector_id=selector_id
         )
     except IntegrityError as exc:
         raise HTTPException(
-            status_code=409, detail=f"This dataset already has a {group_kind_label(request.kind)} with that identifier"
+            status_code=409,
+            detail=f"This dataset already has {with_article(group_kind_label(request.kind))} with that identifier",
         ) from exc
     return GroupCreated(entity=entity, member_count=member_count)
 

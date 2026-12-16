@@ -202,15 +202,7 @@ export interface OntologyEntityType {
   examples: string[];
 }
 
-export type GroupKind =
-  | "emailAlias"
-  | "mailingList"
-  | "distributionList"
-  | "sharedMailbox"
-  | "chatGroup"
-  | "broadcastChannel"
-  | "club"
-  | "analystSet";
+export type GroupKind = "emailGroup" | "chatGroup" | "club" | "analystSet";
 
 export type GroupRole = "owner" | "admin" | "member";
 
@@ -262,13 +254,11 @@ export interface GroupCreatePayload {
   memberIds: string[];
   /** stored on each member edge, e.g. savedCommunity */
   evidence?: string;
-  /** the group's email address (email alias, mailing list, distribution list, shared mailbox) */
+  /** an email group's address */
   address?: string;
-  /** the app (chat group, broadcast channel) */
+  /** a chat group's app */
   platform?: string;
   chatId?: string;
-  /** a broadcast channel's public handle */
-  handle?: string;
 }
 
 export interface GroupCreated {

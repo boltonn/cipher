@@ -40,7 +40,7 @@ function DatasetCardBody({ dataset }: DatasetCardProps) {
           <Icon size={14} className="text-primary shrink-0" />
           <h3
             title={dataset.name}
-            className="font-mono text-sm text-foreground truncate group-hover:text-primary transition-colors"
+            className="truncate text-sm font-semibold text-foreground transition-colors group-hover:text-primary"
           >
             {dataset.name}
           </h3>
@@ -82,6 +82,6 @@ const Stat = ({ icon, label, value }: { icon: React.ReactNode; label: string; va
       {icon}
       <span className="text-[11px] font-bold uppercase tracking-wide">{label}</span>
     </div>
-    <span className="whitespace-nowrap text-sm font-mono text-foreground">{value}</span>
+    <span className="whitespace-nowrap text-sm font-medium tabular-nums text-foreground">{value}</span>
   </div>
 );

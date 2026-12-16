@@ -6,6 +6,7 @@ import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
 import { AmbiguousHint } from "./ambiguous-hint";
+import { AutoCreatedBadge } from "./auto-created-badge";
 import {
   HIDEABLE_SOURCE_TAGS,
   type MentionSource,
@@ -50,7 +51,6 @@ import {
   Pencil,
   Search,
   Shuffle,
-  Sparkles,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -484,9 +484,7 @@ function VerifyRow({
             {meta?.label} <ChevronDown size={10} />
           </button>
         </ChangeTypeMenu>
-        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-annotation/40 px-1 text-[11px] text-annotation">
-          <Sparkles size={9} /> auto-created
-        </span>
+        <AutoCreatedBadge />
         <span className="shrink-0 text-[11px] text-muted-foreground">
           {entity.mentionCount.toLocaleString()} mention
           {entity.mentionCount === 1 ? "" : "s"} · {entity.fileCount.toLocaleString()} file
@@ -630,7 +628,7 @@ function MergeSuggestionRow({ suggestion }: { suggestion: MergeSuggestion }) {
       {suggestion.entityIsProvisional && <span className="text-muted-foreground/70">(auto-created)</span>}
       <span className="tabular-nums">{Math.round(suggestion.similarityScore * 100)}%</span>
       {suggestion.reasons.map((reason) => (
-        <span key={reason} className="rounded-full border border-annotation/40 px-1.5 text-annotation">
+        <span key={reason} className="rounded-full border border-annotation/30 bg-annotation/10 px-1.5 text-annotation">
           {reason}
         </span>
       ))}

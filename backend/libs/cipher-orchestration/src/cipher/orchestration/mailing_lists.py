@@ -1,7 +1,7 @@
 """Mailing lists -> `group` entities (docs/entities.md §4). Part of `extract-relationships`.
 
 For every email that went through a list people post to (`EmailMetadata.mailing_list`):
-- one `group` entity (kind `mailing_list`) per list that at least two people posted to (a
+- one `group` entity (kind `email_group`) per list that at least two people posted to (a
   per-message reply token or a list only one sender uses is a feed, not a group), with an
   `entity_group` detail row;
 - `has_selector` group -> the list address selector, so the `emailed` edges already pointing at
@@ -14,7 +14,7 @@ For every email that went through a list people post to (`EmailMetadata.mailing_
 Emails parsed before list detection existed have no `mailing_list` key: their headers are read
 from the file once and the result is written back onto `extracted_text.metadata`.
 Distribution lists (`link_distribution_lists`): an address named like one (`dl-…@`, the
-common Exchange convention) becomes a `group` of kind `distribution_list` that `has_selector`
+common Exchange convention) becomes a `group` of kind `email_group` that `has_selector`
 the address, named after the display name senders used for it. Its members are not in the
 email; they stay unknown until something shows them.
 
@@ -38,7 +38,7 @@ from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.schemas.content.email import RELAYED_SUFFIX, MailingList
-from cipher.schemas.graph.group import GroupKind, is_distribution_list_address
+from cipher.schemas.graph.group import DISTRIBUTION_LIST_PATTERN, GroupKind, is_distribution_list_address
 from cipher.schemas.graph.ontology import EntitySource, EntityType, RelationshipSource, RelationshipType
 from cipher.utils.uri import local_path
 
@@ -93,17 +93,16 @@ async def _list_emails(session: AsyncSession, dataset_id: str) -> list[tuple[Mai
 
 async def _group_ids(session: AsyncSession, dataset_id: str, lists: dict[str, MailingList]) -> dict[str, str]:
     """List key -> group entity id, creating the missing ones."""
-    existing = dict(
-        (
-            await session.execute(
-                select(GroupTable.key, GroupTable.entity_id).where(
-                    GroupTable.dataset_id == dataset_id,
-                    GroupTable.kind == GroupKind.MAILING_LIST,
-                    GroupTable.key.in_(list(lists)),
-                )
+    rows = (
+        await session.execute(
+            select(GroupTable.key, GroupTable.entity_id).where(
+                GroupTable.dataset_id == dataset_id,
+                GroupTable.kind == GroupKind.EMAIL_GROUP,
+                GroupTable.key.in_(list(lists)),
             )
-        ).all()
-    )
+        )
+    ).all()
+    existing = {key: entity_id for key, entity_id in rows}
     for key, mailing_list in lists.items():
         if key in existing:
             continue
@@ -122,7 +121,7 @@ async def _group_ids(session: AsyncSession, dataset_id: str, lists: dict[str, Ma
             GroupTable(
                 entity_id=entity.id,
                 dataset_id=dataset_id,
-                kind=GroupKind.MAILING_LIST,
+                kind=GroupKind.EMAIL_GROUP,
                 key=key,
                 platform=_EMAIL_GROUP,
                 description=f"List-Id {mailing_list.list_id}" if mailing_list.list_id else None,
@@ -145,7 +144,7 @@ async def _relayed_posters(session: AsyncSession, text_ids: list[str]) -> dict[s
             )
         )
     ).all()
-    return dict(rows)
+    return {key: value for key, value in rows}
 
 
 async def _sole_person_owners(session: AsyncSession, selector_ids: set[str]) -> dict[str, str]:
@@ -197,7 +196,8 @@ async def _prune_groups(session: AsyncSession, *, dataset_id: str, keep: set[str
                 .join(EntityTable, EntityTable.id == GroupTable.entity_id)
                 .where(
                     GroupTable.dataset_id == dataset_id,
-                    GroupTable.kind == GroupKind.MAILING_LIST,
+                    GroupTable.kind == GroupKind.EMAIL_GROUP,
+                    ~GroupTable.key.regexp_match(DISTRIBUTION_LIST_PATTERN, flags="i"),
                     GroupTable.key.notin_(keep) if keep else true(),
                     EntityTable.source == EntitySource.EXTRACTION,
                     EntityTable.is_verified.is_(False),
@@ -315,23 +315,22 @@ async def _header_name_for(session: AsyncSession, *, dataset_id: str, selector_i
 async def link_distribution_lists(
     session: AsyncSession, *, dataset_id: str, selector_index: dict[str, str]
 ) -> dict[str, int]:
-    """A `distribution_list` group per `dl-…` address, joined to it by `has_selector`. Returns counts."""
+    """An email group per `dl-…` address, joined to it by `has_selector`. Returns counts."""
     addresses = {
         address: selector_id for address, selector_id in selector_index.items() if is_distribution_list_address(address)
     }
     if not addresses:
         return {"distribution_lists": 0}
-    existing = dict(
-        (
-            await session.execute(
-                select(GroupTable.key, GroupTable.entity_id).where(
-                    GroupTable.dataset_id == dataset_id,
-                    GroupTable.kind == GroupKind.DISTRIBUTION_LIST,
-                    GroupTable.key.in_(list(addresses)),
-                )
+    rows = (
+        await session.execute(
+            select(GroupTable.key, GroupTable.entity_id).where(
+                GroupTable.dataset_id == dataset_id,
+                GroupTable.kind == GroupKind.EMAIL_GROUP,
+                GroupTable.key.in_(list(addresses)),
             )
-        ).all()
-    )
+        )
+    ).all()
+    existing = {key: entity_id for key, entity_id in rows}
     created = 0
     edges = []
     for address, selector_id in addresses.items():
@@ -352,7 +351,7 @@ async def link_distribution_lists(
                 GroupTable(
                     entity_id=entity.id,
                     dataset_id=dataset_id,
-                    kind=GroupKind.DISTRIBUTION_LIST,
+                    kind=GroupKind.EMAIL_GROUP,
                     key=address,
                     platform=_EMAIL_GROUP,
                     description="Named like a distribution list; members unknown",

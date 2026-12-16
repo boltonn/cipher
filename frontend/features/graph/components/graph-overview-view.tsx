@@ -344,7 +344,7 @@ function OverviewDisplay({
                   checked={shown(type)}
                   onCheckedChange={() => toggle(type)}
                   icon={meta.Icon}
-                  iconColor={meta.color}
+                  iconClassName={meta.textClass}
                   label={`${meta.label}s`}
                   count={counts.get(type)}
                 />

@@ -1,5 +1,5 @@
 import { FilterGroup } from "@/components/filter-group";
-import { NumberStepper } from "@/features/graph/components/graph-controls";
+import { NumberStepper } from "@/components/ui/number-stepper";
 import { Hash } from "lucide-react";
 
 /** "Mentions at least [− 10 +]": the review lists open on the names with the most evidence; 1 shows every one. */
