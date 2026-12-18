@@ -35,6 +35,7 @@ import {
   PieChart,
   Pencil,
   Trash2,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -105,6 +106,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
   });
 
   const hasCrossFilters = !!filetype || !!filetypeGroup || !!selectedBucket;
+  const hasFileFilters = hasCrossFilters || !!range.from || !!range.to;
 
   const handleSelectBucket = (bucket: LoadHistogramBucket) => {
     if (selectedBucket === bucket.dateBucket) {
@@ -332,6 +334,12 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
           <div className="flex items-center gap-2 text-muted-foreground">
             <Fingerprint size={14} className="text-primary" />
             <h2 className="text-[11px] font-semibold uppercase tracking-wide">Entities &amp; Selectors</h2>
+            {hasFileFilters && (
+              <span className="flex items-center gap-1 rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">
+                <TriangleAlert size={11} />
+                All files · filters not applied
+              </span>
+            )}
           </div>
           <Link href={`/entities?datasetId=${id}`} className="text-[11px] font-medium text-primary hover:underline">
             View all →

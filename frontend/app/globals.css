@@ -46,6 +46,7 @@
   --color-annotation-foreground: var(--annotation-foreground);
   --color-highlight: var(--highlight);
   --color-admin: var(--admin);
+  --color-warning: var(--warning);
   --color-admin-foreground: var(--admin-foreground);
   --color-highlight-foreground: var(--highlight-foreground);
   --radius-sm: calc(var(--radius) - 4px);
@@ -83,6 +84,10 @@
      --destructive (red) so elevated controls never pass for everyday UI. */
   --admin: oklch(0.55 0.21 350);
   --admin-foreground: oklch(0.98 0.01 350);
+  /* Caveats about what the user is looking at (e.g. a panel that ignores the
+     page's filters) -- orange, kept distinct from --annotation (amber, AI/ML)
+     and --destructive (red, errors). */
+  --warning: oklch(0.6 0.17 45);
   --scrollbar-thumb: var(--primary);
   --panel: var(--card);
   /* Hairline lift for white surfaces on the light page; dark mode separates
@@ -168,6 +173,7 @@
   --highlight-foreground: oklch(0.96 0.02 220);
   --admin: oklch(0.7 0.18 350);
   --admin-foreground: oklch(0.2 0.03 350);
+  --warning: oklch(0.74 0.16 50);
   --scrollbar-thumb: var(--primary);
   --panel: transparent;
   --surface-shadow: 0 0 #0000;
