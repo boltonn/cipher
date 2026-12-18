@@ -417,6 +417,8 @@ async def _ocr_source(
 async def dedupe_pending_ocr(session: "AsyncSession", dataset_id: str, ocr_model: str) -> tuple[int, int]:
     """Point files at the text `ocr_model` already read from another copy of their bytes (any dataset).
 
+    A file that already holds that very text was requeued to be read again (e.g. for boxes), so it is read.
+
     Returns `(files deduped, files whose older mentions may now be stale)`.
     """
     enrichment_repo = PostgresEnrichmentRepository(session=session)
@@ -437,6 +439,8 @@ async def dedupe_pending_ocr(session: "AsyncSession", dataset_id: str, ocr_model
         if source is None:
             continue
         existing = await extracted_text_repo.get_by_file_id(item.resource["id"])
+        if existing is not None and existing.id == source.id:
+            continue  # requeued to be read again: its copies only hold the text it already has
         stale += await _write(session, _copy_for(source, item.resource, existing), existing, text_id=source.id)
         resolved.append(item.enrichment.id)
     if resolved:
