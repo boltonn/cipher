@@ -165,6 +165,15 @@ export const FAMILY_ROLE_INVERSE: Record<string, string> = {
   relative: "relative",
 };
 
+/** A value an edge may carry in `attributes` (`employedBy` → `role` = job title). */
+export interface OntologyEdgeAttribute {
+  name: string;
+  label: string;
+  description: string;
+  /** Allowed values; empty = free text */
+  values: string[];
+}
+
 /** One relationship type from `GET /entities/ontology` -- the single source of truth. */
 export interface OntologyRelationship {
   relationshipType: RelationshipType;
@@ -175,7 +184,7 @@ export interface OntologyRelationship {
   allowedDst: EntityType[];
   inverseLabel: string | null;
   description: string;
-  roles: string[];
+  attributes: OntologyEdgeAttribute[];
   /** What `weight` counts; null = unweighted */
   weight: string | null;
   /** Not walked by default graph traversal */
@@ -200,6 +209,8 @@ export interface OntologyEntityType {
   description: string;
   selectorTypes: SelectorType[];
   mentionAttributes: string[];
+  /** The pipeline steps that find it in the data; null = none does yet */
+  foundBy: string | null;
   examples: string[];
 }
 
@@ -270,8 +281,6 @@ export interface GroupCreated {
 
 export interface Entity {
   id: string;
-  /** The dataset it was found in; null for analyst-made, reference and face-cluster entities. */
-  datasetId: string | null;
   /** Every dataset or deck it belongs to: a member of any one can see it. */
   datasetIds: string[];
   entityType: EntityType;
@@ -442,7 +451,7 @@ export interface Mention {
 
 export interface EntityRelationship {
   id: string;
-  datasetId: string | null;
+  datasetIds: string[];
   srcEntityId: string;
   dstEntityId: string;
   relationshipType: RelationshipType;

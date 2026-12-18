@@ -159,6 +159,7 @@ def _summary(chunk) -> FileSummary:
     return FileSummary(
         chunk_id=chunk.id,
         text_id=chunk.text_id,
+        sha256=chunk.sha256,
         text=chunk.text,
         generated_by=chunk.generated_by,
         date_created=chunk.date_created,
@@ -173,10 +174,10 @@ async def get_file_summary(
     texts: ExtractedTextDatastoreDep,
     chunks: ChunkRetrievalRepositoryDep,
 ):
-    """404 until the file's text (shared by every copy) has been summarized."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    text_id = (await texts.get_text_ids([id])).get(id)
-    chunk = await chunks.summary_for(text_id=text_id) if text_id else None
+    """404 until the file's content (its text, else its bytes; shared by every copy) has been summarized."""
+    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    key = (await texts.get_text_ids([id])).get(id) or file.sha256
+    chunk = await chunks.summary_for(content_key=key) if key else None
     if chunk is None:
         raise HTTPException(status_code=404, detail="Not summarized yet")
     return _summary(chunk)
@@ -194,8 +195,8 @@ async def summarize_file(
 ):
     """Return the file's summary, writing one first if its content has none (or `force`).
 
-    Stored as a summary chunk (embedded now, so it's searchable straight away) on the file's text,
-    so every copy of the text, in any dataset, shares it. 422 when there's nothing to read yet.
+    Stored as a summary chunk (embedded now, so it's searchable straight away) on the file's text, else on its
+    bytes, so every copy, in any dataset, shares it. 422 when there's nothing to read yet.
     """
 
     async def embed(text: str) -> list[float]:
@@ -204,7 +205,7 @@ async def summarize_file(
     await get_accessible_file(file_id=id, datastore=datastore, access=access)
     chunk = await summarize(datastore.session, _runner(), id, embed=embed, force=force)
     if chunk is None:
-        raise HTTPException(status_code=422, detail="Nothing to summarize yet: extract its text or map the table first")
+        raise HTTPException(status_code=422, detail="Nothing to summarize: no text, or the table isn't mapped yet")
     return _summary(chunk)
 
 

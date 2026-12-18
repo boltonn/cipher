@@ -1,13 +1,12 @@
 import re
-from io import BytesIO
 from typing import Literal
 from urllib.parse import quote
 
 from fastapi import HTTPException, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
-from PIL import Image, ImageOps
 
 from cipher.places import country_code
+from cipher.utils.images import resized_jpeg
 from cipher.utils.uri import file_size, iter_range, presigned_url, read_bytes
 
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
@@ -35,33 +34,16 @@ def download_uri(uri: str) -> bytes:
 
 
 def resized_image_response(data: bytes, *, max_side: int, cache_control: str) -> Response:
-    """A JPEG of an image, upright (EXIF), its longer side at most `max_side`: what a viewer needs, not the original.
-
-    JPEGs decode straight at a reduced scale (`draft`), so shrinking a phone photo costs a fraction of a full
-    decode; the longer side may come out up to 10% under `max_side` for that.
+    """A JPEG of an image, upright, its longer side at most `max_side` (`resized_jpeg`): what a viewer needs.
 
     Raises:
         HTTPException: 415 when the bytes are not an image Pillow can read (HEIC/HEIF included).
     """
     try:
-        from pillow_heif import register_heif_opener  # noqa: PLC0415
-
-        register_heif_opener()
-    except ImportError:  # pragma: no cover - HEIC just won't decode
-        pass
-    try:
-        img = Image.open(BytesIO(data))
-        # draft decodes at 1/2, 1/4 or 1/8 scale while both sides stay >= the box: give it the image's
-        # proportions, and accept up to 10% under max_side so a 4032 px photo still halves for 2048
-        scale = 0.9 * max_side / max(img.size)
-        img.draft("RGB", (round(img.width * scale), round(img.height * scale)))
-        img = ImageOps.exif_transpose(img).convert("RGB")
-        img.thumbnail((max_side, max_side))
-        buf = BytesIO()
-        img.save(buf, format="JPEG", quality=85)
-    except Exception as exc:  # noqa: BLE001 - surface any decode failure as 415
-        raise HTTPException(status_code=415, detail=f"Could not decode image: {exc}") from exc
-    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": cache_control})
+        jpeg = resized_jpeg(data, max_side=max_side)
+    except ValueError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": cache_control})
 
 
 def content_disposition(*, filename: str, disposition: Literal["inline", "attachment"]) -> str:

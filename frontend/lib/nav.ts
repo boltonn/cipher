@@ -1,6 +1,8 @@
 import type { IconComponent } from "@/types/common";
 import {
   BookOpen,
+  Box,
+  Braces,
   Building2,
   CalendarDays,
   Database,
@@ -19,6 +21,7 @@ import {
   User,
   Users,
   Waypoints,
+  Wrench,
 } from "lucide-react";
 
 export interface NavItem {
@@ -174,6 +177,38 @@ export const NAV = {
       url: "/docs",
       icon: BookOpen,
       blurb: "How a file becomes a record — pipeline, schemas, and services.",
+      children: [
+        {
+          title: "Data",
+          url: "/docs/data",
+          icon: FileText,
+          blurb: "The file types CIPHER ingests and what parses each one.",
+        },
+        {
+          title: "Analytics",
+          url: "/docs/analytics",
+          icon: Box,
+          blurb: "Every analytics service: what it does, what it runs on, and its cipher commands.",
+        },
+        {
+          title: "Ontology",
+          url: "/docs/ontology",
+          icon: Share2,
+          blurb: "Entity types and the typed relationships between them, with worked examples.",
+        },
+        {
+          title: "Tools",
+          url: "/docs/tools",
+          icon: Wrench,
+          blurb: "What the chat assistant can do, tool by tool.",
+        },
+        {
+          title: "Schemas",
+          url: "/docs/schemas",
+          icon: Braces,
+          blurb: "Every model's fields, types and descriptions, read live from the API.",
+        },
+      ],
     },
     {
       title: "FAQ",

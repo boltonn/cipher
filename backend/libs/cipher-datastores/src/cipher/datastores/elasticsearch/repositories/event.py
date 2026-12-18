@@ -102,7 +102,7 @@ EVENT_PROJECTION = Projection(
     repository="event",
     build=_build,
     all_ids_sql="SELECT id FROM event",
-    dataset_ids_sql="SELECT id FROM event WHERE dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM event WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)]",
     changed_sql=(
         "SELECT id FROM event WHERE date_updated > :since",
         "SELECT event_id FROM event_participant WHERE date_updated > :since",
@@ -128,7 +128,7 @@ def _nested(path: str, query: dict) -> dict:
 
 
 def _scope(dataset_ids: list[str] | None) -> list[dict]:
-    return terms("dataset_id", dataset_ids or None)
+    return terms("search.dataset_ids", dataset_ids or None)
 
 
 def _filters(params: EventSearchParameters) -> list[dict]:

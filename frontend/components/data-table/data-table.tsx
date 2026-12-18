@@ -30,13 +30,17 @@ interface DataTableProps<T> {
   filters: DataTableFilters;
   isLoading?: boolean;
   onPageChange: (page: number) => void;
-  onLimitChange: (limit: number) => void;
+  /** Shows the rows-per-page select. */
+  onLimitChange?: (limit: number) => void;
   onSortChange: (sortBy: string, sortOrder: DataTableSortOrder) => void;
   onFilterChange: (key: string, value: DataTableFilters[string]) => void;
   onRowClick?: (row: T) => void;
   emptyMessage?: string;
   rowHeight?: number;
-  maxBodyHeight?: number;
+  /** Cap on the body's height before it scrolls; `null` for none (the page sizes the rows to fit). */
+  maxBodyHeight?: number | null;
+  /** Off when the page puts its own pager in a footer bar. */
+  showPagination?: boolean;
   className?: string;
 }
 
@@ -69,6 +73,7 @@ export function DataTable<T>({
   emptyMessage = "No results",
   rowHeight = 44,
   maxBodyHeight = 580,
+  showPagination = true,
   className,
 }: DataTableProps<T>) {
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(new Set());
@@ -186,7 +191,11 @@ export function DataTable<T>({
       {data.length === 0 && !isLoading ? (
         <div className="flex items-center justify-center py-16 text-xs text-muted-foreground">{emptyMessage}</div>
       ) : (
-        <div ref={scrollRef} className="overflow-y-auto" style={{ maxHeight: maxBodyHeight }}>
+        <div
+          ref={scrollRef}
+          className="overflow-y-auto"
+          style={maxBodyHeight === null ? undefined : { maxHeight: maxBodyHeight }}
+        >
           <div
             style={{
               height: rowVirtualizer.getTotalSize(),
@@ -232,18 +241,20 @@ export function DataTable<T>({
         </div>
       )}
 
-      <div className="px-3">
-        <Pagination
-          variant="compact"
-          showRange
-          currentPage={page}
-          totalItems={total}
-          itemsPerPage={limit}
-          pageSize={limit}
-          onPageChange={onPageChange}
-          onPageSizeChange={onLimitChange}
-        />
-      </div>
+      {showPagination && (
+        <div className="px-3">
+          <Pagination
+            variant="compact"
+            showRange
+            currentPage={page}
+            totalItems={total}
+            itemsPerPage={limit}
+            pageSize={limit}
+            onPageChange={onPageChange}
+            onPageSizeChange={onLimitChange}
+          />
+        </div>
+      )}
     </div>
   );
 }

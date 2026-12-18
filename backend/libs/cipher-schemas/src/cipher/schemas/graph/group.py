@@ -71,16 +71,18 @@ _PEOPLE = MemberTypes(entity_types=frozenset({EntityType.PERSON}))
 
 class GroupBase(BaseModel):
     entity_id: str = Field(description="The entity node this detail belongs to")
-    dataset_id: str | None = Field(default=None)
+    dataset_ids: list[str] = Field(min_length=1, description="Every dataset it was seen in (its entity's datasets)")
     kind: GroupKind
     key: str = Field(
         description="What identifies it in the data: List-Id, its address, a chat id; a uuid when nothing does"
     )
     platform: str | None = Field(default=None, description="email, telegram, slack, whatsapp, ...")
-    description: str | None = Field(default=None)
+    description: str | None = Field(default=None, description="What the group is for, in an analyst's words")
 
 
 class Group(GroupBase):
+    """Group detail model for API responses."""
+
     model_config = {"from_attributes": True}
 
 
@@ -91,7 +93,7 @@ class _GroupCreate(BaseModel):
 
     dataset_id: str = Field(description="Dataset this belongs to")
     name: str = Field(min_length=1, max_length=512)
-    description: str | None = Field(default=None)
+    description: str | None = Field(default=None, description="What the group is for, in an analyst's words")
     member_ids: list[str] = Field(
         default_factory=list, description="Entities to add as members; ones this kind of group can't take are skipped"
     )

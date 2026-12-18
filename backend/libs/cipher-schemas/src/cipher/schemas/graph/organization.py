@@ -18,7 +18,7 @@ class OrganizationBase(BaseModel):
     """Base organization detail schema."""
 
     entity_id: str = Field(description="The entity node this detail belongs to")
-    country: str | None = Field(default=None)
+    country: str | None = Field(default=None, description="Country the organization is based in, if known")
 
 
 class OrganizationCreate(OrganizationBase):
@@ -30,7 +30,7 @@ class OrganizationCreate(OrganizationBase):
 class OrganizationUpdate(BaseModel):
     """Organization detail update schema. The parent is set through `/organizations/{id}/sub-units`, not here."""
 
-    country: str | None = Field(default=None)
+    country: str | None = Field(default=None, description="Country the organization is based in, if known")
 
 
 class Organization(OrganizationBase):

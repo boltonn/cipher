@@ -177,7 +177,8 @@ export const ImageCard: React.FC<ImageCardProps> = ({
               </div>
             )}
           </div>
-          <div className="flex flex-wrap gap-1">
+          {/* one line, always there, so every card in the grid is the same height */}
+          <div className="flex h-5 items-center gap-1 overflow-hidden">
             {predictedTags.map((tag) => (
               <Badge
                 key={tag}

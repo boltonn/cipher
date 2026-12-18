@@ -160,10 +160,8 @@ EventDetails = Annotated[
 class EventBase(BaseModel):
     """Fields shared by every event."""
 
-    dataset_id: str | None = Field(
-        default=None,
-        description="Ingest the event was found in; null for an analyst-authored or cross-dataset event. "
-        "`file_id` is the real provenance link.",
+    dataset_ids: list[str] = Field(
+        default=[], description="Every dataset or deck it belongs to; `file_id` is the provenance link"
     )
     file_id: str | None = Field(default=None, description="Source file the event was extracted from")
 
@@ -214,6 +212,8 @@ class EventBase(BaseModel):
 
 class EventCreate(EventBase):
     """Create payload. Participants and places are attached via their own endpoints."""
+
+    dataset_ids: list[str] = Field(min_length=1, description="Every dataset or deck it belongs to (at least one)")
 
 
 class EventUpdate(BaseModel):

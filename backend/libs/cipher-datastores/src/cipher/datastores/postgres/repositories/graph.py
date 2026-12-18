@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, asc, delete, desc, exists, func, or_, select, text
+from sqlalchemy import and_, asc, delete, desc, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -9,7 +9,7 @@ from cipher.datastores.base.graph import GraphRepository
 from cipher.datastores.postgres.repositories.relationship_evidence import relationship_evidence
 from cipher.datastores.postgres.repositories.selector_links import HeaderEvidence, decide_header_links
 from cipher.datastores.postgres.tables.entity import EntityTable
-from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
+from cipher.datastores.postgres.tables.entity_relationship import WITH_EXCLUDED_DATASETS, EntityRelationshipTable
 from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.event_participant import EventParticipantTable
 from cipher.datastores.postgres.tables.face import FaceTable
@@ -147,6 +147,7 @@ class PostgresGraphRepository(GraphRepository):
         stmt = insert_stmt.on_conflict_do_update(
             constraint="uq_entity_relationship_triple",
             set_={
+                "dataset_ids": WITH_EXCLUDED_DATASETS,
                 "weight": insert_stmt.excluded.weight,
                 "source": insert_stmt.excluded.source,
                 "attributes": insert_stmt.excluded.attributes,
@@ -195,7 +196,7 @@ class PostgresGraphRepository(GraphRepository):
         """List confirmed edges, optionally filtered to those touching one entity."""
         where = []
         if request.dataset_id:
-            where.append(EntityRelationshipTable.dataset_id == request.dataset_id)
+            where.append(EntityRelationshipTable.dataset_ids.contains([request.dataset_id]))
         if request.relationship_type:
             where.append(EntityRelationshipTable.relationship_type == request.relationship_type)
         if request.entity_id:
@@ -229,7 +230,7 @@ class PostgresGraphRepository(GraphRepository):
         """Stored relationships with both ends named: dataset-wide, or touching some entities."""
         src, dst = aliased(EntityTable), aliased(EntityTable)
         rel = EntityRelationshipTable
-        where = [rel.dataset_id == request.dataset_id]
+        where = [rel.dataset_ids.contains([request.dataset_id])]
         if request.entity_ids:
             # a person's email is stored on their addresses: include the selectors they own
             ids = list(set(request.entity_ids) | await self._owned_selectors(set(request.entity_ids)))
@@ -683,7 +684,7 @@ class PostgresGraphRepository(GraphRepository):
         return [
             EntityRelationship(
                 id=participant.id,
-                dataset_id=event.dataset_id,
+                dataset_ids=event.dataset_ids,
                 src_entity_id=participant.entity_id,
                 dst_entity_id=event.id,
                 relationship_type=RelationshipType.PARTICIPANT_IN,
@@ -709,9 +710,14 @@ class PostgresGraphRepository(GraphRepository):
         return [EntitySummary.model_validate(r) for r in result.scalars().all()]
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete all confirmed edges for a dataset (used by reset-entities)."""
+        """Take a dataset off its confirmed edges, deleting the ones in no other (used by reset-entities)."""
         result = await self.session.execute(
-            delete(EntityRelationshipTable).where(EntityRelationshipTable.dataset_id == dataset_id)
+            delete(EntityRelationshipTable).where(EntityRelationshipTable.dataset_ids == [dataset_id])
+        )
+        await self.session.execute(
+            update(EntityRelationshipTable)
+            .where(EntityRelationshipTable.dataset_ids.contains([dataset_id]))
+            .values(dataset_ids=func.array_remove(EntityRelationshipTable.dataset_ids, dataset_id))
         )
         await self.session.commit()
         return affected_rows(result)
@@ -814,7 +820,7 @@ class PostgresGraphRepository(GraphRepository):
         existing = (
             await self.session.execute(
                 select(EntityRelationshipTable.src_entity_id, EntityRelationshipTable.dst_entity_id).where(
-                    EntityRelationshipTable.dataset_id == dataset_id,
+                    EntityRelationshipTable.dataset_ids.contains([dataset_id]),
                     EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
                     EntityRelationshipTable.source == RelationshipSource.SELECTOR_INFERENCE,
                     any_of(EntityRelationshipTable.dst_entity_id, addresses),
@@ -841,7 +847,7 @@ class PostgresGraphRepository(GraphRepository):
         to_link, to_unlink = await self.plan_header_selector_links(dataset_id, entity_ids=entity_ids)
         values = [
             {
-                "dataset_id": dataset_id,
+                "dataset_ids": [dataset_id],
                 "src_entity_id": actor_id,
                 "dst_entity_id": selector_id,
                 "relationship_type": RelationshipType.HAS_SELECTOR,
@@ -853,11 +859,15 @@ class PostgresGraphRepository(GraphRepository):
         ]
         for start in range(0, len(values), _EDGE_INSERT_CHUNK):
             insert_stmt = pg_insert(EntityRelationshipTable).values(values[start : start + _EDGE_INSERT_CHUNK])
-            await self.session.execute(insert_stmt.on_conflict_do_nothing(constraint="uq_entity_relationship_triple"))
+            await self.session.execute(
+                insert_stmt.on_conflict_do_update(
+                    constraint="uq_entity_relationship_triple", set_={"dataset_ids": WITH_EXCLUDED_DATASETS}
+                )
+            )
         for actor_id, selector_id in to_unlink:
             await self.session.execute(
                 delete(EntityRelationshipTable).where(
-                    EntityRelationshipTable.dataset_id == dataset_id,
+                    EntityRelationshipTable.dataset_ids.contains([dataset_id]),
                     EntityRelationshipTable.src_entity_id == actor_id,
                     EntityRelationshipTable.dst_entity_id == selector_id,
                     EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
@@ -973,7 +983,6 @@ class PostgresGraphRepository(GraphRepository):
     async def _write_cooccurrence_edge(self, src: str, dst: str, evidence: dict[str, str]) -> None:
         attributes = self._cooccurrence_attributes(evidence)
         insert_stmt = pg_insert(EntityRelationshipTable).values(
-            dataset_id=None,
             src_entity_id=src,
             dst_entity_id=dst,
             relationship_type=RelationshipType.APPEARS_IN_PHOTO_WITH,

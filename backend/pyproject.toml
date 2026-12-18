@@ -105,6 +105,8 @@ dev = [
     "setuptools",
     "wheel",
     "ninja",
+    "types-lxml",
+    "neo4j",  # the `neo4j` extra, so its code is type-checked
 ]
 
 [tool.ruff]
@@ -177,8 +179,14 @@ exclude = [
     "**/.venv/**",
 ]
 
-[tool.ty.rules]
-# job is non-blocking until this is burned down. Tighten to a gate once green.
-unresolved-import = "warn"
-unresolved-attribute = "warn"
-invalid-parameter-default = "warn"
+[tool.ty.analysis]
+# Type-checked against `make install-cpu`; these come only from GPU or opt-in extras (or a model snapshot).
+allowed-unresolved-imports = [
+    "deepseek_ocr_mtp",
+    "fast_plate_ocr",
+    "lingua",
+    "open_image_models.**",
+    "pyalpr",
+    "pyalpr.**",
+    "ultralytics",
+]

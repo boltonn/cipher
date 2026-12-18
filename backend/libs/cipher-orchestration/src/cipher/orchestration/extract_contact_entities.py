@@ -176,7 +176,7 @@ async def extract_contact_entities_workflow(session: "AsyncSession", dataset_id:
             if not normalized:
                 continue
             entity, _ = await entity_repo.get_or_create_selector(
-                dataset_id=dataset_id, selector_type=selector_type, raw_value=raw, normalized_value=normalized
+                dataset_ids=[dataset_id], selector_type=selector_type, raw_value=raw, normalized_value=normalized
             )
             await mention_repo.add_mentions_batch(
                 [

@@ -63,9 +63,9 @@ async def test_dataset_delete_keeps_tags_on_content_other_datasets_hold(session)
     entity_id = str(uuid4())
     await session.execute(
         text(
-            """INSERT INTO entity (id, entity_type, dataset_id, display_name_normalized, aliases, tags, source,
+            """INSERT INTO entity (id, entity_type, dataset_ids, display_name_normalized, aliases, tags, source,
                                    is_verified, date_created, date_updated)
-               VALUES (:id, 'ORGANIZATION', :dataset_id, 'delete tags test org', '[]', '[]', 'MANUAL', false,
+               VALUES (:id, 'ORGANIZATION', ARRAY[CAST(:dataset_id AS text)], 'delete tags test org', '[]', '[]', 'MANUAL', false,
                        now(), now())"""
         ),
         {"id": entity_id, "dataset_id": deleted},

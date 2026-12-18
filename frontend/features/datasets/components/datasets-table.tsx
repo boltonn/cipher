@@ -98,7 +98,6 @@ interface DatasetsTableProps {
   sortOrder?: DataTableSortOrder;
   filters: DataTableFilters;
   onPageChange: (page: number) => void;
-  onLimitChange: (limit: number) => void;
   onSortChange: (sortBy: string, sortOrder: DataTableSortOrder) => void;
   onFilterChange: (key: string, value: DataTableFilters[string]) => void;
 }
@@ -113,7 +112,6 @@ export function DatasetsTable({
   sortOrder,
   filters,
   onPageChange,
-  onLimitChange,
   onSortChange,
   onFilterChange,
 }: DatasetsTableProps) {
@@ -135,9 +133,10 @@ export function DatasetsTable({
       filters={filters}
       isLoading={isLoading}
       onPageChange={onPageChange}
-      onLimitChange={onLimitChange}
       onSortChange={onSortChange}
       onFilterChange={onFilterChange}
+      showPagination={false}
+      maxBodyHeight={null}
       onRowClick={(row) => row.hasAccess && router.push(`/datasets/${row.id}`)}
       emptyMessage="No datasets found"
     />

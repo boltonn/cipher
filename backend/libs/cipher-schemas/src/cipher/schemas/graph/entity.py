@@ -33,9 +33,8 @@ class EntitySortField(StrEnum):
 class EntityBase(BaseModel):
     """Base entity schema."""
 
-    dataset_id: str | None = Field(
-        default=None,
-        description="Dataset it was found in (None for analyst-made, reference and face-cluster entities)",
+    dataset_ids: list[str] = Field(
+        default=[], description="Every dataset or deck it belongs to; a member of any one can see it"
     )
     entity_type: EntityType
     display_name: str | None = Field(
@@ -50,6 +49,8 @@ class EntityBase(BaseModel):
 
 class EntityCreate(EntityBase):
     """Entity creation schema. The `entity` row id and normalized name are set by the datastore."""
+
+    dataset_ids: list[str] = Field(min_length=1, description="Every dataset or deck it belongs to (at least one)")
 
     @field_validator("display_name")
     @classmethod
@@ -117,9 +118,6 @@ class Entity(EntityBase):
     """Entity model for API responses."""
 
     id: str = Field(description="Unique identifier")
-    dataset_ids: list[str] = Field(
-        default_factory=list, description="Every dataset or deck it belongs to; a member of any one can see it"
-    )
     display_name_normalized: str = Field(description="Case/diacritic-folded display_name for fuzzy match")
     is_provisional: bool = Field(
         default=False, description="Auto-created by the resolver, not yet merged into another entity or promoted"

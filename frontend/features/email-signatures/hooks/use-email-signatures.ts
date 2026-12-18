@@ -9,11 +9,12 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { toast } from "sonner";
 
 /** The review queue: emails whose email signature was read. */
-export function useEmailSignatures(params: EmailSignatureSearchParameters) {
+export function useEmailSignatures(params: EmailSignatureSearchParameters, enabled = true) {
   return useQuery({
     queryKey: ["email-signatures", "list", params],
     queryFn: () => emailSignaturesService.list(params),
     placeholderData: keepPreviousData,
+    enabled,
   });
 }
 

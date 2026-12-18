@@ -111,6 +111,10 @@ address book it is.
 
 Edge fields: `directed`, `weight`, `source`, `attributes` (JSONB), `date_observed_start` /
 `date_observed_end`. `ontology.validate_relationship` enforces the endpoints on every write.
+`ontology.EDGE_ATTRIBUTES` declares what an edge type may carry in `attributes`, with a label
+and its values (none = free text): `has_selector.phone_kind`, `member_of.role` (into a group),
+`employed_by.role` (**job title**, free text), `family_of.role`; `participant_in` carries `role` and
+`rsvp_status`. The ontology API serves them as `attributes`, and the UI labels values from them.
 
 ## 4. Mentions and resolution policy
 

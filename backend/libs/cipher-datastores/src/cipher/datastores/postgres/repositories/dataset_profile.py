@@ -83,7 +83,7 @@ FROM entity_relationship r
 JOIN entity s ON s.id = r.src_entity_id
 JOIN entity d ON d.id = r.dst_entity_id
 LEFT JOIN bulk_only bo ON bo.entity_id = r.src_entity_id
-WHERE r.dataset_id = :ds AND r.relationship_type = 'EMAILED' AND bo.entity_id IS NULL
+WHERE r.dataset_ids @> ARRAY[CAST(:ds AS text)] AND r.relationship_type = 'EMAILED' AND bo.entity_id IS NULL
 ORDER BY r.weight DESC NULLS LAST
 LIMIT 100
 """

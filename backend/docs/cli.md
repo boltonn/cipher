@@ -20,6 +20,23 @@ When you add or remove a command, update this page.
 
 What turns a directory of files into an enriched dataset, roughly in runbook order.
 
+**Which files a text step reads.** `extract-text`, `embed-text`, `extract-selectors`, `extract-entities`,
+`summarize`, `detect-language` and `translate` share four repeatable options (the request form has the
+same choices):
+
+| Option | Meaning |
+|---|---|
+| `--filetype-group G` | Read this group; given at all, it replaces the step's default groups |
+| `--exclude-filetype-group G` | Leave a group out of the defaults without retyping the rest |
+| `--filetype T` | Also read one filetype from a group that isn't read (`--filetype markdown`) |
+| `--exclude-filetype T` | Skip one filetype within the groups read (`--exclude-filetype json`) |
+
+Filetypes are the filetyper's names (`markdown`, `txtutf8`, `json`, …; the dataset page lists them).
+Conflicting or no-op choices stop the step before it starts: a group or filetype both included and
+excluded, excluding a group that isn't read, adding a filetype whose group is already read, or excluding
+one whose group isn't. A filetype the dataset has no files of is only a warning. Extracting a filetype
+doesn't embed it: `extract-text --filetype markdown` alone leaves markdown out of semantic search.
+
 ### Stage
 
 | Command | What it does | Notable options |
@@ -36,7 +53,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `extract-text` | Unpacks archives, then text and structure from each eligible file (emails and unpacking loop until nothing new turns up, then documents); records image-based pages for `ocr`. | `--filetype-group`, `--no-archives`, `--no-inline-images` (don't save images email bodies show), `--ocr-backend easyocr` (no GPU), `--chunker`, `--chunk-size` |
 | `ocr` | Read image-based PDF pages and text-bearing images: `--engine indra` (default) uses Indra OCR in-process on CPU and keeps where each text block sits; `--engine jina` uses pyvllm's `ocr` model on a GPU (it starts and stops the model), text only. Images pass a CLIP "has text" gate first; an analyst's `has_text` label overrides it (labelled has text: read; not has text: never read). | `--engine`, `--workers` (indra), `--all-images`, `--clip-threshold`, `--force`, `--concurrency` |
 | `embed-text` | Chunk and embed extracted text into the search store. A load adding 20%+ of the chunk table rebuilds the search indexes once at the end; a smaller one inserts into them. Finishes by anchoring mentions to their chunks (`mention.chunk_id`). Defaults to `--device cpu`. | `--chunk-size`, `--chunk-overlap`, `--max-pages`, `--skip-email-state`, `--device` |
-| `summarize` | Short AI summary per file. Opt-in: one LLM call per file. | `--filetype-group`, `--limit`, `--language` |
+| `summarize` | Short AI summary per file (documents, emails, tables, code, and images read by the model itself; only the summary is stored). Opt-in: one LLM call per file. | `--filetype-group`, `--limit`, `--language` |
 | `detect-language` | Language of every chunk (`chunk.language`, fastText lid.176 on CPU; `--detector lingua` for lingua): the search language filter and what `translate` sends. Run after `embed-text`. | `--filetype-group`, `--redetect`, `--detector` |
 | `translate` | Translate non-English text into English ahead of time (Gemma 4 on pyvllm's `translate` model, started for the run if it isn't up). Optional: hits and files are also translated on request. Cached by passage, so repeats and earlier translations cost nothing. `--all-pages` also translates every page of each file's English view (otherwise a page is translated when first opened). | `--filetype-group`, `--concurrency`, `--limit`, `--all-pages` |
 

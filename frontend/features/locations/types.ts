@@ -20,7 +20,7 @@ export interface LocationProperties {
   fileId: string | null;
   /** sha256 of the source image, resolved from `fileId` server-side; null if the file isn't an image. */
   imageId: string | null;
-  datasetId: string | null;
+  datasetIds: string[];
   /** The location this one is part of (a route's waypoint); top-level locations have none. */
   parentId: string | null;
   /** Order among the parent's parts, from 0. */

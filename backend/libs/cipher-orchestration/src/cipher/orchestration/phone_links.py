@@ -93,7 +93,7 @@ FROM (
     SELECT 'edge' AS kind, r.id, r.dst_entity_id FROM entity_relationship r
     JOIN entity p ON p.id = r.src_entity_id AND p.entity_type = 'PERSON'
     WHERE r.relationship_type = 'HAS_SELECTOR' AND r.source <> 'MANUAL' AND NOT r.attributes ? 'phone_kind'
-      AND (r.dataset_id = :ds OR :ds = ANY(r.dataset_ids))
+      AND r.dataset_ids @> ARRAY[CAST(:ds AS text)]
     UNION ALL
     SELECT 'suggestion', c.id, c.dst_entity_id FROM entity_relationship_candidate c
     JOIN entity p ON p.id = c.src_entity_id AND p.entity_type = 'PERSON'
@@ -219,7 +219,7 @@ async def link_addressed_phones(session: AsyncSession, dataset_id: str) -> dict[
             await session.execute(
                 pg_insert(EntityRelationshipTable)
                 .values(
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     src_entity_id=person_id,
                     dst_entity_id=phone_id,
                     relationship_type=RelationshipType.HAS_SELECTOR,

@@ -78,7 +78,7 @@ async def test_scoped_replan_matches_the_full_sweep_for_the_entitys_addresses():
         # an inferred edge the evidence no longer supports: Dana does not own Thomas's address
         session.add(
             EntityRelationshipTable(
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 src_entity_id=dana,
                 dst_entity_id=thomas_address,
                 relationship_type=RelationshipType.HAS_SELECTOR,

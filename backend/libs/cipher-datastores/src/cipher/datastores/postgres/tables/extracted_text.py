@@ -28,7 +28,7 @@ class ExtractedTextTable(Base):
     content_format: Mapped[str] = mapped_column(String, nullable=False, default="plain")
     extractor: Mapped[str] = mapped_column(String, nullable=False)
 
-    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB(none_as_null=True), nullable=True)
     language: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     """ISO 639-1 language of the text, when known."""
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -1,9 +1,7 @@
 // images-container-paginated.tsx
 "use client";
 
-import { Pagination } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { PaginatedImagesResponse, PaginatedImageSimilarityResponse } from "../types";
@@ -21,10 +19,8 @@ interface ImagesContainerPaginatedProps {
   annotation?: ImageAnnotation;
   /** Tags the grid is filtered to, so cards can show their rejected / predicted state. */
   reviewTags?: string[];
-  currentPage: number;
-  onPageChange: (page: number) => void;
-  isLoading: boolean;
-  itemsPerPage: number;
+  /** Columns that fit the page (from `useFitPage`). */
+  columns: number;
   isFullWidth?: boolean;
   onToggleFilters?: () => void;
 }
@@ -35,17 +31,13 @@ export function ImagesContainerPaginated({
   selection,
   annotation,
   reviewTags,
-  currentPage,
-  onPageChange,
-  isLoading,
-  itemsPerPage,
+  columns,
   isFullWidth,
   onToggleFilters,
 }: ImagesContainerPaginatedProps) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   const images = data?.data ?? [];
-  const totalAssets = data?.total ?? 0;
 
   const handleNext = useCallback(() => {
     setSelectedIndex((prev) => (prev !== null && prev < images.length - 1 ? prev + 1 : prev));
@@ -65,7 +57,7 @@ export function ImagesContainerPaginated({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [images.length]);
 
-  if (images.length === 0 && !isLoading) {
+  if (images.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-40 border border-dashed border-border/50 rounded-3xl bg-muted/10">
         <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">No Assets Resolved</p>
@@ -83,15 +75,8 @@ export function ImagesContainerPaginated({
   }
 
   return (
-    <div className="space-y-10">
-      <div
-        className={cn(
-          "grid gap-6 transition-all duration-500 ease-in-out",
-          isFullWidth
-            ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
-            : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
-        )}
-      >
+    <>
+      <div className="grid gap-6" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {images.map((image, index) => (
           <ImageCard
             key={image.id}
@@ -132,15 +117,6 @@ export function ImagesContainerPaginated({
           hasPrev={selectedIndex > 0}
         />
       )}
-
-      <Pagination
-        currentPage={currentPage}
-        totalItems={totalAssets}
-        itemsPerPage={itemsPerPage}
-        onPageChange={onPageChange}
-        isLoading={isLoading}
-        siblingCount={2}
-      />
-    </div>
+    </>
   );
 }

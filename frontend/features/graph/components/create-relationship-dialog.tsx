@@ -11,12 +11,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { entitiesService } from "@/features/entities/api";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntity, useOntology } from "@/features/entities/hooks/use-entities";
 import type { EntityType, OntologyRelationship, RelationshipType } from "@/features/entities/types";
-import { ontologyHref, plainDescription } from "@/features/entities/lib/ontology-text";
+import { edgeRole, ontologyHref, plainDescription } from "@/features/entities/lib/ontology-text";
 import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import { cn, humanize } from "@/lib/utils";
 import { useMutation } from "@tanstack/react-query";
@@ -92,6 +93,7 @@ function CreateRelationshipForm({
   const { data: ontology } = useOntology();
   const options = src && dst && ontology ? allowedTypes(ontology.relationships, src.entityType, dst.entityType) : [];
   const picked = options.find((o) => o.spec.relationshipType === chosen);
+  const roleSpec = picked && edgeRole(picked.spec, (picked.reversed ? src : dst)?.entityType);
 
   const create = useMutation({
     meta: KNOWLEDGE_MUTATION,
@@ -101,8 +103,7 @@ function CreateRelationshipForm({
       return entitiesService.createRelationship(from, {
         dstEntityId: to,
         relationshipType: picked.spec.relationshipType,
-        attributes: role ? { role } : undefined,
-        datasetId: src?.datasetId ?? dst?.datasetId ?? undefined,
+        attributes: role?.trim() ? { role: role.trim() } : undefined,
       });
     },
     onSuccess: () => {
@@ -209,27 +210,38 @@ function CreateRelationshipForm({
             )}
           </Field>
         )}
-        {picked && picked.spec.roles.length > 0 && (
+        {picked && roleSpec && (
           <Field>
-            <FieldLabel>Role of {picked.reversed ? dst?.displayName : src?.displayName}</FieldLabel>
-            <div className="flex flex-wrap gap-1.5">
-              {picked.spec.roles.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setRole(role === r ? null : r)}
-                  aria-pressed={role === r}
-                  className={cn(
-                    "rounded-md border px-2 py-1 text-xs",
-                    role === r
-                      ? "border-primary/50 bg-primary/10 text-foreground"
-                      : "border-border text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {humanize(r)}
-                </button>
-              ))}
-            </div>
+            <FieldLabel>
+              {roleSpec.label} of {picked.reversed ? dst?.displayName : src?.displayName}
+            </FieldLabel>
+            {roleSpec.values.length === 0 ? (
+              <Input
+                value={role ?? ""}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="Optional, e.g. General Manager"
+                className="h-9 text-xs"
+              />
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {roleSpec.values.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRole(role === r ? null : r)}
+                    aria-pressed={role === r}
+                    className={cn(
+                      "rounded-md border px-2 py-1 text-xs",
+                      role === r
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {humanize(r)}
+                  </button>
+                ))}
+              </div>
+            )}
           </Field>
         )}
         {create.isError && (

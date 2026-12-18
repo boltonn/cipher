@@ -258,6 +258,19 @@ def _counted_mentions(mention_where: list):  # noqa: ANN202
     )
 
 
+_ADD_ENTITY_DATASETS_SQL = """
+UPDATE entity SET dataset_ids = ARRAY(SELECT DISTINCT unnest(dataset_ids || CAST(:datasets AS text[])))
+WHERE id = ANY(:ids) AND NOT dataset_ids @> CAST(:datasets AS text[])
+"""
+
+
+async def add_entity_datasets(session: AsyncSession, *, entity_ids: list[str], dataset_ids: list[str]) -> None:
+    """Put entities in more datasets; their place, selector or group detail follows (`cipher_detail_dataset_ids`)."""
+    if not entity_ids or not dataset_ids:
+        return
+    await session.execute(text(_ADD_ENTITY_DATASETS_SQL), {"ids": entity_ids, "datasets": dataset_ids})
+
+
 class PostgresEntityRepository(EntityRepository):
     """Postgres datastore for entity nodes and their 1:1 detail rows."""
 
@@ -345,7 +358,6 @@ class PostgresEntityRepository(EntityRepository):
         """
         values = strip_null_bytes(entity.model_dump(by_alias=False, exclude={"tags"}))
         values["display_name_normalized"] = normalize_name(entity.display_name) if entity.display_name else ""
-        values["dataset_ids"] = [entity.dataset_id] if entity.dataset_id else []
         # The resolver's names start provisional; an analyst's entity or a gazetteer place doesn't.
         values["is_provisional"] = (
             entity.entity_type in NAME_ENTITY_TYPES
@@ -458,8 +470,7 @@ class PostgresEntityRepository(EntityRepository):
             entity_type=EntityType.EVENT,
             display_name=title,
             display_name_normalized=normalize_name(title),
-            dataset_id=event.dataset_id,
-            dataset_ids=[event.dataset_id] if event.dataset_id else [],
+            dataset_ids=list(event.dataset_ids),
             source=EntitySource.MANUAL,
             is_verified=True,
         )
@@ -521,7 +532,7 @@ class PostgresEntityRepository(EntityRepository):
         """
         result = await self.session.execute(
             delete(EntityTable).where(
-                EntityTable.dataset_id == dataset_id,
+                EntityTable.dataset_ids == [dataset_id],
                 ~is_canonical_entity(),
                 ~EntityTable.is_verified,
                 EntityTable.entity_type != EntityType.SELECTOR,
@@ -550,7 +561,7 @@ class PostgresEntityRepository(EntityRepository):
         untouched. Returns `{"entities": n, "locations": m}`.
         """
         doomed = select(EntityTable.id).where(
-            EntityTable.dataset_id == dataset_id,
+            EntityTable.dataset_ids == [dataset_id],
             EntityTable.source != EntitySource.MANUAL,
         )
         loc_result = await self.session.execute(
@@ -989,7 +1000,7 @@ class PostgresEntityRepository(EntityRepository):
     async def entity_breakdown(self, *, dataset_ids: list[str] | None = None) -> EntityBreakdown:
         """Counts of these datasets' entities (all, if none) by type / selector type / selector subtype."""
         ent_where = [_in_datasets(dataset_ids)] if dataset_ids else []
-        sel_where = [SelectorTable.dataset_id.in_(dataset_ids)] if dataset_ids else []
+        sel_where = [SelectorTable.dataset_ids.overlap(dataset_ids)] if dataset_ids else []
 
         by_type = (
             await self.session.execute(
@@ -1029,12 +1040,12 @@ class PostgresEntityRepository(EntityRepository):
         """Exact match on `display_name_normalized` -- the resolution blocking key for names.
 
         Matches entities in the dataset or an open deck (`resolvable_in`). Person lookups prefer
-        bridge nodes (`dataset_id IS NULL`: face clusters, analyst-made people attached here).
+        canonical bridge nodes (face clusters, analyst-made and promoted people) over auto-created ones.
         """
         scope = resolvable_in(dataset_id)
         prefer_global = EntityTable.id  # stable fallback ordering
         if entity_type == EntityType.PERSON:
-            prefer_global = EntityTable.dataset_id.is_(None).desc()
+            prefer_global = EntityTable.is_provisional
         stmt = (
             select(EntityTable)
             .where(
@@ -1302,24 +1313,18 @@ class PostgresEntityRepository(EntityRepository):
     ) -> Entity | None:
         """Exact lookup of the entity owning a normalized selector value.
 
-        A ``dataset_id`` matches that dataset *or* a dataset-agnostic
-        (analyst-attached) selector; ``None`` matches any selector with the value.
-        ``is_any_dataset`` matches every dataset, preferring ``dataset_id``'s own.
+        A ``dataset_id`` matches a selector seen in that dataset; ``None`` or ``is_any_dataset`` matches any.
         """
         where = [SelectorTable.normalized_value == normalized_value]
         if dataset_id is not None and not is_any_dataset:
-            where.append(or_(SelectorTable.dataset_id == dataset_id, SelectorTable.dataset_id.is_(None)))
+            where.append(SelectorTable.dataset_ids.contains([dataset_id]))
         if selector_type:
             where.append(SelectorTable.selector_type == selector_type)
         stmt = (
             select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
             .join(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(*where)
-            .order_by(
-                SelectorTable.dataset_id.is_distinct_from(dataset_id),
-                SelectorTable.dataset_id.is_(None),  # prefer a dataset-scoped hit
-                EntityTable.date_created,
-            )
+            .order_by(EntityTable.date_created)
             .limit(1)
         )
         row = (await self.session.execute(stmt)).first()
@@ -1360,7 +1365,7 @@ class PostgresEntityRepository(EntityRepository):
     async def get_or_create_selector(
         self,
         *,
-        dataset_id: str | None,
+        dataset_ids: list[str],
         selector_type: SelectorType,
         raw_value: str,
         normalized_value: str,
@@ -1372,26 +1377,23 @@ class PostgresEntityRepository(EntityRepository):
     ) -> tuple[Entity, bool]:
         """Return the entity for a normalized selector value, creating it if absent.
 
-        ``dataset_id`` may be ``None`` -- an analyst-attached selector known from
-        external knowledge, not observed in a dataset. On a dedupe hit, new
-        ``attributes`` keys are merged onto the existing selector detail.
-
-        A selector is an exact key, so it is shared across datasets: a hit made in another dataset gains
-        ``dataset_id`` in its ``dataset_ids`` (docs/proposals/shared-content.md §4.1).
+        A selector is an exact key, so it is one entity shared by every dataset it is seen in: a hit gains
+        `dataset_ids` (at least one) in its own. On a hit, new ``attributes`` keys are merged onto the detail.
 
         Returns (entity, created). With `commit=False` a new selector is only flushed (see `create_entity`).
+
+        Raises:
+            ValueError: `dataset_ids` is empty.
         """
+        if not dataset_ids:
+            raise ValueError("a selector belongs to at least one dataset")
         existing = await self.search_by_selector(
-            dataset_id=dataset_id, normalized_value=normalized_value, selector_type=selector_type, is_any_dataset=True
+            dataset_id=None, normalized_value=normalized_value, selector_type=selector_type
         )
         if existing:
-            if dataset_id is not None and dataset_id not in existing.dataset_ids:
-                await self.session.execute(
-                    update(EntityTable)
-                    .where(EntityTable.id == existing.id, ~EntityTable.dataset_ids.contains([dataset_id]))
-                    .values(dataset_ids=EntityTable.dataset_ids + [dataset_id])
-                )
-                existing.dataset_ids = [*existing.dataset_ids, dataset_id]
+            if missing := [d for d in dataset_ids if d not in existing.dataset_ids]:
+                await add_entity_datasets(self.session, entity_ids=[existing.id], dataset_ids=missing)
+                existing.dataset_ids = [*existing.dataset_ids, *missing]
             if attributes:
                 await self.session.execute(
                     update(SelectorTable)
@@ -1402,13 +1404,13 @@ class PostgresEntityRepository(EntityRepository):
 
         entity = await self.create_entity(
             EntityCreate(
-                dataset_id=dataset_id,
+                dataset_ids=dataset_ids,
                 entity_type=EntityType.SELECTOR,
                 display_name=display_name or raw_value,
             ),
             detail=SelectorCreate(
                 entity_id="",  # set to the new entity id inside create_entity
-                dataset_id=dataset_id,
+                dataset_ids=dataset_ids,
                 selector_type=selector_type,
                 selector_subtype=selector_subtype,
                 raw_value=raw_value,
@@ -1430,8 +1432,6 @@ class PostgresEntityRepository(EntityRepository):
         if row is None:
             return None
         row.is_provisional = False
-        if row.entity_type == EntityType.PERSON:
-            row.dataset_id = None
         # "a new entity" answers its merge proposals: none of those
         await self.session.execute(
             update(EntityMatchTable)
@@ -1605,7 +1605,6 @@ class PostgresEntityRepository(EntityRepository):
         if parent_id is not None:
             self.session.add(
                 EntityRelationshipTable(
-                    dataset_id=unit.dataset_id,
                     dataset_ids=list(unit.dataset_ids),
                     src_entity_id=entity_id,
                     dst_entity_id=parent_id,

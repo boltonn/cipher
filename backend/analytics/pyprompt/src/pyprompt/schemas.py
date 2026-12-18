@@ -250,7 +250,9 @@ class LlmIdentityDocument(BaseModel):
     def not_a_document(cls) -> LlmIdentityDocument:
         """The reading for an image the model said is not an identity document."""
         empty = {name: None for name in cls.model_fields}
-        return cls(**(empty | {"is_identity_document": False, "document_type": "other", "is_specimen": False}))
+        return cls.model_validate(
+            empty | {"is_identity_document": False, "document_type": "other", "is_specimen": False}
+        )
 
 
 class LlmTableColumn(BaseModel):

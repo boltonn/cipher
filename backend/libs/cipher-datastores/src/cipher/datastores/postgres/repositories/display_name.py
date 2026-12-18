@@ -94,7 +94,7 @@ async def refresh_display_names(session: AsyncSession, *, dataset_id: str) -> in
         (
             await session.execute(
                 select(EntityTable).where(
-                    EntityTable.dataset_id == dataset_id,
+                    EntityTable.dataset_ids.contains([dataset_id]),
                     EntityTable.entity_type.in_(list(_KINDS)),
                     EntityTable.is_display_name_set.is_(False),
                     EntityTable.is_verified.is_(False),

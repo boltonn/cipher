@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { GRAPH_NODE_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import type {
+  EntityType,
   GraphNodeType,
   Ontology,
   OntologyEntityType,
@@ -25,6 +26,8 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
+import { SchemaDialog } from "@/features/docs/components/schema-dialog";
+import { SectionTitle } from "@/features/docs/components/section-title";
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
 
@@ -153,23 +156,56 @@ function RelationshipCard({ rel }: { rel: OntologyRelationship }) {
           ))}
         </div>
       )}
-      {(rel.weight || rel.isLowSignal || rel.roles.length > 0) && (
+      {rel.attributes.length > 0 && (
+        <div className="mt-3">
+          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Attributes
+          </div>
+          <dl className="space-y-1.5 text-xs">
+            {rel.attributes.map((a) => (
+              <div key={a.name}>
+                <dt className="font-medium text-foreground">
+                  {a.label}
+                  <code className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{a.name}</code>
+                </dt>
+                <dd className="text-muted-foreground">
+                  <InlineText text={a.description} />
+                  {" — "}
+                  {a.values.length ? a.values.map(humanize).join(", ").toLowerCase() : "free text"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+      {(rel.weight || rel.isLowSignal) && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {rel.weight && <Fact icon={Scale}>weight = {rel.weight.replace(" source -> destination", "")}</Fact>}
           {rel.isLowSignal && <Fact icon={CircleDashed}>not walked by default</Fact>}
-          {rel.roles.length > 0 && (
-            <Fact icon={CornerDownRight}>roles: {rel.roles.map(humanize).join(", ").toLowerCase()}</Fact>
-          )}
         </div>
       )}
     </article>
   );
 }
 
+/** The API model holding each entity type's detail row, as named on the schemas page. */
+const ENTITY_SCHEMA: Record<EntityType, string> = {
+  person: "Person",
+  organization: "Organization",
+  location: "Location",
+  selector: "Selector",
+  group: "Group",
+  vehicle: "Vehicle",
+  event: "Event",
+};
+
 function EntityCard({ entity }: { entity: OntologyEntityType }) {
   return (
     <article id={entity.entityType} className="scroll-mt-20 rounded-xl border border-border bg-card p-4">
-      <EntityTypeBadge type={entity.entityType} />
+      <header className="flex items-center justify-between gap-2">
+        <EntityTypeBadge type={entity.entityType} />
+        <SchemaDialog name={ENTITY_SCHEMA[entity.entityType]} />
+      </header>
       <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
         <InlineText text={entity.description} />
       </p>
@@ -178,6 +214,27 @@ function EntityCard({ entity }: { entity: OntologyEntityType }) {
           <NodeChip key={ex} name={ex} type={entity.entityType} />
         ))}
       </div>
+      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        <span className="font-medium text-foreground">Found by: </span>
+        {entity.foundBy ? <InlineText text={entity.foundBy} /> : "nothing finds these in the data yet."}
+      </p>
+      {entity.mentionAttributes.length > 0 && (
+        <div className="mt-3">
+          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Mention attributes
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {entity.mentionAttributes.map((a) => (
+              <code
+                key={a}
+                className="rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+              >
+                {a}
+              </code>
+            ))}
+          </div>
+        </div>
+      )}
       {entity.selectorTypes.length > 0 && (
         <div className="mt-3">
           <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -250,18 +307,6 @@ function GroupKindCard({ groupKind }: { groupKind: OntologyGroupKind }) {
         </dl>
       )}
     </article>
-  );
-}
-
-function SectionTitle({ id, icon: Icon, title, info }: { id: string; icon: LucideIcon; title: string; info: string }) {
-  return (
-    <div id={id} className="mb-4 scroll-mt-20">
-      <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-        <Icon size={16} className="text-primary" />
-        {title}
-      </h2>
-      <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{info}</p>
-    </div>
   );
 }
 
@@ -443,7 +488,7 @@ export function OntologyReference({ ontology }: { ontology: Ontology }) {
         Served by the API from <code className="font-mono">cipher/schemas/graph/ontology.py</code>; the same reference
         is in <code className="font-mono">docs/ontology.md</code>.{" "}
         <Link href="/docs" className="text-primary hover:underline">
-          Back to the platform overview
+          Back to the documentation overview
         </Link>
       </p>
     </div>

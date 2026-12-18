@@ -41,6 +41,24 @@ def test_staging_command():
     assert args == ["load-files", "s3://b/dump/", "--dataset-id", "d1", "--exclude", "*.tmp"]
 
 
+def test_filetype_options_become_repeated_flags():
+    args = step_command(
+        "text_extraction",
+        {"filetypeGroups": ["document"], "filetypes": ["markdown", "txt"], "excludeFiletypes": ["json"]},
+        dataset_id="d1",
+    )
+    assert args[args.index("--filetype-group") :] == [
+        "--filetype-group",
+        "document",
+        "--filetype",
+        "markdown",
+        "--filetype",
+        "txt",
+        "--exclude-filetype",
+        "json",
+    ]
+
+
 def test_requirements_follow_parameters():
     assert step_requirements("entity_extraction", {}).pool is StepPool.GPU
     llm = step_requirements("entity_extraction", {"extractor": "llm"})

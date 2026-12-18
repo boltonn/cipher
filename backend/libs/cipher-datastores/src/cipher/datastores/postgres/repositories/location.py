@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import and_, delete, false, func, or_, select, text, tuple_, update
+from sqlalchemy import and_, delete, false, func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,7 +11,7 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.location import FILE_SOURCE_UNIQUE_WHERE, LocationTable
 from cipher.datastores.postgres.utils import affected_rows, engine_of, strip_null_bytes
-from cipher.schemas.graph.location import Location, LocationCreate, LocationQuery, LocationUpdate
+from cipher.schemas.graph.location import Location, LocationCreate, LocationPart, LocationQuery, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
 
 _UPSERT_KEYS = (
@@ -36,15 +36,13 @@ _UPSERT_KEYS = (
 )
 
 # What a child location takes from its parent when it doesn't say otherwise.
-_INHERITED = ("file_id", "dataset_id", "source", "selector_type", "selector_value")
+_INHERITED = ("file_id", "dataset_ids", "source", "selector_type", "selector_value")
 
 
 # A gazetteer place (a city/country centroid behind a place entity) is reference
 # data, not an observed coordinate: no file, and kept off the map.
-_IS_OBSERVED_POINT = and_(
-    or_(LocationTable.source != LocationSource.NAME_MENTION, LocationTable.file_id.is_not(None)),
-    LocationTable.geom.is_not(None),
-)
+IS_GAZETTEER_PLACE = and_(LocationTable.source == LocationSource.NAME_MENTION, LocationTable.file_id.is_(None))
+_IS_OBSERVED_POINT = and_(~IS_GAZETTEER_PLACE, LocationTable.geom.is_not(None))
 
 
 def _query_filters(query: LocationQuery) -> list[Any]:
@@ -61,7 +59,7 @@ def _query_filters(query: LocationQuery) -> list[Any]:
         west, south, east, north = query.bbox
         where.append(func.ST_Intersects(LocationTable.geom, func.ST_MakeEnvelope(west, south, east, north, 4326)))
     if query.dataset_ids:
-        where.append(LocationTable.dataset_id.in_(query.dataset_ids))
+        where.append(LocationTable.dataset_ids.overlap(query.dataset_ids))
     if query.sources:
         where.append(LocationTable.source.in_(query.sources))
     if query.categories:
@@ -86,14 +84,14 @@ def with_shape(values: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
-def _row_values(payload: LocationCreate) -> dict[str, Any]:
-    """LocationCreate -> column dict (children left out), resolving `geo_json`/lat-lon into a `geom`."""
+def _row_values(payload: LocationPart) -> dict[str, Any]:
+    """A location or part -> column dict (children left out), resolving `geo_json`/lat-lon into a `geom`."""
     values = strip_null_bytes(payload.model_dump(by_alias=False, exclude={"children"}))
     values["id"] = str(uuid4())
     return with_shape(values)
 
 
-def _child_rows(*, parent: dict[str, Any], children: list[LocationCreate]) -> list[dict[str, Any]]:
+def _child_rows(*, parent: dict[str, Any], children: list[LocationPart]) -> list[dict[str, Any]]:
     """Column dicts for `children` (and theirs) in order, inheriting provenance the child leaves unset."""
     rows = []
     for index, child in enumerate(children):
@@ -263,7 +261,7 @@ class PostgresLocationRepository(LocationRepository):
         return affected_rows(result) > 0
 
     async def find_by_name(self, name: str, *, dataset_id: str | None = None) -> Location | None:
-        """Exact (case-insensitive) match on a named location; prefers a dataset-agnostic row.
+        """Exact (case-insensitive) match on a named location in the dataset or the gazetteer; prefers the gazetteer.
 
         Used by `resolve-event-links` to attach an `event_place` to a place that
         is already on the map. No geocoding -- a miss just leaves `raw_text`.
@@ -273,10 +271,8 @@ class PostgresLocationRepository(LocationRepository):
             return None
         where = [func.lower(LocationTable.name) == needle]
         if dataset_id is not None:
-            where.append((LocationTable.dataset_id == dataset_id) | (LocationTable.dataset_id.is_(None)))
+            where.append(LocationTable.dataset_ids.contains([dataset_id]) | IS_GAZETTEER_PLACE)
         row = (
-            await self.session.execute(
-                select(LocationTable).where(*where).order_by(LocationTable.dataset_id.is_(None).desc()).limit(1)
-            )
+            await self.session.execute(select(LocationTable).where(*where).order_by(IS_GAZETTEER_PLACE.desc()).limit(1))
         ).scalar_one_or_none()
         return location_from_row(row) if row else None

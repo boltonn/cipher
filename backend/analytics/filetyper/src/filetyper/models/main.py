@@ -45,7 +45,9 @@ class FileTyper:
         """Like `infer_path` for bytes in memory; `name` supplies the extension heuristic."""
 
         def heuristic() -> FileTypeInfo | None:
-            return self.custom.infer_bytes(data) or (self.custom.match_extension(Path(name).suffix) if name else None)
+            return self.custom.infer_bytes(data, name=name) or (
+                self.custom.match_extension(Path(name).suffix) if name else None
+            )
 
         return self._decide(heuristic, lambda: self.ai.infer_bytes(data), strategy)
 
@@ -130,9 +132,13 @@ class FileTyper:
         """
         if path is not None:
             type_info = self.infer_path(path, strategy=strategy, name=name)
-        else:
+            raw = path.open("rb")
+        elif data is not None:
             type_info = self.infer_bytes(data, strategy=strategy, name=name)
-        with path.open("rb") if path is not None else BytesIO(data) as raw:
+            raw = BytesIO(data)
+        else:
+            raise ValueError("describe needs a path or data")
+        with raw:
             inner, compression = self.see_through(
                 type_info, raw, md5=md5, sha256=sha256, size=size, name=name or (path.name if path else None)
             )

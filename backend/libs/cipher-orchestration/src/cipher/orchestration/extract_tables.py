@@ -35,9 +35,10 @@ from tqdm import tqdm
 from cipher.datastores.postgres.geo import point_to_geom
 from cipher.datastores.postgres.repositories import PostgresEnrichmentRepository, PostgresTableMappingRepository
 from cipher.datastores.postgres.repositories.enrichment import claiming_run_id
+from cipher.datastores.postgres.repositories.entity import add_entity_datasets
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.entity import EntityTable
-from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
+from cipher.datastores.postgres.tables.entity_relationship import WITH_EXCLUDED_DATASETS, EntityRelationshipTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.location import LocationTable
 from cipher.datastores.postgres.tables.mention import MentionTable
@@ -657,7 +658,7 @@ async def _add_entity_edges(
                 share |= {"first": e["first"].isoformat(), "last": e["last"].isoformat()}
             values.append(
                 {
-                    "dataset_id": dataset_id,
+                    "dataset_ids": [dataset_id],
                     "src_entity_id": e["src_entity_id"],
                     "dst_entity_id": e["dst_entity_id"],
                     "relationship_type": e["relationship_type"],
@@ -676,6 +677,7 @@ async def _add_entity_edges(
             stmt.on_conflict_do_update(
                 constraint="uq_entity_relationship_triple",
                 set_={
+                    "dataset_ids": WITH_EXCLUDED_DATASETS,
                     "weight": func.coalesce(EntityRelationshipTable.weight, 0) + stmt.excluded.weight,
                     "attributes": func.jsonb_set(
                         EntityRelationshipTable.attributes,
@@ -717,7 +719,7 @@ async def _retract_sheet(session: "AsyncSession", *, dataset_id: str, file_id: s
             UPDATE entity_relationship
             SET weight = weight - coalesce((attributes->'by_file'->:file_id->>'n')::float, 0),
                 attributes = attributes #- ARRAY['by_file', :file_id]
-            WHERE dataset_id = :dataset_id AND source = 'IMPORT' AND attributes->'by_file' ? :file_id
+            WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND source = 'IMPORT' AND attributes->'by_file' ? :file_id
             """
         ),
         {"file_id": file_id, "dataset_id": dataset_id},
@@ -730,7 +732,7 @@ async def _retract_sheet(session: "AsyncSession", *, dataset_id: str, file_id: s
             FROM (
                 SELECT r2.id, min((v->>'first')::timestamptz) AS first, max((v->>'last')::timestamptz) AS last
                 FROM entity_relationship r2, jsonb_each(r2.attributes->'by_file') AS x(k, v)
-                WHERE r2.dataset_id = :dataset_id AND r2.source = 'IMPORT' AND r2.attributes ? 'by_file'
+                WHERE r2.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND r2.source = 'IMPORT' AND r2.attributes ? 'by_file'
                 GROUP BY r2.id
             ) s
             WHERE r.id = s.id
@@ -740,7 +742,7 @@ async def _retract_sheet(session: "AsyncSession", *, dataset_id: str, file_id: s
     )
     await session.execute(
         text(
-            "DELETE FROM entity_relationship WHERE dataset_id = :dataset_id AND source = 'IMPORT' "
+            "DELETE FROM entity_relationship WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND source = 'IMPORT' "
             "AND attributes ? 'by_file' AND (attributes->'by_file' = '{}'::jsonb OR weight <= 0)"
         ),
         {"dataset_id": dataset_id},
@@ -750,7 +752,7 @@ async def _retract_sheet(session: "AsyncSession", *, dataset_id: str, file_id: s
 async def _selector_entities(
     session: "AsyncSession", *, dataset_id: str, records: "list[SlotRecord]"
 ) -> dict[tuple[SelectorType, str], str]:
-    """Selector entity id per (type, normalized value): existing ones (any dataset, this one's first) looked up in bulk.
+    """Selector entity id per (type, normalized value): existing ones (any dataset) looked up in bulk, joining this one.
 
     A selector is an exact key shared across datasets (docs/proposals/shared-content.md §4.1); the rest are created.
     """
@@ -763,15 +765,14 @@ async def _selector_entities(
     for start in range(0, len(keys), _CHUNK):
         chunk = keys[start : start + _CHUNK]
         rows = await session.execute(
-            select(SelectorTable.selector_type, SelectorTable.normalized_value, SelectorTable.entity_id)
-            .where(
+            select(SelectorTable.selector_type, SelectorTable.normalized_value, SelectorTable.entity_id).where(
                 SelectorTable.normalized_value.in_([v for _, v in chunk]),
             )
-            .order_by(SelectorTable.dataset_id.is_distinct_from(dataset_id), SelectorTable.dataset_id.is_(None))
         )
         for selector_type, value, entity_id in rows.all():
             found.setdefault((selector_type, value), entity_id)
 
+    await add_entity_datasets(session, entity_ids=list(found.values()), dataset_ids=[dataset_id])
     missing = [wanted[k] for k in keys if k not in found]
     now = datetime.now(UTC)
     for start in range(0, len(missing), _CHUNK):
@@ -783,7 +784,7 @@ async def _selector_entities(
             entities.append(
                 {
                     "id": entity_id,
-                    "dataset_id": dataset_id,
+                    "dataset_ids": [dataset_id],
                     "entity_type": EntityType.SELECTOR,
                     "display_name": s.raw[:512],
                     "display_name_normalized": normalize_name(s.raw)[:512],
@@ -798,7 +799,7 @@ async def _selector_entities(
             details.append(
                 {
                     "entity_id": entity_id,
-                    "dataset_id": dataset_id,
+                    "dataset_ids": [dataset_id],
                     "selector_type": s.selector_type,
                     "selector_subtype": s.selector_subtype,
                     "raw_value": s.raw,

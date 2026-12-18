@@ -45,7 +45,7 @@ def _unfold_stream(stream: io.TextIOWrapper) -> Generator[str, None, None]:
         yield buffer
 
 
-def _parse_line(line: str) -> tuple[str, dict[str, str], str]:
+def _parse_line(line: str) -> tuple[str | None, dict[str, str], str | None]:
     match = re.match(
         r"(?:(?P<group>[^.]+)\.)?(?P<name>[^;:]+)(?P<params>;[^:]*)?:(?P<value>.*)",
         line,
@@ -128,7 +128,7 @@ def _map_field(
 def iter_contacts(stream: BinaryIO, *, encoding: str = "utf-8") -> Generator[ContactCreate, None, None]:
     """Stream contacts from a VCF file one at a time, yielding dictionaries."""
     text_stream = io.TextIOWrapper(stream, encoding=encoding, errors="ignore", newline="")
-    current_contact = None
+    current_contact: defaultdict[str, Any] | None = None
 
     for line in _unfold_stream(text_stream):
         name, params, value = _parse_line(line)
@@ -148,7 +148,7 @@ def iter_contacts(stream: BinaryIO, *, encoding: str = "utf-8") -> Generator[Con
             current_contact = None
             continue
 
-        if current_contact is not None:
+        if current_contact is not None and value is not None:
             _map_field(current_contact, name, params, value, include_extras=False)
 
     text_stream.detach()

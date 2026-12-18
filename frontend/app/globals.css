@@ -367,6 +367,10 @@
   --border: oklch(1 0 0 / 0.1);
   --muted-foreground: oklch(0.78 0.035 279);
   [data-slot="sidebar-inner"] {
+    background-color: transparent;
+  }
+  &[data-slot="sidebar-container"] {
+    background-color: var(--night);
     background-image: radial-gradient(
       90% 30% at 100% 100%,
       color-mix(in oklab, var(--glow-to) 16%, transparent),
@@ -718,4 +722,27 @@
 :root:not(.dark) :not(button).text-destructive:is(.bg-destructive\/10, .bg-destructive\/15, .bg-destructive\/20) {
   background-color: color-mix(in oklab, var(--destructive) 5%, var(--card));
   border-color: color-mix(in oklab, var(--destructive) 60%, transparent);
+}
+
+/* The page header's bottom line appears once the page scrolls under it (browsers
+   without scroll-driven animations keep it always on). */
+@supports (animation-timeline: scroll()) {
+  #main-content {
+    timeline-scope: --page-scroll;
+  }
+  /* the innermost one, when a page scrolls its own region */
+  [data-page-scroll]:not(:has([data-page-scroll])) {
+    scroll-timeline: --page-scroll y;
+  }
+  [data-page-header] {
+    border-bottom-color: transparent;
+    animation: page-header-line linear both;
+    animation-timeline: --page-scroll;
+    animation-range: 0 24px;
+  }
+}
+@keyframes page-header-line {
+  to {
+    border-bottom-color: var(--border);
+  }
 }

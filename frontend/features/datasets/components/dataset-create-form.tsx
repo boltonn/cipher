@@ -186,9 +186,11 @@ export function DatasetRequestForm({ onClose }: DatasetRequestFormProps) {
             ? Number(value)
             : param.kind === "groups" && !param.csv
               ? value.split(",").filter(Boolean)
-              : param.kind === "boolean"
-                ? value === "true"
-                : value;
+              : param.kind === "filetypes"
+                ? value.split(/[\s,]+/).filter(Boolean)
+                : param.kind === "boolean"
+                  ? value === "true"
+                  : value;
       }
 
       for (const emitType of def.emits ?? [def.type]) {
@@ -530,7 +532,7 @@ function AnalyticRow({ analytic, enabled, values, lockedBy, onToggle, onParamCha
                     min={param.min}
                     max={param.max}
                     step={param.step}
-                    placeholder={param.optional ? "default" : undefined}
+                    placeholder={param.placeholder ?? (param.optional ? "default" : undefined)}
                     aria-invalid={missing}
                     onChange={(event) => onParamChange(param.key, event.target.value)}
                     className="h-8 text-xs"

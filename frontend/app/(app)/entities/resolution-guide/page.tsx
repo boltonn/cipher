@@ -18,6 +18,30 @@ import { ArrowLeft, ArrowRight, Check, FileText, Sparkles, User, X } from "lucid
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 
+const RESOLUTION_TERMS: [string, string][] = [
+  ["Mention", "One occurrence of a name or identifier in a file — “Dell” in one email’s From header."],
+  [
+    "Name group",
+    "Every unresolved mention of one name, counted together — “dell”: 639 mentions. One decision covers all of them.",
+  ],
+  ["Entity", "The single record for the real person, organization, location or identifier that mentions point at."],
+  ["Auto-created entity", "An entity the resolver made for a name that matched nothing. Check it on the Verify tab."],
+  [
+    "Verify",
+    "Keep an auto-created entity as a real one. Edit fixes its name. Each row lists the entities it may duplicate: merge folds it in (its name becomes an alias), keep apart says they differ.",
+  ],
+  [
+    "Resolution",
+    "A suggestion that a name group is a given entity, scored by the resolver, waiting for your decision.",
+  ],
+  [
+    "Accept / Reject",
+    "Take the suggested resolution (all the name’s mentions resolve to that entity) or say it is wrong.",
+  ],
+  ["Create new entity", "Make a new person, organization or location from the name group and resolve it there."],
+  ["Not an entity", "Discard the name group — a slogan, a greeting, parser junk."],
+];
+
 /* --- little mock primitives, styled like the real Resolve UI ------------------ */
 
 function NameChip({ children }: { children: ReactNode }) {
@@ -366,7 +390,7 @@ export default function ResolutionGuidePage() {
         <CarouselContent>
           {SLIDES.map((s, i) => (
             <CarouselItem key={i}>
-              <div className="min-h-72 rounded-xl border border-border bg-card p-5">
+              <div className="h-full min-h-72 rounded-xl border border-border bg-card p-5">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Step {i + 1} of {SLIDES.length}
                 </p>
@@ -394,6 +418,19 @@ export default function ResolutionGuidePage() {
           <CarouselNext className="static translate-y-0" />
         </div>
       </Carousel>
+
+      <h2 className="mt-12 text-sm font-semibold">Words used</h2>
+      <p className="mt-1 text-xs text-muted-foreground">
+        How extracted names become entities, in the words the Entities page uses.
+      </p>
+      <dl className="mt-3 divide-y divide-border/60 rounded-xl border border-border">
+        {RESOLUTION_TERMS.map(([term, meaning]) => (
+          <div key={term} className="flex flex-col gap-1 px-3.5 py-2.5 sm:flex-row sm:gap-4">
+            <dt className="text-sm font-medium text-foreground sm:w-48 sm:shrink-0">{term}</dt>
+            <dd className="text-sm text-muted-foreground">{meaning}</dd>
+          </div>
+        ))}
+      </dl>
 
       <h2 className="mt-12 text-sm font-semibold">Signal glossary</h2>
       <p className="mt-1 text-xs text-muted-foreground">

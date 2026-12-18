@@ -60,6 +60,7 @@ export function PageHeaderSlot({ className }: { className?: string }) {
 
   return (
     <div
+      data-page-header
       className={cn(
         "sticky top-0 z-30 flex h-14 shrink-0 items-center bg-card/55 backdrop-blur-xl border-b border-border dark:bg-sidebar/85",
         className

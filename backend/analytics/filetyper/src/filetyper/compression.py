@@ -6,35 +6,44 @@ first bytes of its decoded content and carries a `CompressionInfo` saying how it
 
 import bz2
 import gzip
+import importlib
 import lzma
 import struct
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from cipher.schemas.ingestion.file import Compression
 
 PEEK_BYTES = 64 * 1024
 TAR_MAGIC_OFFSET = 257
 
-DECODERS: dict[str, tuple[Compression, Callable[[BinaryIO], BinaryIO]]] = {
-    "gzip": (Compression.GZIP, gzip.open),
-    "bzip": (Compression.BZIP2, bz2.open),
-    "xz": (Compression.XZ, lzma.open),
+Decoder = Callable[[BinaryIO], BinaryIO]
+
+
+def _reader(open_compressed: Callable[..., Any]) -> Decoder:
+    """A library's `open` as a binary reader over a stream."""
+    return lambda stream: open_compressed(stream, "rb")
+
+
+DECODERS: dict[str, tuple[Compression, Decoder]] = {
+    "gzip": (Compression.GZIP, _reader(gzip.open)),
+    "bzip": (Compression.BZIP2, _reader(bz2.open)),
+    "xz": (Compression.XZ, _reader(lzma.open)),
 }
 try:
-    from compression import zstd  # Python 3.14+
+    zstd = importlib.import_module("compression.zstd")  # Python 3.14+
 except ImportError:
     try:
-        from backports import zstd
+        zstd = importlib.import_module("backports.zstd")
     except ImportError:
         zstd = None
 if zstd is not None:
-    DECODERS["zst"] = (Compression.ZSTD, zstd.open)
+    DECODERS["zst"] = (Compression.ZSTD, _reader(zstd.open))
 try:
     import lz4.frame
 
-    DECODERS["lz4"] = (Compression.LZ4, lz4.frame.open)
+    DECODERS["lz4"] = (Compression.LZ4, _reader(lz4.frame.open))
 except ImportError:
     pass
 

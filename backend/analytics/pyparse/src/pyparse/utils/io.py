@@ -14,15 +14,13 @@ def get_buffer_size(file: BytesIO) -> int:
     return buffer_size
 
 
-def get_encoding_families(encoding: str) -> list[str]:
+def get_encoding_families(encoding: str) -> list[str] | None:
     """Get the encoding families of an encoding."""
     families: dict[str, list[str]] = {
         "rus": ["cp1251", "cp866", "iso8859_5", "koi8_r", "mac_cyrillic"],
         "zho": ["gb2312", "gbk", "gb18030"],
     }
-    for _, encodings in families.items():
-        if encoding in encodings:
-            return encodings
+    return next((encodings for encodings in families.values() if encoding in encodings), None)
 
 
 def get_leading_character(buffer: BytesIO, encoding: str = "utf-8") -> str:
@@ -45,7 +43,7 @@ def get_n_from_file(file: IO, n: int) -> bytes:
     return file_bytes
 
 
-def map_unsupported_encoding(encoding: str) -> str:
+def map_unsupported_encoding(encoding: str) -> str | None:
     """Map unsupported encodings to supported encodings."""
     mapping = {
         "x-gbk": "gbk",

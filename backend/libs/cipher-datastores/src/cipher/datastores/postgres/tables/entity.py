@@ -41,9 +41,6 @@ class EntityTable(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
 
-    dataset_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
-    )
     dataset_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list, server_default="{}")
     """Every dataset or deck this belongs to; a member of any one can see it (row-level security)."""
     entity_type: Mapped[EntityType] = mapped_column(Enum(EntityType, native_enum=False), nullable=False)
@@ -98,7 +95,6 @@ class EntityTable(Base):
             postgresql_using="gin",
             postgresql_ops={"display_name_normalized": "gin_trgm_ops"},
         ),
-        Index("ix_entity_dataset_type", "dataset_id", "entity_type"),
         Index("ix_entity_dataset_ids", "dataset_ids", postgresql_using="gin"),
         Index("ix_entity_tags_gin", "tags", postgresql_using="gin"),
         Index("ix_entity_provisional", "entity_type", postgresql_where=text("is_provisional")),

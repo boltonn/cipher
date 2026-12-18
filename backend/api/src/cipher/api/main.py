@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from fastapi import APIRouter
@@ -6,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi_offline import FastAPIOffline
+from pydantic.json_schema import models_json_schema
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -44,6 +46,10 @@ from cipher.schemas._base.exceptions import (
     EntityNotFoundError,
     MergeConflictError,
 )
+from cipher.schemas.graph.group import Group
+from cipher.schemas.graph.organization import Organization
+from cipher.schemas.graph.selector import Selector
+from cipher.schemas.graph.vehicle import Vehicle
 from cipher.utils.fastapi.health import ServiceHealthStatus, service_health
 from cipher.utils.fastapi.info import ServiceInfo, get_package_info
 from cipher.utils.fastapi.middleware import (
@@ -61,6 +67,9 @@ from cipher.utils.fastapi.middleware import (
 service_info = get_package_info(name="cipher-api")
 # Every route, the docs and the static files live under /api (the frontend calls http://host:8000/api/...).
 API_PREFIX = "/api"
+
+# Entity detail rows reach the frontend inside an untyped `detail` dict, so no route names these models.
+ENTITY_DETAIL_MODELS = (Organization, Selector, Group, Vehicle)
 
 
 app = FastAPIOffline(
@@ -149,6 +158,23 @@ async def hello_world() -> str:
 
 
 app.include_router(api)
+_route_openapi = app.openapi
+
+
+def openapi_with_entity_details() -> dict[str, Any]:
+    """The routes' OpenAPI schema plus `ENTITY_DETAIL_MODELS`, for the docs page's schema browser."""
+    if app.openapi_schema is None:
+        _, definitions = models_json_schema(
+            [(model, "serialization") for model in ENTITY_DETAIL_MODELS],
+            ref_template="#/components/schemas/{model}",
+        )
+        components = _route_openapi().setdefault("components", {}).setdefault("schemas", {})
+        for name, definition in definitions.get("$defs", {}).items():
+            components.setdefault(name, definition)
+    return _route_openapi()
+
+
+app.openapi = openapi_with_entity_details  # ty: ignore[invalid-assignment]  # FastAPI's documented override
 
 
 def main():

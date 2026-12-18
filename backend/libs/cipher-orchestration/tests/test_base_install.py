@@ -97,7 +97,7 @@ def _orchestration_modules() -> list[str]:
 
 
 def test_base_install_imports_every_module():
-    assert {"PIL", "pyocr", "setfitcv"} <= _extra_only_import_names()
+    assert {"pyocr", "setfitcv"} <= _extra_only_import_names()
     modules = [m for m in _orchestration_modules() if m not in STAGE_ONLY_MODULES]
     assert _failures_without_extras(modules) == {}
 

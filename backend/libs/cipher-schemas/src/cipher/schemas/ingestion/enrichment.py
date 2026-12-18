@@ -1,8 +1,8 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 
@@ -104,12 +104,83 @@ DEFAULT_FILETYPE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     EnrichmentType.TEXT_EMBEDDING: ("document", "email", "image"),
     EnrichmentType.SELECTOR_EXTRACTION: ("document", "email", "image"),
     EnrichmentType.ENTITY_EXTRACTION: ("document", "email", "image"),
-    # Opt-in (an LLM call per file): tables are summarized from their sample + column mapping.
-    EnrichmentType.TEXT_SUMMARIZATION: ("document", "email", "image", "table"),
+    # Opt-in (an LLM call per file): tables are summarized from their sample + column mapping, code from its source.
+    EnrichmentType.TEXT_SUMMARIZATION: ("document", "email", "image", "table", "code"),
     EnrichmentType.LANGUAGE_DETECTION: ("document", "email", "image"),
     # Opt-in (GPU model): only text detected as non-English is sent.
     EnrichmentType.TRANSLATION: ("document", "email", "image"),
 }
+
+
+class FiletypeSelection(BaseModel):
+    """Which files a text step reads: whole filetype groups, minus single filetypes, plus filetypes of other groups."""
+
+    filetype_groups: list[str] = Field(default=[], description="Filetype groups read whole")
+    filetypes: list[str] = Field(default=[], description="Single filetypes read from groups not in filetype_groups")
+    exclude_filetypes: list[str] = Field(default=[], description="Filetypes skipped inside filetype_groups")
+
+    @classmethod
+    def from_options(
+        cls,
+        *,
+        defaults: Iterable[str],
+        filetype_groups: Iterable[str] = (),
+        exclude_filetype_groups: Iterable[str] = (),
+        filetypes: Iterable[str] = (),
+        exclude_filetypes: Iterable[str] = (),
+    ) -> "FiletypeSelection":
+        """The selection a step's options make: `filetype_groups` replaces `defaults`, then the excludes apply.
+
+        Raises:
+            ValueError: a group both read and excluded, or excluding a group that isn't read.
+        """
+        chosen, dropped = list(filetype_groups) or list(defaults), set(exclude_filetype_groups)
+        if both := sorted(dropped & set(filetype_groups)):
+            raise ValueError(f"Filetype group both included and excluded: {', '.join(both)}")
+        if unread := sorted(dropped - set(chosen)):
+            raise ValueError(
+                f"Excluding {', '.join(unread)} does nothing: the groups read are {', '.join(chosen) or 'none'}"
+            )
+        return cls(
+            filetype_groups=[group for group in chosen if group not in dropped],
+            filetypes=list(filetypes),
+            exclude_filetypes=list(exclude_filetypes),
+        )
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "FiletypeSelection":
+        if both := sorted(set(self.filetypes) & set(self.exclude_filetypes)):
+            raise ValueError(f"Filetype both included and excluded: {', '.join(both)}")
+        if not (self.filetype_groups or self.filetypes):
+            raise ValueError("No filetype group or filetype selected")
+        return self
+
+    def check(self, group_of: Mapping[str, str]) -> list[str]:
+        """Raise on a filetype included or excluded to no effect; return the filetypes `group_of` doesn't know.
+
+        Args:
+            group_of: Each known filetype's group (the filetyper registry, or a dataset's own files).
+
+        Raises:
+            ValueError: a filetype whose group is already read whole, or an excluded one whose group isn't read.
+        """
+        problems = [
+            f"{filetype} is already read with the {group_of[filetype]} group"
+            for filetype in self.filetypes
+            if group_of.get(filetype) in self.filetype_groups
+        ] + [
+            f"excluding {filetype} does nothing: its group {group_of[filetype]} isn't read"
+            for filetype in self.exclude_filetypes
+            if filetype in group_of and group_of[filetype] not in self.filetype_groups
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
+        return [filetype for filetype in (*self.filetypes, *self.exclude_filetypes) if filetype not in group_of]
+
+    def groups_to_read(self, group_of: Mapping[str, str]) -> list[str]:
+        """The selected groups, then the groups of single filetypes read from other groups."""
+        extra = (group_of[filetype] for filetype in self.filetypes if filetype in group_of)
+        return list(dict.fromkeys([*self.filetype_groups, *extra]))
 
 
 # Groups whose files are text-bearing by nature; any other group's files are queued for a text

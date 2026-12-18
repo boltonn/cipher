@@ -4,7 +4,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
-import { Pagination } from "@/components/pagination";
+import { PagedFooter } from "@/components/page-footer-bar";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
@@ -20,16 +20,17 @@ import { EMPTY_EVENT_FILTERS, type EventFilters, type EventSortField, type SortO
 import { startOfMonth } from "date-fns";
 import { CalendarDays, CalendarRange, Search, Table2, Trash2, X } from "lucide-react";
 import { readHandoff } from "@/features/global-search/handoff";
+import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { useState } from "react";
-
-const LIMIT = 25;
 
 export default function EventsPage() {
   const { datasetIds, setDatasetIds } = useDatasetScope();
   const [view, setView] = useState<"calendar" | "table">("table");
+  // 41px rows under a 40px header
+  const [fitRef, fit] = useFitPage({ itemHeight: 41, reserved: 42 });
+  const [page, setPage] = usePageNumber(fit.pageSize);
   const [query, setQuery] = useState(() => readHandoff("events")?.query ?? "");
   const [filters, setFilters] = useState<EventFilters>(EMPTY_EVENT_FILTERS);
-  const [page, setPage] = useState(1);
   const [sort, setSort] = useState<{ by: EventSortField; order: SortOrder }>({
     by: "dateStart",
     order: "asc",
@@ -42,15 +43,18 @@ export default function EventsPage() {
 
   const resetPage = () => setPage(1);
 
-  const listQuery = useEvents({
-    datasetIds,
-    query: query || undefined,
-    ...filters,
-    sortBy: sort.by,
-    sortOrder: sort.order,
-    page,
-    limit: LIMIT,
-  });
+  const listQuery = useEvents(
+    {
+      datasetIds,
+      query: query || undefined,
+      ...filters,
+      sortBy: sort.by,
+      sortOrder: sort.order,
+      page,
+      limit: fit.pageSize ?? 0,
+    },
+    fit.pageSize !== undefined
+  );
 
   const range = monthGridRange(month);
   const calendarQuery = useEventsCalendar({
@@ -99,153 +103,162 @@ export default function EventsPage() {
     !!filters.dateTo;
 
   return (
-    <div className="relative mx-auto max-w-400 px-6 pb-20">
-      <PageHeader
-        eyebrow="Events"
-        value={listQuery.data ? `${total.toLocaleString()} ${total === 1 ? "event" : "events"}` : undefined}
-        icon={<CalendarDays size={13} className="text-primary/70" />}
-        actions={
-          <DatasetSelect
-            datasetIds={datasetIds}
-            placeholder="All datasets"
-            onChange={(ids) => {
-              setDatasetIds(ids);
-              resetPage();
-            }}
-          />
-        }
-      />
-
-      <div className="mt-4">
-        <Tabs value={view} onValueChange={(v) => setView(v as "calendar" | "table")} className="gap-4">
-          <div className="flex items-center gap-2">
-            <div className="flex-1">
-              <SearchBarShell
-                isActive={listQuery.isFetching || calendarQuery.isFetching}
-                icon={<Search size={18} strokeWidth={1.5} />}
-              >
-                <SearchInput
-                  value={query}
-                  onSearch={(q) => {
-                    setQuery(q);
-                    resetPage();
-                  }}
-                  ariaLabel="Search events"
-                  placeholder="Search event titles…"
-                />
-              </SearchBarShell>
-            </div>
-            <TabsList className="h-10">
-              <TabsTrigger value="calendar" className="gap-1.5 px-3 text-xs">
-                <CalendarRange size={13} />
-                Calendar
-              </TabsTrigger>
-              <TabsTrigger value="table" className="gap-1.5 px-3 text-xs">
-                <Table2 size={13} />
-                Table
-              </TabsTrigger>
-            </TabsList>
-          </div>
-
-          <EventFiltersBar
-            value={filters}
-            onChange={(next) => {
-              setFilters(next);
-              resetPage();
-            }}
-            query={query}
-            onClearQuery={() => {
-              setQuery("");
-              resetPage();
-            }}
-            onClear={clearAll}
-            datasetIds={datasetIds}
-            showDateRange={view === "table"}
-          />
-
-          <TabsContent value="calendar">
-            <EventsCalendar
-              monthStart={month}
-              onMonthChange={setMonth}
+    <div className="flex h-full flex-col">
+      <div className="relative mx-auto flex min-h-0 w-full max-w-400 flex-1 flex-col px-6">
+        <PageHeader
+          eyebrow="Events"
+          value={listQuery.data ? `${total.toLocaleString()} ${total === 1 ? "event" : "events"}` : undefined}
+          icon={<CalendarDays size={13} className="text-primary/70" />}
+          actions={
+            <DatasetSelect
               datasetIds={datasetIds}
-              events={calendarQuery.data ?? []}
-              onSelect={(e) => setSelectedId(e.id)}
-              isLoading={calendarQuery.isFetching}
+              placeholder="All datasets"
+              onChange={(ids) => {
+                setDatasetIds(ids);
+                resetPage();
+              }}
             />
-          </TabsContent>
+          }
+        />
 
-          <TabsContent value="table" className="space-y-4">
-            {listQuery.isPending ? (
-              <PageLoading className="py-24" label="Loading events…" />
-            ) : events.length === 0 ? (
-              <EmptyState
-                icon={CalendarDays}
-                title={refined ? "No matches" : "No events yet"}
-                body={
-                  refined
-                    ? "Nothing matches the current search and filters."
-                    : "Run `cipher extract-events` (calendar files) or `extract-events --llm` (email bodies) to pull events out of a dataset."
-                }
-              />
-            ) : (
-              <>
-                {checkedIds.size > 0 && (
-                  <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-[11px]">
-                    <b className="text-foreground">{checkedIds.size.toLocaleString()} selected</b>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 gap-1 px-2 text-[11px]"
-                      onClick={() => setCheckedIds(new Set())}
-                      disabled={markInvalid.isPending}
-                    >
-                      <X size={11} /> Clear
-                    </Button>
-                    <div className="ml-auto">
-                      <ConfirmDialog
-                        trigger={
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 gap-1 px-2 text-[11px] text-destructive hover:text-destructive"
-                          >
-                            <Trash2 size={11} /> Mark invalid
-                          </Button>
-                        }
-                        title={`Mark ${checkedIds.size.toLocaleString()} ${checkedIds.size === 1 ? "event" : "events"} invalid?`}
-                        description="Not real events — they are deleted along with their participants and places. The source files are kept."
-                        confirmLabel="Mark invalid"
-                        onConfirm={() => markInvalid.mutate([...checkedIds])}
-                        isPending={markInvalid.isPending}
-                      />
-                    </div>
-                  </div>
-                )}
-                <EventsTable
-                  events={events}
-                  sortBy={sort.by}
-                  sortOrder={sort.order}
-                  onSortChange={changeSort}
-                  onFilter={(patch) => {
-                    setFilters((prev) => ({ ...prev, ...patch }));
-                    resetPage();
-                  }}
+        <div className="mt-4 flex min-h-0 flex-1 flex-col">
+          <Tabs value={view} onValueChange={(v) => setView(v as "calendar" | "table")} className="min-h-0 flex-1 gap-4">
+            <div className="flex items-center gap-2">
+              <div className="flex-1">
+                <SearchBarShell
+                  isActive={listQuery.isFetching || calendarQuery.isFetching}
+                  icon={<Search size={18} strokeWidth={1.5} />}
+                >
+                  <SearchInput
+                    value={query}
+                    onSearch={(q) => {
+                      setQuery(q);
+                      resetPage();
+                    }}
+                    ariaLabel="Search events"
+                    placeholder="Search event titles…"
+                  />
+                </SearchBarShell>
+              </div>
+              <TabsList className="h-10">
+                <TabsTrigger value="calendar" className="gap-1.5 px-3 text-xs">
+                  <CalendarRange size={13} />
+                  Calendar
+                </TabsTrigger>
+                <TabsTrigger value="table" className="gap-1.5 px-3 text-xs">
+                  <Table2 size={13} />
+                  Table
+                </TabsTrigger>
+              </TabsList>
+            </div>
+
+            <EventFiltersBar
+              value={filters}
+              onChange={(next) => {
+                setFilters(next);
+                resetPage();
+              }}
+              query={query}
+              onClearQuery={() => {
+                setQuery("");
+                resetPage();
+              }}
+              onClear={clearAll}
+              datasetIds={datasetIds}
+              showDateRange={view === "table"}
+            />
+
+            <div ref={fitRef} className="mb-6 min-h-0 flex-1 overflow-y-auto">
+              <TabsContent value="calendar">
+                <EventsCalendar
+                  monthStart={month}
+                  onMonthChange={setMonth}
+                  datasetIds={datasetIds}
+                  events={calendarQuery.data ?? []}
                   onSelect={(e) => setSelectedId(e.id)}
-                  checkedIds={checkedIds}
-                  onCheckedIdsChange={setCheckedIds}
+                  isLoading={calendarQuery.isFetching}
                 />
-                <Pagination
-                  currentPage={page}
-                  totalItems={total}
-                  itemsPerPage={LIMIT}
-                  onPageChange={setPage}
-                  isLoading={listQuery.isFetching}
-                />
-              </>
-            )}
-          </TabsContent>
-        </Tabs>
+              </TabsContent>
+
+              <TabsContent value="table" className="space-y-4">
+                {listQuery.isPending || !fit.pageSize ? (
+                  <PageLoading className="py-24" label="Loading events…" />
+                ) : events.length === 0 ? (
+                  <EmptyState
+                    icon={CalendarDays}
+                    title={refined ? "No matches" : "No events yet"}
+                    body={
+                      refined
+                        ? "Nothing matches the current search and filters."
+                        : "Run `cipher extract-events` (calendar files) or `extract-events --llm` (email bodies) to pull events out of a dataset."
+                    }
+                  />
+                ) : (
+                  <>
+                    <EventsTable
+                      events={events}
+                      sortBy={sort.by}
+                      sortOrder={sort.order}
+                      onSortChange={changeSort}
+                      onFilter={(patch) => {
+                        setFilters((prev) => ({ ...prev, ...patch }));
+                        resetPage();
+                      }}
+                      onSelect={(e) => setSelectedId(e.id)}
+                      checkedIds={checkedIds}
+                      onCheckedIdsChange={setCheckedIds}
+                    />
+                  </>
+                )}
+              </TabsContent>
+            </div>
+          </Tabs>
+        </div>
       </div>
+
+      {view === "table" && (
+        <PagedFooter
+          currentPage={page}
+          totalItems={total}
+          itemsPerPage={fit.pageSize}
+          onPageChange={setPage}
+          isLoading={listQuery.isFetching}
+          extra={
+            checkedIds.size > 0 && (
+              <div className="flex items-center gap-2 text-[11px]">
+                <b className="text-foreground">{checkedIds.size.toLocaleString()} selected</b>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => setCheckedIds(new Set())}
+                  disabled={markInvalid.isPending}
+                >
+                  <X size={11} /> Clear
+                </Button>
+                <div>
+                  <ConfirmDialog
+                    trigger={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 gap-1 px-2 text-[11px] text-destructive hover:text-destructive"
+                      >
+                        <Trash2 size={11} /> Mark invalid
+                      </Button>
+                    }
+                    title={`Mark ${checkedIds.size.toLocaleString()} ${checkedIds.size === 1 ? "event" : "events"} invalid?`}
+                    description="Not real events — they are deleted along with their participants and places. The source files are kept."
+                    confirmLabel="Mark invalid"
+                    onConfirm={() => markInvalid.mutate([...checkedIds])}
+                    isPending={markInvalid.isPending}
+                  />
+                </div>
+              </div>
+            )
+          }
+        />
+      )}
 
       <EventDetailSheet eventId={selectedId} onOpenChange={(open) => !open && setSelectedId(null)} />
     </div>

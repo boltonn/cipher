@@ -223,7 +223,7 @@ async def _entity_name_frequency(session: AsyncSession, dataset_id: str, *, cros
     """`display_name_normalized -> entity count` for the scorer's term-frequency adjustment."""
     stmt = select(EntityTable.display_name_normalized, func.count()).where(EntityTable.entity_type.in_(_NAME_TYPES))
     if not cross_dataset:
-        stmt = stmt.where((EntityTable.dataset_id == dataset_id) | (EntityTable.dataset_id.is_(None)))
+        stmt = stmt.where(resolvable_in(dataset_id))
     stmt = stmt.group_by(EntityTable.display_name_normalized)
     return {name: n for name, n in (await session.execute(stmt)).all()}
 
@@ -871,7 +871,7 @@ async def _emit_decisions(
         try:
             entity = await entity_repo.create_entity(
                 EntityCreate(
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     entity_type=units[key]["entity_type"],
                     display_name=inputs[key].name,
                     source=EntitySource.EXTRACTION,
@@ -1074,7 +1074,7 @@ async def _entity_units(session: AsyncSession, dataset_id: str) -> dict[str, lis
             EntityTable.date_created,
         )
         .outerjoin(counts, counts.c.entity_id == EntityTable.id)
-        .where(EntityTable.dataset_id == dataset_id, EntityTable.entity_type.in_(_NAME_TYPES))
+        .where(EntityTable.dataset_ids.contains([dataset_id]), EntityTable.entity_type.in_(_NAME_TYPES))
     )
     units: dict[str, list[_EntityRow]] = {}
     for r in rows:
@@ -1158,7 +1158,7 @@ async def _name_types(
     verified: dict[str, set[EntityType]] = defaultdict(set)
     for key, entity_type in await session.execute(
         select(EntityTable.display_name_normalized, EntityTable.entity_type).where(
-            (EntityTable.dataset_id == dataset_id) | EntityTable.dataset_ids.contains([dataset_id]),
+            EntityTable.dataset_ids.contains([dataset_id]),
             EntityTable.is_verified.is_(True),
             EntityTable.entity_type.in_(_NAME_TYPES),
         )
@@ -1191,7 +1191,7 @@ async def _dissolve_wrong_type_entities(session: AsyncSession, dataset_id: str, 
     """
     rows = await session.execute(
         select(EntityTable.id, EntityTable.display_name_normalized, EntityTable.entity_type).where(
-            EntityTable.dataset_id == dataset_id,
+            EntityTable.dataset_ids == [dataset_id],
             EntityTable.entity_type.in_(_NAME_TYPES),
             EntityTable.is_provisional.is_(True),
             EntityTable.is_verified.is_(False),
@@ -1217,7 +1217,7 @@ async def _person_names(session: AsyncSession, dataset_id: str) -> list[str]:
         select(EntityTable.display_name).where(
             EntityTable.entity_type == EntityType.PERSON,
             is_canonical_entity(),
-            (EntityTable.dataset_id == dataset_id) | EntityTable.dataset_ids.contains([dataset_id]),
+            EntityTable.dataset_ids.contains([dataset_id]),
         )
     )
     return [name for name in rows.scalars() if name]
@@ -1232,7 +1232,7 @@ async def _dissolve_given_name_entities(session: AsyncSession, dataset_id: str, 
     """
     rows = await session.execute(
         select(EntityTable.id, EntityTable.display_name_normalized).where(
-            EntityTable.dataset_id == dataset_id,
+            EntityTable.dataset_ids == [dataset_id],
             EntityTable.entity_type.in_(_NAME_TYPES),
             EntityTable.is_provisional.is_(True),
             EntityTable.is_verified.is_(False),

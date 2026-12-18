@@ -13,7 +13,7 @@ class VehicleUpdate(BaseModel):
     make: str | None = Field(default=None, description="Manufacturer, e.g. Toyota")
     model: str | None = Field(default=None, description="Model, e.g. Hilux")
     year: int | None = Field(default=None, ge=1880, le=2100, description="Model year")
-    color: str | None = Field(default=None)
+    color: str | None = Field(default=None, description="Colour as written, e.g. white")
     body_type: str | None = Field(default=None, description="car, truck, van, motorbike, bus, boat, aircraft, ...")
     vin: str | None = Field(default=None, max_length=17, description="Vehicle identification number")
 
@@ -21,7 +21,7 @@ class VehicleUpdate(BaseModel):
 class Vehicle(VehicleUpdate):
     """Vehicle detail model for API responses."""
 
-    entity_id: str
+    entity_id: str = Field(description="The entity node this detail belongs to")
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 

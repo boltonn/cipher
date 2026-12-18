@@ -18,7 +18,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
       <PageHeaderSlot />
-      <div data-page-scroll className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]">
+      <div
+        data-page-scroll
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] has-data-page-scroll:[scrollbar-gutter:auto]"
+      >
         {children}
       </div>
     </>

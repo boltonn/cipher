@@ -88,10 +88,10 @@ def parse_winmail(data: bytes) -> WinmailContent | None:
         attachments=[
             WinmailAttachment(
                 filename=_text(found.get(_PR_ATTACH_LONG_FILENAME)) or _text(found.get(_PR_DISPLAY_NAME)),
-                data=found[_PR_ATTACH_DATA],
+                data=data,
             )
             for found in attachments
-            if isinstance(found.get(_PR_ATTACH_DATA), bytes)
+            if isinstance(data := found.get(_PR_ATTACH_DATA), bytes)
         ],
     )
 

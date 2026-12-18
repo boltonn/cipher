@@ -1,7 +1,8 @@
 "use client";
 
 import { FilterBar, FilterChoice, type FilterOption, FilterPill } from "@/components/filter-group";
-import { Pagination } from "@/components/pagination";
+import { FloatAboveFooter, FooterSlotPortal, PagedFooter } from "@/components/page-footer-bar";
+import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
@@ -59,7 +60,6 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { entityLabel } from "@/features/entities/lib/entity-label";
 
-const PAGE_SIZE = 25;
 const TYPES: FilterOption<EntityType | "all">[] = [
   { value: "all", label: "All" },
   ...(["person", "organization", "location"] as const).map((type) => ({
@@ -131,22 +131,27 @@ export function EntityVerifyList({
   onFiltersChange: (filters: VerifyFilters) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
+  // 53px rows under the 31px "select all" row
+  const [fitRef, fit] = useFitPage({ itemHeight: 53, reserved: 31 });
+  const [page, setPage] = usePageNumber(fit.pageSize);
   const { entityType, minMentions, excludeSourceTags } = filters;
   const setEntityType = (value: EntityType | undefined) => onFiltersChange({ ...filters, entityType: value });
   const setMinMentions = (value: number) => onFiltersChange({ ...filters, minMentions: value });
   const setExcludeSourceTags = (value: string[] | undefined) =>
     onFiltersChange({ ...filters, excludeSourceTags: value });
-  const { data, isPending, isFetching } = useEntityList({
-    datasetIds,
-    ...verifyListParams(filters),
-    query: query || undefined,
-    // best match needs a search; without one it falls back to the default order
-    sortBy: filters.sortBy === "relevance" && !query ? "fileCount" : filters.sortBy,
-    sortOrder: filters.sortBy === "displayName" ? "asc" : "desc",
-    limit: PAGE_SIZE,
-    page,
-  });
+  const { data, isPending, isFetching } = useEntityList(
+    {
+      datasetIds,
+      ...verifyListParams(filters),
+      query: query || undefined,
+      // best match needs a search; without one it falls back to the default order
+      sortBy: filters.sortBy === "relevance" && !query ? "fileCount" : filters.sortBy,
+      sortOrder: filters.sortBy === "displayName" ? "asc" : "desc",
+      limit: fit.pageSize ?? 0,
+      page,
+    },
+    fit.pageSize !== undefined
+  );
   const entities = data?.data ?? [];
   const [selected, setSelected] = useState<Record<string, EntityListItem>>({});
   const selectedList = Object.values(selected);
@@ -173,7 +178,7 @@ export function EntityVerifyList({
   const sortBy = filters.sortBy === "relevance" && !query ? "fileCount" : filters.sortBy;
 
   return (
-    <div className="space-y-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         <b>Auto-created entities</b> were made by the resolver for names that matched nothing. They already work in
         search, the graph and chat; verifying one marks it as checked. <b>Verify</b> keeps it as a real entity,{" "}
@@ -262,19 +267,21 @@ export function EntityVerifyList({
       </FilterBar>
 
       {selectedList.length > 0 && (
-        <SelectionBar selected={selectedList} datasetIds={datasetIds} onDone={clearSelection} />
+        <FloatAboveFooter>
+          <SelectionBar selected={selectedList} datasetIds={datasetIds} onDone={clearSelection} />
+        </FloatAboveFooter>
       )}
 
-      {isPending ? (
-        <div className="flex items-center gap-2 py-10 text-xs text-muted-foreground">
-          <Loader2 size={14} className="animate-spin" /> Loading entities…
-        </div>
-      ) : entities.length === 0 ? (
-        <p className="py-10 text-center text-xs italic text-muted-foreground">
-          {query || entityType ? "No auto-created entities match." : "Nothing to verify — no auto-created entities."}
-        </p>
-      ) : (
-        <>
+      <div ref={fitRef} className="mb-6 min-h-0 flex-1 overflow-y-auto">
+        {isPending || !fit.pageSize ? (
+          <div className="flex items-center gap-2 py-10 text-xs text-muted-foreground">
+            <Loader2 size={14} className="animate-spin" /> Loading entities…
+          </div>
+        ) : entities.length === 0 ? (
+          <p className="py-10 text-center text-xs italic text-muted-foreground">
+            {query || entityType ? "No auto-created entities match." : "Nothing to verify — no auto-created entities."}
+          </p>
+        ) : (
           <ul className="divide-y divide-border/60 rounded-xl border border-border">
             <li className="flex items-center gap-3 bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
               <Checkbox
@@ -293,15 +300,17 @@ export function EntityVerifyList({
               />
             ))}
           </ul>
-          <Pagination
-            currentPage={page}
-            totalItems={data?.total ?? 0}
-            itemsPerPage={PAGE_SIZE}
-            onPageChange={setPage}
-            isLoading={isFetching}
-          />
-        </>
-      )}
+        )}
+      </div>
+      <FooterSlotPortal>
+        <PagedFooter
+          currentPage={page}
+          totalItems={data?.total ?? 0}
+          itemsPerPage={fit.pageSize}
+          onPageChange={setPage}
+          isLoading={isFetching}
+        />
+      </FooterSlotPortal>
     </div>
   );
 }
@@ -333,7 +342,7 @@ function SelectionBar({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-[11px]">
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-popover px-3 py-1.5 text-[11px] shadow-lg">
       <b className="text-foreground">{selected.length.toLocaleString()} selected</b>
       <Button size="sm" variant="ghost" className="h-6 gap-1 px-2 text-[11px]" onClick={onDone} disabled={busy}>
         <X size={11} /> Clear

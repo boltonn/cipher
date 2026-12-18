@@ -64,6 +64,13 @@ archive_extraction ─┬─▶ text_extraction ─┬─▶ ocr (PDF pages)
   (`queue_text_readers`).
 - `text_summarization` is opt-in (one LLM call per file); `table_extraction` only emits files whose
   table mapping is verified.
+- `code` and `text` files (plain text, markdown, rtf, config) get no text by default
+  (`extract-text --filetype-group code` / `text` opts in, or one filetype: `--filetype markdown`): what they
+  hold varies too much, from prose to logs and dumps. Every text step takes the same filetype selection
+  ([cli.md](cli.md)); it narrows both queueing and claiming of that step's work (`filetype_scope`). `text_summarization` reads what it needs without storing it -- a code file's source, an image's pixels (resized, sent to the
+  vision model with any OCR text) -- and keeps only the summary chunk. A file without text has its summary
+  on its bytes (`chunk.sha256`); search groups by the **content key** `coalesce(text_id, sha256)`. When OCR
+  later gives the file a text, its summary moves onto that text.
 
 `enrichment_prerequisites(t)` returns the transitive set. The request wizard and the pipeline view use it
 to switch prerequisites and dependents on and off together.

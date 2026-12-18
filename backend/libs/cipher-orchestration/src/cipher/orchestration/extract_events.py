@@ -152,7 +152,7 @@ def _to_event_create(parsed: "ParsedCalendarEvent", *, dataset_id: str, file_id:
     if date_start is None:
         return None
     return EventCreate(
-        dataset_id=dataset_id,
+        dataset_ids=[dataset_id],
         file_id=file_id,
         event_type=_infer_type(parsed),
         title=(parsed.summary or "Untitled event")[:512],
@@ -266,7 +266,7 @@ async def _attach_calendar_place(
         latitude, longitude = parsed.geo
         location = await location_repo.add_location(
             LocationCreate(
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 file_id=file_id,
                 latitude=latitude,
                 longitude=longitude,
@@ -450,7 +450,7 @@ def _llm_event_to_create(
     if date_start is None:
         return None
     return EventCreate(
-        dataset_id=dataset_id,
+        dataset_ids=[dataset_id],
         file_id=file_id,
         event_type=parsed.event_type,
         title=(parsed.title or "Untitled event")[:512],
@@ -775,7 +775,7 @@ async def _load_event_dedup_keys(session: "AsyncSession", dataset_id: str) -> se
     rows = (
         await session.execute(
             select(EventTable.id, EventTable.title, EventTable.date_start, EventTable.event_type, EventTable.uid).where(
-                EventTable.dataset_id == dataset_id
+                EventTable.dataset_ids.contains([dataset_id])
             )
         )
     ).all()

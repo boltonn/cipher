@@ -151,7 +151,7 @@ async def create_entity(
     entity: EntityCreate, user: CurrentUserDep, access: DatasetAccessDep, datastore: EntityDatastoreDep
 ) -> Entity:
     """Manually create an entity node in a dataset or deck you're a member of; its tags are yours."""
-    access.require(entity.dataset_id)
+    access.require(*entity.dataset_ids)
     return await datastore.create_entity(entity, source=TagSource.user(user.id))
 
 
@@ -196,7 +196,7 @@ async def create_group(
         if not normalized:
             raise HTTPException(status_code=422, detail=f"'{request.address}' is not a valid email address")
         selector, _ = await entities.get_or_create_selector(
-            dataset_id=request.dataset_id,
+            dataset_ids=[request.dataset_id],
             selector_type=SelectorType.EMAIL,
             raw_value=request.address.strip(),
             normalized_value=normalized,
@@ -212,7 +212,7 @@ async def create_group(
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,
-            detail=f"This dataset already has {with_article(group_kind_label(request.kind))} with that identifier",
+            detail=f"{with_article(group_kind_label(request.kind)).capitalize()} with that identifier already exists",
         ) from exc
     return GroupCreated(entity=entity, member_count=member_count)
 
@@ -668,7 +668,7 @@ async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreD
         if body.entity_type == EntityType.LOCATION:
             gazetteer = await asyncio.to_thread(_gazetteer)
             if place := gazetteer.resolve(entity.display_name):
-                place_id = (await place_entities(datastore.session, [place]))[place.id]
+                place_id = (await place_entities(datastore.session, [place], dataset_ids=entity.dataset_ids))[place.id]
                 await datastore.merge_entities(canonical_id=place_id, provisional_id=entity_id)
                 totals["places_matched"] += 1
     return camelize_keys(totals)
@@ -806,10 +806,10 @@ async def attach_selector(
     if not normalized:
         raise HTTPException(status_code=422, detail=f"'{body.raw_value}' is not a valid {body.selector_type} selector")
 
-    # An analyst link carries no dataset -- the selector node and the edge are
-    # dataset-agnostic (like a person bridge node).
+    if not actor.dataset_ids:
+        raise HTTPException(status_code=422, detail="Add the entity to a dataset before linking a selector to it")
     selector, _ = await datastore.get_or_create_selector(
-        dataset_id=None,
+        dataset_ids=actor.dataset_ids,
         selector_type=body.selector_type,
         selector_subtype=body.selector_subtype,
         raw_value=body.raw_value.strip(),
@@ -1163,6 +1163,8 @@ async def create_entity_relationship(
             ).data
         )
 
-    # An edge does not belong to a dataset -- it's just a link between two nodes,
-    # visible whenever both nodes are. Manual edges leave dataset_id NULL.
+    shared = [d for d in src.dataset_ids if d in dst.dataset_ids]
+    if not shared:
+        raise HTTPException(status_code=422, detail="Add both entities to a shared dataset before linking them")
+    relationship = relationship.model_copy(update={"dataset_ids": shared})
     return await datastore.upsert_relationship(relationship, reviewed_by=user.id)

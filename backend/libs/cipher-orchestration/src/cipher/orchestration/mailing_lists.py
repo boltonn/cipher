@@ -31,6 +31,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from cipher.datastores.postgres.repositories.entity import add_entity_datasets
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -101,19 +102,19 @@ async def _group_ids(session: AsyncSession, dataset_id: str, lists: dict[str, Ma
     rows = (
         await session.execute(
             select(GroupTable.key, GroupTable.entity_id).where(
-                GroupTable.dataset_id == dataset_id,
                 GroupTable.kind == GroupKind.EMAIL_GROUP,
                 GroupTable.key.in_(list(lists)),
             )
         )
     ).all()
     existing = {key: entity_id for key, entity_id in rows}
+    await add_entity_datasets(session, entity_ids=list(existing.values()), dataset_ids=[dataset_id])
     for key, mailing_list in lists.items():
         if key in existing:
             continue
         name = mailing_list.name or mailing_list.address or key
         entity = EntityTable(
-            dataset_id=dataset_id,
+            dataset_ids=[dataset_id],
             entity_type=EntityType.GROUP,
             display_name=name,
             display_name_normalized=normalize_name(name),
@@ -125,7 +126,7 @@ async def _group_ids(session: AsyncSession, dataset_id: str, lists: dict[str, Ma
         session.add(
             GroupTable(
                 entity_id=entity.id,
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 kind=GroupKind.EMAIL_GROUP,
                 key=key,
                 platform=_EMAIL_GROUP,
@@ -193,14 +194,14 @@ async def _relayed_names(session: AsyncSession, file_ids: list[str]) -> dict[str
 
 
 async def _prune_groups(session: AsyncSession, *, dataset_id: str, keep: set[str]) -> int:
-    """Delete extracted, unverified mailing-list groups that no longer qualify (their edges cascade)."""
+    """Delete extracted, unverified mailing-list groups of this dataset alone that no longer qualify (edges cascade)."""
     stale = (
         (
             await session.execute(
                 select(GroupTable.entity_id)
                 .join(EntityTable, EntityTable.id == GroupTable.entity_id)
                 .where(
-                    GroupTable.dataset_id == dataset_id,
+                    GroupTable.dataset_ids == [dataset_id],
                     GroupTable.kind == GroupKind.EMAIL_GROUP,
                     ~GroupTable.key.regexp_match(DISTRIBUTION_LIST_PATTERN, flags="i"),
                     GroupTable.key.notin_(keep) if keep else true(),
@@ -250,7 +251,7 @@ async def link_mailing_lists(
     owners = await _sole_person_owners(session, {s for counter in posts.values() for s in counter})
     relayed = await _relayed_posters(session, [file_id for _, _, file_id in list_emails])
 
-    edge = {"dataset_id": dataset_id, "directed": True, "source": RelationshipSource.EXTRACTION}
+    edge = {"dataset_ids": [dataset_id], "directed": True, "source": RelationshipSource.EXTRACTION}
     address_edges = [
         {
             **edge,
@@ -327,13 +328,13 @@ async def link_distribution_lists(
     rows = (
         await session.execute(
             select(GroupTable.key, GroupTable.entity_id).where(
-                GroupTable.dataset_id == dataset_id,
                 GroupTable.kind == GroupKind.EMAIL_GROUP,
                 GroupTable.key.in_(list(addresses)),
             )
         )
     ).all()
     existing = {key: entity_id for key, entity_id in rows}
+    await add_entity_datasets(session, entity_ids=list(existing.values()), dataset_ids=[dataset_id])
     created = 0
     edges = []
     for address, selector_id in addresses.items():
@@ -341,7 +342,7 @@ async def link_distribution_lists(
         if group_id is None:
             name = await _header_name_for(session, dataset_id=dataset_id, selector_id=selector_id) or address
             entity = EntityTable(
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 entity_type=EntityType.GROUP,
                 display_name=name,
                 display_name_normalized=normalize_name(name),
@@ -353,7 +354,7 @@ async def link_distribution_lists(
             session.add(
                 GroupTable(
                     entity_id=entity.id,
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     kind=GroupKind.EMAIL_GROUP,
                     key=address,
                     platform=_EMAIL_GROUP,
@@ -364,7 +365,7 @@ async def link_distribution_lists(
             created += 1
         edges.append(
             {
-                "dataset_id": dataset_id,
+                "dataset_ids": [dataset_id],
                 "directed": True,
                 "source": RelationshipSource.EXTRACTION,
                 "src_entity_id": group_id,

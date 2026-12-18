@@ -25,7 +25,7 @@ from cipher.schemas.ingestion.table_mapping import (
     TableSample,
     TableSheetLayout,
 )
-from pytabular.detectors import ColumnScores, Detector, EdgeHint, TableContext
+from pytabular.detectors import ColumnScores, Detector, EdgeHint, ProposesEdges, TableContext
 from pytabular.detectors.validators import DISPROVABLE, hit_rate, parse_float, region_hint
 from pytabular.fields import field_type, normalize_header
 from pytabular.header import HeaderGuess, data_rows, detect_header
@@ -233,7 +233,7 @@ def propose(
     config: ProfileConfig | None = None,
 ) -> TableMapping:
     """The mapping for one sampled sheet."""
-    config = config or ProfileConfig()
+    profile = config or ProfileConfig()
     columns = sample.columns
     user_columns = {
         c.index: c
@@ -249,18 +249,18 @@ def propose(
         for column, scores in zip(columns, detector.score(columns, context=sample.context), strict=True):
             evidence[column.index][detector.name] = scores
         timings[detector.name] = time.perf_counter() - started
-        if hasattr(detector, "edge_hints"):
+        if isinstance(detector, ProposesEdges):
             hints.extend(detector.edge_hints())
 
     def undecided() -> bool:
         return any(
-            _combine(evidence[c.index], config.weights, config.agreement_bonus)[1] < config.accept_threshold
+            _combine(evidence[c.index], profile.weights, profile.agreement_bonus)[1] < profile.accept_threshold
             for c in columns
             if c.values and c.index not in user_columns
         )
 
     for detector in detectors:
-        if not config.cascade or detector.name in CHEAP_DETECTORS or undecided():
+        if not profile.cascade or detector.name in CHEAP_DETECTORS or undecided():
             run(detector)
 
     region = region_hint(columns, sample.context)
@@ -271,9 +271,11 @@ def propose(
             decision = user.model_copy(update={"header": column.header})
         else:
             best, confidence = (
-                _combine(per_detector, config.weights, config.agreement_bonus) if column.values else (OTHER_FIELD, 0.0)
+                _combine(per_detector, profile.weights, profile.agreement_bonus)
+                if column.values
+                else (OTHER_FIELD, 0.0)
             )
-            if confidence < config.other_threshold:
+            if confidence < profile.other_threshold:
                 best = OTHER_FIELD
             decision = ColumnDecision(
                 index=column.index,

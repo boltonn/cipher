@@ -96,8 +96,8 @@ class ChunkRetrievalRepository(ABC):
         """Every chunk's id + span of the file's text, ordered by `start_offset` (shared by every copy)."""
 
     @abstractmethod
-    async def summary_for(self, *, text_id: str) -> TextChunk | None:
-        """The text's summary chunk, if one was written (shared by every copy and dataset)."""
+    async def summary_for(self, *, content_key: str) -> TextChunk | None:
+        """The summary chunk of a text, or of the bytes of a file without text, if one was written (shared by every copy)."""
 
     @abstractmethod
     async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:

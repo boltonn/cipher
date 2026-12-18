@@ -107,8 +107,10 @@ export interface MentionSpan {
 
 interface TextChunkRawBase {
   id: string;
-  /** The shared extracted text this slice comes from (every copy of the text shares its chunks). */
-  textId: string;
+  /** The shared extracted text this slice comes from (every copy of the text shares its chunks); null for a
+   * summary of a file without text, which hangs on the file's bytes (`sha256`). */
+  textId: string | null;
+  sha256?: string | null;
   /** The copy shown: the earliest file holding the text that you can see. */
   fileId: string;
   /** Files / datasets holding the text that you can see. */
@@ -174,7 +176,7 @@ export type PaginatedFileSearchResponse = PaginatedResponse<FileSearchResultRaw>
 /** Common row shape the search UI works with, merging document + email chunks. */
 export interface SearchChunk {
   id: string;
-  textId: string;
+  textId: string | null;
   fileId: string;
   filetypeGroup: SearchFiletypeGroup;
   /** Filename for documents; subject line for emails -- the real filename is

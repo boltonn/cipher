@@ -469,7 +469,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             )
         else:
             insert = pg_insert(EntityRelationshipTable).values(
-                dataset_id=view.dataset_ids[0] if len(view.dataset_ids) == 1 else None,
                 dataset_ids=view.dataset_ids,
                 src_entity_id=src_id,
                 dst_entity_id=dst_id,

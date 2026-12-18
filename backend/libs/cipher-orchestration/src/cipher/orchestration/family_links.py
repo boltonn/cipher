@@ -67,7 +67,7 @@ async def _people(session: AsyncSession, dataset_id: str) -> list[tuple[str, str
     rows = await session.execute(
         select(EntityTable.id, EntityTable.display_name).where(
             EntityTable.entity_type == EntityType.PERSON,
-            or_(EntityTable.dataset_id == dataset_id, mentioned),
+            or_(EntityTable.dataset_ids.contains([dataset_id]), mentioned),
         )
     )
     return [(r.id, r.display_name) for r in rows]

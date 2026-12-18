@@ -11,8 +11,9 @@ import {
 import type { MentionRelationship } from "@/features/email-signatures/types";
 import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntity } from "@/features/entities/hooks/use-entities";
-import type { Mention, OntologyRelationship, RelationshipType } from "@/features/entities/types";
-import { cn } from "@/lib/utils";
+import type { Mention, OntologyEdgeAttribute, OntologyRelationship, RelationshipType } from "@/features/entities/types";
+import { edgeRole } from "@/features/entities/lib/ontology-text";
+import { cn, humanize } from "@/lib/utils";
 import { ArrowLeftRight, ArrowRight, Check, HelpCircle, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { entityLabel } from "@/features/entities/lib/entity-label";
 
@@ -29,11 +30,48 @@ export function allowedRelationships(
   );
 }
 
-/** Types whose edge carries a role (`employedBy` -> "Assistant Director"). */
-export function takesRole(relationship?: OntologyRelationship) {
+/** The edge's role, labelled as the ontology names it ("Job title" on `employedBy`): free text or a pick. */
+export function RoleField({
+  spec,
+  value,
+  onCommit,
+  disabled,
+  className,
+}: {
+  spec: OntologyEdgeAttribute;
+  value: string;
+  onCommit: (value: string) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
   return (
-    !!relationship &&
-    (relationship.roles.length > 0 || ["employedBy", "memberOf"].includes(relationship.relationshipType))
+    <label className={cn("flex items-center gap-2 text-[11px] text-muted-foreground", className)}>
+      <span className="shrink-0">{spec.label}</span>
+      {spec.values.length === 0 ? (
+        <Input
+          key={value}
+          defaultValue={value}
+          disabled={disabled}
+          placeholder="Optional"
+          onBlur={(e) => onCommit(e.currentTarget.value.trim())}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          className="h-7 w-64 bg-muted/30 text-xs"
+        />
+      ) : (
+        <Select value={value || undefined} onValueChange={onCommit} disabled={disabled}>
+          <SelectTrigger className="h-7 w-48 bg-muted/30 text-xs">
+            <SelectValue placeholder="Optional" />
+          </SelectTrigger>
+          <SelectContent>
+            {spec.values.map((v) => (
+              <SelectItem key={v} value={v} className="text-xs">
+                {humanize(v)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </label>
   );
 }
 
@@ -117,25 +155,14 @@ export function RelationshipRow({
   const spec = relationships.find((o) => o.relationshipType === r.relationshipType);
   const options = allowedRelationships(relationships, r.src, r.dst);
   const unresolved = [r.src, r.dst].filter((m) => !m.entityId);
+  const roleSpec = edgeRole(spec, r.dst.entityType);
   const commitRole = (value: string) => {
-    if (value.trim() === (r.attributes.role ?? "")) return;
-    update.mutate({
-      id: r.id,
-      patch: { attributes: { ...r.attributes, role: value.trim() } },
-    });
+    if (value === (r.attributes.role ?? "")) return;
+    update.mutate({ id: r.id, patch: { attributes: { ...r.attributes, role: value } } });
   };
 
-  const role = takesRole(spec) && (
-    <Input
-      key={r.attributes.role ?? ""}
-      defaultValue={r.attributes.role ?? ""}
-      disabled={!isPending || busy}
-      placeholder="Role or title (optional)"
-      aria-label="Role"
-      onBlur={(e) => commitRole(e.currentTarget.value)}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      className="h-7 w-64 bg-muted/30 text-xs"
-    />
+  const role = roleSpec && (
+    <RoleField spec={roleSpec} value={r.attributes.role ?? ""} onCommit={commitRole} disabled={!isPending || busy} />
   );
   const resolveFirst = isPending && unresolved.length > 0 && (
     <span className="text-[11px] text-muted-foreground">

@@ -35,6 +35,7 @@ from cipher.api.agent.citations import (
     event_citation,
     face_citation,
     file_citation,
+    file_summary_citation,
     image_citation,
     mention_citation,
     merge_proposal_citation,
@@ -177,7 +178,7 @@ async def search_text(
     participants: list[str] | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    filetype_group: Literal["document", "email", "image"] | None = None,
+    filetype_group: Literal["document", "email", "image", "table", "code"] | None = None,
     tags: list[str] | None = None,
     include_promotions_and_spam: bool = False,
     sort_by: ChunkSortField = ChunkSortField.SCORE,
@@ -200,7 +201,8 @@ async def search_text(
     - `selector_type` -- only text containing that kind of identifier (phone, crypto_address...).
     - `sent_from` / `sent_to` (to/cc/bcc) / `participants` (all of them on the email) -- entity
       ids or raw addresses. `date_from` / `date_to` -- inclusive YYYY-MM-DD, sent or authored.
-    - `filetype_group` -- "email", "document" or "image" (text read off images); `tags` -- files labelled with any of these.
+    - `filetype_group` -- "email", "document", "image" (text read off it, or its AI summary), "table" or "code"
+      (source code: found through its AI summary); `tags` -- files labelled with any of these.
     - `include_promotions_and_spam` -- promotions / social / forums mail and spam are left out unless true: set
       it for questions about marketing, vendors, newsletters or spam, or when nothing else turns up.
 
@@ -268,7 +270,7 @@ async def search_text(
     except ValueError as exc:
         raise ModelRetry(str(exc)) from exc
     chunks = [top_chunk(r) for r in result.data]
-    copies = await _copies(ctx, [chunk.text_id for chunk in chunks if chunk.copy_count > 1])
+    copies = await _copies(ctx, [chunk.text_id for chunk in chunks if chunk.text_id and chunk.copy_count > 1])
     out: dict = {
         "searched": {
             "query": text or None,
@@ -277,7 +279,9 @@ async def search_text(
             "promotionsAndSpamHidden": not include_promotions_and_spam,
         },
         "total": result.total,
-        "citations": [chunk_citation(chunk, copies=copies.get(chunk.text_id)) for chunk in chunks],
+        "citations": [
+            chunk_citation(chunk, copies=copies.get(chunk.text_id) if chunk.text_id else None) for chunk in chunks
+        ],
         "openAll": await _open_all(ctx, text=text, mode=mode, filters=filters, graph_expand=graph_expand),
     }
     if not result.data:
@@ -427,7 +431,7 @@ async def describe_data(ctx: RunContext[ChatDeps]) -> dict:
     don't yet know whether the data is mail, documents, photos or a mix. The collection may be one
     person's account, many mailboxes from a server, a hard drive or a document share -- describe it
     from these facts, never assume an owner. `notSearchable` lists files text search can't reach
-    (no extracted text: archives, audio, images without OCR...). For how files are organised, use
+    (neither extracted text nor an AI summary: archives, audio, unsummarized code or images...). For how files are organised, use
     `search_files` with no arguments.
     """
     profile = await ctx.deps.dataset_profiles.get_merged(dataset_ids=ctx.deps.dataset_ids)
@@ -892,8 +896,8 @@ async def search_images(
 ) -> dict:
     """Search photos and images by what they show ("a boat", "a passport", "a receipt", "people at a beach").
 
-    `query` describes the picture in plain English. Only images that clearly match come back, so an
-    empty result means nothing looked like it. `attachment` is the number of an image the analyst
+    `query` describes the picture in plain English. Matches the pictures themselves and their AI summaries
+    and OCR text; only images that clearly match come back, so an empty result means nothing looked like it. `attachment` is the number of an image the analyst
     attached instead: it finds look-alike pictures (same scene, same document, near copies); for the
     people in it use search_faces. `date_from` / `date_to` filter on when the photo was taken; `tags` on labels
     an analyst or model gave. Each citation's snippet has its tags, camera and GPS when known.
@@ -912,12 +916,38 @@ async def search_images(
         date_to=end,
         tags=tags or None,
     )
+    citations = [image_citation(image) for image in (images or [])[: max(1, limit)]]
+    seen = {citation["targetId"] for citation in citations} | {citation.get("fileId") for citation in citations}
+    described = [
+        citation
+        for citation in await _images_described(ctx, text=query, tags=tags, limit=limit)
+        if citation["targetId"] not in seen and citation.get("fileId") not in seen
+    ]
+    citations = (citations + described)[: max(1, limit)]
+    out: dict = {"total": len(citations), "citations": citations}
     if images is None:
-        return {"note": "Image search is unavailable right now (the image model isn't loaded)."}
-    out: dict = {"total": len(images), "citations": [image_citation(image) for image in images[: max(1, limit)]]}
-    if not images:
-        out["note"] = "No image clearly showed that. Try a simpler description."
+        out["note"] = "Picture matching is unavailable right now (the image model isn't loaded); these matched by text."
+    elif not citations:
+        out["note"] = "No image clearly showed that, and no image's text or AI summary mentions it. Try simpler words."
     return out
+
+
+async def _images_described(ctx: RunContext[ChatDeps], *, text: str, tags: list[str] | None, limit: int) -> list[dict]:
+    """Images whose AI summary or OCR text has the words of `text` -- what picture matching alone misses.
+
+    Keyword only: semantic ranking always returns the nearest images, and this should return clear matches.
+    """
+    result = await ctx.deps.chunks.search(
+        RetrievalQuery(
+            mode=RetrievalMode.KEYWORD,
+            text=text,
+            filters=ctx.deps.access.scoped(
+                ChunkFilters(dataset_ids=ctx.deps.dataset_ids, filetype_groups=["image"], tags=tags or None)
+            ),
+            limit=max(1, limit),
+        )
+    )
+    return [chunk_citation(top_chunk(r)) for r in result.data]
 
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
@@ -1031,7 +1061,7 @@ async def read_file(
     start_offset: int | None = None,
     end_offset: int | None = None,
 ) -> dict:
-    """Read a file's extracted text, optionally just the span [start_offset, end_offset).
+    """Read a file's extracted text, optionally just the span [start_offset, end_offset); without text, its AI summary.
 
     Use after a search or a mention citation to see the full surrounding context
     rather than only the retrieved snippet. Long reads are truncated.
@@ -1042,9 +1072,17 @@ async def read_file(
     file = await ctx.deps.files.get_file_by_id(file_id=file_id)
     if file is None or not ctx.deps.access.allows(file.dataset_id):
         return {"note": f"No file {file_id!r} in the datasets this chat can read. Use a `fileId` from a result."}
-    extracted = await ctx.deps.extracted_text.get_by_file_id(file_id)
+    extracted = await ctx.deps.extracted_text.get_by_file_id(file_id) if file.text_id else None
     if extracted is None:
-        return {"note": f"File {file_id!r} has no extracted text (an image, archive or binary). Skip it."}
+        summary = await ctx.deps.chunks.summary_for(content_key=file.text_id or file.sha256)
+        if summary is None:
+            return {"note": f"File {file_id!r} has no extracted text or AI summary (an archive, binary...). Skip it."}
+        return {
+            "fileId": file_id,
+            "note": "It has no extracted text; this is its AI summary (what it is or shows, written by a model).",
+            "summary": summary.text,
+            "citations": [file_summary_citation(file, summary=summary.text)],
+        }
     content = extracted.content
     span_start = start_offset if start_offset is not None else 0
     span_end = end_offset if end_offset is not None else len(content)
@@ -1339,8 +1377,8 @@ async def _propose_address_links(
 
 
 def _is_curated(entity: Entity) -> bool:
-    """An analyst-curated identity (canonical / verified / dataset-agnostic) -- the one that survives a merge."""
-    return bool(not entity.is_provisional or entity.is_verified or entity.dataset_id is None)
+    """An analyst-curated identity (canonical / verified) -- the one that survives a merge."""
+    return bool(not entity.is_provisional or entity.is_verified)
 
 
 async def _propose_merge(ctx: RunContext[ChatDeps], *, entity_a: str, entity_b: str, reason: str) -> dict:
@@ -1359,7 +1397,11 @@ async def _propose_merge(ctx: RunContext[ChatDeps], *, entity_a: str, entity_b: 
             "one. Tell the user to combine them in Persons instead -- nothing was proposed."
         }
     keep, duplicate = (a, b) if _is_curated(a) or not _is_curated(b) else (b, a)
-    dataset_id = duplicate.dataset_id or ctx.deps.dataset_id
+    dataset_id = (
+        ctx.deps.dataset_id
+        if ctx.deps.dataset_id in duplicate.dataset_ids
+        else next(iter(duplicate.dataset_ids), ctx.deps.dataset_id)
+    )
     if dataset_id is None:
         raise ModelRetry("Select a dataset first -- merge proposals are reviewed per dataset.")
 

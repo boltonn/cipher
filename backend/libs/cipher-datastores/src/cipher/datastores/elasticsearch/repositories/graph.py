@@ -59,7 +59,7 @@ RELATIONSHIP_PROJECTION = Projection(
     repository="graph",
     build=_build,
     all_ids_sql="SELECT id FROM entity_relationship",
-    dataset_ids_sql="SELECT id FROM entity_relationship WHERE dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM entity_relationship WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)]",
     changed_sql=("SELECT id FROM entity_relationship WHERE date_updated > :since",),
     tables=frozenset({"entity_relationship"}),
 )
@@ -78,7 +78,10 @@ class ElasticsearchGraphRepository(GraphRepository):
             TraversalDirection.OUT: "src_entity_id",
             TraversalDirection.IN: "dst_entity_id",
         }.get(request.direction, "search.endpoints")
-        filters = [*term("dataset_id", request.dataset_id), *term("relationship_type", request.relationship_type)]
+        filters = [
+            *term("search.dataset_ids", request.dataset_id),
+            *term("relationship_type", request.relationship_type),
+        ]
         filters += term(endpoint, request.entity_id)
         page = await search_page(
             self.client,

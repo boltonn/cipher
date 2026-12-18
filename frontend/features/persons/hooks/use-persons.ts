@@ -5,10 +5,11 @@ import type { PersonCreate, PersonSearchParameters, PersonUpdate } from "@/featu
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MergeChoices } from "@/features/persons/components/merge-conflict-choices";
 
-export function usePersonSearch(params: PersonSearchParameters) {
+export function usePersonSearch(params: PersonSearchParameters, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["persons", "search", params],
     queryFn: () => personsService.search(params),
+    enabled,
   });
 }
 

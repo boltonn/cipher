@@ -7,11 +7,11 @@ import re
 from collections import defaultdict
 
 from pyselectors.domains import is_web_address, site_name
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories import PostgresGraphRepository
-from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
+from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.schemas.graph.entity_relationship import EntityRelationshipCreate
@@ -34,7 +34,7 @@ async def link_domain_selectors(session: AsyncSession, dataset_id: str) -> int:
         await session.execute(
             select(SelectorTable.entity_id, SelectorTable.normalized_value).where(
                 SelectorTable.selector_type == SelectorType.DOMAIN,
-                or_(SelectorTable.dataset_id == dataset_id, SelectorTable.dataset_id.is_(None)),
+                SelectorTable.dataset_ids.contains([dataset_id]),
                 ~exists().where(
                     EntityRelationshipTable.dst_entity_id == SelectorTable.entity_id,
                     EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
@@ -49,7 +49,7 @@ async def link_domain_selectors(session: AsyncSession, dataset_id: str) -> int:
         await session.execute(
             select(EntityTable.id, EntityTable.display_name, EntityTable.aliases, is_canonical_entity()).where(
                 EntityTable.entity_type == EntityType.ORGANIZATION,
-                or_(EntityTable.dataset_id == dataset_id, EntityTable.dataset_id.is_(None)),
+                resolvable_in(dataset_id),
             )
         )
     ).all()
@@ -70,7 +70,7 @@ async def link_domain_selectors(session: AsyncSession, dataset_id: str) -> int:
             continue
         await graph.upsert_relationship(
             EntityRelationshipCreate(
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 src_entity_id=chosen.pop(),
                 dst_entity_id=selector_id,
                 relationship_type=RelationshipType.HAS_SELECTOR,

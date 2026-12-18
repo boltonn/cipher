@@ -67,11 +67,17 @@ class PostgresDatasetRepository(DatasetRepository):
             TagTargetType.CONTENT: image_ids,
             TagTargetType.ENTITY: list(
                 (
-                    await self.session.execute(select(EntityTable.id).where(EntityTable.dataset_id == dataset_id))
+                    await self.session.execute(
+                        select(EntityTable.id).where(EntityTable.dataset_ids.contains([dataset_id]))
+                    )
                 ).scalars()
             ),
             TagTargetType.EVENT: list(
-                (await self.session.execute(select(EventTable.id).where(EventTable.dataset_id == dataset_id))).scalars()
+                (
+                    await self.session.execute(
+                        select(EventTable.id).where(EventTable.dataset_ids.contains([dataset_id]))
+                    )
+                ).scalars()
             ),
         }
         await self.session.execute(

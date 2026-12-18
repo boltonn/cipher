@@ -45,6 +45,7 @@ import { use, useState } from "react";
 import { useCountryName } from "@/features/locations/components/country-select";
 import { EntityTags } from "@/features/tags/components/entity-tags";
 import { entityLabel } from "@/features/entities/lib/entity-label";
+import { soleDatasetId } from "@/features/search/links";
 
 export default function EntityDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -90,7 +91,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
   const isSelector = entity.entityType === "selector";
   const textSearchHref =
     (mentionCounts.text ?? 0) + (mentionCounts.pattern ?? 0) > 0
-      ? `/search/text?entityId=${id}${entity.datasetId ? `&datasetId=${entity.datasetId}` : ""}`
+      ? `/search/text?entityId=${id}${soleDatasetId(entity.datasetIds) ? `&datasetId=${soleDatasetId(entity.datasetIds)}` : ""}`
       : null;
 
   const stats: {

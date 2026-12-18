@@ -156,7 +156,7 @@ async def main() -> None:
         def edge(src: str, dst: str, rel: RelationshipType, **kw) -> EntityRelationshipTable:
             start = now - timedelta(days=rng.randint(200, 2000))
             return EntityRelationshipTable(
-                dataset_id=dataset.id,
+                dataset_ids=[dataset.id],
                 src_entity_id=src,
                 dst_entity_id=dst,
                 relationship_type=rel,

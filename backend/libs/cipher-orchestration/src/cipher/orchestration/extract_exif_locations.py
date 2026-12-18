@@ -97,7 +97,7 @@ async def extract_exif_locations(
                     continue
                 completed.append(item.enrichment.id)
                 location = exif_location_create(
-                    res, file_id=item.resource["id"], dataset_id=item.resource.get("dataset_id")
+                    res, file_id=item.resource["id"], dataset_id=item.resource["dataset_id"]
                 )
                 if location is not None:
                     locations.append(location)

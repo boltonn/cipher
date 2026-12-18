@@ -431,7 +431,7 @@ class _Emitter:
             if not normalized:
                 continue
             entity, _ = await self.entities.get_or_create_selector(
-                dataset_id=self.dataset_id,
+                dataset_ids=[self.dataset_id],
                 selector_type=selector_type,
                 raw_value=span.text,
                 normalized_value=normalized,
@@ -621,7 +621,7 @@ class _ReadingCache:
 
 _RESET_STATEMENTS = (
     # auto-created entities only signature mentions point at (verified/manual ones are kept)
-    """DELETE FROM entity e WHERE e.dataset_id = :dataset_id AND NOT e.is_verified AND e.is_provisional
+    """DELETE FROM entity e WHERE e.dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND NOT e.is_verified AND e.is_provisional
        AND EXISTS (SELECT 1 FROM mention m WHERE m.entity_id = e.id AND m.extractor = :extractor)
        AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.entity_id = e.id AND m.extractor IS DISTINCT FROM :extractor)""",
     """DELETE FROM entity_relationship_candidate WHERE dataset_id = :dataset_id AND status = 'PENDING'

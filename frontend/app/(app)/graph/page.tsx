@@ -303,7 +303,7 @@ export default function GraphPage({ searchParams }: { searchParams: PageSearchPa
                         aria-pressed={view === option.value}
                         onClick={() => setChosenView(option.value)}
                         className={cn(
-                          "h-8 gap-1.5 text-xs",
+                          "h-9 gap-1.5 text-xs",
                           view === option.value && "bg-accent text-accent-foreground"
                         )}
                       >

@@ -36,7 +36,7 @@ _FEATURE_PROPERTIES = {
     "latitude",
     "longitude",
     "file_id",
-    "dataset_id",
+    "dataset_ids",
     "parent_id",
     "sequence",
     "selector_type",

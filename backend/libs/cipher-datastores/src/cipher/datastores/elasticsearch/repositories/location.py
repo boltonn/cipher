@@ -6,7 +6,7 @@ indexed for intersection, and whether it is an observed point rather than a gaze
 
 from typing import override
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.location import LocationRepository
@@ -27,18 +27,9 @@ from cipher.schemas.graph.location import Location, LocationQuery
 from cipher.schemas.graph.ontology import LocationSource
 from elasticsearch import AsyncElasticsearch
 
-_DATASETS = """
-SELECT l.id, array(
-    SELECT l.dataset_id WHERE l.dataset_id IS NOT NULL
-    UNION SELECT unnest(e.dataset_ids) FROM entity e WHERE e.location_id = l.id
-) FROM location l WHERE l.id = ANY(:ids)
-"""
-"""A place belongs to the dataset it was found in and to every dataset of an entity placed there."""
-
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
     rows = (await session.execute(select(LocationTable).where(LocationTable.id.in_(ids)))).scalars().all()
-    datasets = dict((await session.execute(text(_DATASETS), {"ids": ids})).tuples().all())
     docs = []
     for row in rows:
         location = location_from_row(row)
@@ -52,7 +43,7 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                     location,
                     shape=location.model_dump(mode="json")["geo_json"],
                     is_observed=is_observed,
-                    dataset_ids=sorted(datasets.get(location.id) or []),
+                    dataset_ids=sorted(location.dataset_ids),
                 ),
             )
         )
@@ -64,7 +55,7 @@ LOCATION_PROJECTION = Projection(
     repository="location",
     build=_build,
     all_ids_sql="SELECT id FROM location",
-    dataset_ids_sql="SELECT id FROM location WHERE dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM location WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)]",
     changed_sql=(
         "SELECT id FROM location WHERE date_updated > :since",
         "SELECT location_id FROM entity WHERE location_id IS NOT NULL AND date_updated > :since",

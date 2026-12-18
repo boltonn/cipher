@@ -72,7 +72,9 @@ def _fix_mojibake(text: str | None) -> str | None:
 def _native_sender(properties: dict) -> EmailAddress | None:
     for key in _SENDER_PROPERTY_KEYS:
         if address := properties.get(key):
-            return EmailAddress(name=_fix_mojibake(properties.get("SenderName")), value=_fix_mojibake(address))
+            return EmailAddress(
+                name=_fix_mojibake(properties.get("SenderName")), value=_fix_mojibake(address) or address
+            )
     return None
 
 

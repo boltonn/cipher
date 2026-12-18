@@ -67,7 +67,7 @@ _COMMUNICATION_SQL = text(
     FROM entity_relationship r
     LEFT JOIN owners src_owner ON src_owner.selector_id = r.src_entity_id
     LEFT JOIN owners dst_owner ON dst_owner.selector_id = r.dst_entity_id
-    WHERE r.relationship_type = :emailed AND r.dataset_id = :dataset_id
+    WHERE r.relationship_type = :emailed AND r.dataset_ids @> ARRAY[CAST(:dataset_id AS text)]
     GROUP BY 1, 2
     """
 )
@@ -165,7 +165,8 @@ class PostgresGraphAnalyticsRepository:
         return (
             await self.session.execute(
                 select(func.count()).where(
-                    EntityRelationshipTable.dataset_id == dataset_id, EntityRelationshipTable.date_updated > since
+                    EntityRelationshipTable.dataset_ids.contains([dataset_id]),
+                    EntityRelationshipTable.date_updated > since,
                 )
             )
         ).scalar_one()
@@ -176,7 +177,7 @@ class PostgresGraphAnalyticsRepository:
             select(EntityRelationshipTable.dst_entity_id, EntityRelationshipTable.src_entity_id)
             .join(GroupTable, GroupTable.entity_id == EntityRelationshipTable.dst_entity_id)
             .where(
-                GroupTable.dataset_id == dataset_id,
+                GroupTable.dataset_ids.contains([dataset_id]),
                 GroupTable.kind == GroupKind.ANALYST_SET,
                 EntityRelationshipTable.relationship_type == RelationshipType.MEMBER_OF,
             )

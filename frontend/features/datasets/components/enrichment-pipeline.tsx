@@ -141,7 +141,7 @@ function Section({
           {summary && <span className="text-[11px] text-muted-foreground">· {summary}</span>}
         </div>
         <span className="flex items-center gap-4 text-[11px] font-medium">
-          <Link href="/docs#analytics" className="text-primary hover:underline">
+          <Link href="/docs/analytics" className="text-primary hover:underline">
             Available analytics
           </Link>
           {issuesUrl && (

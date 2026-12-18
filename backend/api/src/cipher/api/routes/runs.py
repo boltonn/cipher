@@ -15,6 +15,7 @@ from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import AdminUserDep
 from cipher.api.deps.datastores import DatasetRepositoryDep, UserRepositoryDep
 from cipher.api.deps.postgres import EnrichmentRunDatastoreDep, UserDatastoreDep
+from cipher.api.services.filetype_selection import check_filetype_selections
 from cipher.schemas.ingestion.run_plan import (
     CodeVersion,
     PlanRun,
@@ -121,6 +122,7 @@ async def create_plan(
     """Queue the steps for the workers, in pipeline order, each waiting for the planned steps it needs."""
     if await datasets.get_dataset_by_id(dataset_id=plan.dataset_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Dataset not found: {plan.dataset_id}")
+    check_filetype_selections((step.step_type, step.parameters) for step in plan.steps)
     plan_id = await runs.create_plan(
         dataset_id=plan.dataset_id,
         steps=plan_step_rows(plan.steps),

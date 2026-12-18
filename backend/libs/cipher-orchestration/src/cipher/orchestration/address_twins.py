@@ -22,7 +22,7 @@ FROM entity_relationship r
 JOIN entity s ON s.id = r.dst_entity_id
 JOIN selector sel ON sel.entity_id = s.id AND sel.selector_type = 'EMAIL'
 JOIN entity o ON o.id = r.src_entity_id AND o.entity_type = 'PERSON'
-WHERE r.dataset_id = :ds AND r.relationship_type = 'HAS_SELECTOR'
+WHERE r.dataset_ids @> ARRAY[CAST(:ds AS text)] AND r.relationship_type = 'HAS_SELECTOR'
 """
 
 

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 from pyselectors.normalize import normalize_email
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from tqdm import tqdm
 
@@ -38,7 +38,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresEnrichmentRepository,
     PostgresExtractedTextRepository,
 )
-from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
+from cipher.datastores.postgres.tables.entity_relationship import WITH_EXCLUDED_DATASETS, EntityRelationshipTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.utils import affected_rows
 from cipher.orchestration.mailing_lists import link_distribution_lists, link_mailing_lists
@@ -77,7 +77,7 @@ async def _load_email_selector_index(session: "AsyncSession", dataset_id: str) -
     rows = (
         await session.execute(
             select(SelectorTable.normalized_value, SelectorTable.entity_id).where(
-                SelectorTable.dataset_id == dataset_id,
+                SelectorTable.dataset_ids.contains([dataset_id]),
                 SelectorTable.selector_type == SelectorType.EMAIL,
             )
         )
@@ -95,7 +95,7 @@ async def _flush_edges(session: "AsyncSession", dataset_id: str, edges: dict[tup
         chunk = items[start : start + _UPSERT_CHUNK]
         values = [
             {
-                "dataset_id": dataset_id,
+                "dataset_ids": [dataset_id],
                 "src_entity_id": src,
                 "dst_entity_id": dst,
                 "relationship_type": RelationshipType.EMAILED,
@@ -113,6 +113,7 @@ async def _flush_edges(session: "AsyncSession", dataset_id: str, edges: dict[tup
             insert_stmt.on_conflict_do_update(
                 constraint="uq_entity_relationship_triple",
                 set_={
+                    "dataset_ids": WITH_EXCLUDED_DATASETS,
                     "weight": func.coalesce(EntityRelationshipTable.weight, 0) + insert_stmt.excluded.weight,
                     "date_observed_start": func.least(
                         EntityRelationshipTable.date_observed_start, insert_stmt.excluded.date_observed_start
@@ -167,12 +168,17 @@ async def queue_relationship_extraction_enrichments(session: "AsyncSession", dat
 
 async def reset_selector_communication_edges(session: "AsyncSession", dataset_id: str) -> int:
     """Drop this workflow's edges and its enrichments so the next run recomputes them. Returns edges dropped."""
+    owned = (
+        EntityRelationshipTable.relationship_type.in_(_OWNED_TYPES),
+        EntityRelationshipTable.source == RelationshipSource.SELECTOR_INFERENCE,
+    )
     result = await session.execute(
-        delete(EntityRelationshipTable).where(
-            EntityRelationshipTable.dataset_id == dataset_id,
-            EntityRelationshipTable.relationship_type.in_(_OWNED_TYPES),
-            EntityRelationshipTable.source == RelationshipSource.SELECTOR_INFERENCE,
-        )
+        delete(EntityRelationshipTable).where(EntityRelationshipTable.dataset_ids == [dataset_id], *owned)
+    )
+    await session.execute(
+        update(EntityRelationshipTable)
+        .where(EntityRelationshipTable.dataset_ids.contains([dataset_id]), *owned)
+        .values(dataset_ids=func.array_remove(EntityRelationshipTable.dataset_ids, dataset_id))
     )
     await PostgresEnrichmentRepository(session=session).delete_by_type(
         dataset_id, EnrichmentType.RELATIONSHIP_EXTRACTION

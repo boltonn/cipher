@@ -8,7 +8,7 @@ import { useEntityNames, useUpdateEntity } from "@/features/entities/hooks/use-e
 import { useUnresolveName } from "@/features/entities/hooks/use-entity-matches";
 import type { Entity } from "@/features/entities/types";
 import { Check, Plus, Sparkles, Undo2 } from "lucide-react";
-import { mentionSearchHref } from "@/features/search/links";
+import { mentionSearchHref, soleDatasetId } from "@/features/search/links";
 import Link from "next/link";
 import { entityLabel } from "@/features/entities/lib/entity-label";
 
@@ -61,7 +61,7 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
         {pageItems.map((name) => (
           <li key={name.normalizedValue} className="flex items-center gap-3 px-3 py-1.5 text-xs">
             <Link
-              href={mentionSearchHref(name.normalizedValue, entity.datasetId)}
+              href={mentionSearchHref(name.normalizedValue, soleDatasetId(entity.datasetIds))}
               className="min-w-0 flex-1 truncate font-medium text-foreground hover:text-primary hover:underline"
               title={`Review "${name.surface}" in the evidence`}
             >

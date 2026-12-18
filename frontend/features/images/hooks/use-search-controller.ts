@@ -7,6 +7,7 @@ import type {
   PaginatedImageSimilarityResponse,
 } from "@/features/images/types";
 import { PaginationModeType } from "@/types/common";
+import { usePageNumber } from "@/hooks/use-fit-page";
 import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { readHandoff } from "@/features/global-search/handoff";
@@ -43,7 +44,14 @@ const withSort = (filters: ImageFilters): ImageFilters =>
 
 export const useSearchController = (
   mode: PaginationModeType = "infinite",
-  { initialImageId = null }: { initialImageId?: string | null } = {}
+  {
+    initialImageId = null,
+    pageSize,
+  }: {
+    initialImageId?: string | null;
+    /** Paged mode: how many fit on screen (undefined until measured, which holds the query). */
+    pageSize?: number;
+  } = {}
 ) => {
   // "See all" / an image clicked on global search: similar-to-that-image, or the text query.
   // A deep link (?id=) wins over a handoff.
@@ -51,7 +59,7 @@ export const useSearchController = (
   const [file, setFile] = useState<File | null>(null);
   const [id, setId] = useState<string | null>(() => initialImageId ?? handoff?.imageId ?? null);
   const [text, setText] = useState<string | null>(() => (handoff && !handoff.imageId && handoff.query) || null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = usePageNumber(pageSize);
 
   const [filters, setFilters] = useState<ImageFilters>(() => ({
     sortOrder: "desc",
@@ -112,11 +120,12 @@ export const useSearchController = (
       "search",
       "paginated",
       page,
-      { file: file?.name, id, text, ...filters },
+      { file: file?.name, id, text, ...filters, limit: pageSize },
     ] as ImageSearchKeyPaginated,
     queryFn: () => {
       const currentParams: ImageSimilaritySearchParameters = {
         ...withSort(filters),
+        limit: pageSize ?? filters.limit,
         page,
       };
 
@@ -125,7 +134,7 @@ export const useSearchController = (
       if (text) return imagesService.searchByText({ query: text, ...currentParams });
       return imagesService.searchGeneral(currentParams);
     },
-    enabled: mode === "normal",
+    enabled: mode === "normal" && pageSize !== undefined,
   });
 
   const isSimilarityMode = !!(file || id || text);

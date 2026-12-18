@@ -8,6 +8,7 @@ import {
   type PaginatedFaceSimilarityResponse,
 } from "@/features/faces/types";
 import { PaginationModeType } from "@/types/common";
+import { usePageNumber } from "@/hooks/use-fit-page";
 import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
@@ -31,7 +32,14 @@ type FaceQueryResponse = PaginatedFacesResponse | PaginatedFaceSimilarityRespons
 
 export const useSearchController = (
   mode: PaginationModeType = "infinite",
-  { initialSimilarId = null }: { initialSimilarId?: string | null } = {}
+  {
+    initialSimilarId = null,
+    pageSize,
+  }: {
+    initialSimilarId?: string | null;
+    /** Paged mode: how many fit on screen (undefined until measured, which holds the query). */
+    pageSize?: number;
+  } = {}
 ) => {
   // A face chosen from an uploaded photo (via /faces/detect, possibly after
   // the caller picked among several detected faces) drives the search by
@@ -39,7 +47,7 @@ export const useSearchController = (
   const [queryEmbedding, setQueryEmbedding] = useState<number[] | null>(null);
   const [queryLabel, setQueryLabel] = useState<string | undefined>(undefined);
   const [similarId, setSimilarId] = useState<string | null>(initialSimilarId);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = usePageNumber(pageSize);
 
   const [filters, setFilters] = useState<FaceFilters>({
     sortOrder: "desc",
@@ -90,9 +98,15 @@ export const useSearchController = (
     isFetching: paginatedIsFetching,
     error: paginatedError,
   } = useQuery<FaceQueryResponse, Error>({
-    queryKey: ["faces", "search", "paginated", page, { queryLabel, similarId, ...filters }] as FaceSearchKeyPaginated,
-    queryFn: () => runQuery(page),
-    enabled: mode === "normal",
+    queryKey: [
+      "faces",
+      "search",
+      "paginated",
+      page,
+      { queryLabel, similarId, ...filters, limit: pageSize ?? filters.limit },
+    ] as FaceSearchKeyPaginated,
+    queryFn: () => runQuery(page, pageSize),
+    enabled: mode === "normal" && pageSize !== undefined,
   });
 
   // Discoverable datasets the reader can't open that hold a face like the query face (after the results load).
@@ -151,7 +165,7 @@ export const useSearchController = (
         setPage(newPage);
       },
     }),
-    []
+    [setPage]
   );
 
   return {

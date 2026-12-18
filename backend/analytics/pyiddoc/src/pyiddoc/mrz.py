@@ -295,9 +295,9 @@ def parse(lines: list[str]) -> MrzResult:
     number = text("document_number")
     optional = [text("optional_data"), text("optional_data_2")]
     checks = _checks(zone, layout)
-    if _is_extended(zone, layout):
+    if (extended := layout.extended_number) is not None and _is_extended(zone, layout):
         # A long number continues in the optional data, followed by its own check digit.
-        continuation = zone.text(layout.extended_number).split("<", 1)[0]
+        continuation = zone.text(extended).split("<", 1)[0]
         number, digit = number + continuation[:-1], continuation[-1:]
         computed = check_digit(number)
         checks[0] = checks[0].model_copy(update={"digit": digit, "computed": computed, "is_valid": digit == computed})

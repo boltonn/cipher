@@ -25,7 +25,7 @@ from cipher.schemas.graph.entity_match import EntityMatchCreate, EntityMatchStat
 from cipher.schemas.graph.entity_resolution import ResolutionExplanation
 
 _ENTITY_SQL = """
-SELECT e.id, e.dataset_id, e.display_name_normalized FROM entity e
+SELECT e.id, e.dataset_ids, e.display_name_normalized FROM entity e
 WHERE e.id = :id AND e.is_provisional AND NOT e.is_verified
 """
 _KEYS_SQL = """
@@ -38,7 +38,7 @@ SELECT e.id, e.display_name_normalized AS word, array_agg(DISTINCT t.display_nam
 FROM entity e
 JOIN entity_match em ON em.provisional_entity_id = e.id AND em.status = 'PENDING'
 JOIN entity t ON t.id = em.entity_id AND t.entity_type = 'PERSON' AND NOT t.is_provisional
-WHERE e.dataset_id = :ds AND e.entity_type = 'PERSON' AND e.is_provisional AND NOT e.is_verified
+WHERE e.dataset_ids @> ARRAY[CAST(:ds AS text)] AND e.entity_type = 'PERSON' AND e.is_provisional AND NOT e.is_verified
   AND NOT e.is_display_name_set AND position(' ' IN e.display_name_normalized) = 0
 GROUP BY e.id, e.display_name_normalized
 HAVING count(DISTINCT t.id) >= 2
@@ -102,19 +102,20 @@ async def take_apart(session: AsyncSession, *, entity_id: str, reviewed_by: str 
     suggestions = [(s.entity_id, s.similarity_score, s.match_method, s.explanation) for s in suggestions]
     await session.execute(text("DELETE FROM entity WHERE id = :id"), {"id": entity_id})
     matches = PostgresEntityMatchRepository(session=session)
-    for key in keys:
-        for target_id, score, method, explanation in suggestions:
-            await matches.create_name_group_match(
-                EntityMatchCreate(
-                    dataset_id=entity.dataset_id,
-                    entity_id=target_id,
-                    normalized_value=key,
-                    similarity_score=score,
-                    match_method=method,
-                    explanation=ResolutionExplanation.model_validate(explanation) if explanation else None,
+    for dataset_id in entity.dataset_ids:
+        for key in keys:
+            for target_id, score, method, explanation in suggestions:
+                await matches.create_name_group_match(
+                    EntityMatchCreate(
+                        dataset_id=dataset_id,
+                        entity_id=target_id,
+                        normalized_value=key,
+                        similarity_score=score,
+                        match_method=method,
+                        explanation=ResolutionExplanation.model_validate(explanation) if explanation else None,
+                    )
                 )
-            )
-        await _flag(session, dataset_id=entity.dataset_id, key=key, ambiguous=True, by=reviewed_by)
+            await _flag(session, dataset_id=dataset_id, key=key, ambiguous=True, by=reviewed_by)
     await session.commit()
     return keys
 

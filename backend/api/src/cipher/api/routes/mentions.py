@@ -130,7 +130,7 @@ async def _link_image_selector(
     if value is None:
         return mention
     entity, _ = await entities.get_or_create_selector(
-        dataset_id=mention.dataset_ids[0],
+        dataset_ids=mention.dataset_ids,
         selector_type=mention.selector_type,
         raw_value=mention.surface_text,
         normalized_value=value,
@@ -333,7 +333,7 @@ async def resolve_name_group(
     if entity_id is None:
         created = await entities.create_entity(
             EntityCreate(
-                dataset_id=body.dataset_id,
+                dataset_ids=[body.dataset_id],
                 entity_type=body.entity_type,
                 display_name=(body.display_name or body.normalized_value).strip()[:200],
                 source=EntitySource.EXTRACTION,
@@ -385,7 +385,7 @@ async def resolve_name_groups(
         if entity_id is None:
             created = await entities.create_entity(
                 EntityCreate(
-                    dataset_id=group.dataset_id,
+                    dataset_ids=[group.dataset_id],
                     entity_type=body.entity_type,
                     display_name=(group.display_name or group.normalized_value).strip()[:200],
                     source=EntitySource.EXTRACTION,
@@ -530,7 +530,7 @@ async def resolve_mention(
         detail = None
         detail_model = _DETAIL_CREATE_MODEL.get(new_entity.entity_type)
         if body.new_entity_detail and detail_model is not None:
-            detail_payload = {**body.new_entity_detail, "datasetId": new_entity.dataset_id}
+            detail_payload = {**body.new_entity_detail, "datasetIds": new_entity.dataset_ids}
             # Location detail is bridged by shared id, not an entity_id FK.
             if new_entity.entity_type != EntityType.LOCATION:
                 detail_payload["entityId"] = ""

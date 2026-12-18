@@ -1,5 +1,7 @@
 """Chat-model provider configuration and the agent-config payload sent to the frontend."""
 
+from typing import TypedDict
+
 from pydantic import BaseModel, Field, field_validator
 
 from cipher.schemas._base.base import BaseModel as CamelModel, StrEnum
@@ -22,6 +24,13 @@ LOCAL_LLM_BASE_URL = "http://localhost:8008/v1"
 # pyvllm's `translate` server (Gemma 4 E4B): pyprompt's `translate` pack, unless `PACK_LLMS__TRANSLATE__*` says otherwise.
 LOCAL_TRANSLATE_BASE_URL = "http://localhost:8012/v1"
 LOCAL_TRANSLATE_MODEL = "google/gemma-4-E4B-it"
+
+
+class OpenAIClientKwargs(TypedDict, total=False):
+    """What an `openai` SDK client is pointed with: unset keys fall back to the SDK's own env vars."""
+
+    api_key: str
+    base_url: str
 
 
 class LLMSettings(BaseModel):
@@ -51,7 +60,7 @@ class LLMSettings(BaseModel):
         """
         return value or None
 
-    def openai_client_kwargs(self) -> dict[str, str]:
+    def openai_client_kwargs(self) -> OpenAIClientKwargs:
         """``api_key`` / ``base_url`` kwargs for an ``openai`` SDK client.
 
         ``local`` points at :data:`LOCAL_LLM_BASE_URL` and uses a throwaway key
@@ -60,7 +69,7 @@ class LLMSettings(BaseModel):
         """
         if self.provider == LLMProvider.LOCAL:
             return {"api_key": self.api_key or "local", "base_url": self.base_url or LOCAL_LLM_BASE_URL}
-        kwargs: dict[str, str] = {}
+        kwargs: OpenAIClientKwargs = {}
         if self.api_key:
             kwargs["api_key"] = self.api_key
         if self.base_url:

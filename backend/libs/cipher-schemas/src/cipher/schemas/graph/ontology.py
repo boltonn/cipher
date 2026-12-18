@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
+from cipher.schemas.graph.event_participant import EventParticipantRole, RsvpStatus
 
 
 class EntityType(StrEnum):
@@ -277,11 +278,55 @@ FAMILY_ROLE_INVERSE: dict[FamilyRole, FamilyRole] = {
 }
 
 
-# The typed enum an edge's ``attributes['role']`` must belong to, per relationship
-# type. Absent = that edge type carries no role. Keep in sync with the frontend.
-RELATIONSHIP_ROLE_ENUM: dict[RelationshipType, type[StrEnum]] = {
-    RelationshipType.FAMILY_OF: FamilyRole,
+@dataclass(frozen=True, slots=True)
+class EdgeAttributeSpec:
+    """A value an edge of one type may carry in ``attributes``; free text when ``values`` is None."""
+
+    name: str
+    label: str
+    description: str
+    values: type[StrEnum] | None = None
+
+
+# What each relationship type may carry in ``attributes`` beyond provenance; absent = nothing.
+EDGE_ATTRIBUTES: dict[RelationshipType, tuple[EdgeAttributeSpec, ...]] = {
+    RelationshipType.HAS_SELECTOR: (
+        EdgeAttributeSpec(
+            name="phone_kind",
+            label="Phone kind",
+            description="What a person's phone is for, when the data labels it (`Cell:`, `Fax`)",
+            values=PhoneKind,
+        ),
+    ),
+    RelationshipType.MEMBER_OF: (
+        EdgeAttributeSpec(
+            name="role",
+            label="Group role",
+            description="The member's standing in a group; a membership of an organization takes none",
+            values=GroupRole,
+        ),
+    ),
+    RelationshipType.EMPLOYED_BY: (
+        EdgeAttributeSpec(
+            name="role",
+            label="Job title",
+            description="The person's title as written, e.g. read from their email signature",
+        ),
+    ),
+    RelationshipType.FAMILY_OF: (
+        EdgeAttributeSpec(
+            name="role",
+            label="Family role",
+            description='How the source stands to the target: read "source is <role> of target"',
+            values=FamilyRole,
+        ),
+    ),
 }
+
+
+def edge_attribute(*, relationship_type: RelationshipType, name: str) -> EdgeAttributeSpec | None:
+    """The spec of one attribute an edge type carries, or None when it carries no such attribute."""
+    return next((a for a in EDGE_ATTRIBUTES.get(relationship_type, ()) if a.name == name), None)
 
 
 class ResolutionPolicy(StrEnum):
@@ -310,6 +355,8 @@ class TypeSpec:
     # Of those, the ones a real entity has only one of: two values are a conflict (a misread, a typo in
     # the source, or two entities merged into one), not a list. The others may hold many values.
     one_value_attributes: frozenset[str] = field(default_factory=frozenset)
+    # The pipeline steps that find this type in the data on their own; empty = none does yet.
+    found_by: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,6 +398,9 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.PERSON,
         label_singular="person",
         label_plural="people",
+        found_by=(
+            "Names in text (`extract-entities`), email From / To / Cc names (`extract-selectors`), email signatures (`extract-signatures`), contact cards (`extract-contact-entities`), identity documents (`read-identity-documents`) and mapped tables (`emit-tables`)."
+        ),
         description="A real-world individual of interest.",
         allowed_selector_types=frozenset(
             {
@@ -372,6 +422,9 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.ORGANIZATION,
         label_singular="organization",
         label_plural="organizations",
+        found_by=(
+            "Names in text (`extract-entities`), email signatures with their unit chain (`extract-signatures`), contact cards (`extract-contact-entities`), memberships the events LLM pass reads (`extract-events --llm`) and mapped tables (`emit-tables`)."
+        ),
         description=(
             "A company, agency, or a unit of one. A division, branch, office or subsidiary is its own organization: "
             "its tags say which, and one `sub_org_of` edge points at the organization above it."
@@ -393,6 +446,9 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.LOCATION,
         label_singular="location",
         label_plural="locations",
+        found_by=(
+            "Place names in text (`extract-entities`), coordinates (`extract-selectors`), signature addresses and the city the gazetteer finds in them (`extract-signatures`), membership addresses (`extract-events --llm`) and mapped tables (`emit-tables`)."
+        ),
         description="A place: an address, a named place, or a geolocation from text or EXIF.",
         mention_attributes=frozenset({"name", "address", "coordinate"}),
     ),
@@ -400,6 +456,9 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.SELECTOR,
         label_singular="selector",
         label_plural="selectors",
+        found_by=(
+            "Phones, emails, websites, IBANs, ... in text and email headers (`extract-selectors`), email signatures (`extract-signatures`), contact cards (`extract-contact-entities`), document numbers (`read-identity-documents`), plates in photos (`detect-plates`) and mapped tables (`emit-tables`)."
+        ),
         description="A strong typed identifier (phone, email, passport, IMEI, MAC, IBAN, plate, handle, ...).",
         # `selector_type` is the `.type` (phone/email/...); `normalized_value` is the `.value`.
         mention_attributes=frozenset({"value"}),
@@ -408,6 +467,9 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.GROUP,
         label_singular="group",
         label_plural="groups",
+        found_by=(
+            "Mailing lists at least two people posted to, and addresses named like a distribution list (`dl-...@`), from email headers (`extract-relationships`)."
+        ),
         description=(
             "People who belong together without being a formal organization: a mailing list, chat group or "
             "channel, a shared mailbox, a rec sports team, a cooking club, or a set an analyst saved. It may have "
@@ -431,6 +493,9 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         entity_type=EntityType.EVENT,
         label_singular="event",
         label_plural="events",
+        found_by=(
+            "Events themselves are extracted from calendar files and emails (`extract-events`), but none becomes a graph node on its own."
+        ),
         description=(
             "An event (meeting, trip, booking, delivery, ...) an analyst added to the graph to follow it. "
             "The event and its details stay in the events table; its resolved participants join it by "
@@ -634,6 +699,20 @@ PARTICIPANT_IN_DESCRIPTION = (
     "the dates are the event's. Go person -> event -> person to see who met whom. Events nobody added to the graph "
     "have no link; find those in the events search."
 )
+PARTICIPANT_IN_ATTRIBUTES = (
+    EdgeAttributeSpec(
+        name="role",
+        label="Event role",
+        description="How the participant stands to the event",
+        values=EventParticipantRole,
+    ),
+    EdgeAttributeSpec(
+        name="rsvp_status",
+        label="RSVP status",
+        description="Their answer to the invite, when there was one",
+        values=RsvpStatus,
+    ),
+)
 
 # Worked examples for the docs page and docs/ontology.md: (source, source type, destination, destination type, note).
 _P, _O, _L, _S, _G, _V, _E = (
@@ -654,8 +733,8 @@ RELATIONSHIP_EXAMPLES: dict[RelationshipType, tuple[tuple[str, GraphNodeType, st
     RelationshipType.MEMBER_OF: (("Greg Wexley", _P, "Acme Alumni", _G, "posts to the list"),),
     RelationshipType.EMPLOYED_BY: (("Sara Karim", _P, "Dell Technical Division", _O, "role: engineer"),),
     RelationshipType.SUB_ORG_OF: (
-        ("Dell Technical Division", _O, "Dell", _O, "category: division"),
-        ("Dell Financial Services LLC", _O, "Dell", _O, "category: subsidiary"),
+        ("Dell Technical Division", _O, "Dell", _O, "tagged #division"),
+        ("Dell Financial Services LLC", _O, "Dell", _O, "tagged #subsidiary"),
     ),
     RelationshipType.LOCATED_IN: (
         ("Acme Finance Dubai", _O, "Acme HQ, Sheikh Zayed Rd", _L, "the branch works from this building"),
@@ -993,21 +1072,11 @@ def validate_relationship(
     if not (is_group_member or is_allowed or is_allowed_reversed):
         raise ValueError(f"Relationship '{relationship_type}' is not allowed from '{src_type}' to '{dst_type}'")
     if role is not None:
-        role_enum = role_enum_for(relationship_type=relationship_type, dst_type=dst_type)
-        if role_enum is None:
+        spec = edge_attribute(relationship_type=relationship_type, name="role")
+        if spec is None or (relationship_type == RelationshipType.MEMBER_OF and dst_type != EntityType.GROUP):
             raise ValueError(f"{relationship_type} edges take no role")
-        if role not in {r.value for r in role_enum}:
-            raise ValueError(f"role must be one of: {', '.join(r.value for r in role_enum)}")
-
-
-def role_enum_for(*, relationship_type: RelationshipType, dst_type: EntityType) -> type[StrEnum] | None:
-    """The enum an edge's ``attributes['role']`` must belong to; None = the edge takes no role.
-
-    A ``member_of`` edge into a group takes a ``GroupRole``; into an organization it takes none.
-    """
-    if relationship_type == RelationshipType.MEMBER_OF:
-        return GroupRole if dst_type == EntityType.GROUP else None
-    return RELATIONSHIP_ROLE_ENUM.get(relationship_type)
+        if spec.values and role not in {r.value for r in spec.values}:
+            raise ValueError(f"role must be one of: {', '.join(r.value for r in spec.values)}")
 
 
 RELATIONSHIP_LABELS: dict[RelationshipType, str] = {
@@ -1053,7 +1122,17 @@ class OntologyEntityType(BaseModel):
     description: str
     selector_types: list[SelectorType] = Field(default_factory=list)
     mention_attributes: list[str] = Field(default_factory=list)
+    found_by: str | None = Field(default=None, description="The pipeline steps that find it in the data; null = none")
     examples: list[str] = Field(default_factory=list)
+
+
+class OntologyEdgeAttribute(BaseModel):
+    """Wire form of an ``EdgeAttributeSpec``."""
+
+    name: str
+    label: str
+    description: str
+    values: list[str] = Field(default_factory=list, description="Allowed values; empty = free text")
 
 
 class OntologyRelationship(BaseModel):
@@ -1067,7 +1146,7 @@ class OntologyRelationship(BaseModel):
     allowed_dst: list[EntityType]
     inverse_label: str | None = None
     description: str
-    roles: list[str] = Field(default_factory=list, description="Valid attributes['role'] values, if any")
+    attributes: list[OntologyEdgeAttribute] = Field(default_factory=list, description="What the edge may carry")
     weight: str | None = Field(default=None, description="What the edge's weight counts; None = unweighted")
     is_low_signal: bool = Field(default=False, description="Not walked by default graph traversal")
     examples: list[RelationshipExample] = Field(default_factory=list)
@@ -1116,6 +1195,18 @@ def _examples(relationship_type: RelationshipType) -> list[RelationshipExample]:
     ]
 
 
+def _edge_attributes(specs: tuple[EdgeAttributeSpec, ...]) -> list[OntologyEdgeAttribute]:
+    return [
+        OntologyEdgeAttribute(
+            name=a.name,
+            label=a.label,
+            description=a.description,
+            values=[v.value for v in a.values] if a.values else [],
+        )
+        for a in specs
+    ]
+
+
 def build_ontology() -> Ontology:
     """Assemble the ontology registry for the API."""
     relationships = [
@@ -1128,7 +1219,7 @@ def build_ontology() -> Ontology:
             allowed_dst=sorted(spec.allowed_dst),
             inverse_label=spec.inverse_label,
             description=spec.description,
-            roles=[r.value for r in RELATIONSHIP_ROLE_ENUM[rt]] if rt in RELATIONSHIP_ROLE_ENUM else [],
+            attributes=_edge_attributes(EDGE_ATTRIBUTES.get(rt, ())),
             weight=spec.weight,
             is_low_signal=rt in LOW_SIGNAL_RELATIONSHIPS,
             examples=_examples(rt),
@@ -1143,6 +1234,7 @@ def build_ontology() -> Ontology:
         allowed_src=sorted(_ACTOR_TYPES),
         allowed_dst=[EntityType.EVENT],
         description=PARTICIPANT_IN_DESCRIPTION,
+        attributes=_edge_attributes(PARTICIPANT_IN_ATTRIBUTES),
         examples=_examples(RelationshipType.PARTICIPANT_IN),
     )
     entities = [
@@ -1153,6 +1245,7 @@ def build_ontology() -> Ontology:
             description=spec.description,
             selector_types=sorted(spec.allowed_selector_types),
             mention_attributes=sorted(spec.mention_attributes),
+            found_by=spec.found_by or None,
             examples=list(ENTITY_EXAMPLES.get(et, ())),
         )
         for et, spec in ONTOLOGY.items()

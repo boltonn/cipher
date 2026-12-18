@@ -2,7 +2,8 @@
 
 import { EmptyState } from "@/components/empty-state";
 import { PageError } from "@/components/page-loading";
-import { Pagination } from "@/components/pagination";
+import { FooterSlotPortal, PagedFooter } from "@/components/page-footer-bar";
+import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -54,14 +55,15 @@ function MrzStatus({ document }: { document: IdentityDocument }) {
  */
 export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] }) {
   const [view, setView] = useState<View>("documents");
-  const [params, setParams] = useState<Omit<IdentityDocumentListParams, "datasetIds">>({
+  const [params, setParams] = useState<Omit<IdentityDocumentListParams, "datasetIds" | "page" | "limit">>({
     isRejected: false,
-    page: 1,
-    limit: 25,
   });
+  // 53px thumbnail rows under a 40px header
+  const [fitRef, fit] = useFitPage({ itemHeight: 53, reserved: 42 });
+  const [page, setPage] = usePageNumber(fit.pageSize);
   const { data, isPending, isFetching, isError, refetch } = useIdentityDocuments(
-    { ...params, datasetIds },
-    { enabled: view !== "disagreeing" }
+    { ...params, datasetIds, page, limit: fit.pageSize ?? 0 },
+    { enabled: view !== "disagreeing" && fit.pageSize !== undefined }
   );
   const conflicts = useDocumentConflicts({ datasetIds });
   const rows = view === "disagreeing" ? [] : (data?.data ?? []);
@@ -69,11 +71,14 @@ export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] })
   const openIndex = rows.findIndex((r) => r.id === openId);
   const showView = (next: View) => {
     setView(next);
-    if (next !== "disagreeing") setParams((prev) => ({ ...prev, page: 1, isRejected: next === "rejected" }));
+    if (next !== "disagreeing") {
+      setParams((prev) => ({ ...prev, isRejected: next === "rejected" }));
+      setPage(1);
+    }
   };
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <ButtonGroup>
         {VIEWS.map(({ view: option, label }) => (
           <Button
@@ -99,44 +104,44 @@ export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] })
         ))}
       </ButtonGroup>
 
-      {view === "disagreeing" ? (
-        conflicts.isError ? (
+      <div ref={fitRef} className="mb-6 min-h-0 flex-1 overflow-y-auto">
+        {view === "disagreeing" ? (
+          conflicts.isError ? (
+            <PageError
+              title="Couldn’t load disagreeing documents"
+              body="The request failed. This is usually temporary — try again."
+              onRetry={() => conflicts.refetch()}
+            />
+          ) : !conflicts.isPending && !conflicts.data?.length ? (
+            <EmptyState
+              icon={IdCard}
+              title="No disagreements"
+              body="People whose documents give different dates of birth or sexes appear here, those whose portraits match first."
+            />
+          ) : (
+            <div className="space-y-3">
+              {conflicts.data?.map((conflict) => (
+                <DocumentConflictCard key={conflict.personId} conflict={conflict} onOpen={setOpenId} />
+              ))}
+            </div>
+          )
+        ) : isError ? (
           <PageError
-            title="Couldn’t load disagreeing documents"
+            title="Couldn’t load identity documents"
             body="The request failed. This is usually temporary — try again."
-            onRetry={() => conflicts.refetch()}
+            onRetry={() => refetch()}
           />
-        ) : !conflicts.isPending && !conflicts.data?.length ? (
+        ) : !isPending && rows.length === 0 ? (
           <EmptyState
             icon={IdCard}
-            title="No disagreements"
-            body="People whose documents give different dates of birth or sexes appear here, those whose portraits match first."
+            title={params.isRejected ? "Nothing marked" : "No identity documents"}
+            body={
+              params.isRejected
+                ? "Documents you mark “not an identity document” appear here."
+                : "Identity documents appear here once `read-identity-documents` has read the datasets’ images and PDFs."
+            }
           />
         ) : (
-          <div className="space-y-3">
-            {conflicts.data?.map((conflict) => (
-              <DocumentConflictCard key={conflict.personId} conflict={conflict} onOpen={setOpenId} />
-            ))}
-          </div>
-        )
-      ) : isError ? (
-        <PageError
-          title="Couldn’t load identity documents"
-          body="The request failed. This is usually temporary — try again."
-          onRetry={() => refetch()}
-        />
-      ) : !isPending && rows.length === 0 ? (
-        <EmptyState
-          icon={IdCard}
-          title={params.isRejected ? "Nothing marked" : "No identity documents"}
-          body={
-            params.isRejected
-              ? "Documents you mark “not an identity document” appear here."
-              : "Identity documents appear here once `read-identity-documents` has read the datasets’ images and PDFs."
-          }
-        />
-      ) : (
-        <>
           <div className="overflow-hidden rounded-xl border border-border">
             <Table>
               <TableHeader>
@@ -197,14 +202,18 @@ export function IdentityDocumentsQueue({ datasetIds }: { datasetIds: string[] })
               </TableBody>
             </Table>
           </div>
-          <Pagination
-            currentPage={params.page}
+        )}
+      </div>
+      {view !== "disagreeing" && (
+        <FooterSlotPortal>
+          <PagedFooter
+            currentPage={page}
             totalItems={data?.total ?? 0}
-            itemsPerPage={params.limit}
-            onPageChange={(page) => setParams((prev) => ({ ...prev, page }))}
+            itemsPerPage={fit.pageSize}
+            onPageChange={setPage}
             isLoading={isFetching}
           />
-        </>
+        </FooterSlotPortal>
       )}
 
       <IdentityDocumentDialog

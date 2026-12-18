@@ -14,20 +14,43 @@ import { SchemaTable } from "./schema-table";
 const SCHEMA_GROUPS: { label: string; names: string[] }[] = [
   { label: "Data", names: ["DatasetPublic", "File", "FileText", "EmailMetadata", "Translation", "TableMapping"] },
   { label: "Images and faces", names: ["ImagePublic", "FacePublic", "FaceMatch", "IdentityDocumentPublic"] },
-  { label: "Knowledge", names: ["Entity", "Mention", "EntityRelationship", "Person", "Event", "Location"] },
+  {
+    label: "Knowledge",
+    names: [
+      "Entity",
+      "Mention",
+      "EntityRelationship",
+      "Person",
+      "Organization",
+      "Location",
+      "Selector",
+      "Group",
+      "Vehicle",
+      "Event",
+    ],
+  },
   { label: "Review and work", names: ["CommentPublic", "TagPublic", "SearchRecord", "PlanRun", "User"] },
 ];
 
 type View = "fields" | "json";
 
-function SchemaDetail({ document, name }: { document: OpenApiDocument; name: string }) {
+export function SchemaDetail({
+  document,
+  name,
+  fillsHeight = false,
+}: {
+  document: OpenApiDocument;
+  name: string;
+  /** Fill the parent's height (desktop): the field table or JSON scrolls, the heading stays. */
+  fillsHeight?: boolean;
+}) {
   const [view, setView] = useState<View>("fields");
   const schemas = document.components.schemas;
   const schema = schemas[name];
   const fields = schemaFields(name, schemas);
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className={cn("flex min-w-0 flex-col gap-4", fillsHeight && "lg:min-h-0")}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <h3 className="font-mono text-base font-semibold text-foreground">{displayName(name)}</h3>
@@ -57,9 +80,14 @@ function SchemaDetail({ document, name }: { document: OpenApiDocument; name: str
         </ButtonGroup>
       </div>
       {view === "fields" ? (
-        <SchemaTable fields={fields} />
+        <SchemaTable fields={fields} scrollsBody={fillsHeight} />
       ) : (
-        <pre className="max-h-[36rem] overflow-auto rounded-lg border border-border bg-muted/30 p-4 font-mono text-[12px] leading-relaxed text-muted-foreground">
+        <pre
+          className={cn(
+            "max-h-[36rem] overflow-auto rounded-lg border border-border bg-muted/30 p-4 font-mono text-[12px] leading-relaxed text-muted-foreground",
+            fillsHeight && "lg:max-h-none lg:min-h-0 lg:flex-1"
+          )}
+        >
           {JSON.stringify(schema, null, 2)}
         </pre>
       )}
@@ -68,9 +96,9 @@ function SchemaDetail({ document, name }: { document: OpenApiDocument; name: str
 }
 
 /** Every main model as the API serves it -- field names, types and descriptions come from the backend, never copied. */
-export function SchemaBrowser() {
+export function SchemaBrowser({ initialSchema = "Entity" }: { initialSchema?: string }) {
   const openApi = useOpenApi();
-  const [selected, setSelected] = useState("Entity");
+  const [selected, setSelected] = useState(initialSchema);
 
   if (openApi.isPending) return <PageLoading icon={Braces} label="Loading schemas…" />;
   if (openApi.isError) return <PageError title="Couldn’t load the API schemas" onRetry={() => openApi.refetch()} />;
@@ -82,30 +110,32 @@ export function SchemaBrowser() {
   const current = selected in schemas ? selected : groups[0]?.names[0];
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[13rem_1fr]">
-      <nav className="flex flex-col gap-4 lg:sticky lg:top-16 lg:self-start">
+    <div className="grid grid-cols-1 gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[13rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
+      <nav className="flex flex-col gap-4 lg:min-h-0 lg:overflow-y-auto">
         {groups.map((group) => (
-          <div key={group.label} className="flex flex-col gap-0.5">
-            <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">{group.label}</span>
-            {group.names.map((name) => (
-              <button
-                key={name}
-                type="button"
-                onClick={() => setSelected(name)}
-                className={cn(
-                  "rounded-md px-2 py-1 text-left font-mono text-[13px] transition-colors",
-                  name === current
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                )}
-              >
-                {displayName(name)}
-              </button>
-            ))}
+          <div key={group.label} className="flex flex-col gap-1.5">
+            <span className="px-2 text-xs font-semibold text-foreground">{group.label}</span>
+            <div className="ml-2 flex flex-col gap-0.5 border-l border-border pl-1.5">
+              {group.names.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setSelected(name)}
+                  className={cn(
+                    "rounded-md px-2 py-1 text-left font-mono text-[13px] transition-colors",
+                    name === current
+                      ? "bg-primary/10 text-primary"
+                      : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                  )}
+                >
+                  {displayName(name)}
+                </button>
+              ))}
+            </div>
           </div>
         ))}
       </nav>
-      {current && <SchemaDetail key={current} document={openApi.data} name={current} />}
+      {current && <SchemaDetail key={current} document={openApi.data} name={current} fillsHeight />}
     </div>
   );
 }

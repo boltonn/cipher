@@ -112,7 +112,7 @@ async def _resolve_selector(
     if hit is not None:
         return hit
     entity, _ = await entity_repo.get_or_create_selector(
-        dataset_id=dataset_id,
+        dataset_ids=[dataset_id],
         selector_type=selector_type,
         selector_subtype=selector_subtype,
         raw_value=raw_value,
@@ -505,7 +505,7 @@ async def _extract_text_coordinates(
         rows=[
             LocationCreate(
                 file_id=file_id,
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 latitude=c.latitude,
                 longitude=c.longitude,
                 source=LocationSource.COORDINATE_MENTION,

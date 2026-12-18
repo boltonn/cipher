@@ -165,13 +165,13 @@ def _from_hit(hit: dict) -> ScoredTextChunk:
     return model.model_validate({**source, "id": hit["_id"], "score": score, "highlights": _matched_terms(hit)})
 
 
-# Distinct-text total for pagination, computed by the same query that
+# Distinct-content total for pagination, computed by the same query that
 # collapses the hits -- a caller needs "how many texts matched", not "how
 # many chunks matched" (`hits.total`), which `collapse` alone doesn't give.
 RRF_K = 60
 """Reciprocal-rank-fusion constant for hybrid search (the same as Postgres's `_RRF_K`)."""
 
-_FILE_COUNT_AGG = {"file_count": {"cardinality": {"field": "text_id"}}}
+_FILE_COUNT_AGG = {"file_count": {"cardinality": {"field": "content_key"}}}
 
 
 def _collapse_clause(highlight: bool) -> dict:
@@ -188,7 +188,7 @@ def _collapse_clause(highlight: bool) -> dict:
     }
     if highlight:
         inner_hits["highlight"] = _HIGHLIGHT_CLAUSE
-    return {"field": "text_id", "inner_hits": inner_hits}
+    return {"field": "content_key", "inner_hits": inner_hits}
 
 
 def _file_result_from_hit(hit: dict) -> FileSearchResult:
@@ -212,7 +212,7 @@ def _file_result_from_hit(hit: dict) -> FileSearchResult:
         chunks.append(top_chunk)
     chunks.sort(key=lambda c: c.chunk_index)
     return FileSearchResult(
-        file_id=top_chunk.file_id or top_chunk.text_id,
+        file_id=top_chunk.file_id or top_chunk.content_key,
         top_score=top_chunk.score,
         top_chunk_id=top_chunk.id,
         match_count=inner_hits["total"]["value"],
@@ -338,7 +338,7 @@ class ElasticsearchTextChunkRepository:
 
         resp = await self.client.search(index=self.index, body=body)
         # `cardinality` estimates; a text match or browse can reach tens of thousands of files.
-        total = await distinct_count(self.client, self.index, query=body["query"], field_name="text_id")
+        total = await distinct_count(self.client, self.index, query=body["query"], field_name="content_key")
         return paginate(
             data=[_file_result_from_hit(hit) for hit in resp["hits"]["hits"]],
             total=total,
@@ -426,13 +426,13 @@ class ElasticsearchTextChunkRepository:
         hits: dict[str, dict] = {}
         for leg in (text_leg, knn_leg):
             for rank, hit in enumerate(leg["hits"]["hits"], start=1):
-                text_id = hit["_source"]["text_id"]
-                scores[text_id] = scores.get(text_id, 0.0) + 1.0 / (RRF_K + rank)
-                hits.setdefault(text_id, hit)
-        ranked = sorted(scores, key=lambda text_id: (-scores[text_id], text_id))
+                key = hit["_source"]["content_key"]
+                scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank)
+                hits.setdefault(key, hit)
+        ranked = sorted(scores, key=lambda key: (-scores[key], key))
         page = ranked[request.offset : request.offset + request.limit]
         return paginate(
-            data=[_file_result_from_hit({**hits[text_id], "_score": scores[text_id]}) for text_id in page],
+            data=[_file_result_from_hit({**hits[key], "_score": scores[key]}) for key in page],
             total=len(ranked),
             page=request.page,
             limit=request.limit,

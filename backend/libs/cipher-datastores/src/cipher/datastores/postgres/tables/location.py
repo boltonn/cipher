@@ -3,8 +3,8 @@ from typing import Any
 from uuid import uuid4
 
 from geoalchemy2 import Geometry
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, Integer, String, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
@@ -34,9 +34,8 @@ class LocationTable(Base):
     file_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("file.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    dataset_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
-    )
+    dataset_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list, server_default="{}")
+    """Every dataset this belongs to: the file's for an observation, its entity's for a place (kept in step)."""
 
     geom: Mapped[Any] = mapped_column(Geometry(geometry_type="GEOMETRY", srid=4326), nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -92,6 +91,7 @@ class LocationTable(Base):
     )
 
     __table_args__ = (
+        Index("ix_location_dataset_ids", "dataset_ids", postgresql_using="gin"),
         # One top-level location per (file, source) for single-fix sources (EXIF, device
         # GPS); `coordinate_mention` is exempt -- a document can name many coordinates --
         # and so are children, the parts of a route. The column is a non-native Enum, so

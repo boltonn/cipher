@@ -3,7 +3,7 @@ import re
 import zipfile
 from io import BytesIO
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, NamedTuple
 
 from loguru import logger
 
@@ -19,10 +19,20 @@ _OOXML_ZIP_MARKERS = {
     "ppt/presentation.xml": "pptx",
 }
 
+# Formats that are zip containers by design, recognised by their extension and kept as that format (never
+# unpacked as a plain zip): software packages and ODF / EPUB documents.
+ZIP_BASED_FILETYPES = frozenset({"apk", "epub", "jar", "msix", "nupkg", "odp", "ods", "odt", "whl", "xpi"})
+
 # An mbox opens with its first message's `From <sender> <asctime>` separator line (an .eml never does).
 MBOX_FROM_LINE = re.compile(
     rb"From \S+ +(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) +(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
 )
+
+
+class MagicRule(NamedTuple):
+    magic: bytes
+    offset: int
+    info: FileTypeInfo
 
 
 class MagicNumberFilterTyper:
@@ -33,15 +43,15 @@ class MagicNumberFilterTyper:
 
         # 1. Pre-compile Magic Bytes
         self._magic_rules = [
-            {
-                "magic": (
+            MagicRule(
+                magic=(
                     item["magic"].encode()
                     if isinstance(item["magic"], str)
                     else bytes(item["magic"])  # list of ints to bytes
                 ),
-                "offset": item.get("offset", 0),
-                "info": self._build_info(item),
-            }
+                offset=item.get("offset", 0),
+                info=self._build_info(item),
+            )
             for item in full_registry
             if item.get("magic")
         ]
@@ -64,7 +74,7 @@ class MagicNumberFilterTyper:
         """Calculate the maximum length of magic signatures for efficient reading."""
         if not self._magic_rules:
             return 0
-        return max(len(rule["magic"]) + rule["offset"] for rule in self._magic_rules)
+        return max(len(rule.magic) + rule.offset for rule in self._magic_rules)
 
     def _build_info(self, item: dict) -> FileTypeInfo:
         """Helper to create the TypedDict."""
@@ -75,19 +85,18 @@ class MagicNumberFilterTyper:
             extensions=item.get("extensions"),
         )
 
-    def infer_bytes(self, data: bytes) -> FileTypeInfo | None:
-        """Infer file type from raw bytes using magic numbers (no bytes at all: `empty`)."""
+    def infer_bytes(self, data: bytes, name: str | None = None) -> FileTypeInfo | None:
+        """Infer file type from raw bytes using magic numbers (no bytes at all: `empty`).
+
+        `name` tells a zip-based format (`ZIP_BASED_FILETYPES`) apart from a plain zip.
+        """
         if not data:
             return self._name_map.get("empty")
         for rule in self._magic_rules:
-            magic = rule["magic"]
-            offset = rule["offset"]
-
-            # Match-case is still fine, but a simple slice comparison is very fast
-            if data[offset : offset + len(magic)] == magic:
-                if rule["info"]["filetype"] == "zip" and (ooxml_info := self._disambiguate_ooxml(BytesIO(data))):
-                    return ooxml_info
-                return rule["info"]
+            if data[rule.offset : rule.offset + len(rule.magic)] == rule.magic:
+                if rule.info["filetype"] == "zip":
+                    return self._refine_zip(BytesIO(data), name=name) or rule.info
+                return rule.info
         if MBOX_FROM_LINE.match(data):
             return self._name_map.get("mbox")
         return None
@@ -104,8 +113,8 @@ class MagicNumberFilterTyper:
             with path.open("rb") as f:
                 header = f.read(n)
                 if info := self.infer_bytes(header):
-                    if info["filetype"] == "zip" and (ooxml_info := self._disambiguate_ooxml(path)):
-                        return ooxml_info
+                    if info["filetype"] == "zip":
+                        return self._refine_zip(path, name=name or path.name) or info
                     return info
         except (OSError, PermissionError) as e:
             logger.warning(f"Could not read file at {path} for byte inference: {e}")
@@ -114,6 +123,13 @@ class MagicNumberFilterTyper:
         # O(1) lookup in our pre-compiled map
         # logger.debug(f"Falling back to extension matching for {path.name}")
         return self.match_extension(Path(name or path.name).suffix)
+
+    def _refine_zip(self, file: Path | BinaryIO, *, name: str | None) -> FileTypeInfo | None:
+        """The specific format of a zip: OOXML by its contents, else a zip-based format its extension names."""
+        if ooxml_info := self._disambiguate_ooxml(file):
+            return ooxml_info
+        named = self.match_extension(Path(name).suffix) if name else None
+        return named if named and named["filetype"] in ZIP_BASED_FILETYPES else None
 
     def _disambiguate_ooxml(self, file: Path | BinaryIO) -> FileTypeInfo | None:
         """Peek at a zip-matched file's internal listing to tell docx/xlsx/pptx apart from a plain zip.

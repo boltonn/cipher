@@ -193,7 +193,7 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
             if entity_id is None:
                 entity = await entities.create_entity(
                     EntityCreate(
-                        dataset_id=decision.dataset_id,
+                        dataset_ids=[decision.dataset_id],
                         entity_type=choice.entity_type,
                         display_name=choice.display_name.strip(),
                         source=EntitySource.EXTRACTION,
@@ -221,7 +221,7 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
             await entities.set_organization_parent(source_id, target_id, reviewed_by=reviewed_by)
         else:
             insert = pg_insert(EntityRelationshipTable).values(
-                dataset_id=decision.dataset_id,
+                dataset_ids=[decision.dataset_id],
                 src_entity_id=source_id,
                 dst_entity_id=target_id,
                 relationship_type=decision.relationship_type,

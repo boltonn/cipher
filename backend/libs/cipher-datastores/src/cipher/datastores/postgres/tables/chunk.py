@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -64,10 +65,12 @@ class ChunkTable(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
 
-    text_id: Mapped[str] = mapped_column(
-        String, ForeignKey("extracted_text.id", ondelete="CASCADE"), nullable=False, index=True
+    text_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("extracted_text.id", ondelete="CASCADE"), nullable=True, index=True
     )
     """The text this slice comes from; every file holding that text shares the chunk."""
+    sha256: Mapped[str | None] = mapped_column(String, nullable=True)
+    """For a summary of a file without text (a photo, code): the bytes it describes, shared by every copy."""
     dataset_ids: Mapped[list[str]] = dataset_ids_column()
     """Every dataset holding a copy of the text (its `extracted_text.dataset_ids`)."""
     filetype_groups: Mapped[list[str]] = mapped_column(
@@ -132,4 +135,7 @@ class ChunkTable(Base):
         Index("ix_chunk_text_tsv", "text_tsv", postgresql_using="gin"),
         Index("ix_chunk_translation_ids", "translation_ids", postgresql_using="gin"),
         Index("ix_chunk_summary_text", "text_id", postgresql_where=sa_text("is_summary")),
+        Index("ix_chunk_sha256", "sha256", postgresql_where=sa_text("sha256 IS NOT NULL")),
+        CheckConstraint("num_nonnulls(text_id, sha256) = 1", name="ck_chunk_text_or_bytes"),
+        CheckConstraint("sha256 IS NULL OR is_summary", name="ck_chunk_bytes_only_summary"),
     )

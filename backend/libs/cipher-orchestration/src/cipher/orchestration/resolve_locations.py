@@ -7,7 +7,7 @@ either side -- `Thistlebury, DE 19998` vs a `US, UK, DE` country list) and attac
 to that place's entity. Ambiguous names (`Georgia`, `Washington`, a bare
 `Wilmington`) are left unresolved rather than guessed.
 
-Place entities are global (`dataset_id` NULL, source `import`) and shared by
+Place entities are global (no found-in dataset, source `import`) and shared by
 every dataset: one `Delaware` node, found again by its `location.source_id`
 (`wikidata:Q1393`, `geonames:4145381`, ...). Re-runnable: only reads
 `entity_id IS NULL` mentions.
@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import PostgresEntityRepository, PostgresMentionRepository
+from cipher.datastores.postgres.repositories.location import IS_GAZETTEER_PLACE
 from cipher.datastores.postgres.tables.location import LocationTable
 from cipher.places import Gazetteer, Place, PlaceKind
 from cipher.schemas.graph.entity import EntityCreate
@@ -42,8 +43,9 @@ WHERE m.dataset_ids @> ARRAY[CAST(:ds AS text)] AND m.entity_id IS NULL
 """
 
 
-def _location_detail(place: Place) -> LocationCreate:
+def _location_detail(place: Place, *, dataset_ids: list[str]) -> LocationCreate:
     return LocationCreate(
+        dataset_ids=dataset_ids,
         latitude=place.latitude,
         longitude=place.longitude,
         name=place.name,
@@ -56,15 +58,14 @@ def _location_detail(place: Place) -> LocationCreate:
     )
 
 
-async def place_entities(session: AsyncSession, places: list[Place]) -> dict[str, str]:
-    """Place id -> entity id, creating the global place entity (+ location row) on first sight."""
+async def place_entities(session: AsyncSession, places: list[Place], *, dataset_ids: list[str]) -> dict[str, str]:
+    """Place id -> entity id, creating the global place entity (+ location row) on first sight in `dataset_ids`."""
     if not places:
         return {}
     existing = await session.execute(
         select(LocationTable.source_id, LocationTable.id).where(
             LocationTable.source_id.in_([p.id for p in places]),
-            LocationTable.dataset_id.is_(None),
-            LocationTable.file_id.is_(None),
+            IS_GAZETTEER_PLACE,
         )
     )
     entity_ids: dict[str, str] = {source_id: entity_id for source_id, entity_id in existing.tuples() if source_id}
@@ -73,12 +74,12 @@ async def place_entities(session: AsyncSession, places: list[Place]) -> dict[str
         if place.id not in entity_ids:
             entity = await entity_repo.create_entity(
                 EntityCreate(
-                    dataset_id=None,
+                    dataset_ids=dataset_ids,
                     entity_type=EntityType.LOCATION,
                     display_name=place.name,
                     source=EntitySource.IMPORT,
                 ),
-                detail=_location_detail(place),
+                detail=_location_detail(place, dataset_ids=dataset_ids),
             )
             entity_ids[place.id] = entity.id
     return entity_ids
@@ -101,7 +102,7 @@ async def resolve_locations_workflow(
             places[place.id] = place
             kinds[place.kind.value] += 1
 
-    entity_ids = await place_entities(session, list(places.values()))
+    entity_ids = await place_entities(session, list(places.values()), dataset_ids=[dataset_id])
     mention_repo = PostgresMentionRepository(session=session)
     attached = 0
     for place_id, ids in mention_ids.items():

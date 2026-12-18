@@ -20,8 +20,8 @@ file ──▶ extracted text ──▶ mention ──(resolve)──▶ entity 
 
 Every entity is a row in **`entity`**: the one id that mentions, relationships, matches, event
 participants, comments and tags point at, plus what every type shares: `display_name`, `aliases`,
-`tags`, `notes`, `source`, `is_verified`, `is_provisional`, `dataset_ids` (who may see it,
-[access-control.md](access-control.md)), and `dataset_id` (where it was found). Graph-analytics results live in their own table,
+`tags`, `notes`, `source`, `is_verified`, `is_provisional`, and `dataset_ids` (the datasets it is in, at least
+one; who may see it, [access-control.md](access-control.md)). Graph-analytics results live in their own table,
 `entity_graph_metric`, so a graph run doesn't mark every entity changed. A column goes on `entity` only when every type can have it and it is
 searched across types; everything else is on the type's own table.
 
@@ -32,8 +32,8 @@ vehicle entity has exactly one row, created with it (empty until there is someth
 |---|---|
 | `person` | `date_of_birth`, `sex`; faces point at it. **Same id** as its entity (`person.id == entity.id`, FK, cascade). |
 | `organization` | `country`. Its parent is its one `sub_org_of` edge (cycles rejected), set from the edit dialog or "Make sub-units of…" on `/organizations`. |
-| `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes`. Unique on `(dataset_id, selector_type, normalized_value)`. |
-| `entity_group` | A mailing list, distribution list, shared mailbox, chat group or a set an analyst saved. |
+| `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes`. Unique on `(selector_type, normalized_value)`: one selector per identifier, in every dataset its entity is in (`dataset_ids`). |
+| `entity_group` | A mailing list, distribution list, shared mailbox, chat group or a set an analyst saved. Unique on `(kind, key)`, shared by every dataset its entity is in (`dataset_ids`). |
 | `vehicle` | `make`, `model`, `year`, `color`, `body_type`, `vin`. Its plate is a `license_plate` selector it `has_selector`. |
 
 **Data tables** hold records from the data, most of which never become entities: `location` (a

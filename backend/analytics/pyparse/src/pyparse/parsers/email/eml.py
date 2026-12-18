@@ -72,6 +72,18 @@ def _thread_index_root(thread_index: str | None) -> str | None:
     return base64.b64encode(raw[:_THREAD_INDEX_ROOT_BYTES]).decode() if len(raw) >= _THREAD_INDEX_ROOT_BYTES else None
 
 
+def _payload_bytes(part: Message) -> bytes | None:
+    """The part's decoded body; None for a multipart or a part without one."""
+    payload = part.get_payload(decode=True)
+    return payload if isinstance(payload, bytes) else None
+
+
+def _sub_messages(message: Message) -> list[Message]:
+    """A multipart's (or attached email's) child messages."""
+    payload = message.get_payload()
+    return [item for item in payload if isinstance(item, Message)] if isinstance(payload, list) else []
+
+
 def _walk_own_parts(message: Message) -> Iterator[Message]:
     """`Message.walk()` that stops at attached emails and opens opaque-signed S/MIME.
 
@@ -79,14 +91,14 @@ def _walk_own_parts(message: Message) -> Iterator[Message]:
     email's own content wrapped in a signature, so it is walked in its place.
     """
     if is_pkcs7_mime(message.get_content_type(), message.get_filename()) and (
-        inner := signed_content(message.get_payload(decode=True) or b"")
+        inner := signed_content(_payload_bytes(message) or b"")
     ):
         yield from _walk_own_parts(email.message_from_bytes(inner))
         return
     yield message
     if message.get_content_type() in _ATTACHED_MESSAGE_TYPES or not message.is_multipart():
         return
-    for part in message.get_payload():
+    for part in _sub_messages(message):
         yield from _walk_own_parts(part)
 
 
@@ -194,7 +206,7 @@ def _get_addresses(msg: Message, header_field: str) -> list[NamedParticipantDict
 
 
 def _decode_part(part: Message, fallback: str = "utf-8") -> str:
-    raw = part.get_payload(decode=True)
+    raw = _payload_bytes(part)
     if raw is None:
         return ""
     charset = part.get_content_charset(fallback)
@@ -240,11 +252,12 @@ def _build_attachment(
     """A MIME attachment part handed to ``sink`` (an attached email as its own ``.eml``); None without a payload."""
     file_name = disposition_params.get("filename") or _resolve_filename(part, content_type) or None
     if part.get_content_type() in _ATTACHED_MESSAGE_TYPES:
-        attached = part.get_payload(0)
-        payload: bytes | None = attached.as_bytes()
-        file_name = file_name or f"{_decode_header_value(attached.get('subject', '')).strip() or 'attached'}.eml"
+        attached = next(iter(_sub_messages(part)), None)
+        payload = attached.as_bytes() if attached else None
+        subject = _decode_header_value(attached.get("subject", "")).strip() if attached else ""
+        file_name = file_name or f"{subject or 'attached'}.eml"
     else:
-        payload = part.get_payload(decode=True)
+        payload = _payload_bytes(part)
     if payload is None:
         logger.debug(f"Attachment {file_name!r} has no payload; skipped")
         return None
@@ -307,9 +320,7 @@ def _extract_parts(msg: Message, *, options: EmailOptions, sink: ChildSink) -> d
             )
         )
 
-        if is_winmail(content_type, part.get_filename()) and (
-            winmail := parse_winmail(part.get_payload(decode=True) or b"")
-        ):
+        if is_winmail(content_type, part.get_filename()) and (winmail := parse_winmail(_payload_bytes(part) or b"")):
             winmail_bodies.append(winmail)
             attachments.extend(_winmail_attachments(winmail, sink=sink))
             continue
@@ -318,7 +329,7 @@ def _extract_parts(msg: Message, *, options: EmailOptions, sink: ChildSink) -> d
             params = _parse_header_params(raw_disposition) if raw_disposition else {}
             attachment_parts.append((part, content_type, params))
             if content_id := content_id_key(part.get("Content-ID")):
-                content_id_parts[content_id] = (content_type, part.get_payload(decode=True) or b"")
+                content_id_parts[content_id] = (content_type, _payload_bytes(part) or b"")
             continue
 
         if content_type == "text/plain":
@@ -505,5 +516,5 @@ def _body_is_encrypted(msg: email.message.Message, plain: str | None) -> bool:
     if content_type == "multipart/encrypted":
         return True
     if is_pkcs7_mime(content_type, msg.get_filename()):
-        return signed_content(msg.get_payload(decode=True) or b"") is None
+        return signed_content(_payload_bytes(msg) or b"") is None
     return content_type == "text/plain" and "-----BEGIN PGP MESSAGE-----" in (plain or "")

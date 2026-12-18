@@ -34,7 +34,7 @@ ADDRESS_BLOCK_GAP = 80  # characters between a name and the address printed unde
 
 _ADDRESS_PLACES_SQL = """
 SELECT l.id, l.attributes->'address' AS address FROM location l
-WHERE l.dataset_id = :ds AND l.source = 'ADDRESS'
+WHERE l.dataset_ids @> ARRAY[CAST(:ds AS text)] AND l.source = 'ADDRESS'
 """
 _ADDRESS_MENTIONS_SQL = """
 SELECT id, surface_text FROM mention
@@ -98,13 +98,13 @@ class AddressPlaces:
                 return location_id
         entity = await PostgresEntityRepository(session=self.session).create_entity(
             EntityCreate(
-                dataset_id=self.dataset_id,
+                dataset_ids=[self.dataset_id],
                 entity_type=EntityType.LOCATION,
                 display_name=parsed.label,
                 source=EntitySource.EXTRACTION,
             ),
             detail=LocationCreate(
-                dataset_id=self.dataset_id,
+                dataset_ids=[self.dataset_id],
                 source=LocationSource.ADDRESS,
                 name=parsed.label,
                 category="address",
@@ -142,7 +142,7 @@ async def link_addresses(session: AsyncSession, dataset_id: str) -> dict[str, in
         if parsed := parse_address(address):
             await graph.upsert_relationship(
                 EntityRelationshipCreate(
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     src_entity_id=person_id,
                     dst_entity_id=await places.entity_id(parsed),
                     relationship_type=RelationshipType.LIVES_AT,

@@ -112,7 +112,7 @@ class DocumentRecorder:
         if document.issuing_country:
             attributes["issuing_country"] = document.issuing_country
         entity, created = await self.entities.get_or_create_selector(
-            dataset_id=document.dataset_ids[0] if document.dataset_ids else None,
+            dataset_ids=document.dataset_ids,
             selector_type=selector_type,
             raw_value=document.document_number,
             normalized_value=value,

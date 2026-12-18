@@ -2,7 +2,7 @@
 
 Each document is the `File` the Postgres repository returns, plus `search`: the folder it sits in
 and every folder above it (so a folder's direct subfolders are one aggregation), whether text search
-can reach it (it has non-summary chunks), how many files were found inside it, and its creation time
+can reach it (chunked text, or an AI summary of its text or bytes), how many files were found inside it, and its creation time
 in microseconds (aggregations on dates round to milliseconds; on a long they are exact).
 """
 
@@ -46,7 +46,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 _ROWS = """
 SELECT f.*,
-       EXISTS (SELECT 1 FROM chunk c WHERE c.text_id = f.text_id AND NOT c.is_summary) AS has_text,
+       (EXISTS (SELECT 1 FROM chunk c WHERE c.text_id = f.text_id)
+        OR (f.text_id IS NULL AND EXISTS (SELECT 1 FROM chunk c WHERE c.sha256 = f.sha256))) AS has_text,
        (SELECT count(*) FROM file child WHERE child.parent_id = f.id) AS member_count
 FROM file f WHERE f.id = ANY(:ids)
 """
@@ -103,6 +104,8 @@ FILE_PROJECTION = Projection(
         "SELECT id FROM file WHERE date_updated > :since",
         "SELECT parent_id FROM file WHERE date_updated > :since AND parent_id IS NOT NULL",
         "SELECT f.id FROM chunk c JOIN file f ON f.text_id = c.text_id WHERE c.date_updated > :since",
+        "SELECT f.id FROM chunk c JOIN file f ON f.sha256 = c.sha256 AND f.text_id IS NULL "
+        "WHERE c.sha256 IS NOT NULL AND c.date_updated > :since",
     ),
     tables=frozenset({"file", "chunk"}),
 )

@@ -652,6 +652,7 @@ dev = [
     { name = "debugpy" },
     { name = "faker" },
     { name = "httpx" },
+    { name = "neo4j" },
     { name = "ninja" },
     { name = "psutil" },
     { name = "pytest" },
@@ -661,6 +662,7 @@ dev = [
     { name = "ruff" },
     { name = "setuptools" },
     { name = "ty" },
+    { name = "types-lxml" },
     { name = "wheel" },
 ]
 
@@ -719,6 +721,7 @@ dev = [
     { name = "debugpy" },
     { name = "faker" },
     { name = "httpx" },
+    { name = "neo4j" },
     { name = "ninja" },
     { name = "psutil" },
     { name = "pytest" },
@@ -728,6 +731,7 @@ dev = [
     { name = "ruff" },
     { name = "setuptools" },
     { name = "ty" },
+    { name = "types-lxml" },
     { name = "wheel" },
 ]
 
@@ -739,7 +743,7 @@ dependencies = [
     { name = "cipher-datastores", extra = ["elasticsearch", "postgres"] },
     { name = "cipher-orchestration", extra = ["language-detection"] },
     { name = "cipher-schemas" },
-    { name = "cipher-utils", extra = ["aws", "fastapi"] },
+    { name = "cipher-utils", extra = ["aws", "fastapi", "images"] },
     { name = "clir" },
     { name = "face" },
     { name = "filetyper" },
@@ -763,7 +767,7 @@ requires-dist = [
     { name = "cipher-datastores", extras = ["postgres", "elasticsearch"], editable = "libs/cipher-datastores" },
     { name = "cipher-orchestration", extras = ["language-detection"], editable = "libs/cipher-orchestration" },
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
-    { name = "cipher-utils", extras = ["aws", "fastapi"], editable = "libs/cipher-utils" },
+    { name = "cipher-utils", extras = ["aws", "fastapi", "images"], editable = "libs/cipher-utils" },
     { name = "clir", editable = "analytics/clir" },
     { name = "face", editable = "analytics/face" },
     { name = "filetyper", editable = "analytics/filetyper" },
@@ -854,7 +858,7 @@ dependencies = [
     { name = "cipher-datastores", extra = ["elasticsearch", "postgres"] },
     { name = "cipher-places" },
     { name = "cipher-schemas" },
-    { name = "cipher-utils", extra = ["aws"] },
+    { name = "cipher-utils", extra = ["aws", "images"] },
     { name = "loguru" },
     { name = "pyprompt" },
     { name = "pyselectors" },
@@ -962,7 +966,7 @@ requires-dist = [
     { name = "cipher-orchestration", extras = ["staging", "archive-extraction", "text-extraction", "ocr", "text-embedding", "image-embedding", "face-detection", "contact-extraction", "event-extraction", "language-detection", "translation"], marker = "extra == 'cli'", editable = "libs/cipher-orchestration" },
     { name = "cipher-places", editable = "libs/cipher-places" },
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
-    { name = "cipher-utils", extras = ["aws"], editable = "libs/cipher-utils" },
+    { name = "cipher-utils", extras = ["aws", "images"], editable = "libs/cipher-utils" },
     { name = "clir", marker = "extra == 'text-embedding'", editable = "analytics/clir" },
     { name = "face", extras = ["cuda"], marker = "extra == 'face-detection'", editable = "analytics/face" },
     { name = "fasttext-wheel", marker = "extra == 'language-detection'" },
@@ -1056,12 +1060,18 @@ fastapi = [
     { name = "uvicorn", extra = ["standard"] },
     { name = "uvloop" },
 ]
+images = [
+    { name = "pillow" },
+    { name = "pillow-heif" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'fastapi'" },
     { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.168.1" },
     { name = "fastapi-offline", marker = "extra == 'fastapi'" },
+    { name = "pillow", marker = "extra == 'images'" },
+    { name = "pillow-heif", marker = "extra == 'images'" },
     { name = "pydantic" },
     { name = "python-multipart", marker = "extra == 'fastapi'" },
     { name = "s3fs", marker = "extra == 'aws'", specifier = ">=2026.4.0" },
@@ -1069,7 +1079,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'fastapi'" },
     { name = "uvloop", marker = "extra == 'fastapi'" },
 ]
-provides-extras = ["fastapi", "aws"]
+provides-extras = ["fastapi", "aws", "images"]
 
 [[package]]
 name = "click"
@@ -1278,6 +1288,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/84/84fe36f19caf857d61cb7fc9c63035a47ffabd84ea12d1d393148efa3615/cryptography-49.0.0-cp39-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:2400ef9c9e2299a25614eb1dea3db54a69b1349efd043bfac9c67630d136df36", size = 4735650, upload-time = "2026-06-12T20:02:41.389Z" },
     { url = "https://files.pythonhosted.org/packages/6c/a0/db537264e234f7273a73ec020873d6d6b39dfd8a53db78b550ca8320440e/cryptography-49.0.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:67e1d20ad9ef3a563c59ef22e7a8a0b8210bd26604369ea4a30a7c66aefe504e", size = 4834820, upload-time = "2026-06-12T20:01:51.847Z" },
     { url = "https://files.pythonhosted.org/packages/93/77/8df9eb486495979bccecd1062e2eaf435250e84437040295b57d09048b0b/cryptography-49.0.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:42b0684e0e40cf26122427802486f6d93aea593612603a94fbf260c7eb1e9c1b", size = 4967968, upload-time = "2026-06-12T20:02:12.524Z" },
+]
+
+[[package]]
+name = "cssselect"
+version = "1.6.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c8/8b/dc32df939ab541fca6ee8964d26aa231dbe231cdc2b2713228161441ba9c/cssselect-1.6.0.tar.gz", hash = "sha256:8c83a7139e97b93aa5ebdc0f46e785f7056a08a8bf201e597a6a2629d7eb11db", size = 51743, upload-time = "2026-10-09T20:05:09.484Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/08/ae/f24b3aac56ba91a29c9d3a31c07a9ad4e9eb500e5d212742bb6d348edaef/cssselect-1.6.0-py3-none-any.whl", hash = "sha256:6df6eab9b264c0f2092a6e386b33610e1684a25e27925ecebe25e3d97cbf3525", size = 22244, upload-time = "2026-10-09T20:05:08.215Z" },
 ]
 
 [[package]]
@@ -6050,6 +6069,42 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e4/51/9aed62104cea109b820bbd6c14245af756112017d309da813ef107d42e7e/typer-0.25.1.tar.gz", hash = "sha256:9616eb8853a09ffeabab1698952f33c6f29ffdbceb4eaeecf571880e8d7664cc", size = 122276, upload-time = "2026-04-30T19:32:16.964Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3f/f9/2b3ff4e56e5fa7debfaf9eb135d0da96f3e9a1d5b27222223c7296336e5f/typer-0.25.1-py3-none-any.whl", hash = "sha256:75caa44ed46a03fb2dab8808753ffacdbfea88495e74c85a28c5eefcf5f39c89", size = 58409, upload-time = "2026-04-30T19:32:18.271Z" },
+]
+
+[[package]]
+name = "types-html5lib"
+version = "1.1.11.20261218"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "types-webencodings" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b4/e5/98644362b64a0c2267ebe85c6131296ff8feeec29acd9a838464d68d8c85/types_html5lib-1.1.11.20261218.tar.gz", hash = "sha256:c03427809c9a93e0214c0f9e14702f417b5033be5c66090691253b815bf8849b", size = 18791, upload-time = "2026-12-18T07:27:27.884Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1b/71/a299bf8b72bcd0717e8d193935c6e78246fec5214cb6ec7dd7fdd484cd23/types_html5lib-1.1.11.20261218-py3-none-any.whl", hash = "sha256:d15bcd60eca164ff2ad7857aa13fcbfd939a63594b021d4293bfe4271309200b", size = 24496, upload-time = "2026-12-18T07:27:27.104Z" },
+]
+
+[[package]]
+name = "types-lxml"
+version = "2026.2.16"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "beautifulsoup4" },
+    { name = "cssselect" },
+    { name = "types-html5lib" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/dd/ad/c70ac8cbdc28eb58a17301c69b4925af54b614e47f9b2ebc9de5cc10f786/types_lxml-2026.2.16.tar.gz", hash = "sha256:b3a1340cc06db98d541c785732f6f68bea438daff4e2b7809ef748d545d01406", size = 161204, upload-time = "2026-02-17T02:34:50.855Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5f/5c/03ec9befbf4bb5309bfd576c6a5ac1c75633f78f6b64cf1f594e97cd3d23/types_lxml-2026.2.16-py3-none-any.whl", hash = "sha256:5dd81ffa54830e5f361988737c5f1d6a0ae48b2742790637ec560df790ea0401", size = 97040, upload-time = "2026-02-17T02:34:49.286Z" },
+]
+
+[[package]]
+name = "types-webencodings"
+version = "0.6.0.20261104"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/63/b8/722e153333019ac643dfac24be7c8d2fa21cbea791c94c39a1c58f413211/types_webencodings-0.6.0.20261104.tar.gz", hash = "sha256:3021d7ea7011a4a51a43b2dc4c0e4856c8d9b1bb1a1a3d2500ab177224225b08", size = 7818, upload-time = "2026-11-04T08:13:58.651Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cb/3b/93a20758bf4b0a388a97672c7bd8212856bf744f6894fdaa8d2f877815cd/types_webencodings-0.6.0.20261104-py3-none-any.whl", hash = "sha256:a719903a309f35d43a99461e801df94af2def074dec2694423c7a2601ddcc45d", size = 8577, upload-time = "2026-11-04T08:13:57.726Z" },
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ Name search is compared by overlap only: Elasticsearch ranks across scripts, Pos
 See docs/datastores.md.
 """
 
+from contextlib import AsyncExitStack
 from datetime import timedelta
 from typing import Any
 
@@ -95,9 +96,12 @@ async def backends():
     elasticsearch = Settings().elasticsearch
     if elasticsearch is None:
         pytest.skip("no ELASTICSEARCH__* settings")
-    async with get_async_client(elasticsearch) as client, get_session() as session:
-        if not await client.ping():
+    async with AsyncExitStack() as stack:
+        try:
+            client = await stack.enter_async_context(get_async_client(elasticsearch))
+        except RuntimeError:  # it checks the connection on the way in
             pytest.skip("Elasticsearch is not reachable")
+        session = await stack.enter_async_context(get_session())
         for projection in PROJECTIONS.values():
             await sync(session, client, projection, reconcile=True)
         await client.indices.refresh(index="cipher-*")
@@ -205,7 +209,7 @@ async def test_entities(backends):
     (top,) = await _one(
         session, "SELECT entity_id FROM mention WHERE entity_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
     )
-    selector = await _one(session, "SELECT normalized_value, dataset_id FROM selector LIMIT 1")
+    selector = await _one(session, "SELECT normalized_value, dataset_ids FROM selector LIMIT 1")
     await _same(pair, "get_entity", entity_id=top)
     for sort_by in EntitySortField:
         if sort_by == EntitySortField.RELEVANCE:
@@ -226,7 +230,9 @@ async def test_entities(backends):
             )
             await _same(pair, "list_entities", request=request)
     await _same(pair, "entity_breakdown", dataset_ids=[dataset_id])
-    await _same(pair, "search_by_selector", dataset_id=selector.dataset_id, normalized_value=selector.normalized_value)
+    await _same(
+        pair, "search_by_selector", dataset_id=selector.dataset_ids[0], normalized_value=selector.normalized_value
+    )
     owners = [
         r[0]
         for r in (
@@ -596,7 +602,9 @@ async def test_events(backends):
     from cipher.schemas.graph.event import EventSearchParameters, EventSortField
 
     session, pair = backends["session"], backends["event"]
-    (dataset_id,) = await _one(session, "SELECT dataset_id FROM event GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
+    (dataset_id,) = await _one(
+        session, "SELECT unnest(dataset_ids) FROM event GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
+    )
     (event_id,) = await _one(
         session, "SELECT event_id FROM event_participant GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
     )
@@ -784,7 +792,7 @@ async def test_entity_dossier_and_organizations(backends):
                 text(
                     "(SELECT entity_id FROM mention WHERE dataset_ids @> ARRAY[CAST(:d AS text)] AND entity_id IS NOT NULL "
                     "GROUP BY 1 ORDER BY count(*) DESC LIMIT 3) "
-                    "UNION ALL (SELECT entity_id FROM selector WHERE dataset_id = :d ORDER BY entity_id LIMIT 1)"
+                    "UNION ALL (SELECT entity_id FROM selector WHERE dataset_ids @> ARRAY[CAST(:d AS text)] ORDER BY entity_id LIMIT 1)"
                 ),
                 {"d": dataset_id},
             )
@@ -805,7 +813,7 @@ async def test_entity_dossier_and_organizations(backends):
         (
             await session.execute(
                 text(
-                    "SELECT dst_entity_id FROM entity_relationship WHERE dataset_id = :d "
+                    "SELECT dst_entity_id FROM entity_relationship WHERE dataset_ids @> ARRAY[CAST(:d AS text)] "
                     "AND relationship_type IN ('SUB_ORG_OF', 'EMPLOYED_BY', 'MEMBER_OF') GROUP BY 1 ORDER BY count(*) DESC LIMIT 3"
                 ),
                 {"d": dataset_id},

@@ -40,7 +40,7 @@ export function FileSidePanel({
 
       <TabsContent value="details" className="mt-4">
         <div className="space-y-4">
-          {file.id && <FileSummary fileId={file.id} />}
+          {file.id && <FileSummary fileId={file.id} filetypeGroup={file.filetypeGroup} />}
           {imageDetails}
           {file.sha256 && <FileIdentityDocuments sha256={file.sha256} />}
           {file.id && <FileEventsSection fileId={file.id} />}

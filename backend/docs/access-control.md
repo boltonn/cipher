@@ -121,8 +121,8 @@ Entities, relationships and events belong to **one or more** datasets or decks:
 entity.dataset_ids, entity_relationship.dataset_ids, event.dataset_ids   text[]  (GIN-indexed)
 ```
 
-`dataset_id` stays as *the dataset it was found in* (null for analyst-made, reference and
-face-cluster entities); `dataset_ids` decides who sees it.
+There is no single "found-in" dataset: `dataset_ids` alone decides who sees a row, and every row is
+in at least one dataset (creating an entity or event without one is refused).
 
 Every API router depends on `get_dataset_access` (`main.py`). For a non-admin it sets the request's
 scope, and every Postgres transaction the request opens then runs as the `cipher_member` role
@@ -138,7 +138,7 @@ the check itself.
 | `entity`, `entity_relationship`, `event` | `dataset_ids` overlaps the readable datasets |
 | `person`, `organization`, `selector`, `entity_group`, `entity_name_key` | their entity is visible |
 | `event_participant`, `event_place` | their event is visible |
-| `location` | its `dataset_id` is readable, or its place entity is visible |
+| `location` | one of its `dataset_ids` is readable, or its place entity is visible |
 | `file` | its `dataset_id` is readable |
 | `extracted_text`, `chunk`, `image`, `face`, `identity_document`, `mention`, `mention_relationship` | `dataset_ids` overlaps the readable datasets |
 | `entity_match`, `entity_relationship_candidate` | `dataset_id` is readable |
@@ -191,8 +191,10 @@ Neo4j: node details come from Postgres, under row-level security.
 
 | Event | Datasets added | Where |
 |---|---|---|
-| a row is created | the dataset it was found in | `cipher_seed_dataset_ids` trigger |
-| a relationship found in no one dataset (face co-occurrence) | the datasets both ends share | `cipher_seed_relationship_dataset_ids` trigger |
+| a row is created | the datasets the step or analyst gives it (at least one) | the caller |
+| a relationship created without datasets (face co-occurrence) | the datasets both ends share | `cipher_seed_dataset_ids` trigger on `entity_relationship` |
+| an analyst links two entities | the datasets both ends share (422 if none) | `POST /entities/{id}/relationships` |
+| a pipeline step writes an edge that already exists | its dataset joins the edge's | edge upserts (`WITH_EXCLUDED_DATASETS`) |
 | a mention held by dataset B is resolved to an entity (pipeline or reviewer) | every dataset in the mention's `dataset_ids` | `cipher_mention_dataset_ids_*` triggers on `mention` |
 | a user adds the entity to a dataset or deck | that one; the user must be a member of it | `POST /entities/attach`, `cipher deck attach` |
 | two entities are merged | both entities' datasets | `fold_entity` |
@@ -208,10 +210,10 @@ knowledge crosses between datasets.
 member of it and the entity has no mentions there (409 otherwise: unresolve them first).
 
 Deleting a dataset (`cipher_dataset_detach` trigger) takes it out of every `dataset_ids`. Content
-and evidence held only by it are deleted (texts take their chunks, images their faces). Rows found
-in it that still belong elsewhere survive with their found-in dataset cleared; provisional entities
-left in no dataset are deleted. A verified or analyst-made entity left in no dataset is
-visible to admins only.
+and evidence held only by it are deleted (texts take their chunks, images their faces). Entities,
+relationships and events that still belong elsewhere survive in their other datasets; ones left in no
+dataset are deleted, verified and analyst-made ones included. A place, selector or group keeps exactly its
+entity's datasets (`cipher_detail_dataset_ids`).
 
 ### Reference data
 

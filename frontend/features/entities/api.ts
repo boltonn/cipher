@@ -349,8 +349,6 @@ export const entitiesService = {
   createRelationship: (
     srcEntityId: string,
     payload: {
-      /** Omit for edges between dataset-agnostic nodes; the backend derives it from the endpoints. */
-      datasetId?: string;
       dstEntityId: string;
       relationshipType: RelationshipType;
       attributes?: Record<string, unknown>;

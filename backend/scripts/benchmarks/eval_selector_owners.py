@@ -29,9 +29,9 @@ _OWNED = text(
     ),
     active AS (
         SELECT entity_id, count(*) AS edges FROM (
-            SELECT src_entity_id AS entity_id FROM entity_relationship WHERE dataset_id = :d AND relationship_type = 'EMAILED'
+            SELECT src_entity_id AS entity_id FROM entity_relationship WHERE dataset_ids @> ARRAY[CAST(:d AS text)] AND relationship_type = 'EMAILED'
             UNION ALL
-            SELECT dst_entity_id FROM entity_relationship WHERE dataset_id = :d AND relationship_type = 'EMAILED'
+            SELECT dst_entity_id FROM entity_relationship WHERE dataset_ids @> ARRAY[CAST(:d AS text)] AND relationship_type = 'EMAILED'
         ) e GROUP BY entity_id
     )
     SELECT o.selector_id, o.person_id FROM owned o JOIN active a ON a.entity_id = o.selector_id WHERE a.edges >= 3

@@ -40,7 +40,7 @@ MIN_LEAD = 1.5
 _EDGES_SQL = text(
     """
     SELECT src_entity_id, dst_entity_id FROM entity_relationship
-    WHERE dataset_id = :dataset_id AND relationship_type = :emailed
+    WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND relationship_type = :emailed
     """
 )
 # Addresses that appeared together in one email's headers: two addresses of one person almost

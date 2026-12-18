@@ -1,9 +1,7 @@
 "use client";
 
-import { Pagination } from "@/components/pagination";
 import { Button } from "@/components/ui/button";
 import { CreatePersonDialog } from "@/features/persons/components/create-person-dialog";
-import { cn } from "@/lib/utils";
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
@@ -23,10 +21,8 @@ interface FacesContainerPaginatedProps {
   onSimilar: (id: string) => void;
   /** Enables multi-select checkboxes on the cards. */
   selection?: GridSelection;
-  currentPage: number;
-  onPageChange: (page: number) => void;
-  isLoading: boolean;
-  itemsPerPage: number;
+  /** Columns that fit the page (from `useFitPage`). */
+  columns: number;
   isFullWidth?: boolean;
   onToggleFilters?: () => void;
 }
@@ -35,10 +31,7 @@ export function FacesContainerPaginated({
   data,
   onSimilar,
   selection,
-  currentPage,
-  onPageChange,
-  isLoading,
-  itemsPerPage,
+  columns,
   isFullWidth,
   onToggleFilters,
 }: FacesContainerPaginatedProps) {
@@ -46,7 +39,6 @@ export function FacesContainerPaginated({
   const [createPersonFace, setCreatePersonFace] = useState<FacePublic | null>(null);
 
   const faces = useMemo(() => (data?.data ?? []) as (FacePublic | FaceSimilarityResult)[], [data]);
-  const totalFaces = data?.total ?? 0;
 
   const handleExpand = useCallback((face: FacePublic) => setSelectedIndex(faces.indexOf(face)), [faces]);
 
@@ -101,7 +93,7 @@ export function FacesContainerPaginated({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [faces.length]);
 
-  if (faces.length === 0 && !isLoading) {
+  if (faces.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-40 border border-dashed border-border/50 rounded-3xl bg-muted/10">
         <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mb-4">No Faces Resolved</p>
@@ -119,15 +111,8 @@ export function FacesContainerPaginated({
   }
 
   return (
-    <div className="space-y-10">
-      <div
-        className={cn(
-          "grid gap-4 transition-all duration-500 ease-in-out",
-          isFullWidth
-            ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
-            : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4"
-        )}
-      >
+    <>
+      <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {faces.map((face, index) => (
           <FaceCard
             key={face.id}
@@ -166,15 +151,6 @@ export function FacesContainerPaginated({
         onOpenChange={(open) => !open && setCreatePersonFace(null)}
         sourceFace={createPersonFace ?? undefined}
       />
-
-      <Pagination
-        currentPage={currentPage}
-        totalItems={totalFaces}
-        itemsPerPage={itemsPerPage}
-        onPageChange={onPageChange}
-        isLoading={isLoading}
-        siblingCount={2}
-      />
-    </div>
+    </>
   );
 }

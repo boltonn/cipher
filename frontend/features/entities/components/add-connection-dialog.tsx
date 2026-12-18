@@ -11,9 +11,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
 import { useCreateRelationship, useOntology } from "@/features/entities/hooks/use-entities";
+import { edgeRole } from "@/features/entities/lib/ontology-text";
 import type { OntologyRelationship } from "@/features/entities/types";
 import { PersonPicker } from "@/features/persons/components/person-picker";
 import { Loader2 } from "lucide-react";
@@ -86,6 +88,7 @@ function AddConnectionForm({
   const [role, setRole] = useState<string | undefined>(undefined);
 
   const spec = options.find((o) => o.relationshipType === type);
+  const roleSpec = edgeRole(spec, undefined);
   const wantsPerson = spec?.allowedDst.length === 1 && spec.allowedDst[0] === "person";
 
   const isSelf = !!targetId && targetId === entityId;
@@ -102,7 +105,7 @@ function AddConnectionForm({
     create.mutate({
       dstEntityId: targetId,
       relationshipType: spec.relationshipType,
-      attributes: role ? { role } : undefined,
+      attributes: role?.trim() ? { role: role.trim() } : undefined,
     });
   };
 
@@ -172,23 +175,32 @@ function AddConnectionForm({
           {isSelf && <p className="text-[11px] text-destructive">Pick a different entity.</p>}
         </Field>
 
-        {spec && spec.roles.length > 0 && (
+        {roleSpec && (
           <Field>
             <FieldLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              {entityLabel || "This person"} is the…
+              {roleSpec.values.length ? `${entityLabel || "This person"} is the…` : roleSpec.label}
             </FieldLabel>
-            <Select value={role} onValueChange={setRole}>
-              <SelectTrigger className="w-full border-border bg-muted/40 text-sm data-[size=default]:h-10">
-                <SelectValue placeholder="Role (optional)" />
-              </SelectTrigger>
-              <SelectContent>
-                {spec.roles.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {titleCase(r)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {roleSpec.values.length === 0 ? (
+              <Input
+                value={role ?? ""}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="Optional, e.g. General Manager"
+                className="h-10 border-border bg-muted/40 text-sm"
+              />
+            ) : (
+              <Select value={role} onValueChange={setRole}>
+                <SelectTrigger className="w-full border-border bg-muted/40 text-sm data-[size=default]:h-10">
+                  <SelectValue placeholder={`${roleSpec.label} (optional)`} />
+                </SelectTrigger>
+                <SelectContent>
+                  {roleSpec.values.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {titleCase(r)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </Field>
         )}
 

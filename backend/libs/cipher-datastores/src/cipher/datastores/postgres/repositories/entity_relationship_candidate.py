@@ -143,7 +143,7 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
             )
         elif review.status == RelationshipCandidateStatus.CONFIRMED:
             edge = EntityRelationshipCreate(
-                dataset_id=row.dataset_id,
+                dataset_ids=[row.dataset_id],
                 src_entity_id=row.src_entity_id,
                 dst_entity_id=row.dst_entity_id,
                 relationship_type=row.relationship_type,

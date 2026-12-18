@@ -31,6 +31,7 @@ from cipher.api.deps.postgres import (
 )
 from cipher.api.routes.runs import plan_step_rows
 from cipher.api.services.enrichment_estimator import build_dataset_estimates
+from cipher.api.services.filetype_selection import check_filetype_selections
 from cipher.api.services.search_assist import brief as write_brief
 from cipher.api.settings import settings
 from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
@@ -271,6 +272,7 @@ async def create_dataset_request(
     request: DatasetRequest, user: CurrentUserDep, client: GithubClientDep
 ) -> DatasetRequestResult:
     """Create a GitHub issue for a dataset request and return its number/URL."""
+    check_filetype_selections((item.enrichment_type.value, item.parameters) for item in request.analytics)
     requester = f"{user.name} <{user.email}>" if user.email else user.name
     issue = await client.create_issue(
         title=f"Dataset request: {request.name}",
@@ -349,6 +351,7 @@ async def create_enrichment_request(
     """Render the request as a GitHub issue; file it when GitHub is configured, else return it to copy."""
     access.require(request.dataset_id)
     user = access.user
+    check_filetype_selections((item.enrichment_type.value, item.parameters) for item in request.analytics)
     dataset = await dataset_datastore.get_dataset_by_id(dataset_id=request.dataset_id)
     if dataset is None:
         raise HTTPException(status_code=404, detail=f"Dataset not found: {request.dataset_id}")

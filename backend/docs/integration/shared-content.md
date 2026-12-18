@@ -33,6 +33,33 @@ scans), the `translation` table.
 `entity_relationship_candidate`, `name_group`, `entity_evidence` (schema only, no conversion); keeps files,
 entities, images, faces, identity documents (backfilled `dataset_ids`). No downgrade.
 
+`0117_location_dataset_ids` replaces `location.dataset_id` with `dataset_ids` (no downgrade): an observation is in
+its file's dataset; a place (address, gazetteer, analyst-made) is in its entity's datasets. `LocationCreate.dataset_ids`
+is required (at least one); `LocationPart` children inherit it. `place_entities(..., dataset_ids=)` and the mention
+route's new-location detail pass the datasets in.
+
+`0118_shared_selectors_groups` does the same for `selector` and `entity_group` (no downgrade) and makes them shared:
+unique on `(selector_type, normalized_value)` and `(kind, key)`. It folds the per-dataset duplicates through
+`fold_entity` (verified, then analyst-made, then oldest kept; it stops the API first or deadlocks on its pool), and
+replaces 0117's trigger with `cipher_detail_dataset_ids` on `entity`: a place, selector or group mirrors its entity's
+`dataset_ids` (unless the entity has none yet), and `cipher_seed_detail_dataset_ids` seeds a new selector or group
+from its entity. `get_or_create_selector(dataset_ids=[...])` (required) and `add_entity_datasets` join an existing
+selector or group to a dataset; Elasticsearch entity docs drop `selector_dataset_id` (selectors filter on
+`search.dataset_ids`). Deleting a dataset removes it from every array and deletes an unverified selector or group, or
+a location, left in none. After it: `cipher sync-search --rebuild --index entities --index locations`.
+
+`0119_drop_found_in_dataset` drops `dataset_id` from `entity`, `entity_relationship` and `event` (no downgrade):
+it folds the column into `dataset_ids` first, deletes rows left in no dataset, and drops the
+`cipher_seed_dataset_ids` triggers on entity and event (the relationship one keeps only the shared-ends rule).
+`EntityCreate.dataset_ids` and `EventCreate.dataset_ids` are required (at least one); `EntityRelationshipCreate`
+may leave it empty for the shared-ends rule. Edge upserts add their dataset to an existing edge
+(`WITH_EXCLUDED_DATASETS`, `tables/entity_relationship.py`); per-dataset resets take the dataset off shared rows and
+delete only rows in that dataset alone. A manual edge needs a dataset both ends share (422). Deleting a dataset now
+deletes every entity, relationship and event left in no dataset. Frontend: `Entity`, `EntityRelationship` and
+`CipherEvent` carry `datasetIds` only; `soleDatasetId()` (`features/search/links.ts`) scopes a search link when a
+record is in one dataset. After it: `cipher sync-search --rebuild --index entities --index events --index relationships`
+and a Neo4j resync (edges no longer carry `dataset_id`).
+
 ## Config
 None. The vector search defaults (`EXACT_SCAN_LIMIT` 20,000, `MAX_SCAN_TUPLES` 100,000) are parameter defaults in
 `cipher/datastores/vector_search.py`; the `DATASTORE__VECTORS__*` environment settings were removed.

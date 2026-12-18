@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.extracted_text import ExtractedTextRepository
 from cipher.datastores.postgres.repositories.correspondence import content_date_sql
+from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import strip_null_bytes
@@ -301,6 +302,7 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         )
         if replaced:
             await self._delete_unheld(replaced)
+        await self._rehome_summaries([copy["id"] for copy in copies if copy["id"] not in previous])
         await content_datasets(self.session, text_ids=sorted(texts))
 
     async def attach(self, *, copies: list[tuple[str, str, DocumentMetadata | EmailMetadata | None]]) -> None:
@@ -321,7 +323,63 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
                     message_states=view.message_states(),
                 )
             )
+        await self._rehome_summaries([file_id for file_id, _, _ in copies])
         await content_datasets(self.session, text_ids=sorted({text_id for _, text_id, _ in copies}))
+
+    async def _rehome_summaries(self, file_ids: list[str]) -> None:
+        """Files that just got a text are keyed by it now: their bytes' summary moves onto the text.
+
+        Only once no copy of those bytes is left without text; dropped instead when the text has its own summary.
+        The byte-keyed row is deleted with a `Delete` statement so the search read model drops its document.
+        """
+        if not file_ids:
+            return
+        sha256s = list(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT DISTINCT f.sha256 FROM file f WHERE f.id = ANY(:ids) "
+                        "AND EXISTS (SELECT 1 FROM chunk c WHERE c.sha256 = f.sha256)"
+                    ),
+                    {"ids": file_ids},
+                )
+            ).scalars()
+        )
+        if not sha256s:
+            return
+        moving = list(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT c.id FROM chunk c WHERE c.sha256 = ANY(:s) "
+                        "AND NOT EXISTS (SELECT 1 FROM file f WHERE f.sha256 = c.sha256 AND f.text_id IS NULL)"
+                    ),
+                    {"s": sha256s},
+                )
+            ).scalars()
+        )
+        if not moving:
+            return
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO chunk (id, text_id, dataset_ids, filetype_groups, chunk_index, start_offset, end_offset,
+                                   text, is_summary, generated_by, language, embedding, text_tsv, text_translated,
+                                   translation_ids)
+                SELECT encode(sha256(convert_to(t.text_id || ':-1:0', 'UTF8')), 'hex'), t.text_id, c.dataset_ids,
+                       c.filetype_groups, c.chunk_index, c.start_offset, c.end_offset, c.text, true, c.generated_by,
+                       c.language, c.embedding, c.text_tsv, c.text_translated, c.translation_ids
+                FROM chunk c
+                CROSS JOIN LATERAL (SELECT min(f.text_id) AS text_id FROM file f WHERE f.sha256 = c.sha256) t
+                WHERE c.id = ANY(:ids) AND NOT EXISTS (SELECT 1 FROM chunk s WHERE s.text_id = t.text_id AND s.is_summary)
+                """
+            ),
+            {"ids": moving},
+        )
+        await self.session.execute(delete(ChunkTable).where(ChunkTable.id.in_(moving)))
+        rows = await self.session.execute(select(FileTable.text_id).where(FileTable.sha256.in_(sha256s)))
+        text_ids = [text_id for text_id in rows.scalars() if text_id]
+        await content_datasets(self.session, text_ids=text_ids, sha256s=sha256s)
 
     async def _delete_unheld(self, text_ids: list[str]) -> None:
         held = exists().where(FileTable.text_id == ExtractedTextTable.id)

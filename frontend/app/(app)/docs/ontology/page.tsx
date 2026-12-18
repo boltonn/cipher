@@ -1,23 +1,45 @@
 "use client";
 
 import { PageError, PageLoading } from "@/components/page-loading";
-import { PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
+import { DocsIntro } from "@/features/docs/components/docs-intro";
 import { OntologyReference } from "@/features/entities/components/ontology-reference";
 import { useOntology } from "@/features/entities/hooks/use-entities";
-import { Share2 } from "lucide-react";
+import Link from "next/link";
 
 export default function OntologyPage() {
   const ontology = useOntology();
   return (
-    <div className="relative mx-auto max-w-400 px-4 pb-24 pt-5 sm:px-6">
-      <PageHeader eyebrow="Documentation" value="Ontology" icon={<Share2 size={14} className="text-primary/80" />} />
-      <div className="mb-8 max-w-3xl">
-        <h1 className="text-2xl font-semibold text-foreground">Ontology</h1>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          What CIPHER turns a dataset into: entities, and the typed relationships between them. Each relationship type
-          has one meaning, the entity types it can join, and a worked example.
+    <>
+      <DocsIntro title="Ontology">
+        <p>
+          What CIPHER turns a dataset into: <span className="text-foreground">entities</span>, and the typed{" "}
+          <span className="text-foreground">relationships</span> between them. Every entity is a thin node (the{" "}
+          <Link href="/docs/schemas" className="font-mono text-xs text-primary hover:underline">
+            Entity
+          </Link>{" "}
+          schema) plus one detail row for its type. Each relationship type has one meaning, the entity types it can
+          join, and a worked example.
         </p>
-      </div>
+        <p>
+          A{" "}
+          <Badge variant="outline" className="border-annotation/40 bg-annotation/10 text-[11px] text-annotation">
+            mention
+          </Badge>{" "}
+          is evidence that an entity has one attribute value — <span className="font-mono text-xs">phone number</span> →{" "}
+          <span className="font-mono text-xs text-foreground">selector.value</span>,{" "}
+          <span className="font-mono text-xs">a name</span> →{" "}
+          <span className="font-mono text-xs text-foreground">person.name</span>,{" "}
+          <span className="font-mono text-xs">an address</span> →{" "}
+          <span className="font-mono text-xs text-foreground">location.address</span> — anchored at a span in a
+          document, image, or structured field. Not every mention resolves to an entity: a bare place or facility name
+          with no coordinates stays unresolved until it is geolocated. How names become entities:{" "}
+          <Link href="/entities/resolution-guide" className="text-primary hover:underline">
+            resolution guide
+          </Link>
+          .
+        </p>
+      </DocsIntro>
       {ontology.isPending ? (
         <PageLoading label="Loading the ontology" />
       ) : ontology.isError ? (
@@ -25,6 +47,6 @@ export default function OntologyPage() {
       ) : (
         <OntologyReference ontology={ontology.data} />
       )}
-    </div>
+    </>
   );
 }

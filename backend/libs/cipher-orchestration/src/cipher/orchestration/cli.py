@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from loguru import logger
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import text
 
 from cipher.datastores.elasticsearch.projections import PROJECTIONS
@@ -38,6 +38,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
+from cipher.datastores.postgres.repositories.enrichment import filetype_scope
 from cipher.datastores.postgres.repositories.search_record import PostgresSearchRecordRepository
 from cipher.datastores.postgres.vector_indexes import sync_vector_indexes
 from cipher.datastores.registry import REPOSITORIES, Backend, Support, method_support, support
@@ -127,7 +128,7 @@ from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN, GraphMetricsKey, GraphProjection
 from cipher.schemas.graph.entity_resolution import EntityResolutionConfig
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
-from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType
+from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType, FiletypeSelection
 from cipher.schemas.ingestion.estimation import (
     ESTIMATE_ORDER,
     RunDevice,
@@ -178,6 +179,61 @@ def _run_llm_pass(coroutine) -> None:
     except RunStoppedError as exc:
         logger.error(str(exc))
         raise typer.Exit(code=1) from exc
+
+
+ExcludeFiletypeGroupOption = Annotated[
+    list[str] | None, typer.Option(help="Filetype group to leave out of the groups read, repeatable")
+]
+FiletypeOption = Annotated[
+    list[str] | None,
+    typer.Option(help="Also read this filetype from a group that isn't read, repeatable (e.g. markdown)"),
+]
+ExcludeFiletypeOption = Annotated[
+    list[str] | None, typer.Option(help="Skip this filetype within the groups read, repeatable (e.g. json)")
+]
+
+
+def _filetype_selection(
+    enrichment_type: EnrichmentType,
+    *,
+    filetype_group: list[str] | None,
+    exclude_filetype_group: list[str] | None,
+    filetype: list[str] | None,
+    exclude_filetype: list[str] | None,
+) -> FiletypeSelection:
+    """The files a text step reads, from its options; conflicting options are a usage error."""
+    try:
+        return FiletypeSelection.from_options(
+            defaults=DEFAULT_FILETYPE_GROUPS[enrichment_type],
+            filetype_groups=filetype_group or (),
+            exclude_filetype_groups=exclude_filetype_group or (),
+            filetypes=filetype or (),
+            exclude_filetypes=exclude_filetype or (),
+        )
+    except ValidationError as exc:
+        raise typer.BadParameter(
+            "; ".join(error["msg"].removeprefix("Value error, ") for error in exc.errors())
+        ) from exc
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+async def _scope_filetypes(
+    session, dataset_id: str, enrichment_type: EnrichmentType, selection: FiletypeSelection
+) -> list[str]:
+    """Check `selection` against the dataset's files and narrow this run's `enrichment_type` work to it.
+
+    Returns:
+        The filetype groups to read: the selected ones, then those of single filetypes.
+    """
+    group_of = await PostgresFileRepository(session=session).filetype_group_map(dataset_id=dataset_id)
+    try:
+        if unknown := selection.check(group_of):
+            logger.warning(f"No {', '.join(unknown)} files in this dataset")
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    filetype_scope.set((enrichment_type, selection))
+    return selection.groups_to_read(group_of)
 
 
 MinImageSideOption = Annotated[
@@ -812,6 +868,9 @@ def extract_text_cmd(
             help="Filetype group to process, repeatable (default: document, email). Add `table` to include spreadsheets"
         ),
     ] = None,
+    exclude_filetype_group: ExcludeFiletypeGroupOption = None,
+    filetype: FiletypeOption = None,
+    exclude_filetype: ExcludeFiletypeOption = None,
     archives: Annotated[
         bool,
         typer.Option(help="Unpack archives first, and again for any found in emails (extract-archives defaults)"),
@@ -842,11 +901,18 @@ def extract_text_cmd(
     if ocr_backend == OcrBackend.EASYOCR and ocr_model_dir is None:
         logger.warning("No --ocr-model-dir / EASYOCR_MODEL_DIR -- EasyOCR will try to download its weights")
 
-    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TEXT_EXTRACTION])
+    selection = _filetype_selection(
+        EnrichmentType.TEXT_EXTRACTION,
+        filetype_group=filetype_group,
+        exclude_filetype_group=exclude_filetype_group,
+        filetype=filetype,
+        exclude_filetype=exclude_filetype,
+    )
 
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            groups = await _scope_filetypes(session, resolved_id, EnrichmentType.TEXT_EXTRACTION, selection)
             async with record_run(
                 enrichment_type=EnrichmentType.TEXT_EXTRACTION,
                 dataset_id=resolved_id,
@@ -856,7 +922,7 @@ def extract_text_cmd(
                     "chunker": chunker.value,
                     "chunk_size": chunk_size,
                     "ocr_backend": ocr_backend.value,
-                    "filetype_groups": groups,
+                    **selection.model_dump(),
                 },
             ) as run:
                 email_count = 0
@@ -1058,6 +1124,9 @@ def embed_text_cmd(
             help="Filetype group to process, repeatable (default: document, email, image). Add `table` to include spreadsheets"
         ),
     ] = None,
+    exclude_filetype_group: ExcludeFiletypeGroupOption = None,
+    filetype: FiletypeOption = None,
+    exclude_filetype: ExcludeFiletypeOption = None,
 ):
     """Chunk (if needed) and embed a dataset's extracted text into the chunk store (`chunk_retrieval`).
 
@@ -1069,18 +1138,25 @@ def embed_text_cmd(
     ensure_stage_env("text-embedding")
     from clir.models.pytorch import TextEmbeddingPytorchModel
 
-    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TEXT_EMBEDDING])
+    selection = _filetype_selection(
+        EnrichmentType.TEXT_EMBEDDING,
+        filetype_group=filetype_group,
+        exclude_filetype_group=exclude_filetype_group,
+        filetype=filetype,
+        exclude_filetype=exclude_filetype,
+    )
 
     async def _run():
         model = TextEmbeddingPytorchModel(model_dir=model_dir, device=device)
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            groups = await _scope_filetypes(session, resolved_id, EnrichmentType.TEXT_EMBEDDING, selection)
             async with record_run(
                 enrichment_type=EnrichmentType.TEXT_EMBEDDING,
                 dataset_id=resolved_id,
                 device=device.value,
                 unit=WorkUnit.FILE,
-                params={"chunk_size": chunk_size, "max_pages": max_pages, "filetype_groups": groups},
+                params={"chunk_size": chunk_size, "max_pages": max_pages, **selection.model_dump()},
             ) as run:
                 run.units = await embed_text_workflow(
                     filetype_groups=groups,
@@ -1111,6 +1187,9 @@ def extract_selectors_cmd(
             help="Filetype group to process, repeatable (default: document, email, image). Add `table` to include spreadsheets"
         ),
     ] = None,
+    exclude_filetype_group: ExcludeFiletypeGroupOption = None,
+    filetype: FiletypeOption = None,
+    exclude_filetype: ExcludeFiletypeOption = None,
     rescan: Annotated[
         bool, typer.Option(help="Revisit already-processed files and add only the body spans they're missing")
     ] = False,
@@ -1125,16 +1204,24 @@ def extract_selectors_cmd(
     `extract-text` first -- this reads persisted `ExtractedText`, it does not
     parse source files.
     """
-    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.SELECTOR_EXTRACTION])
+    selection = _filetype_selection(
+        EnrichmentType.SELECTOR_EXTRACTION,
+        filetype_group=filetype_group,
+        exclude_filetype_group=exclude_filetype_group,
+        filetype=filetype,
+        exclude_filetype=exclude_filetype,
+    )
 
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            groups = await _scope_filetypes(session, resolved_id, EnrichmentType.SELECTOR_EXTRACTION, selection)
             async with record_run(
                 enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
                 unit=WorkUnit.FILE,
+                params=selection.model_dump(),
             ) as run:
                 run.units = await extract_selectors_workflow(
                     filetype_groups=groups, session=session, dataset_id=resolved_id, rescan=rescan
@@ -1668,6 +1755,9 @@ def extract_entities_cmd(
             help="Filetype group to process, repeatable (default: document, email, image). Add `table` to include spreadsheets"
         ),
     ] = None,
+    exclude_filetype_group: ExcludeFiletypeGroupOption = None,
+    filetype: FiletypeOption = None,
+    exclude_filetype: ExcludeFiletypeOption = None,
     rescan: Annotated[
         bool,
         typer.Option(
@@ -1696,17 +1786,24 @@ def extract_entities_cmd(
     if device is None:
         device = settings.nerd_model_device if extractor == "nerd" else settings.gliner_model_device
 
-    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.ENTITY_EXTRACTION])
+    selection = _filetype_selection(
+        EnrichmentType.ENTITY_EXTRACTION,
+        filetype_group=filetype_group,
+        exclude_filetype_group=exclude_filetype_group,
+        filetype=filetype,
+        exclude_filetype=exclude_filetype,
+    )
 
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            groups = await _scope_filetypes(session, resolved_id, EnrichmentType.ENTITY_EXTRACTION, selection)
             async with record_run(
                 enrichment_type=EnrichmentType.ENTITY_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
                 unit=WorkUnit.LLM_FILE if extractor == "llm" else WorkUnit.FILE,
-                params={"extractor": extractor, "filetype_groups": groups},
+                params={"extractor": extractor, **selection.model_dump()},
             ) as run:
                 run.units = await extract_entities_workflow(
                     filetype_groups=groups,
@@ -2596,8 +2693,13 @@ def summarize_cmd(
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
     filetype_group: Annotated[
         list[str] | None,
-        typer.Option(help="Filetype group to summarize, repeatable (default: document, email, image, table)"),
+        typer.Option(
+            help="Filetype group to summarize, repeatable (default: document, email, image, table, code). Images are read by the model itself"
+        ),
     ] = None,
+    exclude_filetype_group: ExcludeFiletypeGroupOption = None,
+    filetype: FiletypeOption = None,
+    exclude_filetype: ExcludeFiletypeOption = None,
     concurrency: Annotated[int, typer.Option(help="Concurrent LLM calls")] = 8,
     limit: Annotated[int | None, typer.Option(help="Only summarize this many files (a trial slice)")] = None,
     language: Annotated[str, typer.Option(help="Language the summaries are written in")] = "English",
@@ -2609,17 +2711,24 @@ def summarize_cmd(
     their sample rows + column mapping (run `cipher map-tables` first). One file at a time: the file
     viewer's Summarize button.
     """
-    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TEXT_SUMMARIZATION])
+    selection = _filetype_selection(
+        EnrichmentType.TEXT_SUMMARIZATION,
+        filetype_group=filetype_group,
+        exclude_filetype_group=exclude_filetype_group,
+        filetype=filetype,
+        exclude_filetype=exclude_filetype,
+    )
 
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            groups = await _scope_filetypes(session, resolved_id, EnrichmentType.TEXT_SUMMARIZATION, selection)
             async with record_run(
                 enrichment_type=EnrichmentType.TEXT_SUMMARIZATION,
                 dataset_id=resolved_id,
                 device="na",
                 unit=WorkUnit.LLM_FILE,
-                params={"filetype_groups": groups, "language": language, "model": model},
+                params={**selection.model_dump(), "language": language, "model": model},
             ) as run:
                 counts = await summarize_workflow(
                     session,
@@ -2644,6 +2753,9 @@ def detect_language_cmd(
         list[str] | None,
         typer.Option(help="Filetype group to read, repeatable (default: document, email, image)"),
     ] = None,
+    exclude_filetype_group: ExcludeFiletypeGroupOption = None,
+    filetype: FiletypeOption = None,
+    exclude_filetype: ExcludeFiletypeOption = None,
     redetect: Annotated[bool, typer.Option(help="Also re-detect chunks that already have a language")] = False,
     detector: Annotated[
         LanguageDetector | None,
@@ -2656,17 +2768,24 @@ def detect_language_cmd(
         "language-detection", *(["language-detection-lingua"] if detector == LanguageDetector.LINGUA else [])
     )
 
-    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.LANGUAGE_DETECTION])
+    selection = _filetype_selection(
+        EnrichmentType.LANGUAGE_DETECTION,
+        filetype_group=filetype_group,
+        exclude_filetype_group=exclude_filetype_group,
+        filetype=filetype,
+        exclude_filetype=exclude_filetype,
+    )
 
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            groups = await _scope_filetypes(session, resolved_id, EnrichmentType.LANGUAGE_DETECTION, selection)
             async with record_run(
                 enrichment_type=EnrichmentType.LANGUAGE_DETECTION,
                 dataset_id=resolved_id,
                 device="na",
                 unit=WorkUnit.FILE,
-                params={"filetype_groups": groups, "redetect": redetect, "detector": detector},
+                params={**selection.model_dump(), "redetect": redetect, "detector": detector},
             ) as run:
                 counts = await detect_language_workflow(
                     session, resolved_id, filetype_groups=groups, redetect=redetect, detector=detector
@@ -2685,6 +2804,9 @@ def translate_cmd(
         list[str] | None,
         typer.Option(help="Filetype group to translate, repeatable (default: document, email, image)"),
     ] = None,
+    exclude_filetype_group: ExcludeFiletypeGroupOption = None,
+    filetype: FiletypeOption = None,
+    exclude_filetype: ExcludeFiletypeOption = None,
     concurrency: Annotated[int, typer.Option(help="Segments sent to the translation model at once")] = 64,
     limit: Annotated[int | None, typer.Option(help="Only translate this many files (a trial slice)")] = None,
     all_pages: Annotated[
@@ -2710,18 +2832,25 @@ def translate_cmd(
 
     from cipher.orchestration.translate import translate_workflow
 
-    groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TRANSLATION])
+    selection = _filetype_selection(
+        EnrichmentType.TRANSLATION,
+        filetype_group=filetype_group,
+        exclude_filetype_group=exclude_filetype_group,
+        filetype=filetype,
+        exclude_filetype=exclude_filetype,
+    )
     is_local = Settings().llm_for(get_pack(TRANSLATE).llm).provider == LLMProvider.LOCAL
 
     async def _run():
         async with get_session_context() as session, serving("translate") if is_local else nullcontext():
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            groups = await _scope_filetypes(session, resolved_id, EnrichmentType.TRANSLATION, selection)
             async with record_run(
                 enrichment_type=EnrichmentType.TRANSLATION,
                 dataset_id=resolved_id,
                 device="na",
                 unit=WorkUnit.LLM_FILE,
-                params={"filetype_groups": groups, "concurrency": concurrency, "all_pages": all_pages},
+                params={**selection.model_dump(), "concurrency": concurrency, "all_pages": all_pages},
             ) as run:
                 counts = await translate_workflow(
                     session,

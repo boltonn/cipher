@@ -29,6 +29,8 @@ export interface FileRecord {
   compression?: CompressionInfo | null;
   /** Reading it needs a password: a password-protected file, or an archive holding encrypted members. */
   isEncrypted?: boolean;
+  /** Its extracted text, shared by every copy; null when it has none (photos, code, archives). */
+  textId?: string | null;
 }
 
 export type Compression = "gzip" | "bzip2" | "xz" | "zstd" | "lz4";
@@ -45,10 +47,11 @@ export interface CompressionInfo {
   dateModified: string | null;
 }
 
-/** A file's AI summary: its text's summary chunk, shared by every file holding the text. */
+/** A file's AI summary: the summary chunk of its text, else of its bytes; shared by every copy. */
 export interface FileSummary {
   chunkId: string;
-  textId: string;
+  textId: string | null;
+  sha256: string | null;
   text: string;
   generatedBy: string | null;
   dateCreated: string;

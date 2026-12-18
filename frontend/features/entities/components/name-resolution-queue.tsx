@@ -1,6 +1,7 @@
 "use client";
 
 import { Pagination } from "@/components/pagination";
+import { FooterSlotPortal, PagedFooter } from "@/components/page-footer-bar";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
@@ -230,7 +231,7 @@ export function NameResolutionQueue({
 
   return (
     <TooltipProvider delayDuration={150}>
-      <div className="space-y-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
         <p className="text-[11px] leading-relaxed text-muted-foreground">
           Each card is a <b>name group</b> — every unresolved mention of one name. Decide which <b>entity</b> it refers
           to: <b>Accept</b> or <b>Reject</b> a suggested entity, <b>link it to an existing entity</b>,{" "}
@@ -333,66 +334,71 @@ export function NameResolutionQueue({
           )}
         </FilterBar>
 
-        {isPending ? (
-          <div className="flex items-center gap-2 py-10 text-xs text-muted-foreground">
-            <Loader2 size={14} className="animate-spin" /> Loading names…
-          </div>
-        ) : groups.length === 0 ? (
-          <div className="py-10 text-center text-xs italic text-muted-foreground">
-            {focus && !q && list === "open" && !suggestedOnly ? (
-              <>
-                Nothing left to resolve for {focus.name}.{" "}
-                <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={onClearFocus}>
-                  Show all names
-                </Button>
-              </>
-            ) : ambiguous && !q && !suggestedOnly ? (
-              "No names are set aside as ambiguous."
-            ) : q || suggestedOnly || focus || minMentions > 1 || filters.source !== "any" ? (
-              "No names match."
-            ) : (
-              "Nothing to resolve — every name is resolved."
-            )}
-          </div>
-        ) : (
-          <>
-            {!ambiguous && (
-              <SelectionBar
-                groups={groups}
-                selected={selected}
-                onSelectAll={(checked) =>
-                  setSelected(checked ? new Map(groups.map((g) => [groupKey(g), g])) : new Map())
-                }
-                onDone={clearSelection}
-              />
-            )}
-            <ul className="space-y-2">
-              {groups.map((g) => (
-                <NameGroupCard
-                  key={groupKey(g)}
-                  group={g}
-                  isAmbiguous={ambiguous}
-                  isOpen={(openKey ?? groupKey(groups[0])) === groupKey(g)}
-                  onToggle={(open) => setOpenKey(open ? groupKey(g) : "")}
-                  showDataset={datasetIds.length > 1}
-                  onDecided={onLastDecided}
-                  isSelected={selected.has(groupKey(g))}
-                  onSelect={(checked) => toggle(g, checked)}
+        {/* cards vary in height (a suggestion, an open file list), so the page size stays fixed and the list scrolls */}
+        <div className="mb-6 min-h-0 flex-1 overflow-y-auto">
+          {isPending ? (
+            <div className="flex items-center gap-2 py-10 text-xs text-muted-foreground">
+              <Loader2 size={14} className="animate-spin" /> Loading names…
+            </div>
+          ) : groups.length === 0 ? (
+            <div className="py-10 text-center text-xs italic text-muted-foreground">
+              {focus && !q && list === "open" && !suggestedOnly ? (
+                <>
+                  Nothing left to resolve for {focus.name}.{" "}
+                  <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={onClearFocus}>
+                    Show all names
+                  </Button>
+                </>
+              ) : ambiguous && !q && !suggestedOnly ? (
+                "No names are set aside as ambiguous."
+              ) : q || suggestedOnly || focus || minMentions > 1 || filters.source !== "any" ? (
+                "No names match."
+              ) : (
+                "Nothing to resolve — every name is resolved."
+              )}
+            </div>
+          ) : (
+            <>
+              {!ambiguous && (
+                <SelectionBar
+                  groups={groups}
+                  selected={selected}
+                  onSelectAll={(checked) =>
+                    setSelected(checked ? new Map(groups.map((g) => [groupKey(g), g])) : new Map())
+                  }
+                  onDone={clearSelection}
                 />
-              ))}
-            </ul>
-            <Pagination
-              currentPage={page}
-              totalItems={total}
-              itemsPerPage={PAGE_SIZE}
-              onPageChange={(next) => {
-                setPage(next);
-                clearSelection();
-              }}
-              isLoading={isFetching}
-            />
-          </>
-        )}
+              )}
+              <ul className="space-y-2">
+                {groups.map((g) => (
+                  <NameGroupCard
+                    key={groupKey(g)}
+                    group={g}
+                    isAmbiguous={ambiguous}
+                    isOpen={(openKey ?? groupKey(groups[0])) === groupKey(g)}
+                    onToggle={(open) => setOpenKey(open ? groupKey(g) : "")}
+                    showDataset={datasetIds.length > 1}
+                    onDecided={onLastDecided}
+                    isSelected={selected.has(groupKey(g))}
+                    onSelect={(checked) => toggle(g, checked)}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+        <FooterSlotPortal>
+          <PagedFooter
+            currentPage={page}
+            totalItems={total}
+            itemsPerPage={PAGE_SIZE}
+            onPageChange={(next) => {
+              setPage(next);
+              clearSelection();
+            }}
+            isLoading={isFetching}
+          />
+        </FooterSlotPortal>
       </div>
     </TooltipProvider>
   );

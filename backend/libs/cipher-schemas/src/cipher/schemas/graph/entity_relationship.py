@@ -44,9 +44,9 @@ class RelationshipCandidateMethod(StrEnum):
 class EntityRelationshipBase(BaseModel):
     """Base confirmed-edge schema."""
 
-    dataset_id: str | None = Field(
-        default=None,
-        description="Dataset the edge belongs to; None when it spans datasets (e.g. two person bridge nodes)",
+    dataset_ids: list[str] = Field(
+        default=[],
+        description="Every dataset or deck it belongs to; left empty on create, the datasets both ends share",
     )
     src_entity_id: str = Field(description="Entity the relationship starts from")
     dst_entity_id: str = Field(description="Entity it points to")

@@ -70,7 +70,7 @@ from elasticsearch import AsyncElasticsearch
 _ROWS = """
 SELECT e.*, NOT e.is_provisional AS is_canonical,
        s.selector_type, s.selector_subtype, s.normalized_value AS selector_value,
-       s.dataset_id AS selector_dataset_id, lower(coalesce(o.country, l.country)) AS country,
+       lower(coalesce(o.country, l.country)) AS country,
        p.date_of_birth
 FROM entity e
 LEFT JOIN selector s ON s.entity_id = e.id
@@ -132,7 +132,6 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                     dataset_ids=dataset_ids,
                     is_canonical=bool(row["is_canonical"]),
                     selector_value=row["selector_value"],
-                    selector_dataset_id=row["selector_dataset_id"],
                     country=row["country"],
                     date_of_birth=row["date_of_birth"].isoformat() if row["date_of_birth"] else None,
                     relationship_count=relationships.get(entity.id, 0),
@@ -397,7 +396,7 @@ class ElasticsearchEntityRepository(EntityRepository):
             aggs={
                 "by_type": {"terms": {"field": "entity_type", "size": 100}},
                 "selectors": {
-                    "filter": bool_query(filters=terms("search.selector_dataset_id", dataset_ids)),
+                    "filter": {"exists": {"field": "search.selector_value"}},
                     "aggs": {
                         "by_type": {"terms": {"field": "selector_type", "size": 100}},
                         "by_subtype": {"terms": {"field": "selector_subtype", "size": 200}},
@@ -458,20 +457,12 @@ class ElasticsearchEntityRepository(EntityRepository):
     async def search_by_selector(
         self, *, dataset_id: str | None, normalized_value: str, selector_type: SelectorType | None = None
     ) -> Entity | None:
-        filters = [{"term": {"search.selector_value": normalized_value}}, *term("selector_type", selector_type)]
-        should = []
-        if dataset_id is not None:
-            filters.append(
-                bool_query(
-                    should=[
-                        {"term": {"search.selector_dataset_id": dataset_id}},
-                        {"bool": {"must_not": {"exists": {"field": "search.selector_dataset_id"}}}},
-                    ],
-                    minimum_should_match=1,
-                )
-            )
-            should = [{"term": {"search.selector_dataset_id": {"value": dataset_id, "boost": 2}}}]
-        response = await self.client.search(index=self.index, query=bool_query(filters=filters, should=should), size=1)
+        filters = [
+            {"term": {"search.selector_value": normalized_value}},
+            *term("selector_type", selector_type),
+            *term("search.dataset_ids", dataset_id),
+        ]
+        response = await self.client.search(index=self.index, query=bool_query(filters=filters), size=1)
         hits = response["hits"]["hits"]
         return from_source(hits[0]["_source"], Entity) if hits else None
 

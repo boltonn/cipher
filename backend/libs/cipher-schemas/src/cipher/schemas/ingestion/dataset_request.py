@@ -10,14 +10,14 @@ one of these into a GitHub issue; admins then run it (`cipher worker` plans,
 
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.content.extraction import OcrEngine
 from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
-from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType
+from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType, FiletypeSelection
 from cipher.schemas.ingestion.file import ArchiveSandbox
 
 
@@ -33,6 +33,32 @@ class _AnalyticParams(BaseModel):
 
 def _groups_field(enrichment_type: EnrichmentType, description: str):
     return Field(default_factory=lambda: list(DEFAULT_FILETYPE_GROUPS[enrichment_type]), description=description)
+
+
+class TextStepParams(_AnalyticParams):
+    """A text step's params: the files it reads (`FiletypeSelection`); each step sets its default groups."""
+
+    filetype_groups: list[str]
+    filetypes: list[str] = Field(
+        default=[], description="Also read these filetypes from groups that aren't read (e.g. markdown)"
+    )
+    exclude_filetypes: list[str] = Field(
+        default=[], description="Skip these filetypes within the groups read (e.g. json)"
+    )
+
+    def selection(self) -> FiletypeSelection:
+        """The files this step reads."""
+        try:
+            return FiletypeSelection(
+                filetype_groups=self.filetype_groups, filetypes=self.filetypes, exclude_filetypes=self.exclude_filetypes
+            )
+        except ValidationError as exc:
+            raise ValueError("; ".join(error["msg"].removeprefix("Value error, ") for error in exc.errors())) from exc
+
+    @model_validator(mode="after")
+    def _consistent_files(self) -> "TextStepParams":
+        self.selection()
+        return self
 
 
 class ArchiveExtractionParams(_AnalyticParams):
@@ -56,7 +82,7 @@ class ArchiveExtractionParams(_AnalyticParams):
     )
 
 
-class TextExtractionParams(_AnalyticParams):
+class TextExtractionParams(TextStepParams):
     """`cipher extract-text`."""
 
     chunker: Literal["kreuzberg", "clir"] = Field(
@@ -94,7 +120,7 @@ class OcrParams(_AnalyticParams):
     figures: bool = Field(False, description="jina only: also locate and caption figures")
 
 
-class TextEmbeddingParams(_AnalyticParams):
+class TextEmbeddingParams(TextStepParams):
     """`cipher embed-text`."""
 
     chunk_size: int = Field(
@@ -161,7 +187,7 @@ class FaceClusteringParams(_AnalyticParams):
     no_merge: bool = Field(False, description="Always create a fresh person rather than merging into a nearby one")
 
 
-class SelectorExtractionParams(_AnalyticParams):
+class SelectorExtractionParams(TextStepParams):
     """`cipher extract-selectors`."""
 
     filetype_groups: list[str] = _groups_field(
@@ -169,7 +195,7 @@ class SelectorExtractionParams(_AnalyticParams):
     )
 
 
-class EntityExtractionParams(_AnalyticParams):
+class EntityExtractionParams(TextStepParams):
     """`cipher extract-entities`."""
 
     extractor: Literal["nerd", "gliner", "llm"] = Field("nerd", description="NER engine")
@@ -207,7 +233,7 @@ class TableExtractionParams(_AnalyticParams):
     )
 
 
-class SummarizationParams(_AnalyticParams):
+class SummarizationParams(TextStepParams):
     """`cipher summarize`."""
 
     filetype_groups: list[str] = _groups_field(EnrichmentType.TEXT_SUMMARIZATION, "Filetype groups to summarize")
@@ -215,7 +241,7 @@ class SummarizationParams(_AnalyticParams):
     concurrency: int = Field(8, ge=1, le=64, description="LLM calls in flight at once")
 
 
-class LanguageDetectionParams(_AnalyticParams):
+class LanguageDetectionParams(TextStepParams):
     """`cipher detect-language`."""
 
     filetype_groups: list[str] = _groups_field(EnrichmentType.LANGUAGE_DETECTION, "Filetype groups to detect")
@@ -226,7 +252,7 @@ class LanguageDetectionParams(_AnalyticParams):
     )
 
 
-class TranslationParams(_AnalyticParams):
+class TranslationParams(TextStepParams):
     """`cipher translate`: non-English text into English."""
 
     filetype_groups: list[str] = _groups_field(EnrichmentType.TRANSLATION, "Filetype groups to translate")

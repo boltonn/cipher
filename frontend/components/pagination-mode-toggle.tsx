@@ -1,10 +1,10 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { cn } from "@/lib/utils";
 import { PaginationModeType } from "@/types/common";
-import { Infinity as InfinityIcon, Zap } from "lucide-react";
+import { BookOpen, Infinity as InfinityIcon } from "lucide-react";
 
 interface PaginationModeToggleProps {
   mode: PaginationModeType;
@@ -14,7 +14,12 @@ interface PaginationModeToggleProps {
   className?: string;
 }
 
-/** Icon-only infinite-scroll/paginated toggle, shared across list/gallery pages. */
+const MODES = [
+  { mode: "infinite", label: "Infinite scroll", Icon: InfinityIcon },
+  { mode: "normal", label: "Pages", Icon: BookOpen },
+] as const;
+
+/** Infinite scroll / pages switch for list and gallery pages, styled like the card / table view switch. */
 export function PaginationModeToggle({
   mode,
   onToggle,
@@ -22,23 +27,26 @@ export function PaginationModeToggle({
   className,
 }: PaginationModeToggleProps) {
   return (
-    <TooltipProvider>
-      <Tooltip delayDuration={200}>
-        <TooltipTrigger asChild>
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={onToggle}
-            aria-label={mode === "infinite" ? "Switch to paginated mode" : "Switch to infinite scroll mode"}
-            className={cn("h-8 w-8 border-border/50 bg-muted/40 text-muted-foreground", accentClassName, className)}
-          >
-            {mode === "infinite" ? <InfinityIcon size={16} /> : <Zap size={16} />}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="text-[11px] font-bold uppercase tracking-wide">
-          {mode === "infinite" ? "Infinite scroll" : "Paginated"}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <ButtonGroup className={className}>
+      {MODES.map(({ mode: option, label, Icon }) => (
+        <Button
+          key={option}
+          variant="outline"
+          size="icon"
+          onClick={() => mode !== option && onToggle()}
+          aria-label={label}
+          title={label}
+          aria-pressed={mode === option}
+          className={cn(
+            "h-9 w-9 border-border bg-muted/40",
+            mode === option
+              ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
+              : cn("text-muted-foreground", accentClassName)
+          )}
+        >
+          <Icon size={14} />
+        </Button>
+      ))}
+    </ButtonGroup>
   );
 }

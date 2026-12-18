@@ -117,8 +117,14 @@ its repository: the only code that shapes its documents. It runs in two places:
   `--rebuild` (new index, then alias swap), `--reconcile` (delete documents whose rows are gone; also
   automatic when an index holds more documents than Postgres has rows).
 - **After every API write**, when any repository is on Elasticsearch: the request session records the
-  tables it touched and the indices fed by them catch up with `refresh=wait_for` before the response, so
-  the next request sees the change. Access grants and revokes go the same way. This runs unrestricted, as
+  tables it touched (ORM writes, and the tables named in raw `INSERT INTO` / `UPDATE` / `DELETE FROM` SQL)
+  and the indices fed by them catch up with `refresh=wait_for` before the response, so the next request
+  sees the change. Deleted rows are captured by Postgres (`postgres/deletions.py`, migration
+  `0116_capture_deleted_rows`): a row trigger on every table an index is built from records the document
+  key in a temporary table, only when the transaction sets `cipher.capture_deletes` (the projecting session
+  does), so raw SQL, trigger-function and `ON DELETE CASCADE` deletes all remove their documents. Over
+  10,000 deleted rows of one table reconcile that index instead. Derived indices (emails, name groups,
+  signatures) still drop stale documents on the next `cipher sync-search`. Access grants and revokes go the same way. This runs unrestricted, as
   the sync does: documents are built from every row, not the writer's view.
 
 Pipeline writes appear after the next `cipher sync-search`. Membership changes made outside the API (an

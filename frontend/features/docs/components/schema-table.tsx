@@ -125,9 +125,24 @@ function FieldRow({ field, depth }: { field: SchemaField; depth: number }) {
 }
 
 /** Read-only field table: key, type and description per field; objects, arrays and enums expand in place. */
-export function SchemaTable({ fields, depth = 0 }: { fields: SchemaField[]; depth?: number }) {
+export function SchemaTable({
+  fields,
+  depth = 0,
+  scrollsBody = false,
+}: {
+  fields: SchemaField[];
+  depth?: number;
+  /** Fill the parent's height: the header row stays, the rows scroll under it. */
+  scrollsBody?: boolean;
+}) {
   return (
-    <div className={cn("overflow-hidden rounded-md border border-border", depth === 0 && "rounded-lg")}>
+    <div
+      className={cn(
+        "overflow-hidden rounded-md border border-border",
+        depth === 0 && "rounded-lg",
+        scrollsBody && "flex min-h-0 flex-col"
+      )}
+    >
       <div
         className={cn(
           GRID,
@@ -138,9 +153,11 @@ export function SchemaTable({ fields, depth = 0 }: { fields: SchemaField[]; dept
         <span>Type</span>
         <span>Description</span>
       </div>
-      {fields.map((field) => (
-        <FieldRow key={field.key} field={field} depth={depth} />
-      ))}
+      <div className={cn(scrollsBody && "min-h-0 overflow-y-auto")}>
+        {fields.map((field) => (
+          <FieldRow key={field.key} field={field} depth={depth} />
+        ))}
+      </div>
     </div>
   );
 }

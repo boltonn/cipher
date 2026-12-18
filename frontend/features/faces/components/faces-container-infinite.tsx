@@ -3,7 +3,6 @@
 import { Button } from "@/components/ui/button";
 import { VirtualizedGrid } from "@/components/virtualized-grid";
 import { CreatePersonDialog } from "@/features/persons/components/create-person-dialog";
-import { ColumnBreakpoint } from "@/hooks/use-responsive-columns";
 import type { InfiniteData } from "@tanstack/react-query";
 import { Loader2, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,20 +18,6 @@ import type { GridSelection } from "@/hooks/use-grid-selection";
 import { useAssignFaces } from "../hooks/use-assign-face";
 import { useRejectFaces, useUnrejectFaces } from "../hooks/use-reject-faces";
 
-// Mirrors this grid's `grid-cols-*` breakpoints as plain numbers for virtualization.
-const FULL_WIDTH_COLUMNS: ColumnBreakpoint[] = [
-  { minWidth: 0, columns: 2 },
-  { minWidth: 640, columns: 3 },
-  { minWidth: 1024, columns: 4 },
-  { minWidth: 1280, columns: 5 },
-  { minWidth: 1536, columns: 6 },
-];
-const NARROW_COLUMNS: ColumnBreakpoint[] = [
-  { minWidth: 0, columns: 2 },
-  { minWidth: 640, columns: 3 },
-  { minWidth: 1280, columns: 4 },
-];
-
 interface FacesContainerInfiniteProps {
   data: InfiniteData<PaginatedFacesResponse | PaginatedFaceSimilarityResponse> | undefined;
   onSimilar: (id: string) => void;
@@ -41,6 +26,8 @@ interface FacesContainerInfiniteProps {
   fetchNextPage: () => void;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
+  /** Columns in the grid (the page works them out from its width). */
+  columns: number;
   isFullWidth?: boolean;
   onToggleFilters?: () => void;
 }
@@ -52,6 +39,7 @@ export function FacesContainerInfinite({
   fetchNextPage,
   hasNextPage,
   isFetchingNextPage,
+  columns,
   isFullWidth,
   onToggleFilters,
 }: FacesContainerInfiniteProps) {
@@ -186,12 +174,7 @@ export function FacesContainerInfinite({
 
   return (
     <div className="space-y-10">
-      <VirtualizedGrid
-        items={faces}
-        breakpoints={isFullWidth ? FULL_WIDTH_COLUMNS : NARROW_COLUMNS}
-        getKey={(face) => face.id}
-        renderItem={renderItem}
-      />
+      <VirtualizedGrid items={faces} columns={columns} getKey={(face) => face.id} renderItem={renderItem} />
 
       {selectedIndex !== null && faces[selectedIndex] && (
         <ImageViewerDialog

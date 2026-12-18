@@ -53,8 +53,8 @@ export interface EventDetails {
 
 export interface CipherEvent {
   id: string;
-  /** Optional scoping ingest; null for analyst-authored / cross-dataset events. */
-  datasetId: string | null;
+  /** Every dataset or deck it belongs to: a member of any one can see it. */
+  datasetIds: string[];
   fileId: string | null;
   eventType: EventType;
   title: string;

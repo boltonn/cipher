@@ -12,10 +12,12 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { allowedRelationships, takesRole } from "@/features/email-signatures/components/relationship-row";
+import { allowedRelationships } from "@/features/email-signatures/components/relationship-row";
+import { edgeRole } from "@/features/entities/lib/ontology-text";
 import { useCreateRelationship } from "@/features/email-signatures/hooks/use-email-signatures";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import type { Mention, OntologyRelationship, RelationshipType } from "@/features/entities/types";
+import { humanize } from "@/lib/utils";
 import { Loader2, Plus } from "lucide-react";
 import { useState } from "react";
 
@@ -91,6 +93,7 @@ export function AddRelationshipDialog({
   const types = allowedRelationships(relationships, src, dst);
   const spec = types.find((t) => t.relationshipType === draft.relationshipType);
   const ready = !!(src && dst && spec);
+  const roleSpec = edgeRole(spec, dst?.entityType);
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
@@ -111,7 +114,7 @@ export function AddRelationshipDialog({
               srcMentionId: src.id,
               dstMentionId: dst.id,
               relationshipType: spec.relationshipType,
-              attributes: takesRole(spec) && draft.role.trim() ? { role: draft.role.trim() } : {},
+              attributes: roleSpec && draft.role.trim() ? { role: draft.role.trim() } : {},
             });
           }}
         >
@@ -153,15 +156,30 @@ export function AddRelationshipDialog({
             exclude={draft.srcMentionId}
             onChange={(dstMentionId) => setDraft((d) => ({ ...d, dstMentionId }))}
           />
-          {takesRole(spec) && (
+          {roleSpec && (
             <Field>
-              <FieldLabel className="text-xs">Role (optional)</FieldLabel>
-              <Input
-                value={draft.role}
-                onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value }))}
-                placeholder="Assistant Director, Recruitment Outreach"
-                className="h-9 text-xs"
-              />
+              <FieldLabel className="text-xs">{roleSpec.label} (optional)</FieldLabel>
+              {roleSpec.values.length === 0 ? (
+                <Input
+                  value={draft.role}
+                  onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value }))}
+                  placeholder="Assistant Director, Recruitment Outreach"
+                  className="h-9 text-xs"
+                />
+              ) : (
+                <Select value={draft.role || undefined} onValueChange={(role) => setDraft((d) => ({ ...d, role }))}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Optional" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {roleSpec.values.map((v) => (
+                      <SelectItem key={v} value={v} className="text-xs">
+                        {humanize(v)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </Field>
           )}
           <DialogFooter>

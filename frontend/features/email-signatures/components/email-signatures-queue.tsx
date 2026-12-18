@@ -2,7 +2,8 @@
 
 import { EmptyState } from "@/components/empty-state";
 import { PageError } from "@/components/page-loading";
-import { Pagination } from "@/components/pagination";
+import { FooterSlotPortal, PagedFooter } from "@/components/page-footer-bar";
+import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
@@ -26,23 +27,27 @@ const STATUSES: { value: boolean | undefined; label: string }[] = [
  * and how many proposed relationships are left. Each opens the email-signature workspace.
  */
 export function EmailSignaturesQueue({ datasetIds }: { datasetIds: string[] }) {
-  const [params, setParams] = useState<Omit<EmailSignatureSearchParameters, "datasetIds">>({
+  const [params, setParams] = useState<Omit<EmailSignatureSearchParameters, "datasetIds" | "page" | "limit">>({
     isPending: true,
-    page: 1,
-    limit: 25,
   });
-  const { data, isPending, isFetching, isError, refetch } = useEmailSignatures({
-    ...params,
-    datasetIds,
-  });
+  // 49px two-line rows under a 40px header
+  const [fitRef, fit] = useFitPage({ itemHeight: 49, reserved: 42 });
+  const [page, setPage] = usePageNumber(fit.pageSize);
+  const { data, isPending, isFetching, isError, refetch } = useEmailSignatures(
+    { ...params, datasetIds, page, limit: fit.pageSize ?? 0 },
+    fit.pageSize !== undefined
+  );
   const rows = data?.data ?? [];
   // by file id, not row index: reviewing an email drops it from "To review" and the rows shift
   const [openFileId, setOpenFileId] = useState<string | null>(null);
   const openIndex = rows.findIndex((r) => r.fileId === openFileId);
-  const update = (patch: Partial<typeof params>) => setParams((prev) => ({ ...prev, page: 1, ...patch }));
+  const update = (patch: Partial<typeof params>) => {
+    setParams((prev) => ({ ...prev, ...patch }));
+    setPage(1);
+  };
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <ButtonGroup>
           {STATUSES.map(({ value, label }) => (
@@ -75,24 +80,24 @@ export function EmailSignaturesQueue({ datasetIds }: { datasetIds: string[] }) {
         </div>
       </div>
 
-      {isError ? (
-        <PageError
-          title="Couldn’t load email signatures"
-          body="The request failed. This is usually temporary — try again."
-          onRetry={() => refetch()}
-        />
-      ) : !isPending && rows.length === 0 ? (
-        <EmptyState
-          icon={PenLine}
-          title={params.isPending ? "Nothing left to review" : "No email signatures"}
-          body={
-            params.query
-              ? "No email signature matches this search."
-              : "Email signatures appear here once `extract-signatures` has read the datasets’ emails."
-          }
-        />
-      ) : (
-        <>
+      <div ref={fitRef} className="mb-6 min-h-0 flex-1 overflow-y-auto">
+        {isError ? (
+          <PageError
+            title="Couldn’t load email signatures"
+            body="The request failed. This is usually temporary — try again."
+            onRetry={() => refetch()}
+          />
+        ) : !isPending && rows.length === 0 ? (
+          <EmptyState
+            icon={PenLine}
+            title={params.isPending ? "Nothing left to review" : "No email signatures"}
+            body={
+              params.query
+                ? "No email signature matches this search."
+                : "Email signatures appear here once `extract-signatures` has read the datasets’ emails."
+            }
+          />
+        ) : (
           <div className="overflow-hidden rounded-xl border border-border">
             <Table>
               <TableHeader>
@@ -143,15 +148,17 @@ export function EmailSignaturesQueue({ datasetIds }: { datasetIds: string[] }) {
               </TableBody>
             </Table>
           </div>
-          <Pagination
-            currentPage={params.page}
-            totalItems={data?.total ?? 0}
-            itemsPerPage={params.limit}
-            onPageChange={(page) => setParams((prev) => ({ ...prev, page }))}
-            isLoading={isFetching}
-          />
-        </>
-      )}
+        )}
+      </div>
+      <FooterSlotPortal>
+        <PagedFooter
+          currentPage={page}
+          totalItems={data?.total ?? 0}
+          itemsPerPage={fit.pageSize}
+          onPageChange={setPage}
+          isLoading={isFetching}
+        />
+      </FooterSlotPortal>
 
       <EmailSignatureDialog
         fileId={openFileId}

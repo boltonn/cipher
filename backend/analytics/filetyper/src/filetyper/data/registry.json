@@ -2692,6 +2692,14 @@
         "extensions": []
     },
     {
+        "name": "whl",
+        "group": "archive",
+        "mime_type": "application/x-wheel+zip",
+        "extensions": [
+            "whl"
+        ]
+    },
+    {
         "name": "wim",
         "group": "unknown",
         "mime_type": "application/x-ms-wim",

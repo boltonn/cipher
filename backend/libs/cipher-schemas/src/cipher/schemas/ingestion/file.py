@@ -232,7 +232,7 @@ class FiletypeCoverage(BaseModel):
 
     filetype_group: str
     file_count: int
-    searchable_count: int = Field(description="Files with extracted, chunked text")
+    searchable_count: int = Field(description="Files text search can reach: chunked text or an AI summary")
 
 
 class FilesTagRequest(BaseModel):

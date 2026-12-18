@@ -722,7 +722,7 @@ function LinkEditor({ event }: { event: EventWithLinks }) {
               value={pEntityId}
               valueName={pEntityName}
               entityTypes={["person", "organization"]}
-              datasetIds={event.datasetId ? [event.datasetId] : undefined}
+              datasetIds={event.datasetIds}
               placeholder="Link a person / org…"
               onSelect={(id, name) => {
                 setPEntityId(id);
@@ -781,7 +781,7 @@ function LinkEditor({ event }: { event: EventWithLinks }) {
               value={plLocId}
               valueName={plLocName}
               entityTypes={["location"]}
-              datasetIds={event.datasetId ? [event.datasetId] : undefined}
+              datasetIds={event.datasetIds}
               placeholder="Link a location…"
               onSelect={(id, name) => {
                 setPlLocId(id);

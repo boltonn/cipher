@@ -232,7 +232,7 @@ async def rekey_name_keys(
     if dry_run:
         query = select(func.count()).select_from(EntityTable).where(EntityTable.entity_type.in_(_KEYED_TYPES))
         if dataset_id is not None:
-            query = query.where(EntityTable.dataset_id == dataset_id)
+            query = query.where(EntityTable.dataset_ids.contains([dataset_id]))
         return {"entities_to_key": await session.scalar(query) or 0}
 
     if purge and dataset_id is None:
@@ -250,7 +250,7 @@ async def rekey_name_keys(
                 .limit(batch_size)
             )
             if dataset_id is not None:
-                query = query.where(EntityTable.dataset_id == dataset_id)
+                query = query.where(EntityTable.dataset_ids.contains([dataset_id]))
             rows = (await session.execute(query)).all()
             if not rows:
                 break
@@ -282,9 +282,10 @@ async def rekey_selectors(
     """Re-run pyselectors over each stored selector's raw value; refresh or re-key it."""
     query = select(SelectorTable, EntityTable.source).join(EntityTable, EntityTable.id == SelectorTable.entity_id)
     if dataset_id is not None:
-        query = query.where(SelectorTable.dataset_id == dataset_id)
+        query = query.where(SelectorTable.dataset_ids.contains([dataset_id]))
     rows = (await session.execute(query)).all()
-    by_value = {(s.dataset_id, s.selector_type, s.normalized_value): s.entity_id for s, _ in rows}
+    every_selector = select(SelectorTable.selector_type, SelectorTable.normalized_value, SelectorTable.entity_id)
+    by_value = {(t, v): entity_id for t, v, entity_id in (await session.execute(every_selector)).tuples()}
 
     counts = dict.fromkeys(("selectors", "refreshed", "renamed", "folded", "no_longer_valid"), 0)
     counts["selectors"] = len(rows)
@@ -319,7 +320,7 @@ async def rekey_selectors(
                     )
             continue
 
-        target = by_value.get((selector.dataset_id, selector.selector_type, value))
+        target = by_value.get((selector.selector_type, value))
         counts["folded" if target else "renamed"] += 1
         if dry_run:
             continue
@@ -337,7 +338,7 @@ async def rekey_selectors(
             await session.execute(
                 update(EntityTable).where(EntityTable.id == selector.entity_id).values(display_name_normalized=value)
             )
-            by_value[(selector.dataset_id, selector.selector_type, value)] = selector.entity_id
+            by_value[(selector.selector_type, value)] = selector.entity_id
 
     if not dry_run:
         await session.commit()

@@ -20,6 +20,10 @@ fastapi = [
 aws = [
     "s3fs>=2026.4.0",
 ]
+images = [
+    "pillow",
+    "pillow-heif",
+]
 
 [build-system]
 requires = [ "hatchling" ]

@@ -1,7 +1,7 @@
 """Column-typing detectors. Each scores every column against the field vocabulary, so any mix can be compared."""
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from pytabular.profile import ColumnSample
 
@@ -50,6 +50,7 @@ class Detector(Protocol):
         ...
 
 
+@runtime_checkable
 class ProposesEdges(Protocol):
     def edge_hints(self) -> list[EdgeHint]:
         """Edges proposed during the last `score` call."""

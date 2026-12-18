@@ -50,7 +50,10 @@ CHUNKS = IndexSpec(
         "headers": NOT_INDEXED,
         "metadata": NOT_INDEXED,
         **{name: KEYWORD for name in ("entity_ids", "entity_types", "selector_types", "selector_subtypes")},
-        **{name: KEYWORD for name in ("text_id", "dataset_ids", "filetype_groups", "filetypes", "tags")},
+        **{
+            name: KEYWORD
+            for name in ("text_id", "sha256", "content_key", "dataset_ids", "filetype_groups", "filetypes", "tags")
+        },
         **{name: KEYWORD for name in COPY_ARRAY_COLUMNS},
     },
 )
@@ -122,7 +125,6 @@ ENTITIES = IndexSpec(
                 "dataset_ids": KEYWORD,
                 "is_canonical": {"type": "boolean"},
                 "selector_value": KEYWORD,
-                "selector_dataset_id": KEYWORD,
                 "country": KEYWORD,
                 "date_of_birth": {"type": "date"},
                 "relationship_count": {"type": "integer"},

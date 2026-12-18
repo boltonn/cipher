@@ -185,6 +185,14 @@ def step_requirements(step_type: str, parameters: dict[str, Any]) -> StepRequire
     )
 
 
+# List params whose repeatable CLI option is singular (`filetype_groups` → `--filetype-group G --filetype-group H`).
+LIST_OPTIONS: dict[str, str] = {
+    "filetype_groups": "filetype_group",
+    "filetypes": "filetype",
+    "exclude_filetypes": "exclude_filetype",
+}
+
+
 def step_command(step_type: str, parameters: dict[str, Any], *, dataset_id: str) -> list[str]:
     """The `cipher` argv for a step, with only the options that differ from their defaults."""
     args = [STEP_COMMANDS[step_type]]
@@ -198,7 +206,7 @@ def step_command(step_type: str, parameters: dict[str, Any], *, dataset_id: str)
     for name, value in params.model_dump(exclude_none=True).items():
         if name == "uri" or value == defaults.get(name):
             continue
-        option = name.removesuffix("s") if name == "filetype_groups" else name
+        option = LIST_OPTIONS.get(name, name)
         flag = "--" + option.replace("_", "-")
         if isinstance(value, bool):
             args.append(flag if value else flag.replace("--", "--no-", 1))

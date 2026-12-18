@@ -9,10 +9,14 @@ generic `run` for a fully custom prompt.
 from __future__ import annotations
 
 import json
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
+from typing import Protocol, cast
 
 from loguru import logger
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionMessageParam
+from openai.types.shared_params import ResponseFormatJSONSchema
 from pydantic import BaseModel, ValidationError
 from pydantic_core import from_json
 
@@ -46,6 +50,7 @@ from pyprompt.schemas import (
     EntityExtraction,
     EntitySpan,
     EventExtraction,
+    LlmEvent,
     LlmEventOutput,
     LlmFileSummary,
     LlmIdentityDocument,
@@ -64,6 +69,7 @@ from pyprompt.translation import check, protect, strip_format_tags
 
 # Gemma 4 image budget for documents (vLLM `max_soft_tokens`, one of 70/140/280/560/1120).
 IMAGE_TOKENS = 1120
+SUMMARY_IMAGE_TOKENS = 560
 
 
 def _enum_or[T](default: T, value: str | None, enum_cls: type) -> T:
@@ -126,7 +132,7 @@ class PromptRunner:
         # so the model cannot emit a paraphrase we'd have to guess at downstream.
         output_model = build_entity_output_model(tuple(labels), tuple(relation_labels))
         raw = await self._structured(system=system, user=user, model_cls=output_model, model=model)
-        return _resolve_entity_spans(raw, clipped)
+        return _resolve_entity_spans(cast("_EntityOutput", raw), clipped)
 
     async def extract_events(
         self,
@@ -160,7 +166,7 @@ class PromptRunner:
         self,
         text: str,
         *,
-        tasks: set[str] | list[str] = ("entities", "events"),
+        tasks: Collection[str] = ("entities", "events"),
         labels: list[str] | None = None,
         relation_labels: list[str] | None = None,
         reference_date: str | None = None,
@@ -190,7 +196,9 @@ class PromptRunner:
         # Entity/relation `label` fields are enum-locked to the ontology vocabulary
         # (same as `extract_entities`); `events` stays permissive and is coerced.
         output_model = build_combined_output_model(tuple(labels), tuple(relation_labels))
-        raw = await self._structured(system=system, user=user, model_cls=output_model, model=model)
+        raw = cast(
+            "_CombinedOutput", await self._structured(system=system, user=user, model_cls=output_model, model=model)
+        )
 
         entities = _resolve_entity_spans(raw, clipped) if "entities" in task_set else EntityExtraction()
         events = (
@@ -284,16 +292,36 @@ class PromptRunner:
         return self._model
 
     async def summarize(
-        self, content: str, *, title: str, filetype: str, language: str = "English", model: str | None = None
+        self,
+        content: str,
+        *,
+        title: str,
+        filetype: str,
+        image_url: str | None = None,
+        language: str = "English",
+        model: str | None = None,
     ) -> LlmFileSummary:
-        """A 2-4 sentence summary of one file's content (text, OCR text, or a table preview)."""
+        """A 2-4 sentence summary of one file: its text, a table preview, or an image (`image_url`) with any OCR text.
+
+        A local Gemma 4 sees an image at a mid budget (560 tokens, vs 280 by default), enough for signs and screens.
+        """
         limit = self._settings.max_input_chars
         clipped = content if len(content) <= limit else content[:limit] + "\n[... truncated]"
-        system, user = (
-            get_pack(SUMMARIZE).load().render(content=clipped, title=title, filetype=filetype, language=language)
+        pack = get_pack(SUMMARIZE)
+        system, user = pack.load().render(
+            content=clipped, title=title, filetype=filetype, language=language, has_image=image_url is not None
         )
+        is_local = self._settings.llm_for(pack.llm).provider == LLMProvider.LOCAL
         return await self._structured(
-            system=system, user=user, model_cls=LlmFileSummary, model=model, max_tokens=self._settings.max_event_tokens
+            system=system,
+            user=user,
+            model_cls=LlmFileSummary,
+            model=model,
+            max_tokens=self._settings.max_event_tokens,
+            image_url=image_url,
+            extra_body={"mm_processor_kwargs": {"max_soft_tokens": SUMMARY_IMAGE_TOKENS}}
+            if image_url and is_local
+            else None,
         )
 
     def _client_for(self, handle: str | None) -> tuple[AsyncOpenAI, str]:
@@ -413,10 +441,7 @@ class PromptRunner:
             )
             return {"text": completion.choices[0].message.content or ""}
 
-        response_format = {
-            "type": "json_schema",
-            "json_schema": {"name": "custom", "schema": json_schema, "strict": False},
-        }
+        response_format = _json_schema_format("custom", json_schema)
         completion = await self._client.chat.completions.create(
             model=model or self._model,
             messages=messages,
@@ -451,10 +476,7 @@ class PromptRunner:
         at the same place.
         """
         messages = _messages(system, user, image_url=image_url)
-        response_format = {
-            "type": "json_schema",
-            "json_schema": {"name": model_cls.__name__, "schema": model_cls.model_json_schema(), "strict": False},
-        }
+        response_format = _json_schema_format(model_cls.__name__, model_cls.model_json_schema())
         last_error = ""
         for attempt in range(self._settings.max_retries + 1):
             completion = await self._client.chat.completions.create(
@@ -549,19 +571,61 @@ def _verbatim_memberships(memberships: list[LlmMembership], source: str) -> list
     return list(kept.values())
 
 
-def _messages(system: str | None, user: str, *, image_url: str | None = None) -> list[dict]:
-    messages: list[dict] = []
+def _messages(system: str | None, user: str, *, image_url: str | None = None) -> list[ChatCompletionMessageParam]:
+    messages: list[ChatCompletionMessageParam] = []
     if system:
         messages.append({"role": "system", "content": system})
     if image_url:
-        content = [{"type": "image_url", "image_url": {"url": image_url}}, {"type": "text", "text": user}]
+        content: list[ChatCompletionContentPartParam] = [
+            {"type": "image_url", "image_url": {"url": image_url}},
+            {"type": "text", "text": user},
+        ]
         messages.append({"role": "user", "content": content})
     else:
         messages.append({"role": "user", "content": user})
     return messages
 
 
-def _resolve_entity_spans(raw: BaseModel, source: str) -> EntityExtraction:
+def _json_schema_format(name: str, schema: dict) -> ResponseFormatJSONSchema:
+    """A non-strict JSON Schema response format (strict mode makes every optional field required)."""
+    return {"type": "json_schema", "json_schema": {"name": name, "schema": schema, "strict": False}}
+
+
+class _EntityItem(Protocol):
+    @property
+    def surface_text(self) -> str: ...
+    @property
+    def label(self) -> str: ...
+
+
+class _RelationItem(Protocol):
+    @property
+    def label(self) -> str: ...
+    @property
+    def head_text(self) -> str: ...
+    @property
+    def tail_text(self) -> str: ...
+
+
+class _EntityOutput(Protocol):
+    """`LlmEntityOutput` or its enum-locked variant (`build_entity_output_model`): built at run time."""
+
+    @property
+    def entities(self) -> Sequence[_EntityItem]: ...
+    @property
+    def relations(self) -> Sequence[_RelationItem]: ...
+
+
+class _CombinedOutput(_EntityOutput, Protocol):
+    """The combined `extract` pack's output model (`build_combined_output_model`)."""
+
+    @property
+    def events(self) -> Sequence[LlmEvent]: ...
+    @property
+    def memberships(self) -> list[LlmMembership]: ...
+
+
+def _resolve_entity_spans(raw: _EntityOutput, source: str) -> EntityExtraction:
     """Turn offset-free model output into `EntitySpan` / `RelationSpan` grounded in `source`.
 
     Accepts either `LlmEntityOutput` or the enum-locked variant from
@@ -615,7 +679,8 @@ def _closest_pair(heads: list[int], tails: list[int]) -> tuple[int, int] | None:
     """
     if not heads or not tails:
         return None
-    return min(((h, t) for h in heads for t in tails if h != t), key=lambda p: abs(p[0] - p[1]), default=None)
+    pairs = [(h, t) for h in heads for t in tails if h != t]
+    return min(pairs, key=lambda pair: abs(pair[0] - pair[1])) if pairs else None
 
 
 _DETAIL_FIELDS: dict[EventType, tuple[type, tuple[str, ...]]] = {

@@ -2,7 +2,7 @@
 
 A selector is a strong typed identifier (phone, email, passport, IMEI, IBAN,
 handle, ...). `normalized_value` plus `selector_type` is the blocking key used
-during entity resolution and is unique within a dataset; `selector_subtype`
+during entity resolution and is unique: one selector per identifier, shared by every dataset it is in; `selector_subtype`
 (telegram, btc_address, ...) is descriptive and optional.
 """
 
@@ -18,10 +18,7 @@ class SelectorBase(BaseModel):
     """Base selector detail schema."""
 
     entity_id: str = Field(description="The entity node this detail belongs to")
-    dataset_id: str | None = Field(
-        default=None,
-        description="Dataset scope for uniqueness; null for analyst-attached selectors (external knowledge)",
-    )
+    dataset_ids: list[str] = Field(min_length=1, description="Every dataset it was seen in (its entity's datasets)")
     selector_type: SelectorType
     selector_subtype: SelectorSubtype | None = Field(
         default=None, description="Specific provider/network/scheme, e.g. telegram, btc_address"

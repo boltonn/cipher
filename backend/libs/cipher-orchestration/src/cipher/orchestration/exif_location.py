@@ -10,7 +10,7 @@ from cipher.schemas.graph.location import LocationCreate
 from cipher.schemas.graph.ontology import LocationSource
 
 
-def exif_location_create(meta: dict, *, file_id: str, dataset_id: str | None) -> LocationCreate | None:
+def exif_location_create(meta: dict, *, file_id: str, dataset_id: str) -> LocationCreate | None:
     """Build a location row from a photo's EXIF GPS, or None when it has no usable fix."""
     lat, lon = meta.get("gps_latitude"), meta.get("gps_longitude")
     if lat is None or lon is None:
@@ -24,7 +24,7 @@ def exif_location_create(meta: dict, *, file_id: str, dataset_id: str | None) ->
 
     return LocationCreate(
         file_id=file_id,
-        dataset_id=dataset_id,
+        dataset_ids=[dataset_id],
         latitude=lat,
         longitude=lon,
         altitude=meta.get("gps_altitude"),

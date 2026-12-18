@@ -24,12 +24,13 @@ from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.graph.ontology import LocationSource, SelectorType
 
+_DATASET_IDS = "Every dataset this belongs to: an observation's file's, a place's entity's"
+
 
 class LocationBase(BaseModel):
     """Base location schema."""
 
     file_id: str | None = Field(default=None, description="Source file this point was extracted from")
-    dataset_id: str | None = Field(default=None, description="Dataset the source belongs to")
 
     latitude: float | None = Field(
         default=None,
@@ -84,12 +85,18 @@ class LocationBase(BaseModel):
     )
 
 
-class LocationCreate(LocationBase):
-    """Location creation schema; `children` are written with it, in order (their `sequence` is their index)."""
+class LocationPart(LocationBase):
+    """A part of a location (a route's waypoint, an area); it takes its parent's provenance and datasets."""
 
-    children: list["LocationCreate"] = Field(
+    children: list["LocationPart"] = Field(
         default_factory=list, description="Parts of this location in order (a route's waypoints or areas)"
     )
+
+
+class LocationCreate(LocationPart):
+    """Location creation schema; `children` are written with it, in order (their `sequence` is their index)."""
+
+    dataset_ids: list[str] = Field(min_length=1, description=_DATASET_IDS)
 
 
 class LocationUpdate(BaseModel):
@@ -126,6 +133,7 @@ class Location(LocationBase):
     """Location model for API responses."""
 
     id: str = Field(description="Unique identifier")
+    dataset_ids: list[str] = Field(description=_DATASET_IDS)
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 

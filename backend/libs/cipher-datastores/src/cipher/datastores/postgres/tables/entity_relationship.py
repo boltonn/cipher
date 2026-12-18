@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String, Text, UniqueConstraint, literal_column
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,11 +16,6 @@ class EntityRelationshipTable(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
 
-    # NULL when the edge spans datasets -- e.g. family_of between two person
-    # bridge nodes, which are themselves dataset-agnostic.
-    dataset_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
-    )
     dataset_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list, server_default="{}")
     """Every dataset or deck this belongs to; a member of any one can see it (row-level security)."""
     src_entity_id: Mapped[str] = mapped_column(
@@ -61,3 +56,9 @@ class EntityRelationshipTable(Base):
         Index("ix_entity_relationship_dst", "dst_entity_id", "relationship_type"),
         Index("ix_entity_relationship_dataset_ids", "dataset_ids", postgresql_using="gin"),
     )
+
+
+WITH_EXCLUDED_DATASETS = literal_column(
+    "ARRAY(SELECT DISTINCT unnest(entity_relationship.dataset_ids || excluded.dataset_ids))"
+)
+"""On an edge upsert: the stored edge joins the datasets of the one being written."""

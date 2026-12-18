@@ -30,6 +30,15 @@ def test_attached_email_is_a_child_file_not_merged_text():
     assert attached.filename == "Contract.eml" and attached.filetype_group == "email"
 
 
+def test_attachment_without_a_filename_is_named_by_its_hash():
+    message = EmailMessage()
+    message["From"], message["Subject"] = "a@x.com", "Scan"
+    message.set_content("attached")
+    message.add_attachment(b"%PDF-1.4 unnamed", maintype="application", subtype="pdf")
+    [attachment] = parse_eml(message.as_bytes()).attachments
+    assert attachment.filename == f"{attachment.md5}.pdf"
+
+
 def test_cid_images_are_inline_not_attachments():
     """Images the HTML shows through cid: links are not attachments, and can be embedded in the HTML."""
     message = EmailMessage()

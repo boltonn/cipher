@@ -246,7 +246,7 @@ _REBUILD_STATEMENTS = (
        WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND person_id IS NOT NULL""",
     # inferred number links touching them; resolution re-derives any other evidence supports
     """DELETE FROM entity_relationship r USING iddoc_entities t
-       WHERE r.dataset_id = :dataset_id AND r.relationship_type = 'HAS_SELECTOR'
+       WHERE r.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND r.relationship_type = 'HAS_SELECTOR'
          AND r.source = 'SELECTOR_INFERENCE' AND t.id IN (r.src_entity_id, r.dst_entity_id)""",
     "DELETE FROM mention WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND extractor = :extractor",
     # people and selectors left with no evidence and no edges (verified or analyst-named ones stay)

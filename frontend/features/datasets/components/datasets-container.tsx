@@ -1,7 +1,6 @@
 "use client";
 
 import type { DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
-import { Pagination } from "@/components/pagination";
 import { DatasetCard } from "@/features/datasets/components/dataset-card";
 import { DatasetsTable } from "@/features/datasets/components/datasets-table";
 import type { DatasetSummary } from "@/features/datasets/types";
@@ -15,12 +14,13 @@ interface DatasetsContainerProps {
   total: number;
   page: number;
   limit: number;
+  /** Card columns that fit the page (from `useFitPage`). */
+  columns: number;
   isLoading?: boolean;
   sortBy?: string;
   sortOrder?: DataTableSortOrder;
   filters: DataTableFilters;
   onPageChange: (page: number) => void;
-  onLimitChange: (limit: number) => void;
   onSortChange: (sortBy: string, sortOrder: DataTableSortOrder) => void;
   onFilterChange: (key: string, value: DataTableFilters[string]) => void;
 }
@@ -31,12 +31,12 @@ export function DatasetsContainer({
   total,
   page,
   limit,
+  columns,
   isLoading,
   sortBy,
   sortOrder,
   filters,
   onPageChange,
-  onLimitChange,
   onSortChange,
   onFilterChange,
 }: DatasetsContainerProps) {
@@ -60,7 +60,6 @@ export function DatasetsContainer({
         sortOrder={sortOrder}
         filters={filters}
         onPageChange={onPageChange}
-        onLimitChange={onLimitChange}
         onSortChange={onSortChange}
         onFilterChange={onFilterChange}
       />
@@ -77,22 +76,10 @@ export function DatasetsContainer({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        {datasets.map((dataset) => (
-          <DatasetCard key={dataset.id} dataset={dataset} />
-        ))}
-      </div>
-      <Pagination
-        variant="compact"
-        showRange
-        currentPage={page}
-        totalItems={total}
-        itemsPerPage={limit}
-        pageSize={limit}
-        onPageChange={onPageChange}
-        onPageSizeChange={onLimitChange}
-      />
+    <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+      {datasets.map((dataset) => (
+        <DatasetCard key={dataset.id} dataset={dataset} />
+      ))}
     </div>
   );
 }

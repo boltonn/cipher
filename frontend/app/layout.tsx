@@ -60,7 +60,10 @@ export default function RootLayout({
                     <AppSidebar />
                     <QuickSearch />
                     <PageHeaderProvider>
-                      <SidebarInset id="main-content" className="h-screen overflow-hidden">
+                      <SidebarInset
+                        id="main-content"
+                        className="h-svh overflow-hidden md:h-[calc(100svh-1rem)] md:ring-1 md:ring-border/60"
+                      >
                         {children}
                       </SidebarInset>
                     </PageHeaderProvider>

@@ -82,7 +82,7 @@ class Settings(BaseServiceSettings):
         alias="PROMPT_MAX_INPUT_CHARS",
     )
 
-    model_config = SettingsConfigDict(env_file=".env", env_nested_delimiter="__", protected_namespaces=[])
+    model_config = SettingsConfigDict(env_file=".env", env_nested_delimiter="__", protected_namespaces=())
 
     def llm_for(self, handle: str | None) -> LLMSettings:
         """The model a pack runs on: its own `pack_llms` entry, else the default `llm`."""

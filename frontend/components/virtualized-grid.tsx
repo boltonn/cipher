@@ -1,13 +1,12 @@
 "use client";
 
-import { ColumnBreakpoint, useResponsiveColumns } from "@/hooks/use-responsive-columns";
 import { cn } from "@/lib/utils";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ReactNode, useEffect, useRef, useState } from "react";
 
 interface VirtualizedGridProps<T> {
   items: T[];
-  breakpoints: ColumnBreakpoint[];
+  columns: number;
   getKey: (item: T, index: number) => string;
   renderItem: (item: T, index: number) => ReactNode;
   /** Rough initial row height guess in px before the real one is measured; only affects first paint. */
@@ -36,14 +35,13 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
  */
 export function VirtualizedGrid<T>({
   items,
-  breakpoints,
+  columns,
   getKey,
   renderItem,
   estimatedRowHeight = 240,
   gapClassName = "gap-4",
   className,
 }: VirtualizedGridProps<T>) {
-  const columns = useResponsiveColumns(breakpoints);
   const rowCount = Math.ceil(items.length / columns);
   const parentRef = useRef<HTMLDivElement>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);

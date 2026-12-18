@@ -60,6 +60,7 @@ import { useRouter } from "next/navigation";
 import { use, useMemo, useState } from "react";
 import { EntityTags } from "@/features/tags/components/entity-tags";
 import { entityLabel } from "@/features/entities/lib/entity-label";
+import { soleDatasetId } from "@/features/search/links";
 
 /** The table's per-column filters, in the backend's people-parameters shape. */
 function toPeopleFilters(filters: DataTableFilters): Partial<OrganizationPeopleParameters> {
@@ -139,7 +140,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
   );
   const textSearchHref =
     (profile?.mentionCounts.text ?? 0) + (profile?.mentionCounts.pattern ?? 0) > 0
-      ? `/search/text?entityId=${id}${entity?.datasetId ? `&datasetId=${entity.datasetId}` : ""}`
+      ? `/search/text?entityId=${id}${soleDatasetId(entity?.datasetIds) ? `&datasetId=${soleDatasetId(entity?.datasetIds)}` : ""}`
       : null;
   const mentionTotal = Object.values(profile?.mentionCounts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
   const stats: {

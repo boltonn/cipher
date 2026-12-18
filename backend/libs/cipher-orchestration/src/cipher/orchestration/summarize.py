@@ -5,11 +5,13 @@ default. Two ways in: the file viewer's Summarize button (`summarize_file`, one 
 `cipher summarize` (`summarize_workflow`, enrichment-gated, concurrent). Either way the result
 is kept as a summary chunk, and content-identical files (any dataset) reuse it instead of calling the model.
 
-Storage: a summary is a chunk (`is_summary`, chunk_index -1) per dataset + content hash,
-so it is searchable like any chunk once embedded, and every identical file shares it.
+Storage: a summary is a chunk (`is_summary`, chunk_index -1) on the file's content key -- its text, or
+for a file without text (a photo, code) its bytes -- so it is searchable like any chunk once embedded,
+and every identical file shares it. Only the summary is stored: nothing is extracted to write it.
 
-What gets summarized: a file's extracted text (documents, emails, OCR'd images), or for a
-table its stored sample rows plus the column mapping -- tables need no text extraction.
+What gets summarized: a file's extracted text (documents, emails); an image as the model sees it
+(resized), with any OCR text; a code file's source, read when summarizing; a table's stored sample
+rows plus its column mapping.
 """
 
 import asyncio
@@ -17,6 +19,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from anyio import to_thread
 from loguru import logger
 from tqdm import tqdm
 
@@ -27,13 +30,14 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 from cipher.datastores.postgres.tables.file import FileTable
-from cipher.schemas.content.search import TextChunk
+from cipher.schemas.content.search import TextChunk, content_key
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
     EnrichableType,
     EnrichmentType,
 )
 from cipher.schemas.ingestion.table_mapping import OTHER_FIELD, TableMappingRecord
+from cipher.utils.uri import open_binary, read_bytes
 
 if TYPE_CHECKING:
     from pyprompt import PromptRunner
@@ -43,6 +47,12 @@ MIN_TEXT_CHARS = 40
 TABLE_PREVIEW_ROWS = 25
 TABLE_CELL_CHARS = 60
 TABLE_GROUP = "table"
+CODE_GROUP = "code"
+IMAGE_GROUP = "image"
+# Groups queued whole: they need no extracted text (tables read their mapping, code its source, images pixels).
+READ_DIRECTLY = frozenset({TABLE_GROUP, CODE_GROUP, IMAGE_GROUP})
+SOURCE_HEAD_BYTES = 256 * 1024
+IMAGE_MAX_SIDE = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +60,7 @@ class SummaryInput:
     title: str
     filetype: str
     content: str
+    image_url: str | None = None
 
 
 def _table_content(record: TableMappingRecord) -> str:
@@ -69,8 +80,21 @@ def _table_content(record: TableMappingRecord) -> str:
     return "\n".join(lines)
 
 
+def _source_head(uri: str, *, max_bytes: int = SOURCE_HEAD_BYTES) -> str:
+    """The start of a code file's source (the model reads a prefix anyway), decoded leniently."""
+    with open_binary(uri) as stream:
+        return stream.read(max_bytes).decode("utf-8", errors="replace").strip()
+
+
+def _image_data_url(uri: str, *, max_side: int = IMAGE_MAX_SIDE) -> str:
+    """An image as a resized JPEG `data:` URL, what a vision model is sent."""
+    from cipher.utils.images import jpeg_data_url, resized_jpeg
+
+    return jpeg_data_url(resized_jpeg(read_bytes(uri), max_side=max_side))
+
+
 async def summary_input(session: "AsyncSession", file: FileTable) -> SummaryInput | None:
-    """What to summarize for a file, or None when it has nothing readable yet."""
+    """What to summarize for a file, or None when it has nothing readable."""
     filetype = f"{file.filetype_group}, {file.filetype}"
     if file.table_sheets:
         mappings = PostgresTableMappingRepository(session=session)
@@ -82,10 +106,25 @@ async def summary_input(session: "AsyncSession", file: FileTable) -> SummaryInpu
                 parts.append(label + _table_content(record))
         if parts:
             return SummaryInput(title=file.filename, filetype=filetype, content="\n\n".join(parts))
-    extracted = await PostgresExtractedTextRepository(session=session).get_by_file_id(file.id)
-    if extracted is None or sum(ch.isalnum() for ch in extracted.content) < MIN_TEXT_CHARS:
+    extracted = (
+        await PostgresExtractedTextRepository(session=session).get_by_file_id(file.id)
+        if file.text_id is not None
+        else None
+    )
+    text = extracted.content if extracted else ""
+    if file.filetype_group == IMAGE_GROUP:
+        image_url = await to_thread.run_sync(lambda: _image_data_url(file.uri))
+        return SummaryInput(title=file.filename, filetype=filetype, content=text, image_url=image_url)
+    if not text and file.filetype_group == CODE_GROUP:
+        text = await to_thread.run_sync(lambda: _source_head(file.uri))
+    if sum(ch.isalnum() for ch in text) < MIN_TEXT_CHARS:
         return None
-    return SummaryInput(title=file.filename, filetype=filetype, content=extracted.content)
+    return SummaryInput(title=file.filename, filetype=filetype, content=text)
+
+
+def file_content_key(file: FileTable) -> str:
+    """The key a file's summary hangs on: its text, else its bytes."""
+    return content_key(text_id=file.text_id, sha256=file.sha256)
 
 
 Embed = Callable[[str], Awaitable[list[float]]]
@@ -93,20 +132,31 @@ Embed = Callable[[str], Awaitable[list[float]]]
 
 
 async def existing_summary(session: "AsyncSession", file: FileTable) -> TextChunk | None:
-    """The summary chunk of this file's text (shared by every copy, in every dataset), if any."""
-    if file.text_id is None:
-        return None
-    return await PostgresChunkRetrievalRepository(session=session).summary_for(text_id=file.text_id)
+    """The summary chunk of this file's content (shared by every copy, in every dataset), if any."""
+    return await PostgresChunkRetrievalRepository(session=session).summary_for(content_key=file_content_key(file))
 
 
 async def _store(
     session: "AsyncSession", file: FileTable, *, text: str, model: str | None, embedding: list[float] | None
 ) -> None:
-    """Write the summary chunk of the file's text, shared by every copy of it."""
-    if file.text_id is None:
-        raise ValueError(f"file {file.id} has no text to hang a summary on")
+    """Write the summary chunk of the file's content: on its text, else on its bytes."""
     await PostgresChunkRetrievalRepository(session=session).upsert_summary(
-        text_id=file.text_id, text=text.strip(), generated_by=model, embedding=embedding
+        text_id=file.text_id,
+        sha256=None if file.text_id else file.sha256,
+        text=text.strip(),
+        generated_by=model,
+        embedding=embedding,
+    )
+
+
+async def _summarize(runner: "PromptRunner", source: SummaryInput, *, language: str, model: str | None):  # noqa: ANN202
+    return await runner.summarize(
+        source.content,
+        title=source.title,
+        filetype=source.filetype,
+        image_url=source.image_url,
+        language=language,
+        model=model,
     )
 
 
@@ -122,19 +172,17 @@ async def summarize_file(
 ) -> TextChunk | None:
     """Summarize one file now (the Summarize button) and return its summary chunk; None when there's nothing to read.
 
-    Cached: the text's summary (written for any copy, in any dataset) is returned unless `force`.
+    Cached: the content's summary (written for any copy, in any dataset) is returned unless `force`.
     """
     file = await session.get(FileTable, file_id)
-    if file is None or file.text_id is None:
+    if file is None:
         return None
     if not force and (cached := await existing_summary(session, file)) is not None:
         return cached
     source = await summary_input(session, file)
     if source is None:
         return None
-    result = await runner.summarize(
-        source.content, title=source.title, filetype=source.filetype, language=language, model=model
-    )
+    result = await _summarize(runner, source, language=language, model=model)
     embedding = await embed(result.summary) if embed else None
     await _store(session, file, text=result.summary, model=model or runner.model_name, embedding=embedding)
     await session.commit()
@@ -142,11 +190,12 @@ async def summarize_file(
 
 
 async def _queue(session: "AsyncSession", dataset_id: str, filetype_groups: Sequence[str]) -> int:
-    """Tables by group (they read their mapping); other groups as text readers (`queue_text_readers`)."""
+    """Tables, code and images by group (they need no extracted text); others as text readers (`queue_text_readers`)."""
     enrichments = PostgresEnrichmentRepository(session=session)
     count = 0
     for group in filetype_groups:
-        queue = enrichments.queue_enrichments_by_filter if group == TABLE_GROUP else enrichments.queue_text_readers
+        by_group = group in READ_DIRECTLY
+        queue = enrichments.queue_enrichments_by_filter if by_group else enrichments.queue_text_readers
         count += await queue(
             dataset_id=dataset_id, enrichment_type=EnrichmentType.TEXT_SUMMARIZATION, filetype_group=group
         )
@@ -181,9 +230,7 @@ async def summarize_workflow(
     async def call(source: SummaryInput):
         async with semaphore:
             try:
-                return await runner.summarize(
-                    source.content, title=source.title, filetype=source.filetype, language=language, model=model
-                )
+                return await _summarize(runner, source, language=language, model=model)
             except Exception as exc:  # noqa: BLE001 -- one failed call fails one file, not the run
                 return exc
 
@@ -197,32 +244,38 @@ async def summarize_workflow(
             await session.commit()
 
             # The session isn't safe across concurrent tasks: read everything, call the model in parallel, then write.
-            # One model call per text: a copy whose text is summarized, or queued in this batch, waits on it.
+            # One model call per content key: a copy whose content is summarized, or queued in this batch, waits on it.
             completed, skipped, failed, todo = [], {}, {}, []
             files: dict[str, FileTable] = {}
-            same_text: dict[str, list[str]] = {}
+            same_content: dict[str, list[str]] = {}
             for item in batch:
                 file = await session.get(FileTable, item.resource["id"])
-                if file is not None:
-                    files[item.enrichment.id] = file
                 if file is None:
                     skipped[item.enrichment.id] = "file gone"
-                elif file.text_id is None:
-                    skipped[item.enrichment.id] = "no text to summarize"
-                elif await existing_summary(session, file) is not None:
+                    continue
+                files[item.enrichment.id] = file
+                key = file_content_key(file)
+                if await existing_summary(session, file) is not None:
                     counts["cached"] += 1
                     completed.append(item.enrichment.id)
-                elif file.text_id in same_text:
-                    same_text[file.text_id].append(item.enrichment.id)
-                elif (source := await summary_input(session, file)) is None:
-                    skipped[item.enrichment.id] = "no text to summarize"
+                    continue
+                if key in same_content:
+                    same_content[key].append(item.enrichment.id)
+                    continue
+                try:
+                    source = await summary_input(session, file)
+                except (OSError, ValueError) as exc:  # unreadable bytes fail this file, not the run
+                    failed[item.enrichment.id] = exc
+                    continue
+                if source is None:
+                    skipped[item.enrichment.id] = "nothing to summarize"
                 else:
-                    same_text[file.text_id] = []
+                    same_content[key] = []
                     todo.append((item, source))
 
             results = await asyncio.gather(*(call(source) for _, source in todo))
             for (item, _), result in zip(todo, results, strict=True):
-                waiting = same_text[files[item.enrichment.id].text_id or ""]
+                waiting = same_content[file_content_key(files[item.enrichment.id])]
                 if isinstance(result, Exception):
                     logger.warning(f"Summary failed for {item.resource['filename']}: {result}")
                     failed |= {enrichment_id: result for enrichment_id in [item.enrichment.id, *waiting]}

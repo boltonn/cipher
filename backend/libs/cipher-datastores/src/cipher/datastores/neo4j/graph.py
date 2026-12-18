@@ -43,7 +43,7 @@ def edge_from_record(record) -> EntityRelationship:  # noqa: ANN001
     props = dict(record["r"])
     return EntityRelationship(
         id=props["id"],
-        dataset_id=props.get("dataset_id"),
+        dataset_ids=list(props.get("dataset_ids") or []),
         src_entity_id=record["src"],
         dst_entity_id=record["dst"],
         relationship_type=RelationshipType[record["rel_type"]],

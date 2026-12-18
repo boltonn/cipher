@@ -7,11 +7,42 @@ import { isAxiosError } from "axios";
 import { formatDistanceToNow } from "date-fns";
 import { Loader2, RefreshCw, Sparkles } from "lucide-react";
 
+/** Filetype groups a summary can be written for (the backend's `cipher summarize` groups); others show none. */
+const SUMMARIZABLE_GROUPS = new Set(["document", "email", "image", "table", "code"]);
+
+/** What a file still needs before it has anything to summarize. */
+const NOTHING_TO_READ: Record<string, string> = {
+  table: "Nothing to summarize yet — map the table first.",
+  code: "Nothing to summarize — the file is empty.",
+};
+
 /**
- * A file's AI summary. Summaries are written on request (one LLM call, ~20s) and kept as a
- * searchable summary chunk shared by identical files, so most files show the button rather than a summary.
+ * A file's AI summary. Summaries are written on request (one LLM call, ~20s) and kept as a searchable summary
+ * chunk shared by identical files (on the text, else the bytes), so most files show the button rather than a summary.
+ * Files that can't be summarized (archives, audio, binaries) show nothing at all.
  */
-export function FileSummary({ fileId, className }: { fileId: string; className?: string }) {
+export function FileSummary({
+  fileId,
+  filetypeGroup,
+  className,
+}: {
+  fileId: string;
+  filetypeGroup: string;
+  className?: string;
+}) {
+  if (!SUMMARIZABLE_GROUPS.has(filetypeGroup)) return null;
+  return <SummarySection fileId={fileId} filetypeGroup={filetypeGroup} className={className} />;
+}
+
+function SummarySection({
+  fileId,
+  filetypeGroup,
+  className,
+}: {
+  fileId: string;
+  filetypeGroup: string;
+  className?: string;
+}) {
   const { data: summary } = useFileSummary(fileId);
   const summarize = useSummarizeFile(fileId);
   const nothingToRead = isAxiosError(summarize.error) && summarize.error.response?.status === 422;
@@ -49,7 +80,7 @@ export function FileSummary({ fileId, className }: { fileId: string; className?:
         <div className="flex items-center gap-3">
           <p className="text-[11px] text-muted-foreground">
             {nothingToRead
-              ? "Nothing to summarize yet — extract its text or map the table first."
+              ? (NOTHING_TO_READ[filetypeGroup] ?? "Nothing to summarize yet — extract its text first.")
               : summarize.isError
                 ? "Couldn’t summarize — try again."
                 : "Not summarized yet."}

@@ -127,7 +127,7 @@ class PostgresEventRepository(EventRepository):
         elem = func.jsonb_array_elements_text(EventTable.categories).label("value")
         inner = select(elem).select_from(EventTable)
         if dataset_ids:
-            inner = inner.where(EventTable.dataset_id.in_(dataset_ids))
+            inner = inner.where(EventTable.dataset_ids.overlap(dataset_ids))
         sub = inner.subquery()
 
         stmt = select(sub.c.value).group_by(sub.c.value).order_by(sub.c.value.collate("C")).limit(limit)
@@ -146,7 +146,7 @@ class PostgresEventRepository(EventRepository):
         elem = func.jsonb_array_elements_text(EventTable.tags).label("value")
         inner = select(elem).select_from(EventTable)
         if dataset_ids:
-            inner = inner.where(EventTable.dataset_id.in_(dataset_ids))
+            inner = inner.where(EventTable.dataset_ids.overlap(dataset_ids))
         sub = inner.subquery()
 
         stmt = select(sub.c.value).group_by(sub.c.value)
@@ -163,7 +163,7 @@ class PostgresEventRepository(EventRepository):
         Unresolved names group case-insensitively, shown in their most common spelling.
         """
         event_count = func.count(func.distinct(EventParticipantTable.event_id))
-        scope = [EventTable.dataset_id.in_(dataset_ids)] if dataset_ids else []
+        scope = [EventTable.dataset_ids.overlap(dataset_ids)] if dataset_ids else []
 
         linked = (
             select(
@@ -216,7 +216,7 @@ class PostgresEventRepository(EventRepository):
     ) -> list[EventPlaceOption]:
         """Where events happen -- linked locations and unresolved raw place text -- by event count."""
         event_count = func.count(func.distinct(EventPlaceTable.event_id))
-        scope = [EventTable.dataset_id.in_(dataset_ids)] if dataset_ids else []
+        scope = [EventTable.dataset_ids.overlap(dataset_ids)] if dataset_ids else []
         location_name = func.coalesce(LocationTable.name, LocationTable.address, LocationTable.city)
 
         linked = (
@@ -266,7 +266,7 @@ class PostgresEventRepository(EventRepository):
         month = func.to_char(func.timezone("UTC", EventTable.date_start), "YYYY-MM")
         stmt = select(month, func.count())
         if dataset_ids:
-            stmt = stmt.where(EventTable.dataset_id.in_(dataset_ids))
+            stmt = stmt.where(EventTable.dataset_ids.overlap(dataset_ids))
         rows = (await self.session.execute(stmt.group_by(month).order_by(month))).all()
         return [EventMonthCount(month=m, count=c) for m, c in rows]
 
@@ -337,7 +337,7 @@ class PostgresEventRepository(EventRepository):
         in_graph = select(EntityTable.id).where(EntityTable.event_id == EventTable.id).exists()
         result = await self.session.execute(
             delete(EventTable).where(
-                EventTable.dataset_id == dataset_id,
+                EventTable.dataset_ids == [dataset_id],
                 EventTable.extractor.is_distinct_from("manual"),
                 EventTable.is_verified.is_(False),
                 ~in_graph,
@@ -384,7 +384,7 @@ class PostgresEventRepository(EventRepository):
                 await self.session.execute(
                     select(EventParticipantTable)
                     .join(EventTable, EventTable.id == EventParticipantTable.event_id)
-                    .where(EventTable.dataset_id == dataset_id, EventParticipantTable.entity_id.is_(None))
+                    .where(EventTable.dataset_ids.contains([dataset_id]), EventParticipantTable.entity_id.is_(None))
                 )
             )
             .scalars()
@@ -406,7 +406,7 @@ class PostgresEventRepository(EventRepository):
                     select(EventPlaceTable)
                     .join(EventTable, EventTable.id == EventPlaceTable.event_id)
                     .where(
-                        EventTable.dataset_id == dataset_id,
+                        EventTable.dataset_ids.contains([dataset_id]),
                         EventPlaceTable.location_id.is_(None),
                         EventPlaceTable.raw_text.is_not(None),
                     )
@@ -457,7 +457,7 @@ class PostgresEventRepository(EventRepository):
         """Build the WHERE clause shared by list + count."""
         where = []
         if params.dataset_ids:
-            where.append(EventTable.dataset_id.in_(params.dataset_ids))
+            where.append(EventTable.dataset_ids.overlap(params.dataset_ids))
         if params.file_id:
             where.append(EventTable.file_id == params.file_id)
         if params.query:

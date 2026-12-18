@@ -27,10 +27,10 @@ export const ENRICHMENT_TYPES = [
 
 export type EnrichmentType = (typeof ENRICHMENT_TYPES)[number];
 
-export type AnalyticParamKind = "number" | "select" | "text" | "groups" | "boolean";
+export type AnalyticParamKind = "number" | "select" | "text" | "groups" | "filetypes" | "boolean";
 
 /** Filetype groups a text analytic can read. Spreadsheets (`table`) are off by default: they're mapped column by column. */
-export const TEXT_GROUP_OPTIONS = ["document", "email", "image", "table"] as const;
+export const TEXT_GROUP_OPTIONS = ["document", "email", "image", "table", "text", "code"] as const;
 
 export interface AnalyticParamDef {
   /** camelCase key, matches the backend parameter alias. */
@@ -47,6 +47,8 @@ export interface AnalyticParamDef {
   optional?: boolean;
   /** Plain-language explanation shown behind an info icon next to the label. */
   info?: string;
+  /** Example shown in an empty text field. */
+  placeholder?: string;
   /** `groups` only: send the picks as one comma-joined string (the CLI takes a comma list). */
   csv?: boolean;
   /** Which emitted enrichment this param belongs to. Defaults to the def's `type`. */
@@ -99,13 +101,35 @@ const llmConcurrency: AnalyticParamDef = {
   defaultValue: 8,
 };
 
+/** Single filetypes in or out on top of the groups (`--filetype` / `--exclude-filetype`); names as the filetyper gives them. */
+const FILETYPE_PARAMS: AnalyticParamDef[] = [
+  {
+    key: "filetypes",
+    label: "Also read filetypes",
+    kind: "filetypes",
+    optional: true,
+    placeholder: "e.g. markdown, txtutf8",
+    info: "Single filetypes from groups that aren't selected, comma-separated, e.g. markdown from the text group. A filetype whose group is already selected is refused.",
+    defaultValue: "",
+  },
+  {
+    key: "excludeFiletypes",
+    label: "Skip filetypes",
+    kind: "filetypes",
+    optional: true,
+    placeholder: "e.g. json",
+    info: "Filetypes to leave out of the selected groups, comma-separated, e.g. json from the document group. A filetype whose group isn't selected is refused.",
+    defaultValue: "",
+  },
+];
+
 const textGroups = (defaultValue: string): AnalyticParamDef => ({
   key: "filetypeGroups",
   label: "Filetype groups",
   kind: "groups",
   options: [...TEXT_GROUP_OPTIONS],
   defaultValue,
-  info: "Which kinds of file to read. Images only have text once OCR has run; spreadsheets (table) are usually better handled by Table extraction.",
+  info: "Which kinds of file to read. Images only have text once OCR has run; spreadsheets (table) are usually better handled by Table extraction; code and text (plain text, markdown, config) only have text once extracted with that group.",
 });
 
 export const ANALYTICS: readonly AnalyticDef[] = [
@@ -232,10 +256,11 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         key: "filetypeGroups",
         label: "Filetype groups",
         kind: "groups",
-        options: ["document", "email", "table"],
-        info: "Which kinds of file to pull text from. Images get their text from OCR instead; add table to make spreadsheets searchable as text.",
+        options: ["document", "email", "table", "text", "code"],
+        info: "Which kinds of file to pull text from. Images get their text from OCR instead; add table to make spreadsheets searchable as text, text for plain text, markdown and config files, code to make source files searchable (summaries make code searchable without it).",
         defaultValue: "document,email",
       },
+      ...FILETYPE_PARAMS,
       {
         key: "archives",
         label: "Unpack archives too",
@@ -347,6 +372,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         optional: true,
       },
       textGroups("document,email,image"),
+      ...FILETYPE_PARAMS,
     ],
   },
   {
@@ -486,7 +512,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     label: "Selector extraction",
     description: "Find emails, phones, IPs, IBANs, handles and other identifiers in text and headers.",
     dependsOn: ["textExtraction"],
-    params: [textGroups("document,email,image")],
+    params: [textGroups("document,email,image"), ...FILETYPE_PARAMS],
   },
   {
     type: "entityExtraction",
@@ -514,6 +540,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         optional: true,
       },
       textGroups("document,email,image"),
+      ...FILETYPE_PARAMS,
     ],
   },
   {
@@ -612,7 +639,8 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     description:
       "A short AI summary of each file. One LLM call per file, so slow on large datasets; files can also be summarized one at a time from the viewer.",
     params: [
-      textGroups("document,email,image,table"),
+      textGroups("document,email,image,table,code"),
+      ...FILETYPE_PARAMS,
       {
         key: "language",
         label: "Language",
@@ -629,7 +657,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     description:
       "Find the language of each passage, so search can filter by language and translation only sends text that isn't English. Fast, on CPU.",
     dependsOn: ["textEmbedding"],
-    params: [textGroups("document,email,image")],
+    params: [textGroups("document,email,image"), ...FILETYPE_PARAMS],
   },
   {
     type: "translation",
@@ -639,6 +667,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     dependsOn: ["languageDetection"],
     params: [
       textGroups("document,email,image"),
+      ...FILETYPE_PARAMS,
       {
         key: "concurrency",
         label: "Model concurrency",
@@ -685,6 +714,8 @@ export function dependentsOf(type: EnrichmentType): EnrichmentType[] {
 export const analyticLabel = (type: EnrichmentType): string => ANALYTIC_BY_TYPE[type]?.label ?? humanize(type);
 
 const groupsSchema = z.array(z.enum(TEXT_GROUP_OPTIONS)).min(1);
+const filetypesSchema = z.array(z.string().regex(/^[\w-]+$/, "Filetypes are single words, e.g. markdown")).optional();
+const fileSelection = { filetypes: filetypesSchema, excludeFiletypes: filetypesSchema };
 const concurrencySchema = z.number().int().min(1).max(64);
 const minImageSideSchema = z.number().int().min(1);
 const noParams = z.object({});
@@ -706,6 +737,7 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     chunkSize: z.number().int().min(64).max(4096),
     ocrBackend: z.enum(["none", "easyocr", "tesseract"]),
     filetypeGroups: groupsSchema,
+    ...fileSelection,
     archives: z.boolean(),
     inlineImages: z.boolean(),
   }),
@@ -722,6 +754,7 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     chunkOverlap: z.number().int().min(0).max(1024),
     maxPages: z.number().int().min(1).optional(),
     filetypeGroups: groupsSchema,
+    ...fileSelection,
   }),
   imageEmbedding: z.object({
     minImageSide: minImageSideSchema,
@@ -743,11 +776,12 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     noMerge: z.boolean(),
   }),
   contactExtraction: noParams,
-  selectorExtraction: z.object({ filetypeGroups: groupsSchema }),
+  selectorExtraction: z.object({ filetypeGroups: groupsSchema, ...fileSelection }),
   entityExtraction: z.object({
     extractor: z.enum(["llm", "gliner", "nerd"]),
     threshold: z.number().min(0).max(1).optional(),
     filetypeGroups: groupsSchema,
+    ...fileSelection,
   }),
   relationshipExtraction: noParams,
   eventExtraction: z.object({
@@ -769,12 +803,14 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
   }),
   textSummarization: z.object({
     filetypeGroups: groupsSchema,
+    ...fileSelection,
     language: z.string().trim().min(1),
     concurrency: concurrencySchema,
   }),
-  languageDetection: z.object({ filetypeGroups: groupsSchema }),
+  languageDetection: z.object({ filetypeGroups: groupsSchema, ...fileSelection }),
   translation: z.object({
     filetypeGroups: groupsSchema,
+    ...fileSelection,
     concurrency: z.number().int().min(1).max(256),
   }),
 };

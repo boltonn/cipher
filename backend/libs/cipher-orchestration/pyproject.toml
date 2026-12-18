@@ -9,7 +9,7 @@ dependencies = [
     "cipher-schemas",
     "cipher-datastores[postgres,elasticsearch]",
     "cipher-places",
-    "cipher-utils[aws]",
+    "cipher-utils[aws,images]",
     "loguru",
     "pyprompt",
     "pyselectors",
@@ -94,6 +94,7 @@ banned-module-level-imports = [
   "pyocr", "pyparse", "pypdfium2", "pytabular", "pyvllm", "pyxberg", "setfitcv", "torch", "transformers",
   "pyprompt",
   "cipher.orchestration.ocr", "cipher.orchestration.read_identity_documents", "cipher.orchestration.translate",
+  "cipher.utils.images",
 ]
 
 [tool.ruff.lint.extend-per-file-ignores]

@@ -151,7 +151,9 @@ function RelatedRow({ row: r, entityId }: { row: RelatedRowData; entityId: strin
           </span>
           <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground">
             {r.direction === "in" ? "← " : ""}
-            {role ?? humanize(r.relationshipType)}
+            {r.relationshipType === "familyOf" && role
+              ? role
+              : `${humanize(r.relationshipType)}${role ? ` · ${role}` : ""}`}
           </span>
           {typeof r.weight === "number" && (
             <span

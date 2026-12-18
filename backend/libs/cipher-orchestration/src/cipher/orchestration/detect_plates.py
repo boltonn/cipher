@@ -135,7 +135,7 @@ async def detect_plates(
                             key = (resource["dataset_id"], value)
                             if key not in selector_ids:
                                 entity, _ = await entities.get_or_create_selector(
-                                    dataset_id=resource["dataset_id"],
+                                    dataset_ids=[resource["dataset_id"]],
                                     selector_type=SelectorType.LICENSE_PLATE,
                                     raw_value=read.text,
                                     normalized_value=value,

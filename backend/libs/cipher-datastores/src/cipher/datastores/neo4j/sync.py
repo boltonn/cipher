@@ -51,7 +51,6 @@ async def _clear(driver, database: str) -> None:  # noqa: ANN001
 def _edge_props(edge: EntityRelationshipTable) -> dict:
     props = {
         "id": edge.id,
-        "dataset_id": edge.dataset_id,
         "dataset_ids": list(edge.dataset_ids),
         "directed": edge.directed,
         "weight": edge.weight,
@@ -80,7 +79,6 @@ async def _sync_entities(session: AsyncSession, driver, database: str, since: da
         EntityTable.id,
         EntityTable.entity_type,
         EntityTable.display_name,
-        EntityTable.dataset_id,
         EntityTable.dataset_ids,
         EntityTable.is_verified,
         _graph_metrics(),
@@ -92,7 +90,7 @@ async def _sync_entities(session: AsyncSession, driver, database: str, since: da
         )
         stmt = stmt.where((EntityTable.date_updated > since) | changed_metrics.exists())
     by_type: dict[EntityType, list[dict]] = {}
-    for entity_id, entity_type, name, dataset_id, dataset_ids, verified, metrics in (await session.execute(stmt)).all():
+    for entity_id, entity_type, name, dataset_ids, verified, metrics in (await session.execute(stmt)).all():
         row = {
             "id": entity_id,
             "display_name": name,
@@ -100,8 +98,6 @@ async def _sync_entities(session: AsyncSession, driver, database: str, since: da
             "is_verified": verified,
             "graph_metrics": json.dumps(metrics or {}),
         }
-        if dataset_id:
-            row["dataset_id"] = dataset_id
         by_type.setdefault(entity_type, []).append(row)
     for entity_type, rows in by_type.items():
         for start in range(0, len(rows), _BATCH):

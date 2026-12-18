@@ -31,13 +31,17 @@ def shared_file_typer() -> FileTyper:
 
 
 def describe(*, data: bytes, filename: str | None, file_typer: FileTyper | None = None) -> FileBase:
-    """A child's file record from its bytes: hashes plus filetyper's description (nothing is written)."""
+    """A child's file record from its bytes: hashes plus filetyper's description (nothing is written).
+
+    A child without a name (an unnamed attachment) is named `<md5>.<extension>`, as embedded images are.
+    """
     md5, sha256 = hashlib.md5(data).hexdigest(), hashlib.sha256(data).hexdigest()  # noqa: S324 -- identity, not security
     info = (file_typer or shared_file_typer()).describe(
         md5=md5, sha256=sha256, size=len(data), data=data, name=filename
     )
+    extensions = info.get("extensions") or ["bin"]
     return FileBase(
-        filename=filename,
+        filename=filename or f"{md5}.{extensions[0]}",
         filetype=info["filetype"],
         filetype_group=info["filetype_group"],
         filetype_name=info.get("filetype_name"),

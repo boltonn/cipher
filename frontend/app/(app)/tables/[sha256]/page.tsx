@@ -48,7 +48,7 @@ export default function TablePage({ params }: { params: Promise<{ sha256: string
           </Button>
         }
       />
-      <FileSummary fileId={table.fileId} className="mt-4" />
+      <FileSummary fileId={table.fileId} filetypeGroup="table" className="mt-4" />
       <div className="mt-4 min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-muted/40 shadow-xl">
         {table.mappings.length > 0 ? (
           <TableMappingView sha256={sha256} mappings={table.mappings} />

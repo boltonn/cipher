@@ -41,8 +41,30 @@ def _several(copies: list[CitationCopy] | None) -> list[CitationCopy] | None:
     return copies if copies and len(copies) > 1 else None
 
 
+def summary_citation(chunk: ScoredTextChunk) -> dict:
+    """A file found through its AI summary -- cites the file itself (an image as an image), not a passage."""
+    is_image = getattr(chunk, "filetype_group", None) == "image"
+    name = chunk.filename if isinstance(chunk, ScoredDocumentTextChunk) else (chunk.title or "(no subject)")
+    return _dump(
+        ChatCitation(
+            kind="image" if is_image else "file",
+            target_id=chunk.sha256 if is_image and chunk.sha256 else chunk.file_id,
+            file_id=chunk.file_id,
+            href=f"/files/{chunk.file_id}" if chunk.file_id else None,
+            display_name=" ".join(name.split()),
+            snippet="AI summary: " + " ".join(chunk.text.split())[:_PASSAGE_CHARS],
+            score=chunk.score,
+        )
+    )
+
+
 def chunk_citation(chunk: ScoredTextChunk, *, copies: list[CitationCopy] | None = None) -> dict:
-    """A retrieved passage -- opens the file viewer scrolled to the span; `copies` lists every visible file holding it."""
+    """A retrieved passage -- opens the file viewer scrolled to the span; `copies` lists every visible file holding it.
+
+    A summary chunk describes the whole file, so it cites the file (`summary_citation`).
+    """
+    if chunk.is_summary:
+        return summary_citation(chunk)
     is_document = isinstance(chunk, ScoredDocumentTextChunk)
     sender = None if is_document else (chunk.sent_from or chunk.sender)
     return _dump(
@@ -187,6 +209,21 @@ def file_citation(file: File, *, path: str) -> dict:
             href=f"/files/{file.id}",
             display_name=" ".join(file.filename.split()),
             snippet=" · ".join(filter(None, [path, file.filetype_group, file.filetype, _day(file.date_created)])),
+        )
+    )
+
+
+def file_summary_citation(file: File, *, summary: str) -> dict:
+    """A file read through its AI summary (it has no text) -- cites the file itself (an image as an image)."""
+    is_image = file.filetype_group == "image"
+    return _dump(
+        ChatCitation(
+            kind="image" if is_image else "file",
+            target_id=file.sha256 if is_image else file.id,
+            file_id=file.id,
+            href=f"/files/{file.id}",
+            display_name=" ".join(file.filename.split()),
+            snippet="AI summary: " + " ".join(summary.split())[:_PASSAGE_CHARS],
         )
     )
 

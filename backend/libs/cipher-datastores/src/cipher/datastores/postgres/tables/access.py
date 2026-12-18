@@ -1,6 +1,6 @@
 """Row-level security for knowledge that belongs to datasets. See docs/access-control.md §2.
 
-Entities, relationships and events carry `dataset_ids`: a user who is a member of any one of
+Entities, relationships and events carry `dataset_ids` (never a single dataset): a user who is a member of any one of
 them (or any one is open) can see the row, and members can change it. The API enforces it per
 transaction: a non-admin request runs as `cipher_member` with `cipher.dataset_ids` (readable)
 and `cipher.member_dataset_ids` (writable) set (`postgres/scope.py`).
@@ -86,7 +86,7 @@ VISIBILITY: dict[str, tuple[str, bool]] = {
     "entity_name_key": (_of_entity("entity_name_key"), False),
     "event_participant": (_of_event("event_participant"), False),
     "event_place": (_of_event("event_place"), False),
-    "location": (f"{_IN_DATASET} OR EXISTS (SELECT 1 FROM entity e WHERE e.location_id = location.id)", False),
+    "location": (f"{_IN_DATASETS} OR EXISTS (SELECT 1 FROM entity e WHERE e.location_id = location.id)", False),
     "file": (_IN_DATASET, False),
     "extracted_text": (_IN_DATASETS, False),
     "chunk": (_IN_DATASETS, False),
@@ -150,32 +150,16 @@ def policy_sql(table: str, visible: str, *, check_insert: bool) -> list[str]:
 
 
 TRIGGER_FUNCTIONS = [
-    # A new row starts in the dataset it was found in.
-    """
-CREATE OR REPLACE FUNCTION cipher_seed_dataset_ids() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-BEGIN
-    IF cardinality(NEW.dataset_ids) = 0 AND NEW.dataset_id IS NOT NULL THEN
-        NEW.dataset_ids := ARRAY[NEW.dataset_id::text];
-    END IF;
-    RETURN NEW;
-END
-$$
-""",
-    # A relationship found in no one dataset (a face co-occurrence) belongs where both ends do.
+    # A relationship created without datasets (a face co-occurrence) belongs where both ends do.
     """
 CREATE OR REPLACE FUNCTION cipher_seed_relationship_dataset_ids() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
     IF cardinality(NEW.dataset_ids) = 0 THEN
-        IF NEW.dataset_id IS NOT NULL THEN
-            NEW.dataset_ids := ARRAY[NEW.dataset_id::text];
-        ELSE
-            NEW.dataset_ids := coalesce((
-                SELECT array(SELECT unnest(s.dataset_ids) INTERSECT SELECT unnest(t.dataset_ids))
-                FROM entity s, entity t WHERE s.id = NEW.src_entity_id AND t.id = NEW.dst_entity_id
-            ), '{}');
-        END IF;
+        NEW.dataset_ids := coalesce((
+            SELECT array(SELECT unnest(s.dataset_ids) INTERSECT SELECT unnest(t.dataset_ids))
+            FROM entity s, entity t WHERE s.id = NEW.src_entity_id AND t.id = NEW.dst_entity_id
+        ), '{}');
     END IF;
     RETURN NEW;
 END
@@ -193,6 +177,39 @@ BEGIN
     ) n
     WHERE e.id = n.entity_id AND NOT e.dataset_ids @> n.ids;
     RETURN NULL;
+END
+$$
+""",
+    # A place, selector or group is in exactly the datasets its entity is in (an entity in none yet --
+    # a place being created -- leaves its detail's own).
+    """
+CREATE OR REPLACE FUNCTION cipher_detail_dataset_ids() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF cardinality(NEW.dataset_ids) = 0 THEN
+        RETURN NULL;
+    END IF;
+    UPDATE location l SET dataset_ids = NEW.dataset_ids
+    WHERE l.id = NEW.location_id AND l.dataset_ids IS DISTINCT FROM NEW.dataset_ids;
+    UPDATE selector s SET dataset_ids = NEW.dataset_ids
+    WHERE s.entity_id = NEW.id AND s.dataset_ids IS DISTINCT FROM NEW.dataset_ids;
+    UPDATE entity_group g SET dataset_ids = NEW.dataset_ids
+    WHERE g.entity_id = NEW.id AND g.dataset_ids IS DISTINCT FROM NEW.dataset_ids;
+    RETURN NULL;
+END
+$$
+""",
+    # A selector or group written for an entity starts in its entity's datasets too.
+    """
+CREATE OR REPLACE FUNCTION cipher_seed_detail_dataset_ids() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    NEW.dataset_ids := ARRAY(
+        SELECT DISTINCT d FROM unnest(NEW.dataset_ids || coalesce(
+            (SELECT e.dataset_ids FROM entity e WHERE e.id = NEW.entity_id), '{}'
+        )) d
+    );
+    RETURN NEW;
 END
 $$
 """,
@@ -259,6 +276,43 @@ BEGIN
     ) IS DISTINCT FROM (
         d.lo, d.hi, d.senders, d.recipients, d.source_tags, d.message_states, d.source_tags_all, d.message_states_all
     );
+    -- A summary of a file without text hangs on its bytes: the datasets and copy fields of those copies.
+    UPDATE chunk c SET dataset_ids = d.ids
+    FROM (
+        SELECT c2.id, coalesce(array(
+            SELECT DISTINCT f.dataset_id::text FROM file f WHERE f.sha256 = c2.sha256 AND f.text_id IS NULL ORDER BY 1
+        ), '{}') AS ids
+        FROM chunk c2 WHERE c2.sha256 = ANY (sha256s)
+    ) d
+    WHERE c.id = d.id AND c.dataset_ids IS DISTINCT FROM d.ids;
+    WITH copies AS (
+        SELECT f.id, f.sha256, f.source_tags, f.message_states,
+               cast(coalesce(f.metadata->>'date_sent', f.metadata->>'date_content_created') AS timestamptz) AS dt
+        FROM file f WHERE f.sha256 = ANY (sha256s) AND f.text_id IS NULL
+          AND EXISTS (SELECT 1 FROM chunk s WHERE s.sha256 = f.sha256)
+    ), per_bytes AS (
+        SELECT sha256, count(*) AS n, min(dt) AS lo, max(dt) AS hi FROM copies GROUP BY sha256
+    ), labels AS (
+        SELECT c.sha256, 'source_tags' AS kind, v, count(DISTINCT c.id) AS k
+        FROM copies c, jsonb_array_elements_text(coalesce(c.source_tags, '[]')) v GROUP BY 1, 2, 3
+        UNION ALL
+        SELECT c.sha256, 'message_states', v, count(DISTINCT c.id)
+        FROM copies c, jsonb_array_elements_text(coalesce(c.message_states, '[]')) v GROUP BY 1, 2, 3
+    ), fields AS (
+        SELECT b.sha256, b.lo, b.hi,
+            array(SELECT l.v FROM labels l WHERE l.sha256 = b.sha256 AND l.kind = 'source_tags' ORDER BY 1) AS source_tags,
+            array(SELECT l.v FROM labels l WHERE l.sha256 = b.sha256 AND l.kind = 'message_states' ORDER BY 1) AS message_states,
+            array(SELECT l.v FROM labels l WHERE l.sha256 = b.sha256 AND l.kind = 'source_tags' AND l.k = b.n ORDER BY 1) AS source_tags_all,
+            array(SELECT l.v FROM labels l WHERE l.sha256 = b.sha256 AND l.kind = 'message_states' AND l.k = b.n ORDER BY 1) AS message_states_all
+        FROM per_bytes b
+    )
+    UPDATE chunk c SET date_content = coalesce(d.lo, c.date_content), date_content_min = d.lo, date_content_max = d.hi,
+        source_tags = d.source_tags, message_states = d.message_states,
+        source_tags_all = d.source_tags_all, message_states_all = d.message_states_all
+    FROM fields d
+    WHERE c.sha256 = d.sha256 AND (
+        c.date_content_min, c.date_content_max, c.source_tags, c.message_states, c.source_tags_all, c.message_states_all
+    ) IS DISTINCT FROM (d.lo, d.hi, d.source_tags, d.message_states, d.source_tags_all, d.message_states_all);
     UPDATE mention m SET dataset_ids = t.dataset_ids
     FROM extracted_text t
     WHERE t.id = ANY (text_ids) AND m.mentioned_type = 'EXTRACTED_TEXT' AND m.mentioned_id = t.id
@@ -289,7 +343,7 @@ END
 $$
 """,
     # Deleting a dataset takes it out of everything it was attached to; what still belongs to
-    # another dataset survives (its found-in dataset is cleared), provisional leftovers go.
+    # another dataset survives; anything left in none goes.
     # Shared content and its evidence left in no dataset go too (texts take their chunks, images their faces).
     """
 CREATE OR REPLACE FUNCTION cipher_dataset_detach() RETURNS trigger
@@ -313,20 +367,14 @@ BEGIN
     UPDATE entity SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
     UPDATE entity_relationship SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
     UPDATE event SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
-    UPDATE selector s SET dataset_id = NULL
-    FROM entity e
-    WHERE s.dataset_id = OLD.id AND e.id = s.entity_id AND cardinality(e.dataset_ids) > 0
-      AND NOT EXISTS (
-          SELECT 1 FROM selector x WHERE x.dataset_id IS NULL
-          AND x.selector_type = s.selector_type AND x.normalized_value = s.normalized_value
-      );
-    UPDATE entity_group g SET dataset_id = NULL
-    FROM entity e WHERE g.dataset_id = OLD.id AND e.id = g.entity_id AND cardinality(e.dataset_ids) > 0;
-    UPDATE entity SET dataset_id = NULL WHERE dataset_id = OLD.id AND cardinality(dataset_ids) > 0;
-    UPDATE entity_relationship SET dataset_id = NULL WHERE dataset_id = OLD.id AND cardinality(dataset_ids) > 0;
-    UPDATE event SET dataset_id = NULL WHERE dataset_id = OLD.id AND cardinality(dataset_ids) > 0;
-    DELETE FROM entity
-    WHERE cardinality(dataset_ids) = 0 AND dataset_id IS NULL AND NOT is_verified AND is_provisional;
+    UPDATE selector SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    UPDATE entity_group SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    DELETE FROM entity WHERE dataset_ids = '{}';
+    DELETE FROM entity_relationship WHERE dataset_ids = '{}';
+    DELETE FROM event WHERE dataset_ids = '{}';
+    UPDATE location SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    DELETE FROM location l
+    WHERE l.dataset_ids = '{}' AND NOT EXISTS (SELECT 1 FROM entity e WHERE e.location_id = l.id);
     RETURN OLD;
 END
 $$
@@ -370,16 +418,11 @@ $$
 
 TRIGGER_SQL: dict[tuple[str, str], list[str]] = (
     {
-        (table, "cipher_seed_dataset_ids"): [
-            f'DROP TRIGGER IF EXISTS cipher_seed_dataset_ids ON "{table}"',
-            f'CREATE TRIGGER cipher_seed_dataset_ids BEFORE INSERT ON "{table}" '
-            f"FOR EACH ROW EXECUTE FUNCTION {function}()",
-        ]
-        for table, function in (
-            ("entity", "cipher_seed_dataset_ids"),
-            ("event", "cipher_seed_dataset_ids"),
-            ("entity_relationship", "cipher_seed_relationship_dataset_ids"),
-        )
+        ("entity_relationship", "cipher_seed_dataset_ids"): [
+            'DROP TRIGGER IF EXISTS cipher_seed_dataset_ids ON "entity_relationship"',
+            'CREATE TRIGGER cipher_seed_dataset_ids BEFORE INSERT ON "entity_relationship" '
+            "FOR EACH ROW EXECUTE FUNCTION cipher_seed_relationship_dataset_ids()",
+        ],
     }
     | {
         ("mention", f"cipher_mention_dataset_ids_{op.lower()}"): [
@@ -388,6 +431,22 @@ TRIGGER_SQL: dict[tuple[str, str], list[str]] = (
             "REFERENCING NEW TABLE AS cipher_new FOR EACH STATEMENT EXECUTE FUNCTION cipher_mention_dataset_ids()",
         ]
         for op in ("INSERT", "UPDATE")
+    }
+    | {
+        ("entity", "cipher_detail_dataset_ids"): [
+            'DROP TRIGGER IF EXISTS cipher_detail_dataset_ids ON "entity"',
+            'CREATE TRIGGER cipher_detail_dataset_ids AFTER INSERT OR UPDATE OF dataset_ids, location_id ON "entity" '
+            "FOR EACH ROW WHEN (NEW.entity_type IN ('LOCATION', 'SELECTOR', 'GROUP')) "
+            "EXECUTE FUNCTION cipher_detail_dataset_ids()",
+        ],
+    }
+    | {
+        (table, "cipher_seed_detail_dataset_ids"): [
+            f'DROP TRIGGER IF EXISTS cipher_seed_detail_dataset_ids ON "{table}"',
+            f'CREATE TRIGGER cipher_seed_detail_dataset_ids BEFORE INSERT ON "{table}" '
+            "FOR EACH ROW EXECUTE FUNCTION cipher_seed_detail_dataset_ids()",
+        ]
+        for table in ("selector", "entity_group")
     }
     | {
         ("dataset", "cipher_dataset_detach"): [

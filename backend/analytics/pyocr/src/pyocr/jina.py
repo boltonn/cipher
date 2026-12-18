@@ -99,16 +99,16 @@ class JinaOcr:
                 self._slots.release()
 
         iterator = render_pages(path, pages=pages, max_side=self.max_side)
-        tasks = []
+        tasks: list[asyncio.Task[OcrPage]] = []
         while True:
             await self._slots.acquire()
-            rendered = await asyncio.to_thread(next, iterator, None)
+            rendered = await asyncio.to_thread(lambda: next(iterator, None))
             if rendered is None:
                 self._slots.release()
                 break
             tasks.append(asyncio.create_task(one(*rendered)))
-        results = await asyncio.gather(*tasks)
-        return OcrResponse(model=self.model, page_count=total, pages=sorted(results, key=lambda p: p.page_number))
+        pages = sorted(await asyncio.gather(*tasks), key=lambda page: page.page_number)
+        return OcrResponse(model=self.model, page_count=total, pages=pages)
 
     async def aclose(self) -> None:
         """Close the HTTP clients."""

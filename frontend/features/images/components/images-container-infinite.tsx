@@ -2,7 +2,6 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import type { InfiniteData } from "@tanstack/react-query";
 import { Loader2, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -29,6 +28,8 @@ interface ImagesContainerInfiniteProps {
   fetchNextPage: () => void;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
+  /** Columns in the grid (the page works them out from its width). */
+  columns: number;
   isFullWidth?: boolean;
   onToggleFilters?: () => void;
 }
@@ -42,6 +43,7 @@ export function ImagesContainerInfinite({
   fetchNextPage,
   hasNextPage,
   isFetchingNextPage,
+  columns,
   isFullWidth,
   onToggleFilters,
 }: ImagesContainerInfiniteProps) {
@@ -117,14 +119,7 @@ export function ImagesContainerInfinite({
 
   return (
     <div className="space-y-10">
-      <div
-        className={cn(
-          "grid gap-6 transition-all duration-500 ease-in-out",
-          isFullWidth
-            ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
-            : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
-        )}
-      >
+      <div className="grid gap-6" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {images.map((image, index) => (
           <ImageCard
             key={image.id}

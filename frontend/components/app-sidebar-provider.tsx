@@ -31,6 +31,7 @@ export function AppSidebarProvider({ children }: { children: React.ReactNode }) 
 
   return (
     <SidebarProvider
+      className="has-data-[variant=inset]:bg-night"
       open={isFocus ? isOpen.focus : isOpen.browse}
       onOpenChange={(open) => setIsOpen((current) => ({ ...current, [isFocus ? "focus" : "browse"]: open }))}
     >

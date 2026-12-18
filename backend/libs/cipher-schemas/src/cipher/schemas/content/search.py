@@ -11,14 +11,23 @@ from cipher.schemas.graph.mention import MentionProvenance
 from cipher.schemas.graph.ontology import EntityType, SelectorType
 
 SUMMARY_CHUNK_INDEX = -1
-"""A summary chunk's `chunk_index` (offsets 0..0): one per text, never part of the text."""
+"""A summary chunk's `chunk_index` (offsets 0..0): one per content key, never part of a text."""
+
+
+def content_key(*, text_id: str | None, sha256: str | None) -> str:
+    """What a file's chunks are keyed on: its text, else (a file without text, e.g. a photo or code) its bytes."""
+    key = text_id or sha256
+    if key is None:
+        raise ValueError("a content key needs a text id or a sha256")
+    return key
 
 
 class FileSummary(BaseModel):
-    """A file's AI summary, read from its text's summary chunk (shared by every copy of the text)."""
+    """A file's AI summary: the summary chunk of its text, or of its bytes when it has no text (every copy shares it)."""
 
     chunk_id: str
-    text_id: str
+    text_id: str | None = Field(default=None, description="The text summarized; None for a file without text")
+    sha256: str | None = Field(default=None, description="The bytes summarized, for a file without text")
     text: str
     generated_by: str | None = Field(default=None)
     date_created: datetime = Field(description="When the record was created")
@@ -37,6 +46,9 @@ def chunk_id_for(*, text_id: str, chunk_index: int, start_offset: int) -> str:
 class TextChunk(BaseModel):
     """A contiguous, embedded slice of an extracted text, shared by every file and dataset holding the text.
 
+    A summary chunk of a file without text (a photo, code) hangs on the file's bytes (`sha256`) instead:
+    `content_key` is whichever is set, and is what search groups results by.
+
     Shared base for chunk types across content sources (documents, emails,
     and eventually messages) via composition with source-specific metadata
     mixins, e.g. `DocumentTextChunk(DocumentMetadata, TextChunk)` -- keeps
@@ -50,7 +62,10 @@ class TextChunk(BaseModel):
         "filled on validation when left blank. Passed explicitly only when reconstructing a chunk "
         "read back from the store.",
     )
-    text_id: str = Field(description="The extracted text this slice comes from")
+    text_id: str | None = Field(default=None, description="The extracted text this slice comes from")
+    sha256: str | None = Field(
+        default=None, description="For a summary of a file without text: the bytes it describes (else None)"
+    )
     dataset_ids: list[str] = Field(default_factory=list, description="Every dataset holding a copy of the text")
     filetype_groups: list[str] = Field(
         default_factory=list, description="The `filetype_group`s of the files holding the text"
@@ -113,10 +128,19 @@ class TextChunk(BaseModel):
     )
     mention_count: int = Field(default=0, description="Total mentions anchored in this chunk")
 
+    @property
+    def content_key(self) -> str:
+        """The text, else the bytes, this chunk belongs to: what search groups by."""
+        return content_key(text_id=self.text_id, sha256=self.sha256)
+
     @model_validator(mode="after")
     def _fill_deterministic_id(self) -> "TextChunk":
+        if (self.text_id is None) == (self.sha256 is None):
+            raise ValueError("a chunk belongs to a text or (a summary of a file without text) to bytes, not both")
         if not self.id:
-            self.id = chunk_id_for(text_id=self.text_id, chunk_index=self.chunk_index, start_offset=self.start_offset)
+            self.id = chunk_id_for(
+                text_id=self.content_key, chunk_index=self.chunk_index, start_offset=self.start_offset
+            )
         return self
 
 

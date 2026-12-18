@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, UniqueConstraint
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
@@ -16,9 +17,8 @@ class GroupTable(Base):
     __tablename__ = "entity_group"
 
     entity_id: Mapped[str] = mapped_column(String, ForeignKey("entity.id", ondelete="CASCADE"), primary_key=True)
-    dataset_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=True, index=True
-    )
+    dataset_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list, server_default="{}")
+    """Every dataset it was seen in: its entity's datasets (kept in step)."""
     kind: Mapped[GroupKind] = mapped_column(Enum(GroupKind, native_enum=False), nullable=False, index=True)
     key: Mapped[str] = mapped_column(String, nullable=False)
     platform: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -34,4 +34,7 @@ class GroupTable(Base):
         onupdate=lambda: datetime.now(UTC),
     )
 
-    __table_args__ = (UniqueConstraint("dataset_id", "kind", "key", name="uq_entity_group_dataset_kind_key"),)
+    __table_args__ = (
+        UniqueConstraint("kind", "key", name="uq_entity_group_kind_key"),
+        Index("ix_entity_group_dataset_ids", "dataset_ids", postgresql_using="gin"),
+    )

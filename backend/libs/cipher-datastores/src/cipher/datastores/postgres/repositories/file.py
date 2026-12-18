@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 
-from sqlalchemy import case, desc, distinct, func, literal, or_, select, text, tuple_, update
+from sqlalchemy import and_, case, desc, distinct, func, literal, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -68,10 +68,10 @@ SELECT name FROM child
 
 
 def _has_chunks():  # noqa: ANN202 -- SQL expression
-    """The file's text has searchable (non-summary) chunks."""
-    return (
-        select(ChunkTable.id).where(ChunkTable.text_id == FileTable.text_id, ChunkTable.is_summary.is_(False)).exists()
-    )
+    """Text search can reach the file: its text has chunks, or a file without text has an AI summary of its bytes."""
+    on_text = select(ChunkTable.id).where(ChunkTable.text_id == FileTable.text_id).exists()
+    on_bytes = select(ChunkTable.id).where(ChunkTable.sha256 == FileTable.sha256).exists()
+    return or_(on_text, and_(FileTable.text_id.is_(None), on_bytes))
 
 
 def _is_file_at(dataset_id: str, path):  # noqa: ANN001, ANN202 -- SQL expressions
@@ -331,6 +331,15 @@ class PostgresFileRepository(FileRepository):
             for group, filetype, count in rows
         ]
 
+    async def filetype_group_map(self, *, dataset_id: str) -> dict[str, str]:
+        """Each filetype among a dataset's files, and its filetype group."""
+        stmt = (
+            select(FileTable.filetype, FileTable.filetype_group)
+            .where(FileTable.dataset_id == dataset_id, FileTable.filetype.is_not(None))
+            .distinct()
+        )
+        return dict((await self.session.execute(stmt)).tuples().all())
+
     async def common_folder(self, *, dataset_ids: list[str] | None) -> str:
         """The deepest folder every file sits under -- where the collection was loaded from, not part of it."""
         stmt = select(func.min(FileTable.path.collate("C")), func.max(FileTable.path.collate("C")))
@@ -344,7 +353,7 @@ class PostgresFileRepository(FileRepository):
         return shared[: shared.rfind("/") + 1] or "/"
 
     async def searchable_coverage(self, *, dataset_ids: list[str] | None) -> list[FiletypeCoverage]:
-        """Files per filetype group, and how many of them text search can reach (extracted and chunked)."""
+        """Files per filetype group, and how many of them text search can reach (chunked text or an AI summary)."""
         has_text = _has_chunks()
         stmt = select(FileTable.filetype_group, func.count(), func.count().filter(has_text)).group_by(
             FileTable.filetype_group

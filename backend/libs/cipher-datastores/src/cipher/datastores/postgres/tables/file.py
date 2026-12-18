@@ -83,7 +83,7 @@ class FileTable(Base):
         String, ForeignKey("extracted_text.id", ondelete="SET NULL"), nullable=True, index=True
     )
     """The file's extracted text, shared by every copy with the same text."""
-    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB(none_as_null=True), nullable=True)
     """This copy's own metadata (`EmailMetadata` headers / `DocumentMetadata` properties), from extraction."""
     # Tabular files: each sheet's layout (`TableSheetLayout`); null until `cipher map-tables` has profiled it.
     table_sheets: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)

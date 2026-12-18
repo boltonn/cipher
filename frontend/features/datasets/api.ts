@@ -97,11 +97,12 @@ export function useDatasets(filters: DatasetRequest) {
 }
 
 /** Paginated variant for the datasets table/card views (page is part of the request). */
-export function useDatasetsList(request: DatasetRequest) {
+export function useDatasetsList(request: DatasetRequest, enabled = true) {
   return useQuery({
     queryKey: queryKeys.datasets(request),
     queryFn: () => datasetService.searchDatasets(request, request.page ?? 1),
     staleTime: 2000,
+    enabled,
   });
 }
 

@@ -90,6 +90,23 @@ def test_office_bytes_are_not_zips(typer: FileTyper) -> None:
     assert typer.infer_bytes(buffer.getvalue())["filetype"] == "docx"
 
 
+def test_zip_based_formats_keep_their_type(tmp_path: Path, typer: FileTyper) -> None:
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr("demo-1.0.dist-info/WHEEL", "Wheel-Version: 1.0")
+    assert typer.infer_bytes(buffer.getvalue(), name="demo-1.0-py3-none-any.whl")["filetype"] == "whl"
+    assert typer.infer_bytes(buffer.getvalue(), name="demo.zip")["filetype"] == "zip"
+    wheel = tmp_path / "demo-1.0-py3-none-any.whl"
+    wheel.write_bytes(buffer.getvalue())
+    assert typer.infer_path(wheel)["filetype"] == "whl"
+    blob = tmp_path / "e3b0c442"
+    blob.write_bytes(buffer.getvalue())
+    assert typer.infer_path(blob, name="demo.jar")["filetype"] == "jar"
+    assert typer.infer_path(blob, name="demo.pdf")["filetype"] == "zip"
+
+
 def test_model_labels_take_registry_groups(tmp_path: Path, typer: FileTyper) -> None:
     blob = tmp_path / "e3b0c442"  # a blob: no extension, so the model types it
     blob.write_bytes(

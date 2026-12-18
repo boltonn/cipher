@@ -184,11 +184,18 @@ export function useFileChildren(fileId: string | undefined) {
   });
 }
 
-/** A 404 (not yet extracted/indexed) resolves as `isError`, not a thrown/toasted error. */
+/**
+ * A file's extracted text; `null` when the file has none (photos, code, archives), without asking for it.
+ * A 404 (text gone since the file was loaded) resolves as `isError`, not a thrown/toasted error.
+ */
 export function useFileText(fileId: string | undefined) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ["files", fileId, "text"],
-    queryFn: () => filesService.getFileText(fileId as string),
+    queryFn: async () => {
+      const file = await qc.ensureQueryData(fileQueryOptions(fileId));
+      return file.textId ? filesService.getFileText(file.id) : null;
+    },
     enabled: !!fileId,
     staleTime: 60_000,
     retry: false,

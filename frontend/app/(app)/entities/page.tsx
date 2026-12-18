@@ -2,6 +2,7 @@
 
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { PageFooterSlot } from "@/components/page-footer-bar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -88,135 +89,146 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
   const total = (breakdown.data?.byEntityType ?? []).reduce((sum, item) => sum + item.count, 0);
 
   return (
-    <div className="relative mx-auto max-w-400 px-6 pb-20 pt-5">
-      <PageHeader
-        eyebrow="Entities"
-        value={
-          datasetIds.length === 0
-            ? "No dataset selected"
-            : breakdown.data
-              ? `${total.toLocaleString()} ${total === 1 ? "entity" : "entities"}`
-              : undefined
-        }
-        icon={<Network size={13} className="text-primary/70" />}
-        actions={
-          <DatasetSelect
-            datasetIds={datasetIds}
-            discoverableCheck={{ isOn: checkDiscoverable, onChange: setCheckDiscoverable }}
-            onChange={(ids) => {
-              setDatasetIds(ids);
-              setPicked(new Set());
-            }}
-          />
-        }
-      />
-
-      {datasetIds.length === 0 ? (
-        <EmptyState
-          className="mt-6"
-          icon={Database}
-          title="Choose datasets"
-          body="Entities, mentions, and the relationship graph are scoped to the datasets you pick. Choose one or more from the selector in the top bar to start exploring."
-        />
-      ) : (
-        <div className="mt-4">
-          <Tabs value={tab} onValueChange={(v) => setTab(v as EntityTab)} className="gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <TabsList className="h-9">
-                <TabsTrigger value="table" className="gap-1.5 px-3 text-xs">
-                  <Table2 size={13} />
-                  Entities
-                </TabsTrigger>
-                <TabsTrigger value="verify" className="gap-1.5 px-3 text-xs">
-                  <ClipboardCheck size={13} />
-                  Verify
-                  {verifyCount > 0 && (
-                    <Badge className="h-4 min-w-4 bg-foreground/10 px-1.5 text-[11px] font-medium tabular-nums text-foreground">
-                      {formatCompactNumber(verifyCount)}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="emailSignatures" className="gap-1.5 px-3 text-xs">
-                  <PenLine size={13} />
-                  Email signatures
-                </TabsTrigger>
-                <TabsTrigger value="identityDocuments" className="gap-1.5 px-3 text-xs">
-                  <IdCard size={13} />
-                  Identity documents
-                </TabsTrigger>
-                <TabsTrigger value="resolve" className="gap-1.5 px-3 text-xs">
-                  <GitMerge size={13} />
-                  Resolve
-                  {resolveCount > 0 && (
-                    <Badge className="h-4 min-w-4 bg-foreground/10 px-1.5 text-[11px] font-medium tabular-nums text-foreground">
-                      {formatCompactNumber(resolveCount)}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-              </TabsList>
-              <div className="flex items-center gap-3">
-                <TabExplainer tab={tab} />
-                {(tab === "verify" || tab === "resolve") && <SignalGlossaryButton />}
-                <Link
-                  href="/entities/resolution-guide"
-                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                >
-                  <HelpCircle size={12} />
-                  How resolution works
-                </Link>
-              </div>
-            </div>
-
-            <TabsContent value="table" className="space-y-4">
-              <EntityBrowser
-                key={datasetIds.join(",")}
+    <div className="relative flex h-full flex-col">
+      <PageFooterSlot>
+        <div className="mx-auto flex min-h-0 w-full max-w-400 flex-1 flex-col px-6 pt-5">
+          <PageHeader
+            eyebrow="Entities"
+            value={
+              datasetIds.length === 0
+                ? "No dataset selected"
+                : breakdown.data
+                  ? `${total.toLocaleString()} ${total === 1 ? "entity" : "entities"}`
+                  : undefined
+            }
+            icon={<Network size={13} className="text-primary/70" />}
+            actions={
+              <DatasetSelect
                 datasetIds={datasetIds}
-                initialQuery={handoff?.query ?? ""}
-                initialFilters={initialFilters}
-                checkDiscoverable={checkDiscoverable}
-                header={<PickedBar picked={picked} onClear={() => setPicked(new Set())} />}
-                selectedIds={picked}
-                onSelectionChange={setPicked}
-                onOpenResolve={(e) => {
-                  setResolveFocus({ id: e.id, name: entityLabel(e.displayName) });
-                  setTab("resolve");
+                discoverableCheck={{ isOn: checkDiscoverable, onChange: setCheckDiscoverable }}
+                onChange={(ids) => {
+                  setDatasetIds(ids);
+                  setPicked(new Set());
                 }}
               />
-            </TabsContent>
+            }
+          />
 
-            <TabsContent value="verify">
-              <EntityVerifyList datasetIds={datasetIds} filters={verifyFilters} onFiltersChange={setVerifyFilters} />
-            </TabsContent>
+          {datasetIds.length === 0 ? (
+            <EmptyState
+              className="mt-6"
+              icon={Database}
+              title="Choose datasets"
+              body="Entities, mentions, and the relationship graph are scoped to the datasets you pick. Choose one or more from the selector in the top bar to start exploring."
+            />
+          ) : (
+            <div className="mt-4 flex min-h-0 flex-1 flex-col">
+              <Tabs value={tab} onValueChange={(v) => setTab(v as EntityTab)} className="min-h-0 flex-1 gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <TabsList className="h-9">
+                    <TabsTrigger value="table" className="gap-1.5 px-3 text-xs">
+                      <Table2 size={13} />
+                      Entities
+                    </TabsTrigger>
+                    <TabsTrigger value="verify" className="gap-1.5 px-3 text-xs">
+                      <ClipboardCheck size={13} />
+                      Verify
+                      {verifyCount > 0 && (
+                        <Badge className="h-4 min-w-4 bg-foreground/10 px-1.5 text-[11px] font-medium tabular-nums text-foreground">
+                          {formatCompactNumber(verifyCount)}
+                        </Badge>
+                      )}
+                    </TabsTrigger>
+                    <TabsTrigger value="emailSignatures" className="gap-1.5 px-3 text-xs">
+                      <PenLine size={13} />
+                      Email signatures
+                    </TabsTrigger>
+                    <TabsTrigger value="identityDocuments" className="gap-1.5 px-3 text-xs">
+                      <IdCard size={13} />
+                      Identity documents
+                    </TabsTrigger>
+                    <TabsTrigger value="resolve" className="gap-1.5 px-3 text-xs">
+                      <GitMerge size={13} />
+                      Resolve
+                      {resolveCount > 0 && (
+                        <Badge className="h-4 min-w-4 bg-foreground/10 px-1.5 text-[11px] font-medium tabular-nums text-foreground">
+                          {formatCompactNumber(resolveCount)}
+                        </Badge>
+                      )}
+                    </TabsTrigger>
+                  </TabsList>
+                  <div className="flex items-center gap-3">
+                    <TabExplainer tab={tab} />
+                    {(tab === "verify" || tab === "resolve") && <SignalGlossaryButton />}
+                    <Link
+                      href="/entities/resolution-guide"
+                      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <HelpCircle size={12} />
+                      How resolution works
+                    </Link>
+                  </div>
+                </div>
 
-            <TabsContent value="emailSignatures">
-              <EmailSignaturesQueue datasetIds={datasetIds} />
-            </TabsContent>
+                <TabsContent value="table" className={TAB_PANEL}>
+                  <EntityBrowser
+                    key={datasetIds.join(",")}
+                    datasetIds={datasetIds}
+                    initialQuery={handoff?.query ?? ""}
+                    initialFilters={initialFilters}
+                    checkDiscoverable={checkDiscoverable}
+                    header={<PickedBar picked={picked} onClear={() => setPicked(new Set())} />}
+                    selectedIds={picked}
+                    onSelectionChange={setPicked}
+                    onOpenResolve={(e) => {
+                      setResolveFocus({ id: e.id, name: entityLabel(e.displayName) });
+                      setTab("resolve");
+                    }}
+                  />
+                </TabsContent>
 
-            <TabsContent value="identityDocuments">
-              <IdentityDocumentsQueue datasetIds={datasetIds} />
-            </TabsContent>
+                <TabsContent value="verify" className={TAB_PANEL}>
+                  <EntityVerifyList
+                    datasetIds={datasetIds}
+                    filters={verifyFilters}
+                    onFiltersChange={setVerifyFilters}
+                  />
+                </TabsContent>
 
-            <TabsContent value="resolve">
-              <NameResolutionQueue
-                key={resolveFocus?.id ?? "all"}
-                datasetIds={datasetIds}
-                filters={resolveFilters}
-                onFiltersChange={setResolveFilters}
-                focus={resolveFocus}
-                onClearFocus={() => setResolveFocus(null)}
-              />
-            </TabsContent>
-          </Tabs>
+                <TabsContent value="emailSignatures" className={TAB_PANEL}>
+                  <EmailSignaturesQueue datasetIds={datasetIds} />
+                </TabsContent>
+
+                <TabsContent value="identityDocuments" className={TAB_PANEL}>
+                  <IdentityDocumentsQueue datasetIds={datasetIds} />
+                </TabsContent>
+
+                <TabsContent value="resolve" className={TAB_PANEL}>
+                  <NameResolutionQueue
+                    key={resolveFocus?.id ?? "all"}
+                    datasetIds={datasetIds}
+                    filters={resolveFilters}
+                    onFiltersChange={setResolveFilters}
+                    focus={resolveFocus}
+                    onClearFocus={() => setResolveFocus(null)}
+                  />
+                </TabsContent>
+              </Tabs>
+            </div>
+          )}
         </div>
-      )}
+      </PageFooterSlot>
     </div>
   );
 }
 
+/** Each tab fills the space under the tab row; its list fits that and its pager goes in the page's footer bar. */
+const TAB_PANEL = "flex min-h-0 flex-col";
+
 function PickedBar({ picked, onClear }: { picked: ReadonlySet<string>; onClear: () => void }) {
   if (picked.size === 0) return null;
   return (
-    <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-primary/40 bg-card px-4 py-2.5 text-xs shadow-lg">
+    <div className="fixed bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-primary/40 bg-card px-4 py-2.5 text-xs shadow-lg">
       <span className="font-medium text-foreground">{picked.size.toLocaleString()} picked</span>
       <Button asChild size="sm" className="h-7 gap-1.5 text-xs">
         <Link href={`/graph?seed=${[...picked].join(",")}`}>

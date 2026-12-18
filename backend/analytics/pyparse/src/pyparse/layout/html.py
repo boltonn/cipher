@@ -12,7 +12,8 @@ import re
 from collections.abc import Callable
 from copy import deepcopy
 
-from lxml import etree, html
+from lxml import html
+from lxml.html import HtmlElement
 
 from cipher.schemas.content.layout import DocumentLayout, Segment, SegmentAnchor
 
@@ -67,16 +68,16 @@ _SPACE = re.compile(r"[ \t\n\r\f]+")
 _NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
-def _tag(element: etree._Element) -> str:
+def _tag(element: HtmlElement) -> str:
     return element.tag.lower() if isinstance(element.tag, str) else ""
 
 
-def _is_inert(element: etree._Element) -> bool:
+def _is_inert(element: HtmlElement) -> bool:
     """Never translated, always kept: comments, scripts, styles."""
     return not _tag(element) or _tag(element) in _SKIP
 
 
-def _leaf_blocks(root: etree._Element) -> list[etree._Element]:
+def _leaf_blocks(root: HtmlElement) -> list[HtmlElement]:
     return [
         element
         for element in root.iter()
@@ -84,17 +85,17 @@ def _leaf_blocks(root: etree._Element) -> list[etree._Element]:
     ]
 
 
-def _holds_block(element: etree._Element) -> bool:
+def _holds_block(element: HtmlElement) -> bool:
     return any(_tag(child) in BLOCKS for child in element.iterdescendants())
 
 
-def _is_boundary(element: etree._Element) -> bool:
+def _is_boundary(element: HtmlElement) -> bool:
     """Ends a stretch of loose text: a block, anything holding one, a comment, a script or style."""
     tag = _tag(element)
     return _is_inert(element) or tag in BLOCKS or _holds_block(element)
 
 
-def _loose_runs(root: etree._Element) -> list[tuple[etree._Element, etree._Element | None, list[etree._Element]]]:
+def _loose_runs(root: HtmlElement) -> list[tuple[HtmlElement, HtmlElement | None, list[HtmlElement]]]:
     """Each stretch of loose text: (parent, the boundary child it follows or None, its inline children)."""
     runs = []
     for parent in root.iter():
@@ -111,7 +112,7 @@ def _loose_runs(root: etree._Element) -> list[tuple[etree._Element, etree._Eleme
     return runs
 
 
-def _run_holder(parent: etree._Element, after: etree._Element | None, inline: list[etree._Element]) -> etree._Element:
+def _run_holder(parent: HtmlElement, after: HtmlElement | None, inline: list[HtmlElement]) -> HtmlElement:
     holder = html.Element("div")
     holder.text = after.tail if after is not None else parent.text
     for child in inline:
@@ -119,7 +120,7 @@ def _run_holder(parent: etree._Element, after: etree._Element | None, inline: li
     return holder
 
 
-def _inline_text(element: etree._Element, *, shown: Callable[[str | None], str]) -> str:
+def _inline_text(element: HtmlElement, *, shown: Callable[[str | None], str]) -> str:
     """An inline child's text as shown, a nested `<br>` as a newline."""
     parts = [shown(element.text)]
     for child in element:
@@ -131,7 +132,7 @@ def _inline_text(element: etree._Element, *, shown: Callable[[str | None], str])
     return "".join(parts)
 
 
-def _is_spacer(element: etree._Element) -> bool:
+def _is_spacer(element: HtmlElement) -> bool:
     """An element holding only spaces (`<span><b>&nbsp;</b></span>`): they join the text, the element is dropped."""
     if _is_inert(element) or any(_tag(node) in _SHOWN_EMPTY for node in element.iter()):
         return False
@@ -139,7 +140,7 @@ def _is_spacer(element: etree._Element) -> bool:
     return bool(text) and not text.strip()
 
 
-def _line_breaks(element: etree._Element) -> int:
+def _line_breaks(element: HtmlElement) -> int:
     """How many `<br>` an element holding nothing else visible wraps (`<span><br></span>`); 0 otherwise."""
     if _is_inert(element) or element.text_content().strip():
         return 0
@@ -148,7 +149,7 @@ def _line_breaks(element: etree._Element) -> int:
     return sum(_tag(node) == "br" for node in element.iter())
 
 
-def _tagged(block: etree._Element, *, preformatted: bool = False) -> str:
+def _tagged(block: HtmlElement, *, preformatted: bool = False) -> str:
     """The block's text with inline children as `<sN>` groups; `preformatted` keeps source whitespace."""
     preformatted = preformatted or any(_tag(node) == "pre" for node in block.iterancestors()) or _tag(block) == "pre"
 
@@ -170,15 +171,15 @@ def _tagged(block: etree._Element, *, preformatted: bool = False) -> str:
     return "".join(parts)
 
 
-def _segments(root: etree._Element) -> list[tuple[str, etree._Element]]:
+def _segments(root: HtmlElement) -> list[tuple[str, HtmlElement]]:
     return [(f"block{index}", block) for index, block in enumerate(_leaf_blocks(root))]
 
 
-def _loose_segments(root: etree._Element) -> list[tuple[str, tuple]]:
+def _loose_segments(root: HtmlElement) -> list[tuple[str, tuple]]:
     return [(f"loose{index}", run) for index, run in enumerate(_loose_runs(root))]
 
 
-def _parse(document: str) -> etree._Element:
+def _parse(document: str) -> HtmlElement:
     return html.document_fromstring(document)
 
 
@@ -212,11 +213,11 @@ def _pieces(text: str) -> list[tuple[int | None, str]]:
     return [(group, piece) for group, piece in pieces if piece]
 
 
-def _append_text(block: etree._Element, text: str) -> None:
+def _append_text(block: HtmlElement, text: str) -> None:
     text = _NOT_XML.sub("", text)
     for index, line in enumerate(text.split("\n")):
         if index:
-            block.append(etree.Element("br"))
+            block.append(html.Element("br"))
         if not line:
             continue
         if len(block):
@@ -225,7 +226,7 @@ def _append_text(block: etree._Element, text: str) -> None:
             block.text = (block.text or "") + line
 
 
-def _text_groups(block: etree._Element) -> list[int]:
+def _text_groups(block: HtmlElement) -> list[int]:
     """Numbers of the children that hold text, i.e. the `<sN>` groups of the block's segment."""
     return [
         number
@@ -234,7 +235,7 @@ def _text_groups(block: etree._Element) -> list[int]:
     ]
 
 
-def _rewrite(block: etree._Element, text: str) -> None:
+def _rewrite(block: HtmlElement, text: str) -> None:
     children = {number: child for number, child in enumerate(block, start=1)}
     if not _TAG.search(text) and len(groups := _text_groups(block)) == 1:
         text = f"<s{groups[0]}>{text}</s{groups[0]}>"  # a one-link button whose tags the translation dropped
@@ -265,7 +266,7 @@ def _rewrite(block: etree._Element, text: str) -> None:
         block.append(element)
 
 
-def _rewrite_run(parent: etree._Element, after: etree._Element | None, inline: list[etree._Element], text: str) -> None:
+def _rewrite_run(parent: HtmlElement, after: HtmlElement | None, inline: list[HtmlElement], text: str) -> None:
     holder = html.Element("div")
     if after is None:
         holder.text, parent.text = parent.text, None

@@ -61,10 +61,10 @@ class PostgresGroupRepository:
             The entity and how many members were added.
 
         Raises:
-            sqlalchemy.exc.IntegrityError: this dataset already has a group of this kind with this key.
+            sqlalchemy.exc.IntegrityError: a group of this kind with this key already exists.
         """
         row = EntityTable(
-            dataset_id=request.dataset_id,
+            dataset_ids=[request.dataset_id],
             entity_type=EntityType.GROUP,
             display_name=" ".join(request.name.split()),
             display_name_normalized=normalize_name(request.name),
@@ -80,7 +80,7 @@ class PostgresGroupRepository:
         self.session.add(
             GroupTable(
                 entity_id=row.id,
-                dataset_id=request.dataset_id,
+                dataset_ids=[request.dataset_id],
                 kind=request.kind,
                 key=key or uuid4().hex,
                 platform=platform,
@@ -101,7 +101,7 @@ class PostgresGroupRepository:
             if request.member_types.allows(entity_type=entity_type, selector_type=selector_type)
         ]
         edge = {
-            "dataset_id": request.dataset_id,
+            "dataset_ids": [request.dataset_id],
             "directed": True,
             "source": RelationshipSource.MANUAL,
             "reviewed_by": reviewed_by,

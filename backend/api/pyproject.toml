@@ -8,7 +8,7 @@ dependencies = [
     "cipher-datastores[postgres,elasticsearch]",
     "cipher-orchestration[language-detection]",
     "cipher-schemas",
-    "cipher-utils[aws,fastapi]",
+    "cipher-utils[aws,fastapi,images]",
     "clir",
     "face",
     "filetyper",

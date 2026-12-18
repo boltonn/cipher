@@ -18,12 +18,28 @@ from cipher.schemas.ingestion.enrichment import (
     Enrichment,
     EnrichmentBatchItem,
     EnrichmentType,
+    FiletypeSelection,
     ProcessingStatus,
 )
 from cipher.schemas.ingestion.run_plan import HEARTBEAT_TIMEOUT_SECONDS, LIVE
 
 claiming_run_id: ContextVar[str | None] = ContextVar("claiming_run_id", default=None)
 """The `enrichment_run` this process is recording; `mark_processing` stamps it on each claim."""
+
+filetype_scope: ContextVar[tuple[EnrichmentType, FiletypeSelection] | None] = ContextVar("filetype_scope", default=None)
+"""The step this process runs and the files it reads: queueing and claiming of that type are narrowed to them."""
+
+
+def _in_scope(enrichment_type: EnrichmentType | None):
+    """`FileTable` condition for `filetype_scope` when it applies to `enrichment_type` (always true otherwise)."""
+    scope = filetype_scope.get()
+    if scope is None or scope[0] != enrichment_type:
+        return literal(True)
+    selection = scope[1]
+    whole_groups = FileTable.filetype_group.in_(selection.filetype_groups)
+    if selection.exclude_filetypes:
+        whole_groups &= FileTable.filetype.not_in(selection.exclude_filetypes)
+    return or_(whole_groups, FileTable.filetype.in_(selection.filetypes)) if selection.filetypes else whole_groups
 
 
 def live_run_ids():
@@ -160,6 +176,7 @@ class PostgresEnrichmentRepository:
 
         # Add filters based on enrichable type
         if enrichable_type == EnrichableType.FILE:
+            statement = statement.where(_in_scope(enrichment_type))
             if dataset_id:
                 statement = statement.where(FileTable.dataset_id == dataset_id)
             if filetype_filter:
@@ -559,7 +576,7 @@ class PostgresEnrichmentRepository:
                 FileTable,
                 (EnrichmentTable.enrichable_id == FileTable.id)
                 & (EnrichmentTable.enrichable_type == EnrichableType.FILE),
-            )
+            ).where(_in_scope(enrichment_type))
             if dataset_id:
                 statement = statement.where(FileTable.dataset_id == dataset_id)
             if filetype_group_filter:
@@ -587,6 +604,7 @@ class PostgresEnrichmentRepository:
             .where(
                 EnrichmentTable.id.is_(None),  # No enrichment exists
                 FileTable.dataset_id == dataset_id,
+                _in_scope(enrichment_type),
             )
         )
 
@@ -646,6 +664,7 @@ class PostgresEnrichmentRepository:
                 FileTable.dataset_id == dataset_id,
                 FileTable.filetype_group == filetype_group,
                 can_have_text,
+                _in_scope(enrichment_type),
             )
         )
         file_ids = [file_id for (file_id,) in (await self.session.execute(query)).all()]

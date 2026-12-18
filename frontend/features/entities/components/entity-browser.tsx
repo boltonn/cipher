@@ -3,6 +3,8 @@
 import { EmptyState } from "@/components/empty-state";
 import { PageError, PageLoading } from "@/components/page-loading";
 import { Pagination } from "@/components/pagination";
+import { FooterSlotPortal, PagedFooter, useFooterSlot } from "@/components/page-footer-bar";
+import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
@@ -30,6 +32,7 @@ interface EntityBrowserProps {
   datasetIds: string[];
   initialQuery?: string;
   initialFilters?: EntityFilters;
+  /** Rows per page when not inside a `PageFooterSlot` (there, as many as fit). */
   pageSize?: number;
   /** shown between the type counts and the table, e.g. what is picked */
   header?: ReactNode;
@@ -57,10 +60,13 @@ export function EntityBrowser({
   onOpenResolve,
   checkDiscoverable = false,
 }: EntityBrowserProps) {
-  const LIMIT = pageSize;
+  const footerSlot = useFooterSlot();
+  // 45px rows under a 40px header
+  const [fitRef, fit] = useFitPage({ itemHeight: 45, reserved: 42 });
+  const LIMIT = footerSlot ? fit.pageSize : pageSize;
   const [query, setQuery] = useState(initialQuery);
   const [filters, setFilters] = useState<EntityFilters>(initialFilters);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = usePageNumber(LIMIT);
   const [sort, setSort] = useState<{
     by: EntitySortKey;
     order: "asc" | "desc";
@@ -78,7 +84,10 @@ export function EntityBrowser({
     dateOfBirthFrom: filters.dobFrom?.slice(0, 10),
     dateOfBirthTo: filters.dobTo?.slice(0, 10),
   };
-  const listQuery = useEntityList({ ...searchParams, sortBy: sort.by, sortOrder: sort.order, limit: LIMIT, page });
+  const listQuery = useEntityList(
+    { ...searchParams, sortBy: sort.by, sortOrder: sort.order, limit: LIMIT ?? 0, page },
+    LIMIT !== undefined
+  );
   const discoverable = useDiscoverableQuery({
     queryKey: ["entities", searchParams],
     queryFn: () => entitiesService.listDiscoverable({ ...searchParams, limit: 1, page: 1 }),
@@ -121,7 +130,7 @@ export function EntityBrowser({
   const filtered = entityRefinementsActive(filters) || !!query;
 
   return (
-    <div className="space-y-4">
+    <div className={cn("space-y-4", footerSlot && "flex min-h-0 flex-1 flex-col")}>
       <SearchBarShell
         isActive={listQuery.isFetching}
         icon={<Search size={18} strokeWidth={1.5} />}
@@ -183,57 +192,82 @@ export function EntityBrowser({
         lead="Entities with this name are also in"
       />
 
-      {listQuery.isError ? (
-        <PageError
-          title="Couldn’t load entities"
-          body="The request for this dataset’s entities failed. This is usually temporary."
-          onRetry={() => listQuery.refetch()}
+      {footerSlot && (
+        <TypeSummary
+          items={breakdown.data?.byEntityType ?? []}
+          active={filters.entityType}
+          onPick={(t) => changeType(t === filters.entityType ? ALL_TYPES : t)}
         />
-      ) : listQuery.isPending ? (
-        <PageLoading className="py-24" label="Loading entities…" onRetry={() => listQuery.refetch()} />
-      ) : entities.length === 0 ? (
-        <EmptyState
-          icon={Shapes}
-          title={filtered ? "No matches" : "No entities yet"}
-          body={
-            filtered
-              ? "Nothing in this dataset matches the current search and filters."
-              : "This dataset has no entities. Run entity extraction to pull names, selectors, and relationships out of its files."
-          }
-          action={
-            filtered ? (
-              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={clearAll}>
-                Clear filters
-              </Button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <>
-          <TypeSummary
-            items={breakdown.data?.byEntityType ?? []}
-            active={filters.entityType}
-            onPick={(t) => changeType(t === filters.entityType ? ALL_TYPES : t)}
+      )}
+      {header}
+
+      <div ref={footerSlot ? fitRef : undefined} className={cn(footerSlot && "mb-6 min-h-0 flex-1 overflow-y-auto")}>
+        {listQuery.isError ? (
+          <PageError
+            title="Couldn’t load entities"
+            body="The request for this dataset’s entities failed. This is usually temporary."
+            onRetry={() => listQuery.refetch()}
           />
-          {header}
-          <EntitiesTable
-            entities={entities}
-            selectedIds={selectedIds}
-            onSelectionChange={onSelectionChange}
-            selectOnRowClick={selectOnRowClick}
-            sortBy={sort.by}
-            sortOrder={sort.order}
-            onSortChange={changeSort}
-            onOpenResolve={onOpenResolve}
+        ) : listQuery.isPending || !LIMIT ? (
+          <PageLoading className="py-24" label="Loading entities…" onRetry={() => listQuery.refetch()} />
+        ) : entities.length === 0 ? (
+          <EmptyState
+            icon={Shapes}
+            title={filtered ? "No matches" : "No entities yet"}
+            body={
+              filtered
+                ? "Nothing in this dataset matches the current search and filters."
+                : "This dataset has no entities. Run entity extraction to pull names, selectors, and relationships out of its files."
+            }
+            action={
+              filtered ? (
+                <Button variant="outline" size="sm" className="h-8 text-xs" onClick={clearAll}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
           />
-          <Pagination
+        ) : (
+          <>
+            {!footerSlot && (
+              <TypeSummary
+                items={breakdown.data?.byEntityType ?? []}
+                active={filters.entityType}
+                onPick={(t) => changeType(t === filters.entityType ? ALL_TYPES : t)}
+              />
+            )}
+            <EntitiesTable
+              entities={entities}
+              selectedIds={selectedIds}
+              onSelectionChange={onSelectionChange}
+              selectOnRowClick={selectOnRowClick}
+              sortBy={sort.by}
+              sortOrder={sort.order}
+              onSortChange={changeSort}
+              onOpenResolve={onOpenResolve}
+            />
+            {!footerSlot && (
+              <Pagination
+                currentPage={page}
+                totalItems={total}
+                itemsPerPage={pageSize}
+                onPageChange={setPage}
+                isLoading={listQuery.isFetching}
+              />
+            )}
+          </>
+        )}
+      </div>
+      {footerSlot && (
+        <FooterSlotPortal>
+          <PagedFooter
             currentPage={page}
             totalItems={total}
             itemsPerPage={LIMIT}
             onPageChange={setPage}
             isLoading={listQuery.isFetching}
           />
-        </>
+        </FooterSlotPortal>
       )}
     </div>
   );
