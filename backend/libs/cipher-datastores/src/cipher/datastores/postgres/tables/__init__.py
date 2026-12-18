@@ -11,8 +11,6 @@ from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.chunk import ChunkTable
-from cipher.datastores.postgres.tables.device import DeviceTable
-from cipher.datastores.postgres.tables.message import MessageTable
 from cipher.datastores.postgres.tables.contact import ContactTable
 from cipher.datastores.postgres.tables.user import UserTable
 from cipher.datastores.postgres.tables.person import PersonTable
@@ -54,8 +52,6 @@ __all__ = [
     "ImageTable",
     "ExtractedTextTable",
     "ChunkTable",
-    "DeviceTable",
-    "MessageTable",
     "ContactTable",
     "UserTable",
     "PersonTable",

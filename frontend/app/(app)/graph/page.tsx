@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { EdgeInspector } from "@/features/graph/components/edge-inspector";
+import { useRestrictedEvidence } from "@/features/entities/hooks/use-restricted-evidence";
 import {
   CreateRelationshipDialog,
   type RelationshipEnds,
@@ -239,6 +240,22 @@ export default function GraphPage({ searchParams }: { searchParams: PageSearchPa
     !!selectedId &&
     !!explore.built?.graph.hasNode(selectedId) &&
     explore.built.graph.getNodeAttribute(selectedId, "entityType") === "event";
+  // The selected node's connections in datasets the reader can't open: one stand-in per dataset, names only.
+  const restrictedConnections = useRestrictedEvidence(
+    selectedId ?? "",
+    "relationship",
+    !!selectedId && !selectedIsEvent
+  );
+  const restrictedLabels = restrictedConnections.data?.count
+    ? [
+        ...restrictedConnections.data.datasets.map((dataset) => `Connections in ${dataset.name}`),
+        ...(restrictedConnections.data.hiddenDatasetCount
+          ? [
+              `Connections in ${restrictedConnections.data.hiddenDatasetCount} ${restrictedConnections.data.hiddenDatasetCount === 1 ? "dataset" : "datasets"} you can't see`,
+            ]
+          : []),
+      ]
+    : undefined;
   const selectedIsSeed = selectedId ? explore.seedIds.includes(selectedId) : false;
   const selectedIsExpanded = selectedId ? explore.expandedSet.has(selectedId) : false;
   const selectorCountOf = (id: string | null) =>
@@ -451,6 +468,7 @@ export default function GraphPage({ searchParams }: { searchParams: PageSearchPa
               ) : explore.built ? (
                 <NetworkCanvas
                   built={explore.built}
+                  restrictedLabels={selectedIsEvent ? undefined : restrictedLabels}
                   hiddenIds={explore.hiddenIds}
                   timeHiddenIds={explore.timeHiddenIds}
                   timeWindow={explore.timeWindow}

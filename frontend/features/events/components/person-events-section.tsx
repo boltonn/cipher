@@ -2,6 +2,7 @@
 
 import { Pagination } from "@/components/pagination";
 import { PREVIEW_PAGE_SIZE } from "@/hooks/use-client-page";
+import { RestrictedEvidenceNote, useHasRestrictedEvidence } from "@/features/entities/components/restricted-evidence";
 import { Section } from "@/features/entities/components/section";
 import { useEvents } from "@/features/events/api";
 import { EventDetailSheet } from "@/features/events/components/event-detail-sheet";
@@ -28,8 +29,9 @@ export function PersonEventsSection({ entityId }: { entityId: string }) {
     limit: PREVIEW_PAGE_SIZE,
   });
 
+  const hasRestricted = useHasRestrictedEvidence(entityId, "event");
   const events = data?.data ?? [];
-  if (isPending || events.length === 0) return null;
+  if (isPending || (events.length === 0 && !hasRestricted)) return null;
 
   return (
     <Section
@@ -78,6 +80,7 @@ export function PersonEventsSection({ entityId }: { entityId: string }) {
         isLoading={isFetching}
         className="mt-2 pb-0"
       />
+      <RestrictedEvidenceNote entityId={entityId} kind="event" className="mt-3" />
       <Link href={`/events`} className="mt-2 inline-block text-[11px] text-muted-foreground hover:text-foreground">
         Open the events calendar →
       </Link>

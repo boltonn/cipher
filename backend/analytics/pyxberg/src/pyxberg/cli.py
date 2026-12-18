@@ -31,7 +31,7 @@ def extract(
     show_tables: Annotated[bool, typer.Option(help="Print extracted tables as markdown")] = False,
 ):
     """Extract a single file and print its content, metadata, and table/language/page summary."""
-    from kreuzberg import OcrConfig, extract_file_sync
+    from kreuzberg import OcrConfig, extract_file_sync  # noqa: PLC0415
 
     from pyxberg.config import extraction_config
 
@@ -64,7 +64,7 @@ def benchmark(
     real numbers on hand for this codebase's own files if/when comparing
     against another extractor (e.g. unstructured.io) later.
     """
-    from kreuzberg import OcrConfig, extract_file_sync
+    from kreuzberg import OcrConfig, extract_file_sync  # noqa: PLC0415
 
     from pyxberg.config import extraction_config
 

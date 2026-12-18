@@ -12,6 +12,7 @@ real name word left unlabelled elsewhere in the text is replaced too. Emails and
 
 import random
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache
 from typing import TYPE_CHECKING
@@ -191,9 +192,62 @@ _ADDRESS_KEEP = (
     )
 )
 _FOREIGN_STREET_WORDS = frozenset(
-    "calle avenida avda carrera paseo plaza rua avenue rue boulevard chemin allée impasse via viale piazza corso "
-    "vicolo strasse straße platz allee weg gasse ring damm ufer straat laan plein gracht kade weg ulica aleja "
-    "plac osiedle vej gade gatan gata vägen katu tie utca út tér sokak caddesi cadde mahallesi sk cd mah".split()
+    [
+        "calle",
+        "avenida",
+        "avda",
+        "carrera",
+        "paseo",
+        "plaza",
+        "rua",
+        "avenue",
+        "rue",
+        "boulevard",
+        "chemin",
+        "allée",
+        "impasse",
+        "via",
+        "viale",
+        "piazza",
+        "corso",
+        "vicolo",
+        "strasse",
+        "straße",
+        "platz",
+        "allee",
+        "weg",
+        "gasse",
+        "ring",
+        "damm",
+        "ufer",
+        "straat",
+        "laan",
+        "plein",
+        "gracht",
+        "kade",
+        "weg",
+        "ulica",
+        "aleja",
+        "plac",
+        "osiedle",
+        "vej",
+        "gade",
+        "gatan",
+        "gata",
+        "vägen",
+        "katu",
+        "tie",
+        "utca",
+        "út",
+        "tér",
+        "sokak",
+        "caddesi",
+        "cadde",
+        "mahallesi",
+        "sk",
+        "cd",
+        "mah",
+    ]
 )
 _COMPOUND_STREET_ENDINGS = (
     "straße", "strasse", "str", "weg", "platz", "allee", "gasse", "ring", "damm", "ufer", "straat", "laan",
@@ -231,9 +285,72 @@ def _faker(locale: str):  # noqa: ANN202 -- faker is an optional, offline-instal
 
 
 _LEGAL_SUFFIX = re.compile(r"(,?\s+(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|ag|pty|lp|llp))+\.?$")
-_ONSETS = "b bl br c ch cl cr d dr f fl fr g gl gr h j k kl l m n p pl pr qu r s sc sh sk sl sp st t tr v w z".split()
-_VOWELS = "a e i o u a e i o ai ea io ou y".split()
-_CODAS = "n r s l x m nd rt st nt sk ck x ly ra ia on um ex is o a".split()
+_ONSETS = [
+    "b",
+    "bl",
+    "br",
+    "c",
+    "ch",
+    "cl",
+    "cr",
+    "d",
+    "dr",
+    "f",
+    "fl",
+    "fr",
+    "g",
+    "gl",
+    "gr",
+    "h",
+    "j",
+    "k",
+    "kl",
+    "l",
+    "m",
+    "n",
+    "p",
+    "pl",
+    "pr",
+    "qu",
+    "r",
+    "s",
+    "sc",
+    "sh",
+    "sk",
+    "sl",
+    "sp",
+    "st",
+    "t",
+    "tr",
+    "v",
+    "w",
+    "z",
+]
+_VOWELS = ["a", "e", "i", "o", "u", "a", "e", "i", "o", "ai", "ea", "io", "ou", "y"]
+_CODAS = [
+    "n",
+    "r",
+    "s",
+    "l",
+    "x",
+    "m",
+    "nd",
+    "rt",
+    "st",
+    "nt",
+    "sk",
+    "ck",
+    "x",
+    "ly",
+    "ra",
+    "ia",
+    "on",
+    "um",
+    "ex",
+    "is",
+    "o",
+    "a",
+]
 
 
 def org_key(name: str) -> str:
@@ -276,7 +393,6 @@ def digits_like(real: str, rng: random.Random) -> str:
 
 @cache
 def _gazetteer() -> "Gazetteer":
-    from cipher.places import Gazetteer
 
     return Gazetteer.load()
 
@@ -433,9 +549,75 @@ def _trim_address(text: str, span: Span) -> Span:
     return Span(span.start, end, span.label)
 
 
+def _stands_alone(text: str, start: int, end: int) -> bool:
+    """`text[start:end]` is a name on its own: not part of an email, URL, handle, word or longer capitalised name."""
+    before = text[start - 1] if start else " "
+    after = text[end : end + 3]
+    if before.isalnum() or before in "@/._-#":
+        return False
+    if after[:1].isalnum() or after[:1] in "@/_-" or re.match(r"\.\w", after):
+        return False
+    return not re.match(r" [A-Z][a-z]", after)
+
+
+def corpus_org_names(
+    labelled: list[tuple[str, list[Span]]],
+    *,
+    common_words: frozenset[str],
+    min_labelled: int = 10,
+    min_share: float = 0.2,
+) -> frozenset[str]:
+    """Names labelled an organization `min_labelled`+ times and in `min_share`+ of the places they stand alone.
+
+    Leaves out ordinary words (`Target`, `Chase`) and names more often labelled as something else.
+    """
+    as_org: Counter[str] = Counter()
+    as_other: Counter[str] = Counter()
+    for text, spans in labelled:
+        for span in spans:
+            (as_org if span.label == ORG else as_other)[text[span.start : span.end]] += 1
+    candidates = [
+        name
+        for name, n in as_org.items()
+        if n >= min_labelled and len(name) > 1 and n > as_other[name] and name.casefold() not in common_words
+    ]
+    if not candidates:
+        return frozenset()
+    pattern = re.compile("|".join(re.escape(n) for n in sorted(candidates, key=len, reverse=True)))
+    seen: Counter[str] = Counter()
+    for text, _ in labelled:
+        seen.update(m.group() for m in pattern.finditer(text) if _stands_alone(text, m.start(), m.end()))
+    return frozenset(n for n in candidates if as_org[n] >= min_share * seen[n])
+
+
+def consistent_orgs(text: str, spans: list[Span], *, corpus_orgs: frozenset[str] = frozenset()) -> list[Span]:
+    """`spans` plus organization spans on free, standalone occurrences of known organization names.
+
+    Known: labelled an organization in this text or listed in `corpus_orgs` (labellers tag the same brand in
+    one place and skip it in the next).
+    """
+    names = {text[s.start : s.end] for s in spans if s.label == ORG and s.end - s.start > 1}
+    names |= {n for n in corpus_orgs if n in text}
+    added: list[Span] = []
+    taken = sorted((s.start, s.end) for s in spans)
+    for name in sorted(names, key=len, reverse=True):
+        for match in re.finditer(re.escape(name), text):
+            start, end = match.span()
+            if not _stands_alone(text, start, end):
+                continue
+            if any(a < end and start < b for a, b in taken):
+                continue
+            added.append(Span(start, end, ORG))
+            taken.append((start, end))
+    return spans + added
+
+
 def clean_spans(text: str, spans: list[Span]) -> list[Span]:
-    """Overlaps resolved (longer wins), address pieces split only by separators joined into one span, and an
-    address cut before a `©` line it ran into."""
+    """Spans with overlaps resolved (longer wins) and addresses repaired.
+
+    Address pieces split only by separators are joined into one span, and an address is cut before a `©`
+    line it ran into.
+    """
     kept: list[Span] = []
     trimmed = [_trim_address(text, span) if span.label == ADDRESS else span for span in spans]
     for span in sorted((s for s in trimmed if s.end > s.start), key=lambda s: (s.start, -(s.end - s.start))):

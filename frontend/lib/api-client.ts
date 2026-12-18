@@ -35,6 +35,17 @@ export const apiClient = axios.create({
   paramsSerializer: { indexes: null },
 });
 
+/** Dev only: act as another user to try their access (`localStorage["cipher.devUserId"] = "<user id>"`, then reload). */
+export const DEV_USER_ID_KEY = "cipher.devUserId";
+
+if (process.env.NODE_ENV === "development" && typeof window !== "undefined") {
+  apiClient.interceptors.request.use((config) => {
+    const userId = window.localStorage.getItem(DEV_USER_ID_KEY);
+    if (userId) config.headers.set("X-User-Id", userId);
+    return config;
+  });
+}
+
 /** Server `detail` strings that carry an internal failure verbatim -- an ORM
  *  exception, a driver error, a stack trace. These must never reach a toast. */
 const LEAKED_INTERNALS = /traceback|sqlalchemy|asyncpg|psycopg|\bselect .+ from \b|\bat 0x[0-9a-f]+|\n\s+file "/i;
@@ -87,7 +98,8 @@ apiClient.interceptors.response.use(
       );
     }
     if (!quiet) {
-      toast.error(humanErrorMessage(error));
+      const message = humanErrorMessage(error);
+      toast.error(message, { id: message });
     }
     // A read the page can't be shown without: the query throws it during render (see the provider).
     return Promise.reject(isPageError(error) ? toPageInterrupt(error) : error);

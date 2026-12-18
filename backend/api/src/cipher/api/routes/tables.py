@@ -9,6 +9,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
+from pytabular.build import build_detectors
+from pytabular.decide import propose, sample_from_stored
+from pytabular.detectors.llm import PROPOSED_VERBS, row_verbs
+from pytabular.fields import field_types
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.datastores import TableMappingRepositoryDep
@@ -40,8 +44,6 @@ async def _accessible(datastore: PostgresTableMappingRepository, mapping_id: str
 @router.get("/field-types", summary="The column-type vocabulary", response_model=list[FieldTypeOption])
 async def list_field_types():
     """Every field type a column can be given, in vocabulary order."""
-    from pytabular.fields import field_types
-
     return [
         FieldTypeOption(
             id=f.id,
@@ -63,8 +65,6 @@ async def list_field_types():
 )
 async def list_verbs():
     """Ontology verbs usable on a table row, plus proposed ones (not emitted until the ontology has them)."""
-    from pytabular.detectors.llm import PROPOSED_VERBS, row_verbs
-
     return [
         RelationshipVerbOption(verb=verb, description=description, is_proposed=verb in PROPOSED_VERBS)
         for verb, description in row_verbs().items()
@@ -104,9 +104,6 @@ async def update_mapping(
     Columns, slots and edges with `decisionSource = user` stay as sent; everything else
     is re-proposed on the stored sample. Any edit clears verification.
     """
-    from pytabular.build import build_detectors
-    from pytabular.decide import propose, sample_from_stored
-
     record = await _accessible(datastore, id, access)
     if data.mapping.fingerprint != record.fingerprint:
         raise HTTPException(status_code=422, detail="A mapping's header layout (fingerprint) can't change")

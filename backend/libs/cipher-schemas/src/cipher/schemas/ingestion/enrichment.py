@@ -169,7 +169,6 @@ class EnrichableType(StrEnum):
     """Types of resources that can be enriched."""
 
     FILE = "file"
-    MESSAGE = "message"
     CONTACT = "contact"
     IMAGE = "image"
     FACE = "face"

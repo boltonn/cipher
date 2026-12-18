@@ -1,7 +1,8 @@
 import { AppSidebar } from "@/components/app-sidebar";
 import { QuickSearch } from "@/features/global-search/components/quick-search";
 import { PageHeaderProvider } from "@/components/page-header";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { SidebarInset } from "@/components/ui/sidebar";
+import { AppSidebarProvider } from "@/components/app-sidebar-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TitleTooltips } from "@/components/title-tooltips";
 import { ReactQueryProvider } from "@/providers/react-query-provider";
@@ -55,7 +56,7 @@ export default function RootLayout({
             <TooltipProvider>
               <TitleTooltips>
                 <ReactQueryProvider>
-                  <SidebarProvider>
+                  <AppSidebarProvider>
                     <AppSidebar />
                     <QuickSearch />
                     <PageHeaderProvider>
@@ -63,7 +64,7 @@ export default function RootLayout({
                         {children}
                       </SidebarInset>
                     </PageHeaderProvider>
-                  </SidebarProvider>
+                  </AppSidebarProvider>
                 </ReactQueryProvider>
               </TitleTooltips>
             </TooltipProvider>

@@ -10,6 +10,7 @@ decodes. Encrypted members get a pass per known password; a password goes to 7zz
 size, or the disk runs low; `RLIMIT_FSIZE` stops any one file at the member limit.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -113,7 +114,6 @@ def _jailed(binary: Path, args: list[str], archive: Path, scratch: Path, limits:
 
 
 def _check_sandbox(outcome: str, limits: ArchiveLimits, process: subprocess.Popen) -> None:
-    import json
 
     layers = json.loads(outcome) if outcome else {layer: "no report" for layer in jail.LAYERS}
     missing = {layer: why for layer, why in layers.items() if why != "ok"}

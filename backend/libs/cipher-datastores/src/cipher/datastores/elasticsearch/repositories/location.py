@@ -6,13 +6,12 @@ indexed for intersection, and whether it is an observed point rather than a gaze
 
 from typing import override
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.location import LocationRepository
+from cipher.datastores.elasticsearch.indices import FILES, IMAGES, LOCATIONS
 from cipher.datastores.elasticsearch.read_model import (
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -28,24 +27,18 @@ from cipher.schemas.graph.location import Location, LocationQuery
 from cipher.schemas.graph.ontology import LocationSource
 from elasticsearch import AsyncElasticsearch
 
-LOCATIONS = IndexSpec(
-    name="locations",
-    properties={
-        "geo_json": NOT_INDEXED,
-        "attributes": NOT_INDEXED,
-        "sequence": {"type": "integer"},
-        "search": {
-            "properties": {
-                "shape": {"type": "geo_shape", "ignore_malformed": True},
-                "is_observed": {"type": "boolean"},
-            }
-        },
-    },
-)
+_DATASETS = """
+SELECT l.id, array(
+    SELECT l.dataset_id WHERE l.dataset_id IS NOT NULL
+    UNION SELECT unnest(e.dataset_ids) FROM entity e WHERE e.location_id = l.id
+) FROM location l WHERE l.id = ANY(:ids)
+"""
+"""A place belongs to the dataset it was found in and to every dataset of an entity placed there."""
 
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
     rows = (await session.execute(select(LocationTable).where(LocationTable.id.in_(ids)))).scalars().all()
+    datasets = dict((await session.execute(text(_DATASETS), {"ids": ids})).tuples().all())
     docs = []
     for row in rows:
         location = location_from_row(row)
@@ -55,7 +48,12 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
         docs.append(
             (
                 location.id,
-                document(location, shape=location.model_dump(mode="json")["geo_json"], is_observed=is_observed),
+                document(
+                    location,
+                    shape=location.model_dump(mode="json")["geo_json"],
+                    is_observed=is_observed,
+                    dataset_ids=sorted(datasets.get(location.id) or []),
+                ),
             )
         )
     return docs
@@ -67,8 +65,11 @@ LOCATION_PROJECTION = Projection(
     build=_build,
     all_ids_sql="SELECT id FROM location",
     dataset_ids_sql="SELECT id FROM location WHERE dataset_id = :dataset_id",
-    changed_sql=("SELECT id FROM location WHERE date_updated > :since",),
-    tables=frozenset({"location"}),
+    changed_sql=(
+        "SELECT id FROM location WHERE date_updated > :since",
+        "SELECT location_id FROM entity WHERE location_id IS NOT NULL AND date_updated > :since",
+    ),
+    tables=frozenset({"location", "entity"}),
 )
 
 
@@ -149,8 +150,6 @@ class ElasticsearchLocationRepository(LocationRepository):
 
     @override
     async def image_ids_for_files(self, file_ids: list[str]) -> dict[str, str]:
-        from cipher.datastores.elasticsearch.repositories.file import FILES
-        from cipher.datastores.elasticsearch.repositories.image import IMAGES
 
         wanted = sorted({file_id for file_id in file_ids if file_id})
         if not wanted:

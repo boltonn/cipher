@@ -25,6 +25,7 @@ from collections import Counter, defaultdict
 from email.parser import BytesHeaderParser
 
 from loguru import logger
+from pyselectors.normalize import normalize_email
 from sqlalchemy import delete, func, literal, select, true, update
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -225,8 +226,6 @@ async def link_mailing_lists(
     address, or by name for a relayed sender); one sender or the list itself is a newsletter.
     Extracted groups that stop qualifying are removed unless someone verified them.
     """
-    from pyselectors.normalize import normalize_email
-
     list_emails = [found for found in await _list_emails(session, dataset_id) if found[0].is_posting_list]
     relayed_names = await _relayed_names(session, [file_id for _, _, file_id in list_emails])
     posters: dict[str, set[str]] = defaultdict(set)

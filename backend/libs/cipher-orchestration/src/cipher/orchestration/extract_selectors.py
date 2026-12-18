@@ -23,11 +23,15 @@ only writes spans the earlier run didn't, so a rescan fills gaps without
 duplicating (or discarding Review decisions).
 """
 
+import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from pyselectors import extract_coordinates, extract_selectors
+from pyselectors.normalize import normalize_email
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from tqdm import tqdm
 
@@ -38,8 +42,10 @@ from cipher.datastores.postgres.repositories import (
     PostgresLocationRepository,
     PostgresMentionRepository,
 )
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.orchestration.content_keys import texts_done
+from cipher.orchestration.domain_links import link_domain_selectors
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import (
     RELAYED_SUFFIX,
@@ -295,8 +301,6 @@ async def _extract_email_selectors(
     selector_cache: dict[tuple, str],
 ) -> list[MentionCreate]:
     """Turn one email's header participants into selector entities + copy-level mentions (`mentioned_id` = the file)."""
-    from pyselectors.normalize import normalize_email
-
     mentions: list[MentionCreate] = []
     seen: set[tuple[str, str]] = set()
 
@@ -427,10 +431,6 @@ async def _extract_text_selectors(
     region. Selector mentions are written already resolved (selectors resolve
     `by_value`), tagged `extractor="selectors"` -> `MentionProvenance.PATTERN`.
     """
-    import asyncio
-
-    from pyselectors import extract_selectors
-
     content = extracted.content or ""
     if not content.strip():
         return []
@@ -490,10 +490,6 @@ async def _extract_text_coordinates(
     replaced wholesale. On a corrected text (``keep``) the points are replaced even when
     none are left, and mentions are only added where ``keep`` allows.
     """
-    import asyncio
-
-    from pyselectors import extract_coordinates
-
     content = extracted.content or ""
     if not content.strip():
         return []
@@ -575,10 +571,6 @@ async def extract_selectors_workflow(
     """
     await queue_selector_extraction_enrichments(session=session, dataset_id=dataset_id, filetype_groups=filetype_groups)
     if rescan:
-        from sqlalchemy import select
-
-        from cipher.datastores.postgres.tables.file import FileTable
-
         file_ids = list(
             (await session.execute(select(FileTable.id).where(FileTable.dataset_id == dataset_id))).scalars()
         )
@@ -624,8 +616,6 @@ async def extract_selectors_workflow(
             mention_count += written
             pbar.set_postfix(failed=failed_count, mentions=mention_count)
             pbar.update(completed + failed)
-
-    from cipher.orchestration.domain_links import link_domain_selectors
 
     linked = await link_domain_selectors(session, dataset_id)
     logger.success(

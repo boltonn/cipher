@@ -1,7 +1,7 @@
 [project]
 name = "cipher"
 version = "0.0.1"
-description = "A monorepo for all things cipher."
+description = "A python monorepo for all things cipher."
 readme = "README.md"
 requires-python = ">=3.12"
 
@@ -113,7 +113,7 @@ line-length = 120
 extend-exclude = ["**/migrations/**", "analytics/nerd/src/nerd/data/**"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "D"]
+select = ["E", "F", "I", "UP", "B", "SIM", "D", "PLC0415", "TID253"]
 
 ignore = [
   "E501",
@@ -130,7 +130,22 @@ fixable = ["ALL"]
 
 [tool.ruff.lint.per-file-ignores]
 # test names say what they check
-"**/tests/**" = ["D102", "D103"]
+"**/tests/**" = ["D102", "D103", "PLC0415", "TID253"]
+# standalone scripts are never on the `cipher` start-up path
+"**/scripts/**" = ["PLC0415", "TID253"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+# Loaded where used, never at module level: PLC0415 allows exactly these inside functions (TID253 forbids
+# them at the top). Heavy model / document libraries, optional backends, and the optional LLM providers.
+# Anything else imported inside a function needs `# noqa: PLC0415`; cipher-orchestration adds its stage extras.
+banned-module-level-imports = [
+  "alembic", "bidi", "cssutils", "deepseek_ocr_mtp", "fasttext", "gliner2", "huggingface_hub", "indra_ocr",
+  "lingua", "neo4j", "pdfplumber", "peft", "polars", "pyarrow", "pymorphy3", "pypdf", "python_calamine",
+  "reportlab", "s3fs", "sklearn.linear_model", "sklearn.metrics", "sklearn.model_selection", "ultralytics",
+  "pydantic_ai.models.anthropic", "pydantic_ai.models.google", "pydantic_ai.models.openai",
+  "pydantic_ai.providers.anthropic", "pydantic_ai.providers.google", "pydantic_ai.providers.openai",
+  "pyocr.indra", "pytabular.detectors.models", "pyxberg.config",
+]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

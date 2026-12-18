@@ -1,17 +1,17 @@
-import { useFileChildren } from "@/features/files/api";
+import { filesService } from "@/features/files/api";
 import type { FileRecord } from "@/features/files/types";
-import type { EmailBase } from "../types";
+import { useQuery } from "@tanstack/react-query";
 
-/** The email's true attachments as stored files, in the email's order -- not every child file:
- * images its body shows can be stored as children too. */
-export function useEmailAttachments(fileId: string | undefined, email: EmailBase | undefined): FileRecord[] {
-  const { data: children = [] } = useFileChildren(email?.attachments.length ? fileId : undefined);
-  if (!email) return [];
-  const unmatched = [...children];
-  return email.attachments.flatMap((attachment) => {
-    const sameBytes = (child: FileRecord) => child.sha256 === attachment.sha256;
-    const exact = unmatched.findIndex((child) => sameBytes(child) && child.filename === attachment.filename);
-    const index = exact >= 0 ? exact : unmatched.findIndex(sameBytes);
-    return index >= 0 ? unmatched.splice(index, 1) : [];
+const NO_ATTACHMENTS: FileRecord[] = [];
+
+/** The email's true attachments as stored files, in path order -- not the images its body shows. Read from
+ * the stored `isAttachment` flag, so it loads alongside the email instead of waiting for it to be parsed. */
+export function useEmailAttachments(fileId: string | undefined): FileRecord[] {
+  const { data = NO_ATTACHMENTS } = useQuery({
+    queryKey: ["files", fileId, "attachments"],
+    queryFn: () => filesService.getChildren(fileId as string, { attachmentsOnly: true }),
+    enabled: !!fileId,
+    staleTime: 60_000,
   });
+  return data;
 }

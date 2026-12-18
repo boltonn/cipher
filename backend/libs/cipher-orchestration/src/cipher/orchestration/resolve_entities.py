@@ -59,6 +59,7 @@ from cipher.names import (
     known_given_names,
     parse_name,
     pick_display_name,
+    same_person,
     short_name_refers_to,
     to_latin,
 )
@@ -1432,8 +1433,6 @@ async def _apply_sure_merges(session: AsyncSession, dataset_id: str, merges: lis
     rule: the record of what happened and the handle for undoing it -- unmerging that name group
     rejects it, so the pair is never merged or suggested again.
     """
-    from cipher.names import same_person
-
     ematch_repo = PostgresEntityMatchRepository(session=session)
     parent: dict[str, str] = {}
 

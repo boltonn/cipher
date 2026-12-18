@@ -12,8 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.person import PersonRepository
+from cipher.datastores.elasticsearch.indices import FACES, PERSONS
 from cipher.datastores.elasticsearch.read_model import (
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -25,7 +25,6 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
     terms,
 )
-from cipher.datastores.elasticsearch.repositories.face import FACES
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.identity.person import (
@@ -37,21 +36,8 @@ from cipher.schemas.identity.person import (
 )
 from elasticsearch import AsyncElasticsearch
 
-PERSONS = IndexSpec(
-    name="persons",
-    properties={
-        "search": {
-            "properties": {
-                "is_named": {"type": "boolean"},
-                "is_provisional": {"type": "boolean"},
-                "face_count": {"type": "integer"},
-            }
-        },
-    },
-)
-
 _ROWS = """
-SELECT e.id, e.display_name AS name, e.aliases, e.notes, e.tags,
+SELECT e.id, e.dataset_ids, e.display_name AS name, e.aliases, e.notes, e.tags,
        p.date_of_birth, p.sex, p.place_of_birth, p.nationalities, e.is_verified, e.is_provisional,
        CASE WHEN e.source = 'FACE_CLUSTERING' THEN 'face_clustering' ELSE 'manual' END AS source,
        e.date_created, greatest(e.date_updated, p.date_updated) AS date_updated,
@@ -72,6 +58,7 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                     is_named=bool(person.name),
                     is_provisional=row["is_provisional"],
                     face_count=row["face_count"],
+                    dataset_ids=list(row["dataset_ids"]),
                 ),
             )
         )

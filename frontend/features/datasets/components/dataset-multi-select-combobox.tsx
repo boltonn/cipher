@@ -2,13 +2,22 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useDataset, useDatasets } from "@/features/datasets/api";
 import { DatasetLock } from "@/features/datasets/components/dataset-lock";
+import { InfoHint } from "@/features/graph/components/graph-controls";
 import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
-import { Check, ChevronsUpDown, Database, X } from "lucide-react";
+import { Check, ChevronsUpDown, Database, Lock, X } from "lucide-react";
 import { useState } from "react";
 
 interface DatasetMultiSelectComboboxProps {
@@ -19,7 +28,23 @@ interface DatasetMultiSelectComboboxProps {
   /** Trigger only, no chips of the selection below it (for tight toolbars). */
   compact?: boolean;
   triggerClassName?: string;
+  /** Search only: also check every discoverable dataset the user isn't a member of for matches (names only). */
+  discoverableCheck?: DiscoverableCheck;
 }
+
+export interface DiscoverableCheck {
+  isOn: boolean;
+  onChange: (isOn: boolean) => void;
+  /** Discoverable datasets the last search matched, marked in the list. */
+  matchedIds?: string[];
+}
+
+const ALL_MINE_HINT =
+  "Search every dataset you're a member of, plus open reference decks. Pick datasets below to narrow it.";
+const DISCOVERABLE_HINT =
+  "Discoverable datasets (with a lock) are listed to you, but you aren't a member. With this on, keyword " +
+  "searches, face and photo searches and entity name searches also check them and tell you which ones match, " +
+  "by name only: you never see their results. Ask an admin to add you to one.";
 
 /** Multi-select dataset filter: type-ahead search backed by the real /datasets endpoint. */
 export function DatasetMultiSelectCombobox({
@@ -29,6 +54,7 @@ export function DatasetMultiSelectCombobox({
   className,
   compact = false,
   triggerClassName,
+  discoverableCheck,
 }: DatasetMultiSelectComboboxProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -65,6 +91,11 @@ export function DatasetMultiSelectCombobox({
             >
               <Database size={14} className="text-muted-foreground shrink-0" />
               {value.length > 0 ? <SelectionLabel datasetIds={value} /> : placeholder}
+              {discoverableCheck?.isOn && (
+                <span className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
+                  + <Lock size={11} aria-label="and all discoverable datasets" />
+                </span>
+              )}
             </span>
             <ChevronsUpDown className="ml-2 h-3 w-3 shrink-0 text-muted-foreground" />
           </Button>
@@ -75,6 +106,31 @@ export function DatasetMultiSelectCombobox({
             <CommandList>
               {!isFetching && datasets.length === 0 && (
                 <CommandEmpty className="text-xs text-muted-foreground py-4">No datasets found</CommandEmpty>
+              )}
+              {!query && (
+                <>
+                  <CommandGroup>
+                    <CommandItem value="__all_mine__" onSelect={() => onChange([])} className="text-xs gap-2">
+                      <Check className={cn("h-3 w-3 shrink-0", value.length === 0 ? "opacity-100" : "opacity-0")} />
+                      <span className="flex-1">All of my datasets</span>
+                      <InfoHint text={ALL_MINE_HINT} />
+                    </CommandItem>
+                    {discoverableCheck && (
+                      <CommandItem
+                        value="__all_discoverable__"
+                        onSelect={() => discoverableCheck.onChange(!discoverableCheck.isOn)}
+                        className="text-xs gap-2"
+                      >
+                        <Check
+                          className={cn("h-3 w-3 shrink-0", discoverableCheck.isOn ? "opacity-100" : "opacity-0")}
+                        />
+                        <span className="flex-1">All discoverable datasets</span>
+                        <InfoHint text={DISCOVERABLE_HINT} />
+                      </CommandItem>
+                    )}
+                  </CommandGroup>
+                  <CommandSeparator />
+                </>
               )}
               <CommandGroup>
                 {datasets.map((dataset) => (
@@ -89,6 +145,11 @@ export function DatasetMultiSelectCombobox({
                       className={cn("h-3 w-3 shrink-0", value.includes(dataset.id) ? "opacity-100" : "opacity-0")}
                     />
                     <span className="truncate flex-1">{dataset.name}</span>
+                    {!dataset.hasAccess &&
+                      discoverableCheck?.isOn &&
+                      discoverableCheck.matchedIds?.includes(dataset.id) && (
+                        <span className="shrink-0 text-[11px] font-medium text-foreground">matches</span>
+                      )}
                     {!dataset.hasAccess && <DatasetLock />}
                   </CommandItem>
                 ))}

@@ -9,7 +9,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from cipher.datastores.postgres.tables.base import Base
 
 if TYPE_CHECKING:
-    from cipher.datastores.postgres.tables.device import DeviceTable
     from cipher.datastores.postgres.tables.file import FileTable
 
 
@@ -36,14 +35,7 @@ class ContactTable(Base):
         nullable=True,
         index=True,
     )
-    device_id: Mapped[str] = mapped_column(
-        String,
-        ForeignKey("device.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
 
     date_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     file: Mapped["FileTable | None"] = relationship(back_populates="contacts", lazy="select")
-    device: Mapped["DeviceTable | None"] = relationship(back_populates="contacts", lazy="select")

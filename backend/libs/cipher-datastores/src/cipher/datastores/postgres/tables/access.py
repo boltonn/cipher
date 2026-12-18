@@ -11,6 +11,10 @@ follow their entity or event; per-dataset tables (matches, relationship candidat
 `dataset_id`. Shared content (texts, chunks, images, faces, identity documents) and the evidence found in it
 (mentions, mention relationships) carry `dataset_ids`, derived from the `file` rows holding the content
 (`cipher_content_datasets`); a file follows its `dataset_id`. See docs/proposals/shared-content.md.
+
+Every table holding content from the data (text, names, contacts, samples, notes about it) is
+listed in `VISIBILITY`, so no query can return it to someone outside its datasets.
+`tests/test_content_tables_secured.py` fails when a table is neither listed nor in `NOT_CONTENT` (with why).
 """
 
 from sqlalchemy import DDL, MetaData, event, text
@@ -57,6 +61,19 @@ def _of_event(table: str) -> str:
     return f"EXISTS (SELECT 1 FROM event v WHERE v.id = {table}.event_id)"
 
 
+def _of_file(table: str) -> str:
+    return f"EXISTS (SELECT 1 FROM file f WHERE f.id = {table}.file_id)"
+
+
+# Enum columns store member names (DATASET, FILE, IMAGE, ENTITY); an image is keyed by its sha256.
+_COMMENT_TARGET = (
+    "(commentable_type = 'DATASET' AND commentable_id = ANY (cipher_scope())) "
+    "OR (commentable_type = 'FILE' AND EXISTS (SELECT 1 FROM file f WHERE f.id = comment.commentable_id)) "
+    "OR (commentable_type = 'IMAGE' AND EXISTS (SELECT 1 FROM image i WHERE i.id = comment.commentable_id)) "
+    "OR (commentable_type = 'ENTITY' AND EXISTS (SELECT 1 FROM entity e WHERE e.id = comment.commentable_id))"
+)
+
+
 VISIBILITY: dict[str, tuple[str, bool]] = {
     "entity": (_IN_DATASETS, True),
     "entity_relationship": (_IN_DATASETS, True),
@@ -81,12 +98,39 @@ VISIBILITY: dict[str, tuple[str, bool]] = {
     "entity_match": (_IN_DATASET, True),
     "entity_relationship_candidate": (_IN_DATASET, True),
     "entity_graph_metric": (_IN_DATASET, True),
+    "name_group": (_IN_DATASET, False),
+    "entity_evidence": (_IN_DATASET, False),
+    "dataset_profile": (_IN_DATASET, False),
+    "table_mapping": (_IN_DATASET, True),
+    "contact": (_of_file("contact"), False),
+    "comment": (_COMMENT_TARGET, True),
 }
 """Table -> (who can see a row, whether a new row must already be visible).
+
+Precounts (`name_group`, `entity_evidence`, `dataset_profile`) are per dataset; contacts follow their
+file; a comment follows what it's on.
 
 Detail rows are written before or alongside their entity, so inserting them isn't checked;
 updates aren't either (detaching a dataset can leave a row you no longer see).
 """
+
+
+NOT_CONTENT: dict[str, str] = {
+    "alembic_version": "migration bookkeeping",
+    "spatial_ref_sys": "PostGIS reference data",
+    "user": "accounts; routes return only the caller (admins: everyone)",
+    "user_dataset_access": "memberships",
+    "dataset": "names and settings; discoverable ones are listed to everyone by design",
+    "search": "a user's own search history, filtered by user_id in its repository",
+    "translation": "a cache keyed by the hash of the source text: a row is found only from text the reader "
+    "already holds, and is shared across datasets so a member's lookup must hit rows translated for others",
+    "tag": "labels (a tag name, a score) on rows the reader reaches through their own secured tables",
+    "tag_definition": "the tag vocabulary",
+    "face_match": "face-to-person scores, ids only; faces and persons are secured",
+    "enrichment": "pipeline step status per item, ids only",
+    "enrichment_run": "pipeline run timings and counts",
+}
+"""Tables deliberately left without row-level security, and why. Anything else must be in `VISIBILITY`."""
 
 
 def policy_sql(table: str, visible: str, *, check_insert: bool) -> list[str]:
@@ -305,6 +349,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
         UNION ALL
         SELECT 'identity_document', d.dataset_ids FROM identity_document d
         WHERE d.person_id = target AND NOT d.dataset_ids && readable
+        UNION ALL
+        SELECT 'event', ev.dataset_ids FROM event ev
+        WHERE EXISTS (SELECT 1 FROM event_participant p WHERE p.event_id = ev.id AND p.entity_id = target)
+          AND NOT ev.dataset_ids && readable
+        UNION ALL
+        SELECT 'relationship', r.dataset_ids FROM entity_relationship r
+        WHERE target IN (r.src_entity_id, r.dst_entity_id) AND NOT r.dataset_ids && readable
     ), granting AS (
         SELECT DISTINCT h.kind, x.id, x.name, x.is_discoverable
         FROM hidden h CROSS JOIN LATERAL unnest(h.dataset_ids) g JOIN dataset x ON x.id = g

@@ -13,6 +13,8 @@ from collections.abc import Callable
 from datetime import datetime
 from functools import cache, lru_cache
 
+from pyselectors import parse_coordinate_cell, parse_degrees, resolve_cell
+
 from cipher.names import canonical_forms, dominant_script
 from cipher.places import Gazetteer, PlaceKind
 from cipher.places.gazetteer import place_code
@@ -242,14 +244,12 @@ PHONE_REGIONS = ("US", "GB", "FR", "DE", "ES", "IT", "RU", "UA", "CN", "IR", "EG
 
 @lru_cache(maxsize=200_000)
 def _selector_ok(value: str, selector_type: SelectorType, region: str | None) -> bool:
-    from pyselectors import resolve_cell
 
     return resolve_cell(value, selector_type, region=region) is not None
 
 
 @lru_cache(maxsize=100_000)
 def _degrees(value: str) -> tuple[float, str | None] | None:
-    from pyselectors import parse_degrees
 
     text = value.strip()
     parsed = parse_degrees(text)
@@ -358,7 +358,6 @@ def _is_longitude(value: str) -> bool:
 
 
 def _is_pair(value: str) -> bool:
-    from pyselectors import parse_coordinate_cell
 
     return parse_coordinate_cell(value) is not None
 

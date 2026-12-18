@@ -8,9 +8,12 @@ import ipaddress
 import re
 
 import phonenumbers
+from stdnum import iban, imei
 
 from cipher.schemas.graph.ontology import SelectorSubtype, SelectorType
 from pyselectors.domains import registrable_domain
+from pyselectors.packs.loader import load_pack
+from pyselectors.validate import SelectorRejected, run as run_validator
 
 # Loose language -> region, for country pattern overlays and validators (national ids).
 # Never a phone's country: a number without its own country code stays national.
@@ -72,7 +75,8 @@ def national_forms(value: str) -> set[str]:
     national = "".join(
         ch for ch in phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.NATIONAL) if ch.isdigit()
     )
-    metadata = phonenumbers.PhoneMetadata.metadata_for_region(phonenumbers.region_code_for_number(parsed))
+    region = phonenumbers.region_code_for_number(parsed)
+    metadata = phonenumbers.PhoneMetadata.metadata_for_region(region) if region else None
     prefix = (metadata.national_prefix if metadata else None) or ""
     return {significant, national, prefix + significant, f"{parsed.country_code}{significant}"}
 
@@ -129,8 +133,6 @@ def normalize_email(raw: str) -> str:
 
 def normalize_iban(raw: str) -> str | None:
     """Return a compact, mod-97-valid IBAN, or None."""
-    from stdnum import iban
-
     try:
         return iban.validate(raw)
     except Exception:
@@ -139,8 +141,6 @@ def normalize_iban(raw: str) -> str | None:
 
 def normalize_imei(raw: str) -> str | None:
     """Return a compact, Luhn-valid 15-digit IMEI, or None."""
-    from stdnum import imei
-
     digits = re.sub(r"\D", "", raw)
     if len(digits) != 15:
         return None
@@ -194,7 +194,7 @@ def normalize_national_id(raw: str) -> str | None:
 
 def passport_number_from_mrz(raw: str) -> str | None:
     """The document number of a passport MRZ (pyiddoc), only when its check digit passes; the MRZ is never the selector."""
-    from pyiddoc import MrzError, parse
+    from pyiddoc import MrzError, parse  # noqa: PLC0415
 
     try:
         result = parse(raw.splitlines())
@@ -272,9 +272,6 @@ def normalize_selector(
     Returns ``(normalized_value | None, attributes)``. A None value means the
     input failed validation for its type.
     """
-    from pyselectors.packs.loader import load_pack
-    from pyselectors.validate import SelectorRejected, run as run_validator
-
     country = region.upper() if region else None
     try:
         pack = load_pack(selector_type.value, country)

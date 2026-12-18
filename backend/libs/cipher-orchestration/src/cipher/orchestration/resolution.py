@@ -48,6 +48,7 @@ from cipher.orchestration.session import get_async_engine_from_settings
 from cipher.places import default_gazetteer_path
 from cipher.schemas.graph.entity_resolution import DEFAULT_RESOLUTION_CONFIG, EntityResolutionConfig
 from cipher.schemas.ingestion.enrichment import RESOLUTION_RUN
+from cipher.schemas.ingestion.estimation import WorkUnit
 
 RESOLUTION_STEPS = (
     ("same_names", "Same names"),
@@ -169,14 +170,16 @@ async def resolution_workflow(
         )
         await runs.close_interrupted_runs(enrichment_type=RESOLUTION_RUN, dataset_id=dataset_id)
         planned_id = os.environ.get(RUN_ID_ENV)
-        if planned_id and await runs.adopt_run(planned_id, enrichment_type=RESOLUTION_RUN, device="na", unit="name"):
+        if planned_id and await runs.adopt_run(
+            planned_id, enrichment_type=RESOLUTION_RUN, device="na", unit=WorkUnit.NAME
+        ):
             run_id = planned_id
         else:
             run_id = await runs.start_run(
                 enrichment_type=RESOLUTION_RUN,
                 dataset_id=dataset_id,
                 device="na",
-                unit="name",
+                unit=WorkUnit.NAME,
                 params={"full": full, "concurrency": concurrency, "locations": locations, "config": settings},
             )
         progress = StepProgress(engine, run_id)

@@ -14,10 +14,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.image import ImageRepository
+from cipher.datastores.elasticsearch.indices import FILES, IMAGES
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -25,10 +23,8 @@ from cipher.datastores.elasticsearch.read_model import (
     knn_query,
     search_page,
     terms,
-    vector,
 )
 from cipher.datastores.elasticsearch.sync import Projection
-from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION
 from cipher.schemas._base.common import SortOrder, UriResponse
 from cipher.schemas.content.image import (
     BaseImageSearchParameters,
@@ -43,27 +39,6 @@ from cipher.schemas.content.image import (
 from cipher.schemas.content.results import CaptureMonths, MonthCount
 from cipher.schemas.ingestion.file import File
 from elasticsearch import AsyncElasticsearch, NotFoundError
-
-_TAG_SCORES = {"type": "nested", "properties": {"tag": KEYWORD, "score": {"type": "double"}}}
-
-IMAGES = IndexSpec(
-    name="images",
-    properties={
-        "tag_scores": NOT_INDEXED,
-        "search": {
-            "properties": {
-                "embedding": vector(IMAGE_EMBEDDING_DIMENSION, similarity="max_inner_product"),
-                "file_ids": KEYWORD,
-                "dataset_ids": KEYWORD,
-                "files": {"type": "nested", "properties": {"dataset_id": KEYWORD, "filetype": KEYWORD}},
-                "predictions": _TAG_SCORES,
-                "scores": _TAG_SCORES,
-                "month": KEYWORD,
-                "uri": NOT_INDEXED,
-            }
-        },
-    },
-)
 
 _ROWS = """
 SELECT i.*, i.embedding::real[] AS embedding_values, first.id AS file_id, first.uri, first.mime_type,
@@ -219,7 +194,6 @@ class ElasticsearchImageRepository(ImageRepository):
 
     @override
     async def get_files_for_image(self, image_id: str) -> list[File]:
-        from cipher.datastores.elasticsearch.repositories.file import FILES
 
         found = await search_page(
             self.client, FILES.alias, query={"term": {"sha256": image_id}}, sort=[{"id": "asc"}], limit=10_000

@@ -11,6 +11,7 @@ import {
   treeSummary,
 } from "@/components/filter-group";
 import { Calendar } from "@/components/ui/calendar";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -23,8 +24,8 @@ import { EntityPicker } from "@/features/entities/components/entity-picker";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import { useEntity } from "@/features/entities/hooks/use-entities";
-import { SELECTOR_TYPE_LABELS } from "@/features/entities/types";
-import type { MentionProvenance, SelectorType } from "@/features/entities/types";
+import type { MentionProvenance } from "@/features/entities/types";
+import { entityTypeTree } from "@/features/entities/lib/entity-type-tree";
 import { filetypeTree } from "@/features/files/lib/filetype-tree";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
@@ -35,22 +36,26 @@ import {
   Database,
   ExternalLink,
   FolderTree,
-  Hash,
   Languages,
   Paperclip,
+  ScanText,
   Send,
   Shapes,
   TextQuote,
   UserRound,
   Users,
+  UsersRound,
+  Check,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { useFiletypeFacets } from "../hooks/use-filetype-facets";
+import { useMentionTypeFacets } from "../hooks/use-mention-type-facets";
 import { useLanguageFacets } from "../hooks/use-language-facets";
 import { useSourceFacets } from "../hooks/use-source-facets";
-import type { FoundIn, SearchFilters } from "../types";
+import { IN_TEXT_PROVENANCE } from "@/features/search/links";
+import type { FoundIn, MentionMatch, SearchFilters } from "../types";
 import { LanguageFilter } from "./language-filter";
 import { SourceFilter } from "./source-filter";
 
@@ -61,40 +66,61 @@ interface SearchFiltersBarProps {
   onFiltersChange: (filters: SearchFilters) => void;
 }
 
-type EntityFilterKey = "entityIds" | "sentFrom" | "sentTo";
+type PeopleKey = "entityIds" | "sentFrom" | "sentTo" | "participants";
+type ExcludeKey = "excludeEntityIds" | "excludeSentFrom" | "excludeSentTo";
 
-const ENTITY_FILTERS: {
-  key: EntityFilterKey;
+interface PeopleFilterConfig {
+  key: PeopleKey;
+  /** where an excluded pick goes (Involving has none) */
+  excludeKey?: ExcludeKey;
   label: string;
   Icon: typeof Users;
   placeholder: string;
   title: string;
-}[] = [
-  {
+  /** several picks combine as every one (`and`) or any (`or`) */
+  joiner: "and" | "or";
+}
+
+const PEOPLE_FILTERS: Record<PeopleKey, PeopleFilterConfig> = {
+  entityIds: {
     key: "entityIds",
+    excludeKey: "excludeEntityIds",
     label: "Mentions",
     Icon: Users,
     placeholder: "Entity or text",
-    title: "Files that mention every one of these -- an entity, or a mention value like an IP or a name",
+    title: "Files that mention these -- an entity, or a mention value like an IP or a name",
+    joiner: "and",
   },
-  {
+  sentFrom: {
     key: "sentFrom",
+    excludeKey: "excludeSentFrom",
     label: "From",
     Icon: UserRound,
     placeholder: "Person, org or address",
     title: "Emails sent by any of these (person, org or address)",
+    joiner: "or",
   },
-  {
+  sentTo: {
     key: "sentTo",
+    excludeKey: "excludeSentTo",
     label: "To",
     Icon: Send,
     placeholder: "Person, org or address",
     title: "Emails sent to / cc / bcc any of these",
+    joiner: "or",
   },
-];
+  participants: {
+    key: "participants",
+    label: "Involving",
+    Icon: UsersRound,
+    placeholder: "Person, org or address",
+    title: "Emails each of these is on, as sender or recipient -- two people means emails between them",
+    joiner: "and",
+  },
+};
 
 /** Filters behind "+ Filter": shown as pills only once set or added. */
-type OptionalFilter = "attachments" | "foundIn" | "languages" | "source";
+type OptionalFilter = "participants" | "attachments" | "foundIn" | "languages" | "source";
 
 const FOUND_IN_NODES: FilterTreeNode[] = [
   { value: "topLevel", label: "Top level", title: "Loose in the dataset, not inside another file" },
@@ -107,21 +133,52 @@ export function EntityName({ entityId }: { entityId: string }) {
   return <>{entity?.displayName ?? "…"}</>;
 }
 
-/** An entity filter chip; its menu opens the entity or marks it invalid (junk extractions like "1"). */
-function EntityChip({ entityId, onRemove }: { entityId: string; onRemove: () => void }) {
+const CHIP_TONE = {
+  included: "bg-annotation/10 text-annotation",
+  excluded: "bg-destructive/10 text-destructive",
+};
+
+/** "Exclude instead" / "Include instead" -- a pick's menu item, like a tag filter's negative. */
+function FlipItem({ excluded, onFlip }: { excluded: boolean; onFlip?: () => void }) {
+  if (!onFlip) return null;
+  return (
+    <DropdownMenuItem onSelect={onFlip}>
+      {excluded ? <Check className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />}
+      {excluded ? "Include instead" : "Exclude instead"}
+    </DropdownMenuItem>
+  );
+}
+
+/** An entity filter chip ("not …" when excluded); its menu flips it, opens the entity or marks it invalid. */
+function EntityChip({
+  entityId,
+  excluded = false,
+  onFlip,
+  onRemove,
+}: {
+  entityId: string;
+  excluded?: boolean;
+  onFlip?: () => void;
+  onRemove: () => void;
+}) {
   const { data: entity } = useEntity(entityId);
   const [isInvalidateOpen, setInvalidateOpen] = useState(false);
   const meta = entity ? ENTITY_TYPE_META[entity.entityType] : undefined;
+  const tone = excluded ? CHIP_TONE.excluded : CHIP_TONE.included;
 
   return (
-    <span className="flex h-7 items-center rounded-md bg-annotation/10 text-xs font-medium text-annotation">
+    <span className={cn("flex h-7 items-center rounded-md text-xs font-medium", tone)}>
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex h-full min-w-0 items-center gap-1.5 rounded-l-md pl-2 pr-1 hover:bg-annotation/15">
-          {meta && <meta.Icon className="h-3 w-3 shrink-0" />}
-          <span className="truncate">{entity?.displayName ?? "Entity"}</span>
+        <DropdownMenuTrigger className="flex h-full min-w-0 items-center gap-1.5 rounded-l-md pl-2 pr-1 hover:bg-foreground/5">
+          {excluded ? <Ban className="h-3 w-3 shrink-0" /> : meta && <meta.Icon className="h-3 w-3 shrink-0" />}
+          <span className="truncate">
+            {excluded && "not "}
+            {entity?.displayName ?? "Entity"}
+          </span>
           <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="text-xs">
+          <FlipItem excluded={excluded} onFlip={onFlip} />
           <DropdownMenuItem asChild>
             <Link href={`/entities/${entityId}`}>
               <ExternalLink className="h-3.5 w-3.5" /> Open entity
@@ -141,7 +198,7 @@ function EntityChip({ entityId, onRemove }: { entityId: string; onRemove: () => 
         type="button"
         aria-label="Remove filter"
         onClick={onRemove}
-        className="flex h-full items-center rounded-r-md px-1.5 hover:bg-annotation/15"
+        className="flex h-full items-center rounded-r-md px-1.5 hover:bg-foreground/5"
       >
         <X className="h-3 w-3" />
       </button>
@@ -164,7 +221,7 @@ const MENTION_WHERE: {
   provenance?: MentionProvenance[];
 }[] = [
   { key: "any", label: "Anywhere", title: "Body text, email headers or other metadata" },
-  { key: "text", label: "In text", title: "Written in the body", provenance: ["text", "pattern"] },
+  { key: "text", label: "In text", title: "Written in the body", provenance: IN_TEXT_PROVENANCE },
   { key: "header", label: "In headers", title: "Email From / To / Cc / Bcc", provenance: ["emailHeader"] },
   {
     key: "metadata",
@@ -178,17 +235,43 @@ export function mentionWhere(provenance: MentionProvenance[] | undefined) {
   return MENTION_WHERE.find((w) => w.provenance?.join() === provenance?.join()) ?? MENTION_WHERE[0];
 }
 
-/** A mention-value filter chip -- every mention of the value, resolved to an entity or not. */
-function MentionValueChip({ value, onRemove }: { value: string; onRemove: () => void }) {
+/** A mention-value filter chip -- every mention of the value, resolved to an entity or not ("not …" when excluded). */
+function MentionValueChip({
+  value,
+  excluded = false,
+  onFlip,
+  onRemove,
+}: {
+  value: string;
+  excluded?: boolean;
+  onFlip: () => void;
+  onRemove: () => void;
+}) {
   return (
-    <span className="flex h-7 items-center gap-1.5 rounded-md border border-dashed border-annotation/50 bg-annotation/10 pl-2 text-xs font-medium text-annotation">
-      <TextQuote className="h-3 w-3 shrink-0" />
-      <span className="max-w-40 truncate">“{value}”</span>
+    <span
+      className={cn(
+        "flex h-7 items-center rounded-md border border-dashed text-xs font-medium",
+        excluded ? "border-destructive/50" : "border-annotation/50",
+        excluded ? CHIP_TONE.excluded : CHIP_TONE.included
+      )}
+    >
+      <DropdownMenu>
+        <DropdownMenuTrigger className="flex h-full min-w-0 items-center gap-1.5 rounded-l-md pl-2 pr-1 hover:bg-foreground/5">
+          {excluded ? <Ban className="h-3 w-3 shrink-0" /> : <TextQuote className="h-3 w-3 shrink-0" />}
+          <span className="max-w-40 truncate">
+            {excluded && "not "}“{value}”
+          </span>
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="text-xs">
+          <FlipItem excluded={excluded} onFlip={onFlip} />
+        </DropdownMenuContent>
+      </DropdownMenu>
       <button
         type="button"
         aria-label="Remove filter"
         onClick={onRemove}
-        className="flex h-full items-center rounded-r-md px-1.5 hover:bg-annotation/15"
+        className="flex h-full items-center rounded-r-md px-1.5 hover:bg-foreground/5"
       >
         <X className="h-3 w-3" />
       </button>
@@ -196,16 +279,65 @@ function MentionValueChip({ value, onRemove }: { value: string; onRemove: () => 
   );
 }
 
-/** The first of a filter's picks by name, then "+N". */
-function picksSummary(ids: string[], values: string[]): ReactNode {
-  const total = ids.length + values.length;
-  if (!total) return undefined;
-  const first = ids.length ? <EntityName entityId={ids[0]} /> : `“${values[0]}”`;
+/** The first pick by name, then "and/or N more"; excluded picks after, as "not …". */
+function picksSummary(
+  included: { ids: string[]; values: string[] },
+  excluded: { ids: string[]; values: string[] },
+  joiner: "and" | "or"
+): ReactNode {
+  const name = ({ ids, values }: { ids: string[]; values: string[] }) =>
+    ids.length ? <EntityName entityId={ids[0]} /> : `“${values[0]}”`;
+  const inCount = included.ids.length + included.values.length;
+  const outCount = excluded.ids.length + excluded.values.length;
+  if (!inCount && !outCount) return undefined;
   return (
     <>
-      {first}
-      {total > 1 && ` +${total - 1}`}
+      {inCount > 0 && name(included)}
+      {inCount > 1 && ` ${joiner} ${inCount - 1} more`}
+      {inCount > 0 && outCount > 0 && ", "}
+      {outCount > 0 && (
+        <span className="text-destructive">
+          not {name(excluded)}
+          {outCount > 1 && ` +${outCount - 1}`}
+        </span>
+      )}
     </>
+  );
+}
+
+const MENTION_MATCH: { value: MentionMatch; label: string; title: string }[] = [
+  { value: "all", label: "Every one", title: "Files mentioning all of them (entities in the same passage)" },
+  { value: "any", label: "Any of them", title: "Files mentioning at least one of them" },
+];
+
+/** A small labelled choice inside a filter popover ("Match: Every one ▾"). */
+function ChoiceSelect<T extends string>({
+  label,
+  title,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  title: string;
+  value: T;
+  options: { value: T; label: string; title?: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <Select value={value} onValueChange={(next) => onChange(next as T)}>
+      <SelectTrigger size="sm" className="h-7 w-full justify-start text-xs [&>svg:last-child]:ml-auto" title={title}>
+        <span className="text-muted-foreground">{label}</span>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value} title={option.title} className="text-xs">
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -227,18 +359,14 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
   const { data: sourceFacets } = useSourceFacets(datasetIds);
   const typeNodes = filetypeTree(typeFacets);
   const attachmentNodes = filetypeTree(attachmentFacets);
-  const selectorType = filters.selectorTypes?.[0] as SelectorType | undefined;
+  const { data: mentionTypeFacets = [] } = useMentionTypeFacets(datasetIds);
+  const entityTypeNodes = entityTypeTree(mentionTypeFacets);
+  const entityTypeSelection = { groups: filters.entityTypes ?? [], items: filters.selectorTypes ?? [] };
   const mentionValues = filters.mentionValues ?? [];
 
   const set = (next: Partial<SearchFilters>) => onFiltersChange({ ...filters, ...next });
-  const setIds = (key: EntityFilterKey, next: string[]) => set({ [key]: next.length ? next : undefined });
-  const setMentionValues = (next: string[]) =>
-    set({
-      mentionValues: next.length ? next : undefined,
-      mentionProvenance: next.length ? filters.mentionProvenance : undefined,
-    });
-
   const isSet: Record<OptionalFilter, boolean> = {
+    participants: !!filters.participants?.length,
     attachments: filters.hasAttachments !== undefined,
     foundIn: !!filters.foundIn?.length,
     languages: !!filters.languages?.length,
@@ -250,6 +378,7 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
     ),
   };
   const isAvailable: Record<OptionalFilter, boolean> = {
+    participants: true,
     attachments: attachmentFacets.length > 0,
     foundIn: true,
     languages: languageFacets.length > 1,
@@ -258,6 +387,7 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
   const shown = (key: OptionalFilter) => isSet[key] || added.includes(key);
   const optionalOptions: FilterOption<OptionalFilter>[] = (
     [
+      { value: "participants", label: "Involving", Icon: UsersRound },
       { value: "attachments", label: "Attachments", Icon: Paperclip },
       { value: "foundIn", label: "Found", Icon: FolderTree },
       { value: "languages", label: "Language", Icon: Languages },
@@ -276,9 +406,14 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
       mentionValues.length ||
       filters.sentFrom?.length ||
       filters.sentTo?.length ||
+      filters.excludeEntityIds?.length ||
+      filters.excludeMentionValues?.length ||
+      filters.excludeSentFrom?.length ||
+      filters.excludeSentTo?.length ||
       filters.dateFrom ||
       filters.dateTo ||
-      selectorType
+      filters.entityTypes?.length ||
+      filters.selectorTypes?.length
     );
   const clearAll = () => {
     setAdded([]);
@@ -300,10 +435,125 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
     ? { from: new Date(filters.dateFrom), to: filters.dateTo ? new Date(filters.dateTo) : undefined }
     : undefined;
 
+  /** Mentions / From / To / Involving: picks (an entity, or quoted text for Mentions) as chips, each flippable to
+   * "not …"; Mentions also chooses whether several picks must all match or any. */
+  const peoplePill = (config: PeopleFilterConfig, { defaultOpen = false, onDrop = () => {} } = {}) => {
+    const { key, excludeKey, label, Icon, placeholder, title } = config;
+    const isMentions = key === "entityIds";
+    const ids = filters[key] ?? [];
+    const outIds = excludeKey ? (filters[excludeKey] ?? []) : [];
+    const values = isMentions ? (filters.mentionValues ?? []) : [];
+    const outValues = isMentions ? (filters.excludeMentionValues ?? []) : [];
+    const listOrNone = (list: string[]) => (list.length ? list : undefined);
+    const joiner = isMentions ? (filters.mentionMatch === "any" ? "or" : "and") : config.joiner;
+    const setPicks = (next: { ids?: string[]; outIds?: string[]; values?: string[]; outValues?: string[] }) => {
+      const patch: Partial<SearchFilters> = {};
+      if (next.ids) patch[key] = listOrNone(next.ids);
+      if (next.outIds && excludeKey) patch[excludeKey] = listOrNone(next.outIds);
+      if (next.values) patch.mentionValues = listOrNone(next.values);
+      if (next.outValues) patch.excludeMentionValues = listOrNone(next.outValues);
+      const included = (next.ids ?? ids).length + (next.values ?? values).length;
+      if (isMentions && !(next.values ?? values).length) patch.mentionProvenance = undefined;
+      if (isMentions && included < 2) patch.mentionMatch = undefined;
+      set(patch);
+    };
+    const without = (list: string[], item: string) => list.filter((other) => other !== item);
+    const hasPicks = ids.length + values.length + outIds.length + outValues.length > 0;
+
+    return (
+      <FilterPill
+        key={key}
+        label={label}
+        icon={Icon}
+        tone="annotation"
+        title={title}
+        summary={picksSummary({ ids, values }, { ids: outIds, values: outValues }, joiner)}
+        onClear={() => {
+          onDrop();
+          setPicks({ ids: [], outIds: [], values: [], outValues: [] });
+        }}
+        defaultOpen={defaultOpen}
+        contentClassName="w-80"
+      >
+        <div className="space-y-2 p-2">
+          <p className="text-[11px] text-muted-foreground">{title}</p>
+          {hasPicks && (
+            <div className="flex flex-wrap gap-1.5">
+              {ids.map((id) => (
+                <EntityChip
+                  key={id}
+                  entityId={id}
+                  onFlip={excludeKey ? () => setPicks({ ids: without(ids, id), outIds: [...outIds, id] }) : undefined}
+                  onRemove={() => setPicks({ ids: without(ids, id) })}
+                />
+              ))}
+              {values.map((value) => (
+                <MentionValueChip
+                  key={value}
+                  value={value}
+                  onFlip={() => setPicks({ values: without(values, value), outValues: [...outValues, value] })}
+                  onRemove={() => setPicks({ values: without(values, value) })}
+                />
+              ))}
+              {outIds.map((id) => (
+                <EntityChip
+                  key={id}
+                  entityId={id}
+                  excluded
+                  onFlip={() => setPicks({ ids: [...ids, id], outIds: without(outIds, id) })}
+                  onRemove={() => setPicks({ outIds: without(outIds, id) })}
+                />
+              ))}
+              {outValues.map((value) => (
+                <MentionValueChip
+                  key={value}
+                  value={value}
+                  excluded
+                  onFlip={() => setPicks({ values: [...values, value], outValues: without(outValues, value) })}
+                  onRemove={() => setPicks({ outValues: without(outValues, value) })}
+                />
+              ))}
+            </div>
+          )}
+          {isMentions && ids.length + values.length > 1 && (
+            <ChoiceSelect
+              label="Match"
+              title="Whether a file must mention every pick, or any one of them"
+              value={filters.mentionMatch ?? "all"}
+              options={MENTION_MATCH}
+              onChange={(mentionMatch) => set({ mentionMatch: mentionMatch === "all" ? undefined : mentionMatch })}
+            />
+          )}
+          {values.length > 0 && (
+            <ChoiceSelect
+              label="Where"
+              title="Where the quoted text must be found"
+              value={mentionWhere(filters.mentionProvenance).key}
+              options={MENTION_WHERE.map((where) => ({ value: where.key, label: where.label, title: where.title }))}
+              onChange={(next) =>
+                set({ mentionProvenance: MENTION_WHERE.find((where) => where.key === next)?.provenance })
+              }
+            />
+          )}
+          <EntityPicker
+            datasetIds={datasetIds.length ? datasetIds : undefined}
+            placeholder={hasPicks ? (joiner === "and" ? "And also…" : "Or…") : placeholder}
+            className="-mx-2 -mb-2 w-[calc(100%+1rem)] border-t border-border"
+            inline
+            excludeIds={[...ids, ...outIds]}
+            excludeTexts={isMentions ? [...values, ...outValues] : undefined}
+            onSelect={(id) => setPicks({ ids: [...ids, id] })}
+            onSelectText={isMentions ? (text) => setPicks({ values: [...values, text] }) : undefined}
+          />
+        </div>
+      </FilterPill>
+    );
+  };
+
   return (
     <FilterBar className="shrink-0 px-1">
       <FilterPill
-        label="Type"
+        label="File type"
         icon={Shapes}
         summary={treeSummary(typeNodes, typeSelection)}
         onClear={() => set({ filetypeGroups: undefined, filetypes: undefined })}
@@ -319,86 +569,26 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
         />
       </FilterPill>
 
-      {ENTITY_FILTERS.map(({ key, label, Icon, placeholder, title }) => {
-        const ids = filters[key] ?? [];
-        const values = key === "entityIds" ? mentionValues : [];
-        return (
-          <FilterPill
-            key={key}
-            label={label}
-            icon={Icon}
-            tone="annotation"
-            title={title}
-            summary={picksSummary(ids, values)}
-            onClear={() =>
-              key === "entityIds"
-                ? set({ entityIds: undefined, mentionValues: undefined, mentionProvenance: undefined })
-                : setIds(key, [])
-            }
-            contentClassName="w-80"
-          >
-            <div className="space-y-2 p-2">
-              <p className="text-[11px] text-muted-foreground">{title}</p>
-              {(ids.length > 0 || values.length > 0) && (
-                <div className="flex flex-wrap gap-1.5">
-                  {ids.map((id) => (
-                    <EntityChip
-                      key={id}
-                      entityId={id}
-                      onRemove={() =>
-                        setIds(
-                          key,
-                          ids.filter((other) => other !== id)
-                        )
-                      }
-                    />
-                  ))}
-                  {values.map((value) => (
-                    <MentionValueChip
-                      key={value}
-                      value={value}
-                      onRemove={() => setMentionValues(values.filter((other) => other !== value))}
-                    />
-                  ))}
-                </div>
-              )}
-              {values.length > 0 && (
-                <div className="flex flex-wrap items-center gap-0.5">
-                  {MENTION_WHERE.map((where) => (
-                    <button
-                      key={where.key}
-                      type="button"
-                      title={where.title}
-                      onClick={() => set({ mentionProvenance: where.provenance })}
-                      className={cn(
-                        "flex h-7 items-center rounded-md px-2 text-xs font-medium transition-colors",
-                        mentionWhere(filters.mentionProvenance).key === where.key
-                          ? "bg-annotation/10 text-annotation"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      {where.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <EntityPicker
-                datasetIds={datasetIds.length ? datasetIds : undefined}
-                placeholder={ids.length || values.length ? (key === "entityIds" ? "And also…" : "Or…") : placeholder}
-                className="h-8 w-full"
-                excludeIds={ids}
-                excludeTexts={key === "entityIds" ? values : undefined}
-                onSelect={(id) => !ids.includes(id) && setIds(key, [...ids, id])}
-                onSelectText={
-                  key === "entityIds"
-                    ? (text) => !values.includes(text) && setMentionValues([...values, text])
-                    : undefined
-                }
-              />
-            </div>
-          </FilterPill>
-        );
-      })}
+      {(["entityIds", "sentFrom", "sentTo"] as const).map((key) => peoplePill(PEOPLE_FILTERS[key]))}
+
+      <FilterPill
+        label="Entity type"
+        icon={ScanText}
+        tone="annotation"
+        title="Files whose text mentions any entity of these types -- a person, an organization, a phone number ..."
+        summary={treeSummary(entityTypeNodes, entityTypeSelection)}
+        onClear={() => set({ entityTypes: undefined, selectorTypes: undefined })}
+        menu
+      >
+        <FilterTree
+          nodes={entityTypeNodes}
+          selection={entityTypeSelection}
+          onChange={({ groups, items }) =>
+            set({ entityTypes: groups.length ? groups : undefined, selectorTypes: items.length ? items : undefined })
+          }
+          heading="Text mentioning any of"
+        />
+      </FilterPill>
 
       <FilterPill
         label="Date"
@@ -416,6 +606,12 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
           className="rounded-md border-none"
         />
       </FilterPill>
+
+      {shown("participants") &&
+        peoplePill(PEOPLE_FILTERS.participants, {
+          defaultOpen: justAdded("participants"),
+          onDrop: () => drop("participants"),
+        })}
 
       {shown("attachments") && (
         <FilterPill
@@ -520,20 +716,6 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
           onFiltersChange={onFiltersChange}
           defaultOpen={justAdded("source")}
         />
-      )}
-
-      {selectorType && (
-        <FilterPill
-          label="Selector"
-          icon={Hash}
-          tone="annotation"
-          summary={SELECTOR_TYPE_LABELS[selectorType] ?? selectorType}
-          onClear={() => set({ selectorTypes: undefined })}
-        >
-          <p className="p-3 text-xs text-muted-foreground">
-            Only text containing this kind of identifier. Clear it to search everything.
-          </p>
-        </FilterPill>
       )}
 
       <AddFilterMenu options={optionalOptions} onAdd={(key) => setAdded([...added.filter((k) => k !== key), key])} />

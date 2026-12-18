@@ -8,7 +8,6 @@ one of these into a GitHub issue; admins then run it (`cipher worker` plans,
 `cipher.schemas.ingestion.run_plan`).
 """
 
-import shlex
 from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, model_validator
@@ -297,12 +296,6 @@ class AnalyticRequest(BaseModel):
             return self
         self.parameters = model.model_validate(self.parameters).model_dump(by_alias=True, exclude_none=True)
         return self
-
-    def command(self, *, dataset_id: str) -> str:
-        """The `cipher` invocation for this analytic, with only the options that differ from their defaults."""
-        from cipher.schemas.ingestion.run_plan import step_command
-
-        return shlex.join(["cipher", *step_command(self.enrichment_type.value, self.parameters, dataset_id=dataset_id)])
 
 
 class DatasetRequest(BaseModel):

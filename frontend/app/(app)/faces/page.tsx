@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/page-header";
 import { PaginationModeToggle } from "@/components/pagination-mode-toggle";
 import { Button } from "@/components/ui/button";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
+import { DiscoverableMatchTiles } from "@/features/datasets/components/discoverable-matches-note";
 import { FaceSelectionBar } from "@/features/faces/components/face-selection-bar";
 import { FaceUploadSearchBar } from "@/features/faces/components/face-upload-search-bar";
 import { FacesContainerInfinite } from "@/features/faces/components/faces-container-infinite";
@@ -43,6 +44,7 @@ export default function FacesPage({ searchParams }: { searchParams: PageSearchPa
     currentPage,
     queryLabel,
     isSimilarityMode,
+    discoverable,
   } = useSearchController(paginationMode, {
     initialSimilarId,
   });
@@ -112,6 +114,7 @@ export default function FacesPage({ searchParams }: { searchParams: PageSearchPa
             <DatasetSelect
               datasetIds={filters.datasets ?? []}
               placeholder="All datasets"
+              discoverableCheck={discoverable.discoverableCheck}
               onChange={(datasetIds) =>
                 setFilters((prev) => ({
                   ...prev,
@@ -159,6 +162,12 @@ export default function FacesPage({ searchParams }: { searchParams: PageSearchPa
 
       {/* Results */}
       <main className="mt-6">
+        <DiscoverableMatchTiles
+          discoverableMatches={discoverable.discoverableMatches}
+          isChecking={discoverable.isChecking}
+          noun="face"
+          className="mb-4"
+        />
         {error && !data && !paginatedData ? (
           <PageError
             title="Couldn’t load faces"

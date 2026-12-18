@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.schemas.graph.ontology import EntitySource, EntityType
 
 if TYPE_CHECKING:
@@ -118,8 +119,6 @@ def resolvable_in(dataset_id: str, entity=EntityTable) -> ColumnElement[bool]:
     Anything else would carry knowledge across datasets without a person who can see both deciding
     it (docs/access-control.md §2). Takes the table or an alias's ``.c``.
     """
-    from cipher.datastores.postgres.tables.dataset import DatasetTable
-
     open_ids = select(func.array_agg(DatasetTable.id)).where(DatasetTable.is_open).scalar_subquery()
     return or_(
         entity.dataset_ids.contains(cast([dataset_id], ARRAY(Text))),

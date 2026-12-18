@@ -25,7 +25,6 @@ class ContactCreate(ContactBase):
     """Contact creation schema."""
 
     file_id: str | None = None
-    device_id: str | None = None
 
 
 class ContactUpdate(BaseModel):
@@ -41,7 +40,6 @@ class ContactUpdate(BaseModel):
     organization: str | None = None
     phone_numbers: list[PhoneNumber] | None = None
     file_id: str | None = None
-    device_id: str | None = None
 
 
 class Contact(ContactBase):
@@ -49,7 +47,6 @@ class Contact(ContactBase):
 
     id: str = Field(description="Unique identifier")
     file_id: str | None = None
-    device_id: str | None = None
 
     model_config = {
         "from_attributes": True,

@@ -8,7 +8,11 @@ See docs/proposals/identity-documents.md.
 import io
 from typing import Annotated
 
+from face.utils.align import landmarks_turn
+from face.utils.detection import open_upright
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
@@ -16,6 +20,7 @@ from cipher.api.deps.postgres import FileDatastoreDep, IdentityDocumentDatastore
 from cipher.api.routes.files import get_accessible_file
 from cipher.api.utils import download_uri
 from cipher.datastores.postgres.tables.face import FaceTable
+from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.orchestration.identity_document_checks import check_mrz
 from cipher.orchestration.identity_document_records import DocumentRecorder
 from cipher.schemas._base.common import PaginatedResponse
@@ -34,9 +39,7 @@ router = APIRouter(prefix="/identity-documents", tags=["identity documents"])
 
 
 async def _accessible(id: str, access: DatasetAccessDep, datastore: IdentityDocumentDatastoreDep):
-    document = await datastore.get_public(id)
-    if document is None:
-        raise HTTPException(status_code=404, detail=f"Identity document not found: {id}")
+    document = await _public(datastore, id)
     access.require_any(document.dataset_ids)
     return document
 
@@ -52,7 +55,22 @@ async def _public(datastore: IdentityDocumentDatastoreDep, id: str) -> IdentityD
     public = await datastore.get_public(id)
     if public is None:
         raise HTTPException(status_code=404, detail=f"Identity document not found: {id}")
+    public.page_turn = await _page_turn(datastore.session, document=public)
     return public
+
+
+async def _page_turn(session: AsyncSession, *, document: IdentityDocument) -> int:
+    """The quarter turn that shows an image document upright, from its portrait's eyes; 0 for a PDF page."""
+    if document.face_id is None:
+        return 0
+    row = (
+        await session.execute(
+            select(FaceTable.landmarks, ImageTable.width, ImageTable.height)
+            .join(ImageTable, ImageTable.id == FaceTable.image_id)
+            .where(FaceTable.id == document.face_id, FaceTable.image_id == document.sha256)
+        )
+    ).first()
+    return landmarks_turn(row.landmarks or [], width=row.width, height=row.height) if row else 0
 
 
 AccessibleDocumentDep = Annotated[IdentityDocumentPublic, Depends(_accessible)]
@@ -117,11 +135,12 @@ async def identity_document_image(
     files: FileDatastoreDep,
     datastore: IdentityDocumentDatastoreDep,
     max_dim: Annotated[int, Query(ge=64, le=4096, alias="max")] = 1600,
+    turn: Annotated[int | None, Query(ge=0, lt=360, multiple_of=90)] = None,
 ) -> Response:
-    """The image, or the PDF page the document is on, fitted to `max` pixels; turned upright by its portrait."""
-    from face.utils.align import landmarks_turn
-    from face.utils.detection import open_upright
+    """The image, or the PDF page the document is on, fitted to `max` pixels.
 
+    Turned counter-clockwise by `turn` degrees; by default upright by its portrait (`pageTurn`).
+    """
     if document.file_id is None:
         raise HTTPException(status_code=404, detail="No file holds this document")
     file = await get_accessible_file(file_id=document.file_id, datastore=files, access=access)
@@ -129,7 +148,7 @@ async def identity_document_image(
         raise HTTPException(status_code=404, detail="The file's bytes aren't stored")
     data = download_uri(file.uri)
     if data[:5] == b"%PDF-":
-        import pypdfium2
+        import pypdfium2  # noqa: PLC0415
 
         pdf = pypdfium2.PdfDocument(data)
         try:
@@ -140,10 +159,10 @@ async def identity_document_image(
             pdf.close()
     else:
         image = open_upright(data)
-        portrait = await datastore.session.get(FaceTable, document.face_id) if document.face_id else None
-        if portrait and (turn := landmarks_turn(portrait.landmarks or [], width=image.width, height=image.height)):
-            image = image.rotate(turn, expand=True)
         image.thumbnail((max_dim, max_dim))
+    quarter_turn = await _page_turn(datastore.session, document=document) if turn is None else turn
+    if quarter_turn:
+        image = image.rotate(quarter_turn, expand=True)
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=88)
     return Response(

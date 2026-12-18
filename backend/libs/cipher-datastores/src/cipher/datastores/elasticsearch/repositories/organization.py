@@ -6,6 +6,7 @@ return, and entities come from `cipher-entities`.
 """
 
 from cipher.datastores.base.entity import scope_tree
+from cipher.datastores.elasticsearch.indices import ENTITIES, MENTIONS, RELATIONSHIP_CANDIDATES, RELATIONSHIPS
 from cipher.datastores.elasticsearch.read_model import bool_query, distinct_count, mget_sources, scan_sources, terms
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.entity import EntitySummary
@@ -31,10 +32,6 @@ _SUB_ORG_OF = RelationshipType.SUB_ORG_OF.value
 
 
 def _indices() -> tuple[str, str, str, str]:
-    from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
-    from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
-    from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
-    from cipher.datastores.elasticsearch.repositories.relationship_candidate import RELATIONSHIP_CANDIDATES
 
     return ENTITIES.alias, RELATIONSHIPS.alias, RELATIONSHIP_CANDIDATES.alias, MENTIONS.alias
 

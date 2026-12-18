@@ -10,9 +10,13 @@ import ipaddress
 
 import phonenumbers
 from phonenumbers import carrier, geocoder, timezone as pn_timezone
+from stdnum import iban, imei, imsi, luhn
+from stdnum.cn import ric
+from stdnum.ru import inn
 
 from cipher.schemas.graph.ontology import SelectorType
 from pyselectors._crypto_checksums import CryptoInvalid, identify_crypto
+from pyselectors.packs.loader import load_pack
 
 _FREE_EMAIL_DOMAINS = frozenset(
     {
@@ -133,7 +137,6 @@ def _v_ip(value: str, country: str | None) -> dict[str, str]:
 
 
 def _v_iban(value: str, country: str | None) -> dict[str, str]:
-    from stdnum import iban
 
     try:
         iban.validate(value)
@@ -143,7 +146,6 @@ def _v_iban(value: str, country: str | None) -> dict[str, str]:
 
 
 def _v_imei(value: str, country: str | None) -> dict[str, str]:
-    from stdnum import imei
 
     try:
         compact = imei.validate(value)
@@ -179,7 +181,6 @@ def _v_social_handle(value: str, country: str | None) -> dict[str, str]:
 
 
 def _v_imsi(value: str, country: str | None) -> dict[str, str]:
-    from stdnum import imsi
 
     try:
         imsi.validate(value)
@@ -206,7 +207,6 @@ _CARD_BRANDS = (
 
 
 def _v_bank_card(value: str, country: str | None) -> dict[str, str]:
-    from stdnum import luhn
 
     digits = "".join(ch for ch in value if ch.isdigit())
     if not 12 <= len(digits) <= 19 or not luhn.is_valid(digits):
@@ -216,7 +216,6 @@ def _v_bank_card(value: str, country: str | None) -> dict[str, str]:
 
 
 def _v_national_id_ru(value: str, country: str | None) -> dict[str, str]:
-    from stdnum.ru import inn
 
     digits = "".join(ch for ch in value if ch.isdigit())
     if len(digits) in (10, 12):
@@ -236,7 +235,6 @@ def _v_national_id_ru(value: str, country: str | None) -> dict[str, str]:
 
 
 def _v_national_id_cn(value: str, country: str | None) -> dict[str, str]:
-    from stdnum.cn import ric
 
     digits = "".join(ch for ch in value if ch in "0123456789Xx")
     try:
@@ -323,8 +321,6 @@ VALIDATORS = {
 
 def run(selector_type: SelectorType, value: str, *, country: str | None = None) -> dict[str, str]:
     """Validate ``value`` for its type, returning attributes. Raises ``SelectorRejected`` to drop it."""
-    from pyselectors.packs.loader import load_pack
-
     try:
         pack = load_pack(selector_type.value, country)
         name = pack.validator

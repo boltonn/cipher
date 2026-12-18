@@ -37,6 +37,21 @@ class DocumentLayout(BaseModel):
     segments: list[Segment] = Field(default_factory=list)
 
 
+PAGE_BLOCK_LABELS = (
+    "Text",
+    "Section-Header",
+    "Page-Header",
+    "Page-Footer",
+    "List-Group",
+    "Table",
+    "Caption",
+    "Footnote",
+    "Table-Of-Contents",
+    "Form",
+)
+"""The block types the OCR engine (Indra) labels a page's regions with; an analyst relabels a block with one."""
+
+
 class TextLine(BaseModel):
     """One line of text read from a page image, with its box."""
 

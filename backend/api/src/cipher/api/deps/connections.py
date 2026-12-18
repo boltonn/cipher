@@ -21,6 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from cipher.api.deps.elasticsearch import ElasticsearchClientDep
 from cipher.api.settings import TextRanker, settings
 from cipher.datastores import registry
+from cipher.datastores.base.graph import GraphRepository
+from cipher.datastores.base.retrieval import ChunkRetrievalRepository
+from cipher.datastores.elasticsearch.projections import PROJECTIONS
+from cipher.datastores.elasticsearch.write_through import project_changes, track_changes
+from cipher.datastores.neo4j.config import neo4j_driver
 from cipher.datastores.postgres.scope import scoped
 from cipher.datastores.postgres.tables.base import Base
 from cipher.datastores.registry import Backend
@@ -45,6 +50,34 @@ class Datastores:
 def backend_for(repository: str) -> Backend:
     """The backend configured for `repository`."""
     return settings.datastore.backend_for(repository)
+
+
+def graph_repository(session: AsyncSession, *, stores: Datastores) -> GraphRepository:
+    """The configured graph repository on this session (Neo4j traversal also reads node details from Postgres)."""
+    backend = backend_for("graph")
+    cls = registry.implementation("graph", backend)
+    if backend == Backend.NEO4J:
+        if settings.neo4j is None:
+            raise ConfigurationError("DATASTORE__* uses neo4j: set NEO4J__PASSWORD (and NEO4J__URI if not the default)")
+        return cls(session=session, driver=stores.neo4j_driver, database=settings.neo4j.database)
+    if backend == Backend.ELASTICSEARCH:
+        return cls(client=stores.es_client)
+    return cls(session=session)
+
+
+def chunk_retrieval_repository(session: AsyncSession, *, stores: Datastores) -> ChunkRetrievalRepository:
+    """The configured chunk store: Postgres over `chunk`, or Elasticsearch over the `cipher-chunks` read model."""
+    backend = backend_for("chunk_retrieval")
+    cls = registry.implementation("chunk_retrieval", backend)
+    cfg = settings.retrieval
+    common = {
+        "session": session,
+        "graph_repo": graph_repository(session, stores=stores),
+        "graph_expand_entity_cap": cfg.graph_expand_entity_cap,
+    }
+    if backend == Backend.ELASTICSEARCH:
+        return cls(client=stores.es_client, **common)
+    return cls(text_ranker=cfg.text_ranker.value, **common)
 
 
 @lru_cache(maxsize=1)
@@ -99,7 +132,6 @@ PostgresReadyDep = Annotated[None, Depends(init_db_from_settings, scope="lifespa
 
 
 def _projected() -> list:
-    from cipher.datastores.elasticsearch.projections import PROJECTIONS
 
     return [p for p in PROJECTIONS.values() if backend_for(p.repository) == Backend.ELASTICSEARCH]
 
@@ -113,8 +145,6 @@ class _ProjectingSession(AsyncSession):
 
     async def commit(self) -> None:
         """Commit, then re-project the indices the written tables feed (`refresh=wait_for`)."""
-        from cipher.datastores.elasticsearch.write_through import project_changes
-
         await super().commit()
         await project_changes(self, self.es_client, _projected())
 
@@ -126,7 +156,6 @@ def projected_session(engine: AsyncEngine, *, es_client: AsyncElasticsearch | No
     """
     if es_client is None or not _projected():
         return scoped(AsyncSession(engine, expire_on_commit=False))
-    from cipher.datastores.elasticsearch.write_through import track_changes
 
     session = _ProjectingSession(engine, es_client=es_client)
     track_changes(session)
@@ -149,8 +178,6 @@ async def get_session(stores: Datastores | None = None) -> AsyncGenerator[AsyncS
 
 async def datastores(es_client: ElasticsearchClientDep, _postgres: PostgresReadyDep) -> AsyncGenerator[Datastores]:
     """Lifespan dependency: refuse to start on a backend with no implementation, open Neo4j if used, prepare the chunk store."""
-    from cipher.api.deps.datastores import chunk_retrieval_repository
-
     problems = registry.check(settings.datastore)
     if problems:
         raise ConfigurationError("DATASTORE__* selects backends with no implementation:\n  " + "\n  ".join(problems))
@@ -164,8 +191,6 @@ async def datastores(es_client: ElasticsearchClientDep, _postgres: PostgresReady
     driver = None
     try:
         if Backend.NEO4J in by_backend:
-            from cipher.datastores.neo4j.config import neo4j_driver
-
             if settings.neo4j is None:
                 raise ConfigurationError(
                     "DATASTORE__* uses neo4j: set NEO4J__PASSWORD (and NEO4J__URI if not the default)"

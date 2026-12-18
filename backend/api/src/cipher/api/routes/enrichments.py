@@ -10,6 +10,7 @@ from cipher.api.deps.postgres import (
     EnrichmentRunDatastoreDep,
     EntityMatchDatastoreDep,
 )
+from cipher.orchestration.extract_exif_locations import extract_exif_locations_workflow
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.graph.event import EVENT_FILE_TAG
 from cipher.schemas.ingestion.enrichment import (
@@ -68,8 +69,6 @@ async def get_enrichment_config() -> EnrichmentConfig:
 
 async def _run_enrichment(enrichment_type: EnrichmentType, dataset_id: str, stores: Datastores) -> None:
     """Background worker: open a fresh session and run the matching workflow."""
-    from cipher.orchestration.extract_exif_locations import extract_exif_locations_workflow
-
     try:
         async with get_session(stores) as session:
             if enrichment_type == EnrichmentType.EXIF_LOCATION:

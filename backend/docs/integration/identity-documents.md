@@ -1,5 +1,7 @@
 # Identity documents: integration notes
 
+Field boxes (the reader's, and an analyst's drawn or relabelled ones): [region-boxes.md](region-boxes.md).
+
 **Partly built.** 2026-12-10: the MRZ reader (`analytics/pyiddoc`), the Gemma 4 reading pack
 (pyprompt `identity_document`) and the benchmark script. 2026-12-11: the `identity_document` table,
 `cipher read-identity-documents` and the `us_ssn` national-id selector. Later on 2026-12-11: documents

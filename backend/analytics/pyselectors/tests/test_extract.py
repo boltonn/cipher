@@ -306,15 +306,15 @@ def test_phone_label_and_spaced_plus_keep_the_country():
 
 
 def test_email_containing_name_spans():
-    from pyselectors.domains import email_containing
+    from pyselectors.extract import email_containing
 
-    text = 'Write to Robert.Vance@state.md.us or "Central"<dcentral@carroll.edu> today, Robert.'
-    start = text.index("Robert.Vance")
-    assert email_containing(text, start, start + len("Robert.Vance")) == "robert.vance@state.md.us"
-    start = text.index('Central"')
-    assert email_containing(text, start, text.index(">")) == "dcentral@carroll.edu"
-    start = text.rindex("Robert")
-    assert email_containing(text, start, start + 6) is None
+    text = 'Write to Greg.Wexley@state.md.us or "Desk"<gwexley04@gmail.com> today, Greg.'
+    start = text.index("Greg.Wexley")
+    assert email_containing(text, start, start + len("Greg.Wexley")) == "greg.wexley@state.md.us"
+    start = text.index('Desk"')
+    assert email_containing(text, start, text.index(">")) == "gwexley04@gmail.com"
+    start = text.rindex("Greg")
+    assert email_containing(text, start, start + 4) is None
 
 
 def test_us_ssn():

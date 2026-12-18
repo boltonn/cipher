@@ -10,10 +10,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.relationship_candidate import RelationshipCandidateRepository
+from cipher.datastores.elasticsearch.indices import ENTITIES, RELATIONSHIP_CANDIDATES
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -22,7 +20,6 @@ from cipher.datastores.elasticsearch.read_model import (
     search_page,
     term,
 )
-from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas.graph.entity_relationship import (
     PaginatedRelationshipCandidatesResponse,
@@ -30,15 +27,6 @@ from cipher.schemas.graph.entity_relationship import (
     RelationshipCandidateSearchParameters,
 )
 from elasticsearch import AsyncElasticsearch
-
-RELATIONSHIP_CANDIDATES = IndexSpec(
-    name="relationship-candidates",
-    properties={
-        "confidence": {"type": "double"},
-        "attributes": NOT_INDEXED,
-        "search": {"properties": {"endpoints": KEYWORD}},
-    },
-)
 
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:

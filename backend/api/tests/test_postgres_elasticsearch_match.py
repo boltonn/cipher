@@ -887,7 +887,7 @@ async def test_chunk_filters(backends):
         {"filetype_group": "email", "message_states": ["sent"]},
     ):
         query = RetrievalQuery(
-            mode=RetrievalMode.KEYWORD, text="", filters=ChunkFilters(dataset_id=dataset_id, **filters)
+            mode=RetrievalMode.KEYWORD, text="", filters=ChunkFilters(dataset_ids=[dataset_id], **filters)
         )
         expected, found = await postgres.search(query), await elasticsearch.search(query)
         assert expected.total == found.total, filters

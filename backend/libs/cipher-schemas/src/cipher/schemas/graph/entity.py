@@ -299,6 +299,15 @@ class PaginatedRelatedEntitiesResponse(PaginatedResponse):
     data: list[RelatedEntity] = Field(description="Neighbouring entities and their edges")
 
 
+class SelectorSource(BaseModel):
+    """Where a selector's value was found by one extractor: how many files, and the file when there is just one."""
+
+    extractor: EnumStr = Field(description="What found it (selectors, nerd, iddoc, email_headers, contacts, ...)")
+    file_count: int = Field(description="Distinct files (a text and its copies count once)")
+    file_id: str | None = Field(default=None, description="The file (its earliest copy) when `file_count` is 1")
+    focus_offset: int | None = Field(default=None, description="First text offset in that file, for a text span")
+
+
 class SelectorMention(BaseModel):
     """A linked selector plus how many mentions carry its normalized value.
 
@@ -315,10 +324,7 @@ class SelectorMention(BaseModel):
     received_count: int = Field(
         default=0, description="Distinct files where this address is a To/Cc/Bcc header (email)"
     )
-    text_count: int = Field(default=0, description="Body-text mentions of the value produced by NER")
-    pattern_count: int = Field(
-        default=0, description="Body-text mentions of the value found by deterministic pattern match"
-    )
+    sources: list[SelectorSource] = Field(default_factory=list, description="Where the value was found, by extractor")
 
 
 class PaginatedLinkedSelectorsResponse(PaginatedResponse):
@@ -334,6 +340,8 @@ class RestrictedEvidenceKind(StrEnum):
     MENTION = "mention"
     FACE = "face"
     IDENTITY_DOCUMENT = "identity_document"
+    EVENT = "event"
+    RELATIONSHIP = "relationship"
 
 
 class GrantingDataset(BaseModel):

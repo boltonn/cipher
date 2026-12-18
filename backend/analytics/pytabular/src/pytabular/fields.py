@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
 from importlib.resources import files
+from typing import Any
+
+from pyselectors import cue_words
 
 from cipher.names import fold
 from cipher.schemas.graph.ontology import EntityType, SelectorType
@@ -50,7 +53,7 @@ class FieldType:
             return None
 
 
-def _data(name: str) -> dict | list:
+def _data(name: str) -> Any:
     return json.loads(files("pytabular.data").joinpath(name).read_text(encoding="utf-8"))
 
 
@@ -112,8 +115,6 @@ def header_synonyms() -> dict[str, tuple[str, ...]]:
     cues (`subscriber` for an IMSI) are left out -- in text they nudge, as a header
     they would decide.
     """
-    from pyselectors import cue_words
-
     raw: dict[str, list[str]] = {fid: list(words) for fid, words in _data("header_lexicon.json")["fields"].items()}
     for spec in field_types().values():
         if spec.ontology_selector_type is not None:

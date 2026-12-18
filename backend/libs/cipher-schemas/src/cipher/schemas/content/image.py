@@ -247,6 +247,17 @@ class TextImageKnnSearchRequest(ImageSimilaritySearchParameters):
     }
 
 
+# Text-to-image (CLIP) scores don't separate a real query from nonsense, so only image-to-image
+# search checks discoverable datasets, and only for the same or a near-identical photo.
+DISCOVERABLE_IMAGE_SIMILARITY = 0.9
+
+
+class ImageDiscoverableRequest(ImageSimilaritySearchParameters):
+    """Which discoverable datasets hold the same or a near-identical photo to an existing image."""
+
+    image_id: str = Field(..., description="The image searched by")
+
+
 class ImageIdKnnSearchRequest(ImageSimilaritySearchParameters):
     """Search request using image ID."""
 

@@ -11,7 +11,6 @@ from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.file import FileTable
-from cipher.datastores.postgres.tables.message import MessageTable
 from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas.ingestion.enrichment import (
     TEXT_NATIVE_GROUPS,
@@ -128,7 +127,6 @@ class PostgresEnrichmentRepository:
         # Map enrichable type to the appropriate table
         resource_table_map = {
             EnrichableType.FILE: FileTable,
-            EnrichableType.MESSAGE: MessageTable,
             EnrichableType.FACE: FaceTable,
         }
 

@@ -23,6 +23,7 @@ in one `upsert_many` and committed once.
 """
 
 from collections import Counter
+from functools import partial
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -124,7 +125,6 @@ async def _extract_email(
     store: OutputStore,
     save_inline_images: bool = True,
 ) -> ExtractedTextCreate:
-    from functools import partial
 
     from pyparse.parsers.email import EmailOptions, parse_email
     from pyparse.parsers.email.quotes import find_quoted_blocks

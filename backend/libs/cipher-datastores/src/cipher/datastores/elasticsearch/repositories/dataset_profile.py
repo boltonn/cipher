@@ -6,13 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset_profile import DatasetProfileRepository, merge_profiles
-from cipher.datastores.elasticsearch.read_model import NOT_INDEXED, IndexSpec, bool_query, terms
+from cipher.datastores.elasticsearch.indices import DATASET_PROFILES, DATASETS
+from cipher.datastores.elasticsearch.read_model import bool_query, terms
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.tables.dataset_profile import DatasetProfileTable
 from cipher.schemas.ingestion.dataset_profile import DatasetProfile
 from elasticsearch import AsyncElasticsearch
-
-DATASET_PROFILES = IndexSpec(name="dataset-profiles", properties={"search": {"properties": {"profile": NOT_INDEXED}}})
 
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
@@ -45,7 +44,6 @@ class ElasticsearchDatasetProfileRepository(DatasetProfileRepository):
 
     @override
     async def get_merged(self, *, dataset_ids: list[str] | None) -> DatasetProfile:
-        from cipher.datastores.elasticsearch.repositories.dataset import DATASETS
 
         existing = await self.client.search(
             index=DATASETS.alias,

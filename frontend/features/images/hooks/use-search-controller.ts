@@ -1,4 +1,5 @@
 "use client";
+import { useDiscoverableMatches } from "@/features/datasets/hooks/use-discoverable-matches";
 import { imagesService } from "@/features/images/api";
 import type {
   ImageSimilaritySearchParameters,
@@ -169,8 +170,22 @@ export const useSearchController = (
     },
   };
 
+  // Discoverable datasets the reader can't open holding the query photo or a near-identical one.
+  // Search by text isn't checked: its scores can't tell a real match from none.
+  const discoverable = useDiscoverableMatches({
+    queryKey: ["images", { file: file?.name, id, ...filters }],
+    queryFn: () => {
+      const params = { ...filters, page: 1 };
+      return file
+        ? imagesService.searchDiscoverableByUpload(file, params)
+        : imagesService.searchDiscoverable(id ?? "", params);
+    },
+    canCheck: !!(file || id) && (mode === "infinite" ? !!infiniteData : !!paginatedData),
+  });
+
   // Return unified interface
   return {
+    discoverable,
     // Data
     data: mode === "infinite" ? infiniteData : undefined,
     paginatedData: mode === "normal" ? paginatedData : undefined,

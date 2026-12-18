@@ -31,5 +31,7 @@ export const identityDocumentsService = {
   restore: (id: string) => apiClient.delete<IdentityDocument>(`${url}/${id}/reject`).then((res) => res.data),
 
   /** The image, or the PDF page the document is on, as a JPEG. */
-  imageUrl: (id: string, maxDim = 1600) => `${baseURL}${url}/${id}/image?max=${maxDim}`,
+  /** The page as a JPEG; `turn` (counter-clockwise degrees) defaults to upright by its portrait. */
+  imageUrl: (id: string, maxDim = 1600, turn?: number) =>
+    `${baseURL}${url}/${id}/image?max=${maxDim}${turn == null ? "" : `&turn=${turn}`}`,
 };

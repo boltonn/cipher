@@ -4,6 +4,7 @@ import { PageError, PageLoading } from "@/components/page-loading";
 import { PageHeader } from "@/components/page-header";
 import { PaginationModeToggle } from "@/components/pagination-mode-toggle";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
+import { DiscoverableMatchTiles } from "@/features/datasets/components/discoverable-matches-note";
 import { ImageAnnotateBar } from "@/features/images/components/image-annotate-bar";
 import { ImageSelectionBar } from "@/features/images/components/image-selection-bar";
 import { ImageSearchBar } from "@/features/images/components/image-search-bar";
@@ -43,6 +44,7 @@ export default function ImageSearchPage({ searchParams }: { searchParams: PageSe
     isSimilarityMode,
     queryLabel,
     textQuery,
+    discoverable,
   } = useSearchController(paginationMode, { initialImageId });
 
   const queryClient = useQueryClient();
@@ -110,6 +112,7 @@ export default function ImageSearchPage({ searchParams }: { searchParams: PageSe
             <DatasetSelect
               datasetIds={filters.datasets ?? []}
               placeholder="All datasets"
+              discoverableCheck={discoverable.discoverableCheck}
               onChange={(datasetIds) =>
                 setFilters((prev) => ({ ...prev, datasets: datasetIds.length ? datasetIds : undefined }))
               }
@@ -149,6 +152,12 @@ export default function ImageSearchPage({ searchParams }: { searchParams: PageSe
 
       {/* Results */}
       <main className="mt-6">
+        <DiscoverableMatchTiles
+          discoverableMatches={discoverable.discoverableMatches}
+          isChecking={discoverable.isChecking}
+          noun="photo"
+          className="mb-4"
+        />
         {error && !data && !paginatedData ? (
           <PageError
             title="Couldn’t load images"

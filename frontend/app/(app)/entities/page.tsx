@@ -65,6 +65,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
     return f;
   });
   const [tab, setTab] = useState<EntityTab>("table");
+  const [checkDiscoverable, setCheckDiscoverable] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [resolveFocus, setResolveFocus] = useState<{
     id: string;
@@ -101,6 +102,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
         actions={
           <DatasetSelect
             datasetIds={datasetIds}
+            discoverableCheck={{ isOn: checkDiscoverable, onChange: setCheckDiscoverable }}
             onChange={(ids) => {
               setDatasetIds(ids);
               setPicked(new Set());
@@ -171,6 +173,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
                 datasetIds={datasetIds}
                 initialQuery={handoff?.query ?? ""}
                 initialFilters={initialFilters}
+                checkDiscoverable={checkDiscoverable}
                 header={<PickedBar picked={picked} onClear={() => setPicked(new Set())} />}
                 selectedIds={picked}
                 onSelectionChange={setPicked}

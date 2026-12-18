@@ -1,7 +1,6 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { useEmail } from "@/features/emails/api";
 import { useEmailAttachments } from "@/features/emails/hooks/use-email-attachments";
 import { ChevronLeft, ChevronRight, CornerLeftUp } from "lucide-react";
 import Link from "next/link";
@@ -31,8 +30,7 @@ export function FoundIn({ parentId, fileId }: { parentId: string; fileId?: strin
 
 /** Previous / next attachment of the same email (images its body shows are not attachments). */
 function AttachmentSiblingNav({ emailId, fileId }: { emailId: string; fileId: string }) {
-  const { data: email } = useEmail(emailId);
-  return <SiblingFileNav siblings={useEmailAttachments(emailId, email)} fileId={fileId} />;
+  return <SiblingFileNav siblings={useEmailAttachments(emailId)} fileId={fileId} />;
 }
 
 /** Previous / next file found in the same archive. */

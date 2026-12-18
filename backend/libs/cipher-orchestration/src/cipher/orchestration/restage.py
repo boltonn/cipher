@@ -5,7 +5,9 @@ change reaches. The ones that can be redone for single files have a handler here
 clears that step's machine-made output for those files (analyst work stays) and sets the
 step back to pending, so its next run reads the new text. Text embedding has no handler:
 `correct_text` rebuilds the chunks itself. After a correction, selector and entity
-extraction only add mentions where the text changed (`correction_filter`).
+extraction only add mentions where the text changed (`correction_filter`); language
+detection reads only chunks with no language yet (rebuilt ones) and translation is cached
+by passage. Identity document reading isn't here: it reads the image itself, not the text.
 """
 
 from collections.abc import Awaitable, Callable
@@ -62,6 +64,8 @@ RESTAGERS: dict[EnrichmentType, Restager] = {
     EnrichmentType.ENTITY_EXTRACTION: _requeue_only,
     EnrichmentType.EVENT_EXTRACTION: _clear_events,
     EnrichmentType.TEXT_SUMMARIZATION: _clear_summaries,
+    EnrichmentType.LANGUAGE_DETECTION: _requeue_only,
+    EnrichmentType.TRANSLATION: _requeue_only,
 }
 REBUILT_IN_PLACE = frozenset({EnrichmentType.TEXT_EMBEDDING})
 

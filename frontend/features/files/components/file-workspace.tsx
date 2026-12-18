@@ -15,6 +15,8 @@ import type { FileBrowserItem, FileLocationTarget } from "../types";
 import { FileSidePanel } from "./file-side-panel";
 import { FileTextCorrection } from "./file-text-correction";
 import { FileViewerContent, useFileViewerData } from "./file-viewer-content";
+import { type PageBlocksControl, useTextRegions } from "./page-blocks";
+import { usePlateRegions } from "@/features/plates/components/plate-regions";
 
 const MODES = [
   { value: "view", label: "View" },
@@ -41,8 +43,9 @@ interface FileWorkspaceProps {
 }
 
 /**
- * A file as the app shows it everywhere: View (the file itself) or Text (its extracted text with entity
- * mentions, correctable by an admin) beside the Details / Comments panel. The file page and the file
+ * A file as the app shows it everywhere: View (the file itself, with the OCR text regions to outline and, for an
+ * admin, correct) or Text (its extracted text with entity mentions, correctable by an admin) beside the Details /
+ * Comments panel. The file page and the file
  * viewer dialog both render this, so a preview is exactly the file page.
  */
 export function FileWorkspace({
@@ -65,6 +68,8 @@ export function FileWorkspace({
   const isAdmin = useIsAdmin();
   const canCorrect = isAdmin && (fileText?.ocrPages.length ?? 0) > 0;
   const [isCorrecting, setCorrecting] = useState(false);
+  const textRegions = useTextRegions(file.id);
+  const plates = usePlateRegions(file);
   const [mode, setMode] = useState<FileMode>(focusOffset != null ? "text" : "view");
   const [lastFocus, setLastFocus] = useState(focusOffset);
   if (focusOffset !== lastFocus) {
@@ -98,6 +103,12 @@ export function FileWorkspace({
               </Button>
             ))}
           </ButtonGroup>
+          {mode === "view" && (textRegions.isAvailable || plates.isAvailable) && (
+            <div className="ml-3 flex items-center gap-1">
+              {textRegions.controls}
+              {plates.controls}
+            </div>
+          )}
           {mode === "text" && !!fileText?.imagePages.length && (
             <span className="ml-3 flex items-center gap-1.5 text-[11px] text-annotation">
               <ScanText size={12} />
@@ -131,6 +142,8 @@ export function FileWorkspace({
               file={file}
               locationTarget={locationTarget}
               imageOverlayBoxes={selection.overlayBoxes}
+              pageBlocks={textRegions.pageBlocks}
+              imageLayers={plates.layer}
             />
           ) : isCorrecting && fileText ? (
             <FileTextCorrection fileId={file.id} text={fileText.text} onDone={() => setCorrecting(false)} />
@@ -148,6 +161,8 @@ export function FileWorkspace({
           )}
           {viewerOverlay}
         </div>
+        {textRegions.dialogs}
+        {plates.dialogs}
       </section>
       <aside className="flex w-full shrink-0 flex-col border-t border-border bg-popover md:w-100 md:border-l md:border-t-0">
         {panelHeader}
@@ -176,10 +191,14 @@ function FileView({
   file,
   locationTarget,
   imageOverlayBoxes,
+  pageBlocks,
+  imageLayers,
 }: {
   file: FileBrowserItem & { id: string };
   locationTarget?: FileLocationTarget;
   imageOverlayBoxes?: Parameters<typeof FileViewerContent>[0]["imageOverlayBoxes"];
+  pageBlocks?: PageBlocksControl;
+  imageLayers?: ReactNode;
 }) {
   const fileUrl = filesService.getFileUrl(file.id);
   const viewerData = useFileViewerData(file, fileUrl);
@@ -193,6 +212,8 @@ function FileView({
         sidebarFitsInline={sidebarFitsInline}
         locationTarget={locationTarget}
         imageOverlayBoxes={imageOverlayBoxes}
+        pageBlocks={pageBlocks}
+        imageLayers={imageLayers}
         {...viewerData}
       />
     </div>

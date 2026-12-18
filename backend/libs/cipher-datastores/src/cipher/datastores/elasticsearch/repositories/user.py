@@ -9,9 +9,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.user import UserRepository
+from cipher.datastores.elasticsearch.indices import DATASETS, USERS
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -21,11 +20,6 @@ from cipher.datastores.elasticsearch.read_model import (
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas.ingestion.user import PaginatedUsersResponse, User, UsersRequest
 from elasticsearch import AsyncElasticsearch
-
-USERS = IndexSpec(
-    name="users",
-    properties={"search": {"properties": {"dataset_ids": KEYWORD, "selected_dataset_ids": KEYWORD}}},
-)
 
 _ROWS = """
 SELECT u.*, coalesce((SELECT array_agg(a.dataset_id ORDER BY a.dataset_id) FROM user_dataset_access a
@@ -122,7 +116,6 @@ class ElasticsearchUserRepository(UserRepository):
 
     @override
     async def get_selected_dataset_ids(self, user: User) -> list[str]:
-        from cipher.datastores.elasticsearch.repositories.dataset import DATASETS
 
         fields = await self._search_fields(user.id)
         selected = list(dict.fromkeys(fields.get("selected_dataset_ids", [])))

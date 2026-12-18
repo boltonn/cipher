@@ -115,7 +115,10 @@ their text layer (`--force` OCRs every page). Every image and TIFF frame is read
 **The image gate.** Images first pass zero-shot CLIP over the embeddings from `embed-images`: the share
 of probability on text-bearing tags (screenshot, scanned document, receipt, …) is stored as the image's
 `has_text` tag score, and only images at or above `--clip-threshold` (0.5) are read. `--all-images`
-turns the gate off. Filtered-out images stay unqueued, so a later run can still reach them. The gate
+turns the gate off. Filtered-out images stay unqueued, so a later run can still reach them. An analyst's
+`has_text` label overrides the model: tagging an image `has_text` queues OCR for it at once (read on the
+next run, whatever its score), and labelling any file not `has_text` (or removing its last OCR block as
+"Not text") keeps OCR off it, `--all-images` included. The gate
 matters: jina-ocr-v1 *describes* a photo with no text instead of returning nothing.
 
 **Output.** One extracted text per file: PDF pages merged into the existing row, images get a new row.

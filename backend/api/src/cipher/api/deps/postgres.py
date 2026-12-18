@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import Depends, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cipher.api.deps.connections import DatastoresDep, SessionDep
+from cipher.api.deps.connections import DatastoresDep, SessionDep, graph_repository
 from cipher.datastores.postgres.repositories.comment import PostgresCommentRepository
 from cipher.datastores.postgres.repositories.database_metrics import PostgresDatabaseMetricsRepository
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
@@ -153,8 +153,6 @@ async def get_location_repository(session: SessionDep) -> PostgresLocationReposi
 
 async def get_graph_repository(session: SessionDep, stores: DatastoresDep) -> PostgresGraphRepository:
     """The graph repository for writes: Postgres, or Neo4j traversal over Postgres (it inherits the writes)."""
-    from cipher.api.deps.datastores import graph_repository
-
     repository = graph_repository(session, stores=stores)
     return repository if isinstance(repository, PostgresGraphRepository) else PostgresGraphRepository(session=session)
 

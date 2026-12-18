@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from openai import APIConnectionError, AuthenticationError, NotFoundError
+from pyselectors import protected_spans
 from sqlalchemy import text as sa_text
 from tqdm import tqdm
 
@@ -40,6 +41,7 @@ from cipher.orchestration.language import (
     reads_as_prose,
 )
 from cipher.schemas.content.document import DocumentMetadata
+from cipher.schemas.content.layout import DocumentLayout
 from cipher.schemas.content.translation import (
     DEFAULT_TARGET_LANGUAGE,
     ChunkTranslation,
@@ -54,6 +56,7 @@ from cipher.schemas.ingestion.enrichment import (
     EnrichableType,
     EnrichmentType,
 )
+from cipher.schemas.interaction.llm import LLMProvider
 from cipher.utils.uri import read_bytes, to_uri
 
 if TYPE_CHECKING:
@@ -72,8 +75,6 @@ _SENTENCE_END = re.compile(r"(?<=[.!?。؟])\s+")
 
 def _unavailable_message(runner: "PromptRunner", exc: Exception) -> str:
     from pyprompt.prompts.registry import TRANSLATE
-
-    from cipher.schemas.interaction.llm import LLMProvider
 
     llm = runner.pack_llm(TRANSLATE)
     if llm.provider == LLMProvider.LOCAL:
@@ -170,8 +171,6 @@ async def translate_texts(
     Returns:
         The translations by id, and how many model calls were made.
     """
-    from pyselectors import protected_spans
-
     repository = PostgresTranslationRepository(session=session)
     wanted = {translation_id(text, target_language=target_language): (text, language) for text, language in texts}
     found = await repository.get_many(list(wanted))
@@ -627,8 +626,6 @@ async def _file_layout(
         read_office_zip,
         read_pdf,
     )
-
-    from cipher.schemas.content.layout import DocumentLayout
 
     if filetype not in LAYOUT_FILETYPES | IMAGE_FILETYPES:
         return None

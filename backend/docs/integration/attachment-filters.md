@@ -4,12 +4,14 @@
 
 ## What it adds
 Every filter row (Search, Verify, Resolve) is a row of pills -- one button per filter, `Label: value ▾`, × to
-clear, choices in a popover -- so a row wraps between whole filters. Search pins Type, Mentions, From, To and
-Date; **Attachments**, **Found**, Language and From the data are added from `+ Filter`. Choices are plain
+clear, choices in a popover -- so a row wraps between whole filters. Search pins File type, Mentions, From,
+To, **Entity type** and Date; **Attachments**, **Found**, Language and From the data are added from `+ Filter`. Choices are plain
 dropdown menus (checkbox / radio items with counts): **Type** lists groups, a group with several filetypes
 opens a submenu (Documents ▸ All documents, PDF, DOCX ...); **Attachments** is "Has attachments", "No
 attachments", then the same type menu ("with a PDF attached"); **Found** is top level / email attachment /
-archive member, any of.
+archive member, any of; **Entity type** is People / Organizations / Locations / Selectors ▸ Phone, Email,
+IBAN ... with text counts ("files whose text mentions any of"). Inside Mentions, where a quoted value must
+be found is a "Where" dropdown (Anywhere / In text / In headers / In metadata).
 It rests on a new `file.is_attachment` flag that tells an email's real attachments from the images its
 body shows inline (both are child files with `parent_id` = the email).
 
@@ -24,6 +26,26 @@ snake or camel, are converted by a `mode="before"` validator, so saved searches 
 `attachment_filetypes` added. `GET /search/filetype-facets?datasetIds=&attachments=` returns
 `[{filetypeGroup, filetype, fileCount}]` (files with searchable text, or email attachments) from
 `FileRepository.filetype_facets` (base, Postgres, Elasticsearch).
+`GET /search/mention-type-facets?datasetIds=` returns `[{entityType, selectorType, textCount}]` from
+`MentionRepository.type_facets` (span mentions only; Postgres groups distinct (type, selector type, text)
+first -- ~0.3 s on rag vs ~1 s for `count(DISTINCT)`; Elasticsearch: terms + cardinality). `entity_types`
+and `selector_types` are now any-of across both lists (Selectors whole = `entity_types: [selector]`, single
+kinds = `selector_types`), as filetype groups / filetypes; `selector_subtypes` still narrows (AND).
+`ChunkFilters.dataset_id` is gone: a legacy `dataset_id` / `datasetId` becomes `dataset_ids: [id]` (it wins
+over a sent `dataset_ids`, and access is checked by `DatasetAccess.scope`); one id still scopes the index
+with a literal so a per-dataset vector index can be used. `texts_mentioning` and
+`MentionRepository.file_ids_for_values` / `text_ids_for_values` take `dataset_ids`, so mention and entity
+filters are scoped to every picked dataset (before, only a single `dataset_id` scoped them).
+`DatasetScopedModel` no longer requires `dataset_id`.
+People filters: `mention_match` (`all` default: every entity in one passage, every value in the file; `any`:
+a passage mentioning one of the entities, or the file holding one of the values -- `any_mention_lists`);
+`exclude_entity_ids` / `exclude_mention_values` (drop files mentioning any) and `exclude_sent_from` /
+`exclude_sent_to` (the shown copy is not from / to them, `party_exclusion_conditions`; a text with no such
+copy is dropped) -- `exclusion_texts` returns whichever list is shorter, kept or dropped. `participants`
+("Involving") was already in the API. With every-entity match the texts with a passage mentioning each
+entity are pre-resolved (`passage_texts`), so keyword counts with a common word are exact instead of a floor
+over the first 5,000 matches. Dropped texts come off a Stage-A kept list instead of a `NOT ANY` beside it:
+pg_search with both ran for minutes and ignored cancel / terminate.
 
 ## Data model
 `ix_file_filetype (filetype)` -- `0109_file_filetype_index.py` (single filetypes look up their groups).
@@ -46,6 +68,18 @@ children to `email.attachments` by sha256 then filename).
 - orchestration: `extract_emails.py` -- `_persist_attachment(is_attachment=)` (child path in
   `email.attachments`), and corrects the flag on an existing row.
 - scripts: `scripts/backfill_is_attachment.py` (new, one-time).
+- email viewer reads the flag: `GET /files/{id}/children?attachmentsOnly=true` (`list_children(attachments_only=)`
+  on base / postgres / ES file repositories). Frontend `features/emails/hooks/use-email-attachments.ts` takes only
+  the file id (no parsed email, path order); `file-viewer-content.tsx` starts it alongside `useEmail`;
+  `found-in.tsx` sibling arrows no longer parse the parent email. Needs the flag set (extract-emails or backfill),
+  else an email shows no attachments.
+- frontend (people filters): `search-filters-bar.tsx` (`PEOPLE_FILTERS`, `peoplePill`, chips with "Exclude
+  instead" like tag negatives, `ChoiceSelect` for Match / Where, Involving behind `+ Filter`);
+  `search-scope-summary.tsx` (`mentionClauses`); `entity-picker.tsx` (`inline`, auto-created / verified
+  marks with tooltips and a key line).
+- frontend (entity type): `features/entities/lib/entity-type-tree.ts` (facets → tree, plural rows),
+  `features/search/hooks/use-mention-type-facets.ts`, `api.ts` (`mentionTypeFacets`), `types.ts`
+  (`MentionTypeFacet`), `search-scope-summary.tsx` (`entityTypeClause`); `FilterTreeNode.children[].Icon`.
 - frontend: `components/filter-group.tsx` is the shared kit: `FilterBar`, `FilterPill` (`menu` for dropdown-menu
   choices, else a popover for pickers/calendar/stepper; `active` for a sort order), `FilterChoice` (radio
   items), `FilterTree` (checkbox items + submenus) (+ `toggleTreeGroup`, `toggleTreeItem`, `treeSummary`),

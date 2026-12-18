@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
+from pyselectors import resolve_cell
 from sqlalchemy import Float, func, select
 from tqdm import tqdm
 
@@ -175,8 +176,6 @@ def _to_event_create(parsed: "ParsedCalendarEvent", *, dataset_id: str, file_id:
 
 def _participant_identity(name: str | None, email: str | None) -> tuple[str | None, str | None]:
     """(raw_name, raw_email): the address normalized as a selector; a bare address given as the name moves to email."""
-    from pyselectors import resolve_cell
-
     name = (name or "").strip() or None
     if not email and name and (span := resolve_cell(name, SelectorType.EMAIL)):
         return None, span.normalized_value

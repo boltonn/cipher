@@ -13,7 +13,8 @@ from datetime import timedelta
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cipher.datastores.elasticsearch.read_model import KEYWORD, IndexSpec, bool_query, mget_sources, terms
+from cipher.datastores.elasticsearch.indices import EMAILS, ENTITIES, RELATIONSHIPS
+from cipher.datastores.elasticsearch.read_model import bool_query, mget_sources, terms
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, EmailCountRequest, EmailCounts
 from elasticsearch import AsyncElasticsearch
@@ -28,31 +29,6 @@ _PARTY_ROLE = {
     EmailCountGroupBy.CORRESPONDENT: "participant",
 }
 
-EMAILS = IndexSpec(
-    name="emails",
-    properties={
-        "search": {
-            "properties": {
-                "dataset_ids": KEYWORD,
-                "dates": KEYWORD,
-                "copies": {
-                    "type": "nested",
-                    "properties": {"date": KEYWORD, "year": KEYWORD, "month": KEYWORD, "day": KEYWORD},
-                },
-                "slots": {
-                    "type": "nested",
-                    "properties": {
-                        "sender": {"type": "boolean"},
-                        "recipient": {"type": "boolean"},
-                        "entity_ids": KEYWORD,
-                        "party_id": KEYWORD,
-                        "address_id": KEYWORD,
-                    },
-                },
-            }
-        }
-    },
-)
 
 _MESSAGE_KEY = "coalesce(f.metadata->>'meaningful_hash', f.metadata->>'message_id', f.sha256)"
 _EMAILS = f"""
@@ -167,8 +143,6 @@ def _nested_slots(query: dict) -> dict:
 
 async def _identity(client: AsyncElasticsearch, entity_id: str) -> list[str]:
     """An entity plus the selectors it `has_selector` (an address filter counts the address's emails)."""
-    from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
-
     response = await client.search(
         index=RELATIONSHIPS.alias,
         query=bool_query(
@@ -181,7 +155,6 @@ async def _identity(client: AsyncElasticsearch, entity_id: str) -> list[str]:
 
 
 async def _owners(client: AsyncElasticsearch, ids: list[str]) -> list[str]:
-    from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
 
     response = await client.search(
         index=RELATIONSHIPS.alias,
@@ -254,8 +227,6 @@ def _dates(bucket: dict, *, within: str | None = None) -> dict:
 
 async def count_emails(client: AsyncElasticsearch, request: EmailCountRequest) -> EmailCounts:
     """`MentionRepository.count_emails` over `cipher-emails`."""
-    from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
-
     filters, seeds = await _filters(client, request)
     query = bool_query(filters=filters)
     total = (await client.count(index=EMAILS.alias, query=query))["count"]

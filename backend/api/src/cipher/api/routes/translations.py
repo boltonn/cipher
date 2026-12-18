@@ -8,6 +8,8 @@ from contextlib import suppress
 from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Query, Response
+from pyparse.parsers.email import SUPPORTED_FILETYPES, EmailOptions, parse_email
+from pyprompt import PromptRunner, Settings
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
@@ -15,6 +17,7 @@ from cipher.api.deps.postgres import FileDatastoreDep, TranslationDatastoreDep
 from cipher.api.routes.files import get_accessible_file
 from cipher.api.settings import settings
 from cipher.api.utils import download_uri
+from cipher.datastores.postgres.repositories import PostgresExtractedTextRepository
 from cipher.orchestration.translate import (
     TranslationUnavailableError,
     assemble,
@@ -46,8 +49,6 @@ def _runner():
     """One prompt runner for the app's lifetime; the `translate` pack talks to pyvllm's `translate` model."""
     global _translation_runner
     if _translation_runner is None:
-        from pyprompt import PromptRunner, Settings
-
         _translation_runner = PromptRunner(Settings())
     return _translation_runner
 
@@ -86,7 +87,6 @@ async def _file_translation(
         raise HTTPException(status_code=422, detail="Nothing to translate yet: extract the file's text first")
     await datastore.session.commit()
     segments, _ = result
-    from cipher.datastores.postgres.repositories import PostgresExtractedTextRepository
 
     extracted = await PostgresExtractedTextRepository(session=datastore.session).get_by_file_id(id)
     if extracted is None:
@@ -145,8 +145,6 @@ async def translate_email_body(
     `html` is None for a plain-text email (its English is `/files/{id}/translation`). 503 when the
     translation model isn't running.
     """
-    from pyparse.parsers.email import SUPPORTED_FILETYPES, EmailOptions, parse_email
-
     file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None or file.filetype not in SUPPORTED_FILETYPES:
         raise HTTPException(status_code=422, detail="Not an email")

@@ -1,4 +1,6 @@
-"""Modified version of conll2012_ontonotesv5.py from:
+"""OntoNotes v5 (CoNLL-2012) to NERD Parquet; a modified version of conll2012_ontonotesv5.py.
+
+From:
 
 Formatted Data: https://data.mendeley.com/public-files/datasets/zmycy7t9h9/files/b078e1c4-f7a4-4427-be7f-9389967831ef/file_downloaded
 Code: https://huggingface.co/datasets/ontonotes/conll2012_ontonotesv5
@@ -6,18 +8,19 @@ Original Data: https://catalog.ldc.upenn.edu/LDC2013T19
 Formatting instructions: http://conll.cemantix.org/2012/download/conll-2012-scripts.v3.tar.gz
 """
 
-from collections import defaultdict
-from pathlib import Path
+import re
 import subprocess
-from typing import Optional, Iterator, DefaultDict
+from collections import defaultdict
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Annotated
 
-from loguru import logger
 import pandas as pd
 import typer
+from loguru import logger
 from tqdm import tqdm
 
 from nerd.data.utils import get_sentence_hash
-
 
 DATASET_NAME = "ontonotesv5"
 MODE_MAPPING = {
@@ -26,14 +29,11 @@ MODE_MAPPING = {
     "test": "test",
 }
 
-LANGUAGE_MAPPING = {
-    "arabic": "ara",
-    "chinese": "zho",
-    "english": "eng"
-}
+LANGUAGE_MAPPING = {"arabic": "ara", "chinese": "zho", "english": "eng"}
 
 
 app = typer.Typer()
+
 
 @app.command()
 def download():
@@ -44,18 +44,65 @@ def download():
     subprocess.run(["rm", "ontonotes.zip"])
 
 
+_ARABIC_MARKS = re.compile("[\u0640\u064b-\u065f\u0670`]")
+_BUCKWALTER_LEFTOVERS = str.maketrans({"{": "\u0627", "V": "\u06a4"})
+_BRACKETS = {"-LRB-": "(", "-RRB-": ")", "-LCB-": "{", "-RCB-": "}", "-LSB-": "[", "-RSB-": "]"}
+
+
+def arabic_surface(words: list[str], tags: list[str]) -> tuple[list[str], list[str]]:
+    """Plain Arabic words and their tags from OntoNotes Arabic `vocalized#lemma#unvocalized#morphology` tokens.
+
+    Keeps the Arabic-script field, drops vowel marks and tatweel, maps Buckwalter leftovers (`{` alef wasla,
+    `` ` `` dagger alef, `V` veh), and glues split clitics back on (`wa-` + `-qAl`; `li-` + `Al-` is written `ll`); a
+    glued word takes the entity of its first tagged piece, `B-` if any piece begins it.
+    """
+    out_words: list[str] = []
+    out_tags: list[str] = []
+    pieces: list[tuple[str, str]] = []
+
+    def flush() -> None:
+        text = "".join(word for word, _ in pieces)
+        if len(pieces) > 1:
+            text = re.sub("^(\u0648?|\u0641?)\u0644\u0627\u0644", "\\1\u0644\u0644", text)
+        entity = next((tag for _, tag in pieces if tag != "O"), "O")
+        if entity != "O" and any(tag.startswith("B-") for _, tag in pieces):
+            entity = "B-" + entity[2:]
+        out_words.append(text)
+        out_tags.append(entity)
+        pieces.clear()
+
+    joins_next = False
+    for raw, tag in zip(words, tags, strict=True):
+        surface = raw.split("#", 1)[0]
+        clitic = surface not in _BRACKETS and len(surface) > 1
+        if pieces and not joins_next and not (clitic and surface.startswith("-")):
+            flush()
+        joins_next = clitic and surface.endswith("-")
+        word = _BRACKETS.get(surface) or _ARABIC_MARKS.sub("", surface).translate(_BUCKWALTER_LEFTOVERS) or surface
+        pieces.append((word.strip("-") if clitic else word, tag))
+    if pieces:
+        flush()
+    return out_words, out_tags
+
+
 @app.command()
 def format(
-    in_dir: Path = typer.Argument(
-        ..., 
-        help="Path to the input directory containing a directories train, val and test each with the jsonl files"
-    ),
-    out_dir: Path = typer.Argument(..., help="Path to the output directory to create a dataset broken down by language"),
+    in_dir: Annotated[
+        Path,
+        typer.Argument(
+            help="Path to the input directory containing a directories train, val and test each with the jsonl files"
+        ),
+    ],
+    out_dir: Annotated[
+        Path, typer.Argument(help="Path to the output directory to create a dataset broken down by language")
+    ],
 ):
     """Format a file into a Parquet file NERD dataset."""
     # make sure all modes exist
-    for mode in MODE_MAPPING.keys():
-        assert (in_dir / mode).exists(), f"{mode} does not exist in {in_dir}. Example input: $HOME/data/ner/raw/conll-2012/v4/data"
+    for mode in MODE_MAPPING:
+        assert (in_dir / mode).exists(), (
+            f"{mode} does not exist in {in_dir}. Example input: $HOME/data/ner/raw/conll-2012/v4/data"
+        )
 
     for lang_dir, lang in LANGUAGE_MAPPING.items():
         for mode_dir, mode in MODE_MAPPING.items():
@@ -66,19 +113,27 @@ def format(
             for conll_file in tqdm(conll_files):
                 for sent in Ontonotes().sentence_iterator(conll_file):
                     sent: OntonotesSentence = sent
-                    md5 = get_sentence_hash(sent.words)
-                    data.append({
-                        "dataset": DATASET_NAME,
-                        "doc_id": sent.document_id,
-                        "md5": md5,
-                        "tokens": sent.words,
-                        "tags": sent.named_entities,
-                        "language": lang
-                    })
+                    words, tags = (
+                        arabic_surface(sent.words, sent.named_entities)
+                        if lang == "ara"
+                        else (sent.words, sent.named_entities)
+                    )
+                    md5 = get_sentence_hash(words)
+                    data.append(
+                        {
+                            "dataset": DATASET_NAME,
+                            "doc_id": sent.document_id,
+                            "md5": md5,
+                            "tokens": words,
+                            "tags": tags,
+                            "language": lang,
+                        }
+                    )
             df = pd.DataFrame(data)
             sub_out_dir = out_dir / f"{DATASET_NAME}-{lang}"
             sub_out_dir.mkdir(parents=True, exist_ok=True)
             df.to_parquet(sub_out_dir / f"{mode}.parquet", index=False)
+
 
 _NAMED_ENTITY_TAGS = [
     "O",  # out of named entity
@@ -120,7 +175,7 @@ _NAMED_ENTITY_TAGS = [
     "I-LANGUAGE",
 ]
 
-ENTITY_TAG_LOOKUP = {k:v for k, v in enumerate(_NAMED_ENTITY_TAGS)}
+ENTITY_TAG_LOOKUP = {k: v for k, v in enumerate(_NAMED_ENTITY_TAGS)}
 
 _POS_TAGS = {
     "english_v4": [
@@ -274,8 +329,8 @@ _POS_TAGS = {
 
 
 class OntonotesSentence:
-    """
-    A class representing the annotations available for a single CONLL formatted sentence.
+    """A class representing the annotations available for a single CONLL formatted sentence.
+
     # Parameters
     document_id : `str`
         This is a variation on the document filename
@@ -319,11 +374,11 @@ class OntonotesSentence:
         sentence_id: int,
         words: list[str],
         pos_tags: list[str],
-        parse_tree: Optional[str],
-        predicate_lemmas: list[Optional[str]],
-        predicate_framenet_ids: list[Optional[str]],
-        word_senses: list[Optional[float]],
-        speakers: list[Optional[str]],
+        parse_tree: str | None,
+        predicate_lemmas: list[str | None],
+        predicate_framenet_ids: list[str | None],
+        word_senses: list[float | None],
+        speakers: list[str | None],
         named_entities: list[str],
         srl_frames: list[tuple[str, list[str]]],
         coref_spans,
@@ -344,7 +399,8 @@ class OntonotesSentence:
 
 
 class Ontonotes:
-    """
+    """Reads OntoNotes v5.0 data in the CoNLL 2011/2012 shared-task format.
+
     This `DatasetReader` is designed to read in the English OntoNotes v5.0 data
     in the format used by the CoNLL 2011/2012 shared tasks. In order to use this
     Reader, you must follow the instructions provided [here (v12 release):]
@@ -435,13 +491,13 @@ class Ontonotes:
     """
 
     def dataset_document_iterator(self, file_path: str) -> Iterator[list[OntonotesSentence]]:
-        """
-        An iterator over CONLL formatted files which yields documents, regardless
-        of the number of document annotations in a particular file. This is useful
+        """An iterator over CONLL formatted files which yields documents.
+
+        Regardless of the number of document annotations in a particular file. This is useful
         for conll data which has been preprocessed, such as the preprocessing which
         takes place for the 2012 CONLL Coreference Resolution task.
         """
-        with open(file_path, "r", encoding="utf8") as open_file:
+        with open(file_path, encoding="utf8") as open_file:
             conll_rows = []
             document: list[OntonotesSentence] = []
             for line in open_file:
@@ -462,12 +518,9 @@ class Ontonotes:
                 yield document
 
     def sentence_iterator(self, file_path: str) -> Iterator[OntonotesSentence]:
-        """
-        An iterator over the sentences in an individual CONLL formatted file.
-        """
+        """An iterator over the sentences in an individual CONLL formatted file."""
         for document in self.dataset_document_iterator(file_path):
-            for sentence in document:
-                yield sentence
+            yield from document
 
     def _conll_rows_to_sentence(self, conll_rows: list[str]) -> OntonotesSentence:
         document_id: str | None = None
@@ -493,9 +546,9 @@ class Ontonotes:
         current_span_labels: list[str | None] = []
 
         # Cluster id -> list of (start_index, end_index) spans.
-        clusters: DefaultDict[int, list[tuple[int, int]]] = defaultdict(list)
+        clusters: defaultdict[int, list[tuple[int, int]]] = defaultdict(list)
         # Cluster id -> list of start_indices which are open for this id.
-        coref_stacks: DefaultDict[int, list[int]] = defaultdict(list)
+        coref_stacks: defaultdict[int, list[int]] = defaultdict(list)
 
         for index, row in enumerate(conll_rows):
             conll_components = row.split()
@@ -567,7 +620,9 @@ class Ontonotes:
             speakers.append(speaker if speaker != "-" else None)
 
         named_entities = span_labels[0]
-        srl_frames = [(predicate, labels) for predicate, labels in zip(verbal_predicates, span_labels[1:])]
+        srl_frames = [
+            (predicate, labels) for predicate, labels in zip(verbal_predicates, span_labels[1:], strict=False)
+        ]
 
         complete_pieces = [piece for piece in parse_pieces if piece is not None]
         parse_tree = "".join(complete_pieces) if len(complete_pieces) == len(parse_pieces) else None
@@ -593,10 +648,11 @@ class Ontonotes:
     def _process_coref_span_annotations_for_word(
         label: str,
         word_index: int,
-        clusters: DefaultDict[int, list[tuple[int, int]]],
-        coref_stacks: DefaultDict[int, list[int]],
+        clusters: defaultdict[int, list[tuple[int, int]]],
+        coref_stacks: defaultdict[int, list[int]],
     ) -> None:
-        """
+        """Add a coref label to the open span(s), complete span(s), or ignore it.
+
         For a given coref label, add it to a currently open span(s), complete a span(s) or
         ignore it, if it is outside of all spans. This method mutates the clusters and coref_stacks
         dictionaries.
@@ -641,11 +697,13 @@ class Ontonotes:
     def _process_span_annotations_for_word(
         annotations: list[str],
         span_labels: list[list[str]],
-        current_span_labels: list[Optional[str]],
+        current_span_labels: list[str | None],
     ) -> None:
-        """
+        """Compute and append the BIO tag for each label type of a single word.
+
         Given a sequence of different label types for a single word and the current
         span label we are inside, compute the BIO tag for each label and append to a list.
+
         # Parameters
         annotations : `list[str]`
             A list of labels to compute BIO tags for.
@@ -678,6 +736,7 @@ class Ontonotes:
             # Exiting a span, so we reset the current span label for this annotation.
             if ")" in annotation:
                 current_span_labels[annotation_index] = None
+
 
 if __name__ == "__main__":
     app()

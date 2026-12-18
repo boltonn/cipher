@@ -26,8 +26,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 from loguru import logger
 from pyocr.capabilities import IMAGE_FILETYPES, PDF_FILETYPES, SUPPORTED_FILETYPES
-from pyocr.pages import DEFAULT_MIN_CHARS, unreadable_pages
+from pyocr.pages import DEFAULT_MIN_CHARS, PDFIUM_LOCK, unreadable_pages
 from pyocr.schemas import OcrRequest, OcrResponse
+from sqlalchemy import select
 from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import (
@@ -36,7 +37,9 @@ from cipher.datastores.postgres.repositories import (
     PostgresFileRepository,
     PostgresImageRepository,
 )
+from cipher.datastores.postgres.tables.tag import TagTable
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
+from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.document import DocumentMetadata, DocumentStructureNode
 from cipher.schemas.content.extraction import (
     ExtractedText,
@@ -47,7 +50,7 @@ from cipher.schemas.content.extraction import (
 )
 from cipher.schemas.content.layout import PageBlock
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
-from cipher.schemas.interaction.tag import HAS_TEXT_TAG
+from cipher.schemas.interaction.tag import HAS_TEXT_TAG, TagSourceType, TagTargetType
 from cipher.utils.uri import local_copy
 
 if TYPE_CHECKING:
@@ -119,6 +122,22 @@ class ClipTagFilter:
         return float(probabilities[: self.positive_count].sum())
 
 
+async def analyst_has_text_labels(session: "AsyncSession", *, sha256s: list[str]) -> dict[str, ModelTagType]:
+    """The latest analyst `has_text` label on each of this content, where one was given."""
+    rows = await session.execute(
+        select(TagTable.target_id, TagTable.label)
+        .where(
+            TagTable.target_type == TagTargetType.CONTENT,
+            TagTable.tag == HAS_TEXT_TAG,
+            TagTable.source_type == TagSourceType.USER,
+            TagTable.label.is_not(None),
+            TagTable.target_id.in_(sha256s),
+        )
+        .order_by(TagTable.date_updated)
+    )
+    return {sha256: label for sha256, label in rows.all()}
+
+
 async def queue_ocr_enrichments(
     session: "AsyncSession",
     dataset_id: str,
@@ -127,11 +146,11 @@ async def queue_ocr_enrichments(
 ) -> int:
     """Queue OCR for eligible files; filetypes default to every PDF + supported image type.
 
-    PDFs wait for `extract-text` (their OCR merges into that row, and a later
-    extract-text would otherwise overwrite it). With `clip_filter`, every candidate
-    image's score is stored as its `has_text` tag score and only those at or above the
-    threshold are queued -- the rest stay unqueued, so a later unfiltered run still
-    reaches them.
+    An analyst's `has_text` label decides before any model: labelled not `has_text`, a file is never
+    queued; labelled `has_text`, an image skips the text gate. PDFs wait for `extract-text` (their OCR
+    merges into that row, and a later extract-text would otherwise overwrite it). With `clip_filter`,
+    every candidate image's score is stored as its `has_text` tag score and only those at or above the
+    threshold are queued -- the rest stay unqueued, so a later unfiltered run still reaches them.
     """
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     extracted_text_repo = PostgresExtractedTextRepository(session=session)
@@ -139,6 +158,10 @@ async def queue_ocr_enrichments(
     candidates = await enrichment_repo.get_unqueued_files(
         dataset_id=dataset_id, enrichment_type=EnrichmentType.OCR, filetypes=wanted
     )
+    labels = await analyst_has_text_labels(session, sha256s=[c["sha256"] for c in candidates])
+    if declined := [c for c in candidates if labels.get(c["sha256"]) == ModelTagType.NEGATIVE]:
+        logger.info(f"Skipping {len(declined)} files an analyst labelled as having no text")
+        candidates = [c for c in candidates if c not in declined]
 
     pdf_ids = [c["id"] for c in candidates if c["filetype"] in PDF_FILETYPES]
     ready_pdf_ids = await extracted_text_repo.get_file_ids_with_text(pdf_ids)
@@ -154,7 +177,11 @@ async def queue_ocr_enrichments(
         await PostgresFileRepository(session=session).set_tag_scores(
             tag=HAS_TEXT_TAG, scores=scores, model=clip_filter.model_name
         )
-        kept = [c for c in images if scores.get(c["id"], 0.0) >= clip_filter.threshold]
+        kept = [
+            c
+            for c in images
+            if labels.get(c["sha256"]) == ModelTagType.POSITIVE or scores.get(c["id"], 0.0) >= clip_filter.threshold
+        ]
         logger.info(f"CLIP text gate kept {len(kept)} of {len(images)} images")
         images = kept
 
@@ -185,16 +212,19 @@ def _page_spans(page_texts: list[tuple[int, str]]) -> tuple[str, list[Prechunked
     return "\n\n".join(parts), spans
 
 
+_WORD_GAP = r"[\s|:\-]+"
+
+
 def _locate_blocks(blocks: list[PageBlock], text: str, offset: int) -> list[PageBlock]:
     """`blocks` with their offsets in the file's text: each found in its page's `text` (at `offset`) in order.
 
-    Whitespace may differ (the markdown joins a block's lines with spaces); a block not found (a table
-    rewritten as Markdown) keeps no offsets.
+    What sits between two words may differ: the markdown joins a block's lines with spaces, and a table's cells
+    with pipes. A block not in the text (a page header or footer the OCR left out) keeps no offsets.
     """
     located, cursor = [], 0
     for block in blocks:
         words = block.text.split()
-        pattern = re.compile(r"\s+".join(re.escape(word) for word in words)) if words else None
+        pattern = re.compile(_WORD_GAP.join(re.escape(word) for word in words)) if words else None
         match = pattern and (pattern.search(text, cursor) or pattern.search(text))
         if match:
             cursor = match.end()
@@ -207,9 +237,8 @@ def _locate_blocks(blocks: list[PageBlock], text: str, offset: int) -> list[Page
 
 def _native_page_texts(path: Path) -> dict[int, str]:
     """Per-page text from xberg itself, for the pages of a mixed PDF that weren't OCR'd."""
-    from kreuzberg import PageConfig, extract_file_sync
-    from pyocr.pages import PDFIUM_LOCK
-    from pyxberg.config import extraction_config
+    from kreuzberg import PageConfig, extract_file_sync  # noqa: PLC0415
+    from pyxberg.config import extraction_config  # noqa: PLC0415
 
     with PDFIUM_LOCK:  # the same pdfium pyocr renders with: unlocked, the two corrupted the heap
         result = extract_file_sync(

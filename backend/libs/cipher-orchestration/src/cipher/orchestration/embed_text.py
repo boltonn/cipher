@@ -35,6 +35,8 @@ from cipher.datastores.postgres.repositories import (
     PostgresEnrichmentRepository,
     PostgresExtractedTextRepository,
 )
+from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
+from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
 from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.extract_documents import DEFAULT_CHUNK_SIZE
 from cipher.orchestration.settings import settings
@@ -232,8 +234,6 @@ def _chunk_store(session: "AsyncSession", *, ranker: str):
     `cipher sync-search` projects them into Elasticsearch (`cipher-chunks`) when `chunk_retrieval` is
     there. Rebuilt per session: the producer and consumer each use their own `AsyncSession`.
     """
-    from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
-
     return PostgresChunkRetrievalRepository(session=session, text_ranker=ranker)
 
 
@@ -719,7 +719,6 @@ async def embed_text_workflow(
     if summaries:
         logger.success(f"Embedded {summaries} summary chunks")
     # mentions extracted before these chunks existed (or whose chunk a re-embed replaced)
-    from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
 
     anchored = await PostgresMentionRepository(session=session).backfill_chunk_ids(dataset_id=dataset_id)
     if anchored:

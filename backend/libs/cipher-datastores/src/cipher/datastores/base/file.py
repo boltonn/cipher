@@ -58,8 +58,14 @@ class FileRepository(ABC):
         """A file by id."""
 
     @abstractmethod
-    async def list_children(self, *, parent_id: str, limit: int = 500) -> list[File]:
-        """Files found inside a file (email attachments, archive members), in path order."""
+    async def list_children(self, *, parent_id: str, limit: int = 500, attachments_only: bool = False) -> list[File]:
+        """Files found inside a file (email attachments, archive members), in path order.
+
+        Args:
+            parent_id: The email or archive.
+            limit: Most files to return.
+            attachments_only: Only an email's true attachments, not the images its body shows.
+        """
 
     @abstractmethod
     async def sha256s_in_datasets(self, *, sha256s: list[str], dataset_ids: list[str]) -> set[str]:

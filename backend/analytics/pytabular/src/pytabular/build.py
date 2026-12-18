@@ -52,7 +52,7 @@ def build_detectors(names: list[str], *, endpoints: ModelEndpoints | None = None
                 else:
                     raise ValueError("the nerd detector needs a URL or a model dir")
             case "llm":
-                from pytabular.detectors.llm import LlmDetector
+                from pytabular.detectors.llm import LlmDetector  # noqa: PLC0415
 
                 detectors.append(LlmDetector(model=endpoints.llm_model))
     return detectors

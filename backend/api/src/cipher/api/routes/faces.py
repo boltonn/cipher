@@ -9,8 +9,9 @@ from fastapi.concurrency import run_in_threadpool
 from PIL import Image as PILImage
 from pydantic import Field
 
-from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, require_content_access
+from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, match_discoverable, require_content_access
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.connections import DatastoresDep
 from cipher.api.deps.datastores import FaceMatchRepositoryDep, FaceRepositoryDep, FileRepositoryDep
 from cipher.api.deps.postgres import (
     FaceDatastoreDep,
@@ -19,17 +20,19 @@ from cipher.api.deps.postgres import (
     FileDatastoreDep,
     GraphDatastoreDep,
 )
-from cipher.api.utils import download_uri, resized_image_response
+from cipher.api.utils import PRIVATE_IMMUTABLE, download_uri, resized_image_response
+from cipher.datastores.base.face import FaceRepository
 from cipher.datastores.base.file import FileRepository
-from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.identity.face import (
+    DEFAULT_FACE_SIMILARITY,
     BaseFaceSearchParameters,
     Face,
     FaceAssignment,
     FaceBoundingBox,
     FaceBulkAssignment,
+    FaceDiscoverableRequest,
     FaceEmbedding,
     FaceIdKnnSearchRequest,
     FaceLandmark,
@@ -49,6 +52,7 @@ from cipher.schemas.identity.face_match import (
     FaceMatchStatus,
     PaginatedFaceMatchesResponse,
 )
+from cipher.schemas.ingestion.dataset import DiscoverableMatches
 
 router = APIRouter(
     prefix="/faces",
@@ -58,10 +62,10 @@ router = APIRouter(
 
 # Per-face crop thumbnail, so a grid of face cards loads ~10 KB images instead
 # of each pulling the full source photo. A face's crop never changes, so the
-# response is immutably cacheable -- the browser keeps it, no server-side cache.
+# response is immutably cacheable -- the browser keeps it (never a shared cache), no server-side cache.
 _THUMBNAIL_MAX_PX = 320
 _THUMBNAIL_PAD_FACTOR = 0.4  # matches the frontend's face-crop padding
-_THUMBNAIL_CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+_THUMBNAIL_CACHE_HEADERS = {"Cache-Control": PRIVATE_IMMUTABLE}
 
 
 def _padded_pixel_crop(bbox: FaceBoundingBox, img_w: int, img_h: int) -> tuple[int, int, int, int]:
@@ -102,12 +106,14 @@ async def _require_faces(
     *,
     face_ids: list[str],
     access: DatasetAccess,
-    datastore: PostgresFaceRepository,
+    datastore: FaceRepository,
     file_datastore: FileRepository,
 ) -> None:
-    """403 unless every face's source image is in a dataset the user can see."""
+    """404 when none of the faces is visible, 403 unless every face's source image is in a dataset the user can see."""
     if access.dataset_ids is not None:
         image_ids = await datastore.get_image_ids(face_ids)
+        if face_ids and not image_ids:
+            raise HTTPException(status_code=404, detail="Face not found")
         await require_content_access(sha256s=image_ids, access=access, file_datastore=file_datastore)
 
 
@@ -396,6 +402,51 @@ async def similarity_search_faces_by_upload(
         {**params.model_dump(exclude_none=True), "embedding": best["embedding"]}
     )
     return await datastore.search_similar_faces(request=request)
+
+
+@router.post(
+    "/search/discoverable",
+    summary="Discoverable datasets you can't open with a face like this one (names only)",
+    response_model=DiscoverableMatches,
+    response_model_by_alias=True,
+)
+async def similarity_search_faces_discoverable(
+    request: FaceDiscoverableRequest,
+    access: DatasetAccessDep,
+    stores: DatastoresDep,
+    datastore: FaceRepositoryDep,
+    file_datastore: FileRepositoryDep,
+) -> DiscoverableMatches:
+    """A dataset counts when it holds a face at least as similar as the face-matching threshold.
+
+    Nothing about the face found -- crop, score, count -- leaves the server.
+    """
+    embedding = request.embedding
+    if request.face_id is not None:
+        await _require_faces(
+            face_ids=[request.face_id], access=access, datastore=datastore, file_datastore=file_datastore
+        )
+        face = await datastore.get_face_by_id(request.face_id)
+        embedding = face.embedding if face else None
+    if embedding is None:
+        raise HTTPException(status_code=422, detail="Give faceId (of an embedded face) or embedding")
+    min_similarity = max(request.min_similarity or 0.0, DEFAULT_FACE_SIMILARITY)
+    params = request.model_dump(exclude={"face_id", "embedding", "datasets", "page", "limit", "min_similarity"})
+
+    async def probe(dataset_id: str) -> bool:
+        one = FaceSimilaritySearchRequest.model_validate(
+            {
+                **params,
+                "embedding": embedding,
+                "datasets": [dataset_id],
+                "page": 1,
+                "limit": 1,
+                "min_similarity": min_similarity,
+            }
+        )
+        return bool((await datastore.search_similar_faces(request=one)).data)
+
+    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
 
 
 @router.patch(

@@ -1,3 +1,4 @@
+import type { NormalizedBox } from "@/components/box-layer";
 import type { SortOrderType } from "@/types/common";
 
 /** A single loaded file. Named FileRecord (not File) to avoid shadowing the DOM File type. */
@@ -83,12 +84,7 @@ export interface TextCopies {
 }
 
 /** A box normalized to its page (0-1, top-left origin). Mirrors `cipher.schemas._base.detection.BoundingBox`. */
-export interface NormalizedBox {
-  xmin: number;
-  ymin: number;
-  xmax: number;
-  ymax: number;
-}
+export type { NormalizedBox };
 
 /** A block of text where OCR found it on a page. Mirrors `cipher.schemas.content.layout.PageBlock`. */
 export interface PageBlock {
@@ -110,6 +106,44 @@ export interface TextCorrectionRequest {
   /** Steps that already read the old text to redo on the new one (from a dry run's `rerunnable`). */
   rerun?: string[];
   /** Only report what the correction would do. */
+  dryRun?: boolean;
+}
+
+/** Text OCR missed: a box drawn on a page and the text in it. Mirrors `PageBlockCreate`. */
+/** The OCR engine's block types; an analyst relabels a block with one (backend `PAGE_BLOCK_LABELS`). */
+export const PAGE_BLOCK_LABELS = [
+  "Text",
+  "Section-Header",
+  "Page-Header",
+  "Page-Footer",
+  "List-Group",
+  "Table",
+  "Caption",
+  "Footnote",
+  "Table-Of-Contents",
+  "Form",
+] as const;
+export type PageBlockLabel = (typeof PAGE_BLOCK_LABELS)[number];
+
+/** `PUT /files/{id}/text/blocks/{index}`: a corrected box, label, or both. */
+export interface PageBlockUpdate {
+  box?: NormalizedBox;
+  label?: PageBlockLabel;
+  /** Only for a block outside the file's text (no offsets); others go through the text correction. */
+  text?: string;
+}
+
+export interface PageBlockCreate {
+  page: number;
+  box: NormalizedBox;
+  text: string;
+  rerun?: string[];
+  dryRun?: boolean;
+}
+
+/** Removing an OCR block (box and text): steps to redo, or only report. */
+export interface PageBlockRemove {
+  rerun?: string[];
   dryRun?: boolean;
 }
 

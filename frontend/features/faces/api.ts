@@ -1,3 +1,4 @@
+import type { DiscoverableMatches } from "@/features/datasets/types";
 import {
   BaseFaceSearchParameters,
   DetectedFace,
@@ -75,6 +76,12 @@ export const facesService = {
         ...params,
         embedding,
       })
+      .then((res) => res.data),
+
+  // POST /faces/search/discoverable - discoverable datasets you can't open with a face like this one (names only)
+  searchDiscoverable: (query: { faceId: string } | { embedding: number[] }, params: FaceSimilaritySearchParameters) =>
+    apiClient
+      .post<DiscoverableMatches>(`${facesBaseURL}/search/discoverable`, { ...params, ...query })
       .then((res) => res.data),
 
   getById: (id: string) => apiClient.get<FacePublic>(`${facesBaseURL}/${id}`).then((res) => res.data),

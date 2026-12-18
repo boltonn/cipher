@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/page-header";
 import { PaginationModeToggle } from "@/components/pagination-mode-toggle";
 import { PreviewPane } from "@/features/search/components/preview-pane";
 import { ResultsList } from "@/features/search/components/results-list";
+import { DiscoverableMatchesNote } from "@/features/datasets/components/discoverable-matches-note";
 import { SearchFiltersBar } from "@/features/search/components/search-filters-bar";
 import { SearchScopeSummary } from "@/features/search/components/search-scope-summary";
 import { SearchToolbar } from "@/features/search/components/search-toolbar";
@@ -14,12 +15,20 @@ import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-sea
 import type { SearchFilters, SearchMode, SearchSelection } from "@/features/search/types";
 import type { PaginationModeType } from "@/types/common";
 import { FileSearch, Waypoints } from "lucide-react";
+import { ResizeHandle } from "@/components/ui/resize-handle";
+import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { useMemo, useState } from "react";
+
+const RESULTS_DEFAULT_WIDTH = 384;
 
 export default function SearchPage({ searchParams }: { searchParams: PageSearchParams }) {
   const [selection, setSelection] = useState<SearchSelection | null>(null);
   const [paginationMode, setPaginationMode] = useState<PaginationModeType>("infinite");
   const [previewExpanded, setPreviewExpanded] = useState(false);
+  const [resultsWidth, setResultsWidth] = useLocalStorageState<number>(
+    "cipher:search:results-width",
+    RESULTS_DEFAULT_WIDTH
+  );
 
   const {
     groupedResults,
@@ -40,6 +49,7 @@ export default function SearchPage({ searchParams }: { searchParams: PageSearchP
     setFilters,
     datasetIds,
     graphExpandLabel,
+    discoverable,
   } = useSearchController(paginationMode, usePageSearchParams(searchParams));
 
   // The selected file's group carries both the selected chunk itself and
@@ -95,6 +105,7 @@ export default function SearchPage({ searchParams }: { searchParams: PageSearchP
             <DatasetSelect
               datasetIds={datasetIds}
               placeholder="All datasets"
+              discoverableCheck={discoverable.discoverableCheck}
               onChange={(ids) => {
                 setSelection(null);
                 actions.setDatasetIds(ids);
@@ -138,11 +149,20 @@ export default function SearchPage({ searchParams }: { searchParams: PageSearchP
             total={totalIsExact ? total : null}
           />
         )}
+        {canSearch && !isPending && (
+          <DiscoverableMatchesNote
+            discoverableMatches={discoverable.discoverableMatches}
+            isChecking={discoverable.isChecking}
+          />
+        )}
       </div>
 
-      <div className="relative z-10 mt-3 flex min-h-0 flex-1 gap-4">
+      <div className="relative z-10 mt-3 flex min-h-0 flex-1">
         {!(previewExpanded && selection) && (
-          <aside className="flex w-96 shrink-0 flex-col overflow-y-auto rounded-xl border border-border bg-muted/40 shadow-xl">
+          <aside
+            style={{ width: resultsWidth }}
+            className="flex shrink-0 flex-col overflow-y-auto rounded-xl border border-border bg-muted/40 shadow-xl"
+          >
             <ResultsList
               groupedResults={groupedResults}
               selection={selection}
@@ -164,7 +184,17 @@ export default function SearchPage({ searchParams }: { searchParams: PageSearchP
           </aside>
         )}
 
-        <main className="flex-1 overflow-hidden rounded-xl border border-border bg-muted/40 shadow-xl">
+        {!(previewExpanded && selection) && (
+          <ResizeHandle
+            width={resultsWidth}
+            onWidthChange={setResultsWidth}
+            minWidth={280}
+            maxWidth={1000}
+            defaultWidth={RESULTS_DEFAULT_WIDTH}
+          />
+        )}
+
+        <main className="min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-muted/40 shadow-xl">
           <PreviewPane
             // Remount on mode / entity-filter change so the highlight + mention-review defaults re-seed.
             key={`${searchMode}:${filters.entityIds?.join(",") ?? ""}:${filters.mentionValues?.join(",") ?? ""}`}

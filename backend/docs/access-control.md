@@ -44,21 +44,74 @@ a copy ([proposals/shared-content.md](proposals/shared-content.md)).
 for a batch, and steps write them when they create a row (rewriting a row re-inserts it into every
 index). A correction to shared content (OCR text, mention span, identity-document field) applies to
 every dataset holding it. Routes still check datasets through `DatasetAccessDep`
-(`api/src/cipher/api/deps/access.py`), and Elasticsearch repositories apply the same ids as a
-required `terms` filter on `dataset_ids`.
+(`api/src/cipher/api/deps/access.py`); Elasticsearch and Neo4j apply the same scope themselves
+([below](#elasticsearch-and-neo4j-the-same-scope)).
 
 **Evidence you can't see.** A person or entity page counts the evidence about it that sits only in
-datasets the reader can't see (mentions, faces, identity documents), and names the **discoverable**
-datasets that would show it ("You need access to one of: …"); the rest read "a dataset you can't
-see". `cipher_restricted_evidence(entity_id, readable)` is `SECURITY DEFINER`, so it counts past
+datasets the reader can't see (mentions, faces, identity documents, events, relationships), and says
+where it is: **discoverable** datasets by name, the rest as "N datasets you can't see" ("131 more faces
+you don't have access to, in Restricted demo and 1 dataset you can't see"). The entity itself -- its
+name, aliases and person details -- is seen by anyone with access to at least one of its datasets; its
+dataset chips show a lock for each dataset the reader can't open (by name if discoverable, else
+"Restricted dataset"). `cipher_restricted_evidence(entity_id, readable)` is `SECURITY DEFINER`, so it counts past
 row-level security but returns only counts and dataset names, never content
 (`GET /entities/{id}/restricted-evidence`; empty for admins, who see everything).
+
+**Also found in (discoverable matches).** With **All discoverable datasets** on in a page's dataset picker
+(off by default; an info button explains it), the page asks, after its own results load, which
+**discoverable** datasets the reader isn't a member of also have a match, and names them. Every check goes
+through `match_discoverable()` (`api/deps/access.py`): per discoverable dataset, one after another with no
+time limit, it ends the open transaction, scopes row-level security (and so Elasticsearch, which reads the
+same scope) to that dataset alone, runs the page's own query with `limit 1`, and keeps only the dataset's
+name. Non-discoverable datasets are never checked; admins get nothing (they already see everything).
+
+| Page | Endpoint | Counts as a match | Shown as |
+|---|---|---|---|
+| Search (keyword or exact match) | `POST /search/text/discoverable` | any keyword hit | "Also found in X…" note; "matches" in the picker |
+| Faces (similar to a face or upload) | `POST /faces/search/discoverable` | a face at least as similar as the face-matching threshold (`DEFAULT_FACE_SIMILARITY`) or the reader's higher minimum | one locked tile per dataset |
+| Images (similar to an image or upload) | `POST /images/search/discoverable`, `POST /images/search/image/discoverable` | the same or a near-identical photo (`DISCOVERABLE_IMAGE_SIMILARITY` 0.9) | one locked tile per dataset |
+| Entities (name search) | `GET /entities/discoverable` | an entity matching the name and filters | "Entities with this name are also in X…" |
+| Graph (selected node) | `GET /entities/{id}/restricted-evidence` | the node's relationships held only in datasets you can't open | dashed stand-in pill per dataset beside the node (an overlay, never a graph node) + the inspector note |
+
+Not checked: semantic and hybrid text search and text-to-image search. Nearest-neighbour search always
+returns something, and CLIP text-to-image scores don't separate a real query from nonsense (0.265 for
+"xyzzy quantum banana" vs 0.283 for "a dog" on the dev data), so there's no honest floor.
 
 **Citations list every copy you can see.** A chat citation or mention evidence on a text span lists
 the copies of that text the reader can see (title, dataset, date; at most 20), so one chip stands for
 "in 3 files"; a header mention cites its own file. Postgres finds them through `file.text_id` under
 row-level security; Elasticsearch mention documents store `dataset_id:file_id` pairs and filter them
 by the request's scope on read.
+
+### Serving files and images
+
+Row-level security protects only what is read through the request's scoped Postgres session. Bytes
+come from disk, S3 or the blob store by a uri, so every route that serves them checks first, before
+any byte is read, keyed on what the URL names:
+
+| URL names | Guard | Routes |
+|---|---|---|
+| a file id | `get_accessible_file` (`routes/files.py`): 404 when hidden, 403 outside your memberships | `/files/{id}/view`, `/preview`, `/text`, `/table`, `/email`, `/conversation`, `/summary`, `/image`; `/files/{id}/translation*`; `/identity-documents/{id}/image` (after the document's own `dataset_ids` check) |
+| content (sha256) | `require_content_access`: a copy of those bytes in one of your datasets | `/images/{id}`, `/images/{id}/view` |
+| a face id | `FaceAccessDep`: the face is visible (404 otherwise) and its source image passes `require_content_access` | `/faces/{id}`, `/faces/{id}/view`, `/faces/{id}/thumbnail` |
+| a table (sha256) | a file with that hash in your memberships | `/tables/{sha256}` |
+
+Content is shared by sha256, so a check on bytes asks "is this hash in any dataset I can read", and
+the uri served is then picked from a copy you can see. A face the reader can't see stops at the guard
+(404), so a repository that isn't row-level secured (Elasticsearch, `DATASTORE__FACE`) never gets the id.
+
+**Caching.** Protected responses are `Cache-Control: private` (resized images and face crops
+`PRIVATE_IMMUTABLE`, `api/utils.py`; originals and ranges `private, max-age=3600`), never `public`, so
+no proxy or CDN can hand them to someone else; `test_content_serving_access.py` fails on a `public`
+directive anywhere in the API. An S3 file can be a 307 to a presigned url (`FILE_PRESIGN_SECONDS`,
+off by default): that url is a bearer link for its lifetime, sent with `no-store`. Translated
+documents are cached on disk (`TRANSLATION_CACHE_URI`) but served only through the file guard.
+
+**Frontend.** Dataset images load in the browser (`<Image unoptimized>`), with the viewer's own
+credentials. The Next.js image optimizer fetches server-side without them and caches for everyone,
+so `next.config.ts` lets it read only `public/` assets (`localPatterns`, no `remotePatterns`). In
+development the `cipher.devUserId` act-as header is sent by axios only; `<img>` loads still run as
+Dev Admin, so try image access as another user with `curl -H "X-User-Id: …"`.
 
 ### Knowledge: Postgres row-level security
 
@@ -89,6 +142,14 @@ the check itself.
 | `file` | its `dataset_id` is readable |
 | `extracted_text`, `chunk`, `image`, `face`, `identity_document`, `mention`, `mention_relationship` | `dataset_ids` overlaps the readable datasets |
 | `entity_match`, `entity_relationship_candidate` | `dataset_id` is readable |
+| `name_group`, `entity_evidence`, `dataset_profile`, `table_mapping` | `dataset_id` is readable |
+| `contact` | its file is visible |
+| `comment` | what it's on (dataset, file, image, entity) is visible |
+
+Every table holding content from the data is in `VISIBILITY` (`tables/access.py`); the few that hold
+none are in `NOT_CONTENT` with the reason (e.g. `translation`, a cache keyed by the hash of text the reader
+already holds). `tests/test_content_tables_secured.py` fails on a table that is in neither, so a new
+table can't ship without deciding.
 
 Writes (insert / update / delete) use the writable datasets, so an open deck is read-only for
 non-members. Search keeps its plans under these policies (measured: pg_search top-N and filtered
@@ -101,6 +162,30 @@ migration runs `GRANT cipher_member TO CURRENT_USER`; a separate API user needs 
 
 An entity outside the viewer's datasets returns **404**, not 403, so its existence isn't
 confirmed.
+
+### Elasticsearch and Neo4j: the same scope
+
+Repositories put on Elasticsearch or Neo4j (`DATASTORE__*`) are limited by the same request scope
+(`current_scope()`), in one place each, so no method has to remember a filter.
+
+**Elasticsearch.** The API's client is `ScopedElasticsearch` (`elasticsearch/scope.py`), whose
+`perform_request` every call goes through. For a restricted request it adds
+`terms(<dataset field>: readable)` to the query and to every kNN of a search, count or `msearch`
+(`delete_by_query` / `update_by_query`: writable); a `get` / `get_source` / `exists` / `mget` of a document outside
+the scope is not found (a by-id `delete` / `update`: outside the writable datasets), as under row-level security.
+`VISIBILITY` names each index's dataset field; documents seen through a parent carry the parent's datasets
+when projected (a person its entity's, a location its own plus its place entities', a comment what it's on;
+relationship and event documents carry `search.dataset_ids`). `NOT_CONTENT` lists the indices with nothing
+from the data (datasets, users, search records, tags, face matches), with why. Anything it can't scope
+(an unlisted index or endpoint, no index, a `q` query string, suggesters, `global` aggregations,
+point-in-time, retrievers) raises `UnscopedRequestError` rather than run. `tests/test_elasticsearch_scope.py`
+fails on an index in neither table and checks the filter is sent. Index writes (`bulk`) are the
+projection of rows Postgres already let the request write, and the write-through projection itself runs
+unrestricted (a document is built from every row behind it), like `cipher sync-search`.
+
+**Neo4j.** Only traversal edges are read from Neo4j (`neo4j/graph.py`); a restricted walk follows an
+edge only when the edge and both its ends have a readable dataset. Node names are never returned from
+Neo4j: node details come from Postgres, under row-level security.
 
 ### How a row gets its datasets
 
@@ -237,6 +322,6 @@ GET    /admin/users/{id}/datasets
   Splitting aliases or notes by dataset would only matter if a merge's names shouldn't travel.
 - **A relationship found again in a second dataset** keeps only its first dataset: the pipelines'
   `ON CONFLICT DO NOTHING` inserts don't add the new one.
-- **Elasticsearch read model** ([datastores.md](datastores.md)): entity documents use `dataset_ids`;
-  relationship and event documents still use the single `dataset_id`. Postgres-backed reads (the default) are complete.
+- **Elasticsearch read model** ([datastores.md](datastores.md)): user-chosen dataset filters on relationship and
+  event lists still match the single `dataset_id` (found in); visibility uses `dataset_ids`.
 - **Admin listing of entities in no dataset** (visible to admins only, but not gathered anywhere).

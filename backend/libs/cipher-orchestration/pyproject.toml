@@ -79,3 +79,24 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cipher"]
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+[tool.ruff.lint.flake8-tidy-imports]
+# The root list plus everything outside the base install: a stage's extras load after `ensure_stage_env`,
+# so `cipher` starts without them. pyprompt is in the base install but pulls in openai (~0.4 s).
+banned-module-level-imports = [
+  "alembic", "bidi", "cssutils", "deepseek_ocr_mtp", "fasttext", "gliner2", "huggingface_hub", "indra_ocr",
+  "lingua", "neo4j", "pdfplumber", "peft", "polars", "pyarrow", "pymorphy3", "pypdf", "python_calamine",
+  "reportlab", "s3fs", "sklearn", "ultralytics",
+  "PIL", "clir", "cv2", "face", "filetyper", "kreuzberg", "nerd", "pyalpr", "pyarchive", "pygliner", "pygraph",
+  "pyocr", "pyparse", "pypdfium2", "pytabular", "pyvllm", "pyxberg", "setfitcv", "torch", "transformers",
+  "pyprompt",
+  "cipher.orchestration.ocr", "cipher.orchestration.read_identity_documents", "cipher.orchestration.translate",
+]
+
+[tool.ruff.lint.extend-per-file-ignores]
+# OCR-stage modules: `cipher` imports them only after `ensure_stage_env("ocr")`
+"src/cipher/orchestration/ocr.py" = ["TID253"]
+"src/cipher/orchestration/read_identity_documents.py" = ["TID253"]

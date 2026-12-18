@@ -16,6 +16,9 @@ import {
   type EntityFilters,
 } from "@/features/entities/components/entity-search-filters";
 import { useEntityBreakdown, useEntityList } from "@/features/entities/hooks/use-entities";
+import { entitiesService } from "@/features/entities/api";
+import { DiscoverableMatchesNote } from "@/features/datasets/components/discoverable-matches-note";
+import { useDiscoverableQuery } from "@/features/datasets/hooks/use-discoverable-matches";
 import { ENTITY_TYPES, type EntityListItem, type EntitySortKey, type EntityType } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { Search, Shapes } from "lucide-react";
@@ -34,6 +37,8 @@ interface EntityBrowserProps {
   onSelectionChange?: (ids: Set<string>) => void;
   selectOnRowClick?: boolean;
   onOpenResolve?: (entity: EntityListItem) => void;
+  /** "All discoverable datasets" is on in the page's dataset picker: check them for this name search. */
+  checkDiscoverable?: boolean;
 }
 
 /**
@@ -50,6 +55,7 @@ export function EntityBrowser({
   onSelectionChange,
   selectOnRowClick,
   onOpenResolve,
+  checkDiscoverable = false,
 }: EntityBrowserProps) {
   const LIMIT = pageSize;
   const [query, setQuery] = useState(initialQuery);
@@ -60,7 +66,7 @@ export function EntityBrowser({
     order: "asc" | "desc";
   }>({ by: "mentionCount", order: "desc" });
 
-  const listQuery = useEntityList({
+  const searchParams = {
     datasetIds,
     query: query || undefined,
     entityType: filters.entityType,
@@ -71,10 +77,12 @@ export function EntityBrowser({
     negativeTags: filters.negativeTags,
     dateOfBirthFrom: filters.dobFrom?.slice(0, 10),
     dateOfBirthTo: filters.dobTo?.slice(0, 10),
-    sortBy: sort.by,
-    sortOrder: sort.order,
-    limit: LIMIT,
-    page,
+  };
+  const listQuery = useEntityList({ ...searchParams, sortBy: sort.by, sortOrder: sort.order, limit: LIMIT, page });
+  const discoverable = useDiscoverableQuery({
+    queryKey: ["entities", searchParams],
+    queryFn: () => entitiesService.listDiscoverable({ ...searchParams, limit: 1, page: 1 }),
+    enabled: checkDiscoverable && !!query && listQuery.isSuccess,
   });
   const breakdown = useEntityBreakdown(datasetIds);
   const entities = listQuery.data?.data ?? [];
@@ -167,6 +175,12 @@ export function EntityBrowser({
         }}
         queryActive={!!query}
         onClear={clearAll}
+      />
+
+      <DiscoverableMatchesNote
+        discoverableMatches={discoverable.discoverableMatches}
+        isChecking={discoverable.isChecking}
+        lead="Entities with this name are also in"
       />
 
       {listQuery.isError ? (

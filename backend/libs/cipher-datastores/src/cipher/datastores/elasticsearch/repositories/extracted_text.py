@@ -13,11 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.extracted_text import ExtractedTextRepository
+from cipher.datastores.elasticsearch.indices import TEXTS
 from cipher.datastores.elasticsearch.read_model import (
-    DATA_DATE,
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -36,34 +33,6 @@ MAX_CONVERSATION_TEXT_CHARS = 20_000
 MAX_CONVERSATION_EMAILS = 500
 _SCAN = 10_000
 
-TEXTS = IndexSpec(
-    name="texts",
-    properties={
-        "content": {"type": "text", "index": False},
-        "metadata": NOT_INDEXED,
-        "corrected_ranges": NOT_INDEXED,
-        "prechunked": NOT_INDEXED,
-        "search": {
-            "properties": {
-                "dataset_id": KEYWORD,
-                "text_id": KEYWORD,
-                "date_created": DATA_DATE,
-                "display_name": NOT_INDEXED,
-                "date_content": NOT_INDEXED,
-                "filetype_group": KEYWORD,
-                "meaningful_hash": KEYWORD,
-                "conversation_id": KEYWORD,
-                "message_key": KEYWORD,
-                "title_lower": {"type": "keyword", "ignore_above": 8000},
-                "sender": KEYWORD,
-                "date_sent": DATA_DATE,
-                "title": NOT_INDEXED,
-                "from_name": NOT_INDEXED,
-                "from_address": NOT_INDEXED,
-            }
-        },
-    },
-)
 
 _CONTENT_DATE = content_date_sql()
 _ROWS = f"""

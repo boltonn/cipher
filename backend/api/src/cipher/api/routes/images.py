@@ -6,19 +6,23 @@ from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 from setfitcv.api.deps import ImageEmbeddingModelDep
 
-from cipher.api.deps.access import DatasetAccessDep, require_content_access
+from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, match_discoverable, require_content_access
+from cipher.api.deps.connections import Datastores, DatastoresDep
 from cipher.api.deps.datastores import FileRepositoryDep, ImageRepositoryDep
 from cipher.api.deps.postgres import (
     FileDatastoreDep,
     ImageDatastoreDep,
     ImageSimilaritySearchFormParametersDep,
 )
-from cipher.api.utils import download_uri, resized_image_response
+from cipher.api.utils import PRIVATE_IMMUTABLE, download_uri, resized_image_response
+from cipher.datastores.base.image import ImageRepository
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.image import (
+    DISCOVERABLE_IMAGE_SIMILARITY,
     BaseImageSearchParameters,
     Image,
     ImageAnnotateRequest,
+    ImageDiscoverableRequest,
     ImagePublic,
     ImageSimilaritySearchParameters,
     ImageSimilaritySearchRequest,
@@ -29,6 +33,7 @@ from cipher.schemas.content.image import (
     PaginatedImagesResponse,
     TextImageKnnSearchRequest,
 )
+from cipher.schemas.ingestion.dataset import DiscoverableMatches
 from cipher.schemas.ingestion.file import File
 
 router = APIRouter(
@@ -101,7 +106,7 @@ async def download_image_by_id(
         return Response(content=file_bytes, media_type=uri_info.mime_type)
     # keyed by content hash, so a size of it never changes
     return await run_in_threadpool(
-        resized_image_response, file_bytes, max_side=max_side, cache_control="public, max-age=31536000, immutable"
+        resized_image_response, file_bytes, max_side=max_side, cache_control=PRIVATE_IMMUTABLE
     )
 
 
@@ -158,6 +163,79 @@ async def similarity_search_images_by_text(
         {**params.model_dump(exclude_none=True), "embedding": embedding}
     )
     return await datastore.search_similar_images(request=search_request)
+
+
+async def _match_discoverable_images(
+    *,
+    embedding: list[float],
+    params: ImageSimilaritySearchParameters,
+    access: DatasetAccess,
+    stores: Datastores,
+    datastore: ImageRepository,
+) -> DiscoverableMatches:
+    min_similarity = max(params.min_similarity or 0.0, DISCOVERABLE_IMAGE_SIMILARITY)
+    base = params.model_dump(exclude={"image_id", "datasets", "page", "limit", "min_similarity"}, exclude_none=True)
+
+    async def probe(dataset_id: str) -> bool:
+        one = ImageSimilaritySearchRequest.model_validate(
+            {
+                **base,
+                "embedding": embedding,
+                "datasets": [dataset_id],
+                "page": 1,
+                "limit": 1,
+                "min_similarity": min_similarity,
+            }
+        )
+        return bool((await datastore.search_similar_images(request=one)).data)
+
+    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
+
+
+@router.post(
+    "/search/discoverable",
+    summary="Discoverable datasets you can't open holding this photo or a near-identical one (names only)",
+    response_model=DiscoverableMatches,
+    response_model_by_alias=True,
+)
+async def similarity_search_images_discoverable(
+    request: ImageDiscoverableRequest,
+    access: DatasetAccessDep,
+    stores: DatastoresDep,
+    file_datastore: FileRepositoryDep,
+    datastore: ImageRepositoryDep,
+) -> DiscoverableMatches:
+    """Nothing about the image found -- thumbnail, score, count -- leaves the server."""
+    await require_content_access(sha256s=[request.image_id], access=access, file_datastore=file_datastore)
+    embedding = await datastore.get_embedding_by_image_id(image_id=request.image_id)
+    if embedding is None:
+        return DiscoverableMatches()
+    return await _match_discoverable_images(
+        embedding=embedding, params=request, access=access, stores=stores, datastore=datastore
+    )
+
+
+@router.post(
+    "/search/image/discoverable",
+    summary="Discoverable datasets you can't open holding an uploaded photo or a near-identical one (names only)",
+    response_model=DiscoverableMatches,
+    response_model_by_alias=True,
+)
+async def similarity_search_images_discoverable_by_upload(
+    file: UploadFile,
+    params: ImageSimilaritySearchFormParametersDep,
+    access: DatasetAccessDep,
+    stores: DatastoresDep,
+    datastore: ImageRepositoryDep,
+    model: ImageEmbeddingModelDep,
+) -> DiscoverableMatches:
+    """Like `/search/discoverable`, for a photo the reader uploaded."""
+    embedding = await model.infer_image(image_bytes=await file.read())
+    if embedding is None:
+        return DiscoverableMatches()
+    return await _match_discoverable_images(
+        embedding=embedding, params=params, access=access, stores=stores, datastore=datastore
+    )
 
 
 @router.post(

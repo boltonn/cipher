@@ -9,6 +9,7 @@ import { PptxViewerPreview } from "@/components/viewers/pptx-viewer";
 import { parseDelimitedText, TabularViewer } from "@/components/viewers/tabular-viewer";
 import { XlsxViewerPreview } from "@/components/viewers/xlsx-viewer";
 import { useEmail } from "@/features/emails/api";
+import { useEmailAttachments } from "@/features/emails/hooks/use-email-attachments";
 import { EmailViewer } from "@/features/emails/components/email-viewer";
 import { useFileImage } from "@/features/images/api";
 import type { OverlayBox } from "@/features/faces/components/face-image-overlay";
@@ -16,7 +17,7 @@ import { ImageViewerContent } from "@/features/images/components/image-viewer-co
 import { formatBytes } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Download, File as FileIcon, Loader2, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { BundledLanguage } from "shiki";
 import { filesService, useFileTable } from "../api";
 import { getMaxPreviewBytes } from "../file-preview-limits";
@@ -65,6 +66,7 @@ export function useFileViewerData(file: FileBrowserItem | null, fileUrl?: string
 
   const isEmail = !!file && file.filetype === "eml";
   const { data: email, isPending: isEmailLoading } = useEmail(isEmail ? file?.id : undefined);
+  useEmailAttachments(isEmail ? file?.id : undefined); // starts loading while the email is parsed
 
   const isTabular = !!file && TABULAR_TYPES.has(file.filetype);
   const {
@@ -94,6 +96,8 @@ interface FileViewerContentProps {
   imageOverlayBoxes?: OverlayBox[];
   /** OCR text blocks to outline on PDF pages and images; clicking one calls `onSelect`. */
   pageBlocks?: PageBlocksControl;
+  /** More box layers over an analysed image (plates), shown with its faces and text regions. */
+  imageLayers?: ReactNode;
 }
 
 export function FileViewerContent({
@@ -110,6 +114,7 @@ export function FileViewerContent({
   locationTarget,
   imageOverlayBoxes,
   pageBlocks,
+  imageLayers,
 }: FileViewerContentProps) {
   // Only files the images pipeline has actually processed have an Image
   // record; most files won't, so this resolves to `undefined` and the plain
@@ -136,6 +141,7 @@ export function FileViewerContent({
             ? ({ pageNumber }) => (
                 <PageBlocksLayer
                   {...pageBlocks}
+                  page={pageNumber}
                   blocks={pageBlocks.blocks.filter((block) => block.page === pageNumber)}
                 />
               )
@@ -230,11 +236,17 @@ export function FileViewerContent({
   }
 
   if (file.filetypeGroup === "image") {
+    if (image) {
+      const layers = (pageBlocks || imageLayers) && (
+        <>
+          {pageBlocks && <PageBlocksLayer page={1} {...pageBlocks} />}
+          {imageLayers}
+        </>
+      );
+      return <ImageViewerContent image={image} overlayBoxes={imageOverlayBoxes} layers={layers} className="h-full" />;
+    }
     if (pageBlocks && file.id) {
       return <ImageWithBlocks src={filesService.getPreviewUrl(file.id)} alt={file.filename} {...pageBlocks} />;
-    }
-    if (image) {
-      return <ImageViewerContent image={image} overlayBoxes={imageOverlayBoxes} className="h-full" />;
     }
     // No Image pipeline row yet -- use the server-side preview (transcodes HEIC,
     // resizes) rather than raw bytes the browser can't render for HEIC.

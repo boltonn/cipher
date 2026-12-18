@@ -6,8 +6,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.face_match import FaceMatchRepository
+from cipher.datastores.elasticsearch.indices import FACE_MATCHES
 from cipher.datastores.elasticsearch.read_model import (
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -24,8 +24,6 @@ from cipher.schemas.identity.face_match import (
     PaginatedFaceMatchesResponse,
 )
 from elasticsearch import AsyncElasticsearch
-
-FACE_MATCHES = IndexSpec(name="face-matches", properties={"similarity_score": {"type": "double"}})
 
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:

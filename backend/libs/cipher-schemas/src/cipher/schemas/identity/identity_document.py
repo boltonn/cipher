@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
+from cipher.schemas._base.detection import BoundingBox
 
 
 class IdentityDocumentType(StrEnum):
@@ -110,6 +111,9 @@ class DocumentField(BaseModel):
     other_value: str | None = Field(
         default=None, description="The value the other source read when the two disagree (MRZ vs printed)"
     )
+    box: BoundingBox | None = Field(
+        default=None, description="Where the value is printed on the page, normalized to the page shown upright"
+    )
 
 
 class IdentityDocumentFields(BaseModel):
@@ -179,6 +183,10 @@ class IdentityDocumentCorrection(BaseModel):
     fields: IdentityDocumentFields
     changed: list[DocumentFieldName] = Field(description="The fields the analyst edited")
     mrz: str | None = Field(default=None, description="Corrected MRZ lines, re-parsed and re-checked; empty clears it")
+    boxes: dict[DocumentFieldName, BoundingBox | None] = Field(
+        default_factory=dict,
+        description="Boxes drawn around fields on the page (None removes one); each field sent becomes the analyst's",
+    )
 
 
 class MrzCheckRequest(BaseModel):
@@ -211,6 +219,9 @@ class IdentityDocumentPublic(IdentityDocument):
     file_id: str | None = Field(default=None, description="A file holding the image or PDF (one of its copies)")
     file_path: str | None = Field(default=None, description="Path of a file the document was read from")
     person_name: str | None = Field(default=None, description="Display name of the person it resolved to")
+    page_turn: int = Field(
+        default=0, description="Counter-clockwise quarter turn (degrees) that shows the page upright, from its portrait"
+    )
 
 
 class IdentityDocumentListParams(BaseModel):

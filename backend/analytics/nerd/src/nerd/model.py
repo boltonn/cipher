@@ -84,8 +84,8 @@ class NerdModel:
         dtype: CudaDtype = "float16",
         max_batch_tokens: int = 16384,
     ):
-        import torch
-        from transformers import AutoModelForTokenClassification, AutoTokenizer
+        import torch  # noqa: PLC0415
+        from transformers import AutoModelForTokenClassification, AutoTokenizer  # noqa: PLC0415
 
         if aggregation_strategy != "first":
             raise ValueError(

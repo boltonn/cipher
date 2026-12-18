@@ -5,12 +5,10 @@ import { NumberStepper } from "@/components/ui/number-stepper";
 import { useImageFiletypes, useImageTags } from "@/features/images/api";
 import { ImageFilters } from "@/features/images/hooks/use-search-controller";
 import { TagFilterCombobox } from "@/features/tags/components/tag-filter-combobox";
-import { hasTagFilters } from "@/features/tags/tag-filter";
+import { DEFAULT_MIN_TAG_SCORE, hasTagFilters } from "@/features/tags/tag-filter";
 import { cn } from "@/lib/utils";
 import { Filter, X } from "lucide-react";
 import React from "react";
-
-const DEFAULT_MIN_TAG_SCORE = 0.5;
 
 export function hasActiveImageFilters(params: ImageFilters): boolean {
   return !!(
@@ -133,7 +131,7 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
           />
           {hasTagFilters(params) && params.isVerified !== true && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">Min score</span>
+              <span className="text-[11px] text-muted-foreground">Predicted at least</span>
               <NumberStepper
                 label="minimum tag score"
                 unit="%"

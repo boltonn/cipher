@@ -18,6 +18,7 @@ from cipher.datastores.base.mention_relationship import (
     twin_preference,
     with_twin,
 )
+from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import (
@@ -429,8 +430,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
         Raises:
             ValueError: an end is not resolved to an entity yet, or the ontology forbids the edge.
         """
-        from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
-
         view = await self.get_view(relation_id)
         if view is None:
             return None
@@ -506,8 +505,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             return None
         if view.is_accepted and view.src.entity_id and view.dst.entity_id:
             if view.relationship_type == RelationshipType.SUB_ORG_OF:
-                from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
-
                 await PostgresEntityRepository(session=self.session).set_organization_parent(view.src.entity_id, None)
             else:
                 await self.session.execute(

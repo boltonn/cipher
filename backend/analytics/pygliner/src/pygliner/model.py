@@ -124,7 +124,7 @@ class GlinerModel:
         A long text is scored per character window; a label's score is its highest window, so
         one relevant passage is enough however much boilerplate surrounds it.
         """
-        import torch
+        import torch  # noqa: PLC0415
 
         windows, owners = [], []
         step = _CLASSIFY_WINDOW_CHARS - _CLASSIFY_WINDOW_OVERLAP

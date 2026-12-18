@@ -1,5 +1,7 @@
 # Translation: integration notes
 
+Text-region labels and the shared box layer: [region-boxes.md](region-boxes.md).
+
 **Built** 2026-11-30 to 2026-12-06. How it works: [translation.md](../translation.md). Still to
 build: [proposals/translation.md](../proposals/translation.md).
 
@@ -79,8 +81,14 @@ build order; there's no dependency between them.
   `GET /files/{id}/translation/page` (`FilePage`: the page a hit is on),
   `GET /datasets/{id}/translations/review`,
   `PUT /translations/{id}`.
-- `routes/files.py`: `GET /files/{id}/text` returns `layout`; `PUT /files/{id}/text/blocks/{index}` `{box}`
-  (admin) moves / resizes an OCR block (`correct_text.correct_block_box`, `PageBlockBoxRequest`).
+- `routes/files.py`: `GET /files/{id}/text` returns `layout`; admin block edits on every copy of the text:
+  `PUT /files/{id}/text/blocks/{index}` `{box}` moves / resizes one (`correct_text.correct_block_box`,
+  `PageBlockBoxRequest`); `DELETE /files/{id}/text/blocks/{index}?dryRun&rerun` removes one with its text
+  (`remove_block`); `POST /files/{id}/text/blocks` `{page, box, text, dryRun, rerun}` adds a drawn one
+  (`add_block`, `PageBlockCreate`). Remove/add go through `correct_text(..., layout=)` and return a
+  `TextCorrectionSummary`; every block edit sets `is_content_corrected` (OCR re-runs skip the text). A correction that empties
+  the text (`has_text`) deletes its chunks and labels the copies' content `has_text` negative as the
+  analyst (positive when it fills an empty one).
 - `main.py`: `app.include_router(translations.router, dependencies=SCOPED)`.
 - `deps/postgres.py`: `TranslationDatastoreDep`.
 - `routes/search.py`: `GET /search/language-facets`; `languages` passed through.
@@ -97,6 +105,15 @@ build order; there's no dependency between them.
   `use-search-controller`, `types.ts`, `api.ts`: language filter),
   `app/(app)/search/text/page.tsx`, `features/datasets/components/enrichment-pipeline.tsx`
   ("N to review" link), `features/datasets/request-types.ts`.
+- OCR block edits: `features/files/components/page-blocks.tsx` (Adjust box, Not text, `DrawSurface` +
+  `NewPageBlockDialog`; `PageBlocksLayer` takes `page` and an optional `drawing`; `useTextRegions(fileId)`
+  = the Text regions / Draw box toggles, overlay and dialogs, used by `file-workspace.tsx` (file page and
+  every `FileViewerDialog`) and `preview-pane.tsx`), `file-text-correction.tsx` (`CorrectionReviewDialog`,
+  shared by text edits and block add/remove: no step checkboxes, saving sends the dry run's `rerunnable` as
+  `rerun`), `features/files/api.ts` (`useAddTextBlock`, `useRemoveTextBlock`; saves refresh `["search"]`),
+  `types.ts` (`PageBlockCreate`, `PageBlockRemove`), `file-viewer-content.tsx` (passes the page number).
+- `orchestration/restage.py`: `RESTAGERS` also re-queues `LANGUAGE_DETECTION` and `TRANSLATION` after a
+  correction.
 
 **Docs**: `docs/translation.md`, `docs/cli.md`, `docs/running-analytics.md`, `docs/glossary.md`,
 `docs/viewers.md`.

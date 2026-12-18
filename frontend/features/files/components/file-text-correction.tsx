@@ -2,7 +2,6 @@
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -42,23 +41,12 @@ export function FileTextCorrection({
   const [draft, setDraft] = useState(original);
   const content = before + draft + after;
   const [review, setReview] = useState<TextCorrectionSummary | null>(null);
-  const [rerun, setRerun] = useState<string[]>([]);
   const correct = useCorrectFileText(fileId);
   const isChanged = draft !== original;
-  const isRunning = (review?.running.length ?? 0) > 0;
 
-  const openReview = () =>
-    correct.mutate(
-      { content, dryRun: true },
-      {
-        onSuccess: (summary) => {
-          setRerun([]);
-          setReview(summary);
-        },
-      }
-    );
+  const openReview = () => correct.mutate({ content, dryRun: true }, { onSuccess: setReview });
 
-  const save = () =>
+  const save = (rerun: string[]) =>
     correct.mutate(
       { content, rerun },
       {
@@ -95,59 +83,104 @@ export function FileTextCorrection({
         aria-label="Extracted text"
         className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-xs leading-relaxed text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
       />
-      <Dialog open={review != null} onOpenChange={(open) => !open && setReview(null)}>
-        <DialogContent className="border-border bg-card sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Save corrected text?</DialogTitle>
-            <DialogDescription className="text-xs">{review && reviewIntro(review)}</DialogDescription>
-          </DialogHeader>
-          {review && <CorrectionReview summary={review} />}
-          {review && review.rerunnable.length > 0 && (
-            <fieldset className="space-y-1.5 text-xs">
-              <legend className="mb-1.5 font-medium text-foreground">Run again on the corrected text (optional)</legend>
-              {review.rerunnable.map((step) => (
-                <label key={step} className="flex items-center gap-2 text-muted-foreground">
-                  <Checkbox
-                    checked={rerun.includes(step)}
-                    onCheckedChange={(checked) =>
-                      setRerun((steps) => (checked ? [...steps, step] : steps.filter((s) => s !== step)))
-                    }
-                  />
-                  {humanize(step)}
-                  {step === "textEmbedding" ? " (now)" : " (next pipeline run)"}
-                </label>
-              ))}
-            </fieldset>
-          )}
-          {isRunning && review && (
-            <Alert variant="destructive">
-              <AlertDescription className="text-xs">
-                Can’t save while {review.running.map(humanize).join(", ")} is running on this file. Try again when it
-                finishes.
-              </AlertDescription>
-            </Alert>
-          )}
-          <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setReview(null)}>
-              Keep editing
-            </Button>
-            <Button size="sm" disabled={correct.isPending || isRunning} onClick={save}>
-              {correct.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
-              Save
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CorrectionReviewDialog
+        summary={review}
+        isSaving={correct.isPending}
+        onSave={save}
+        onClose={() => setReview(null)}
+        cancelLabel="Keep editing"
+      />
     </div>
+  );
+}
+
+/**
+ * The review before a text correction is saved (an edit, a removed OCR block, an added one): which marked
+ * names move, take a new spelling or are lost, and what is redone on the new text. Saving redoes every step
+ * that already read the text -- search now, the rest on the next pipeline run -- so nothing is left reading
+ * the old text. Opens while `summary` is set.
+ */
+export function CorrectionReviewDialog({
+  summary,
+  isSaving,
+  onSave,
+  onClose,
+  title = "Save corrected text?",
+  cancelLabel = "Cancel",
+  note,
+}: {
+  summary: TextCorrectionSummary | null;
+  isSaving: boolean;
+  /** Called with the steps to redo: every one the dry run found already read the text. */
+  onSave: (rerun: string[]) => void;
+  onClose: () => void;
+  title?: string;
+  cancelLabel?: string;
+  /** Said above the review, e.g. what else saving changes. */
+  note?: string;
+}) {
+  const isRunning = (summary?.running.length ?? 0) > 0;
+  return (
+    <Dialog open={summary != null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="border-border bg-card sm:max-w-lg">
+        {summary && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{title}</DialogTitle>
+              {reviewIntro(summary) && (
+                <DialogDescription className="text-xs">{reviewIntro(summary)}</DialogDescription>
+              )}
+            </DialogHeader>
+            {note && <p className="text-xs text-foreground">{note}</p>}
+            <CorrectionReview summary={summary} />
+            <RedoneSteps steps={summary.rerunnable} />
+            {isRunning && (
+              <Alert variant="destructive">
+                <AlertDescription className="text-xs">
+                  Can’t save while {summary.running.map(humanize).join(", ")} is running on this file. Try again when it
+                  finishes.
+                </AlertDescription>
+              </Alert>
+            )}
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={onClose}>
+                {cancelLabel}
+              </Button>
+              <Button size="sm" disabled={isSaving || isRunning} onClick={() => onSave(summary.rerunnable)}>
+                {isSaving && <Loader2 className="h-3 w-3 animate-spin" />}
+                Save
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** What saving redoes on the new text: search at once, the other steps that read it on the next pipeline run. */
+function RedoneSteps({ steps }: { steps: string[] }) {
+  const later = steps.filter((step) => step !== "textEmbedding").map((step) => humanize(step).toLowerCase());
+  if (!steps.length) return null;
+  return (
+    <ul className="space-y-1 text-xs text-muted-foreground">
+      {steps.includes("textEmbedding") && <li>Search is updated when you save.</li>}
+      {later.length > 0 && <li>Redone on the next pipeline run: {later.join(", ")}.</li>}
+    </ul>
   );
 }
 
 function reviewIntro(summary: TextCorrectionSummary) {
   const copies =
     summary.fileCount > 1
-      ? `This content appears as ${summary.fileCount} files; all of them get the corrected text. `
+      ? `This content appears as ${summary.fileCount} files; all of them get the corrected text.`
       : "";
-  return `${copies}${summary.keptCount} marked name${summary.keptCount === 1 ? "" : "s"} on unchanged text keep their place.`;
+  const kept = summary.keptCount
+    ? summary.keptCount === 1
+      ? "1 marked name on unchanged text keeps its place."
+      : `${summary.keptCount} marked names on unchanged text keep their place.`
+    : "";
+  return [copies, kept].filter(Boolean).join(" ");
 }
 
 /** Same mention on every copy collapses to one row. */

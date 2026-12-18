@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.relationship_candidate import RelationshipCandidateRepository
+from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import (
@@ -136,7 +137,6 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
             and row.relationship_type == RelationshipType.SUB_ORG_OF
         ):
             # an organization has one parent: route through the detail row that owns it (cycle-checked)
-            from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 
             await PostgresEntityRepository(session=self.session).set_organization_parent(
                 row.src_entity_id, row.dst_entity_id, reviewed_by=review.reviewed_by

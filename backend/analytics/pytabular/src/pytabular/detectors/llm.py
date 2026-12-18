@@ -44,7 +44,7 @@ def table_preview(columns: list[ColumnSample], context: TableContext, *, rows: i
 
 
 def _default_runner():
-    from pyprompt import PromptRunner, Settings
+    from pyprompt import PromptRunner, Settings  # noqa: PLC0415
 
     return PromptRunner(Settings())
 

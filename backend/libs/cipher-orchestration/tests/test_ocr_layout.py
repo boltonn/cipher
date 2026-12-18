@@ -84,3 +84,83 @@ def test_moved_block_carries_its_lines():
     assert moved.is_corrected
     line = moved.lines[0].box
     assert (line.xmin, line.ymin, line.xmax, line.ymax) == pytest.approx((0.7, 0.6, 0.9, 0.7))
+
+
+def placed(text: str, start: int, *, ymin: float, page: int = 1) -> PageBlock:
+    box = BoundingBox(xmin=0.1, ymin=ymin, xmax=0.9, ymax=ymin + 0.05)
+    return PageBlock(page=page, text=text, box=box, start_offset=start, end_offset=start + len(text))
+
+
+TEXT = "Heading\n\nnoise ~~\n\nLast line."
+LAYOUT = [placed("Heading", 0, ymin=0.1), placed("noise ~~", 9, ymin=0.3), placed("Last line.", 19, ymin=0.5)]
+
+
+def test_removed_block_takes_its_text_and_one_break():
+    from cipher.orchestration.correct_text import _shift_layout, without_block
+    from cipher.schemas.content.text_correction import TextCorrection
+
+    content = without_block(TEXT, LAYOUT[1])
+    assert content == "Heading\n\nLast line."
+    assert without_block(TEXT, LAYOUT[2]) == "Heading\n\nnoise ~~"
+    rest = _shift_layout(TextCorrection(TEXT, content), [LAYOUT[0], LAYOUT[2]])
+    assert [content[b.start_offset : b.end_offset] for b in rest] == ["Heading", "Last line."]
+
+
+@pytest.mark.parametrize(
+    ("ymin", "page", "expected_text", "expected_order"),
+    [
+        (0.4, 1, "Heading\n\nnoise ~~\n\nMissed\n\nLast line.", ["Heading", "noise ~~", "Missed", "Last line."]),
+        (0.05, 1, "Missed\n\nHeading\n\nnoise ~~\n\nLast line.", ["Missed", "Heading", "noise ~~", "Last line."]),
+        (0.1, 2, "Heading\n\nnoise ~~\n\nLast line.\n\nMissed", ["Heading", "noise ~~", "Last line.", "Missed"]),
+    ],
+)
+def test_added_block_reads_where_it_was_drawn(ymin, page, expected_text, expected_order):
+    from cipher.orchestration.correct_text import with_block
+
+    box = BoundingBox(xmin=0.1, ymin=ymin, xmax=0.5, ymax=ymin + 0.02)
+    content, layout = with_block(TEXT, LAYOUT, block=PageBlock(page=page, text="Missed", box=box))
+    assert content == expected_text
+    assert [content[b.start_offset : b.end_offset] for b in layout] == expected_order
+    assert [b.text for b in layout] == expected_order
+
+
+def test_removing_the_only_block_leaves_no_text():
+    from cipher.orchestration.correct_text import has_text, without_block
+
+    assert without_block("  ~~ ll ~~\n", placed("~~ ll ~~", 2, ymin=0.1)) == ""
+    assert not has_text("\n\n -- \n") and has_text("a")
+
+
+def test_removed_block_takes_its_heading_marks():
+    from cipher.orchestration.correct_text import without_block
+
+    text = "## Harbor sheet\n\nCrate count"
+    assert without_block(text, placed("Harbor sheet", 3, ymin=0.1)) == "Crate count"
+    assert without_block(text, placed("Crate count", 17, ymin=0.5)) == "## Harbor sheet"
+
+
+def test_block_update_takes_a_known_label_or_a_box():
+    import pytest
+    from pydantic import ValidationError
+
+    from cipher.schemas.content.text_correction import PageBlockUpdate
+
+    assert PageBlockUpdate(label="Section-Header").box is None
+    with pytest.raises(ValidationError):
+        PageBlockUpdate(label="Banner")
+    with pytest.raises(ValidationError):
+        PageBlockUpdate()
+
+
+def test_table_block_found_across_its_pipes_and_rule():
+    page = "Intro.\n\n| Item | Qty |\n| --- | --- |\n| Rope | 9 |"
+    (located,) = _locate_blocks([block("Item Qty\nRope 9")], page, 0)
+    assert page[located.start_offset : located.end_offset] == "Item | Qty |\n| --- | --- |\n| Rope | 9"
+
+
+def test_block_update_takes_text():
+    from cipher.schemas.content.text_correction import PageBlockUpdate
+
+    assert PageBlockUpdate(text="UNITED STATES").text == "UNITED STATES"
+    with pytest.raises(ValueError):
+        PageBlockUpdate(text="")

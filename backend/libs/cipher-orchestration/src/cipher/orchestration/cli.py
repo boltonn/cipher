@@ -10,23 +10,43 @@ embedded/detected once.
 import asyncio
 import json
 import os
+import socket
+import tempfile
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import AsyncExitStack, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from loguru import logger
+from pydantic import TypeAdapter
+from sqlalchemy import text
 
+from cipher.datastores.elasticsearch.projections import PROJECTIONS
+from cipher.datastores.elasticsearch.sync import sync
+from cipher.datastores.neo4j.config import neo4j_driver
+from cipher.datastores.neo4j.sync import sync_graph
 from cipher.datastores.postgres.repositories import (
     PostgresDatasetRepository,
     PostgresEnrichmentRepository,
+    PostgresEnrichmentRunRepository,
     PostgresFaceRepository,
+    PostgresFileRepository,
     PostgresGraphRepository,
 )
+from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
+from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
+from cipher.datastores.postgres.repositories.search_record import PostgresSearchRecordRepository
+from cipher.datastores.postgres.vector_indexes import sync_vector_indexes
+from cipher.datastores.registry import REPOSITORIES, Backend, Support, method_support, support
 from cipher.orchestration import access
 from cipher.orchestration.benchmark import benchmark_ingest, benchmark_storage
 from cipher.orchestration.cluster_faces import cluster_faces_workflow, reset_face_clusters
+from cipher.orchestration.detect_faces import detect_faces_workflow, get_face_detection_stats
+from cipher.orchestration.detect_language import detect_language_workflow
+from cipher.orchestration.detect_plates import detect_plates_workflow
 from cipher.orchestration.embed_images import embed_images_workflow, get_embedding_stats
 from cipher.orchestration.embed_text import DEFAULT_SKIP_EMAIL_STATES, embed_text_workflow, get_text_embedding_stats
 from cipher.orchestration.environments import ensure_stage_env
@@ -75,6 +95,9 @@ from cipher.orchestration.extract_relationships import (
 )
 from cipher.orchestration.extract_selectors import extract_selectors_workflow, get_selector_extraction_stats
 from cipher.orchestration.extract_signatures import extract_signatures_workflow
+from cipher.orchestration.extract_tables import emit_tables_workflow, map_tables_workflow
+from cipher.orchestration.graph_analytics import graph_analytics_workflow
+from cipher.orchestration.image_heads import score_image_heads_workflow, train_image_heads_workflow
 from cipher.orchestration.ingest import create_dataset, load_files
 from cipher.orchestration.link_face_cooccurrence import (
     get_face_cooccurrence_stats,
@@ -89,12 +112,14 @@ from cipher.orchestration.resolve_event_links import resolve_event_links_workflo
 from cipher.orchestration.resolve_locations import resolve_locations_workflow
 from cipher.orchestration.run_recorder import GPU_ENV, RunStoppedError, progress_writer, record_run
 from cipher.orchestration.schema import create_tables, stamp_head
-from cipher.orchestration.session import get_elasticsearch_client_context, get_session_context
+from cipher.orchestration.session import (
+    get_async_engine_from_settings,
+    get_elasticsearch_client_context,
+    get_session_context,
+)
 from cipher.orchestration.settings import output_store, settings
-
-if TYPE_CHECKING:
-    from pytabular.detectors import Detector
-    from sqlalchemy.ext.asyncio import AsyncSession
+from cipher.orchestration.summarize import summarize_workflow
+from cipher.orchestration.worker import Worker
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.content.email import EmailCategory, MessageState
 from cipher.schemas.content.extraction import OcrEngine
@@ -103,9 +128,25 @@ from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN, GraphMetricsKey,
 from cipher.schemas.graph.entity_resolution import EntityResolutionConfig
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType
-from cipher.schemas.ingestion.estimation import WorkUnit
+from cipher.schemas.ingestion.estimation import (
+    ESTIMATE_ORDER,
+    RunDevice,
+    WorkUnit,
+    estimate_enrichment,
+    estimate_workload,
+    format_duration,
+    resolve_rate,
+    run_device,
+    total_estimate_seconds,
+)
 from cipher.schemas.ingestion.file import ArchiveSandbox
 from cipher.schemas.ingestion.run_plan import STAGING_RUN, StepPool
+from cipher.schemas.ingestion.table_mapping import TableMapping
+from cipher.schemas.interaction.llm import LLMProvider
+
+if TYPE_CHECKING:
+    from pytabular.detectors import Detector
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 OUTPUT_URI_HELP = "Directory or s3://bucket/prefix for files this step creates (default <OUTPUT_URI>/<dataset id>)"
 
@@ -244,8 +285,6 @@ def worker_cmd(
 
     See docs/pipeline.md. Needs only outbound access to Postgres (and S3 / the LLM service).
     """
-    from cipher.orchestration.worker import Worker
-
     gpus = gpu or []
     if pool is StepPool.GPU and not gpus:
         import torch
@@ -276,10 +315,6 @@ def runs_cmd(
     On the host, `tail -f <log>` follows a step, `ps -g <pid>` shows its processes, and a step
     is stopped from the app (or Ctrl-C on its worker).
     """
-    import socket
-    from datetime import UTC, datetime
-
-    from cipher.datastores.postgres.repositories import PostgresEnrichmentRunRepository
 
     async def _run():
         async with get_session_context() as session:
@@ -381,8 +416,6 @@ def train_image_heads_cmd(
     ensure_stage_env("image-heads")
     from setfitcv.train import TrainingConfig
 
-    from cipher.orchestration.image_heads import train_image_heads_workflow
-
     heads_dir = _required(heads_dir, option="--heads-dir", env="IMAGE_HEADS_DIR")
 
     async def _run():
@@ -415,8 +448,6 @@ def score_image_heads_cmd(
     """
     ensure_stage_env("image-heads")
     from setfitcv.heads import TagHeads
-
-    from cipher.orchestration.image_heads import score_image_heads_workflow
 
     heads = TagHeads.load(_required(heads_dir, option="--heads-dir", env="IMAGE_HEADS_DIR"))
     if tag:
@@ -472,8 +503,6 @@ def detect_faces_cmd(
     ensure_stage_env("face-detection")
     from face.api.deps import AsyncInsightFaceModel
 
-    from cipher.orchestration.detect_faces import detect_faces_workflow
-
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
@@ -504,8 +533,6 @@ def detect_plates_cmd(
     ensure_stage_env("plate-detection")
     from pyalpr.reader import PlateFinder
     from pyalpr.settings import AlprSettings
-
-    from cipher.orchestration.detect_plates import detect_plates_workflow
 
     async def _run():
         async with get_session_context() as session:
@@ -824,7 +851,7 @@ def extract_text_cmd(
                 enrichment_type=EnrichmentType.TEXT_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
-                unit=WorkUnit.TEXT_FILE,
+                unit=WorkUnit.FILE,
                 params={
                     "chunker": chunker.value,
                     "chunk_size": chunk_size,
@@ -919,8 +946,6 @@ def ocr_cmd(
     (screenshots, scans, receipts, signs...) are sent to the model.
     """
     ensure_stage_env("ocr")
-    from contextlib import AsyncExitStack
-
     from cipher.orchestration.ocr import (
         DEFAULT_CLIP_NEGATIVE_TAGS,
         DEFAULT_CLIP_TAGS,
@@ -1054,7 +1079,7 @@ def embed_text_cmd(
                 enrichment_type=EnrichmentType.TEXT_EMBEDDING,
                 dataset_id=resolved_id,
                 device=device.value,
-                unit=WorkUnit.TEXT_FILE,
+                unit=WorkUnit.FILE,
                 params={"chunk_size": chunk_size, "max_pages": max_pages, "filetype_groups": groups},
             ) as run:
                 run.units = await embed_text_workflow(
@@ -1109,7 +1134,7 @@ def extract_selectors_cmd(
                 enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
-                unit=WorkUnit.TEXT_FILE,
+                unit=WorkUnit.FILE,
             ) as run:
                 run.units = await extract_selectors_workflow(
                     filetype_groups=groups, session=session, dataset_id=resolved_id, rescan=rescan
@@ -1142,7 +1167,7 @@ def extract_relationships_cmd(
                 enrichment_type=EnrichmentType.RELATIONSHIP_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
-                unit=WorkUnit.TEXT_FILE,
+                unit=WorkUnit.FILE,
             ) as run:
                 run.units = await extract_relationships_workflow(
                     session=session, dataset_id=resolved_id, rebuild=rebuild
@@ -1178,7 +1203,6 @@ def graph_analytics_cmd(
     `extract-relationships` and `resolve-entities` (resolution rolls addresses up to people).
     """
     ensure_stage_env("graph-analytics")
-    from cipher.orchestration.graph_analytics import graph_analytics_workflow
 
     async def _run():
         async with get_session_context() as session:
@@ -1187,7 +1211,7 @@ def graph_analytics_cmd(
             async with record_run(
                 enrichment_type=GRAPH_ANALYTICS_RUN,
                 dataset_id=resolved_id,
-                unit="node",
+                unit=WorkUnit.NODE,
                 params={
                     **key.model_dump(),
                     "resolution": resolution,
@@ -1221,8 +1245,6 @@ def sync_graph_cmd(
     defaults). Run after the pipeline, after review sessions, and after `graph-analytics`.
     """
     ensure_stage_env("graph-store")
-    from cipher.datastores.neo4j.config import neo4j_driver
-    from cipher.datastores.neo4j.sync import sync_graph
 
     config = settings.neo4j
     if config is None:
@@ -1683,7 +1705,7 @@ def extract_entities_cmd(
                 enrichment_type=EnrichmentType.ENTITY_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
-                unit=WorkUnit.LLM_FILE if extractor == "llm" else WorkUnit.TEXT_FILE,
+                unit=WorkUnit.LLM_FILE if extractor == "llm" else WorkUnit.FILE,
                 params={"extractor": extractor, "filetype_groups": groups},
             ) as run:
                 run.units = await extract_entities_workflow(
@@ -1824,7 +1846,7 @@ def extract_contact_entities_cmd(
                 enrichment_type=EnrichmentType.CONTACT_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
-                unit=WorkUnit.CONTACT_FILE,
+                unit=WorkUnit.FILE,
             ) as run:
                 counts = await extract_contact_entities_workflow(session=session, dataset_id=resolved_id)
                 run.units = counts.get("contacts", 0)
@@ -1971,9 +1993,6 @@ def vector_indexes_cmd(
     high. Run after loading or deleting a large dataset. Chunks and images, on the repositories served by
     Postgres (skipped for one on Elasticsearch). Builds concurrently: searches keep running.
     """
-    from cipher.datastores.postgres.vector_indexes import sync_vector_indexes
-    from cipher.datastores.registry import Backend
-    from cipher.orchestration.session import get_async_engine_from_settings
 
     async def _run():
         engine = get_async_engine_from_settings()
@@ -2063,13 +2082,10 @@ def reset_text_cmd(
     so `extract-text` and `embed-text` reprocess every file from scratch
     instead of skipping ones already marked complete under the old config.
     """
-    from cipher.schemas.ingestion.enrichment import EnrichmentType
 
     async def _run():
         cfg = settings.retrieval
         async with get_session_context() as session:
-            from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
-
             chunk_store = PostgresChunkRetrievalRepository(session=session, text_ranker=cfg.text_ranker.value)
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
             deleted_chunks = await chunk_store.delete_by_dataset_id(resolved_id)
@@ -2095,8 +2111,6 @@ def stats(
     dataset_id: Annotated[str | None, typer.Option()] = None,
 ):
     """Show file inventory and enrichment status for a dataset."""
-    from cipher.datastores.postgres.repositories import PostgresFileRepository
-    from cipher.schemas.ingestion.enrichment import EnrichmentType
 
     async def _run():
         async with get_session_context() as session:
@@ -2116,8 +2130,6 @@ def stats(
             embedding_stats = await get_embedding_stats(session=session, dataset_id=resolved_id)
             typer.echo("Image embedding:")
             typer.echo(f"  {dict(embedding_stats.get(EnrichmentType.IMAGE_EMBEDDING, {}))}")
-
-            from cipher.orchestration.detect_faces import get_face_detection_stats
 
             face_stats = await get_face_detection_stats(session=session, dataset_id=resolved_id)
             typer.echo("Face detection:")
@@ -2171,21 +2183,6 @@ def estimate_cmd(
     rows on the same device (a seeded default until enough real runs exist).
     Same numbers the request wizard shows.
     """
-    from cipher.datastores.postgres.repositories import (
-        PostgresEnrichmentRepository,
-        PostgresEnrichmentRunRepository,
-        PostgresFileRepository,
-    )
-    from cipher.schemas.ingestion.estimation import (
-        ESTIMATE_ORDER,
-        RunDevice,
-        estimate_enrichment,
-        estimate_workload,
-        format_duration,
-        resolve_rate,
-        run_device,
-        total_estimate_seconds,
-    )
 
     async def _run():
         async with get_session_context() as session:
@@ -2230,7 +2227,6 @@ def estimate_cmd(
 @app.command("rates")
 def rates_cmd(limit: Annotated[int, typer.Option(help="Recent runs to list")] = 20):
     """Show measured enrichment throughput (median seconds/unit) and recent runs."""
-    from cipher.datastores.postgres.repositories import PostgresEnrichmentRunRepository
 
     async def _run():
         async with get_session_context() as session:
@@ -2269,9 +2265,6 @@ def sync_search_cmd(
     ] = None,
 ):
     """Bring the Elasticsearch read-model indices up to date with Postgres (rows changed since the last sync)."""
-    from cipher.datastores.elasticsearch.projections import PROJECTIONS
-    from cipher.datastores.elasticsearch.sync import sync
-
     unknown = sorted(set(index or []) - set(PROJECTIONS))
     if unknown:
         raise typer.BadParameter(f"unknown indices {unknown}; known: {sorted(PROJECTIONS)}")
@@ -2290,8 +2283,6 @@ def sync_search_cmd(
 @app.command("datastores")
 def datastores_cmd():
     """Show which backend implements each repository the API reads, the configured one (*), and unbuilt methods."""
-    from cipher.datastores.registry import REPOSITORIES, Backend, Support, method_support, support
-
     width = max(len(name) for name in REPOSITORIES) + 2
     typer.echo("repository".ljust(width) + "".join(backend.value.ljust(16) for backend in Backend))
     gaps = []
@@ -2404,9 +2395,6 @@ def profile_dataset_cmd(
     the most non-bulk files, top email correspondents, and a spread sample of images. A full
     recompute -- run it after enrichment changes what's in a dataset.
     """
-    from sqlalchemy import text
-
-    from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
 
     async def _run():
         async with get_session_context() as session:
@@ -2433,7 +2421,6 @@ def prune_search_history_cmd(
     ] = settings.search.history_retention_days,
 ):
     """Delete unsaved search records not run recently; saved searches are kept (docs/search.md §8)."""
-    from cipher.datastores.postgres.repositories.search_record import PostgresSearchRecordRepository
 
     async def _run():
         async with get_session_context() as session:
@@ -2489,10 +2476,7 @@ def profile_table_cmd(
     See analytics/pytabular/README.md.
     """
     ensure_stage_env("table-mapping")
-    from pydantic import TypeAdapter
     from pytabular.decide import ProfileConfig, profile_table
-
-    from cipher.schemas.ingestion.table_mapping import TableMapping
 
     locked = None
     if mapping is not None:
@@ -2553,8 +2537,6 @@ def map_tables_cmd(
     ensure_stage_env("table-mapping")
     from pytabular.decide import ProfileConfig
 
-    from cipher.orchestration.extract_tables import map_tables_workflow
-
     built = _table_detectors(
         detectors,
         gliner_url=gliner_url,
@@ -2591,7 +2573,6 @@ def emit_tables_cmd(
     Re-runnable: a file is re-emitted only when its mapping is verified again, replacing what it wrote before.
     """
     ensure_stage_env("table-mapping")
-    from cipher.orchestration.extract_tables import emit_tables_workflow
 
     async def _run():
         async with get_session_context() as session:
@@ -2628,8 +2609,6 @@ def summarize_cmd(
     their sample rows + column mapping (run `cipher map-tables` first). One file at a time: the file
     viewer's Summarize button.
     """
-    from cipher.orchestration.summarize import summarize_workflow
-
     groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TEXT_SUMMARIZATION])
 
     async def _run():
@@ -2676,7 +2655,6 @@ def detect_language_cmd(
     ensure_stage_env(
         "language-detection", *(["language-detection-lingua"] if detector == LanguageDetector.LINGUA else [])
     )
-    from cipher.orchestration.detect_language import detect_language_workflow
 
     groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.LANGUAGE_DETECTION])
 
@@ -2686,8 +2664,8 @@ def detect_language_cmd(
             async with record_run(
                 enrichment_type=EnrichmentType.LANGUAGE_DETECTION,
                 dataset_id=resolved_id,
-                device="cpu",
-                unit=WorkUnit.TEXT_FILE,
+                device="na",
+                unit=WorkUnit.FILE,
                 params={"filetype_groups": groups, "redetect": redetect, "detector": detector},
             ) as run:
                 counts = await detect_language_workflow(
@@ -2725,14 +2703,12 @@ def translate_cmd(
     Text translated before -- in any file or dataset -- costs nothing.
     """
     ensure_stage_env("translation")
-    from contextlib import nullcontext
 
     from pyprompt import Settings
     from pyprompt.prompts.registry import TRANSLATE, get_pack
     from pyvllm.server import serving
 
     from cipher.orchestration.translate import translate_workflow
-    from cipher.schemas.interaction.llm import LLMProvider
 
     groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TRANSLATION])
     is_local = Settings().llm_for(get_pack(TRANSLATE).llm).provider == LLMProvider.LOCAL
@@ -2743,7 +2719,7 @@ def translate_cmd(
             async with record_run(
                 enrichment_type=EnrichmentType.TRANSLATION,
                 dataset_id=resolved_id,
-                device="cuda" if is_local else "api",
+                device="na",
                 unit=WorkUnit.LLM_FILE,
                 params={"filetype_groups": groups, "concurrency": concurrency, "all_pages": all_pages},
             ) as run:
@@ -2788,7 +2764,6 @@ def eval_table_typing_cmd(
 ):
     """Compare column-typing detectors on labelled or synthetic messy tables (accuracy, macro-F1, ms/column)."""
     ensure_stage_env("table-mapping")
-    import tempfile
 
     from pytabular.decide import ProfileConfig
     from pytabular.evaluate import LabelledTable, evaluate, load_labels, report

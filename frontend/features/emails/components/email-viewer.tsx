@@ -68,7 +68,7 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
     setOpenAttachmentId(null);
   }
 
-  const attachments = useEmailAttachments(fileId, email);
+  const attachments = useEmailAttachments(fileId);
   const { data: headerMentions } = useEmailHeaderMentions(fileId);
   const headerEntities = headerSlotEntities(headerMentions?.data ?? []);
   const openIndex = attachments.findIndex((attachment) => attachment.id === openAttachmentId);

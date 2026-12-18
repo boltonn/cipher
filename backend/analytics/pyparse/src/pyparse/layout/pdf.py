@@ -37,7 +37,8 @@ def _reading_order(text: str) -> str:
         return text
     from bidi import get_display
 
-    return get_display(text, base_dir="R" if rtl >= len(_LTR_LETTER.findall(text)) else "L")
+    display = get_display(text, base_dir="R" if rtl >= len(_LTR_LETTER.findall(text)) else "L")
+    return display if isinstance(display, str) else display.decode()
 
 
 def _lines(words: list[dict]) -> list[dict]:
@@ -187,7 +188,7 @@ def _set_text(
 
 def pdf_page_texts(data: bytes) -> list[str]:
     """Each page's text layer, in page order (to find which page a passage is on; pdfium, ~7 ms a page)."""
-    import pypdfium2 as pdfium
+    import pypdfium2 as pdfium  # noqa: PLC0415
 
     pdf = pdfium.PdfDocument(data)
     try:
@@ -198,7 +199,7 @@ def pdf_page_texts(data: bytes) -> list[str]:
 
 def pdf_page_count(data: bytes) -> int:
     """How many pages the PDF has."""
-    import pypdfium2 as pdfium
+    import pypdfium2 as pdfium  # noqa: PLC0415
 
     pdf = pdfium.PdfDocument(data)
     try:
@@ -232,20 +233,20 @@ def write_pdf_overlay(
         writer = PdfWriter()
         for number in numbers:
             writer.add_page(reader.pages[number - 1])
-    by_page: dict[int, list[Segment]] = {}
+    by_page: dict[int, list[tuple[Segment, tuple[float, float, float, float]]]] = {}
     for segment in layout.segments:
         if segment.id in replacements and segment.anchor.page and segment.anchor.bbox:
-            by_page.setdefault(segment.anchor.page, []).append(segment)
+            by_page.setdefault(segment.anchor.page, []).append((segment, segment.anchor.bbox))
     for number, page in zip(numbers, writer.pages, strict=True):
         if number in by_page:
             width, height = float(page.mediabox.width), float(page.mediabox.height)
             buffer = BytesIO()
             sheet = canvas.Canvas(buffer, pagesize=(width, height))
-            for segment in by_page[number]:
+            for segment, bbox in by_page[number]:
                 _set_text(
                     sheet,
                     replacements[segment.id],
-                    segment.anchor.bbox,
+                    bbox,
                     page_height=height,
                     lines_in_source=segment.text.count("\n") + 1,
                     font=font,

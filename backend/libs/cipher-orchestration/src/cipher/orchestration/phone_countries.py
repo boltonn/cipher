@@ -9,6 +9,7 @@ national digits in two countries) stay apart for an analyst (`same_phone` on the
 
 from collections import defaultdict
 
+from pyselectors.normalize import is_national_phone, national_forms
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,8 +24,6 @@ WHERE s.selector_type = 'PHONE' AND (s.dataset_id = :ds OR s.entity_id IN (
 
 def stated_countries(phones: dict[str, str]) -> dict[str, str]:
     """National phone entity -> the one international phone entity it is written as, from ``{entity_id: value}``."""
-    from pyselectors.normalize import is_national_phone, national_forms
-
     written_as: dict[str, set[str]] = defaultdict(set)
     for entity_id, value in phones.items():
         for form in national_forms(value):

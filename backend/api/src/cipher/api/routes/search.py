@@ -12,7 +12,8 @@ from fastapi import APIRouter, HTTPException, Query
 from loguru import logger
 from setfitcv.api.deps import ImageEmbeddingModelDep
 
-from cipher.api.deps.access import DatasetAccessDep
+from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, match_discoverable
+from cipher.api.deps.connections import Datastores, DatastoresDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     EntityRepositoryDep,
@@ -33,16 +34,19 @@ from cipher.api.services.global_search import run_overview, run_text_search
 from cipher.api.services.search import search_chunks
 from cipher.api.services.search_assist import PASSAGES, assist
 from cipher.api.settings import settings
+from cipher.datastores.base.retrieval import ChunkRetrievalRepository
 from cipher.datastores.postgres.repositories.chunk_retrieval import effective_text_ranker
 from cipher.datastores.registry import Backend
 from cipher.schemas.content.search import (
     ChunkSemanticSearchRequest,
     ChunkTextSearchRequest,
     FiletypeFacet,
+    MentionTypeFacet,
     RetrievalConfigInfo,
     SourceFacets,
     SourceValueCount,
 )
+from cipher.schemas.ingestion.dataset import DiscoverableMatches
 from cipher.schemas.interaction.global_search import OverviewResponse, SearchAssist
 from cipher.schemas.interaction.search_record import (
     PaginatedSearchHistory,
@@ -122,6 +126,21 @@ async def filetype_facets(
 
 
 @router.get(
+    "/mention-type-facets",
+    summary="Entity types (and selector types) written in the text, with how many texts mention each",
+    response_model=list[MentionTypeFacet],
+    response_model_by_alias=True,
+)
+async def mention_type_facets(
+    access: DatasetAccessDep,
+    mentions: MentionRepositoryDep,
+    dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
+) -> list[MentionTypeFacet]:
+    """Choices and counts for the search Entity type filter."""
+    return await mentions.type_facets(dataset_ids=access.scope(dataset_ids))
+
+
+@router.get(
     "/language-facets",
     summary="Detected passage languages, with file counts",
     response_model=list[SourceValueCount],
@@ -150,6 +169,47 @@ async def search_text(params: ChunkTextSearchRequest, access: DatasetAccessDep, 
     """
     params.filters = access.scoped(params.filters)
     return await datastore.search_text(request=params)
+
+
+@router.post(
+    "/text/discoverable",
+    summary="Discoverable datasets you can't open that also match a keyword search (names only)",
+    response_model=DiscoverableMatches,
+    response_model_by_alias=True,
+)
+async def search_text_discoverable(
+    params: ChunkTextSearchRequest,
+    access: DatasetAccessDep,
+    stores: DatastoresDep,
+    datastore: ChunkRetrievalRepositoryDep,
+) -> DiscoverableMatches:
+    """Probe each discoverable dataset outside the reader's access for one keyword match.
+
+    Each probe runs under row-level security scoped to that one dataset (and the same explicit
+    `dataset_ids` filter, which is what Elasticsearch applies), and is reduced here to the dataset's
+    name: no result, count or snippet leaves the server. Called after the results render; it
+    checks every discoverable dataset, however long that takes. Empty for admins, who already see everything.
+    """
+    return await _match_discoverable(params=params, access=access, stores=stores, datastore=datastore)
+
+
+async def _match_discoverable(
+    *,
+    params: ChunkTextSearchRequest,
+    access: DatasetAccess,
+    stores: Datastores,
+    datastore: ChunkRetrievalRepository,
+) -> DiscoverableMatches:
+    if not (params.query.strip() or params.filters.entity_ids or params.filters.mention_values):
+        return DiscoverableMatches()
+
+    async def probe(dataset_id: str) -> bool:
+        one = params.model_copy(
+            update={"page": 1, "limit": 1, "filters": params.filters.model_copy(update={"dataset_ids": [dataset_id]})}
+        )
+        return bool((await datastore.search_text(request=one)).data)
+
+    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
 
 
 @router.post(

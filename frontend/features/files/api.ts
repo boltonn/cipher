@@ -6,8 +6,10 @@ import type {
   FileSummary,
   FileTables,
   FileText,
-  NormalizedBox,
+  PageBlockUpdate,
   PageBlock,
+  PageBlockCreate,
+  PageBlockRemove,
   TextCopies,
   TextCorrectionRequest,
   TextCorrectionSummary,
@@ -54,6 +56,11 @@ export const filesService = {
     });
     return data;
   },
+  /** Toggle one label of yours on the file's content: set it, or clear it when it is already set. */
+  toggleTag: async (id: string, tag: string, type: "positive" | "negative"): Promise<FileRecord> => {
+    const { data } = await apiClient.patch<FileRecord>(`/files/${id}/tag`, { tag, type });
+    return data;
+  },
   browseDataset: async (datasetId: string, params?: FileBrowserRequest): Promise<FileBrowserResponse> => {
     const { data } = await apiClient.get<FileBrowserResponse>(`/datasets/${datasetId}/browse`, {
       params,
@@ -61,8 +68,10 @@ export const filesService = {
     return data;
   },
   /** Files found inside it: an email's attachments, an archive's members (path order). */
-  getChildren: async (id: string): Promise<FileRecord[]> => {
-    const { data } = await apiClient.get<FileRecord[]>(`/files/${id}/children`);
+  getChildren: async (id: string, { attachmentsOnly = false } = {}): Promise<FileRecord[]> => {
+    const { data } = await apiClient.get<FileRecord[]>(`/files/${id}/children`, {
+      params: attachmentsOnly ? { attachmentsOnly } : undefined,
+    });
     return data;
   },
   getFileUrl: (id: string) => `${baseURL}/files/${id}/view`,
@@ -81,8 +90,18 @@ export const filesService = {
     return data;
   },
   /** Move or resize OCR block `index` of the file's `layout`, on every copy of the file. */
-  correctBlockBox: async (id: string, index: number, box: NormalizedBox): Promise<PageBlock> => {
-    const { data } = await apiClient.put<PageBlock>(`/files/${id}/text/blocks/${index}`, { box });
+  addTextBlock: async (id: string, body: PageBlockCreate): Promise<TextCorrectionSummary> => {
+    const { data } = await apiClient.post<TextCorrectionSummary>(`/files/${id}/text/blocks`, body);
+    return data;
+  },
+
+  removeTextBlock: async (id: string, index: number, params: PageBlockRemove): Promise<TextCorrectionSummary> => {
+    const { data } = await apiClient.delete<TextCorrectionSummary>(`/files/${id}/text/blocks/${index}`, { params });
+    return data;
+  },
+
+  correctBlock: async (id: string, index: number, update: PageBlockUpdate): Promise<PageBlock> => {
+    const { data } = await apiClient.put<PageBlock>(`/files/${id}/text/blocks/${index}`, update);
     return data;
   },
   // A 404 here just means "not extracted yet, or nothing tabular in this file" -- not an error worth toasting.
@@ -101,6 +120,20 @@ export function useSetFileTags(fileId: string) {
     mutationFn: (tags: string[]) => filesService.setTags(fileId, tags),
     onSuccess: (file) => queryClient.setQueryData(["files", fileId], file),
     onError: (error) => toast.error(isAxiosError(error) ? humanErrorMessage(error) : "Couldn't save the tags"),
+  });
+}
+
+/** Confirm a predicted tag (`positive`), reject it (`negative`), or clear a "not" (`null`). */
+export function useLabelFileTag(fileId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ tag, label }: { tag: string; label: "positive" | "negative" | null }) =>
+      filesService.toggleTag(fileId, tag, label ?? "negative"),
+    onSuccess: (file) => {
+      queryClient.setQueryData(["files", fileId], file);
+      void queryClient.invalidateQueries({ queryKey: ["images"] });
+    },
+    onError: (error) => toast.error(isAxiosError(error) ? humanErrorMessage(error) : "Couldn't save the tag"),
   });
 }
 
@@ -171,16 +204,47 @@ export function useCorrectFileText(fileId: string) {
       if (body.dryRun) return;
       qc.invalidateQueries({ queryKey: ["files"] });
       qc.invalidateQueries({ queryKey: ["mentions"] });
+      qc.invalidateQueries({ queryKey: ["search"] });
     },
   });
 }
 
-/** Correct where an OCR block sits; refreshes the file's text and its English version (drawn in the new place). */
-export function useCorrectBlockBox(fileId: string) {
+/** After a saved block change: the file's text and mentions, and its English (drawn from the blocks). */
+function useRefreshCorrectedText(fileId: string) {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: ["files"] });
+    qc.invalidateQueries({ queryKey: ["mentions"] });
+    qc.invalidateQueries({ queryKey: ["translations", "file-preview", fileId] });
+    qc.invalidateQueries({ queryKey: ["search"] });
+  };
+}
+
+/** Add a block of text OCR missed (a drawn box and its text); a dry run only reports. */
+export function useAddTextBlock(fileId: string) {
+  const refresh = useRefreshCorrectedText(fileId);
+  return useMutation({
+    mutationFn: (body: PageBlockCreate) => filesService.addTextBlock(fileId, body),
+    onSuccess: (_, body) => !body.dryRun && refresh(),
+  });
+}
+
+/** Remove an OCR block that isn't text, box and text; a dry run only reports. */
+export function useRemoveTextBlock(fileId: string) {
+  const refresh = useRefreshCorrectedText(fileId);
+  return useMutation({
+    mutationFn: ({ index, ...params }: PageBlockRemove & { index: number }) =>
+      filesService.removeTextBlock(fileId, index, params),
+    onSuccess: (_, body) => !body.dryRun && refresh(),
+  });
+}
+
+/** Correct where an OCR block sits or its label; refreshes the file's text and its English version. */
+export function useCorrectBlock(fileId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ index, box }: { index: number; box: NormalizedBox }) =>
-      filesService.correctBlockBox(fileId, index, box),
+    mutationFn: ({ index, ...update }: { index: number } & PageBlockUpdate) =>
+      filesService.correctBlock(fileId, index, update),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["files", fileId] });
       qc.invalidateQueries({ queryKey: ["translations", "file-preview", fileId] });

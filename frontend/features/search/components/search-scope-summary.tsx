@@ -3,6 +3,8 @@
 import { languageName } from "@/lib/languages";
 import { format } from "date-fns";
 import { Fragment } from "react";
+import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import type { EntityType, SelectorType } from "@/features/entities/types";
 import { filetypeGroupLabel, filetypeLabel } from "@/features/files/lib/filetype-tree";
 import { isSearchFiletypeGroup } from "../types";
 import type { FoundIn, SearchFilters, SearchMode } from "../types";
@@ -27,6 +29,54 @@ const FOUND_IN_PHRASES: Record<FoundIn, string> = {
 const day = (iso: string) => format(new Date(iso), "MMM d, yyyy");
 const entity = (id: string): Part => ({ kind: "entity", id });
 const annotation = (text: string): Part => ({ kind: "annotation", text });
+
+/** The Mentions picks: "with a passage that mentions A and B", "mentioning A or “x”", "not mentioning C". */
+function mentionClauses(filters: SearchFilters, place: string | false | undefined): (Clause | null)[] {
+  const { entityIds = [], mentionValues = [], excludeEntityIds = [], excludeMentionValues = [] } = filters;
+  const valuePart = (value: string) => annotation(`“${value}”`);
+  const where = place ? [` ${place}`] : [];
+  const excluded: Clause | null =
+    excludeEntityIds.length || excludeMentionValues.length
+      ? [
+          "not mentioning ",
+          ...listOf<string | { value: string }>(
+            [...excludeEntityIds, ...excludeMentionValues.map((value) => ({ value }))],
+            "or",
+            (item) => (typeof item === "string" ? entity(item) : valuePart(item.value))
+          ),
+        ]
+      : null;
+  if (filters.mentionMatch === "any" && entityIds.length + mentionValues.length > 1) {
+    const picks = [...entityIds, ...mentionValues.map((value) => ({ value }))];
+    return [
+      [
+        "mentioning ",
+        ...listOf<string | { value: string }>(picks, "or", (item) =>
+          typeof item === "string" ? entity(item) : valuePart(item.value)
+        ),
+        ...where,
+      ],
+      excluded,
+    ];
+  }
+  return [
+    entityIds.length ? ["with a passage that mentions ", ...listOf(entityIds, "and", entity)] : null,
+    mentionValues.length ? ["with a mention of ", ...listOf(mentionValues, "and", valuePart), ...where] : null,
+    excluded,
+  ];
+}
+
+/** "mentioning a person or a phone number" -- entity types, and selector types within Selector. */
+function entityTypeClause(filters: SearchFilters): Clause | null {
+  const kinds = [
+    ...(filters.entityTypes ?? []).map((type) =>
+      type === "selector" ? "an identifier" : (ENTITY_TYPE_META[type as EntityType]?.label ?? type).toLowerCase()
+    ),
+    ...(filters.selectorTypes ?? []).map((type) => SELECTOR_TYPE_META[type as SelectorType]?.label ?? type),
+  ];
+  if (!kinds.length) return null;
+  return ["mentioning ", ...listOf(kinds, "or", (kind) => annotation(kind))];
+}
 
 /** `items` as parts separated by " and " / " or ". */
 function listOf<T>(items: T[], joiner: "and" | "or", toPart: (item: T) => Part): Part[] {
@@ -76,7 +126,7 @@ interface SearchScope {
 
 /** What the result list holds: one clause per active filter, in reading order. */
 export function describeSearchScope({ query, searchMode, filters, about }: SearchScope): Clause[] {
-  const { entityIds = [], mentionValues = [], sentFrom = [], sentTo = [] } = filters;
+  const { sentFrom = [], sentTo = [] } = filters;
   const marked = [...(filters.messageStates ?? []), ...(filters.sourceTags ?? [])];
   const notMarked = [...(filters.excludeMessageStates ?? []), ...(filters.excludeSourceTags ?? [])];
   const mentionPlace = filters.mentionProvenance && mentionWhere(filters.mentionProvenance).label.toLowerCase();
@@ -84,16 +134,13 @@ export function describeSearchScope({ query, searchMode, filters, about }: Searc
   const clauses: (Clause | null)[] = [
     query ? ["matching ", { kind: "query", text: `“${query}”` }, ` (${searchMode})`] : null,
     about ? ["about ", annotation(about)] : null,
-    entityIds.length ? ["with a passage that mentions ", ...listOf(entityIds, "and", entity)] : null,
-    mentionValues.length
-      ? [
-          "with a mention of ",
-          ...listOf(mentionValues, "and", (value) => annotation(`“${value}”`)),
-          ...(mentionPlace ? [` ${mentionPlace}`] : []),
-        ]
-      : null,
+    ...mentionClauses(filters, mentionPlace),
+    entityTypeClause(filters),
     sentFrom.length ? ["sent by ", ...listOf(sentFrom, "or", entity)] : null,
     sentTo.length ? ["sent to ", ...listOf(sentTo, "or", entity)] : null,
+    filters.participants?.length ? ["involving ", ...listOf(filters.participants, "and", entity)] : null,
+    filters.excludeSentFrom?.length ? ["not sent by ", ...listOf(filters.excludeSentFrom, "or", entity)] : null,
+    filters.excludeSentTo?.length ? ["not sent to ", ...listOf(filters.excludeSentTo, "or", entity)] : null,
     typeClause(filters, resultNoun(filters)),
     dateClause(filters.dateFrom, filters.dateTo),
     filters.languages?.length ? [`in ${filters.languages.map(languageName).join(" or ")}`] : null,

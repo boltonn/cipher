@@ -19,8 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter
 from typing import TYPE_CHECKING
 
+import numpy as np
 from loguru import logger
-from PIL import Image as PILImage
 from sqlalchemy.ext.asyncio import AsyncSession
 from tqdm import tqdm
 
@@ -39,6 +39,7 @@ from cipher.utils.uri import read_bytes
 
 if TYPE_CHECKING:
     from face.api.deps import AsyncInsightFaceModel
+    from PIL.Image import Image as PILImage
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=10)
 # Images in the face model at once: onnxruntime releases the GIL, so threads overlap one image's CPU work
@@ -61,7 +62,7 @@ async def queue_face_detection_enrichments(
     return count
 
 
-async def _get_or_create_image(image_repo: PostgresImageRepository, file_id: str, sha256: str, img: PILImage.Image):
+async def _get_or_create_image(image_repo: PostgresImageRepository, file_id: str, sha256: str, img: "PILImage"):
     """Fetch this file's Image row (keyed by content hash).
 
     Creates a bare (embedding-less) one if needed. Never writes to an existing row, so
@@ -73,7 +74,7 @@ async def _get_or_create_image(image_repo: PostgresImageRepository, file_id: str
     return await image_repo.upsert_image(ImageCreate(id=sha256, width=img.width, height=img.height), file_id=file_id)
 
 
-def _sync_load_image(uri: str) -> PILImage.Image:
+def _sync_load_image(uri: str) -> "PILImage":
     """CPU worker: fetch and decode an image."""
     from face.utils.detection import open_upright
 
@@ -126,9 +127,7 @@ async def _producer(
         await queue.put((images, items, fetch_failed, len(skipped)))
 
 
-async def _detect(
-    model: "AsyncInsightFaceModel", img: PILImage.Image, *, gate: asyncio.Semaphore
-) -> list[FaceAnnotation]:
+async def _detect(model: "AsyncInsightFaceModel", img: "PILImage", *, gate: asyncio.Semaphore) -> list[FaceAnnotation]:
     async with gate:
         return await model.infer_async(img)
 
@@ -342,7 +341,6 @@ _LANDMARK_KEYS = {"left_eye": "lefteye", "right_eye": "righteye", "nose_tip": "n
 
 def _stored_face_quality(image, bounding_box: dict, landmarks: list[dict], confidence: float | None) -> float:
     """Quality of a stored face from its saved bbox/landmarks (no re-detection)."""
-    import numpy as np
     from face.utils.quality import face_quality
 
     points = {f"{_LANDMARK_KEYS[p['label']]}_x": p["x"] for p in landmarks if p.get("label") in _LANDMARK_KEYS}

@@ -8,7 +8,6 @@ from cipher.schemas.ingestion.file import File
 from cipher.schemas.ingestion.dataset import Dataset
 from cipher.schemas.ingestion.enrichment import Enrichment
 from cipher.schemas.content.image import Image
-from cipher.schemas.content.device import Device
 from cipher.schemas.content.contact import Contact
 from cipher.schemas.identity.person import Person
 from cipher.schemas.identity.face import Face
@@ -30,7 +29,6 @@ __all__ = [
     "Dataset",
     "Enrichment",
     "Image",
-    "Device",
     "Contact",
     "Person",
     "Face",

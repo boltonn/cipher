@@ -19,6 +19,7 @@ datasets (`dataset.is_open`, reference decks) are readable by everyone. Both are
 per process and dropped immediately when changed through the API.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Protocol, Self
 
@@ -28,11 +29,13 @@ from sqlalchemy import select
 from cipher.api.deps.authentication import CurrentUserDep, forget_users, settings
 from cipher.api.deps.connections import Datastores, DatastoresDep, get_session
 from cipher.api.deps.datastores import MentionRepositoryDep, UserRepositoryDep
+from cipher.api.deps.postgres import end_transactions
 from cipher.datastores.base.file import FileRepository
 from cipher.datastores.postgres.scope import Scope, restrict_to
 from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.mention import Mention
+from cipher.schemas.ingestion.dataset import DatasetKind, DiscoverableMatch, DiscoverableMatches
 from cipher.schemas.ingestion.user import User
 from cipher.utils.cache import TTLCache
 
@@ -42,9 +45,8 @@ NO_DATASET = "__no_dataset__"
 
 
 class DatasetScopedModel(Protocol):
-    """A pydantic request/filter model carrying a `dataset_id` filter and a `dataset_ids` scope."""
+    """A pydantic request/filter model carrying a `dataset_ids` scope (some also a single `dataset_id` filter)."""
 
-    dataset_id: str | None
     dataset_ids: list[str] | None
 
     def model_copy(self, *, update: dict) -> Self:
@@ -54,6 +56,7 @@ class DatasetScopedModel(Protocol):
 
 _memberships: TTLCache[str, frozenset[str]] = TTLCache(ttl_seconds=settings.access_cache_seconds)
 _open_datasets: TTLCache[str, frozenset[str]] = TTLCache(ttl_seconds=settings.access_cache_seconds)
+_discoverable: TTLCache[str, dict[str, str]] = TTLCache(ttl_seconds=settings.access_cache_seconds)
 
 
 def invalidate_access(user_id: str | None = None) -> None:
@@ -61,6 +64,7 @@ def invalidate_access(user_id: str | None = None) -> None:
     if user_id is None:
         _memberships.clear()
         _open_datasets.clear()
+        _discoverable.clear()
     else:
         _memberships.pop(user_id)
     forget_users()
@@ -149,12 +153,12 @@ class DatasetAccess:
     def scoped[M: DatasetScopedModel](self, model: M) -> M:
         """A copy of a request/filter model limited to what the user can access.
 
-        Works on any model with an optional `dataset_id` filter and a server-set `dataset_ids`
-        scope (chunk filters, mention search, email counts): a requested dataset must be
-        accessible, and `dataset_ids` becomes the user's datasets (None for an admin).
+        Works on any model with a `dataset_ids` scope, and an optional single `dataset_id` filter (chunk
+        filters, mention search, email counts): a requested dataset must be accessible, and an unset
+        `dataset_ids` becomes the user's datasets (None for an admin).
         """
-        if model.dataset_id:
-            self.require(model.dataset_id)
+        if dataset_id := getattr(model, "dataset_id", None):
+            self.require(dataset_id)
         return model.model_copy(update={"dataset_ids": self.scope(model.dataset_ids)})
 
 
@@ -165,6 +169,58 @@ async def _get_open_dataset_ids(stores: Datastores) -> frozenset[str]:
     async with get_session(stores) as session:
         rows = await session.execute(select(DatasetTable.id).where(DatasetTable.is_open))
         return _open_datasets.set("open", frozenset(rows.scalars()))
+
+
+async def discoverable_datasets(access: DatasetAccess, stores: Datastores) -> dict[str, str]:
+    """Discoverable files datasets this user can't read, by id -> name (none for an admin)."""
+    if access.dataset_ids is None:
+        return {}
+    discoverable = _discoverable.get("discoverable")
+    if discoverable is None:
+        async with get_session(stores) as session:
+            rows = await session.execute(
+                select(DatasetTable.id, DatasetTable.name).where(
+                    DatasetTable.is_discoverable, DatasetTable.kind == DatasetKind.FILES
+                )
+            )
+            discoverable = _discoverable.set("discoverable", {row.id: row.name for row in rows})
+    return {dataset_id: name for dataset_id, name in discoverable.items() if not access.can_read(dataset_id)}
+
+
+async def match_discoverable(
+    *,
+    access: DatasetAccess,
+    stores: Datastores,
+    repositories: tuple[object, ...],
+    probe: Callable[[str], Awaitable[bool]],
+) -> DiscoverableMatches:
+    """Which discoverable datasets the reader can't open have something matching `probe`: names only.
+
+    Each probe runs under row-level security scoped to that one dataset, so it can only see that
+    dataset's rows; what it found never leaves the server, only the dataset's name. Every
+    discoverable dataset is checked, however long that takes. Empty for admins, who see everything.
+
+    Args:
+        access: The reader's access (restored after the probes).
+        stores: Connections, to list discoverable datasets.
+        repositories: The repositories `probe` uses, so each probe starts a fresh transaction.
+        probe: Given one dataset id, whether that dataset has a match (pass the id as an explicit filter too).
+
+    Returns:
+        The matching datasets, by name.
+    """
+    candidates = await discoverable_datasets(access=access, stores=stores)
+    matches: list[DiscoverableMatch] = []
+    try:
+        for dataset_id, name in sorted(candidates.items(), key=lambda item: item[1].lower()):
+            await end_transactions(*repositories)
+            restrict_to(Scope(readable=frozenset({dataset_id}), writable=frozenset()))
+            if await probe(dataset_id):
+                matches.append(DiscoverableMatch(dataset_id=dataset_id, dataset_name=name))
+    finally:
+        await end_transactions(*repositories)
+        access.restrict()
+    return DiscoverableMatches(datasets=matches)
 
 
 async def get_dataset_access(user: CurrentUserDep, users: UserRepositoryDep, stores: DatastoresDep) -> DatasetAccess:

@@ -51,7 +51,7 @@ export interface EmailBase {
   plain?: string | null;
   html?: string | null;
   metadata: EmailMetadata;
-  /** True attachments as the parser found them, not images the body shows; `useEmailAttachments` matches them to stored files. */
+  /** True attachments as the parser found them, not images the body shows; the viewer lists them with `useEmailAttachments` (stored flag) instead. */
   attachments: FileRecord[];
   /** Other email files that are copies of the same message (same meaningful hash), in datasets you can see. */
   copyFileIds?: string[];

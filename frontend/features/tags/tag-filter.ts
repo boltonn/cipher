@@ -1,5 +1,8 @@
 import type { TagFilterState, TagFilterValue } from "./types";
 
+/** The score a model's prediction must reach to count as a predicted tag (the backend's `min_tag_score`). */
+export const DEFAULT_MIN_TAG_SCORE = 0.5;
+
 const FIELDS: Record<TagFilterState, "tags" | "negativeTags"> = {
   positive: "tags",
   negative: "negativeTags",

@@ -31,6 +31,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { entityLabel } from "@/features/entities/lib/entity-label";
+import { RestrictedEvidenceNote } from "@/features/entities/components/restricted-evidence";
 
 const SORTS: { value: RelatedEntitySort; label: string }[] = [
   { value: "weight", label: "Strength" },
@@ -67,7 +68,12 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
     return <Loader2 size={16} className="animate-spin text-muted-foreground" />;
   }
   if (total === 0) {
-    return <p className="text-[11px] italic text-muted-foreground">No relationships recorded yet.</p>;
+    return (
+      <div className="space-y-3">
+        <p className="text-[11px] italic text-muted-foreground">No relationships recorded yet.</p>
+        <RestrictedEvidenceNote entityId={entityId} kind="relationship" />
+      </div>
+    );
   }
 
   return (
@@ -114,6 +120,7 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
           </Button>
         </div>
       )}
+      <RestrictedEvidenceNote entityId={entityId} kind="relationship" />
     </div>
   );
 }

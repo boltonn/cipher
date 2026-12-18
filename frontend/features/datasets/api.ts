@@ -37,8 +37,8 @@ const datasetService = {
 
     return data;
   },
-  getById: async (id: string): Promise<Dataset> => {
-    const { data } = await apiClient.get<Dataset>(`/datasets/${id}`);
+  getById: async (id: string, { quiet = false }: { quiet?: boolean } = {}): Promise<Dataset> => {
+    const { data } = await apiClient.get<Dataset>(`/datasets/${id}`, { suppressErrorToast: quiet });
     return data;
   },
   getStats: async (id: string, params?: DatasetStatsRequest): Promise<DatasetStatsResponse> => {
@@ -105,12 +105,14 @@ export function useDatasetsList(request: DatasetRequest) {
   });
 }
 
-export function useDataset(id: string | undefined) {
+/** A dataset; `quiet` treats a dataset you can't see (403/404) as data to show, not a page error. */
+export function useDataset(id: string | undefined, { quiet = false }: { quiet?: boolean } = {}) {
   return useQuery({
     queryKey: ["datasets", id],
-    queryFn: () => datasetService.getById(id as string),
+    queryFn: () => datasetService.getById(id as string, { quiet }),
     enabled: !!id,
     staleTime: 60_000,
+    ...(quiet && { retry: false }),
   });
 }
 

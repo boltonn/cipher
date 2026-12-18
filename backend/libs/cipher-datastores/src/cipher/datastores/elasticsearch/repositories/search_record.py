@@ -9,9 +9,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.search_record import SearchRecordRepository
+from cipher.datastores.elasticsearch.indices import SEARCH_RECORDS
 from cipher.datastores.elasticsearch.read_model import (
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -20,11 +19,6 @@ from cipher.datastores.elasticsearch.read_model import (
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas.interaction.search_record import PaginatedSearchHistory, SearchRecord
 from elasticsearch import AsyncElasticsearch, NotFoundError
-
-SEARCH_RECORDS = IndexSpec(
-    name="search-records",
-    properties={"filters": NOT_INDEXED, "search": {"properties": {"llm_plan": NOT_INDEXED}}},
-)
 
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:

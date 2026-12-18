@@ -99,7 +99,7 @@ def blocks_to_segments(blocks: list[PageBlock], *, page_sizes: dict[int, tuple[f
 
 
 def _font(size: int):  # noqa: ANN202 -- PIL font
-    from PIL import ImageFont
+    from PIL import ImageFont  # noqa: PLC0415
 
     return ImageFont.truetype(str(FONT_PATH), size) if FONT_PATH.exists() else ImageFont.load_default(size)
 
@@ -139,7 +139,7 @@ def _set(draw, text: str, box: tuple[float, float, float, float]) -> None:  # no
 
 def write_image_overlay(data: bytes, layout: DocumentLayout, replacements: dict[str, str]) -> bytes:
     """The image with each replaced segment whited out and its new text drawn in place, in the same format."""
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw  # noqa: PLC0415
 
     image = Image.open(BytesIO(data))
     image_format = image.format or "PNG"

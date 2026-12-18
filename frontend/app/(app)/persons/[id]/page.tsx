@@ -398,7 +398,6 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
               entityId={id}
               selectors={selectors}
               selectorMentions={selectorsData?.selectorMentions ?? []}
-              showMentionPreviews={false}
             />
             <Pagination
               variant="compact"
@@ -540,6 +539,7 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
                 No connections yet. Link this person to family, associates, or other entities.
               </p>
             )}
+            <RestrictedEvidenceNote entityId={id} kind="relationship" className="mt-3" />
           </Section>
 
           {profile && (

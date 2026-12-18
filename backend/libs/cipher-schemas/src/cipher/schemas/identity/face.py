@@ -298,6 +298,13 @@ class FaceIdKnnSearchRequest(FaceSimilaritySearchParameters):
     face_id: str = Field(description="ID of face to find similar faces for")
 
 
+class FaceDiscoverableRequest(FaceSimilaritySearchParameters):
+    """Which discoverable datasets have a face like the query face: give `face_id` or `embedding`."""
+
+    face_id: str | None = Field(default=None, description="An existing face to compare against")
+    embedding: FaceEmbedding | None = Field(default=None, description="Or a raw embedding, e.g. from /faces/detect")
+
+
 class FaceRepresentativeSuggestions(BaseModel):
     """Verified faces worth adding as a person's reference photos, most typical first."""
 

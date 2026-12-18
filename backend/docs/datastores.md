@@ -95,8 +95,10 @@ Elasticsearch equivalent of a migration). Relational data is handled three ways:
 | `cipher-images`, `cipher-faces`, `cipher-persons`, `cipher-face-matches` | row | embeddings (BBQ) |
 | `cipher-events`, `cipher-locations`, `cipher-tables`, `cipher-tags`, `cipher-users`, `cipher-datasets`, `cipher-search-records`, `cipher-comments` | row | `geo_shape` / `geo_point` on locations |
 
-Every document carries `dataset_ids`, and every Elasticsearch repository applies the caller's datasets as
-a required filter inside the repository. Analyzers are in `elasticsearch/mappings/analyzers.py`.
+Every content document carries the datasets it belongs to, and the client (`ScopedElasticsearch`) limits
+every request of a restricted user to them, whatever the repository asked
+([access-control.md](access-control.md#elasticsearch-and-neo4j-the-same-scope)); repositories add only
+the datasets the user picked. Analyzers are in `elasticsearch/mappings/analyzers.py`.
 
 ### Sync
 
@@ -106,8 +108,9 @@ path can forget. Statement-level triggers (`PARENT_TOUCHES`) also mark a parent 
 rows are deleted or moved (an entity's evidence counts, an event's participants), with `SKIP LOCKED` so
 parallel pipeline workers never wait on each other.
 
-Each index has one `Projection` next to its repository: the only code that shapes its documents. It runs
-in two places:
+Every index's mapping (`IndexSpec`) is in `elasticsearch/indices.py`, so a repository that searches
+another's index imports it from there, not from that repository. Each index has one `Projection` next to
+its repository: the only code that shapes its documents. It runs in two places:
 
 - **`cipher sync-search`** after pipeline steps and as a periodic safety net. Rows changed since the
   index's watermark (kept in its `_meta`, re-read with a two-minute overlap); `--index`, `--dataset-id`,
@@ -115,7 +118,8 @@ in two places:
   automatic when an index holds more documents than Postgres has rows).
 - **After every API write**, when any repository is on Elasticsearch: the request session records the
   tables it touched and the indices fed by them catch up with `refresh=wait_for` before the response, so
-  the next request sees the change. Access grants and revokes go the same way.
+  the next request sees the change. Access grants and revokes go the same way. This runs unrestricted, as
+  the sync does: documents are built from every row, not the writer's view.
 
 Pipeline writes appear after the next `cipher sync-search`. Membership changes made outside the API (an
 entitlement sync) apply after the next sync and the API's membership cache (`ACCESS_CACHE_SECONDS`).

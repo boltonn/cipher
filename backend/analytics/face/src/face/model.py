@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import onnxruntime
 from insightface.app import FaceAnalysis
 from insightface.app.common import Face
 from insightface.utils import face_align
@@ -39,8 +40,6 @@ class InsightFaceModel:
         get_age_and_sex: bool = False,
     ):
         if device == ModelDevice.CUDA:
-            import onnxruntime
-
             # pip-installed nvidia-cudnn-cu12/nvidia-cublas-cu12 wheels aren't on
             # LD_LIBRARY_PATH by default; this loads their .so files directly so
             # the CUDAExecutionProvider can find libcudnn without env-var setup.

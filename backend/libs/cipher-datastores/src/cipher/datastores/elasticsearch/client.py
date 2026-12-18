@@ -7,15 +7,16 @@ from typing import Any
 from loguru import logger
 
 from cipher.datastores.elasticsearch.config import ElasticsearchConfig
+from cipher.datastores.elasticsearch.scope import ScopedElasticsearch
 from elasticsearch import AsyncElasticsearch, AuthenticationException, ConnectionError
 
 
 def get_client(config: ElasticsearchConfig, **kwargs: Any) -> AsyncElasticsearch:
-    """Construct an AsyncElasticsearch client from config."""
+    """An Elasticsearch client from config that limits restricted requests to their datasets (`scope.py`)."""
     ca_certs = config.ca_cert.expanduser().as_posix() if config.ca_cert else None
     if ca_certs:
         kwargs["ca_certs"] = ca_certs
-    return AsyncElasticsearch(
+    return ScopedElasticsearch(
         hosts=f"https://{config.host}:{config.port}/",
         basic_auth=(config.username, config.password),
         verify_certs=ca_certs is not None,

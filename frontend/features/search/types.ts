@@ -47,9 +47,19 @@ export interface SearchFilters {
   mentionValues?: string[];
   /** Where a `mentionValues` hit must be found -- body text vs email headers vs other metadata fields; omit for anywhere. */
   mentionProvenance?: MentionProvenance[];
+  /** `all`: every one of `entityIds` / `mentionValues` (entities in one passage); `any`: a file with any of them. */
+  mentionMatch?: MentionMatch;
+  /** Drop files mentioning any of these entities / values. */
+  excludeEntityIds?: string[];
+  excludeMentionValues?: string[];
   /** Email header filters (entity ids -- a person/org or an address selector); any-of. */
   sentFrom?: string[];
   sentTo?: string[];
+  /** Not sent by / to any of these (the copy shown). */
+  excludeSentFrom?: string[];
+  excludeSentTo?: string[];
+  /** Emails each of these is on, as sender or recipient ("involving A and B"). */
+  participants?: string[];
   /** Picker ISO timestamps; sent as `yyyy-MM-dd` days (inclusive). */
   dateFrom?: string;
   dateTo?: string;
@@ -213,6 +223,15 @@ export interface GroupedFileResult {
 }
 
 /** One filetype within its group and how many files of it there are (`GET /search/filetype-facets`). */
+export type MentionMatch = "all" | "any";
+
+/** An entity type (a selector type within `selector`) written in the text, and how many texts mention one. */
+export interface MentionTypeFacet {
+  entityType: string;
+  selectorType?: string | null;
+  textCount: number;
+}
+
 export interface FiletypeFacet {
   filetypeGroup: string;
   filetype: string;

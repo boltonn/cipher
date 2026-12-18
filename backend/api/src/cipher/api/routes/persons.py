@@ -22,6 +22,7 @@ from cipher.api.deps.postgres import (
 )
 from cipher.api.settings import settings
 from cipher.api.utils import stored_country
+from cipher.orchestration.identity_document_links import birth_date_matches
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.content.image import ImageCreate
 from cipher.schemas.identity.face import (
@@ -423,8 +424,6 @@ async def get_merge_candidates(
     limit: int = 8,
 ) -> list[PersonMergeSuggestion]:
     """People with this one's full date of birth and an agreeing name, then those whose faces look alike."""
-    from cipher.orchestration.identity_document_links import birth_date_matches
-
     person = await datastore.get_person_by_id(person_id=id)
     if person is None:
         raise HTTPException(status_code=404, detail=f"Person not found: {id}")

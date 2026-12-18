@@ -7,6 +7,7 @@ See docs/datastores.md.
 from abc import ABC, abstractmethod
 
 from cipher.schemas.content.email import EmailCountRequest, EmailCounts
+from cipher.schemas.content.search import MentionTypeFacet
 from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.mention import (
     Mention,
@@ -67,6 +68,10 @@ class MentionRepository(ABC):
     @abstractmethod
     async def selector_evidence(self, selector_ids: list[str]) -> list[SelectorEvidence]:
         """Header usage and current owners of each selector."""
+
+    @abstractmethod
+    async def type_facets(self, *, dataset_ids: list[str] | None) -> list[MentionTypeFacet]:
+        """Entity types (and selector types) mentioned in text, with how many texts mention each."""
 
     @abstractmethod
     async def count_emails(self, request: EmailCountRequest) -> EmailCounts:

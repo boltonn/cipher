@@ -97,3 +97,22 @@ async def test_single_upsert_reads_back_through_its_copy(session):
 
     assert stored.file_id == file_id and stored.content == BODY
     assert isinstance(stored.metadata, EmailMetadata) and stored.metadata.title == "Lunch"
+
+
+async def test_reread_of_the_same_words_adds_the_missing_boxes(session):
+    from cipher.datastores.postgres.repositories.extracted_text import PostgresExtractedTextRepository
+    from cipher.schemas._base.detection import BoundingBox
+    from cipher.schemas.content.layout import PageBlock
+
+    file_id = await _email_file(session, dataset_id=await _dataset(session))
+    repo = PostgresExtractedTextRepository(session=session)
+    read = ExtractedTextCreate(file_id=file_id, content=BODY, extractor=TextExtractor.PYOCR)
+    await repo.upsert_many([read])
+    block = PageBlock(page=1, text=BODY, box=BoundingBox(xmin=0.1, ymin=0.1, xmax=0.9, ymax=0.2))
+    await repo.upsert_many([read.model_copy(update={"layout": [block]})])
+    await repo.upsert_many([read])  # a later re-read without boxes keeps them
+
+    layout = (
+        await session.execute(text("SELECT layout FROM extracted_text WHERE id = :id"), {"id": text_id_for(BODY)})
+    ).scalar()
+    assert [item["text"] for item in layout] == [BODY]

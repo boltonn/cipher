@@ -16,6 +16,7 @@ from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotF
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.interaction.tag import (
     BUILT_IN_TAGS,
+    HAS_TEXT_TAG,
     IDENTITY_DOCUMENT_TAG,
     TAG_STEPS,
     TagDefinitionCreate,
@@ -25,8 +26,11 @@ from cipher.schemas.interaction.tag import (
 )
 
 
-def test_identity_document_label_starts_identity_document_reading():
-    assert TAG_STEPS == {(TagTargetType.CONTENT, IDENTITY_DOCUMENT_TAG): EnrichmentType.IDENTITY_DOCUMENT}
+def test_labels_that_start_a_step():
+    assert TAG_STEPS == {
+        (TagTargetType.CONTENT, IDENTITY_DOCUMENT_TAG): EnrichmentType.IDENTITY_DOCUMENT,
+        (TagTargetType.CONTENT, HAS_TEXT_TAG): EnrichmentType.OCR,
+    }
 
 
 def test_built_in_tags_are_described_and_unique():

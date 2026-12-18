@@ -7,8 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset import DatasetRepository
 from cipher.datastores.postgres.tables.dataset import DatasetTable
+from cipher.datastores.postgres.tables.entity import EntityTable
+from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
+from cipher.datastores.postgres.tables.tag import TagTable
 from cipher.datastores.postgres.tables.user import UserDatasetAccessTable, UserTable
 from cipher.datastores.postgres.utils import affected_rows, contains_pattern, engine_of
 from cipher.schemas.ingestion.dataset import (
@@ -27,6 +30,7 @@ from cipher.schemas.ingestion.dataset import (
     PaginatedDatasetsResponse,
     SortOrder,
 )
+from cipher.schemas.interaction.tag import TagTargetType
 
 
 class PostgresDatasetRepository(DatasetRepository):
@@ -54,10 +58,22 @@ class PostgresDatasetRepository(DatasetRepository):
         """Delete a dataset by ID (and from every user's selection). Returns True if deleted, False if not found.
 
         Images (and their faces) are keyed by content, not dataset: the ones no other dataset's file still has
-        are deleted with it.
+        are deleted with it. So are the tags on its content, entities and events that no longer exist anywhere
+        (content another dataset still holds keeps its tags).
         """
         sha256s = select(FileTable.sha256).where(FileTable.dataset_id == dataset_id).distinct()
         image_ids = list((await self.session.execute(sha256s)).scalars())
+        tag_targets = {
+            TagTargetType.CONTENT: image_ids,
+            TagTargetType.ENTITY: list(
+                (
+                    await self.session.execute(select(EntityTable.id).where(EntityTable.dataset_id == dataset_id))
+                ).scalars()
+            ),
+            TagTargetType.EVENT: list(
+                (await self.session.execute(select(EventTable.id).where(EventTable.dataset_id == dataset_id))).scalars()
+            ),
+        }
         await self.session.execute(
             update(UserTable)
             .where(literal(dataset_id) == any_(UserTable.selected_dataset_ids))
@@ -68,8 +84,29 @@ class PostgresDatasetRepository(DatasetRepository):
             still_held = select(FileTable.sha256).where(FileTable.sha256 == ImageTable.id).exists()
             images = await self.session.execute(delete(ImageTable).where(ImageTable.id.in_(image_ids), ~still_held))
             logger.info(f"Deleted {affected_rows(images)} images no other dataset holds")
+        await self._delete_orphan_tags(tag_targets)
         await self.session.commit()
         return affected_rows(result) > 0
+
+    async def _delete_orphan_tags(self, targets: dict[TagTargetType, list[str]]) -> None:
+        """Delete the tags on these targets that no longer exist (content no file holds, deleted entities/events)."""
+        still_there = {
+            TagTargetType.CONTENT: select(FileTable.sha256).where(FileTable.sha256 == TagTable.target_id).exists(),
+            TagTargetType.ENTITY: select(EntityTable.id).where(EntityTable.id == TagTable.target_id).exists(),
+            TagTargetType.EVENT: select(EventTable.id).where(EventTable.id == TagTable.target_id).exists(),
+        }
+        for target_type, target_ids in targets.items():
+            if not target_ids:
+                continue
+            tags = await self.session.execute(
+                delete(TagTable).where(
+                    TagTable.target_type == target_type,
+                    TagTable.target_id.in_(target_ids),
+                    ~still_there[target_type],
+                )
+            )
+            if count := affected_rows(tags):
+                logger.info(f"Deleted {count} tags on {target_type.value} no other dataset holds")
 
     async def add_dataset(self, dataset: DatasetCreate) -> Dataset:
         """Add a new dataset if it doesn't exist, otherwise return the existing dataset."""

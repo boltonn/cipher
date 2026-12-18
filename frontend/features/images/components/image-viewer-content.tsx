@@ -3,7 +3,8 @@
 import { ImageLoading, useImageLoaded } from "@/components/image-loading";
 import { FaceImageWithOverlay, type OverlayBox } from "@/features/faces/components/face-image-overlay";
 import { cn } from "@/lib/utils";
-import { Maximize } from "lucide-react";
+import { Maximize, RotateCcw, RotateCw } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import Image from "next/image";
 import { IMAGE_SIZE, imagesService } from "../api";
 import type { ImagePublic, ImageSimilarityResult } from "../types";
@@ -13,6 +14,8 @@ interface ImageViewerContentProps {
   className?: string;
   /** When set, the photo is rendered with clickable face bounding-box overlays. */
   overlayBoxes?: OverlayBox[];
+  /** Other box layers over the photo (text regions, plates), shown alongside the face boxes. */
+  layers?: ReactNode;
 }
 
 /**
@@ -22,11 +25,15 @@ interface ImageViewerContentProps {
  * pipeline gets the same richer-than-a-bare-`<img>` treatment wherever it's
  * previewed, rather than each caller reimplementing it.
  */
-export function ImageViewerContent({ image, className, overlayBoxes }: ImageViewerContentProps) {
+export function ImageViewerContent({ image, className, overlayBoxes, layers }: ImageViewerContentProps) {
   // A screen-sized JPEG over the grid's (already cached) thumbnail; the original only on "Full resolution".
   const src = imagesService.getImageUrl(image.id, IMAGE_SIZE.viewer);
   const placeholderSrc = imagesService.getImageUrl(image.id, IMAGE_SIZE.thumbnail);
   const { isLoaded, onLoad } = useImageLoaded(src);
+  // How far it is shown turned (view only: the file and its boxes are stored upright); a new image starts upright.
+  const [turned, setTurned] = useState({ imageId: image.id, turn: 0 });
+  const turn = turned.imageId === image.id ? turned.turn : 0;
+  const rotate = (by: number) => setTurned({ imageId: image.id, turn: (turn + by) % 360 });
   const chips = [
     [image.cameraMake, image.cameraModel].filter(Boolean).join(" ") || null,
     image.aperture ? `ƒ/${image.aperture}` : null,
@@ -37,8 +44,16 @@ export function ImageViewerContent({ image, className, overlayBoxes }: ImageView
 
   return (
     <div className={cn("relative flex-1 flex items-center justify-center p-8", className)}>
-      {overlayBoxes ? (
-        <FaceImageWithOverlay src={src} placeholderSrc={placeholderSrc} alt={image.id} boxes={overlayBoxes} />
+      {overlayBoxes || layers || turn ? (
+        <FaceImageWithOverlay
+          src={src}
+          placeholderSrc={placeholderSrc}
+          alt={image.id}
+          boxes={overlayBoxes ?? []}
+          turn={turn}
+        >
+          {layers}
+        </FaceImageWithOverlay>
       ) : (
         <>
           {!isLoaded && (
@@ -58,6 +73,25 @@ export function ImageViewerContent({ image, className, overlayBoxes }: ImageView
           {!isLoaded && <ImageLoading />}
         </>
       )}
+      <div className="absolute left-3 top-3 flex gap-1">
+        {(
+          [
+            { by: 270, label: "Rotate left", icon: <RotateCcw size={12} /> },
+            { by: 90, label: "Rotate right", icon: <RotateCw size={12} /> },
+          ] as const
+        ).map(({ by, label, icon }) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => rotate(by)}
+            aria-label={label}
+            title={`${label} (view only; the file isn't changed)`}
+            className="flex h-6 w-6 items-center justify-center rounded border border-white/20 bg-black/60 text-white/80 backdrop-blur hover:border-white/40 hover:text-white"
+          >
+            {icon}
+          </button>
+        ))}
+      </div>
       <a
         href={imagesService.getImageUrl(image.id)}
         target="_blank"

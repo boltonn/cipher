@@ -12,7 +12,7 @@ mapping tries to solve.
 
 from cipher.datastores.elasticsearch.mappings.analyzers import AnalyzerName, build_analysis
 from cipher.datastores.elasticsearch.mappings.settings import DEFAULT_SETTINGS
-from cipher.schemas.content.message import TEXT_EMBEDDING_DIMENSION
+from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
 
 _PARTICIPANT_PROPERTIES: dict = {
     "properties": {
@@ -29,7 +29,7 @@ _NOT_INDEXED: dict = {"type": "object", "enabled": False}
 
 
 def build_text_chunk_mapping(
-    embedding_size: int = TEXT_EMBEDDING_DIMENSION,
+    embedding_size: int = CHUNK_EMBEDDING_DIMENSION,
     text_analyzer: AnalyzerName = AnalyzerName.ENGLISH,
 ) -> dict:
     """Return the full index body (settings + mappings) for the text_chunks index."""

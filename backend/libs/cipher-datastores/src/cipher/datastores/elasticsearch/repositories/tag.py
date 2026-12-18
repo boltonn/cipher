@@ -11,9 +11,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.tag import TagRepository
+from cipher.datastores.elasticsearch.indices import TAGS
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -27,13 +26,6 @@ from elasticsearch import AsyncElasticsearch
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-TAGS = IndexSpec(
-    name="tags",
-    properties={
-        "score": {"type": "double"},
-        "search": {"properties": {"user_name": KEYWORD, "date_updated_us": {"type": "long"}}},
-    },
-)
 
 _ROWS = """
 SELECT t.*, u.name AS user_name FROM tag t

@@ -1,3 +1,4 @@
+import type { DiscoverableMatches } from "@/features/datasets/types";
 import { apiClient, humanErrorMessage } from "@/lib/api-client";
 import type { PaginatedResponse } from "@/types/common";
 import { isAxiosError } from "axios";
@@ -60,6 +61,10 @@ const mentionsBaseURL = "/mentions";
 export const entitiesService = {
   list: (params: EntitySearchParameters) =>
     apiClient.get<PaginatedEntitiesResponse>(entitiesBaseURL, { params }).then((res) => res.data),
+
+  // GET /entities/discoverable - discoverable datasets you can't open with entities matching this name search
+  listDiscoverable: (params: EntitySearchParameters) =>
+    apiClient.get<DiscoverableMatches>(`${entitiesBaseURL}/discoverable`, { params }).then((res) => res.data),
 
   // GET /entities/search takes plain (snake_case) query params, not a model.
   search: (opts: EntitySearchOptions) =>

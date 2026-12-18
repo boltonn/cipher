@@ -6,11 +6,12 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
-import { filesService, useFile, useCorrectBlockBox, useFileText } from "@/features/files/api";
-import { PageBlockDialog } from "@/features/files/components/page-blocks";
+import { filesService, useFile } from "@/features/files/api";
+import { useTextRegions } from "@/features/files/components/page-blocks";
 import { FileSidePanel } from "@/features/files/components/file-side-panel";
 import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
-import type { FileBrowserItem, PageBlock } from "@/features/files/types";
+import { usePlateRegions } from "@/features/plates/components/plate-regions";
+import type { FileBrowserItem } from "@/features/files/types";
 import { cn } from "@/lib/utils";
 import { useChunkTranslations } from "@/features/translation/api";
 import { TranslatedFilePreview } from "@/features/translation/components/translated-file-preview";
@@ -27,7 +28,6 @@ import {
   Maximize2,
   Minimize2,
   MousePointerClick,
-  ScanText,
   Waypoints,
 } from "lucide-react";
 import { useState } from "react";
@@ -98,12 +98,8 @@ export function PreviewPane({
   const [highlightChunk, setHighlightChunk] = useState(searchMode !== "text");
   const [showMetadata, setShowMetadata] = useState(false);
   const { data: file, isPending } = useFile(fileId ?? undefined);
-  const { data: fileText } = useFileText(fileId ?? undefined);
-  const [showBlocks, setShowBlocks] = useLocalStorageState<boolean>("cipher:search:show-text-regions", false);
-  const [selectedBlock, setSelectedBlock] = useState<PageBlock | null>(null);
-  const [adjustingBlock, setAdjustingBlock] = useState<PageBlock | null>(null);
-  const correctBlockBox = useCorrectBlockBox(fileId ?? "");
-  const blocks = fileText?.layout ?? [];
+  const textRegions = useTextRegions(fileId ?? undefined);
+  const plates = usePlateRegions(file ? { id: file.id, filetypeGroup: file.filetypeGroup } : null);
   const [viewerRef, viewerWidth] = useElementWidth<HTMLDivElement>();
   const sidebarFitsInline = useInlineThumbnailSidebar(viewerWidth);
   const fileUrl = file?.id ? filesService.getFileUrl(file.id) : undefined;
@@ -233,22 +229,15 @@ export function PreviewPane({
             ))}
           </div>
         )}
-        {fileViewMode === "preview" && !inEnglish && !showMetadata && blocks.length > 0 && (
-          <div className="ml-3 flex items-center gap-1 border-l border-border pl-3">
-            <button
-              type="button"
-              onClick={() => setShowBlocks(!showBlocks)}
-              title="Outline the blocks of text OCR read; click one to see or correct it"
-              className={cn(
-                "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
-                showBlocks ? "bg-annotation/15 text-annotation" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <ScanText className="h-3.5 w-3.5 shrink-0" />
-              Text regions
-            </button>
-          </div>
-        )}
+        {fileViewMode === "preview" &&
+          !inEnglish &&
+          !showMetadata &&
+          (textRegions.isAvailable || plates.isAvailable) && (
+            <div className="ml-3 flex items-center gap-1 border-l border-border pl-3">
+              {textRegions.controls}
+              {plates.controls}
+            </div>
+          )}
         {chunk && isOriginalText && !showEntities && (
           <div className="ml-3 flex items-center gap-2 border-l border-border pl-3">
             <Switch id="highlight-chunk" checked={highlightChunk} onCheckedChange={setHighlightChunk} />
@@ -337,41 +326,13 @@ export function PreviewPane({
             isTableLoading={isTableLoading}
             sidebarFitsInline={sidebarFitsInline}
             searchQuery={searchMode === "semantic" ? undefined : (query ?? undefined)}
-            pageBlocks={
-              showBlocks && blocks.length
-                ? {
-                    blocks,
-                    onSelect: setSelectedBlock,
-                    editing: adjustingBlock
-                      ? {
-                          block: adjustingBlock,
-                          isSaving: correctBlockBox.isPending,
-                          onSave: (box) =>
-                            correctBlockBox.mutate(
-                              { index: blocks.indexOf(adjustingBlock), box },
-                              { onSuccess: () => setAdjustingBlock(null) }
-                            ),
-                          onCancel: () => setAdjustingBlock(null),
-                        }
-                      : undefined,
-                  }
-                : undefined
-            }
+            pageBlocks={textRegions.pageBlocks}
+            imageLayers={plates.layer}
           />
         </div>
       )}
-      {fileText && (
-        <PageBlockDialog
-          fileId={fileId}
-          fileText={fileText.text}
-          block={selectedBlock}
-          onClose={() => setSelectedBlock(null)}
-          onAdjustBox={(block) => {
-            setSelectedBlock(null);
-            setAdjustingBlock(block);
-          }}
-        />
-      )}
+      {textRegions.dialogs}
+      {plates.dialogs}
     </div>
   );
 }

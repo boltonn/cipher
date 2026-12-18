@@ -14,6 +14,7 @@ from cipher.api.deps.datastores import EntityRepositoryDep, LocationRepositoryDe
 from cipher.api.deps.postgres import LocationDatastoreDep
 from cipher.api.utils import stored_country
 from cipher.datastores.base.entity import EntityRepository
+from cipher.places import countries
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.location import Country, Location, LocationQuery, LocationSelector, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
@@ -120,8 +121,6 @@ async def get_location_categories(datastore: LocationRepositoryDep) -> list[str]
 @router.get("/countries", summary="Every country, by name", response_model=list[Country])
 async def list_countries() -> list[Country]:
     """The country picker's options: alpha-2 code (what is stored), alpha-3 and name, from the offline gazetteer."""
-    from cipher.places import countries
-
     return [Country(code=p.country_code, code3=p.country_code3, name=p.name) for p in countries() if p.country_code]
 
 

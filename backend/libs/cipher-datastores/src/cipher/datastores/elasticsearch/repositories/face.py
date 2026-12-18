@@ -12,10 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.face import FaceRepository, face_public
+from cipher.datastores.elasticsearch.indices import FACES
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -24,12 +22,10 @@ from cipher.datastores.elasticsearch.read_model import (
     search_page,
     term,
     terms,
-    vector,
 )
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas._base.common import SortOrder, UriResponse
 from cipher.schemas.identity.face import (
-    FACE_EMBEDDING_DIMENSION,
     BaseFaceSearchParameters,
     Face,
     FaceIdKnnSearchRequest,
@@ -41,26 +37,6 @@ from cipher.schemas.identity.face import (
     PaginatedFacesResponse,
 )
 from elasticsearch import AsyncElasticsearch, NotFoundError
-
-FACES = IndexSpec(
-    name="faces",
-    properties={
-        "landmarks": NOT_INDEXED,
-        "pose": NOT_INDEXED,
-        "bounding_box": NOT_INDEXED,
-        "search": {
-            "properties": {
-                "embedding": vector(FACE_EMBEDDING_DIMENSION, similarity="max_inner_product"),
-                "dataset_ids": KEYWORD,
-                "pending_person_ids": KEYWORD,
-                "min_size": {"type": "double"},
-                "listed": NOT_INDEXED,
-                "is_listed": {"type": "boolean"},
-                "uri": NOT_INDEXED,
-            }
-        },
-    },
-)
 
 _ROWS = """
 SELECT f.*, f.embedding::real[] AS embedding_values,

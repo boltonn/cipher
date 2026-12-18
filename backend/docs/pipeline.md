@@ -71,8 +71,10 @@ to switch prerequisites and dependents on and off together.
 ## 3. Estimates
 
 Every command is wrapped in `record_run` (`orchestration/run_recorder.py`), which writes an
-`enrichment_run` row: type, dataset, device, unit (`image`, `text_file`, `llm_file`, …), unit count,
-params, duration, status, progress. From those rows:
+`enrichment_run` row: type, dataset, device, unit (`image`, `file`, `llm_file`, …), unit count,
+params, duration, status, progress. `device` must be what `run_device()` (`schemas/ingestion/estimation.py`)
+expects, or the estimator ignores the run: the `--device` value for embedding, face and plate detection,
+`cuda` for OCR (`cpu` with Indra), and `na` for every other step, LLM steps included. From those rows:
 
 ```
 estimate = fixed_overhead + eligible_units × median(seconds per unit)   (low/high from p25/p75)
@@ -178,7 +180,7 @@ read and the encrypted body becomes a flagged `smime.p7m` child. Microsoft IRM m
 
 | Situation | What to do |
 |---|---|
-| OCR got the text wrong | **Correct the text** (admin, from the file's text view; `PUT /files/{id}/text`). The correction applies to the shared text, so to every copy holding it, in every dataset. Nothing re-runs by default: mentions on untouched text keep their place at new offsets, a mention whose words changed takes the new spelling (losing its entity link if its name key changes), one whose words are gone is deleted, and search chunks keep their ids and embeddings with the new text. A dry run lists all of that and the steps that read the old text; pick any to redo. The text is flagged `is_content_corrected`, so no pipeline re-run overwrites it. Refused while a step that reads the text is running on those files. |
+| OCR got the text wrong | **Correct the text** (admin, from the file's text view; `PUT /files/{id}/text`). The correction applies to the shared text, so to every copy holding it, in every dataset. Mentions on untouched text keep their place at new offsets, a mention whose words changed takes the new spelling (losing its entity link if its name key changes), and one whose words are gone is deleted. A dry run lists all of that and the steps that already read the old text; saving from the app redoes every one of them: search chunks are rebuilt and re-embedded at once, the others (selector, entity and event extraction, summary, language detection, translation) are put back to pending for the next pipeline run, extraction adding mentions only where the text changed and analyst work kept. The API still takes `rerun` (the steps to redo; none if left out). Identity document reading isn't redone: it reads the image, not the text. The text is flagged `is_content_corrected`, so no pipeline re-run overwrites it. Refused while a step that reads the text is running on those files. |
 | A file was typed wrong | admin `PATCH /files/{id}/filetype` with the right registry name; every copy is corrected and the next run of each step re-queues the file if it now fits. |
 | Normalization code changed | `cipher rekey` ([cli.md](cli.md#after-changing-normalization-code-rekey)) |
 | Anything else | the "Redo" table in [running-analytics.md](running-analytics.md#redo-and-maintenance) |

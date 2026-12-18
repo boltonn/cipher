@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from pyselectors import resolve_selector
 from sqlalchemy import and_, bindparam, delete, func, or_, select, text, true, update
 from tqdm import tqdm
 
@@ -279,8 +280,6 @@ async def rekey_selectors(
     session: "AsyncSession", *, dataset_id: str | None = None, dry_run: bool = False
 ) -> dict[str, int]:
     """Re-run pyselectors over each stored selector's raw value; refresh or re-key it."""
-    from pyselectors import resolve_selector
-
     query = select(SelectorTable, EntityTable.source).join(EntityTable, EntityTable.id == SelectorTable.entity_id)
     if dataset_id is not None:
         query = query.where(SelectorTable.dataset_id == dataset_id)

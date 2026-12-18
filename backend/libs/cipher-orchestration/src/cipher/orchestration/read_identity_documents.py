@@ -16,6 +16,7 @@ A document whose number is already a selector reuses that selector's person. Men
 import asyncio
 import base64
 import io
+import itertools
 import tempfile
 import unicodedata
 from dataclasses import dataclass, field
@@ -54,6 +55,8 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.orchestration.content_keys import images_done
 from cipher.orchestration.identity_document_checks import CHECKED_BY, mrz_values
 from cipher.orchestration.identity_document_records import EXTRACTOR, DocumentRecorder
+from cipher.schemas._base.detection import BoundingBox
+from cipher.schemas.content.layout import TextLine
 from cipher.schemas.identity.face import face_annotation_to_face_create
 from cipher.schemas.identity.identity_document import (
     DocumentField,
@@ -152,6 +155,7 @@ class PageReading:
     printed: PrintedFields
     reading: "LlmIdentityDocument | None" = None
     error: str | None = None
+    lines: list[TextLine] = field(default_factory=list)
 
 
 @dataclass
@@ -409,6 +413,7 @@ def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[DocumentFieldN
 def build_document(page: PageReading, *, dataset_id: str, sha256: str, model: str | None) -> IdentityDocumentCreate:
     """The stored row for one page: merged fields plus the MRZ as read, its checks and repairs."""
     values, fields = merge_fields(page)
+    fields = box_fields(fields, lines=page.lines)
     zone, reading = page.zone, page.reading
     document_type = IdentityDocumentType.OTHER
     if reading and reading.document_type != "other":
@@ -459,16 +464,95 @@ def build_document(page: PageReading, *, dataset_id: str, sha256: str, model: st
     )
 
 
-async def _ocr_page(ocr: "IndraOcr", image: "Image") -> tuple[str, str]:
-    """(OCR lines joined, page markdown) for one page image."""
+_UNBOXED = {
+    DocumentFieldName.SURNAME_MRZ,
+    DocumentFieldName.GIVEN_NAMES_MRZ,
+    DocumentFieldName.DOCUMENT_TYPE,
+    DocumentFieldName.NATIVE_SCRIPT,
+    DocumentFieldName.IS_SPECIMEN,
+    DocumentFieldName.DETAILS,
+}
+_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+
+def _key(text: str) -> str:
+    """Letters and digits only, upper case: how a value and a printed line are compared."""
+    return "".join(char for char in text.upper() if char.isalnum())
+
+
+def _printed_forms(value: str) -> list[list[str]]:
+    """The ways a value may be printed, each as the pieces one line must hold; a full ISO date has several."""
+    if len(value) != 10 or value[4] != "-" or value[7] != "-":
+        return [[_key(value)]] if len(_key(value)) >= 4 else []
+    year, month, day = value.split("-")
+    short, month_name = year[2:], _MONTHS[int(month) - 1] if month.isdigit() and 1 <= int(month) <= 12 else None
+    forms = [
+        [day + month + year],
+        [month + day + year],
+        [year + month + day],
+        [day + month + short],
+        [month + day + short],
+    ]
+    if month_name:
+        forms += [[d + month_name, y] for d in dict.fromkeys([day, str(int(day))]) for y in (year, short)]
+    return forms
+
+
+def _same_row(first: BoundingBox, second: BoundingBox) -> bool:
+    """The two boxes overlap by over half the shorter one's height."""
+    overlap = min(first.ymax, second.ymax) - max(first.ymin, second.ymin)
+    return overlap > 0.5 * min(first.ymax - first.ymin, second.ymax - second.ymin)
+
+
+def box_fields(
+    fields: dict[DocumentFieldName, DocumentField], *, lines: list[TextLine]
+) -> dict[DocumentFieldName, DocumentField]:
+    """Each read value boxed on the printed line that holds it (the tightest one; MRZ lines skipped).
+
+    OCR splits a widely spaced value ("07 MAR   1981") into pieces, so two neighbours on one row count as a line
+    too. Values too short to place for certain (sex, three-letter codes) and the MRZ's own fields stay unboxed.
+    """
+    single = [line for line in lines if "<" not in line.text]
+    pairs = [
+        TextLine(
+            text=f"{first.text} {second.text}",
+            box=BoundingBox(
+                xmin=min(first.box.xmin, second.box.xmin),
+                ymin=min(first.box.ymin, second.box.ymin),
+                xmax=max(first.box.xmax, second.box.xmax),
+                ymax=max(first.box.ymax, second.box.ymax),
+            ),
+        )
+        for first, second in itertools.pairwise(single)
+        if _same_row(first.box, second.box)
+    ]
+    printed = [(line, _key(line.text)) for line in [*single, *pairs]]
+    boxed = dict(fields)
+    for name, document_field in fields.items():
+        if name in _UNBOXED or not document_field.value:
+            continue
+        holding = [
+            (len(key), line)
+            for line, key in printed
+            for form in _printed_forms(document_field.value)
+            if all(piece in key for piece in form)
+        ]
+        if holding:
+            line = min(holding, key=lambda pair: pair[0])[1]
+            boxed[name] = document_field.model_copy(update={"box": line.box})
+    return boxed
+
+
+async def _ocr_page(ocr: "IndraOcr", image: "Image") -> tuple[str, str, list[TextLine]]:
+    """(OCR lines joined, page markdown, the lines with their boxes) for one page image."""
     with tempfile.NamedTemporaryFile(suffix=".png") as handle:
         image.save(handle.name)
         response = await ocr.ocr(Path(handle.name), OcrRequest())
     page = response.pages[0] if response.pages else None
     if page is None:
-        return "", ""
-    lines = "\n".join(line.text for block in page.blocks for line in block.lines)
-    return lines, unescape(page.markdown)
+        return "", "", []
+    lines = [line for block in page.blocks for line in block.lines]
+    return "\n".join(line.text for line in lines), unescape(page.markdown), lines
 
 
 async def read_file(
@@ -497,13 +581,15 @@ async def read_file(
     )
     result = FileReading()
     for number, image in pages[: 1 if not is_pdf else max_pages]:
-        line_text, markdown = await _ocr_page(ocr, image)
+        line_text, markdown, ocr_lines = await _ocr_page(ocr, image)
         zones = find(line_text) or find(markdown) or (find(stored_text) if len(pages) == 1 else [])
         zone = zones[0] if zones else None
         if is_pdf and zone is None and not looks_like_document(markdown):
             continue
         lines = line_text.splitlines() if line_text else [c for row in markdown.splitlines() for c in row.split("|")]
-        page = PageReading(page_number=number, ocr_text=markdown, zone=zone, printed=read_printed(lines))
+        page = PageReading(
+            page_number=number, ocr_text=markdown, zone=zone, printed=read_printed(lines), lines=ocr_lines
+        )
         async with llm_slots:
             try:
                 page.reading = await runner.read_identity_document(
@@ -669,7 +755,7 @@ async def find_missing_portraits(session: "AsyncSession", *, model: "AsyncInsigh
     )
     faces = PostgresFaceRepository(session=session)
     found = 0
-    from face.utils.detection import open_upright
+    from face.utils.detection import open_upright  # noqa: PLC0415
 
     for sha256, uri in rows.all():
         image = await asyncio.to_thread(lambda uri=uri: open_upright(read_bytes(uri)))

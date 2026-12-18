@@ -5,10 +5,15 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
+from PIL import Image, ImageOps
 
+from cipher.places import country_code
 from cipher.utils.uri import file_size, iter_range, presigned_url, read_bytes
 
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
+
+# Dataset content is served only after an access check, so no shared cache (proxy, CDN) may keep it: `private` only.
+PRIVATE_IMMUTABLE = "private, max-age=31536000, immutable"
 
 
 def stored_country(value: str | None) -> str | None:
@@ -17,8 +22,6 @@ def stored_country(value: str | None) -> str | None:
     Raises:
         HTTPException: 422 when `value` names no one country.
     """
-    from cipher.places import country_code
-
     if value is None or not value.strip():
         return None
     if code := country_code(value):
@@ -40,10 +43,8 @@ def resized_image_response(data: bytes, *, max_side: int, cache_control: str) ->
     Raises:
         HTTPException: 415 when the bytes are not an image Pillow can read (HEIC/HEIF included).
     """
-    from PIL import Image, ImageOps
-
     try:
-        from pillow_heif import register_heif_opener
+        from pillow_heif import register_heif_opener  # noqa: PLC0415
 
         register_heif_opener()
     except ImportError:  # pragma: no cover - HEIC just won't decode

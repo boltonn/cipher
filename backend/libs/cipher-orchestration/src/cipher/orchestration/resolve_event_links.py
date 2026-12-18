@@ -20,6 +20,7 @@ second run is a no-op. `reset-events` clears everything `extract-events` created
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from pyselectors import resolve_cell
 
 from cipher.datastores.postgres.repositories import (
     PostgresEntityRepository,
@@ -38,8 +39,6 @@ _ACTOR_TYPES = (EntityType.PERSON, EntityType.ORGANIZATION)
 
 def _normalize_email(value: str) -> str | None:
     """Normalized address when the whole of `value` is a valid email, else None."""
-    from pyselectors import resolve_cell
-
     span = resolve_cell(value, SelectorType.EMAIL)
     return span.normalized_value if span else None
 

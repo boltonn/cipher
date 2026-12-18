@@ -41,21 +41,31 @@ def _die_with_parent() -> None:
 def _start_worker(model_dir: str | None) -> None:
     global _converter
     _die_with_parent()
-    import cv2
+    import cv2  # noqa: PLC0415
     import indra_ocr
 
     cv2.setNumThreads(1)
     _converter = indra_ocr.load(model_dir, threads=1, mode="ocr")
 
 
-def _box(bbox: list[float], width: int, height: int) -> dict[str, float]:
-    x0, y0, x1, y1 = bbox
-    return {
-        "xmin": min(max(x0 / width, 0.0), 1.0),
-        "ymin": min(max(y0 / height, 0.0), 1.0),
-        "xmax": min(max(x1 / width, 0.0), 1.0),
-        "ymax": min(max(y1 / height, 0.0), 1.0),
-    }
+def _box(bbox: list[float], width: int, height: int, rotation: int = 0) -> dict[str, float]:
+    """`bbox` (pixels on the page as read) normalized to the page as stored.
+
+    Indra reads a sideways page turned `rotation` degrees clockwise, and its boxes are on that upright page
+    (`width` x `height` are the stored page's); they are turned back so they land where the page is shown.
+    """
+    upright_width, upright_height = (height, width) if rotation % 180 else (width, height)
+    x0, y0, x1, y1 = (
+        min(max(value / side, 0.0), 1.0)
+        for value, side in zip(bbox, (upright_width, upright_height, upright_width, upright_height), strict=True)
+    )
+    if rotation == 90:
+        x0, y0, x1, y1 = y0, 1 - x1, y1, 1 - x0
+    elif rotation == 180:
+        x0, y0, x1, y1 = 1 - x1, 1 - y1, 1 - x0, 1 - y0
+    elif rotation == 270:
+        x0, y0, x1, y1 = 1 - y1, x0, 1 - y0, x1
+    return {"xmin": x0, "ymin": y0, "xmax": x1, "ymax": y1}
 
 
 def _inside(line_box: list[float], block_box: list[float]) -> bool:
@@ -66,14 +76,15 @@ def _inside(line_box: list[float], block_box: list[float]) -> bool:
 def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[dict]]:
     """Markdown of one page and its text blocks with their lines (boxes normalized), read in this worker.
 
-    Blocks are left out when the page was turned to be read: their boxes are on the turned page.
+    A page Indra turned to read has its boxes turned back onto the page as stored; a page set in vertical
+    columns (read in a turned frame) is left without blocks.
     """
     _, image = next(render_pages(Path(path), pages=[page_number], max_side=max_side))
     assert _converter is not None, "worker not started (_start_worker)"
     page = _converter.ocr(np.asarray(image.convert("L")))
     markdown = page.markdown if page.markdown is not None else page.text
     width, height = image.size
-    if page.rotation or page.vertical:
+    if page.vertical:
         return markdown, []
     blocks = []
     for block in page.blocks:
@@ -81,7 +92,7 @@ def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[di
         if not text or block["label"] == "Picture":
             continue
         lines = [
-            {"text": line.text, "box": _box(line.box, width, height)}
+            {"text": line.text, "box": _box(line.box, width, height, page.rotation)}
             for line in page.lines
             if line.text.strip() and _inside(line.box, block["bbox"])
         ]
@@ -90,7 +101,7 @@ def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[di
                 "page": page_number,
                 "label": block["label"],
                 "text": text,
-                "box": _box(block["bbox"], width, height),
+                "box": _box(block["bbox"], width, height, page.rotation),
                 "lines": lines,
             }
         )

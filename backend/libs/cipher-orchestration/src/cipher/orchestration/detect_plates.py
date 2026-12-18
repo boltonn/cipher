@@ -11,7 +11,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 from loguru import logger
-from PIL import Image as PILImage
+from pyselectors import normalize_selector
 from sqlalchemy import exists, select
 from tqdm import tqdm
 
@@ -65,7 +65,7 @@ async def _already_read(session: "AsyncSession", *, dataset_id: str, image_id: s
                 exists().where(
                     MentionTable.dataset_ids.contains([dataset_id]),
                     MentionTable.mentioned_id == image_id,
-                    MentionTable.extractor == EXTRACTOR,
+                    MentionTable.selector_type == SelectorType.LICENSE_PLATE,
                 )
             )
         )
@@ -82,7 +82,7 @@ async def detect_plates(
     min_image_side: int = DEFAULT_MIN_IMAGE_SIDE,
 ) -> int:
     """Read plates in pending image files; returns files processed. `limit` stops after that many (a sample)."""
-    from pyselectors import normalize_selector
+    from PIL import Image as PILImage, ImageOps
 
     enrichments = PostgresEnrichmentRepository(session=session)
     images = PostgresImageRepository(session=session)
@@ -117,7 +117,8 @@ async def detect_plates(
             for item in batch:
                 resource = item.resource
                 try:
-                    photo = PILImage.open(BytesIO(read_bytes(resource["uri"]))).convert("RGB")
+                    # Upright as the viewer shows it, so the plate boxes land where face boxes do.
+                    photo = ImageOps.exif_transpose(PILImage.open(BytesIO(read_bytes(resource["uri"])))).convert("RGB")
                     if is_below_min_side(photo, min_image_side):
                         skipped.append(item.enrichment.id)
                         continue

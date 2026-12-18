@@ -37,19 +37,24 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
   // Clamp as a derived value instead of correcting state in an effect --
   // `items` can shrink/grow (add/delete example) out from under a stale index.
   const safeIndex = items.length > 0 ? Math.min(selectedIndex, items.length - 1) : 0;
+  const isSuggestedSelected = safeIndex >= faces.length;
+  // Arrows stay within the selected group: reference photos never step into suggestions (or back).
+  const groupStart = isSuggestedSelected ? faces.length : 0;
+  const groupSize = isSuggestedSelected ? suggested.length : faces.length;
+  const step = (delta: number) =>
+    setSelectedIndex(groupStart + ((safeIndex - groupStart + delta + groupSize) % groupSize));
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (items.length <= 1) return;
-      if (e.key === "ArrowRight") setSelectedIndex((i) => (i + 1) % items.length);
-      if (e.key === "ArrowLeft") setSelectedIndex((i) => (i - 1 + items.length) % items.length);
+      if (groupSize <= 1) return;
+      if (e.key === "ArrowRight") setSelectedIndex(groupStart + ((safeIndex - groupStart + 1) % groupSize));
+      if (e.key === "ArrowLeft") setSelectedIndex(groupStart + ((safeIndex - groupStart - 1 + groupSize) % groupSize));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [items.length]);
+  }, [groupStart, groupSize, safeIndex]);
 
   const selected = items[safeIndex] as FacePublic | undefined;
-  const isSuggestedSelected = safeIndex >= faces.length;
   const isSuggestedPrimary = !!selected && selected.id === suggestedPrimaryId;
   const atCap = faces.length >= MAX_EXAMPLES;
 
@@ -133,7 +138,11 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
       {/* Big preview -- fixed size regardless of which face is selected;
           the face crop covers it (any mismatch trims the padding) */}
       <div
-        className={cn("relative rounded-xl overflow-hidden group/hero shrink-0", selected ? "bg-black" : "bg-muted/40")}
+        className={cn(
+          "relative rounded-xl overflow-hidden group/hero shrink-0",
+          selected ? "bg-black" : "bg-muted/40",
+          selected && isSuggestedSelected && "border-2 border-dashed border-annotation"
+        )}
         style={{ height: HERO_HEIGHT, width: HERO_WIDTH }}
       >
         {selected ? (
@@ -163,8 +172,8 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setSelectedIndex((i) => (i - 1 + items.length) % items.length)}
-                disabled={items.length <= 1}
+                onClick={() => step(-1)}
+                disabled={groupSize <= 1}
                 className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-annotation/20 hover:text-annotation hover:border-annotation/50"
               >
                 <ChevronLeft className="h-5 w-5" strokeWidth={1.5} />
@@ -172,8 +181,8 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setSelectedIndex((i) => (i + 1) % items.length)}
-                disabled={items.length <= 1}
+                onClick={() => step(1)}
+                disabled={groupSize <= 1}
                 className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-annotation/20 hover:text-annotation hover:border-annotation/50"
               >
                 <ChevronRight className="h-5 w-5" strokeWidth={1.5} />
@@ -222,8 +231,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
                 <Tooltip delayDuration={200}>
                   <TooltipTrigger asChild>
                     <Button
-                      size="icon"
-                      aria-label="Add as reference photo"
+                      size="sm"
                       onClick={() =>
                         setRepresentative.mutate({
                           id: selected.id,
@@ -231,9 +239,10 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
                         })
                       }
                       disabled={setRepresentative.isPending || atCap}
-                      className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-black/60 border border-annotation/50 text-annotation hover:bg-annotation/20"
+                      className="absolute top-2.5 right-2.5 h-7 gap-1 rounded-full bg-black/60 border border-annotation/50 px-2.5 text-[11px] text-annotation hover:bg-annotation/20"
                     >
-                      <Plus size={13} />
+                      <Plus size={12} />
+                      Add
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="text-[11px]">
@@ -258,7 +267,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="text-[11px]">
-                    Remove exemplar
+                    Remove reference photo
                   </TooltipContent>
                 </Tooltip>
               )}

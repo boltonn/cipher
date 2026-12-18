@@ -17,6 +17,7 @@ import functools
 import regex
 
 from cipher.schemas.graph.ontology import SelectorType
+from pyselectors.normalize import region_for
 from pyselectors.packs.loader import load_pack
 from pyselectors.packs.registry import ENABLED_TYPES
 
@@ -40,7 +41,6 @@ class ContextScorer:
     __slots__ = ("_lang", "_by_type")
 
     def __init__(self, lang: str | None):
-        from pyselectors.normalize import region_for
 
         self._lang = (lang or "").lower()[:2]
         country = region_for(language=self._lang or None, region=None)

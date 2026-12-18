@@ -60,8 +60,6 @@ def _build_chunk_filters(filters: ChunkFilters) -> list[dict]:
     A chunk is shared by every copy of its text, so `dataset_ids`, `filetype_groups`, `filetypes` and `tags`
     hold every copy's values (that one copy holds all requested labels is checked by the caller).
     """
-    if filters.dataset_id is not None:
-        clauses.append({"term": {"dataset_ids": filters.dataset_id}})
     if filters.dataset_ids is not None:
         clauses.append({"terms": {"dataset_ids": filters.dataset_ids}})
     if filters.tags:

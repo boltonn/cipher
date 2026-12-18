@@ -60,7 +60,7 @@ async def info() -> ServiceInfo:
 @app.post("/extract", response_model_exclude_none=True)
 async def extract(file: UploadFile, options: Annotated[ExtractRequest, Depends()]) -> ExtractResponse:
     """Extract text, tables, and structure from an uploaded document."""
-    from kreuzberg import OcrConfig, extract_bytes
+    from kreuzberg import OcrConfig, extract_bytes  # noqa: PLC0415
 
     from pyxberg.config import extraction_config
 

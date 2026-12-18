@@ -11,10 +11,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.graph import GraphRepository
+from cipher.datastores.elasticsearch.indices import RELATIONSHIPS
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -37,18 +35,6 @@ from elasticsearch import AsyncElasticsearch
 
 _TRAVERSAL = "graph traversal walks edges hop by hop; put `graph` on neo4j or postgres"
 
-RELATIONSHIPS = IndexSpec(
-    name="relationships",
-    properties={
-        "src_entity_id": KEYWORD,
-        "dst_entity_id": KEYWORD,
-        "relationship_type": KEYWORD,
-        "weight": {"type": "float"},
-        "attributes": NOT_INDEXED,
-        "search": {"properties": {"endpoints": KEYWORD}},
-    },
-)
-
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
     rows = (
@@ -57,7 +43,14 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
     docs = []
     for row in rows:
         edge = EntityRelationship.model_validate(dict(row))
-        docs.append((edge.id, document(edge, endpoints=[edge.src_entity_id, edge.dst_entity_id])))
+        docs.append(
+            (
+                edge.id,
+                document(
+                    edge, endpoints=[edge.src_entity_id, edge.dst_entity_id], dataset_ids=list(row["dataset_ids"])
+                ),
+            )
+        )
     return docs
 
 

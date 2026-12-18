@@ -32,7 +32,8 @@ from typing import TYPE_CHECKING, Protocol
 
 from loguru import logger
 from pyselectors import extract_selectors
-from pyselectors.domains import email_containing, web_host_containing
+from pyselectors.domains import web_host_containing
+from pyselectors.extract import email_containing
 from sqlalchemy import select
 from tqdm import tqdm
 

@@ -4,8 +4,10 @@ The app is a set of viewers, each shaped to one workflow: read a file in its own
 models found on the data itself, and move between files, entities, places, dates and the graph. This doc
 is the map; the data behind each viewer is in the doc it links to.
 
-**Conventions every viewer follows:** model output (proposals, scores, detections) is drawn in the
-**amber** annotation colour and reviewed in place; search marks are cyan. Review happens on the data
+**Conventions every viewer follows:** a dialog about a box opens beside it (`besideBox`), never over it, and leaves the page undimmed. model output (proposals, scores, detections) is drawn in the
+**amber** annotation colour and reviewed in place (a box an analyst drew or relabelled turns indigo; every
+box layer -- faces, text regions, plates, identity-document fields -- is the one `BoxLayer`, with its label
+changed from the same menu); search marks are cyan. Review happens on the data
 (the text, the table, the image), never in a generic admin table. Filters commit on Enter. Lists offer
 both pagination and infinite scroll. The selected datasets are shared across Entities, Events, Search
 and Graph.
@@ -16,10 +18,11 @@ and Graph.
 
 | Viewer | Where | Shows |
 |---|---|---|
-| **File viewer** | dialog from any list, `/files/{id}` | the file in its own format, chosen by `filetype` in `features/files/components/file-viewer-content.tsx`: PDF (pages, thumbnails, search hits), DOCX, PPTX, XLSX, csv/tsv (`TabularViewer`), code and text (Shiki), email (below), image (with face boxes; HEIC via the server's preview). Anything else, or over the preview cap (50 MB; 10 MB for text and code), offers a download. |
-| **Text regions** | search preview → Preview + Original → Text regions | the blocks OCR read (Indra), outlined on the PDF page or image; click one to see its text, admins correct it or move / resize its box in place ([translation.md](translation.md)). |
+| **File viewer** | dialog from any list, `/files/{id}` | the file in its own format, chosen by `filetype` in `features/files/components/file-viewer-content.tsx`: PDF (pages, thumbnails, search hits), DOCX, PPTX, XLSX, csv/tsv (`TabularViewer`), code and text (Shiki), email (below), image (with its **boxes**: faces, text regions and plates together; **Rotate left / right** turns the view, boxes included, without changing the file, and boxes can still be drawn and moved on a turned image; HEIC via the server's preview). Anything else, or over the preview cap (50 MB; 10 MB for text and code), offers a download. |
+| **Text regions** | any OCR'd file's View: `/files/{id}`, every file preview, and the search preview (Preview + Original) | the blocks OCR read (Indra), outlined on the PDF page or image; click one to see its text, admins correct it, change its label (text, section header, table …), move / resize its box, correct its text (a box OCR left out of the file's text -- a page header or footer -- gets its own text fixed, the file's text unchanged), remove it (**Not text**), or **Draw box** around text OCR missed ([translation.md](translation.md)). Shown whenever OCR read the file, even with no blocks left. |
+| **License plates** | the View of a photo `detect-plates` read plates on (same places; hidden on photos with none) | the plates, boxed on the photo (a suggestion ends in `?`); click one to correct or **Confirm** its text (links it to its plate), **Adjust box**, or **Not a plate**; **Draw plate** around one it missed on that photo. |
 | **Text view** | `/files/{id}` → Text | the extracted text with mention chips: draw, relabel and delete mentions and relation labels ([entities.md](entities.md) §2). Admins can **Correct text** on OCR'd pages ([pipeline.md](pipeline.md) §6). |
-| **Side panel** | `/files/{id}` | details (metadata, tags, the archive or email it was found in), text, comments |
+| **Side panel** | `/files/{id}` | details (metadata, tags, the archive or email it was found in), text, comments. Tags shows the confirmed tags, a model's **predicted** tags at or over 50% (amber, dashed, with the score) to confirm or reject, and "Not …" labels to clear; the image card's tag popover is the same editor. |
 | **File tree** | `/datasets/{id}` | folders built from `path`, so an unpacked archive opens like a folder |
 
 ## 2. Email
@@ -72,6 +75,7 @@ sample, so feedback is instant.
 | Viewer | Shows |
 |---|---|
 | `/images` | one tile per image content; CLIP text search, filters on tags / predicted tags / negative tags; **Annotate** mode labels a selection, which trains the tag heads |
+| identity document review (dialog from the queue, a person's page or a file's side panel) | the page with each field boxed where it is printed (the reader's boxes amber), the fields beside it; **Draw box** then pick the field it is (e.g. a date of birth the reader missed), or click a box to move it to another field or remove it; rotates server-side so boxes stay on their values |
 | `/faces` | faces by quality; triage (assign to a person, **not a face**, bulk select), upload a face to search |
 | `/persons`, `/persons/{id}` | people from faces and identification; the person page is the full entity dossier plus faces and merge candidates |
 

@@ -16,14 +16,15 @@ import { useCreateDeck, useDataset, useDatasetsList } from "@/features/datasets/
 import { useAttachEntities, useDetachEntity } from "@/features/entities/hooks/use-entities";
 import { useIsAdmin, useMyDatasetIds } from "@/features/users/hooks/use-me";
 import { cn } from "@/lib/utils";
-import { Database, Layers, Plus, X } from "lucide-react";
+import { Database, Layers, Lock, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
 /**
  * Which datasets and decks an entity belongs to (a member of any one can see it), with
- * "Add to deck" and removal for the ones you're a member of.
+ * "Add to deck" and removal for the ones you're a member of. The entity is one shared record,
+ * so its datasets are listed even when you can't open them.
  */
 export function EntityDatasets({
   entityId,
@@ -40,7 +41,17 @@ export function EntityDatasets({
 
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
-      <span className="mr-1 text-xs text-muted-foreground">Datasets:</span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="mr-1 text-xs text-muted-foreground underline decoration-dotted underline-offset-2">
+            Datasets:
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-xs">
+          Anyone with access to at least one of these datasets sees this entity. Evidence from a dataset you can&apos;t
+          access (documents, faces, events, sources) shows as restricted.
+        </TooltipContent>
+      </Tooltip>
       {datasetIds.map((datasetId) => (
         <DatasetChip
           key={datasetId}
@@ -50,19 +61,37 @@ export function EntityDatasets({
         />
       ))}
       <AddToDeck entityIds={[entityId]} exclude={datasetIds} />
-      {datasetIds.length > 1 && (
-        <span className="ml-1 text-xs text-muted-foreground">Edits show in all {datasetIds.length}</span>
-      )}
     </div>
   );
 }
 
+const CHIP = "inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-muted/40 pl-2.5 text-xs";
+
 function DatasetChip({ entityId, datasetId, canRemove }: { entityId: string; datasetId: string; canRemove: boolean }) {
-  const { data: dataset } = useDataset(datasetId);
+  const { data: dataset, isError } = useDataset(datasetId, { quiet: true });
   const detach = useDetachEntity(entityId);
+
+  if (isError || (dataset && !dataset.hasAccess)) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className={cn(CHIP, "pr-2.5 text-muted-foreground")}>
+            <Lock size={12} className="shrink-0" aria-label="No access" />
+            {dataset?.name ?? "Restricted dataset"}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-xs">
+          {dataset
+            ? `You don't have access to ${dataset.name}. Ask an admin to add you.`
+            : "A dataset you don't have access to."}
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
+
   const Icon = dataset?.kind === "deck" ? Layers : Database;
   return (
-    <span className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-muted/40 pl-2.5 pr-1.5 text-xs text-foreground">
+    <span className={cn(CHIP, "pr-1.5 text-foreground")}>
       <Icon size={12} className="shrink-0 text-muted-foreground" />
       <Link href={`/datasets/${datasetId}`} className="hover:text-primary">
         {dataset?.name ?? "…"}

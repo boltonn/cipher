@@ -12,8 +12,11 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from filetyper.models.main import FileTyper
 
 from cipher.utils.output import OutputStore
+from pyarchive import jail
+from pyarchive.backends.sevenzip import find_sevenzip
 from pyarchive.extract import extract
 
 app = typer.Typer(no_args_is_help=True)
@@ -28,8 +31,6 @@ def extract_cmd(
     passwords_file: Annotated[Path | None, typer.Option(help="Passwords to try, one per line")] = None,
 ) -> None:
     """Type the archive with filetyper, then stream its members into the output store."""
-    from filetyper.models.main import FileTyper
-
     info = FileTyper().get_file_info(path)
     compression = info["compression"].encoding if info["compression"] else None
     passwords = [line for line in passwords_file.read_text().splitlines() if line] if passwords_file else []
@@ -41,9 +42,6 @@ def extract_cmd(
 @app.command("sandbox")
 def sandbox_cmd() -> None:
     """Report which sandbox layers 7zz would run under here, and that 7zz still runs inside it (exit 1 if not)."""
-    from pyarchive import jail
-    from pyarchive.backends.sevenzip import find_sevenzip
-
     binary = find_sevenzip()
     command = [str(binary), "i"] if binary else [shutil.which("true") or "/bin/true"]
     typer.echo(f"7zz: {binary or 'not found (7z / rar / iso unsupported; layers checked with true)'}")

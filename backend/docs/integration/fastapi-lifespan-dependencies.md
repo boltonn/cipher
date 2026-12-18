@@ -39,13 +39,14 @@ API:
   every repository still gets a session of its own).
 - `deps/elasticsearch.py`: `elasticsearch_lifespan` → `elasticsearch_client()` lifespan dependency
   (yields the client, or None when no repository uses Elasticsearch) + `ElasticsearchClientDep`.
-  `get_message_repository` takes the client and raises 503 when it is None.
 - `deps/postgres.py`: the engine, `get_session`, `init_db_from_settings` and `postgres_lifespan` moved
   to `connections.py`. Each `get_*_repository()` is `async def get_x(session: SessionDep) -> Repo`.
   `get_graph_repository` also takes `DatastoresDep`.
-- `deps/datastores.py`: no module globals and no lifespan. `graph_repository(session, *, stores)` and
-  `chunk_retrieval_repository(session, *, stores)` take the `Datastores`. `repository_dependency`,
+- `deps/datastores.py`: no module globals and no lifespan. `repository_dependency`,
   `get_graph_repository` and `get_chunk_retrieval_repository` take `SessionDep` + `DatastoresDep`.
+  The builders they call, `graph_repository(session, *, stores)` and
+  `chunk_retrieval_repository(session, *, stores)`, live in `connections.py` (the `datastores` lifespan
+  dependency builds the chunk store with them, and `datastores.py` imports `connections.py`).
 - `deps/access.py` (`get_dataset_access`), `deps/authentication.py` (`get_current_user`),
   `routes/enrichments.py` (`run_enrichment` → background task): take `DatastoresDep` and open
   `get_session(stores)` where they used a bare `get_session()`.
@@ -54,7 +55,7 @@ API:
   URLs (`docs_url`, `redoc_url`, `openapi_url`, `swagger_ui_oauth2_redirect_url`, `static_url`) and the
   `assets` mount carry the prefix. The app takes `dependencies=[DatastoresDep]`, `SCOPED = [DatasetAccessDep]`.
   The `/logo.png` route is gone (the file never existed; it returned 500).
-- `routes/faces.py`, `images.py`, `messages.py`: no `lifespan=` on the router. The model loads because
+- `routes/faces.py`, `images.py`: no `lifespan=` on the router. The model loads because
   a route asks for its `*Dep`.
 - `routes/chat.py`: `face_model: FaceModelDep` instead of `getattr(request.app.state, "face_model", None)`.
 - `routes/files.py` (`PUT /files/{id}/text`): `correct_text` gets one `SessionDep` session and a chunk

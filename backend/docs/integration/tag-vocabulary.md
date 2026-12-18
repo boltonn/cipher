@@ -146,3 +146,27 @@ either -- the same word and shape as the events filter). `predicted_tags` is gon
 - Frontend: the admin tag table offers the icon picker for any non-built-in tag; the New tag dialog describes an
   undescribed in-use name instead of refusing it.
 - Check: `SELECT target_type, name, description IS NOT NULL, created_by, date_updated FROM tag_definition`.
+
+## Predicted tags in the tag editors (2026-12-18)
+
+The tag editor showed only confirmed tags, so an image the search matched through a model's prediction
+(e.g. `identity_document` 64%) looked untagged in the file panel and the editor offered to add the tag
+again. Frontend only, no backend change:
+
+- `features/tags/components/provenance-tags-input.tsx`: new optional props `tagScores`, `negativeTags`,
+  `onLabel(tag, "positive" | "negative" | null)`. With `onLabel` it draws unlabelled scores at or over
+  `DEFAULT_MIN_TAG_SCORE` as amber dashed chips (score, confirm, reject) and negative labels as
+  "Not …" chips (clear), and leaves both out of the add-a-tag dropdown.
+- `features/tags/tag-filter.ts`: `DEFAULT_MIN_TAG_SCORE = 0.5` (the backend's `min_tag_score`), used by
+  the image filter panel too.
+- `features/files/api.ts`: `filesService.toggleTag` (`PATCH /files/{id}/tag`) and `useLabelFileTag`
+  (`null` clears a negative by toggling it); `features/files/components/file-tags-editor.tsx` passes them.
+- `features/images/api.ts`: `useLabelImageTag` (`POST /images/annotate` with one id);
+  `features/images/components/image-card.tsx` passes it to the tag popover.
+- Filter wording: the tag filter summary says "· verified or predicted" / "· verified" / "· predicted",
+  and the score stepper is "Predicted at least".
+
+Check: a file with an unlabelled score ≥ 0.5 shows it under "Predicted by a model, not yet checked";
+confirm moves it into the tags, reject shows "Not …", clearing that brings the prediction back.
+Gotcha: write test scores with `set_tag_scores` (the `tag` table); writing `file.tag_scores` directly is
+overwritten from `tag` on the next label.

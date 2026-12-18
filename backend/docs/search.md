@@ -56,7 +56,7 @@ per file, a match count, pagination by file.
 | `mode`: `keyword`, `semantic` or `hybrid` (RRF of the two orderings) | scoring |
 | dataset, file, `filetype_groups` / `filetypes` (any of: a group ticked whole, or single filetypes), tags, source tags, message states, dates | AND; dates and copy fields checked on one copy (below); single filetypes also resolve to a kept-text list, since chunk rows only carry groups |
 | `entity_ids` | AND: the chunk mentions **all** of them |
-| `entity_types`, `selector_types`, `selector_subtypes` | AND across groups, OR within each |
+| `entity_types`, `selector_types`, `selector_subtypes` | `entity_types` and `selector_types` any of both (a type ticked whole, or single selector kinds); `selector_subtypes` AND |
 | `graph_expand` (seed entity, depth ≤ 3, min weight, relationship types) | AND: the chunk mentions **some** entity in the expansion |
 | correspondence filters (`sent_from`, `sent_to`, `participants`) | AND, matched on the copies' header addresses |
 | `mention_values` | file-level: files with a mention of that value, resolved or not |

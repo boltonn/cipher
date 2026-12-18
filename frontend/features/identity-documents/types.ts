@@ -1,3 +1,4 @@
+import type { NormalizedBox } from "@/components/box-layer";
 /** Mirrors cipher.schemas.identity.identity_document (camelCase on the wire). */
 
 export const IDENTITY_DOCUMENT_TYPES = [
@@ -34,6 +35,8 @@ export interface DocumentField {
   isValid?: boolean | null;
   /** what the other source read when MRZ and printed zone disagree */
   otherValue?: string | null;
+  /** where the value is printed, on the page shown upright (before `pageTurn`) */
+  box?: NormalizedBox | null;
 }
 
 export interface MrzCheck {
@@ -100,6 +103,8 @@ export interface IdentityDocument extends IdentityDocumentFields {
   fileId?: string | null;
   filePath?: string | null;
   personName?: string | null;
+  /** counter-clockwise quarter turn that shows the page upright (from its portrait) */
+  pageTurn: number;
 }
 
 export interface IdentityDocumentListParams {
@@ -119,6 +124,8 @@ export interface IdentityDocumentCorrection {
   changed: (keyof IdentityDocumentFields)[];
   /** corrected MRZ lines, re-parsed and re-checked; empty clears it */
   mrz?: string | null;
+  /** boxes drawn around fields (page upright; null removes one); each field sent becomes the analyst's */
+  boxes?: Partial<Record<keyof IdentityDocumentFields, NormalizedBox | null>>;
 }
 
 export interface MrzCheckRequest {

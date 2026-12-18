@@ -9,13 +9,18 @@ const NOUNS: Record<RestrictedEvidenceKind, [string, string]> = {
   mention: ["mention", "mentions"],
   face: ["face", "faces"],
   identityDocument: ["identity document", "identity documents"],
+  event: ["event", "events"],
+  relationship: ["connection", "connections"],
 };
 
-/** Who would grant it: the discoverable datasets by name, the others unnamed. */
-function grantingNames(evidence: RestrictedEvidence): string[] {
+/** Where it is: the discoverable datasets by name, the others unnamed ("Restricted demo and 1 dataset you can't see"). */
+function whereItIs(evidence: RestrictedEvidence): string {
   const hidden = evidence.hiddenDatasetCount;
-  const unnamed = hidden === 1 ? ["a dataset you can't see"] : hidden > 1 ? [`${hidden} datasets you can't see`] : [];
-  return [...evidence.datasets.map((dataset) => dataset.name), ...unnamed];
+  const names = [
+    ...evidence.datasets.map((dataset) => dataset.name),
+    ...(hidden ? [`${hidden} ${hidden === 1 ? "dataset" : "datasets"} you can't see`] : []),
+  ];
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
 }
 
 /** The evidence of one kind about an entity that sits only in datasets the reader can't see -- counts, never content. */
@@ -31,7 +36,6 @@ export function RestrictedEvidenceNote({
   const { data: evidence } = useRestrictedEvidence(entityId, kind);
   if (!evidence?.count) return null;
   const [one, many] = NOUNS[kind];
-  const names = grantingNames(evidence);
   return (
     <div
       className={cn(
@@ -44,8 +48,7 @@ export function RestrictedEvidenceNote({
         <span className="font-medium text-foreground">
           {evidence.count} more {evidence.count === 1 ? one : many}
         </span>{" "}
-        in datasets you can&apos;t see. You need access to{" "}
-        {names.length > 1 || evidence.hiddenDatasetCount > 1 ? `one of: ${names.join(", ")}` : names[0]}.
+        you don&apos;t have access to, in {whereItIs(evidence)}.
       </p>
     </div>
   );

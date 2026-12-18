@@ -62,7 +62,7 @@ class TagHeads:
 
     def score_tensor(self, embeddings: "torch.Tensor") -> "torch.Tensor":
         """`[N, T]` probabilities for embeddings already on a device -- weights are copied there once."""
-        import torch
+        import torch  # noqa: PLC0415
 
         key = str(embeddings.device)
         if key not in self._device_tensors:

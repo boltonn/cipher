@@ -204,3 +204,16 @@ class DatasetStagingSummary(BaseModel):
     file_count: int = 0
     total_size_bytes: int = 0
     by_group: list[FiletypeGroupInventory] = Field(default_factory=list)
+
+
+class DiscoverableMatch(BaseModel):
+    """A discoverable dataset the reader isn't a member of that also matches their search."""
+
+    dataset_id: str
+    dataset_name: str
+
+
+class DiscoverableMatches(BaseModel):
+    """Which discoverable datasets outside the reader's access also match a search: names only, never content."""
+
+    datasets: list[DiscoverableMatch] = Field(default_factory=list)

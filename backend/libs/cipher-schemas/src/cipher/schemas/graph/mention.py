@@ -166,6 +166,7 @@ class MentionUpdate(BaseModel):
     surface_text: str | None = Field(default=None)
     start_offset: int | None = Field(default=None, ge=0, description="Moved span start (send with `end_offset`)")
     end_offset: int | None = Field(default=None, ge=0, description="Moved span end")
+    bounding_box: dict | None = Field(default=None, description="Moved box of an image mention (normalized)")
     context: str | None = Field(default=None)
 
 

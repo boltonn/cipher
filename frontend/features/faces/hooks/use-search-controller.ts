@@ -1,4 +1,5 @@
 "use client";
+import { useDiscoverableMatches } from "@/features/datasets/hooks/use-discoverable-matches";
 import { facesService } from "@/features/faces/api";
 import {
   DEFAULT_MIN_SIMILARITY,
@@ -94,6 +95,17 @@ export const useSearchController = (
     enabled: mode === "normal",
   });
 
+  // Discoverable datasets the reader can't open that hold a face like the query face (after the results load).
+  const discoverable = useDiscoverableMatches({
+    queryKey: ["faces", { queryLabel, similarId, ...filters }],
+    queryFn: () =>
+      facesService.searchDiscoverable(queryEmbedding ? { embedding: queryEmbedding } : { faceId: similarId ?? "" }, {
+        ...filters,
+        page: 1,
+      }),
+    canCheck: isSimilarityMode && (mode === "infinite" ? !!infiniteData : !!paginatedData),
+  });
+
   // Every result id of the current search (not just the loaded pages), for "select all".
   const fetchAllIds = async () => {
     const ids: string[] = [];
@@ -168,5 +180,6 @@ export const useSearchController = (
     queryLabel,
     isSimilarityMode,
     mode,
+    discoverable,
   };
 };

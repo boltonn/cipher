@@ -11,6 +11,7 @@ Shared by `cipher read-identity-documents` and the API's corrections, so it impo
 from functools import partial
 
 from loguru import logger
+from pyselectors import normalize_selector
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -100,8 +101,6 @@ class DocumentRecorder:
 
     async def _selector(self, document: IdentityDocument) -> tuple[str, SelectorType, str, bool] | None:
         """(selector entity id, type, normalized number, created), or None when the number does not validate."""
-        from pyselectors import normalize_selector
-
         selector_type = NUMBER_SELECTOR.get(document.document_type)
         if selector_type is None or not document.document_number:
             return None

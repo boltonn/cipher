@@ -8,6 +8,7 @@ import { pathEdgeKeys } from "@/features/graph/lib/graph-analytics";
 import { createLiveLayout } from "@/features/graph/lib/graph-layouts";
 import { GRAPH_PROGRAMS } from "@/features/graph/lib/graph-programs";
 import { edgeInWindow, type TimeWindow } from "@/features/graph/lib/time-window";
+import { RestrictedConnectionsPills } from "@/features/graph/components/restricted-connections-pills";
 import { useTheme } from "@/providers/theme-provider";
 import { downloadAsPNG } from "@sigma/export-image";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -54,6 +55,8 @@ export interface EdgePick {
 
 export interface NetworkCanvasProps {
   built: BuiltNetwork;
+  /** Stand-ins beside the selected node for its connections in datasets the reader can't open. */
+  restrictedLabels?: string[];
   hiddenIds: ReadonlySet<string>;
   /** nodes left with no in-window edge; hidden without refitting the camera */
   timeHiddenIds: ReadonlySet<string>;
@@ -197,6 +200,7 @@ export function NetworkCanvas({
   onDragEnd,
   onExpand,
   controls = "seeds",
+  restrictedLabels,
 }: NetworkCanvasProps) {
   const { resolvedTheme } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -708,6 +712,10 @@ export function NetworkCanvas({
       onContextMenu={(e) => e.preventDefault()}
     >
       <div ref={containerRef} className="absolute inset-0" />
+
+      {sigmaInstance && selectedId && !!restrictedLabels?.length && (
+        <RestrictedConnectionsPills sigma={sigmaInstance} nodeId={selectedId} labels={restrictedLabels} />
+      )}
 
       {built.nodeCount === 0 && (
         <p className="absolute inset-0 flex items-center justify-center text-xs italic text-muted-foreground">

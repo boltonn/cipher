@@ -24,24 +24,21 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository, ChunkSpan
+from cipher.datastores.elasticsearch.indices import CHUNKS
 from cipher.datastores.elasticsearch.read_model import (
-    DATA_DATE,
-    KEYWORD,
-    NOT_INDEXED,
-    TEXT_ANALYZERS,
-    TEXT_FIELD,
-    IndexSpec,
     bool_query,
     ensure_index,
     scan_sources,
     terms,
-    vector,
 )
-from cipher.datastores.elasticsearch.repositories.text_chunk import ElasticsearchTextChunkRepository
+from cipher.datastores.elasticsearch.repositories.text_chunk import ElasticsearchTextChunkRepository, _from_hit
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.repositories.chunk_retrieval import (
+    any_mention_lists,
     exact_copy_texts,
+    exclusion_texts,
     has_copy_filter,
+    matches_all_mentions,
     party_addresses,
     scored_chunk,
     shown_copies,
@@ -50,7 +47,7 @@ from cipher.datastores.postgres.repositories.chunk_retrieval import (
     to_text_ids,
 )
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
-from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION, COPY_ARRAY_COLUMNS
+from cipher.datastores.postgres.tables.chunk import COPY_ARRAY_COLUMNS
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.content.results import PaginatedFileSearchResponse
 from cipher.schemas.content.search import (
@@ -68,33 +65,6 @@ from elasticsearch import AsyncElasticsearch
 
 _GRAPH_EXPAND_FILTER_CAP = 10_000
 
-CHUNKS = IndexSpec(
-    name="chunks",
-    analyzers=TEXT_ANALYZERS,
-    properties={
-        "text": TEXT_FIELD,
-        "text_translated": TEXT_FIELD,
-        "title": TEXT_FIELD,
-        "embedding": vector(CHUNK_EMBEDDING_DIMENSION),
-        "chunk_index": {"type": "integer"},
-        "start_offset": {"type": "integer"},
-        "end_offset": {"type": "integer"},
-        "date_content": DATA_DATE,
-        "date_content_min": DATA_DATE,
-        "date_content_max": DATA_DATE,
-        "attachments": NOT_INDEXED,
-        "recipients": NOT_INDEXED,
-        "sent_to": NOT_INDEXED,
-        "cc": NOT_INDEXED,
-        "bcc": NOT_INDEXED,
-        "sent_from": NOT_INDEXED,
-        "headers": NOT_INDEXED,
-        "metadata": NOT_INDEXED,
-        **{name: KEYWORD for name in ("entity_ids", "entity_types", "selector_types", "selector_subtypes")},
-        **{name: KEYWORD for name in ("text_id", "dataset_ids", "filetype_groups", "filetypes", "tags")},
-        **{name: KEYWORD for name in COPY_ARRAY_COLUMNS},
-    },
-)
 
 _CHUNKS = """
 SELECT c.*, c.embedding::real[] AS embedding_values FROM chunk c WHERE c.id = ANY(:ids)
@@ -232,7 +202,6 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
 
     @override
     async def summary_for(self, *, text_id: str) -> TextChunk | None:
-        from cipher.datastores.elasticsearch.repositories.text_chunk import _from_hit
 
         response = await self.client.search(
             index=self.index,
@@ -244,23 +213,42 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
         return _from_hit(hits[0]) if hits else None
 
     async def _texts_with_values(
-        self, values: list[str], dataset_id: str | None, *, provenance: list | None = None
+        self, values: list[str], dataset_ids: list[str] | None, *, provenance: list | None = None
     ) -> list[str]:
         sources = await PostgresMentionRepository(session=self._pg).file_ids_for_values(
-            dataset_id=dataset_id, values=values, provenance=provenance
+            dataset_ids=dataset_ids, values=values, provenance=provenance
         )
         return await to_text_ids(self._pg, sources)
 
     async def _filters(self, query: RetrievalQuery) -> list[dict]:
         """Every filter `_build_chunk_filters` doesn't cover, with the Postgres semantics."""
         f: ChunkFilters = query.filters
-        clauses: list[dict] = [{"term": {"entity_ids": entity_id}} for entity_id in f.entity_ids or []]
-        for field_name, values in (
-            ("entity_types", f.entity_types),
-            ("selector_types", f.selector_types),
-            ("selector_subtypes", f.selector_subtypes),
-        ):
-            clauses += terms(field_name, [v.value if hasattr(v, "value") else v for v in values] if values else None)
+        clauses: list[dict] = [
+            {"term": {"entity_ids": entity_id}}
+            for entity_id in (f.entity_ids if matches_all_mentions(f) else None) or []
+        ]
+        if (any_lists := await any_mention_lists(self._pg, f)) is not None:
+            # any-of: the passage mentions one of the entities, or the file has one of the values
+            either = [{"terms": {"entity_ids": list(f.entity_ids)}}] if f.entity_ids else []
+            if any_lists[1]:
+                either.append({"terms": {"text_id": any_lists[1]}})
+            clauses.append(bool_query(should=either, minimum_should_match=1) if either else {"terms": {"text_id": []}})
+        if (excluded := await exclusion_texts(self._pg, f)) is not None:
+            texts, is_dropped = excluded
+            clauses.append(
+                bool_query(must_not=[{"terms": {"text_id": texts}}]) if is_dropped else {"terms": {"text_id": texts}}
+            )
+        kinds = [  # entity types and selector types: any of, like filetype groups and filetypes
+            clause
+            for field_name, values in (("entity_types", f.entity_types), ("selector_types", f.selector_types))
+            for clause in terms(field_name, [v.value if hasattr(v, "value") else v for v in values] if values else None)
+        ]
+        if kinds:
+            clauses.append(bool_query(should=kinds, minimum_should_match=1))
+        clauses += terms(
+            "selector_subtypes",
+            [v.value if hasattr(v, "value") else v for v in f.selector_subtypes] if f.selector_subtypes else None,
+        )
         if f.file_id:
             clauses.append({"term": {"text_id": await self._text_of(f.file_id) or ""}})
         if query.graph_expand and self.graph_repo:
@@ -276,22 +264,22 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
                 expanded |= {n.id for n in graph.nodes}
             found = set(
                 await texts_mentioning(
-                    self._pg, entity_ids=sorted(expanded)[: self.graph_expand_entity_cap], dataset_id=f.dataset_id
+                    self._pg, entity_ids=sorted(expanded)[: self.graph_expand_entity_cap], dataset_ids=f.dataset_ids
                 )
             )
             for name in query.graph_expand.seed_names:
-                found |= set(await self._texts_with_values([name], f.dataset_id))
+                found |= set(await self._texts_with_values([name], f.dataset_ids))
             clauses.append({"terms": {"text_id": sorted(found)}})
         for group in f.entity_groups or []:
-            in_group = await texts_mentioning(self._pg, entity_ids=group, dataset_id=f.dataset_id)
+            in_group = await texts_mentioning(self._pg, entity_ids=group, dataset_ids=f.dataset_ids)
             clauses.append({"terms": {"text_id": in_group}})
         if (structured := await structure_texts(self._pg, f)) is not None:
             texts, is_dropped = structured
             clauses.append(
                 bool_query(must_not=[{"terms": {"text_id": texts}}]) if is_dropped else {"terms": {"text_id": texts}}
             )
-        if f.mention_values:
-            valued = await self._texts_with_values(f.mention_values, f.dataset_id, provenance=f.mention_provenance)
+        if f.mention_values and matches_all_mentions(f):
+            valued = await self._texts_with_values(f.mention_values, f.dataset_ids, provenance=f.mention_provenance)
             clauses.append({"terms": {"text_id": valued}})
         if f.sent_from:
             clauses.append({"terms": {"sender_addresses": await party_addresses(self._pg, list(f.sent_from))}})

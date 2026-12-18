@@ -15,10 +15,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.file import FileRepository, file_browser_item, folder_browser_item
+from cipher.datastores.elasticsearch.indices import FILES
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -42,35 +40,9 @@ from cipher.schemas.ingestion.file import (
 )
 from elasticsearch import AsyncElasticsearch
 
-_LONG = {"type": "long"}
 _MAX_BUCKETS = 65_536
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-FILES = IndexSpec(
-    name="files",
-    properties={
-        "path": KEYWORD,
-        "filename": KEYWORD,
-        "text_id": KEYWORD,
-        "uri": {"type": "keyword", "index": False},
-        "compression": NOT_INDEXED,
-        "tag_scores": NOT_INDEXED,
-        "search": {
-            "properties": {
-                "folder": KEYWORD,
-                "ancestors": KEYWORD,
-                "has_text": {"type": "boolean"},
-                "member_count": {"type": "integer"},
-                "filetype_lower": KEYWORD,
-                "date_created_us": _LONG,
-                "table_sheets": NOT_INDEXED,
-                "has_table_sheets": {"type": "boolean"},
-                "date_loaded": {"type": "date_nanos"},
-            }
-        },
-    },
-    settings={"max_result_window": 1_000_000},
-)
 
 _ROWS = """
 SELECT f.*,
@@ -179,9 +151,12 @@ class ElasticsearchFileRepository(FileRepository):
         return from_source(source, File) if source else None
 
     @override
-    async def list_children(self, *, parent_id: str, limit: int = 500) -> list[File]:
+    async def list_children(self, *, parent_id: str, limit: int = 500, attachments_only: bool = False) -> list[File]:
+        filters: list[dict] = [{"term": {"parent_id": parent_id}}]
+        if attachments_only:
+            filters.append({"term": {"is_attachment": True}})
         files, _ = await self._files(
-            query=bool_query(filters=[{"term": {"parent_id": parent_id}}]),
+            query=bool_query(filters=filters),
             sort=[{"path": "asc"}, {"id": "asc"}],
             limit=limit,
         )

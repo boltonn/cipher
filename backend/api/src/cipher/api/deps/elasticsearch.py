@@ -4,16 +4,12 @@ from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from elasticsearch import AsyncElasticsearch
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 
 from cipher.api.settings import settings
 from cipher.datastores.elasticsearch.client import get_async_client
-from cipher.datastores.elasticsearch.repositories.message import (
-    ElasticsearchMessageRepository,
-)
 from cipher.datastores.registry import REPOSITORIES, Backend
 from cipher.schemas._base.exceptions import ConfigurationError
-from cipher.schemas.content.message import Message
 
 
 async def elasticsearch_client() -> AsyncGenerator[AsyncElasticsearch | None]:
@@ -34,22 +30,7 @@ async def elasticsearch_client() -> AsyncGenerator[AsyncElasticsearch | None]:
 ElasticsearchClientDep = Annotated[AsyncElasticsearch | None, Depends(elasticsearch_client, scope="lifespan")]
 
 
-async def get_message_repository(client: ElasticsearchClientDep) -> ElasticsearchMessageRepository:
-    """Dependency injector for ElasticsearchMessageRepository."""
-    if client is None:
-        raise HTTPException(
-            status_code=503, detail="Elasticsearch is not configured: no DATASTORE__* repository uses it."
-        )
-    return ElasticsearchMessageRepository(client=client)
-
-
-MessageDatastoreDep = Annotated[ElasticsearchMessageRepository, Depends(get_message_repository)]
-
-
 __all__ = [
-    "Message",
     "elasticsearch_client",
     "ElasticsearchClientDep",
-    "get_message_repository",
-    "MessageDatastoreDep",
 ]

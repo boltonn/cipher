@@ -1,5 +1,6 @@
 "use client";
 
+import { RestrictedEvidenceNote } from "@/features/entities/components/restricted-evidence";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { GRAPH_NODE_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntity, useEntityProfile } from "@/features/entities/hooks/use-entities";
@@ -192,6 +193,8 @@ export function NodeInspector({
           )}
 
           {graph?.hasNode(entityId) && <Connections graph={graph} entityId={entityId} onSelect={onSelect} />}
+
+          <RestrictedEvidenceNote entityId={entityId} kind="relationship" />
 
           <div className="mt-auto flex flex-col gap-1.5">
             <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 border-border bg-muted/40 text-xs">

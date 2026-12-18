@@ -45,7 +45,7 @@ class GlinerDetector:
     @classmethod
     def from_model_dir(cls, model_dir: str, *, device: ModelDevice = ModelDevice.CPU) -> "GlinerDetector":
         """In-process GLiNER2.5 (needs the `gliner` extra)."""
-        from pygliner.model import GlinerModel
+        from pygliner.model import GlinerModel  # noqa: PLC0415
 
         model = GlinerModel(model_dir, device=device)
         return cls(lambda texts, labels: model.classify(texts, labels))
@@ -94,7 +94,7 @@ class NerdDetector:
         cls, model_dir: str, *, device: ModelDevice = ModelDevice.CPU, threshold: float = 0.5
     ) -> "NerdDetector":
         """In-process nerd (needs the `nerd` extra)."""
-        from nerd.model import NerdModel
+        from nerd.model import NerdModel  # noqa: PLC0415
 
         model = NerdModel(model_dir, device=device)
         return cls(lambda texts: [[s.model_dump() for s in spans] for spans in model.infer_batch(texts, threshold)])

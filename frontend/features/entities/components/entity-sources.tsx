@@ -31,12 +31,12 @@ const EXTRACTOR_LABELS: Record<string, { label: string; isModel?: boolean }> = {
   manual: { label: "Marked by analyst" },
 };
 
-function extractorLabel(extractor: string) {
+export function extractorLabel(extractor: string) {
   return EXTRACTOR_LABELS[extractor] ?? { label: humanize(extractor) };
 }
 
 /** The file opened where the evidence is: its text at the first span, otherwise the file itself. */
-export function entitySourceHref(source: EntitySourceFile, from: string) {
+export function entitySourceHref(source: Pick<EntitySourceFile, "fileId" | "focusOffset">, from: string) {
   const params = new URLSearchParams({ from });
   if (source.focusOffset != null) params.set("focus", String(source.focusOffset));
   return `/files/${source.fileId}?${params}`;

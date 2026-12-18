@@ -193,8 +193,10 @@ BUILT_IN_TAGS: tuple[TagDefinition, ...] = (
     TagDefinition(
         name=HAS_TEXT_TAG,
         target_type=TagTargetType.CONTENT,
-        description="An image with text worth reading by OCR.",
+        description="An image with text worth reading by OCR. Labelling a file queues OCR for it; "
+        "labelling it not has_text keeps OCR off it.",
         icon="scan-text",
+        step=EnrichmentType.OCR,
         is_built_in=True,
     ),
     TagDefinition(

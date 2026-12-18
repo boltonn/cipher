@@ -155,7 +155,7 @@ export interface FilterTreeNode {
   Icon?: LucideIcon;
   count?: number;
   title?: string;
-  children?: { value: string; label: string; count?: number }[];
+  children?: { value: string; label: string; Icon?: LucideIcon; count?: number }[];
 }
 
 /** What a tree has ticked: whole groups (or flat values), and single children of partly ticked groups. */
@@ -293,6 +293,7 @@ export function FilterTree({
                       onSelect={keepOpen}
                       className="text-xs"
                     >
+                      {child.Icon && <child.Icon size={12} className="text-muted-foreground" />}
                       {child.label}
                       <Count value={child.count} />
                     </DropdownMenuCheckboxItem>

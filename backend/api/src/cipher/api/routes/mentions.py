@@ -2,6 +2,7 @@ from collections import defaultdict
 from typing import Annotated
 
 from fastapi import APIRouter, Query
+from pyselectors import normalize_selector
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdsQueryDep, MentionDep
 from cipher.api.deps.authentication import CurrentUserDep
@@ -79,11 +80,13 @@ async def create_mention(
     datastore: MentionDatastoreDep,
     texts: ExtractedTextDatastoreDep,
     files: FileRepositoryDep,
+    entities: EntityDatastoreDep,
 ) -> Mention:
     """Record an analyst-authored mention span, keyed into its name group / selector value.
 
     A text span belongs to the shared text (every dataset holding it); a copy-level mention to its file's
-    dataset. Whitespace at the span's edges is trimmed, and mentions the span overlaps are replaced.
+    dataset. Whitespace at the span's edges is trimmed, and mentions the span overlaps are replaced. A selector
+    drawn on an image (a plate) is linked to its selector entity.
     """
     if mention.mentioned_type == MentionedType.EXTRACTED_TEXT:
         text = await texts.get_by_id(mention.mentioned_id)
@@ -110,7 +113,33 @@ async def create_mention(
             "extractor": mention.extractor or MANUAL_EXTRACTOR,
         }
     )
-    return await datastore.add_mention(mention, reviewed_by=access.user.id)
+    added = await datastore.add_mention(mention, reviewed_by=access.user.id)
+    return await _link_image_selector(added, mentions=datastore, entities=entities)
+
+
+async def _link_image_selector(
+    mention: Mention, *, mentions: MentionDatastoreDep, entities: EntityDatastoreDep
+) -> Mention:
+    """An analyst's selector on an image (a plate they drew, read or confirmed) points at its selector entity.
+
+    A model's suggestion stays unresolved until then; a value the selector check refuses stays unresolved too.
+    """
+    if mention.mentioned_type != MentionedType.IMAGE or mention.selector_type is None or len(mention.dataset_ids) != 1:
+        return mention
+    value, attributes = normalize_selector(mention.selector_type, mention.surface_text)
+    if value is None:
+        return mention
+    entity, _ = await entities.get_or_create_selector(
+        dataset_id=mention.dataset_ids[0],
+        selector_type=mention.selector_type,
+        raw_value=mention.surface_text,
+        normalized_value=value,
+        display_name=value,
+        attributes=attributes or None,
+    )
+    if entity.id == mention.entity_id:
+        return mention
+    return await mentions.update_mention(mention.id, MentionUpdate(entity_id=entity.id)) or mention
 
 
 @router.get(
@@ -438,9 +467,16 @@ async def get_mention_resolution(
 
 @router.patch("/{mention_id}", summary="Update a mention", response_model=Mention)
 async def update_mention(
-    mention_id: str, current: MentionDep, data: MentionUpdate, datastore: MentionDatastoreDep, user: CurrentUserDep
+    mention_id: str,
+    current: MentionDep,
+    data: MentionUpdate,
+    datastore: MentionDatastoreDep,
+    entities: EntityDatastoreDep,
+    user: CurrentUserDep,
 ) -> Mention:
-    """Relabel or correct a mention (predicted type, span, surface text, or resolved entity).
+    """Relabel or correct a mention (predicted type, span, box, surface text, or resolved entity).
+
+    Sending an image selector's text (a plate read, corrected or confirmed) links it to its selector entity.
 
     A new `surface_text` is trimmed and re-keys the mention into the matching name group unless
     `normalized_value` is sent. A changed span or type makes the mention analyst-authored.
@@ -458,7 +494,9 @@ async def update_mention(
     mention = await datastore.update_mention(mention_id, data, reviewed_by=user.id)
     if mention is None:
         raise EntityNotFoundError("Mention", mention_id)
-    return mention
+    if "surface_text" not in data.model_fields_set:
+        return mention
+    return await _link_image_selector(mention, mentions=datastore, entities=entities)
 
 
 @router.delete("/{mention_id}", summary="Delete a mention", dependencies=[MentionDep])

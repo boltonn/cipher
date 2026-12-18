@@ -236,3 +236,20 @@ def _pack_for(selector_type: SelectorType, country: str | None):
         return load_pack(selector_type.value, country)
     except FileNotFoundError:  # pragma: no cover - guarded by registry
         raise
+
+
+def email_containing(content: str, start: int, end: int) -> str | None:
+    """The email address ``content[start:end]`` overlaps, else None.
+
+    `Greg.Wexley` (or all of `Greg.Wexley@state.md.us`) inside `Greg.Wexley@state.md.us`
+    -> that address: a name recognizer's span over an address is a selector, never a name.
+    """
+    lo, hi = start, end
+    while lo > 0 and not content[lo - 1].isspace():
+        lo -= 1
+    while hi < len(content) and not content[hi].isspace():
+        hi += 1
+    for found in extract_selectors(content[lo:hi], types={SelectorType.EMAIL}):
+        if lo + found.start_offset < end and start < lo + found.end_offset:
+            return found.normalized_value
+    return None

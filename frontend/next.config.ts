@@ -10,19 +10,9 @@ const nextConfig: NextConfig = {
       "pdfjs-dist/web/pdf_viewer.mjs": "./node_modules/pdfjs-dist/legacy/web/pdf_viewer.mjs",
     },
   },
-  images: {
-    remotePatterns:
-      process.env.NODE_ENV === "development"
-        ? [
-            {
-              protocol: "http",
-              hostname: "localhost",
-              port: "8000", // your FastAPI port
-              pathname: "/api/**",
-            },
-          ]
-        : [],
-  },
+  // The optimizer fetches server-side, without the viewer's identity, and caches for everyone: only our own
+  // public/ assets go through it. Dataset content (`/api/...`) is always `unoptimized`, loaded by the browser.
+  images: { localPatterns: [{ pathname: "/*", search: "" }], remotePatterns: [] },
 };
 
 export default nextConfig;

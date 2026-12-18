@@ -381,6 +381,9 @@ function SelectionBar({
                   entityTypes={[mergeType]}
                   onSelect={(id, name) => mergeInto(id, name ?? "entity")}
                   placeholder="Find an entity…"
+                  excludeIds={selected.map((e) => e.id)}
+                  className="rounded-md border border-border [&_[cmdk-list]]:max-h-48"
+                  inline
                 />
               </div>
             )}

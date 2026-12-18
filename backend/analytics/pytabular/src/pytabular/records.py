@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
 
+from pyselectors import parse_coordinate_cell, parse_degrees, resolve_cell
+
 from cipher.schemas.graph.ontology import EntityType, SelectorSubtype, SelectorType
 from cipher.schemas.ingestion.table_mapping import ColumnDecision, EdgeBinding, TableMapping
 from pytabular.detectors.validators import gazetteer, parse_date
@@ -75,8 +77,6 @@ def normalize_selector_value(
     value: str, selector_type: SelectorType, region: str | None
 ) -> tuple[str, SelectorSubtype | None] | None:
     """(normalized, subtype) when the cell validates as `selector_type` (pyselectors `resolve_cell`), else None."""
-    from pyselectors import resolve_cell
-
     span = resolve_cell(value, selector_type, region=region)
     return (span.normalized_value, span.selector_subtype) if span else None
 
@@ -93,8 +93,6 @@ def nationality_code(value: str) -> str | None:
 
 def parse_coordinate(latitude: str | None, longitude: str | None, pair: str | None) -> tuple[float, float] | None:
     """Latitude + longitude cells, or a pair cell (pyselectors' cell parsers), in range and not (0, 0)."""
-    from pyselectors import parse_coordinate_cell, parse_degrees
-
     if pair:
         span = parse_coordinate_cell(pair)
         return (span.latitude, span.longitude) if span else None

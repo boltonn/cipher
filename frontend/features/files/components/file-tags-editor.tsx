@@ -1,6 +1,6 @@
 "use client";
 
-import { useFile, useSetFileTags } from "@/features/files/api";
+import { useFile, useLabelFileTag, useSetFileTags } from "@/features/files/api";
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { Tag } from "lucide-react";
 
@@ -8,6 +8,7 @@ import { Tag } from "lucide-react";
 export function FileTagsEditor({ fileId }: { fileId: string }) {
   const { data: file } = useFile(fileId);
   const setTags = useSetFileTags(fileId);
+  const labelTag = useLabelFileTag(fileId);
   if (!file) return null;
 
   return (
@@ -20,6 +21,9 @@ export function FileTagsEditor({ fileId }: { fileId: string }) {
         target={{ targetType: "content", targetId: file.sha256 }}
         value={file.tags}
         onChange={(tags) => setTags.mutateAsync(tags)}
+        tagScores={file.tagScores}
+        negativeTags={file.negativeTags}
+        onLabel={(tag, label) => labelTag.mutateAsync({ tag, label })}
         placeholder="Add a tag…"
       />
     </section>

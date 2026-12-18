@@ -1,3 +1,4 @@
+import type { XywhBox } from "@/components/box-layer";
 import { PaginatedResponse, SortOrderType } from "@/types/common";
 
 /** `event`: an event an analyst added to the graph (an entity sharing the event's id); other events aren't nodes. */
@@ -429,7 +430,7 @@ export interface Mention {
   normalizedValue?: string | null;
   startOffset?: number | null;
   endOffset?: number | null;
-  boundingBox?: Record<string, number> | null;
+  boundingBox?: XywhBox | null;
   fieldPath?: string | null;
   context?: string | null;
   extractor?: string | null;
@@ -485,10 +486,16 @@ export interface SelectorMention {
   sentCount?: number;
   /** Distinct files where this address is a To/Cc/Bcc header (email selectors). */
   receivedCount?: number;
-  /** Body-text mentions of the value produced by NER. */
-  textCount?: number;
-  /** Body-text mentions of the value found by deterministic pattern match. */
-  patternCount?: number;
+  /** Where the value was found, by extractor. */
+  sources: SelectorSource[];
+}
+
+/** Where a selector's value was found by one extractor; `fileId` (and `focusOffset`) when it is one file. */
+export interface SelectorSource {
+  extractor: string;
+  fileCount: number;
+  fileId: string | null;
+  focusOffset: number | null;
 }
 
 /** One phone-parsing region the selector normalizer accepts (ISO-3166-1 alpha-2). */
@@ -712,6 +719,8 @@ export interface MentionCreatePayload {
   selectorSubtype?: SelectorSubtype | null;
   startOffset?: number | null;
   endOffset?: number | null;
+  /** Where it is on the photo, for an image mention (a plate). */
+  boundingBox?: XywhBox | null;
   context?: string | null;
   extractor?: string;
 }
@@ -725,6 +734,8 @@ export interface MentionUpdatePayload {
   /** Move the span (send both, plus the new `surfaceText`); the backend re-keys its name group. */
   startOffset?: number;
   endOffset?: number;
+  /** Moved box of an image mention. */
+  boundingBox?: XywhBox;
   context?: string;
 }
 
@@ -893,7 +904,7 @@ export interface EntityAttributeValues {
 }
 
 /** Evidence about an entity that can sit in content the reader can't see (backend `RestrictedEvidenceKind`). */
-export type RestrictedEvidenceKind = "mention" | "face" | "identityDocument";
+export type RestrictedEvidenceKind = "mention" | "face" | "identityDocument" | "event" | "relationship";
 
 /** How much evidence of one kind the reader can't see, and the discoverable datasets that would grant it. */
 export interface RestrictedEvidence {

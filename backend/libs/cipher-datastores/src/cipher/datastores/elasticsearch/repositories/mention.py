@@ -14,17 +14,22 @@ leaving a tag out hides it only when no copy without that tag holds it (as `outs
 from collections import Counter
 from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
-from typing import cast, override
+from typing import override
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.mention import MentionRepository
+from cipher.datastores.elasticsearch.indices import (
+    ENTITIES,
+    ENTITY_MATCHES,
+    FILES,
+    MENTIONS,
+    NAME_GROUPS,
+    RELATIONSHIPS,
+    TEXTS,
+)
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    TEXT_ANALYZERS,
-    TEXT_FIELD,
-    IndexSpec,
     bool_query,
     distinct_count,
     distinct_values,
@@ -39,12 +44,15 @@ from cipher.datastores.elasticsearch.read_model import (
     trigram_similarity,
     utc_iso,
 )
+from cipher.datastores.elasticsearch.repositories.emails import count_emails
+from cipher.datastores.elasticsearch.repositories.entity_match import pending_group_keys
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountRequest, EmailCounts
+from cipher.schemas.content.search import MentionTypeFacet
 from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.mention import (
     MAX_COPIES,
@@ -60,34 +68,9 @@ from cipher.schemas.graph.mention import (
     ResolvedName,
     UnresolvedNameGroup,
 )
+from cipher.schemas.graph.ontology import EntityType, SelectorType
 from cipher.schemas.graph.selector import HeaderAddress, SelectorEvidence, SelectorOwner
 from elasticsearch import AsyncElasticsearch
-
-MENTIONS = IndexSpec(
-    name="mentions",
-    analyzers=TEXT_ANALYZERS,
-    properties={
-        "surface_text": {
-            **TEXT_FIELD,
-            "fields": {**cast(dict, TEXT_FIELD["fields"]), "keyword": {"type": "keyword", "ignore_above": 1024}},
-        },
-        "context": TEXT_FIELD,
-        "attributes": {"type": "object", "enabled": False},
-        "bounding_box": {"type": "object", "enabled": False},
-        "dataset_ids": KEYWORD,
-        "search": {
-            "properties": {
-                "source_tags": KEYWORD,
-                "is_header": {"type": "boolean"},
-                "group_key": KEYWORD,
-                "context_key": {"type": "keyword", "ignore_above": 512},
-                "source": KEYWORD,
-                "copy_file_id": KEYWORD,
-                "copies": {"type": "keyword", "index": False, "doc_values": False},
-            }
-        },
-    },
-)
 
 _SEARCH_EXCEPT_COPIES = [
     "search.source_tags",
@@ -171,31 +154,6 @@ _GROUP_KEY = "ds.dataset_id || '|' || m.normalized_value"
 _IN_DATASETS = "mention m CROSS JOIN LATERAL unnest(m.dataset_ids) AS ds(dataset_id)"
 _UNRESOLVED_NAME = "m.entity_id IS NULL AND m.entity_attribute = 'name' AND m.normalized_value IS NOT NULL AND length(m.normalized_value) < 400"
 
-NAME_GROUPS = IndexSpec(
-    name="name-groups",
-    properties={
-        "normalized_value": KEYWORD,
-        "is_ambiguous": {"type": "boolean"},
-        "mention_count": {"type": "integer"},
-        "extractors": KEYWORD,
-        "search": {
-            "properties": {
-                "evidence": {
-                    "type": "nested",
-                    "properties": {
-                        "source_tags": KEYWORD,
-                        "mention_count": {"type": "integer"},
-                        "file_count": {"type": "integer"},
-                        "is_correspondent": {"type": "boolean"},
-                        "surface": {"type": "keyword", "index": False},
-                        "sample_context": {"type": "keyword", "index": False},
-                        "sample_surface": {"type": "keyword", "index": False},
-                    },
-                }
-            }
-        },
-    },
-)
 """One document per unresolved name group (the Resolve queue), id `dataset_id|normalized_value`."""
 
 _GROUP_ROWS = f"""
@@ -352,8 +310,6 @@ class ElasticsearchMentionRepository(MentionRepository):
 
     async def _in_file(self, file_id: str) -> dict:
         """Mentions found in a file: its own (copy-level) and the spans of its text."""
-        from cipher.datastores.elasticsearch.repositories.file import FILES
-
         file = await get_source(self.client, FILES.alias, file_id)
         text_id = file.get("text_id") if file else None
         spans = bool_query(filters=[{"term": {"mentioned_id": text_id}}], must_not=[{"exists": {"field": "file_id"}}])
@@ -368,8 +324,6 @@ class ElasticsearchMentionRepository(MentionRepository):
     async def entity_sources(
         self, entity_id: str, *, dataset_ids: list[str] | None, page: int = 1, limit: int = 25
     ) -> PaginatedEntitySourceFilesResponse:
-        from cipher.datastores.elasticsearch.repositories.extracted_text import TEXTS
-        from cipher.datastores.elasticsearch.repositories.file import FILES
 
         query = bool_query(filters=[{"term": {"entity_id": entity_id}}, *terms("dataset_ids", dataset_ids)])
         buckets, after = [], None
@@ -466,7 +420,6 @@ class ElasticsearchMentionRepository(MentionRepository):
         limit: int = 25,
         page: int = 1,
     ) -> PaginatedUnresolvedNamesResponse:
-        from cipher.datastores.elasticsearch.repositories.entity_match import pending_group_keys
 
         filters = [*terms("dataset_id", dataset_ids)]
         must_not: list[dict] = []
@@ -574,8 +527,6 @@ class ElasticsearchMentionRepository(MentionRepository):
 
     @override
     async def selector_evidence(self, selector_ids: list[str]) -> list[SelectorEvidence]:
-        from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
-        from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
 
         if not selector_ids:
             return []
@@ -660,8 +611,40 @@ class ElasticsearchMentionRepository(MentionRepository):
         return names
 
     @override
+    async def type_facets(self, *, dataset_ids: list[str] | None) -> list[MentionTypeFacet]:
+        response = await self.client.search(
+            index=self.index,
+            query=bool_query(
+                filters=[{"exists": {"field": "chunk_id"}}, *terms("dataset_ids", dataset_ids)],
+            ),
+            size=0,
+            aggs={
+                "types": {
+                    "terms": {"field": "entity_type", "size": 50},
+                    "aggs": {
+                        "texts": {"cardinality": {"field": "mentioned_id", "precision_threshold": 40000}},
+                        "selectors": {
+                            "terms": {"field": "selector_type", "size": 100},
+                            "aggs": {"texts": {"cardinality": {"field": "mentioned_id", "precision_threshold": 40000}}},
+                        },
+                    },
+                }
+            },
+        )
+        facets: list[MentionTypeFacet] = []
+        for bucket in response["aggregations"]["types"]["buckets"]:
+            entity_type = EntityType(bucket["key"])
+            selectors = bucket["selectors"]["buckets"]
+            facets += [
+                MentionTypeFacet(
+                    entity_type=entity_type, selector_type=SelectorType(s["key"]), text_count=s["texts"]["value"]
+                )
+                for s in selectors
+            ] or [MentionTypeFacet(entity_type=entity_type, text_count=bucket["texts"]["value"])]
+        return sorted(facets, key=lambda facet: -facet.text_count)
+
+    @override
     async def count_emails(self, request: EmailCountRequest) -> EmailCounts:
-        from cipher.datastores.elasticsearch.repositories.emails import count_emails
 
         return await count_emails(self.client, request)
 
@@ -669,8 +652,6 @@ class ElasticsearchMentionRepository(MentionRepository):
     async def header_addresses_for_name(
         self, *, name: str, dataset_id: str | None, exclude_owner: str | None = None, limit: int = 6
     ) -> list[HeaderAddress]:
-        from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
-        from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
 
         key = normalize_name(name)
         display_names = bool_query(
@@ -752,8 +733,6 @@ class ElasticsearchMentionRepository(MentionRepository):
     async def name_group(
         self, *, name: str, dataset_id: str | None, candidate_limit: int = 5
     ) -> NameGroupSummary | None:
-        from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
-        from cipher.datastores.elasticsearch.repositories.entity_match import ENTITY_MATCHES
 
         folded = normalize_name(name)
         spellings = sorted({name.strip().lower(), folded})

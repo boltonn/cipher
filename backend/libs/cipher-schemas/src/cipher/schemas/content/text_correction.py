@@ -14,10 +14,11 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.detection import BoundingBox
+from cipher.schemas.content.layout import PAGE_BLOCK_LABELS
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 
 # Above this a changed block is taken as one replacement: a character diff of a
@@ -272,7 +273,33 @@ class TextCorrectionSummary(BaseModel):
     is_saved: bool = Field(default=False, description="The correction was written")
 
 
-class PageBlockBoxRequest(BaseModel):
-    """Where an OCR text block really sits on its page, set by an analyst (applied to every copy of the content)."""
+class PageBlockUpdate(BaseModel):
+    """An analyst's fix to an OCR text block: where it sits, what kind of block it is, or its text (every copy).
 
+    `text` is only for a block that isn't part of the file's text (a page header or footer OCR left out);
+    a block in the text is corrected through the text correction, so every step that read it is redone.
+    """
+
+    box: BoundingBox | None = Field(default=None, description="Normalized to the page (0-1, top-left origin)")
+    label: str | None = Field(default=None, description="One of `PAGE_BLOCK_LABELS`, e.g. Section-Header, Table")
+    text: str | None = Field(default=None, min_length=1, description="The block's text, for a block not in the text")
+
+    @model_validator(mode="after")
+    def _box_or_label(self) -> "PageBlockUpdate":
+        if self.box is None and self.label is None and self.text is None:
+            raise ValueError("Send a box, a label or the text")
+        if self.label is not None and self.label not in PAGE_BLOCK_LABELS:
+            raise ValueError(f"Unknown block label {self.label!r}; one of {', '.join(PAGE_BLOCK_LABELS)}")
+        return self
+
+
+class PageBlockCreate(BaseModel):
+    """Text OCR missed: a box an analyst drew on a page and the text in it (added to every copy of the content)."""
+
+    page: int = Field(ge=1, description="1-indexed page (PDF page or image frame)")
     box: BoundingBox = Field(description="Normalized to the page (0-1, top-left origin)")
+    text: str = Field(min_length=1, description="The text in the box, as the analyst reads it")
+    rerun: list[EnrichmentType] = Field(
+        default=[], description="Steps that already read the old text to redo on the new one (default: none)"
+    )
+    dry_run: bool = Field(default=False, description="Only report what adding the block would do")

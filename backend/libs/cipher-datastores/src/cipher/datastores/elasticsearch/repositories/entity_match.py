@@ -11,10 +11,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.entity_match import EntityMatchRepository
+from cipher.datastores.elasticsearch.indices import ENTITY_MATCHES, MENTIONS
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -36,26 +34,6 @@ from cipher.schemas.graph.entity_match import (
 )
 from cipher.schemas.graph.resolution_feature import ResolutionFeature
 from elasticsearch import AsyncElasticsearch
-
-ENTITY_MATCHES = IndexSpec(
-    name="entity-matches",
-    properties={
-        "similarity_score": {"type": "float"},
-        "mention_count": {"type": "integer"},
-        "explanation": NOT_INDEXED,
-        "search": {
-            "properties": {
-                "group_key": KEYWORD,
-                "is_group": {"type": "boolean"},
-                "entity_name": KEYWORD,
-                "entity_type": KEYWORD,
-                "entity_person_id": KEYWORD,
-                "entity_is_canonical": {"type": "boolean"},
-                "entity_pending_merge_count": {"type": "integer"},
-            }
-        },
-    },
-)
 
 _ROWS = """
 SELECT m.*, e.display_name AS entity_name, e.entity_type AS target_type, e.person_id AS target_person_id,
@@ -259,7 +237,6 @@ class ElasticsearchEntityMatchRepository(EntityMatchRepository):
 
     @override
     async def list_match_groups(self, request: EntityMatchSearchParameters) -> PaginatedEntityMatchGroupsResponse:
-        from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
 
         base = [
             {"term": {"search.is_group": True}},

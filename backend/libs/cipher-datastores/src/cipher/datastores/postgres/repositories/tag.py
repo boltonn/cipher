@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import array, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.tag import TagRepository
+from cipher.datastores.postgres.repositories.enrichment import PostgresEnrichmentRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -81,6 +82,7 @@ PROJECTION_UPDATES: dict[TagTargetType, list[str]] = {
 _ALREADY_FOUND: dict[EnrichmentType, str] = {
     EnrichmentType.IDENTITY_DOCUMENT: "SELECT 1 FROM identity_document d "
     "WHERE d.sha256 = f.sha256 AND f.dataset_id = ANY(d.dataset_ids)",
+    EnrichmentType.OCR: "SELECT 1 FROM extracted_text t WHERE t.id = f.text_id AND cardinality(t.ocr_pages) > 0",
 }
 
 _INSERT_CHUNK = 4000  # rows x 7 columns per INSERT
@@ -146,8 +148,6 @@ class PostgresTagRepository(TagRepository):
 
     async def queue_step(self, *, step: EnrichmentType, sha256s: list[str]) -> int:
         """Queue `step` for every copy of this content it found nothing on yet (an analyst's label). Caller commits."""
-        from cipher.datastores.postgres.repositories.enrichment import PostgresEnrichmentRepository
-
         found = _ALREADY_FOUND.get(step)
         rows = await self.session.execute(
             text(

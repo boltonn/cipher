@@ -1,11 +1,13 @@
 "use client";
 import { readHandoff, type SearchHandoff } from "@/features/global-search/handoff";
 import { searchService, toGroupedFileResult } from "@/features/search/api";
+import { IN_TEXT_PROVENANCE } from "@/features/search/links";
 import { isSearchFiletypeGroup } from "@/features/search/types";
 import type { ChunkTextSearchRequest, GraphExpand, SearchFilters, SearchMode } from "@/features/search/types";
 import type { PaginationModeType } from "@/types/common";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
+import { useDiscoverableMatches } from "@/features/datasets/hooks/use-discoverable-matches";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { useCallback, useMemo, useState } from "react";
 
@@ -68,12 +70,13 @@ export const useSearchController = (
     if (handoff?.chunkSearch) return chunkSearchFilters(handoff.chunkSearch.filters);
     if (handoff) return handoffFilters(handoff);
     // Deep links from an entity/selector page compose an entity filter with an
-    // empty-query browse: /search?entityId=<id>&datasetId=<id> (repeat entityId to require all; also &mentionValue=, &selectorType=).
+    // empty-query browse: /search?entityId=<id>&datasetId=<id> (repeat entityId to require all; also &mentionValue=, &mentionWhere=text, &selectorType=).
     const next: SearchFilters = {};
     const scope = params.get("scope");
     if (isSearchFiletypeGroup(scope)) next.filetypeGroups = [scope];
     if (params.getAll("entityId").length) next.entityIds = params.getAll("entityId");
     if (params.getAll("mentionValue").length) next.mentionValues = params.getAll("mentionValue");
+    if (params.get("mentionWhere") === "text") next.mentionProvenance = IN_TEXT_PROVENANCE;
     if (params.get("selectorType")) next.selectorTypes = [params.get("selectorType") as string];
     return next;
   });
@@ -106,30 +109,35 @@ export const useSearchController = (
     graphExpand,
   };
 
+  const buildRequest = useCallback(
+    (pageParam: number): ChunkTextSearchRequest => ({
+      filters: {
+        ...filters,
+        datasetIds: datasetIds.length ? datasetIds : undefined,
+        dateFrom: toDay(filters.dateFrom),
+        dateTo: toDay(filters.dateTo),
+      },
+      page: pageParam,
+      limit: DEFAULT_LIMIT,
+      query,
+      graphExpand: graphExpand?.value,
+      exactMatch: exactMatch || undefined,
+      // BM25 text search ignores this server-side; only wired for semantic/hybrid.
+      minSimilarity: searchMode === "text" ? undefined : minSimilarity,
+      // Sort is routed server-side: browsing (empty query, text mode) sorts by date, a real query sorts by score.
+    }),
+    [datasetIds, exactMatch, filters, graphExpand, minSimilarity, query, searchMode]
+  );
+
   const search = useCallback(
     (pageParam: number) => {
-      const request: ChunkTextSearchRequest = {
-        filters: {
-          ...filters,
-          datasetIds: datasetIds.length ? datasetIds : undefined,
-          dateFrom: toDay(filters.dateFrom),
-          dateTo: toDay(filters.dateTo),
-        },
-        page: pageParam,
-        limit: DEFAULT_LIMIT,
-        query,
-        graphExpand: graphExpand?.value,
-        exactMatch: exactMatch || undefined,
-        // BM25 text search ignores this server-side; only wired for semantic/hybrid.
-        minSimilarity: searchMode === "text" ? undefined : minSimilarity,
-        // Sort is routed server-side: browsing (empty query, text mode) sorts by date, a real query sorts by score.
-      };
+      const request = buildRequest(pageParam);
       if (exactMatch) return searchService.searchText(request);
       if (searchMode === "semantic") return searchService.searchSemantic(request);
       if (searchMode === "hybrid") return searchService.searchHybrid(request);
       return searchService.searchText(request);
     },
-    [datasetIds, exactMatch, filters, graphExpand, minSimilarity, query, searchMode]
+    [buildRequest, exactMatch, searchMode]
   );
 
   // Single query against the unified /search/* router -- documents and emails
@@ -165,6 +173,15 @@ export const useSearchController = (
   const lastPage = isInfinite ? infinite.data?.pages.at(-1) : paginated.data;
   const total = lastPage?.total ?? 0;
   const totalIsExact = lastPage?.totalIsExact ?? true;
+
+  // After the results settle: discoverable datasets the reader can't open that also match (keyword only).
+  const isKeyword = searchMode === "text" || exactMatch;
+  const resultsSettled = isInfinite ? infinite.isSuccess : paginated.isSuccess;
+  const discoverable = useDiscoverableMatches({
+    queryKey: ["search", queryKeyCore],
+    queryFn: () => searchService.searchTextDiscoverable(buildRequest(1)),
+    canCheck: isKeyword && !!query.trim() && resultsSettled,
+  });
 
   const setFilters = useCallback((next: SearchFilters) => {
     setFiltersState(next);
@@ -218,5 +235,6 @@ export const useSearchController = (
     datasetIds,
     minSimilarity,
     graphExpandLabel: graphExpand?.label,
+    discoverable,
   };
 };

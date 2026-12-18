@@ -1,5 +1,7 @@
 # Vehicles and license plates: integration notes
 
+Plates are reviewed and drawn on the photo: [region-boxes.md](region-boxes.md).
+
 **Built** 2026-12-06. How it works: [entities.md](../entities.md) §1 (vehicle detail),
 [ontology.md](../ontology.md) (`vehicle`, `uses`), [analytics/pyalpr/README.md](../../analytics/pyalpr/README.md).
 

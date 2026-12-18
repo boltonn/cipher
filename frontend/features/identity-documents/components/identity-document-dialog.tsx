@@ -1,5 +1,6 @@
 "use client";
 
+import { BoxedImage, BoxLabelMenu, BoxLayer, type LayerBox, type NormalizedBox, turnBox } from "@/components/box-layer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -22,7 +23,18 @@ import {
   type MrzCheckResult,
 } from "@/features/identity-documents/types";
 import { cn, humanize } from "@/lib/utils";
-import { Check, ChevronLeft, ChevronRight, ExternalLink, RotateCcw, RotateCw, Undo2, X } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  RotateCcw,
+  RotateCw,
+  SquareDashed,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useDeferredValue, useState } from "react";
 
@@ -48,6 +60,19 @@ const HOLDER_FIELDS: { name: TextField; label: string; type?: "date" }[] = [
   { name: "dateOfBirth", label: "Date of birth", type: "date" },
   { name: "placeOfBirth", label: "Place of birth" },
 ];
+
+/** A field's link to its box on the page: picked there (outlined here), or focused here (picked there). */
+interface FieldBoxing {
+  isSelected: boolean;
+  onFocus: () => void;
+}
+
+/** The MRZ's own spellings are read off the MRZ lines, never boxed on the printed page. */
+const MRZ_ONLY = new Set<TextField>(["surnameMrz", "givenNamesMrz"]);
+
+const FIELD_LABELS = Object.fromEntries(
+  [...DOCUMENT_FIELDS, ...HOLDER_FIELDS].map(({ name, label }) => [name, label])
+) as Record<TextField, string>;
 
 const SOURCE_LABELS: Record<DocumentField["source"], string> = {
   mrz: "MRZ",
@@ -96,6 +121,7 @@ function FieldCheck({ check, mrzValue, value }: { check?: MrzCheck; mrzValue?: s
 }
 
 function FieldInput({
+  name,
   label,
   type,
   value,
@@ -104,7 +130,9 @@ function FieldInput({
   onChange,
   check,
   mrzValue,
+  boxing,
 }: {
+  name: string;
   label: string;
   type?: "date";
   value: string;
@@ -113,10 +141,17 @@ function FieldInput({
   onChange: (value: string) => void;
   check?: MrzCheck;
   mrzValue?: string;
+  boxing?: FieldBoxing;
 }) {
   const isMachine = !!field && field.source !== "user" && !isEdited;
   return (
-    <label className="flex flex-col gap-1">
+    <label
+      data-field={name}
+      className={cn(
+        "flex flex-col gap-1 rounded-md transition-shadow",
+        boxing?.isSelected && "ring-2 ring-primary/60 ring-offset-2 ring-offset-card"
+      )}
+    >
       <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         {label}
         {isEdited ? <span className="text-[11px] text-primary">Edited</span> : <SourceTag field={field} />}
@@ -124,6 +159,7 @@ function FieldInput({
       <Input
         type={type ?? "text"}
         value={value}
+        onFocus={boxing?.onFocus}
         onChange={(e) => onChange(e.target.value)}
         autoComplete="off"
         className={cn("h-8 text-sm", isMachine && "border-annotation/50 bg-annotation/5")}
@@ -240,7 +276,21 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
   const isBusy = correct.isPending || reject.isPending || restore.isPending;
 
   const [mrzText, setMrzText] = useState(document.mrz ?? "");
-  const [turn, setTurn] = useState(0);
+  const [turn, setTurn] = useState(document.pageTurn);
+  const [boxEdits, setBoxEdits] = useState<Partial<Record<TextField, NormalizedBox | null>>>({});
+  const [isDrawing, setDrawing] = useState(false);
+  const [drawn, setDrawn] = useState<NormalizedBox | null>(null);
+  const [selectedField, setSelectedField] = useState<TextField | null>(null);
+  const boxOf = (name: TextField) => (name in boxEdits ? boxEdits[name] : document.fields[name]?.box) ?? null;
+  const fieldOptions = [...HOLDER_FIELDS, ...DOCUMENT_FIELDS]
+    .filter(({ name }) => !MRZ_ONLY.has(name))
+    .map(({ name, label }) => ({ value: name, label }));
+  /** Put `box` (page upright) on field `name`, taking it off `from`; its input is focused to type the value. */
+  const placeBox = (name: TextField, box: NormalizedBox, from?: TextField) => {
+    setBoxEdits((prev) => ({ ...prev, ...(from && from !== name ? { [from]: null } : {}), [name]: box }));
+    setSelectedField(name);
+    globalThis.document.querySelector<HTMLInputElement>(`[data-field="${name}"] input`)?.focus();
+  };
   const isMrzEdited = mrzText !== (document.mrz ?? "");
   const checkRequest = useDeferredValue({
     mrz: mrzText,
@@ -259,8 +309,12 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
     setEdits((prev) => ({ ...prev, ...Object.fromEntries(differing.map((name) => [name, mrzValues[name]])) }));
   const discard = () => {
     setEdits({});
+    setBoxEdits({});
+    setDrawn(null);
     setMrzText(document.mrz ?? "");
   };
+  const boxedNames = Object.keys(boxEdits) as TextField[];
+  const hasEdits = changed.length > 0 || boxedNames.length > 0 || isMrzEdited;
 
   const save = () => {
     const { documentType, isSpecimen, details, sex } = current;
@@ -274,10 +328,11 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
       fields[name] = current[name] || null;
     }
     correct.mutate(
-      { fields, changed, mrz: isMrzEdited ? mrzText : undefined },
+      { fields, changed, mrz: isMrzEdited ? mrzText : undefined, boxes: boxEdits },
       {
         onSuccess: (saved) => {
           setEdits({});
+          setBoxEdits({});
           setMrzText(saved.mrz ?? "");
         },
       }
@@ -288,6 +343,7 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
     specs.map(({ name, label, type }) => (
       <FieldInput
         key={name}
+        name={name}
         label={label}
         type={type}
         value={current[name] ?? ""}
@@ -296,19 +352,106 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
         onChange={(value) => set(name, value)}
         check={checked?.fieldChecks[name]}
         mrzValue={mrzValues[name]}
+        boxing={{
+          isSelected: selectedField === name && !!boxOf(name),
+          onFocus: () => setSelectedField(name),
+        }}
       />
     ));
+  const fieldBoxes: LayerBox[] = fieldOptions.flatMap(({ value: name }) => {
+    const box = boxOf(name);
+    if (!box) return [];
+    const isAnalyst = name in boxEdits || document.fields[name]?.source === "user";
+    return [
+      {
+        key: name,
+        box: turnBox(box, turn),
+        isAnalyst,
+        isSelected: selectedField === name,
+        label: FIELD_LABELS[name],
+        title: `${FIELD_LABELS[name]}: ${current[name] ?? ""}`,
+        onSelect: () => setSelectedField(selectedField === name ? null : name),
+        toolbar: (
+          <>
+            <BoxLabelMenu value={name} options={fieldOptions} onChange={(next) => placeBox(next, box, name)} />
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 text-muted-foreground hover:text-destructive"
+              aria-label="Remove box"
+              title="Remove this box"
+              onClick={() => {
+                setBoxEdits((prev) => ({ ...prev, [name]: null }));
+                setSelectedField(null);
+              }}
+            >
+              <Trash2 size={14} />
+            </Button>
+          </>
+        ),
+      },
+    ];
+  });
 
   return (
     <div className="grid min-h-0 flex-1 gap-4 overflow-hidden md:grid-cols-[minmax(0,1fr)_26rem]">
-      <div className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30">
-        {/* eslint-disable-next-line @next/next/no-img-element -- authenticated API image */}
-        <img
-          src={identityDocumentsService.imageUrl(document.id)}
+      <div className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30 p-3">
+        <BoxedImage
+          src={identityDocumentsService.imageUrl(document.id, 1600, turn)}
           alt={IDENTITY_DOCUMENT_TYPE_LABELS[document.documentType]}
-          className="max-h-full max-w-full object-contain transition-transform"
-          style={{ transform: `rotate(${turn}deg)${turn % 180 ? " scale(0.7)" : ""}` }}
-        />
+          imageClassName="max-h-[calc(100vh-12rem)]"
+        >
+          <BoxLayer
+            boxes={fieldBoxes}
+            drawing={
+              isDrawing
+                ? {
+                    drawn,
+                    onDraw: setDrawn,
+                    toolbar: drawn && (
+                      <>
+                        <BoxLabelMenu
+                          value={null}
+                          placeholder="Which field?"
+                          options={fieldOptions}
+                          onChange={(name) => {
+                            placeBox(name, turnBox(drawn, (360 - turn) % 360));
+                            setDrawn(null);
+                            setDrawing(false);
+                          }}
+                        />
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-7 text-muted-foreground"
+                          aria-label="Drop this box"
+                          title="Drop this box"
+                          onClick={() => setDrawn(null)}
+                        >
+                          <X size={14} />
+                        </Button>
+                      </>
+                    ),
+                  }
+                : undefined
+            }
+          />
+        </BoxedImage>
+        <button
+          type="button"
+          onClick={() => {
+            setDrawing(!isDrawing);
+            setDrawn(null);
+          }}
+          title="Drag on the page around a field the reader missed or misplaced, then pick which field it is"
+          className={cn(
+            "absolute left-2 top-2 flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium transition-colors",
+            isDrawing ? "border-primary/40 bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <SquareDashed size={14} />
+          Draw box
+        </button>
         <div className="absolute right-2 top-2 flex gap-1">
           <Button
             size="icon"
@@ -316,7 +459,7 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
             className="size-7"
             aria-label="Rotate left"
             title="Rotate left"
-            onClick={() => setTurn((value) => (value + 270) % 360)}
+            onClick={() => setTurn((value) => (value + 90) % 360)}
           >
             <RotateCcw size={14} />
           </Button>
@@ -326,7 +469,7 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
             className="size-7"
             aria-label="Rotate right"
             title="Rotate right"
-            onClick={() => setTurn((value) => (value + 90) % 360)}
+            onClick={() => setTurn((value) => (value + 270) % 360)}
           >
             <RotateCw size={14} />
           </Button>
@@ -428,12 +571,12 @@ function DocumentReview({ document }: { document: IdentityDocument }) {
             </Button>
           )}
           <span className="ml-auto flex items-center gap-2">
-            {(changed.length > 0 || isMrzEdited) && (
+            {hasEdits && (
               <Button variant="ghost" size="sm" onClick={discard}>
                 Discard
               </Button>
             )}
-            <Button size="sm" disabled={(!changed.length && !isMrzEdited) || isBusy} onClick={save}>
+            <Button size="sm" disabled={!hasEdits || isBusy} onClick={save}>
               Save corrections
             </Button>
           </span>

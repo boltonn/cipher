@@ -7,10 +7,8 @@ from datetime import datetime
 from typing import override
 
 from cipher.datastores.base.global_search import COUNT_CAP, GlobalSearchRepository
+from cipher.datastores.elasticsearch.indices import EVENTS, FILES, LOCATIONS
 from cipher.datastores.elasticsearch.read_model import bool_query, from_source, terms
-from cipher.datastores.elasticsearch.repositories.event import EVENTS
-from cipher.datastores.elasticsearch.repositories.file import FILES
-from cipher.datastores.elasticsearch.repositories.location import LOCATIONS
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.graph.event import Event
 from cipher.schemas.graph.location import Location

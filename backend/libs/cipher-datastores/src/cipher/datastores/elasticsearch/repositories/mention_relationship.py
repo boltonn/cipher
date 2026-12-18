@@ -25,11 +25,8 @@ from cipher.datastores.base.mention_relationship import (
     twin_preference,
     with_twin,
 )
+from cipher.datastores.elasticsearch.indices import EMAIL_SIGNATURES, FILES, MENTION_RELATIONSHIPS, MENTIONS, TEXTS
 from cipher.datastores.elasticsearch.read_model import (
-    DATA_DATE,
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -38,8 +35,6 @@ from cipher.datastores.elasticsearch.read_model import (
     search_page,
     terms,
 )
-from cipher.datastores.elasticsearch.repositories.extracted_text import TEXTS
-from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas.graph.mention import Mention, MentionedType
 from cipher.schemas.graph.mention_relationship import (
@@ -56,28 +51,6 @@ from elasticsearch import AsyncElasticsearch
 
 _SCAN = 10_000
 
-MENTION_RELATIONSHIPS = IndexSpec(
-    name="mention-relationships",
-    properties={
-        "confidence": {"type": "double"},
-        "attributes": NOT_INDEXED,
-        "context": {"type": "keyword", "index": False},
-        "search": {
-            "properties": {
-                "src": NOT_INDEXED,
-                "dst": NOT_INDEXED,
-                "src_entity_id": KEYWORD,
-                "dst_entity_id": KEYWORD,
-                "src_file_id": KEYWORD,
-                "src_entity_type": KEYWORD,
-                "copy_file_id": KEYWORD,
-                "copy_dataset_id": KEYWORD,
-            }
-        },
-        "dataset_ids": KEYWORD,
-        "text_id": KEYWORD,
-    },
-)
 
 # The copy a relation is shown through: its own file, or its text's earliest copy.
 _COPIES = """
@@ -146,18 +119,6 @@ MENTION_RELATIONSHIP_PROJECTION = Projection(
     tables=frozenset({"mention_relationship", "mention"}),
 )
 
-EMAIL_SIGNATURES = IndexSpec(
-    name="email-signatures",
-    properties={
-        "search": {
-            "properties": {
-                "text": {"type": "keyword", "ignore_above": 8000},
-                "date_sent": DATA_DATE,
-                "summary": NOT_INDEXED,
-            }
-        }
-    },
-)
 
 _SIGNATURE_ROWS = """
 SELECT mr.file_id, f.dataset_id, count(*) AS relationship_count,
@@ -291,7 +252,6 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
 
     @override
     async def list_for_file(self, file_id: str) -> list[MentionRelationshipView]:
-        from cipher.datastores.elasticsearch.repositories.file import FILES
 
         file = await get_source(self.client, FILES.alias, file_id)
         text_id = file.get("text_id") if file else None
@@ -470,7 +430,6 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
             return None
         bucket = buckets[0]
         text_id, _ = bucket["key"]
-        from cipher.datastores.elasticsearch.repositories.file import FILES
 
         file = await get_source(self.client, FILES.alias, file_id)
         if file is None:

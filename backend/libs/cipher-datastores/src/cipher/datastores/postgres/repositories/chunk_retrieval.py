@@ -26,7 +26,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository, ChunkSpan
-from cipher.datastores.postgres.repositories.correspondence import copy_conditions
+from cipher.datastores.postgres.repositories.correspondence import ROLE_PATHS, copy_conditions, identity_sql
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
 from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
@@ -42,6 +42,7 @@ from cipher.schemas.content.search import (
     ChunkFilters,
     ChunkSortField,
     FoundIn,
+    MentionMatch,
     MentionSpan,
     RetrievalMode,
     RetrievalQuery,
@@ -109,9 +110,6 @@ def has_party_filter(filters: ChunkFilters) -> bool:
 def copy_scope(filters: ChunkFilters, params: dict, *, alias: str = "f") -> list[str]:
     """The request's dataset scope on a copy (row-level security limits it further under a scoped session)."""
     conditions = []
-    if filters.dataset_id:
-        params["copy_dataset_id"] = filters.dataset_id
-        conditions.append(f"{alias}.dataset_id = :copy_dataset_id")
     if filters.dataset_ids is not None:
         params["copy_dataset_ids"] = list(filters.dataset_ids)
         conditions.append(f"{alias}.dataset_id = ANY(cast(:copy_dataset_ids AS text[]))")
@@ -200,12 +198,101 @@ async def scope_filetype_groups(session: AsyncSession, filters: ChunkFilters) ->
     return sorted({*(filters.filetype_groups or []), *(group for group in rows.scalars().all() if group)})
 
 
+def party_exclusion_conditions(filters: ChunkFilters, params: dict, *, alias: str = "f") -> list[str]:
+    """The copy is not from / not to any of the excluded senders / recipients (a person or their addresses)."""
+    conditions = []
+    for role, entity_ids in (("sender", filters.exclude_sent_from), ("recipient", filters.exclude_sent_to)):
+        keys = [f"not_{role}_{index}" for index in range(len(entity_ids or []))]
+        params.update(zip(keys, entity_ids or [], strict=True))
+        if keys:
+            identity = " UNION ".join(f"({identity_sql(key)})" for key in keys)
+            conditions.append(
+                f"{alias}.id NOT IN (SELECT m.file_id FROM mention m WHERE {ROLE_PATHS[role]} "
+                f"AND m.entity_id IN ({identity}) AND m.file_id IS NOT NULL)"
+            )
+    return conditions
+
+
+async def exclusion_texts(session: AsyncSession, filters: ChunkFilters) -> tuple[list[str], bool] | None:
+    """Texts the exclusions keep (`False`) or drop (`True`), whichever list is short; None if none is set.
+
+    Dropped: a text mentioning an excluded entity or value, or whose every visible copy is from / to an excluded
+    sender / recipient (the shown copy is then checked per copy, so totals stay exact).
+    """
+    dropped: set[str] = set()
+    if filters.exclude_entity_ids:
+        dropped |= set(
+            await texts_mentioning(
+                session, entity_ids=list(filters.exclude_entity_ids), dataset_ids=filters.dataset_ids
+            )
+        )
+    mentions = PostgresMentionRepository(session=session)
+    for value in filters.exclude_mention_values or []:
+        dropped |= set(await mentions.text_ids_for_values(dataset_ids=filters.dataset_ids, values=[value]))
+    params: dict = {}
+    if parties := party_exclusion_conditions(filters, params):
+        scope = " AND ".join(["f.text_id IS NOT NULL", *copy_scope(filters, params)])
+        rows = await session.execute(
+            sa_text(f"SELECT f.text_id, bool_or({' AND '.join(parties)}) FROM file f WHERE {scope} GROUP BY 1"),
+            params,
+        )
+        kept: set[str] = set()
+        for text_id, has_copy in rows.all():
+            (kept if has_copy else dropped).add(text_id)
+        kept -= dropped
+        if len(kept) < len(dropped):
+            return sorted(kept), False
+    return (sorted(dropped), True) if dropped else None
+
+
+async def passage_texts(session: AsyncSession, *, entity_ids: list[str], dataset_ids: list[str] | None) -> set[str]:
+    """Texts with a passage mentioning any of the entities (span mentions only, not email headers)."""
+    scope = "AND m.dataset_ids && cast(:ds AS text[])" if dataset_ids is not None else ""
+    rows = await session.execute(
+        sa_text(
+            "SELECT DISTINCT c.text_id FROM mention m JOIN chunk c ON c.id = m.chunk_id "
+            f"WHERE m.entity_id = ANY(cast(:ids AS text[])) {scope}"
+        ),
+        {"ids": entity_ids, "ds": dataset_ids},
+    )
+    return set(rows.scalars().all())
+
+
+async def any_mention_lists(session: AsyncSession, filters: ChunkFilters) -> tuple[list[str], list[str]] | None:
+    """With `mention_match` any: (texts with a passage mentioning one of the entities, texts with one of the values).
+
+    The same places `all` looks: entities in the text, values anywhere. None unless matching any.
+    """
+    if filters.mention_match != MentionMatch.ANY or not (filters.entity_ids or filters.mention_values):
+        return None
+    entity_texts = (
+        sorted(await passage_texts(session, entity_ids=list(filters.entity_ids), dataset_ids=filters.dataset_ids))
+        if filters.entity_ids
+        else []
+    )
+    mentions = PostgresMentionRepository(session=session)
+    value_texts: set[str] = set()
+    for value in filters.mention_values or []:
+        value_texts |= set(
+            await mentions.text_ids_for_values(
+                dataset_ids=filters.dataset_ids, values=[value], provenance=filters.mention_provenance
+            )
+        )
+    return entity_texts, sorted(value_texts)
+
+
+def matches_all_mentions(filters: ChunkFilters) -> bool:
+    """Whether `entity_ids` / `mention_values` are each required (rather than resolved to one any-of list)."""
+    return filters.mention_match == MentionMatch.ALL
+
+
 def copy_label_conditions(filters: ChunkFilters, params: dict, *, alias: str = "f") -> list[str]:
     """File type, content tags, source tags and message states one copy must match (excludes: must not)."""
     conditions = []
     if of_type := filetype_condition(filters.filetype_groups, filters.filetypes, params, alias=alias, key="copy"):
         conditions.append(of_type)
     conditions += structure_conditions(filters, params, alias=alias)
+    conditions += party_exclusion_conditions(filters, params, alias=alias)
     if filters.tags:
         params["copy_tags"] = list(filters.tags)
         conditions.append(f"{alias}.tags ?| cast(:copy_tags AS text[])")
@@ -236,6 +323,8 @@ def has_copy_filter(filters: ChunkFilters) -> bool:
         or filters.exclude_message_states
         or filters.has_attachments is not None
         or filters.found_in
+        or filters.exclude_sent_from
+        or filters.exclude_sent_to
     )
 
 
@@ -351,9 +440,9 @@ async def to_text_ids(session: AsyncSession, ids: list[str]) -> list[str]:
     return list(rows.scalars().all())
 
 
-async def texts_mentioning(session: AsyncSession, *, entity_ids: list[str], dataset_id: str | None) -> list[str]:
+async def texts_mentioning(session: AsyncSession, *, entity_ids: list[str], dataset_ids: list[str] | None) -> list[str]:
     """Texts mentioning any of the entities: in a span, or in a copy's email headers / metadata."""
-    scope = "AND m.dataset_ids @> ARRAY[cast(:dataset_id AS text)]" if dataset_id else ""
+    scope = "AND m.dataset_ids && cast(:dataset_ids AS text[])" if dataset_ids is not None else ""
     rows = await session.execute(
         sa_text(
             "SELECT m.mentioned_id FROM mention m WHERE m.file_id IS NULL AND m.mentioned_type = 'EXTRACTED_TEXT' "
@@ -361,7 +450,7 @@ async def texts_mentioning(session: AsyncSession, *, entity_ids: list[str], data
             "UNION SELECT f.text_id FROM mention m JOIN file f ON f.id = m.file_id "
             f"WHERE f.text_id IS NOT NULL AND m.entity_id = ANY(cast(:ids AS text[])) {scope}"
         ),
-        {"ids": entity_ids, "dataset_id": dataset_id},
+        {"ids": entity_ids, "dataset_ids": dataset_ids},
     )
     return list(rows.scalars().all())
 
@@ -451,6 +540,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         self.graph_expand_entity_cap = graph_expand_entity_cap
         self.mentions = PostgresMentionRepository(session=session)
         self._value_texts: list[str] | None = None
+        self._any_texts: list[str] | None = None
+        self._any_lists: tuple[list[str], list[str]] | None = None
+        self._exclusion_kept: list[str] | None = None
+        self._all_entity_texts: list[str] | None = None
         self._group_texts: list[list[str]] = []
         self._expand_texts: list[str] | None = None
         self._structure_texts: list[str] | None = None
@@ -802,14 +895,14 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         f = q.filters
         parts = ["true"]
         self._scope_ids = []
-        if f.dataset_id:
+        if f.dataset_ids is not None and len(f.dataset_ids) == 1:
             # A literal so a per-dataset partial vector index can be picked.
-            parts.append(f"c.dataset_ids @> {text_array_literal([f.dataset_id])}")
-            self._scope_ids = [f.dataset_id]
-        if f.dataset_ids is not None:
+            parts.append(f"c.dataset_ids @> {text_array_literal(list(f.dataset_ids))}")
+            self._scope_ids = list(f.dataset_ids)
+        elif f.dataset_ids is not None:
             parts.append("c.dataset_ids && cast(:dataset_ids AS text[])")
             p["dataset_ids"] = list(f.dataset_ids)
-            self._scope_ids = [d for d in f.dataset_ids if not f.dataset_id or d == f.dataset_id]
+            self._scope_ids = list(f.dataset_ids)
         if self._scope_groups:
             parts.append("c.filetype_groups && cast(:ftgs AS varchar[])")
             p["ftgs"] = self._scope_groups
@@ -844,21 +937,29 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             if exclude:
                 p[f"row_exclude_{column}"] = list(exclude)
                 parts.append(f"NOT (c.{column}_all && cast(:row_exclude_{column} AS text[]))")
-        if self._dropped_texts:
+        # Pre-resolved mention lists: short ones narrow the candidates here, long ones are checked in Stage B
+        # (pg_search rejects an equivalent `IN (SELECT ... FROM mention)` once lists grow). Dropped texts come
+        # off a kept list here rather than as `NOT ANY` beside it: pg_search with both stalls for minutes,
+        # uninterruptibly (a long `NOT ANY` is a per-row linear scan).
+        kept = [
+            (key, texts) for key, texts in self._text_lists(q) if texts is not None and len(texts) <= STAGE_A_TEXT_LIMIT
+        ]
+        dropped = set(self._dropped_texts)
+        for key, texts in kept:
+            p[key] = [text_id for text_id in texts if text_id not in dropped] if dropped else texts
+            parts.append(f"c.text_id = ANY(cast(:{key} AS text[]))")
+        if dropped and not kept:
             p["dropped_texts"] = self._dropped_texts
             parts.append("NOT (c.text_id = ANY(cast(:dropped_texts AS text[])))")
-        # Pre-resolved mention lists: short ones narrow the candidates here, long ones are checked in Stage B
-        # (pg_search rejects an equivalent `IN (SELECT ... FROM mention)` once lists grow).
-        for key, texts in self._text_lists(q):
-            if texts is not None and len(texts) <= STAGE_A_TEXT_LIMIT:
-                p[key] = texts
-                parts.append(f"c.text_id = ANY(cast(:{key} AS text[]))")
         return " AND ".join(parts)
 
     def _text_lists(self, q: RetrievalQuery) -> list[tuple[str, list[str] | None]]:
         f = q.filters
         return [
-            ("value_texts", self._value_texts if f.mention_values else None),
+            ("value_texts", self._value_texts if f.mention_values and matches_all_mentions(f) else None),
+            ("any_texts", self._any_texts),
+            ("all_entity_texts", self._all_entity_texts),
+            ("exclusion_kept", self._exclusion_kept),
             *((f"group_texts_{i}", texts) for i, texts in enumerate(self._group_texts)),
             ("expand_texts", self._expand_texts if q.graph_expand else None),
             ("structure_texts", self._structure_texts),
@@ -884,27 +985,35 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             ("selector_type", f.selector_types),
             ("selector_subtype", f.selector_subtypes),
         ]
-        if not f.entity_ids and not any(values for _, values in lists):
+        all_ids = f.entity_ids if matches_all_mentions(f) else None  # any-of: resolved to `any_texts`
+        if not all_ids and not any(values for _, values in lists):
             return None
         wanted, having = [], []
-        if f.entity_ids:
-            p["browse_entity_ids"] = list(f.entity_ids)
-            p["browse_entity_n"] = len(set(f.entity_ids))
+        if all_ids:
+            p["browse_entity_ids"] = list(all_ids)
+            p["browse_entity_n"] = len(set(all_ids))
             wanted.append("m.entity_id = ANY(cast(:browse_entity_ids as text[]))")
             having.append(
                 "count(DISTINCT m.entity_id) FILTER (WHERE m.entity_id = ANY(cast(:browse_entity_ids as text[]))) "
                 "= :browse_entity_n"
             )
+        kinds = []  # entity types and selector types: any of, like filetype groups and filetypes
         for field_name, values in lists:
             if values:
                 key = f"browse_{field_name}"
                 p[key] = [v.upper() for v in values]  # mention enum cols store member NAMES
-                wanted.append(f"m.{field_name} = ANY(cast(:{key} as text[]))")
-                having.append(f"bool_or(m.{field_name} = ANY(cast(:{key} as text[])))")
+                condition = f"m.{field_name} = ANY(cast(:{key} as text[]))"
+                wanted.append(condition)
+                if field_name == "selector_subtype":
+                    having.append(f"bool_or({condition})")
+                else:
+                    kinds.append(condition)
+        if kinds:
+            having.append(f"bool_or({' OR '.join(kinds)})")
         scope = ""
-        if f.dataset_id:
-            p["dataset_id"] = f.dataset_id
-            scope = " AND m.dataset_ids @> ARRAY[cast(:dataset_id AS text)]"
+        if f.dataset_ids is not None:
+            p["mention_dataset_ids"] = list(f.dataset_ids)
+            scope = " AND m.dataset_ids && cast(:mention_dataset_ids AS text[])"
         return (
             f"SELECT m.chunk_id FROM mention m WHERE m.chunk_id IS NOT NULL{scope} AND ({' OR '.join(wanted)}) "
             f"GROUP BY m.chunk_id HAVING {' AND '.join(having)}"
@@ -913,12 +1022,21 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
     def _mention_sql(self, q: RetrievalQuery, p: dict) -> list[str]:
         f = q.filters
         out: list[str] = self._long_lists_sql(q, p)
-        if f.entity_ids:
+        if f.entity_ids and self._any_lists is not None:
+            # any-of: the passage mentions one of the entities, or the file has one of the values
+            p["any_entity_ids"] = list(f.entity_ids)
+            either = ["EXISTS (SELECT 1 FROM mention m WHERE m.chunk_id = c.id AND m.entity_id = ANY(:any_entity_ids))"]
+            if self._any_lists[1]:
+                p["any_value_texts"] = self._any_lists[1]
+                either.append("c.text_id = ANY(cast(:any_value_texts AS text[]))")
+            out.append(f"({' OR '.join(either)})")
+        if f.entity_ids and matches_all_mentions(f):
             p["entity_ids"] = list(f.entity_ids)
             out.append(
                 "NOT EXISTS (SELECT unnest(cast(:entity_ids as text[])) EXCEPT "
                 "SELECT m.entity_id FROM mention m WHERE m.chunk_id = c.id AND m.entity_id IS NOT NULL)"
             )
+        kinds = []  # entity types and selector types: any of, like filetype groups and filetypes
         for field_name, vals in (
             ("entity_type", f.entity_types),
             ("selector_type", f.selector_types),
@@ -927,7 +1045,13 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             if vals:
                 key = f"m_{field_name}"
                 p[key] = [v.upper() for v in vals]  # mention enum cols store member NAMES
-                out.append(f"EXISTS (SELECT 1 FROM mention m WHERE m.chunk_id = c.id AND m.{field_name} = ANY(:{key}))")
+                condition = f"m.{field_name} = ANY(:{key})"
+                if field_name == "selector_subtype":
+                    out.append(f"EXISTS (SELECT 1 FROM mention m WHERE m.chunk_id = c.id AND {condition})")
+                else:
+                    kinds.append(condition)
+        if kinds:
+            out.append(f"EXISTS (SELECT 1 FROM mention m WHERE m.chunk_id = c.id AND ({' OR '.join(kinds)}))")
         return out
 
     def _keyword_predicate(self, p: dict, *, exact: bool) -> str:
@@ -962,9 +1086,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             f"{'phraseto' if exact else 'plainto'}_tsquery(coalesce(:kw_lang,'simple')::regconfig, unaccent(:kw_tsq))"
         )
 
-    async def _texts_mentioning(self, *, entity_ids: list[str], dataset_id: str | None) -> list[str]:
+    async def _texts_mentioning(self, *, entity_ids: list[str], dataset_ids: list[str] | None) -> list[str]:
         """Texts mentioning any of the entities: in a span, or in a copy's email headers / metadata."""
-        return await texts_mentioning(self.session, entity_ids=entity_ids, dataset_id=dataset_id)
+        return await texts_mentioning(self.session, entity_ids=entity_ids, dataset_ids=dataset_ids)
 
     async def _resolve_expand(self, q: RetrievalQuery) -> None:
         """Walk the graph from the seeds, then resolve to the texts that involve the expansion.
@@ -987,9 +1111,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             )
             ids |= {n.id for n in graph.nodes}
         expanded = list(ids)[: self.graph_expand_entity_cap]
-        texts = set(await self._texts_mentioning(entity_ids=expanded, dataset_id=q.filters.dataset_id))
+        texts = set(await self._texts_mentioning(entity_ids=expanded, dataset_ids=q.filters.dataset_ids))
         for name in g.seed_names:
-            sources = await self.mentions.file_ids_for_values(dataset_id=q.filters.dataset_id, values=[name])
+            sources = await self.mentions.file_ids_for_values(dataset_ids=q.filters.dataset_ids, values=[name])
             texts |= set(await to_text_ids(self.session, sources))
         self._expand_texts = list(texts)
 
@@ -1034,18 +1158,36 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         """Resolve the mention and copy filters to text lists, and widen the pool when one is checked late."""
         f = query.filters
         self._value_texts = None
-        if f.mention_values:
+        self._any_lists = await any_mention_lists(self.session, f)
+        # every entity: texts with a passage mentioning each (the passage check itself stays in `_mention_sql`),
+        # so candidates -- and keyword counts -- start from those texts, not the first matches of a common word
+        self._all_entity_texts = None
+        if f.entity_ids and matches_all_mentions(f):
+            each = [
+                await passage_texts(self.session, entity_ids=[entity_id], dataset_ids=f.dataset_ids)
+                for entity_id in dict.fromkeys(f.entity_ids)
+            ]
+            self._all_entity_texts = sorted(set.intersection(*each))
+        self._any_texts = sorted({*self._any_lists[0], *self._any_lists[1]}) if self._any_lists else None
+        if f.mention_values and matches_all_mentions(f):
             sources = await self.mentions.file_ids_for_values(
-                dataset_id=f.dataset_id, values=f.mention_values, provenance=f.mention_provenance
+                dataset_ids=f.dataset_ids, values=f.mention_values, provenance=f.mention_provenance
             )
             self._value_texts = await to_text_ids(self.session, sources)
         self._group_texts = [
-            await self._texts_mentioning(entity_ids=group, dataset_id=f.dataset_id) for group in f.entity_groups or []
+            await self._texts_mentioning(entity_ids=group, dataset_ids=f.dataset_ids) for group in f.entity_groups or []
         ]
         self._scope_groups = await scope_filetype_groups(self.session, f)
         structured = await structure_texts(self.session, f)
         self._structure_texts = structured[0] if structured and not structured[1] else None
-        self._dropped_texts = structured[0] if structured and structured[1] else []
+        excluded = await exclusion_texts(self.session, f)
+        self._exclusion_kept = excluded[0] if excluded and not excluded[1] else None
+        self._dropped_texts = sorted(
+            {
+                *(structured[0] if structured and structured[1] else []),
+                *(excluded[0] if excluded and excluded[1] else []),
+            }
+        )
         self._addresses = {}
         for key, entity_ids in (("from_addresses", f.sent_from), ("to_addresses", f.sent_to)):
             if entity_ids:

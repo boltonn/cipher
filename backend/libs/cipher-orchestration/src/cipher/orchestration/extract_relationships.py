@@ -29,6 +29,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from pyselectors.normalize import normalize_email
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from tqdm import tqdm
@@ -130,8 +131,6 @@ def _email_edges(
     metadata: EmailMetadata, selector_index: dict[str, str]
 ) -> tuple[list[tuple[str, str]], datetime | None, int]:
     """(sender, recipient) selector-id pairs for one email. Returns (pairs, date_sent, unmapped)."""
-    from pyselectors.normalize import normalize_email
-
     sender = metadata.sent_from or metadata.sender
     if sender is None:
         return [], metadata.date_sent, 0

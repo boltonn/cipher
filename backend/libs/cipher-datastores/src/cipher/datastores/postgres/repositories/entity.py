@@ -92,12 +92,13 @@ from cipher.schemas.graph.entity import (
     RestrictedEvidence,
     RestrictedEvidenceKind,
     SelectorMention,
+    SelectorSource,
 )
 from cipher.schemas.graph.entity_match import DecisionSource, EntityMatchStatus, NameElsewhere
 from cipher.schemas.graph.entity_relationship import RelationshipCandidateStatus
 from cipher.schemas.graph.entity_resolution import ResolutionCandidate
 from cipher.schemas.graph.location import LocationCreate, LocationUpdate
-from cipher.schemas.graph.mention import HIDEABLE_SOURCE_TAGS, MentionProvenance
+from cipher.schemas.graph.mention import HIDEABLE_SOURCE_TAGS, Mention, MentionProvenance
 from cipher.schemas.graph.ontology import (
     LOW_SIGNAL_RELATIONSHIPS,
     ONTOLOGY,
@@ -1991,7 +1992,6 @@ class PostgresEntityRepository(EntityRepository):
             .order_by(desc(MentionTable.date_created), MentionTable.id)
             .limit(5)
         )
-        from cipher.schemas.graph.mention import Mention
 
         top_mentions = [Mention.model_validate(m) for m in top_mentions_result.scalars().all()]
 
@@ -2074,7 +2074,6 @@ class PostgresEntityRepository(EntityRepository):
                 MentionTable.field_path.like("header.cc%"),
                 MentionTable.field_path.like("header.bcc%"),
             )
-            prov = provenance_case()
             count_rows = (
                 await self.session.execute(
                     select(
@@ -2082,10 +2081,6 @@ class PostgresEntityRepository(EntityRepository):
                         func.count(MentionTable.id).label("mention_count"),
                         func.count(distinct(case((is_from, MentionTable.file_id)))).label("sent_files"),
                         func.count(distinct(case((is_to, MentionTable.file_id)))).label("received_files"),
-                        func.count(case((prov == MentionProvenance.TEXT.value, MentionTable.id))).label("text_count"),
-                        func.count(case((prov == MentionProvenance.PATTERN.value, MentionTable.id))).label(
-                            "pattern_count"
-                        ),
                     )
                     .where(MentionTable.normalized_value.in_(values))
                     .group_by(MentionTable.normalized_value)
@@ -2096,11 +2091,12 @@ class PostgresEntityRepository(EntityRepository):
                     "mention_count": r.mention_count,
                     "sent_count": r.sent_files,
                     "received_count": r.received_files,
-                    "text_count": r.text_count,
-                    "pattern_count": r.pattern_count,
+                    "sources": [],
                 }
                 for r in count_rows
             }
+            for source in await self._selector_sources(values):
+                by_value[source.pop("value")]["sources"].append(SelectorSource.model_validate(source))
         return [
             SelectorMention(
                 entity_id=r.entity_id,
@@ -2111,6 +2107,28 @@ class PostgresEntityRepository(EntityRepository):
             )
             for r in rows
         ]
+
+    async def _selector_sources(self, values: list[str]) -> list[dict]:
+        """Per value and extractor: distinct files (a text through its earliest copy), and the file when only one."""
+        sql = f"""
+            WITH ms AS (
+                SELECT m.normalized_value AS value, m.extractor, {source_sql()} AS source,
+                       min(m.start_offset) FILTER (WHERE m.mentioned_type = 'EXTRACTED_TEXT') AS focus_offset
+                FROM mention m
+                WHERE m.normalized_value = ANY(cast(:values AS text[])) AND m.extractor IS NOT NULL
+                GROUP BY 1, 2, 3
+            ), per AS (
+                SELECT value, extractor, count(*) AS file_count, min(source) AS source, min(focus_offset) AS focus_offset
+                FROM ms GROUP BY 1, 2
+            )
+            SELECT value, extractor, file_count,
+                   CASE WHEN file_count = 1 THEN {first_copy_sql("per.source")} END AS file_id,
+                   CASE WHEN file_count = 1 THEN focus_offset END AS focus_offset
+            FROM per
+            ORDER BY file_count DESC, extractor
+        """
+        rows = await self.session.execute(text(sql), {"values": values})
+        return [dict(row) for row in rows.mappings().all()]
 
     async def _detail_dict(self, entity: Entity) -> dict | None:
         return (await self.detail_dicts([entity])).get(entity.id)

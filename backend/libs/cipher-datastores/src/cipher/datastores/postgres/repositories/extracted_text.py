@@ -237,7 +237,8 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
     async def upsert_many(self, extracted: Sequence[ExtractedTextCreate]) -> None:
         """Point files at their texts in a few statements, storing each text only if no copy has stored it yet.
 
-        The text id is the sha256 of the content, so a copy whose text is already stored costs nothing extra.
+        The text id is the sha256 of the content, so a copy whose text is already stored costs nothing extra; a
+        stored text without boxes (`layout`) takes them from a re-read of the same words.
         A file whose current text an analyst corrected (`is_content_corrected`) keeps it. Each file gets its
         own metadata (headers, document properties) and `source_tags` / `message_states`; a text no file
         holds any more is deleted, and the texts' `dataset_ids` are recomputed. Doesn't commit.
@@ -285,8 +286,14 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
             )
         if not copies:
             return
+        insert = pg_insert(ExtractedTextTable).values(list(texts.values()))
+        # Same words, same text: only its boxes may be new (a page re-read with a model that records them).
         await self.session.execute(
-            pg_insert(ExtractedTextTable).values(list(texts.values())).on_conflict_do_nothing(index_elements=["id"])
+            insert.on_conflict_do_update(
+                index_elements=["id"],
+                set_={"layout": insert.excluded.layout},
+                where=ExtractedTextTable.layout.is_(None) & insert.excluded.layout.is_not(None),
+            )
         )
         await self.session.execute(update(FileTable), copies)
         replaced = sorted(

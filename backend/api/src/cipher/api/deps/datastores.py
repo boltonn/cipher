@@ -8,10 +8,14 @@ from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from cipher.api.deps.connections import Datastores, DatastoresDep, SessionDep, backend_for
-from cipher.api.settings import settings
+from cipher.api.deps.connections import (
+    DatastoresDep,
+    SessionDep,
+    backend_for,
+    chunk_retrieval_repository,
+    graph_repository,
+)
 from cipher.datastores import registry
 from cipher.datastores.base.comment import CommentRepository
 from cipher.datastores.base.dataset import DatasetRepository
@@ -38,35 +42,7 @@ from cipher.datastores.base.table_mapping import TableMappingRepository
 from cipher.datastores.base.tag import TagRepository
 from cipher.datastores.base.user import UserRepository
 from cipher.datastores.registry import Backend
-from cipher.schemas._base.exceptions import BackendNotImplementedError, ConfigurationError
-
-
-def graph_repository(session: AsyncSession, *, stores: Datastores) -> GraphRepository:
-    """The configured graph repository on this session (Neo4j traversal also reads node details from Postgres)."""
-    backend = backend_for("graph")
-    cls = registry.implementation("graph", backend)
-    if backend == Backend.NEO4J:
-        if settings.neo4j is None:
-            raise ConfigurationError("DATASTORE__* uses neo4j: set NEO4J__PASSWORD (and NEO4J__URI if not the default)")
-        return cls(session=session, driver=stores.neo4j_driver, database=settings.neo4j.database)
-    if backend == Backend.ELASTICSEARCH:
-        return cls(client=stores.es_client)
-    return cls(session=session)
-
-
-def chunk_retrieval_repository(session: AsyncSession, *, stores: Datastores) -> ChunkRetrievalRepository:
-    """The configured chunk store: Postgres over `chunk`, or Elasticsearch over the `cipher-chunks` read model."""
-    backend = backend_for("chunk_retrieval")
-    cls = registry.implementation("chunk_retrieval", backend)
-    cfg = settings.retrieval
-    common = {
-        "session": session,
-        "graph_repo": graph_repository(session, stores=stores),
-        "graph_expand_entity_cap": cfg.graph_expand_entity_cap,
-    }
-    if backend == Backend.ELASTICSEARCH:
-        return cls(client=stores.es_client, **common)
-    return cls(text_ranker=cfg.text_ranker.value, **common)
+from cipher.schemas._base.exceptions import BackendNotImplementedError
 
 
 async def get_graph_repository(session: SessionDep, stores: DatastoresDep) -> GraphRepository:

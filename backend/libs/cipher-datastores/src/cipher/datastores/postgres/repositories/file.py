@@ -161,13 +161,13 @@ class PostgresFileRepository(FileRepository):
             return None
         return File.model_validate(file_orm)
 
-    async def list_children(self, *, parent_id: str, limit: int = 500) -> list[File]:
+    async def list_children(self, *, parent_id: str, limit: int = 500, attachments_only: bool = False) -> list[File]:
         """Files found inside a file -- email attachments, archive members -- in path order."""
+        conditions = [FileTable.parent_id == parent_id]
+        if attachments_only:
+            conditions.append(FileTable.is_attachment)
         result = await self.session.execute(
-            select(FileTable)
-            .where(FileTable.parent_id == parent_id)
-            .order_by(FileTable.path.collate("C"), FileTable.id)
-            .limit(limit)
+            select(FileTable).where(*conditions).order_by(FileTable.path.collate("C"), FileTable.id).limit(limit)
         )
         return [File.model_validate(orm) for orm in result.scalars().all()]
 

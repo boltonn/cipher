@@ -247,3 +247,14 @@ export interface MergeRuleCount {
   merged: number;
   unmerged: number;
 }
+
+/** A discoverable dataset the reader can't open that also has a match (names only, never content). */
+export interface DiscoverableMatch {
+  datasetId: string;
+  datasetName: string;
+}
+
+/** The `.../discoverable` endpoints: discoverable datasets that also match, by name only. */
+export interface DiscoverableMatches {
+  datasets: DiscoverableMatch[];
+}

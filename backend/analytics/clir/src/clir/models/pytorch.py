@@ -19,7 +19,6 @@ from transformers.utils import is_flash_attn_2_available
 from cipher.schemas._base.common import ModelDevice
 from clir.models.base import Model
 from clir.models.registry import ModelConfig, get_model_config_from_name
-from clir.schemas import ConversationChunkTokenized
 
 
 def _resolve_attn_implementation() -> str:
@@ -152,31 +151,6 @@ class TextEmbeddingPytorchModel(Model):
             max_length=max_length,
             **tokenizer_kwargs,
         )
-
-    def preprocess_post_tokenization(
-        self,
-        chunks: list[ConversationChunkTokenized],
-    ) -> dict[str, torch.Tensor]:
-        """Takes the output of MessageChunker and prepares a batch for the GPU."""
-        # 1. Collate the individual chunk tensors into a padded batch
-        max_len = max(c.input_ids.shape[0] for c in chunks)
-        batch_size = len(chunks)
-
-        # Use the model's actual pad token
-        pad_id = self.tokenizer.pad_token_id if self.tokenizer.pad_token_id is not None else 0
-
-        input_ids = torch.full((batch_size, max_len), pad_id, dtype=torch.long)
-        attention_mask = torch.zeros(batch_size, max_len, dtype=torch.long)
-
-        for i, chunk in enumerate(chunks):
-            length = chunk.input_ids.shape[0]
-            input_ids[i, :length] = chunk.input_ids
-            attention_mask[i, :length] = chunk.attention_mask
-
-        return {
-            "input_ids": input_ids,
-            "attention_mask": attention_mask,
-        }
 
     def collate(self, sequences: list[list[int]]) -> dict[str, torch.Tensor]:
         """Right-pad token id lists into one batch (pinned on CUDA so the copy to the GPU doesn't block)."""

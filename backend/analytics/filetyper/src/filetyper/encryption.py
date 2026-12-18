@@ -11,6 +11,7 @@ import base64
 import re
 import zipfile
 from email.parser import BytesHeaderParser
+from email.utils import collapse_rfc2231_value
 from functools import cache
 from typing import BinaryIO
 
@@ -67,7 +68,8 @@ def _eml_is_encrypted(head: bytes) -> bool:
     if content_type == "multipart/encrypted":
         return True
     if content_type in PKCS7_MIME_TYPES:
-        smime_type = (headers.get_param("smime-type") or "").lower()
+        param = headers.get_param("smime-type")
+        smime_type = collapse_rfc2231_value(param).lower() if param else ""
         if smime_type:
             return smime_type != "signed-data"
         body = head.split(b"\r\n\r\n", 1)[-1] if b"\r\n\r\n" in head else head.split(b"\n\n", 1)[-1]
@@ -99,7 +101,7 @@ def _is_binary_pgp_message(head: bytes) -> bool:
 
 def _pdf_needs_password(raw: BinaryIO) -> bool:
     try:
-        import pypdfium2
+        import pypdfium2  # noqa: PLC0415
     except ImportError:
         _warn_no_pdfium()
         return True

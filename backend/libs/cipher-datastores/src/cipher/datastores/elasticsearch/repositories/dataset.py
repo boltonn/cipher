@@ -12,8 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset import DatasetRepository
+from cipher.datastores.elasticsearch.indices import DATASETS, FILES
 from cipher.datastores.elasticsearch.read_model import (
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -21,7 +21,6 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
     terms,
 )
-from cipher.datastores.elasticsearch.repositories.file import FILES
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.ingestion.dataset import (
@@ -39,24 +38,8 @@ from cipher.schemas.ingestion.dataset import (
 )
 from elasticsearch import AsyncElasticsearch
 
-_LONG = {"type": "long"}
 _BUCKETS = 65_536
 
-DATASETS = IndexSpec(
-    name="datasets",
-    properties={
-        "name": {"type": "keyword"},
-        "description": {"type": "keyword", "ignore_above": 8000},
-        "search": {
-            "properties": {
-                "file_count": _LONG,
-                "total_size_bytes": _LONG,
-                "filetype_count": _LONG,
-                "member_count": _LONG,
-            }
-        },
-    },
-)
 
 _ROWS = """
 SELECT d.*, coalesce(f.file_count, 0) AS file_count, coalesce(f.total_size_bytes, 0) AS total_size_bytes,

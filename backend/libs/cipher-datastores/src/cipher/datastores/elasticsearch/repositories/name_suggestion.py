@@ -23,12 +23,14 @@ from cipher.datastores.base.name_suggestion import (
     rows_for_units,
     suggestion_lookups,
 )
+from cipher.datastores.elasticsearch.indices import (
+    ENTITIES,
+    ENTITY_MATCHES,
+    MENTION_RELATIONSHIPS,
+    MENTIONS,
+    RELATIONSHIPS,
+)
 from cipher.datastores.elasticsearch.read_model import bool_query, terms
-from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
-from cipher.datastores.elasticsearch.repositories.entity_match import ENTITY_MATCHES
-from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
-from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
-from cipher.datastores.elasticsearch.repositories.mention_relationship import MENTION_RELATIONSHIPS
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntityType, RelationshipSource, RelationshipType, SelectorType
 from cipher.schemas.graph.organization import NameSuggestion

@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { Ban, Calendar, Check, Copy, Maximize2, Search, Sparkles, Tag } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
-import { IMAGE_SIZE, imagesService, useUpdateImageTags } from "../api";
+import { IMAGE_SIZE, imagesService, useLabelImageTag, useUpdateImageTags } from "../api";
 import type { AnnotationLabel } from "../hooks/use-image-annotation";
 import { ImagePublic, ImageSimilarityResult } from "../types";
 import { TagChip } from "@/features/tags/components/tag-chips";
@@ -269,6 +269,7 @@ const NavAction = ({
 const TagPopoverAction = ({ image }: { image: ImagePublic }) => {
   const [open, setOpen] = useState(false);
   const updateTags = useUpdateImageTags();
+  const labelTag = useLabelImageTag();
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -296,6 +297,9 @@ const TagPopoverAction = ({ image }: { image: ImagePublic }) => {
           target={{ targetType: "content", targetId: image.id }}
           value={image.tags}
           onChange={(tags) => updateTags.mutateAsync({ id: image.id, tags })}
+          tagScores={image.tagScores}
+          negativeTags={image.negativeTags}
+          onLabel={(tag, label) => labelTag.mutateAsync({ id: image.id, tag, label })}
           placeholder="Add a tag..."
         />
       </PopoverContent>

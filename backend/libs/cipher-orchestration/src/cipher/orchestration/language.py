@@ -14,6 +14,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from cipher.orchestration.settings import settings
 from cipher.schemas.content.translation import LanguageDetector
 
 if TYPE_CHECKING:
@@ -211,8 +212,6 @@ def detect_languages(
         candidates: Restrict the choice to these languages plus English (e.g. a file's languages, for short labels).
         detector: Model to use; `LANGUAGE_DETECTOR` (fastText by default) when not given.
     """
-    from cipher.orchestration.settings import settings
-
     chosen = frozenset({ENGLISH, *(code.lower() for code in candidates)}) if candidates else None
     chosen = chosen if chosen and len(chosen) > 1 else None
     cleaned = [detectable_text(text) for text in texts]

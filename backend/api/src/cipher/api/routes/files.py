@@ -9,16 +9,16 @@ from pydantic import Field
 from pyparse.parsers.email import SUPPORTED_FILETYPES as SUPPORTED_EMAIL_FILETYPES, EmailOptions, parse_email
 from pyparse.parsers.email.quotes import find_quoted_blocks
 from pyparse.parsers.email.subjects import subject_key
+from pyprompt import PromptRunner, Settings
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep
 from cipher.api.deps.authentication import AdminUserDep, CurrentUserDep
-from cipher.api.deps.connections import DatastoresDep, SessionDep
+from cipher.api.deps.connections import DatastoresDep, SessionDep, chunk_retrieval_repository
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     ExtractedTextRepositoryDep,
     FileRepositoryDep,
     ImageRepositoryDep,
-    chunk_retrieval_repository,
 )
 from cipher.api.deps.postgres import (
     EnrichmentDatastoreDep,
@@ -28,7 +28,14 @@ from cipher.api.deps.postgres import (
 from cipher.api.settings import settings as _settings
 from cipher.api.utils import download_uri, file_response, resized_image_response
 from cipher.datastores.base.file import FileRepository
+from cipher.orchestration.correct_text import (
+    add_block,
+    correct_block as correct_layout_block,
+    correct_text,
+    remove_block,
+)
 from cipher.orchestration.quoted_copies import QuotingEmail, linked_by_quotes, quoting_email
+from cipher.orchestration.summarize import summarize_file as summarize
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.common import ModelTagType, TagRequest, TagsUpdate
 from cipher.schemas.content.document import DocumentMetadata
@@ -43,7 +50,13 @@ from cipher.schemas.content.email import (
 from cipher.schemas.content.image import ImagePublic
 from cipher.schemas.content.layout import PageBlock
 from cipher.schemas.content.search import FileSummary
-from cipher.schemas.content.text_correction import PageBlockBoxRequest, TextCorrectionRequest, TextCorrectionSummary
+from cipher.schemas.content.text_correction import (
+    PageBlockCreate,
+    PageBlockUpdate,
+    TextCorrectionRequest,
+    TextCorrectionSummary,
+)
+from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.file import File, FilesTagRequest
 from cipher.schemas.interaction.tag import TagSource
 
@@ -101,10 +114,13 @@ async def get_file_children(
     access: DatasetAccessDep,
     datastore: FileRepositoryDep,
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+    attachments_only: Annotated[
+        bool, Query(alias="attachmentsOnly", description="Only true attachments, not images the body shows")
+    ] = False,
 ):
     """An email's attachments or an archive's members, in path order."""
     await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    return await datastore.list_children(parent_id=id, limit=limit)
+    return await datastore.list_children(parent_id=id, limit=limit, attachments_only=attachments_only)
 
 
 @router.patch("/{id}/tag", summary="Toggle a positive or negative tag on a file", response_model=File)
@@ -135,8 +151,6 @@ def _runner():
     """One prompt runner for the app's lifetime (same `LLM__*` settings as chat)."""
     global _summary_runner
     if _summary_runner is None:
-        from pyprompt import PromptRunner, Settings
-
         _summary_runner = PromptRunner(Settings())
     return _summary_runner
 
@@ -183,7 +197,6 @@ async def summarize_file(
     Stored as a summary chunk (embedded now, so it's searchable straight away) on the file's text,
     so every copy of the text, in any dataset, shares it. 422 when there's nothing to read yet.
     """
-    from cipher.orchestration.summarize import summarize_file as summarize
 
     async def embed(text: str) -> list[float]:
         return await model.infer(text=text, task="retrieval", is_query=False)
@@ -273,7 +286,7 @@ async def preview_image_file(
         raise HTTPException(status_code=415, detail=f"Not an image file: {file.filetype}")
     data = await run_in_threadpool(download_uri, file.uri)
     return await run_in_threadpool(
-        resized_image_response, data, max_side=max_dim, cache_control="public, max-age=86400"
+        resized_image_response, data, max_side=max_dim, cache_control="private, max-age=86400"
     )
 
 
@@ -509,15 +522,7 @@ async def correct_file_text(
     would happen (mentions renamed or lost) without writing. 409 while a step that reads the text is
     running on these files.
     """
-    from cipher.orchestration.correct_text import correct_text
-
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    extracted = await extracted_text_datastore.get_by_file_id(file_id=id)
-    if extracted is None:
-        raise HTTPException(status_code=404, detail=f"No extracted text found for file: {id}")
-    metadata = extracted.metadata if isinstance(extracted.metadata, DocumentMetadata) else None
-    if not (metadata and metadata.ocr_pages):
-        raise HTTPException(status_code=422, detail="Only text read by OCR can be corrected")
+    await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
     try:
         summary = await correct_text(
             session,
@@ -532,7 +537,29 @@ async def correct_file_text(
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    if not body.dry_run and summary.file_count and not summary.is_saved:
+    return _saved(summary, dry_run=body.dry_run)
+
+
+async def _ocr_text(
+    id: str,
+    *,
+    datastore: FileRepository,
+    extracted_text_datastore: ExtractedTextDatastoreDep,
+    access: DatasetAccess,
+) -> None:
+    """404 without extracted text, 422 unless OCR read it: only OCR text is corrected."""
+    await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    extracted = await extracted_text_datastore.get_by_file_id(file_id=id)
+    if extracted is None:
+        raise HTTPException(status_code=404, detail=f"No extracted text found for file: {id}")
+    metadata = extracted.metadata if isinstance(extracted.metadata, DocumentMetadata) else None
+    if not (metadata and metadata.ocr_pages):
+        raise HTTPException(status_code=422, detail="Only text read by OCR can be corrected")
+
+
+def _saved(summary: TextCorrectionSummary, *, dry_run: bool) -> TextCorrectionSummary:
+    """409 when a correction wasn't saved because a step reading the text is running."""
+    if not dry_run and summary.file_count and not summary.is_saved:
         running = ", ".join(step.value.replace("_", " ") for step in summary.running)
         raise HTTPException(status_code=409, detail=f"Not saved: {running} is running on this file; try again after")
     return summary
@@ -540,32 +567,124 @@ async def correct_file_text(
 
 @router.put(
     "/{id}/text/blocks/{index}",
-    summary="Correct where an OCR text block sits",
+    summary="Correct an OCR text block's box or label",
     response_model=PageBlock,
     dependencies=[AdminUserDep],
 )
-async def correct_block_box(
+async def correct_block(
     id: str,
     index: int,
-    body: Annotated[PageBlockBoxRequest, Body(...)],
+    body: Annotated[PageBlockUpdate, Body(...)],
     access: DatasetAccessDep,
+    user: CurrentUserDep,
     datastore: FileDatastoreDep,
     extracted_text_datastore: ExtractedTextDatastoreDep,
 ) -> PageBlock:
-    """Admin: move or resize OCR block `index` (in `GET /files/{id}/text`'s `layout`) on every copy of the content.
+    """Admin: move, resize, relabel or retext OCR block `index` (in `GET /files/{id}/text`'s `layout`) on every copy.
 
-    Its lines move with it; the English drawn over the file is rebuilt in the new place.
+    `text` is only for a block outside the file's text (a page header OCR left out); others go through the text
+    correction.
+
+    The label is one of the OCR engine's block types (a heading, a table …). Its lines move with the box; the English drawn over the file is rebuilt in the new place.
     """
-    from cipher.orchestration.correct_text import correct_block_box as move
-
     await get_accessible_file(file_id=id, datastore=datastore, access=access)
     session = extracted_text_datastore.session
     try:
-        block = await move(session, file_id=id, index=index, box=body.box)
+        block = await correct_layout_block(
+            session,
+            file_id=id,
+            index=index,
+            box=body.box,
+            label=body.label,
+            block_text=body.text,
+            corrected_by=user.id,
+        )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     await session.commit()
     return block
+
+
+@router.post(
+    "/{id}/text/blocks",
+    summary="Add a block of text OCR missed",
+    response_model=TextCorrectionSummary,
+    dependencies=[AdminUserDep],
+)
+async def add_text_block(
+    id: str,
+    body: Annotated[PageBlockCreate, Body(...)],
+    access: DatasetAccessDep,
+    user: CurrentUserDep,
+    datastore: FileDatastoreDep,
+    extracted_text_datastore: ExtractedTextDatastoreDep,
+    session: SessionDep,
+    stores: DatastoresDep,
+    model: TextEmbeddingModelDep,
+):
+    """Admin: a box drawn on a page and the text in it, added to the text where it reads on the page (every copy).
+
+    Saved like `PUT /files/{id}/text` (same review: `dryRun`, `rerun`, 409 while a step reading the text runs).
+    """
+    await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
+    try:
+        summary = await add_block(
+            session,
+            file_id=id,
+            page=body.page,
+            box=body.box,
+            text=body.text,
+            corrected_by=user.id,
+            chunk_store=chunk_retrieval_repository(session, stores=stores),
+            rerun=body.rerun,
+            embed=model.encode_passages,
+            tokenizer=model.tokenizer,
+            dry_run=body.dry_run,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return _saved(summary, dry_run=body.dry_run)
+
+
+@router.delete(
+    "/{id}/text/blocks/{index}",
+    summary="Remove an OCR text block that isn't text",
+    response_model=TextCorrectionSummary,
+    dependencies=[AdminUserDep],
+)
+async def remove_text_block(
+    id: str,
+    index: int,
+    access: DatasetAccessDep,
+    user: CurrentUserDep,
+    datastore: FileDatastoreDep,
+    extracted_text_datastore: ExtractedTextDatastoreDep,
+    session: SessionDep,
+    stores: DatastoresDep,
+    model: TextEmbeddingModelDep,
+    rerun: Annotated[list[EnrichmentType], Query(description="Steps to redo on the new text")] = [],  # noqa: B006
+    dry_run: Annotated[bool, Query(alias="dryRun", description="Only report what removing would do")] = False,
+):
+    """Admin: OCR block `index` read text where there is none -- remove the box and its text (every copy).
+
+    Saved like `PUT /files/{id}/text`: the dry run lists the marked names that go with the text.
+    """
+    await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
+    try:
+        summary = await remove_block(
+            session,
+            file_id=id,
+            index=index,
+            corrected_by=user.id,
+            chunk_store=chunk_retrieval_repository(session, stores=stores),
+            rerun=rerun,
+            embed=model.encode_passages,
+            tokenizer=model.tokenizer,
+            dry_run=dry_run,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return _saved(summary, dry_run=dry_run)
 
 
 # Caps the rows returned per sheet regardless of how large the underlying table

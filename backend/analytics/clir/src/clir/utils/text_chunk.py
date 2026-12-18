@@ -1,8 +1,6 @@
 """Plain-text chunking for CLIR workflows -- documents and emails.
 
-Unlike MessageChunker (which concatenates pre-tokenized message boundaries
-and has no notion of character offsets into a single source string), this
-operates on one flat block of extracted text and needs real start/end
+Operates on one flat block of extracted text and needs real start/end
 character offsets for highlighting -- so it tokenizes with
 `return_offsets_mapping=True` directly rather than reusing langchain's
 splitter, which only returns chunk text, not offsets against the original

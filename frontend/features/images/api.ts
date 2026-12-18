@@ -1,3 +1,4 @@
+import type { DiscoverableMatches } from "@/features/datasets/types";
 import type { FileRecord } from "@/features/files/types";
 import {
   BaseImageSearchParameters,
@@ -60,6 +61,26 @@ export const imagesService = {
 
     return apiClient
       .post<PaginatedImageSimilarityResponse>(`${imagesBaseURL}/search/image`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
+      .then((res) => res.data);
+  },
+
+  // POST /search/discoverable - discoverable datasets you can't open holding this photo or a near-identical one
+  searchDiscoverable: (imageId: string, params: ImageSimilaritySearchParameters) =>
+    apiClient
+      .post<DiscoverableMatches>(`${imagesBaseURL}/search/discoverable`, { ...params, imageId })
+      .then((res) => res.data),
+
+  // POST /search/image/discoverable - the same for an uploaded photo
+  searchDiscoverableByUpload: (file: File, params: ImageSimilaritySearchParameters) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("page", "1");
+    formData.append("limit", "1");
+    if (params.minSimilarity != null) formData.append("minSimilarity", params.minSimilarity.toString());
+    return apiClient
+      .post<DiscoverableMatches>(`${imagesBaseURL}/search/image/discoverable`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
       })
       .then((res) => res.data);
@@ -157,6 +178,25 @@ export function useTagImages(onSuccess?: () => void) {
       onSuccess?.();
     },
     onError: () => toast.error("Couldn't update tags"),
+  });
+}
+
+/** One image's label for one tag: confirm a prediction (`positive`), reject it (`negative`), or clear it (`null`). */
+export function useLabelImageTag() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tag, label }: { id: string; tag: string; label: "positive" | "negative" | null }) =>
+      imagesService.annotate({
+        tag,
+        positive: label === "positive" ? [id] : [],
+        negative: label === "negative" ? [id] : [],
+        cleared: label === null ? [id] : [],
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["images"] });
+      void queryClient.invalidateQueries({ queryKey: ["files"] });
+    },
+    onError: () => toast.error("Couldn't save the tag"),
   });
 }
 

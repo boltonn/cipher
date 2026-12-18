@@ -2,6 +2,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pypdfium2 as pdfium
+import pytest
 from PIL import Image
 from pyocr.pages import (
     is_garbled,
@@ -80,3 +81,30 @@ def test_glyph_codes_with_no_character_map_are_garbled():
     assert is_garbled(garbled)
     assert not is_garbled("Quarterly revenue | 2023 | 2024 |\n| 1,204.5 | 1,388.0 | +15% |\n" * 4)
     assert not is_garbled("$% #")  # too little text to judge
+
+
+def test_photo_is_read_upright_by_its_exif_orientation():
+    from io import BytesIO
+
+    from PIL import Image
+    from pyocr.pages import render_pages
+
+    photo = Image.new("RGB", (40, 20))
+    exif = photo.getexif()
+    exif[0x0112] = 6  # shown turned a quarter clockwise
+    buffer = BytesIO()
+    photo.save(buffer, format="JPEG", exif=exif.tobytes())
+    assert [image.size for _, image in render_pages(buffer.getvalue())] == [(20, 40)]
+
+
+@pytest.mark.parametrize(
+    ("rotation", "expected"),
+    [(0, (0.0, 0.0, 0.1, 0.2)), (90, (0.0, 0.9, 0.2, 1.0)), (180, (0.9, 0.8, 1.0, 1.0)), (270, (0.8, 0.0, 1.0, 0.1))],
+)
+def test_turned_page_boxes_land_on_the_stored_page(rotation, expected):
+    """A box over the upright page's top-left corner (10% wide, 20% tall) on a 400x200 stored page."""
+    from pyocr.indra import _box
+
+    width, height = (200, 400) if rotation % 180 else (400, 200)
+    box = _box([0, 0, width * 0.1, height * 0.2], 400, 200, rotation)
+    assert tuple(round(box[key], 3) for key in ("xmin", "ymin", "xmax", "ymax")) == expected

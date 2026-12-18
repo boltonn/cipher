@@ -12,10 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.event import EventRepository, ranked_options
+from cipher.datastores.elasticsearch.indices import ENTITIES, EVENTS
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -24,7 +22,6 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
     terms,
 )
-from cipher.datastores.elasticsearch.repositories.entity import ENTITIES
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.event import (
@@ -42,51 +39,8 @@ from cipher.schemas.graph.event_place import EventPlace
 from cipher.schemas.graph.ontology import EntityType
 from elasticsearch import AsyncElasticsearch
 
-_LONG_KEYWORD = {"type": "keyword", "ignore_above": 8000}
 _BUCKETS = 65_536
 
-EVENTS = IndexSpec(
-    name="events",
-    properties={
-        "title": _LONG_KEYWORD,
-        "date_precision": KEYWORD,
-        "summary": {"type": "text", "index": False},
-        "notes": {"type": "text", "index": False},
-        "details": NOT_INDEXED,
-        "confidence": {"type": "double"},
-        "search": {
-            "properties": {
-                "title_lower": _LONG_KEYWORD,
-                "event_type_name": KEYWORD,
-                "status_name": KEYWORD,
-                "month": KEYWORD,
-                "participants": {
-                    "type": "nested",
-                    "properties": {
-                        "entity_id": KEYWORD,
-                        "entity_name": _LONG_KEYWORD,
-                        "raw_name": _LONG_KEYWORD,
-                        "raw_email": _LONG_KEYWORD,
-                        "raw": _LONG_KEYWORD,
-                        "raw_key": _LONG_KEYWORD,
-                    },
-                },
-                "places": {
-                    "type": "nested",
-                    "properties": {
-                        "location_id": KEYWORD,
-                        "location_name": _LONG_KEYWORD,
-                        "location_label": _LONG_KEYWORD,
-                        "raw_text": _LONG_KEYWORD,
-                        "raw_key": _LONG_KEYWORD,
-                    },
-                },
-                "participant_rows": NOT_INDEXED,
-                "place_rows": NOT_INDEXED,
-            }
-        },
-    },
-)
 
 _EVENTS = """
 SELECT e.*, lower(e.title) AS title_lower, to_char(timezone('UTC', e.date_start), 'YYYY-MM') AS month
@@ -126,6 +80,7 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                     event_type_name=event.event_type.name,
                     status_name=event.status.name,
                     month=row["month"],
+                    dataset_ids=list(row["dataset_ids"]),
                     participants=[
                         {k: p[k] for k in ("entity_id", "entity_name", "raw_name", "raw_email", "raw", "raw_key")}
                         for p in who

@@ -160,8 +160,8 @@ export function TagFilterCombobox({
 }
 
 function verifiedSuffix(isVerified: boolean | undefined): string {
-  if (isVerified === undefined) return "";
-  return isVerified ? " · verified" : " · unverified";
+  if (isVerified === undefined) return " · verified or predicted";
+  return isVerified ? " · verified" : " · predicted";
 }
 
 function TagFilterOption({

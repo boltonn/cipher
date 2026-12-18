@@ -1,9 +1,11 @@
 // @/features/search/api.ts
+import type { DiscoverableMatches } from "@/features/datasets/types";
 import { apiClient } from "@/lib/api-client";
 import type {
   ChunkTextSearchRequest,
   FileSearchResultRaw,
   FiletypeFacet,
+  MentionTypeFacet,
   GroupedFileResult,
   PaginatedFileSearchResponse,
   SearchChunk,
@@ -62,6 +64,10 @@ export const searchService = {
   searchText: (payload: ChunkTextSearchRequest): Promise<PaginatedFileSearchResponse> =>
     apiClient.post<PaginatedFileSearchResponse>(`${searchBaseURL}/text`, payload).then((res) => res.data),
 
+  // POST /search/text/discoverable -- discoverable datasets you can't open that also match (names only)
+  searchTextDiscoverable: (payload: ChunkTextSearchRequest): Promise<DiscoverableMatches> =>
+    apiClient.post<DiscoverableMatches>(`${searchBaseURL}/text/discoverable`, payload).then((res) => res.data),
+
   // POST /search/semantic
   searchSemantic: (payload: ChunkTextSearchRequest): Promise<PaginatedFileSearchResponse> =>
     apiClient.post<PaginatedFileSearchResponse>(`${searchBaseURL}/semantic`, payload).then((res) => res.data),
@@ -73,6 +79,11 @@ export const searchService = {
   filetypeFacets: (datasetIds?: string[], attachments = false): Promise<FiletypeFacet[]> =>
     apiClient
       .get<FiletypeFacet[]>(`${searchBaseURL}/filetype-facets`, { params: { datasetIds, attachments } })
+      .then((res) => res.data),
+
+  mentionTypeFacets: (datasetIds?: string[]): Promise<MentionTypeFacet[]> =>
+    apiClient
+      .get<MentionTypeFacet[]>(`${searchBaseURL}/mention-type-facets`, { params: { datasetIds } })
       .then((res) => res.data),
 
   languageFacets: (datasetIds?: string[]): Promise<SourceValueCount[]> =>

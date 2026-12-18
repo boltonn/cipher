@@ -13,12 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.elasticsearch.indices import ENTITIES, FACES, MENTIONS, RELATIONSHIPS
 from cipher.datastores.elasticsearch.read_model import (
-    KEYWORD,
-    NAME_ANALYZERS,
-    NAME_FIELD,
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     distinct_count,
     document,
@@ -30,7 +26,10 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
     terms,
 )
+from cipher.datastores.elasticsearch.repositories import organization
+from cipher.datastores.elasticsearch.repositories.entity_match import merge_suggestions
 from cipher.datastores.elasticsearch.repositories.mention import COPIES_SQL, COPY_FACTS_SQL
+from cipher.datastores.elasticsearch.repositories.organization import sub_org_links
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.utils import normalize_name
@@ -54,8 +53,9 @@ from cipher.schemas.graph.entity import (
     RelatedEntitySearchParameters,
     RelatedEntitySort,
     SelectorMention,
+    SelectorSource,
 )
-from cipher.schemas.graph.mention import Mention, MentionProvenance
+from cipher.schemas.graph.mention import Mention, MentionedType, MentionProvenance
 from cipher.schemas.graph.ontology import LOW_SIGNAL_RELATIONSHIPS, EntityType, RelationshipType, SelectorType
 from cipher.schemas.graph.organization import (
     OrganizationPeopleParameters,
@@ -66,41 +66,6 @@ from cipher.schemas.graph.organization import (
 )
 from cipher.schemas.graph.selector import OwnedSelector
 from elasticsearch import AsyncElasticsearch
-
-ENTITIES = IndexSpec(
-    name="entities",
-    analyzers=NAME_ANALYZERS,
-    properties={
-        "display_name": NAME_FIELD,
-        "aliases": NAME_FIELD,
-        "notes": {"type": "text", "analyzer": "icu_analyzer"},
-        "search": {
-            "properties": {
-                "name_key": KEYWORD,
-                "dataset_ids": KEYWORD,
-                "is_canonical": {"type": "boolean"},
-                "selector_value": KEYWORD,
-                "selector_dataset_id": KEYWORD,
-                "country": KEYWORD,
-                "date_of_birth": {"type": "date"},
-                "relationship_count": {"type": "integer"},
-                "pending_match_count": {"type": "integer"},
-                "detail": NOT_INDEXED,
-                "evidence": {
-                    "type": "nested",
-                    "properties": {
-                        "dataset_id": KEYWORD,
-                        "source_tags": KEYWORD,
-                        "mention_count": {"type": "integer"},
-                        "file_count": {"type": "integer"},
-                        "is_correspondent": {"type": "boolean"},
-                        "extractors": KEYWORD,
-                    },
-                },
-            }
-        },
-    },
-)
 
 _ROWS = """
 SELECT e.*, NOT e.is_provisional AS is_canonical,
@@ -270,6 +235,18 @@ _SENT = ("header.from", "header.sender")
 _RECEIVED = ("header.to", "header.cc", "header.bcc")
 
 
+def _selector_source(bucket: dict) -> SelectorSource:
+    """One extractor's terms bucket as a `SelectorSource` (the file, through its earliest copy, when only one)."""
+    file_count = int(bucket["files"]["value"])
+    file_id = focus_offset = None
+    if file_count == 1:
+        copies, sources = bucket["copy"]["buckets"], bucket["source"]["buckets"]
+        file_id = copies[0]["key"] if copies else (sources[0]["key"] if sources else None)
+        focus = bucket["in_text"]["focus"]["value"]
+        focus_offset = int(focus) if focus is not None else None
+    return SelectorSource(extractor=bucket["key"], file_count=file_count, file_id=file_id, focus_offset=focus_offset)
+
+
 class ElasticsearchEntityRepository(EntityRepository):
     """Entity reads over the `cipher-entities` index."""
 
@@ -324,8 +301,6 @@ class ElasticsearchEntityRepository(EntityRepository):
             filters.append({"nested": {"path": "search.evidence", "query": found_by}})
         links: list[tuple[str, str]] = []
         if request.is_top_level is not None or request.entity_type == EntityType.ORGANIZATION:
-            from cipher.datastores.elasticsearch.repositories.organization import sub_org_links
-
             links = await sub_org_links(self.client, dataset_ids=request.dataset_ids)
         if request.is_top_level is not None:
             units = {"ids": {"values": sorted({child for child, _ in links})}}
@@ -409,7 +384,6 @@ class ElasticsearchEntityRepository(EntityRepository):
         )
 
     async def _merge_suggestions(self, entity_ids: list[str]) -> dict[str, list[MergeSuggestion]]:
-        from cipher.datastores.elasticsearch.repositories.entity_match import merge_suggestions
 
         return await merge_suggestions(self.client, entity_ids)
 
@@ -503,7 +477,6 @@ class ElasticsearchEntityRepository(EntityRepository):
 
     @override
     async def owned_selectors(self, entity_ids: list[str]) -> list[OwnedSelector]:
-        from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
 
         if not entity_ids:
             return []
@@ -533,8 +506,6 @@ class ElasticsearchEntityRepository(EntityRepository):
 
     @override
     async def get_profile(self, entity_id: str) -> EntityProfile | None:
-        from cipher.datastores.elasticsearch.repositories.face import FACES
-        from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
 
         source = await get_source(self.client, self.index, entity_id, excludes=["search.evidence"])
         if source is None:
@@ -610,9 +581,7 @@ class ElasticsearchEntityRepository(EntityRepository):
         )
 
     async def _selector_mentions(self, selector_ids: list[str]) -> list[SelectorMention]:
-        """Mentions sharing each selector's normalized value: total, sent / received emails, text and pattern hits."""
-        from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
-
+        """Mentions sharing each selector's normalized value: total, sent / received emails, sources by extractor."""
         sources = await mget_sources(self.client, self.index, selector_ids, include_search=True)
         out = []
         for selector_id in dict.fromkeys(selector_ids):
@@ -629,15 +598,27 @@ class ElasticsearchEntityRepository(EntityRepository):
                     size=0,
                     track_total_hits=True,
                     aggs={
-                        "text": {"filter": {"term": {"provenance": MentionProvenance.TEXT.value}}},
-                        "pattern": {"filter": {"term": {"provenance": MentionProvenance.PATTERN.value}}},
+                        "extractors": {
+                            "terms": {"field": "extractor", "size": 50},
+                            "aggs": {
+                                "files": {"cardinality": {"field": "search.source"}},
+                                "source": {"terms": {"field": "search.source", "size": 1}},
+                                "copy": {
+                                    "terms": {"field": "search.copy_file_id", "size": 1, "order": {"_key": "asc"}}
+                                },
+                                "in_text": {
+                                    "filter": {"term": {"mentioned_type": MentionedType.EXTRACTED_TEXT.value}},
+                                    "aggs": {"focus": {"min": {"field": "start_offset"}}},
+                                },
+                            },
+                        }
                     },
                 )
-                aggs = response["aggregations"]
                 counts = {
                     "mention_count": response["hits"]["total"]["value"],
-                    "text_count": aggs["text"]["doc_count"],
-                    "pattern_count": aggs["pattern"]["doc_count"],
+                    "sources": [
+                        _selector_source(bucket) for bucket in response["aggregations"]["extractors"]["buckets"]
+                    ],
                 }
                 for name, prefixes in (("sent_count", _SENT), ("received_count", _RECEIVED)):
                     role = bool_query(should=[{"prefix": {"field_path": p}} for p in prefixes], minimum_should_match=1)
@@ -659,7 +640,6 @@ class ElasticsearchEntityRepository(EntityRepository):
     async def list_related(
         self, entity_id: str, params: RelatedEntitySearchParameters
     ) -> PaginatedRelatedEntitiesResponse:
-        from cipher.datastores.elasticsearch.repositories.graph import RELATIONSHIPS
 
         legs = []
         if params.direction in ("both", "out"):
@@ -740,13 +720,11 @@ class ElasticsearchEntityRepository(EntityRepository):
 
     @override
     async def organization_structure(self, entity_id: str, *, limit: int = 200) -> OrganizationStructure:
-        from cipher.datastores.elasticsearch.repositories import organization
 
         return await organization.structure(self.client, entity_id, limit=limit)
 
     @override
     async def organization_tree(self, entity_id: str, *, dataset_ids: list[str] | None = None) -> OrganizationTree:
-        from cipher.datastores.elasticsearch.repositories import organization
 
         return await organization.tree(self.client, entity_id, dataset_ids=dataset_ids)
 
@@ -754,7 +732,6 @@ class ElasticsearchEntityRepository(EntityRepository):
     async def organization_people(
         self, entity_id: str, request: OrganizationPeopleParameters
     ) -> PaginatedOrganizationPeople:
-        from cipher.datastores.elasticsearch.repositories import organization
 
         return await organization.people(self.client, entity_id, request)
 
@@ -762,6 +739,5 @@ class ElasticsearchEntityRepository(EntityRepository):
     async def organization_suggestions(
         self, entity_id: str, *, dataset_ids: list[str] | None = None, limit: int = 100
     ) -> list[OrganizationSuggestion]:
-        from cipher.datastores.elasticsearch.repositories import organization
 
         return await organization.suggestions(self.client, entity_id, dataset_ids=dataset_ids, limit=limit)

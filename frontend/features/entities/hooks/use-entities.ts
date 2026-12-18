@@ -1,7 +1,7 @@
 "use client";
 
 import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
-import { entitiesService, mentionsService } from "@/features/entities/api";
+import { entitiesService } from "@/features/entities/api";
 import type {
   EntitySearchOptions,
   EntityCreatePayload,
@@ -29,7 +29,6 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-const SELECTOR_MENTIONS_PAGE_SIZE = 25;
 
 export function useEntityList(params: EntitySearchParameters, enabled = true) {
   return useQuery({
@@ -322,26 +321,6 @@ export function useEntityBreakdown(datasetIds: string[]) {
     queryFn: () => entitiesService.getBreakdown(datasetIds),
     enabled: datasetIds.length > 0,
     staleTime: 60_000,
-  });
-}
-
-/**
- * Mentions whose normalized value equals a selector's -- across every dataset and
- * regardless of resolution -- so a linked selector surfaces where it already appears.
- */
-export function useSelectorMentions(normalizedValue: string | null | undefined, selectorType?: string | null) {
-  return useInfiniteQuery({
-    queryKey: ["mentions", "by-value", normalizedValue, selectorType ?? null],
-    enabled: !!normalizedValue,
-    initialPageParam: 1,
-    queryFn: ({ pageParam }) =>
-      mentionsService.list({
-        normalizedValue: normalizedValue as string,
-        selectorType: selectorType ?? undefined,
-        limit: SELECTOR_MENTIONS_PAGE_SIZE,
-        page: pageParam,
-      }),
-    getNextPageParam: (last) => (last.page * last.limit < last.total ? last.page + 1 : undefined),
   });
 }
 

@@ -43,6 +43,7 @@ from cipher.datastores.postgres.utils import affected_rows, normalize_name, stri
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, EmailCountRequest, EmailCounts
+from cipher.schemas.content.search import MentionTypeFacet
 from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.entity_match import EntityMatchStatus
 from cipher.schemas.graph.mention import (
@@ -72,7 +73,15 @@ from cipher.schemas.graph.ontology import EntityType, SelectorType
 from cipher.schemas.graph.selector import HeaderAddress, SelectorEvidence, SelectorOwner
 
 # Changing any of these is a relabel: the mention becomes analyst-authored.
-_LABEL_FIELDS = ("start_offset", "end_offset", "surface_text", "entity_type", "selector_type", "selector_subtype")
+_LABEL_FIELDS = (
+    "start_offset",
+    "end_offset",
+    "surface_text",
+    "entity_type",
+    "selector_type",
+    "selector_subtype",
+    "bounding_box",
+)
 
 
 def provenance_case():
@@ -398,7 +407,7 @@ class PostgresMentionRepository(MentionRepository):
         return affected_rows(result)
 
     async def file_ids_for_values(
-        self, *, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None = None
+        self, *, dataset_ids: list[str] | None, values: list[str], provenance: list[MentionProvenance] | None = None
     ) -> list[str]:
         """Files with a mention of every one of `values` (by `normalized_value`, resolved or not).
 
@@ -406,17 +415,17 @@ class PostgresMentionRepository(MentionRepository):
         form, so a typed "Greg W" finds the "greg w" name group. `provenance` limits which evidence counts --
         body text vs email header vs metadata fields.
         """
-        return [file_id for file_id, _ in await self._files_with_values(dataset_id, values, provenance)]
+        return [file_id for file_id, _ in await self._files_with_values(dataset_ids, values, provenance)]
 
     async def text_ids_for_values(
-        self, *, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None = None
+        self, *, dataset_ids: list[str] | None, values: list[str], provenance: list[MentionProvenance] | None = None
     ) -> list[str]:
         """Texts with a copy holding a mention of every one of `values` (see `file_ids_for_values`)."""
-        rows = await self._files_with_values(dataset_id, values, provenance)
+        rows = await self._files_with_values(dataset_ids, values, provenance)
         return sorted({text_id for _, text_id in rows if text_id is not None})
 
     async def _files_with_values(
-        self, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None
+        self, dataset_ids: list[str] | None, values: list[str], provenance: list[MentionProvenance] | None
     ) -> list[tuple[str, str | None]]:
         params: dict = {
             "raw": values,
@@ -424,9 +433,9 @@ class PostgresMentionRepository(MentionRepository):
             "n": len(set(values)),
         }
         filters = ""
-        if dataset_id:
-            filters = "AND m.dataset_ids @> ARRAY[cast(:ds AS text)] AND f.dataset_id = :ds"
-            params["ds"] = dataset_id
+        if dataset_ids is not None:
+            filters = "AND m.dataset_ids && cast(:ds AS text[]) AND f.dataset_id = ANY(cast(:ds AS text[]))"
+            params["ds"] = list(dataset_ids)
         if provenance:
             params["provenance"] = [p.value for p in provenance]
             filters += f" AND ({_PROVENANCE_SQL}) = ANY(cast(:provenance AS text[]))"
@@ -1129,6 +1138,26 @@ class PostgresMentionRepository(MentionRepository):
         )
         await self.session.commit()
         return affected_rows(result)
+
+    async def type_facets(self, *, dataset_ids: list[str] | None) -> list[MentionTypeFacet]:
+        """Entity types (and selector types) mentioned in text, with how many texts mention each."""
+        scope = "AND m.dataset_ids && cast(:ds AS text[])" if dataset_ids is not None else ""
+        rows = await self.session.execute(
+            text(
+                "SELECT entity_type, selector_type, count(*) FROM ("
+                "SELECT DISTINCT m.entity_type, m.selector_type, m.mentioned_id FROM mention m "
+                f"WHERE m.chunk_id IS NOT NULL {scope}) d GROUP BY 1, 2 ORDER BY 3 DESC"
+            ),
+            {"ds": dataset_ids},
+        )
+        return [
+            MentionTypeFacet(  # enum columns store member NAMES
+                entity_type=EntityType[entity_type],
+                selector_type=SelectorType[selector_type] if selector_type else None,
+                text_count=count,
+            )
+            for entity_type, selector_type, count in rows.all()
+        ]
 
     async def count_emails(self, request: EmailCountRequest) -> EmailCounts:
         """Count distinct emails matching `request`, bucketed by party or period.

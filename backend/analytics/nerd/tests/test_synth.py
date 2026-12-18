@@ -96,3 +96,21 @@ def test_public_organizations_stay_and_private_ones_are_swapped():
     )
     private, public = [out[s.start : s.end] for s in moved]
     assert public == "FedEx" and private.endswith(" Fitness") and "Wexley" not in private
+
+
+def test_org_labelled_once_is_labelled_everywhere_it_stands_alone() -> None:
+    from nerd.data.pii_swap import consistent_orgs
+
+    text = "Wexlocorp shipped it. Track it at wexlocorp.com or @Wexlocorp. Thanks, Wexlocorp Pay team. Wexlocorp!"
+    spans = [Span(0, 9, ORG)]
+    added = sorted((text[s.start : s.end], s.start) for s in consistent_orgs(text, spans))
+    assert added == [("Wexlocorp", 0), ("Wexlocorp", text.rindex("Wexlocorp"))]
+
+
+def test_corpus_org_names_need_share_and_skip_common_words() -> None:
+    from nerd.data.pii_swap import corpus_org_names
+
+    labelled = [("Order from Quillbay today. Target hit.", [Span(11, 19, ORG), Span(27, 33, ORG)])] * 12
+    labelled += [("Quillbay again", [])] * 20
+    assert corpus_org_names(labelled, common_words=frozenset({"target"})) == frozenset({"Quillbay"})
+    assert corpus_org_names(labelled, common_words=frozenset(), min_share=0.5) == frozenset({"Target"})

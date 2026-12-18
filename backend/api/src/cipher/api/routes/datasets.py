@@ -1,4 +1,5 @@
 import asyncio
+import shlex
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,7 +66,7 @@ from cipher.schemas.ingestion.estimation import (
     total_estimate_seconds,
 )
 from cipher.schemas.ingestion.file import FileBrowserRequest, FileBrowserResponse
-from cipher.schemas.ingestion.run_plan import STAGING_RUN, PlanStep
+from cipher.schemas.ingestion.run_plan import STAGING_RUN, PlanStep, step_command
 from cipher.schemas.ingestion.user import User
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.global_search import DatasetBrief
@@ -201,7 +202,17 @@ def _commands_block(analytics: list[AnalyticRequest], *, dataset_id: str) -> lis
     )
     if not ordered:
         return []
-    return ["", "### Commands", "", "```bash", *(a.command(dataset_id=dataset_id) for a in ordered), "```"]
+    return [
+        "",
+        "### Commands",
+        "",
+        "```bash",
+        *(
+            shlex.join(["cipher", *step_command(a.enrichment_type.value, a.parameters, dataset_id=dataset_id)])
+            for a in ordered
+        ),
+        "```",
+    ]
 
 
 def _render_issue_body(*, request: DatasetRequest, requester: str) -> str:

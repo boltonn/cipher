@@ -63,7 +63,6 @@ class PostgresContactRepository:
                 "organization": stmt.excluded["organization"],
                 "phone_numbers": stmt.excluded["phone_numbers"],
                 "file_id": stmt.excluded["file_id"],
-                "device_id": stmt.excluded["device_id"],
                 "date_created": stmt.excluded["date_created"],
             },
         ).returning(ContactTable)
@@ -95,7 +94,6 @@ class PostgresContactRepository:
                 "organization": stmt.excluded["organization"],
                 "phone_numbers": stmt.excluded["phone_numbers"],
                 "file_id": stmt.excluded["file_id"],
-                "device_id": stmt.excluded["device_id"],
                 "date_created": stmt.excluded["date_created"],
             },
         )

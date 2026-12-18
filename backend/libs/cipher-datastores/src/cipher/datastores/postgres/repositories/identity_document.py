@@ -234,19 +234,23 @@ class PostgresIdentityDocumentRepository:
         )
 
     async def correct(self, document_id: str, correction: IdentityDocumentCorrection, *, user_id: str) -> None:
-        """Apply an analyst's edits; each edited field becomes `source: user` and the row is never re-read."""
+        """Apply an analyst's edits; each edited or boxed field becomes `source: user` and the row is never re-read.
+
+        A corrected value keeps the box it was read from unless a new one is drawn.
+        """
         row = required(
             await self.session.get(IdentityDocumentTable, document_id),
             entity_name="IdentityDocument",
             identifier=document_id,
         )
         fields = dict(row.fields or {})
-        for name in correction.changed:
+        for name in dict.fromkeys([*correction.changed, *correction.boxes]):
             value = getattr(correction.fields, name)
             setattr(row, name, value)
             shown = value.value if hasattr(value, "value") else value
+            box = correction.boxes[name] if name in correction.boxes else (fields.get(name) or {}).get("box")
             fields[name] = DocumentField(
-                value=None if shown is None else str(shown), source=FieldSource.USER
+                value=None if shown is None else str(shown), source=FieldSource.USER, box=box
             ).model_dump(mode="json")
         row.fields = fields
         row.is_corrected, row.corrected_by, row.date_corrected = True, user_id, datetime.now(UTC)

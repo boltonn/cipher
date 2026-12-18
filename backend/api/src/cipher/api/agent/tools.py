@@ -219,7 +219,7 @@ async def search_text(
             "promising hit -- or answer if you have enough."
         }
     filters = ChunkFilters(
-        dataset_id=ctx.deps.dataset_id,
+        dataset_ids=ctx.deps.dataset_ids,
         selector_types=[selector_type] if selector_type else None,
         sent_from=await _entity_refs(ctx, sent_from),
         sent_to=await _entity_refs(ctx, sent_to),

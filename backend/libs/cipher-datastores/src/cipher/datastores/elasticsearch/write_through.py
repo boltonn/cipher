@@ -16,6 +16,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 
 from cipher.datastores.elasticsearch.read_model import bulk_delete
 from cipher.datastores.elasticsearch.sync import Projection, projections_for_tables, sync
+from cipher.datastores.postgres.scope import current_scope, restrict_to
 from elasticsearch import AsyncElasticsearch
 
 _CHANGED = "cipher_changed_tables"
@@ -53,17 +54,27 @@ def track_changes(session: AsyncSession) -> None:
 
 
 async def project_changes(session: AsyncSession, client: AsyncElasticsearch, projections: Sequence[Projection]) -> None:
-    """Bring the indices the last commit affected up to date, waiting until they are searchable."""
+    """Bring the indices the last commit affected up to date, waiting until they are searchable.
+
+    Runs unrestricted, like `cipher sync-search`: a document is built from every row behind it (an entity's
+    evidence in every dataset), not only those the writer can see, and every row changed since the
+    watermark is projected. Nothing read here is returned to the request.
+    """
     info = session.sync_session.info
     tables, deleted = set(info.get(_CHANGED, ())), set(info.get(_DELETED, ()))
     info[_CHANGED], info[_DELETED] = set(), set()
     if not tables:
         return
-    for projection in projections_for_tables(projections, tables):
-        await sync(session, client, projection, refresh="wait_for", reconcile=False)
-        source_table = projection.all_ids_sql.split(" FROM ")[1].split()[0]
-        gone = [row_id for table, row_id in deleted if table == source_table]
-        if gone:
-            await bulk_delete(client, projection.spec.alias, gone, refresh="wait_for")
-    if session.in_transaction():
-        await session.commit()
+    scope = current_scope()
+    restrict_to(None)
+    try:
+        for projection in projections_for_tables(projections, tables):
+            await sync(session, client, projection, refresh="wait_for", reconcile=False)
+            source_table = projection.all_ids_sql.split(" FROM ")[1].split()[0]
+            gone = [row_id for table, row_id in deleted if table == source_table]
+            if gone:
+                await bulk_delete(client, projection.spec.alias, gone, refresh="wait_for")
+        if session.in_transaction():
+            await session.commit()
+    finally:
+        restrict_to(scope)

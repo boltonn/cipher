@@ -64,8 +64,14 @@ whose copies are Bob→John and Mary→Alice.
   agent `tools.py` `_copies` + `citations.py` `copies=` arguments.
 - Frontend: `features/chat` (`CitationCopy`, `inCopy`, "+N copies" popover in `cited-answer.tsx`);
   `features/entities/components/restricted-evidence.tsx` + `hooks/use-restricted-evidence.ts`, placed in
-  the Sources, Faces (person page and `EntityFaces`) and Identity documents sections; "Same name in other
-  datasets" in `name-resolution-queue.tsx`.
+  the Sources, Faces (person page and `EntityFaces`), Identity documents, Events (`PersonEventsSection`) and
+  Connections (person page, `EntityRelationships`) sections; locked dataset chips in
+  `features/datasets/components/entity-datasets.tsx` (`useDataset(id, { quiet: true })`, so a dataset the
+  reader can't see doesn't turn the page into a 403); "Same name in other datasets" in
+  `name-resolution-queue.tsx`. Migration 0110 re-creates `cipher_restricted_evidence` with the `event` and
+  `relationship` kinds.
+- Dev only: `localStorage["cipher.devUserId"]` makes `lib/api-client.ts` send `X-User-Id`, to view the app as
+  another user.
 
 **Changed in existing files.** The Elasticsearch mention index gains `search.copies` (`dataset_id:file_id`,
 not indexed) and now actually writes `search.copy_file_id`; the text index gains `search.text_id`,

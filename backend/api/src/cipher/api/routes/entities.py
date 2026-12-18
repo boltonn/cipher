@@ -8,8 +8,9 @@ from loguru import logger
 from pyselectors.normalize import normalize_selector
 from sqlalchemy.exc import IntegrityError
 
-from cipher.api.deps.access import DatasetAccessDep
+from cipher.api.deps.access import DatasetAccessDep, match_discoverable
 from cipher.api.deps.authentication import CurrentUserDep
+from cipher.api.deps.connections import DatastoresDep
 from cipher.api.deps.datastores import (
     EntityMatchRepositoryDep,
     EntityRepositoryDep,
@@ -32,6 +33,9 @@ from cipher.api.deps.postgres import (
 from cipher.api.routes.locations import entity_selectors
 from cipher.api.utils import stored_country
 from cipher.datastores.postgres.utils import normalize_name
+from cipher.orchestration.ambiguous_names import take_apart
+from cipher.orchestration.resolve_locations import place_entities
+from cipher.places import Gazetteer
 from cipher.schemas._base.base import camelize_keys
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas._base.review import ReviewStatus
@@ -122,6 +126,7 @@ from cipher.schemas.graph.organization import (
 from cipher.schemas.graph.selector import SelectorEvidence, SelectorLinkRequest, SelectorRegion, SelectorUpdate
 from cipher.schemas.graph.vehicle import VehicleUpdate
 from cipher.schemas.identity.person import merge_choices
+from cipher.schemas.ingestion.dataset import DiscoverableMatches
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.tag import TagSource
 
@@ -218,6 +223,29 @@ async def list_entities(
 ) -> PaginatedEntitiesResponse:
     """List entity nodes with fuzzy name match, type/tag/selector filters, and pagination."""
     return await datastore.list_entities(params)
+
+
+@router.get(
+    "/discoverable",
+    summary="Discoverable datasets you can't open with entities matching this name search (names only)",
+    response_model=DiscoverableMatches,
+    response_model_by_alias=True,
+)
+async def list_entities_discoverable(
+    params: Annotated[EntitySearchParameters, Query()],
+    access: DatasetAccessDep,
+    stores: DatastoresDep,
+    datastore: EntityRepositoryDep,
+) -> DiscoverableMatches:
+    """Only for a name search (`query`): without one, every dataset with any entity would match."""
+    if not (params.query or "").strip():
+        return DiscoverableMatches()
+
+    async def probe(dataset_id: str) -> bool:
+        one = params.model_copy(update={"dataset_ids": [dataset_id], "page": 1, "limit": 1})
+        return bool((await datastore.list_entities(one)).data)
+
+    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
 
 
 @router.get(
@@ -611,7 +639,6 @@ async def promote_entities_batch(body: EntityBatchRequest, user: CurrentUserDep,
 
 @cache
 def _gazetteer():
-    from cipher.places import Gazetteer
 
     return Gazetteer.load()
 
@@ -624,8 +651,6 @@ async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreD
     location the gazetteer knows (`DELAWARE`) is folded into that shared place entity. Verified
     entities are refused -- edit those by hand.
     """
-    from cipher.orchestration.resolve_locations import place_entities
-
     totals = {"retyped": 0, "mentions": 0, "edges_removed": 0, "places_matched": 0}
     for entity_id in dict.fromkeys(body.entity_ids):
         entity = await datastore.get_entity(entity_id)
@@ -657,8 +682,6 @@ async def mark_entity_ambiguous(entity_id: str, user: CurrentUserDep, datastore:
     leaves the Resolve queue as ambiguous, so a mention can still be linked one at a time where the text
     makes it clear. Only auto-created, unverified entities.
     """
-    from cipher.orchestration.ambiguous_names import take_apart
-
     keys = await take_apart(datastore.session, entity_id=entity_id, reviewed_by=user.id)
     return {"names": keys}
 

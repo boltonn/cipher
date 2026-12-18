@@ -42,6 +42,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from pyselectors.normalize import normalize_selector
 from sqlalchemy import text
 from tqdm import tqdm
 
@@ -55,6 +56,7 @@ from cipher.datastores.postgres.repositories import (
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.names import Level, address_name_agreement, compare_names, dominant_script, fold, to_latin, tokens
 from cipher.orchestration.signature_cues import FAREWELLS, REPLY_MARKERS
+from cipher.places import Gazetteer
 from cipher.schemas.content.email import EmailMetadata
 from cipher.schemas.graph.mention import Mention, MentionCreate, MentionedType
 from cipher.schemas.graph.mention_relationship import MentionRelationshipCreate
@@ -422,7 +424,6 @@ class _Emitter:
         context,
         mentioned_type: MentionedType = MentionedType.EXTRACTED_TEXT,
     ) -> list[Mention]:
-        from pyselectors.normalize import normalize_selector
 
         rows = []
         for span in spans:
@@ -698,7 +699,6 @@ async def extract_signatures_workflow(
         ),
         0,
     )
-    from cipher.places import Gazetteer
 
     emitter = _Emitter(session=session, dataset_id=dataset_id, counts=counts, gazetteer=Gazetteer.load())
     llm_read = _llm_reader(model)

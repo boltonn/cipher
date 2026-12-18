@@ -26,12 +26,11 @@ class WorkUnit(StrEnum):
 
     IMAGE = "image"
     FACE = "face"
-    TEXT_FILE = "text_file"
     LLM_FILE = "llm_file"
-    CONTACT_FILE = "contact_file"
     TABLE_ROW = "table_row"
-    MESSAGE = "message"
     FILE = "file"
+    NAME = "name"
+    NODE = "node"
 
 
 class RunDevice(StrEnum):
@@ -145,8 +144,8 @@ _ELIGIBLE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     EnrichmentType.TRANSLATION: TEXT_GROUPS,
 }
 
+# Anything not listed counts files (`WorkUnit.FILE`).
 _UNIT: dict[EnrichmentType, WorkUnit] = {
-    EnrichmentType.ARCHIVE_EXTRACTION: WorkUnit.FILE,
     EnrichmentType.IMAGE_EMBEDDING: WorkUnit.IMAGE,
     EnrichmentType.EXIF_LOCATION: WorkUnit.IMAGE,
     EnrichmentType.FACE_DETECTION: WorkUnit.IMAGE,
@@ -154,18 +153,10 @@ _UNIT: dict[EnrichmentType, WorkUnit] = {
     EnrichmentType.IDENTITY_DOCUMENT: WorkUnit.LLM_FILE,
     EnrichmentType.FACE_MATCHING: WorkUnit.FACE,
     EnrichmentType.FACE_CLUSTERING: WorkUnit.FACE,
-    EnrichmentType.TEXT_EXTRACTION: WorkUnit.TEXT_FILE,
-    EnrichmentType.OCR: WorkUnit.FILE,
-    EnrichmentType.TEXT_EMBEDDING: WorkUnit.TEXT_FILE,
-    EnrichmentType.SELECTOR_EXTRACTION: WorkUnit.TEXT_FILE,
-    EnrichmentType.ENTITY_EXTRACTION: WorkUnit.TEXT_FILE,
-    EnrichmentType.RELATIONSHIP_EXTRACTION: WorkUnit.TEXT_FILE,
     EnrichmentType.EVENT_EXTRACTION: WorkUnit.LLM_FILE,
-    EnrichmentType.CONTACT_EXTRACTION: WorkUnit.CONTACT_FILE,
     EnrichmentType.SIGNATURE_EXTRACTION: WorkUnit.LLM_FILE,
     EnrichmentType.TABLE_EXTRACTION: WorkUnit.TABLE_ROW,
     EnrichmentType.TEXT_SUMMARIZATION: WorkUnit.LLM_FILE,
-    EnrichmentType.LANGUAGE_DETECTION: WorkUnit.TEXT_FILE,
     EnrichmentType.TRANSLATION: WorkUnit.LLM_FILE,
 }
 

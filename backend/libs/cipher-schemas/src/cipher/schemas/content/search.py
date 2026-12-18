@@ -8,6 +8,7 @@ from pydantic.alias_generators import to_camel
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams
 from cipher.schemas.graph.mention import MentionProvenance
+from cipher.schemas.graph.ontology import EntityType, SelectorType
 
 SUMMARY_CHUNK_INDEX = -1
 """A summary chunk's `chunk_index` (offsets 0..0): one per text, never part of the text."""
@@ -126,6 +127,21 @@ class SourceValueCount(BaseModel):
     file_count: int
 
 
+class MentionMatch(StrEnum):
+    """How several `entity_ids` / `mention_values` combine: every one of them, or any of them."""
+
+    ALL = "all"
+    ANY = "any"
+
+
+class MentionTypeFacet(BaseModel):
+    """An entity type (a selector type within `selector`) written in the text, and how many texts mention one."""
+
+    entity_type: EntityType
+    selector_type: SelectorType | None = None
+    text_count: int
+
+
 class FiletypeFacet(BaseModel):
     """One filetype within its group, and how many files of it there are."""
 
@@ -214,8 +230,8 @@ class ChunkFilters(CorrespondenceFilters):
 
     @model_validator(mode="before")
     @classmethod
-    def _single_filetype(cls, data: object) -> object:
-        """Saved searches and links from before the lists: `filetype_group` / `filetype` as one-item lists."""
+    def _legacy_single_values(cls, data: object) -> object:
+        """Saved searches and links from before the lists: `filetype_group`, `filetype`, `dataset_id` as one-item lists."""
         if not isinstance(data, dict):
             return data
         data = dict(data)
@@ -224,9 +240,13 @@ class ChunkFilters(CorrespondenceFilters):
                 value = data.pop(key)
                 if value and not (data.get(new) or data.get(to_camel(new))):
                     data[new] = [value]
+        for key in {"dataset_id", "datasetId"} & data.keys():
+            value = data.pop(key)
+            if value:
+                data.pop("datasetIds", None)
+                data["dataset_ids"] = [value]
         return data
 
-    dataset_id: str | None = None
     dataset_ids: list[str] | None = Field(
         default=None, description="Restrict to any of these datasets (set server-side to the caller's access)"
     )
@@ -284,14 +304,34 @@ class ChunkFilters(CorrespondenceFilters):
         description="Only files with a mention of every one of these `normalized_value`s, resolved or not "
         "(an IP, a name group) -- file-level, so email header mentions count",
     )
+    mention_match: MentionMatch = Field(
+        default=MentionMatch.ALL,
+        description="`all`: every one of `entity_ids` and `mention_values` (entities in one passage); `any`: a "
+        "file mentioning any of them, anywhere in it",
+    )
+    exclude_entity_ids: list[str] | None = Field(
+        default=None, description="Drop files mentioning any of these entities (in the text or an email header)"
+    )
+    exclude_mention_values: list[str] | None = Field(
+        default=None, description="Drop files with a mention of any of these `normalized_value`s"
+    )
+    exclude_sent_from: list[str] | None = Field(
+        default=None, description="Not sent by any of these (the shown copy; a file sent only by them is dropped)"
+    )
+    exclude_sent_to: list[str] | None = Field(
+        default=None, description="Not sent to any of these (the shown copy; a file sent only to them is dropped)"
+    )
     mention_provenance: list[MentionProvenance] | None = Field(
         default=None,
         description="Where a `mention_values` hit must be found: `text`/`pattern` (written in the body) vs "
         "`email_header` / `metadata` fields; omit for anywhere",
     )
-    entity_types: list[str] | None = Field(default=None, description="Only chunks mentioning one of these entity types")
+    entity_types: list[str] | None = Field(
+        default=None,
+        description="Only chunks mentioning an entity of any of these types, or of any `selector_types` (any of both)",
+    )
     selector_types: list[str] | None = Field(
-        default=None, description="Only chunks mentioning one of these selector types"
+        default=None, description="Only chunks mentioning one of these selector types (any of, with `entity_types`)"
     )
     selector_subtypes: list[str] | None = Field(
         default=None, description="Only chunks mentioning one of these subtypes"

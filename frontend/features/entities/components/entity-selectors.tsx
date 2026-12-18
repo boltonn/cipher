@@ -2,12 +2,13 @@
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import { SelectorMentions } from "@/features/entities/components/selector-mentions";
+import { entitySourceHref, extractorLabel } from "@/features/entities/components/entity-sources";
 import { useDetachSelector } from "@/features/entities/hooks/use-entities";
-import type { EntitySummary, SelectorMention } from "@/features/entities/types";
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, Quote, Search, Unlink } from "lucide-react";
+import type { EntitySummary, SelectorMention, SelectorSource } from "@/features/entities/types";
+import { ArrowDownLeft, ArrowUpRight, Unlink } from "lucide-react";
 import { mentionSearchHref } from "@/features/search/links";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn, humanize } from "@/lib/utils";
@@ -19,64 +20,67 @@ interface EntitySelectorsProps {
   selectors: EntitySummary[];
   /** Per-selector normalized value + how many mentions carry it. */
   selectorMentions: SelectorMention[];
-  /**
-   * Whether the mention count expands to an inline by-file preview list. Off for
-   * the person dossier, where that nested dropdown reads as clutter -- instead
-   * the counts become links out to the selector's page and to search.
-   */
-  showMentionPreviews?: boolean;
 }
 
 const linkChip =
   "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground";
 
-/** Type-aware links out, replacing the inline dropdown on the person dossier. */
-function SelectorLinks({ selectorEntityId, match }: { selectorEntityId: string; match?: SelectorMention }) {
+/** Extractors whose evidence is a span in body text (so many files open as a text search, not the sources list). */
+const TEXT_EXTRACTORS = new Set(["nerd", "gliner", "selectors"]);
+
+/**
+ * Where the selector's value was found, labelled like the Sources section ("Pattern in text", "ID document", ...).
+ * One file opens that file at the evidence; more open a text search (body text) or the selector's sources list.
+ */
+function SelectorSourceLinks({ selectorEntityId, match }: { selectorEntityId: string; match?: SelectorMention }) {
+  const pathname = usePathname();
   const value = match?.normalizedValue ?? "";
   const isEmail = match?.selectorType === "email";
-  const sent = match?.sentCount ?? 0;
-  const received = match?.receivedCount ?? 0;
-  const ner = match?.textCount ?? 0;
-  const plain = match?.patternCount ?? 0;
-  const total = match?.mentionCount ?? 0;
-  const selectorHref = `/entities/${selectorEntityId}`;
-  const searchHref = mentionSearchHref(value);
+  const sourcesHref = `/entities/${selectorEntityId}#sources`;
+
+  const groups = new Map<string, { label: string; isModel?: boolean; isText: boolean; parts: SelectorSource[] }>();
+  for (const source of match?.sources ?? []) {
+    if (isEmail && source.extractor === "email_headers") continue; // shown as sent / received
+    const { label, isModel } = extractorLabel(source.extractor);
+    const group = groups.get(label) ?? { label, isModel, isText: true, parts: [] };
+    group.isText &&= TEXT_EXTRACTORS.has(source.extractor);
+    group.parts.push(source);
+    groups.set(label, group);
+  }
 
   const chips: React.ReactNode[] = [];
-  if (isEmail && (sent > 0 || received > 0)) {
-    chips.push(
-      <Link key="sent" href={selectorHref} className={linkChip}>
-        <ArrowUpRight size={11} />
-        {sent} sent
-      </Link>,
-      <Link key="received" href={selectorHref} className={linkChip}>
-        <ArrowDownLeft size={11} />
-        {received} received
-      </Link>
-    );
+  if (isEmail) {
+    for (const [key, count, Icon] of [
+      ["sent", match?.sentCount ?? 0, ArrowUpRight],
+      ["received", match?.receivedCount ?? 0, ArrowDownLeft],
+    ] as const) {
+      if (count > 0)
+        chips.push(
+          <Link key={key} href={sourcesHref} className={linkChip}>
+            <Icon size={11} />
+            {count} {key}
+          </Link>
+        );
+    }
   }
-  if (plain > 0 && value) {
+  for (const { label, isModel, isText, parts } of groups.values()) {
+    const files = parts.reduce((sum, part) => sum + part.fileCount, 0);
+    const only = parts.length === 1 && parts[0].fileCount === 1 ? parts[0] : null;
+    const href = only?.fileId
+      ? entitySourceHref({ fileId: only.fileId, focusOffset: only.focusOffset }, pathname)
+      : isText && value
+        ? mentionSearchHref(value, null, { inText: true })
+        : sourcesHref;
     chips.push(
-      <Link key="plain" href={searchHref} className={linkChip}>
-        <Search size={11} />
-        {plain} in text
-      </Link>
-    );
-  }
-  if (ner > 0 && value) {
-    chips.push(
-      <Link key="ner" href={searchHref} className={cn(linkChip, "text-annotation hover:text-annotation")}>
-        <Search size={11} />
-        {ner} via NER
-      </Link>
-    );
-  }
-  if (chips.length === 0 && total > 0) {
-    chips.push(
-      <Link key="all" href={selectorHref} className={linkChip}>
-        <Quote size={11} />
-        {total} mention{total === 1 ? "" : "s"}
-      </Link>
+      <Tooltip key={label}>
+        <TooltipTrigger asChild>
+          <Link href={href} className={cn(linkChip, isModel && "text-annotation hover:text-annotation")}>
+            {label}
+            <span className="font-medium">{files}</span>
+          </Link>
+        </TooltipTrigger>
+        <TooltipContent>{only?.fileId ? "Open the file" : `${files} files`}</TooltipContent>
+      </Tooltip>
     );
   }
   if (chips.length === 0) return null;
@@ -84,20 +88,15 @@ function SelectorLinks({ selectorEntityId, match }: { selectorEntityId: string; 
   return <span className="flex flex-wrap items-center justify-end gap-1">{chips}</span>;
 }
 
-export function EntitySelectors({
-  entityId,
-  selectors,
-  selectorMentions,
-  showMentionPreviews = true,
-}: EntitySelectorsProps) {
+export function EntitySelectors({ entityId, selectors, selectorMentions }: EntitySelectorsProps) {
   const detach = useDetachSelector(entityId);
   const matchByEntity = new Map(selectorMentions.map((m) => [m.entityId, m]));
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [unlinking, setUnlinking] = useState<EntitySummary | null>(null);
 
   if (selectors.length === 0) {
     return (
       <p className="text-[11px] italic text-muted-foreground">
-        No selectors yet. Add a phone, email, or handle to tie this person to communications and records.
+        No selectors yet. Add a phone, email or handle to tie this to communications and records.
       </p>
     );
   }
@@ -108,8 +107,6 @@ export function EntitySelectors({
     <ul className="divide-y divide-border/60 rounded-lg border border-border">
       {selectors.map((s) => {
         const match = matchByEntity.get(s.id);
-        const count = match?.mentionCount ?? 0;
-        const isOpen = showMentionPreviews && expanded === s.id;
         const kind = match?.selectorType ? SELECTOR_TYPE_META[match.selectorType] : undefined;
         const KindIcon = kind?.Icon || meta.Icon;
         const kindLabel = [kind?.label ?? "Selector", match?.selectorSubtype && humanize(match.selectorSubtype)]
@@ -134,58 +131,41 @@ export function EntitySelectors({
               </Link>
 
               <div className="flex shrink-0 items-center gap-1">
-                {showMentionPreviews ? (
-                  <button
-                    type="button"
-                    disabled={!count}
-                    onClick={() => setExpanded(isOpen ? null : s.id)}
-                    className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground"
-                    aria-expanded={isOpen}
-                  >
-                    <Quote size={11} />
-                    {count} mention{count === 1 ? "" : "s"}
-                    {count > 0 && (
-                      <ChevronDown size={12} className={`transition-transform ${isOpen ? "rotate-180" : ""}`} />
-                    )}
-                  </button>
-                ) : (
-                  <SelectorLinks selectorEntityId={s.id} match={match} />
-                )}
+                <SelectorSourceLinks selectorEntityId={s.id} match={match} />
 
-                <ConfirmDialog
-                  trigger={
+                <Tooltip>
+                  <TooltipTrigger asChild>
                     <button
                       type="button"
-                      aria-label={`Remove ${s.displayName}`}
+                      aria-label={`Unlink ${entityLabel(s.displayName)}`}
                       disabled={detach.isPending}
+                      onClick={() => setUnlinking(s)}
                       className="rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-foreground/10 hover:text-foreground hover:opacity-100 disabled:opacity-20"
                     >
                       <Unlink size={12} />
                     </button>
-                  }
-                  title="Remove this selector?"
-                  description={
-                    <>
-                      This removes the relationship between{" "}
-                      <span className="font-medium text-foreground">{entityLabel(s.displayName)}</span> and this person.
-                      The selector and its mentions are kept — only the relationship is removed.
-                    </>
-                  }
-                  confirmLabel="Remove"
-                  isPending={detach.isPending}
-                  onConfirm={() => detach.mutate(s.id)}
-                />
+                  </TooltipTrigger>
+                  <TooltipContent>Unlink this selector</TooltipContent>
+                </Tooltip>
               </div>
             </div>
-
-            {isOpen && (
-              <div className="border-t border-border/60 bg-muted/30 px-3 py-2">
-                <SelectorMentions normalizedValue={match?.normalizedValue ?? null} selectorType={match?.selectorType} />
-              </div>
-            )}
           </li>
         );
       })}
+      <ConfirmDialog
+        open={!!unlinking}
+        onOpenChange={(open) => !open && setUnlinking(null)}
+        title="Unlink this selector?"
+        description={
+          <>
+            <span className="font-medium text-foreground">{unlinking && entityLabel(unlinking.displayName)}</span> will
+            no longer be linked here. The selector and where it was found are kept; to undo, add it again.
+          </>
+        }
+        confirmLabel="Unlink"
+        isPending={detach.isPending}
+        onConfirm={() => unlinking && detach.mutate(unlinking.id, { onSettled: () => setUnlinking(null) })}
+      />
     </ul>
   );
 }

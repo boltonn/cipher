@@ -10,9 +10,8 @@ from typing import override
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.table_mapping import TableMappingRepository, mapping_summary
+from cipher.datastores.elasticsearch.indices import FILES, TABLE_MAPPINGS
 from cipher.datastores.elasticsearch.read_model import (
-    NOT_INDEXED,
-    IndexSpec,
     bool_query,
     document,
     from_source,
@@ -21,6 +20,7 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.postgres.repositories.table_mapping import PostgresTableMappingRepository
 from cipher.schemas.ingestion.table_mapping import (
     TableMappingDetail,
     TableMappingFile,
@@ -31,18 +31,8 @@ from cipher.schemas.ingestion.table_mapping import (
 )
 from elasticsearch import AsyncElasticsearch
 
-TABLE_MAPPINGS = IndexSpec(
-    name="table-mappings",
-    properties={
-        "mapping": NOT_INDEXED,
-        "sample": NOT_INDEXED,
-        "search": {"properties": {"files": NOT_INDEXED, "summary": NOT_INDEXED}},
-    },
-)
-
 
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
-    from cipher.datastores.postgres.repositories.table_mapping import PostgresTableMappingRepository
 
     repository = PostgresTableMappingRepository(session=session)
     docs = []
@@ -115,7 +105,6 @@ class ElasticsearchTableMappingRepository(TableMappingRepository):
     async def for_table(
         self, sha256: str, *, dataset_ids: list[str] | None, dataset_id: str | None = None
     ) -> TableView | None:
-        from cipher.datastores.elasticsearch.repositories.file import FILES
 
         response = await self.client.search(
             index=FILES.alias,
