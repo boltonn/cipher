@@ -40,7 +40,7 @@ SENDERS_TO_LINK = 2  # distinct sender domains that link a phone without review
 
 _BEFORE = f"substr(t.content, greatest(m.start_offset - {LABEL_WINDOW}, 0) + 1, m.start_offset - greatest(m.start_offset - {LABEL_WINDOW}, 0))"
 _DATE_SENT = (
-    "CASE WHEN t.metadata->>'date_sent' ~ '^\\d{4}-\\d{2}-\\d{2}' THEN (t.metadata->>'date_sent')::timestamptz END"
+    "CASE WHEN f.metadata->>'date_sent' ~ '^\\d{4}-\\d{2}-\\d{2}' THEN (f.metadata->>'date_sent')::timestamptz END"
 )
 
 _RECIPIENTS_SQL = """
@@ -48,7 +48,7 @@ SELECT DISTINCT h.file_id, r.src_entity_id AS person_id, p.display_name
 FROM mention h
 JOIN entity_relationship r ON r.dst_entity_id = h.entity_id AND r.relationship_type = 'HAS_SELECTOR'
 JOIN entity p ON p.id = r.src_entity_id AND p.entity_type = 'PERSON'
-WHERE h.dataset_id = :ds AND h.extractor = 'email_headers' AND h.selector_type = 'EMAIL'
+WHERE h.dataset_ids @> ARRAY[CAST(:ds AS text)] AND h.extractor = 'email_headers' AND h.selector_type = 'EMAIL'
   AND (h.field_path LIKE 'header.to%' OR h.field_path LIKE 'header.cc%')
   AND NOT EXISTS (  -- mail between people: signatures and quoted replies put others' phones by their names
       SELECT 1 FROM mention f
@@ -61,20 +61,22 @@ WHERE h.dataset_id = :ds AND h.extractor = 'email_headers' AND h.selector_type =
 _SENDERS_SQL = """
 SELECT DISTINCT file_id, split_part(normalized_value, '@', 2) AS domain
 FROM mention
-WHERE dataset_id = :ds AND extractor = 'email_headers' AND selector_type = 'EMAIL'
+WHERE dataset_ids @> ARRAY[CAST(:ds AS text)] AND extractor = 'email_headers' AND selector_type = 'EMAIL'
   AND field_path LIKE 'header.from%' AND file_id = ANY(:files)
 """
 _PHONES_SQL = f"""
-SELECT m.id, m.file_id, m.mentioned_id AS text_id, m.entity_id AS phone_id, m.start_offset, m.end_offset,
+SELECT m.id, f.id AS file_id, m.mentioned_id AS text_id, m.entity_id AS phone_id, m.start_offset, m.end_offset,
        {_BEFORE} AS before, {_DATE_SENT} AS date_sent
-FROM mention m JOIN extracted_text t ON t.id = m.mentioned_id
-WHERE m.dataset_id = :ds AND m.selector_type = 'PHONE' AND m.mentioned_type = 'EXTRACTED_TEXT'
-  AND m.entity_id IS NOT NULL AND m.start_offset IS NOT NULL AND m.file_id = ANY(:files)
+FROM file f
+JOIN mention m ON m.mentioned_id = f.text_id AND (m.file_id IS NULL OR m.file_id = f.id)
+JOIN extracted_text t ON t.id = m.mentioned_id
+WHERE f.id = ANY(:files) AND m.selector_type = 'PHONE' AND m.mentioned_type = 'EXTRACTED_TEXT'
+  AND m.entity_id IS NOT NULL AND m.start_offset IS NOT NULL
 """
 _NAMES_SQL = """
 SELECT m.mentioned_id AS text_id, m.start_offset, m.end_offset, m.surface_text, m.entity_id
 FROM mention m LEFT JOIN entity e ON e.id = m.entity_id
-WHERE m.dataset_id = :ds AND m.mentioned_type = 'EXTRACTED_TEXT' AND m.mentioned_id = ANY(:texts)
+WHERE m.mentioned_type = 'EXTRACTED_TEXT' AND m.mentioned_id = ANY(:texts)
   AND m.entity_attribute = 'name' AND m.start_offset IS NOT NULL
   AND coalesce(e.entity_type, m.entity_type) = 'PERSON'
 """

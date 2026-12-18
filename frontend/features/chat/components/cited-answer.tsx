@@ -11,13 +11,14 @@ import {
   siteTints,
   usePreview,
 } from "@/components/kokonutui/ai-citations";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { FiletypeGroupIcon } from "@/features/files/components/filetype-group-icon";
 import { cn } from "@/lib/utils";
 import type { FileUIPart } from "ai";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createContext, type ComponentProps, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { sentAttachmentOf } from "../lib/attachments";
-import { citationKey, type ChatCitation } from "../types";
+import { citationKey, inCopy, type ChatCitation, type CitationCopy } from "../types";
 import { AttachmentViewer, openAttachment, type OpenAttachment } from "./attachment-viewer";
 
 /** Record ids (UUIDs) and content ids (sha256 for images and faces, md5) -- never meant for the reader. */
@@ -62,6 +63,12 @@ function shortName(citation: ChatCitation): string {
   if (sender) return sender;
   const address = citation.sentFrom?.match(/<([^>]+)>/)?.[1] ?? citation.sentFrom;
   return address?.split("@")[0] ?? citation.displayName;
+}
+
+/** "In 3 files · Alice mailbox, Bob mailbox": where a passage's text is held. */
+function copiesLine(copies: CitationCopy[]): string {
+  const datasets = [...new Set(copies.map((copy) => copy.datasetName).filter(Boolean))];
+  return `In ${copies.length} files${datasets.length ? ` · ${datasets.join(", ")}` : ""}`;
 }
 
 /** Where each id the model might write points: its position in the numbered sources. */
@@ -132,7 +139,8 @@ function CiteLink({ href, children, ...props }: ComponentProps<"a">) {
   const first = cited[0];
   const key = positions.join("-");
   const active = context.activeKey === key;
-  return (
+  const copies = cited.length === 1 ? (first.copies ?? []) : [];
+  const chip = (
     <button
       type="button"
       data-citation-chip=""
@@ -144,7 +152,7 @@ function CiteLink({ href, children, ...props }: ComponentProps<"a">) {
           ? "bg-foreground text-background"
           : "bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground"
       )}
-      onClick={() => context.onOpen(first)}
+      onClick={copies.length > 1 ? undefined : () => context.onOpen(first)}
       onFocus={(event) => context.show(positions, event.currentTarget, true)}
       onBlur={() => context.hide(true)}
       onPointerEnter={(event) => event.pointerType === "mouse" && context.show(positions, event.currentTarget)}
@@ -153,7 +161,30 @@ function CiteLink({ href, children, ...props }: ComponentProps<"a">) {
       <Monogram className="size-4 rounded-full" source={asSource(first)} tint={context.tints.get(shortName(first))} />
       <span className="truncate">{shortName(first)}</span>
       {cited.length > 1 && <span className="shrink-0 opacity-60">+{cited.length - 1}</span>}
+      {copies.length > 1 && <span className="shrink-0 opacity-60">+{copies.length - 1} copies</span>}
     </button>
+  );
+  if (copies.length < 2) return chip;
+  return (
+    <Popover onOpenChange={(open) => open && context.hide(true)}>
+      <PopoverTrigger asChild>{chip}</PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-1">
+        <p className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">In {copies.length} files</p>
+        {copies.map((copy) => (
+          <button
+            key={copy.fileId}
+            type="button"
+            onClick={() => context.onOpen(inCopy(first, copy))}
+            className="flex w-full flex-col rounded-md px-2 py-1.5 text-left outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <span className="truncate text-sm text-popover-foreground">{copy.displayName}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {[copy.datasetName, copy.date && new Date(copy.date).toLocaleDateString()].filter(Boolean).join(" · ")}
+            </span>
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -299,6 +330,9 @@ export function CitedAnswer({ text, sources, attachments = [], onOpen }: CitedAn
                             <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
                               {citation.snippet}
                             </p>
+                          )}
+                          {citation.copies && citation.copies.length > 1 && (
+                            <p className="mt-1.5 text-xs text-muted-foreground">{copiesLine(citation.copies)}</p>
                           )}
                         </div>
                       ))}

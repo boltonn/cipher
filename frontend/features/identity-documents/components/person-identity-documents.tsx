@@ -1,6 +1,7 @@
 "use client";
 
 import { Pagination } from "@/components/pagination";
+import { RestrictedEvidenceNote, useHasRestrictedEvidence } from "@/features/entities/components/restricted-evidence";
 import { Section } from "@/features/entities/components/section";
 import { DocumentConflictCard } from "@/features/identity-documents/components/document-conflict-card";
 import { IdentityDocumentCard } from "@/features/identity-documents/components/identity-document-card";
@@ -19,7 +20,8 @@ export function PersonIdentityDocuments({ personId }: { personId: string }) {
   const { data: conflicts = [] } = useDocumentConflicts({ personId });
   const [openId, setOpenId] = useState<string | null>(null);
   const documents = data?.data ?? [];
-  if (!documents.length) return null;
+  const hasRestricted = useHasRestrictedEvidence(personId, "identityDocument");
+  if (!documents.length && !hasRestricted) return null;
   return (
     <Section id="identity-documents" title="Identity documents" icon={<IdCard size={14} className="text-primary" />}>
       {conflicts.map((conflict) => (
@@ -46,6 +48,7 @@ export function PersonIdentityDocuments({ personId }: { personId: string }) {
         isLoading={isFetching}
         className="mt-2 pb-0"
       />
+      <RestrictedEvidenceNote entityId={personId} kind="identityDocument" className="mt-3" />
       <IdentityDocumentDialog documentId={openId} onOpenChange={(open) => !open && setOpenId(null)} />
     </Section>
   );

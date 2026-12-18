@@ -93,7 +93,9 @@ class DocumentTextChunk(DocumentMetadata, TextChunk):
     side in the same unified `text_chunks` index/search surface.
     """
 
-    filetype_group: Literal["document"] = "document"
+    filetype_group: Literal["document", "image"] = Field(
+        default="document", description="`image` when the text was read off an image (OCR)"
+    )
     page_number: int | None = Field(default=None, description="Page this chunk's text came from, if known")
     heading_path: list[str] | None = Field(
         default=None,

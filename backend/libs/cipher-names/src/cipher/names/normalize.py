@@ -42,6 +42,12 @@ def tokens(value: str) -> list[str]:
     return split_tokens(fold(value))
 
 
+def is_full_name(value: str) -> bool:
+    """Two or more words, none an initial: enough to suggest a match across datasets ("G Wexley" isn't)."""
+    words = tokens(value)
+    return len(words) >= 2 and all(len(word) > 1 for word in words)
+
+
 def strip_particles_ok(token: str, particles: frozenset[str]) -> bool:
     """True when `token` is a nobiliary/relational particle that carries no matching signal."""
     return token in particles

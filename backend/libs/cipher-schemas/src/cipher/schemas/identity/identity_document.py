@@ -142,7 +142,7 @@ class IdentityDocumentFields(BaseModel):
 class IdentityDocumentCreate(IdentityDocumentFields):
     """A document as a pipeline step read it."""
 
-    dataset_id: str = Field(description="Dataset this belongs to")
+    dataset_ids: list[str] = Field(default_factory=list, description="Every dataset holding the image or PDF")
     sha256: str = Field(description="Content hash of the image or PDF it was read from")
     page_number: int = Field(default=1, description="PDF page; 1 for an image")
     bounding_box: dict | None = Field(default=None, description="Where the document sits in the image, if known")

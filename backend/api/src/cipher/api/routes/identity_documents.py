@@ -21,6 +21,7 @@ from cipher.orchestration.identity_document_records import DocumentRecorder
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.identity.identity_document import (
     DocumentConflict,
+    IdentityDocument,
     IdentityDocumentCorrection,
     IdentityDocumentListParams,
     IdentityDocumentPublic,
@@ -36,8 +37,22 @@ async def _accessible(id: str, access: DatasetAccessDep, datastore: IdentityDocu
     document = await datastore.get_public(id)
     if document is None:
         raise HTTPException(status_code=404, detail=f"Identity document not found: {id}")
-    access.require(document.dataset_id)
+    access.require_any(document.dataset_ids)
     return document
+
+
+async def _stored(datastore: IdentityDocumentDatastoreDep, id: str) -> IdentityDocument:
+    stored = await datastore.get(id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail=f"Identity document not found: {id}")
+    return stored
+
+
+async def _public(datastore: IdentityDocumentDatastoreDep, id: str) -> IdentityDocumentPublic:
+    public = await datastore.get_public(id)
+    if public is None:
+        raise HTTPException(status_code=404, detail=f"Identity document not found: {id}")
+    return public
 
 
 AccessibleDocumentDep = Annotated[IdentityDocumentPublic, Depends(_accessible)]
@@ -110,6 +125,8 @@ async def identity_document_image(
     if document.file_id is None:
         raise HTTPException(status_code=404, detail="No file holds this document")
     file = await get_accessible_file(file_id=document.file_id, datastore=files, access=access)
+    if file.uri is None:
+        raise HTTPException(status_code=404, detail="The file's bytes aren't stored")
     data = download_uri(file.uri)
     if data[:5] == b"%PDF-":
         import pypdfium2
@@ -149,13 +166,13 @@ async def correct_identity_document(
         raise HTTPException(status_code=422, detail=f"The MRZ can't be read: {error}")
     await datastore.correct(document.id, correction, user_id=user.id)
     await datastore.session.flush()
-    stored = await datastore.get(document.id)
+    stored = await _stored(datastore, document.id)
     mrz = correction.mrz if correction.mrz is not None else stored.mrz
     await datastore.apply_mrz_check(document.id, check_mrz(mrz, fields=stored), replace_mrz=correction.mrz is not None)
     await datastore.session.flush()
-    stored = await datastore.get(document.id)
-    await DocumentRecorder(datastore.session).record(stored, file_id=document.file_id)
-    return await datastore.get_public(document.id)
+    stored = await _stored(datastore, document.id)
+    await DocumentRecorder(datastore.session).record(stored)
+    return await _public(datastore, document.id)
 
 
 @router.post("/{id}/reject", summary="Not an identity document", response_model=IdentityDocumentPublic)
@@ -165,8 +182,8 @@ async def reject_identity_document(
     """Its record is removed, so it no longer names anyone; the pipeline never re-reads it."""
     await datastore.set_rejected(document.id, user_id=user.id)
     await datastore.session.flush()
-    await DocumentRecorder(datastore.session).record(await datastore.get(document.id), file_id=document.file_id)
-    return await datastore.get_public(document.id)
+    await DocumentRecorder(datastore.session).record(await _stored(datastore, document.id))
+    return await _public(datastore, document.id)
 
 
 @router.delete("/{id}/reject", summary="Undo a rejection", response_model=IdentityDocumentPublic)
@@ -176,5 +193,5 @@ async def restore_identity_document(
     """The document's record is written again."""
     await datastore.set_rejected(document.id, user_id=None)
     await datastore.session.flush()
-    await DocumentRecorder(datastore.session).record(await datastore.get(document.id), file_id=document.file_id)
-    return await datastore.get_public(document.id)
+    await DocumentRecorder(datastore.session).record(await _stored(datastore, document.id))
+    return await _public(datastore, document.id)

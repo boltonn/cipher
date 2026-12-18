@@ -20,7 +20,7 @@ from cipher.api.deps.postgres import (
     ImageDatastoreDep,
     PersonDatastoreDep,
 )
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.api.utils import stored_country
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.content.image import ImageCreate
@@ -30,6 +30,7 @@ from cipher.schemas.identity.face import (
     FaceAssignment,
     FaceAssignmentMethod,
     FacePublic,
+    FaceRepresentativeSuggestions,
     FaceRepresentativeUpdate,
     face_annotation_to_face_create,
 )
@@ -68,7 +69,6 @@ router = APIRouter(
     responses={418: {"description": "I'm a teapot"}},
 )
 
-settings = Settings()
 
 REFERENCE_DATASET_NAME = "Person References"
 
@@ -166,7 +166,7 @@ async def _create_reference_face(
             filename=file.filename or dest_path.name,
             filetype_group=type_info["filetype_group"],
             filetype=type_info["filetype"],
-            mime_type=type_info["mime_type"],
+            mime_type=type_info["mime_type"] or "application/octet-stream",
             md5=compute_hash(dest_path, HashType.MD5),
             sha256=compute_hash(dest_path, HashType.SHA256),
             size=dest_path.stat().st_size,
@@ -191,24 +191,24 @@ async def _create_reference_face(
 
 async def _propose_potential_matches(
     person_id: str,
-    reference_face_id: str,
     face_datastore: FaceDatastoreDep,
     face_match_datastore: FaceMatchDatastoreDep,
 ) -> list[str]:
-    """Propose candidate matches for a newly added reference face.
+    """Propose candidate matches after a person gains a reference or verified face.
 
     Runs inline within the create/add-example request so its response
     already reflects the new `matched` face statuses. Finds still-unassigned
-    faces that look similar and records them as pending candidate matches
-    for an analyst to confirm or reject, rather than auto-assigning them.
+    faces close to any of the person's match anchors (reference faces plus the
+    average and a few varied ones of their verified faces) and records them as
+    pending candidate matches for an analyst to confirm or reject, rather than
+    auto-assigning them.
 
     Returns the ids of the faces a candidate match was proposed for, so the
     caller can refresh their `appears_in_photo_with` edges (a pending match
     is enough to place two people in a photo together).
     """
-    candidates = await face_datastore.get_potential_person_matches(
-        face_id=reference_face_id,
-        min_similarity=POTENTIAL_MATCH_MIN_SIMILARITY,
+    candidates = await face_datastore.potential_matches_for_person(
+        person_id, min_similarity=POTENTIAL_MATCH_MIN_SIMILARITY
     )
     matches = [
         FaceMatchCreate(
@@ -273,7 +273,6 @@ async def create_person_from_face(
 
     candidate_face_ids = await _propose_potential_matches(
         person_id=person.id,
-        reference_face_id=request.face_id,
         face_datastore=face_datastore,
         face_match_datastore=face_match_datastore,
     )
@@ -337,7 +336,6 @@ async def create_person_from_image(
 
     candidate_face_ids = await _propose_potential_matches(
         person_id=person.id,
-        reference_face_id=face.id,
         face_datastore=face_datastore,
         face_match_datastore=face_match_datastore,
     )
@@ -392,7 +390,6 @@ async def add_person_example(
 
     candidate_face_ids = await _propose_potential_matches(
         person_id=id,
-        reference_face_id=face.id,
         face_datastore=face_datastore,
         face_match_datastore=face_match_datastore,
     )
@@ -527,3 +524,14 @@ async def delete_person(
         )
         logger.info(f"Purged {deleted_comments} comments for person {id} before delete")
     return deleted
+
+
+@router.get(
+    "/{id}/suggested-representatives",
+    summary="Suggest reference photos and a better primary photo from a person's verified faces",
+    response_model=FaceRepresentativeSuggestions,
+    response_model_by_alias=True,
+)
+async def get_person_suggested_representatives(id: str, face_datastore: FaceDatastoreDep):
+    """Varied verified faces not yet reference photos, most typical first; `primaryFaceId` when it beats the current primary."""
+    return await face_datastore.suggest_representatives(person_id=id)

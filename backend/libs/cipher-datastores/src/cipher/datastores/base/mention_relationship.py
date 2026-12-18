@@ -36,17 +36,20 @@ class _Span(Protocol):
 
 
 class _Relation(Protocol):
-    id: str
-    dataset_id: str
-    file_id: str | None
-    extractor: str
-    confidence: float
-    attributes: dict | None
-    context: str | None
+    @property
+    def id(self) -> str: ...
+    @property
+    def extractor(self) -> str | None: ...
+    @property
+    def confidence(self) -> float: ...
+    @property
+    def attributes(self) -> dict | None: ...
+    @property
+    def context(self) -> str | None: ...
 
 
 def email_fields(metadata: dict | None) -> dict:
-    """Subject / sender / date of an email's extracted-text metadata (all None for non-email sources)."""
+    """Subject / sender / date from an email copy's metadata (all None for non-email sources)."""
     metadata = metadata or {}
     sender = metadata.get("sent_from") or metadata.get("from") or metadata.get("sender") or {}
     label = " ".join(p for p in (sender.get("name"), f"<{sender['value']}>" if sender.get("value") else None) if p)
@@ -63,9 +66,19 @@ def _span(mention: _Span) -> EvidenceSpan:
 
 
 def relationship_evidence(
-    relation: _Relation, src: _Span, dst: _Span, content: str | None, metadata: dict | None
+    relation: _Relation,
+    src: _Span,
+    dst: _Span,
+    content: str | None,
+    metadata: dict | None,
+    *,
+    file_id: str | None,
+    dataset_id: str,
 ) -> RelationshipEvidence:
-    """A relation's evidence row: both spans plus the text around them (or the stored context)."""
+    """A relation's evidence row: both spans plus the text around them (or the stored context).
+
+    `file_id` / `dataset_id` / `metadata` are the copy it is shown through (a text's earliest visible copy).
+    """
     offsets = [o for o in (src.start_offset, src.end_offset, dst.start_offset, dst.end_offset) if o is not None]
     if content and offsets:
         start = max(0, min(offsets) - SNIPPET_PAD)
@@ -74,8 +87,8 @@ def relationship_evidence(
         snippet, snippet_offset = relation.context or src.context or "", 0
     return RelationshipEvidence(
         mention_relationship_id=relation.id,
-        dataset_id=relation.dataset_id,
-        file_id=relation.file_id or src.file_id,
+        dataset_id=dataset_id,
+        file_id=file_id,
         extractor=relation.extractor,
         confidence=relation.confidence,
         attributes=relation.attributes or {},
@@ -107,8 +120,15 @@ def twin_entities(pending: list[Mention], resolved: list[Mention]) -> dict[str, 
     twins: dict[str, str] = {}
     for mention in pending:
         for other in resolved:
-            overlaps = other.start_offset is not None and other.start_offset < mention.end_offset
-            overlaps = overlaps and mention.start_offset < other.end_offset
+            start, end, other_start, other_end = (
+                mention.start_offset,
+                mention.end_offset,
+                other.start_offset,
+                other.end_offset,
+            )
+            if other.entity_id is None or start is None or end is None or other_start is None or other_end is None:
+                continue
+            overlaps = other_start < end and start < other_end
             same = other.mentioned_id == mention.mentioned_id and other.normalized_value == mention.normalized_value
             if same and overlaps:
                 twins[mention.id] = other.entity_id

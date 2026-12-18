@@ -6,9 +6,6 @@ from pydantic import Field, computed_field
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams, PaginatedResponse, Sex
 
-UNNAMED_PERSON = "Unnamed Person"
-"""`entity.display_name` of a person nobody has named yet (a face cluster); the API shows `name: null`."""
-
 
 class PersonSource(StrEnum):
     """How a person record came to exist."""

@@ -1,7 +1,7 @@
 """Labelled text -> word/BIO rows for the training repo (`~/nerd`, `<corpus>-<lang>/{train,val}.parquet`).
 
-Words are whitespace runs, the units `nerd` sees at inference (`(Greg` is one word there too); Chinese is
-one row word per character, the training repo's convention. Long texts become rows of at most `max_words`,
+Words are whitespace runs with leading and trailing punctuation split off (`(`, `Greg`, `)`), like the
+other corpora; Chinese is one row word per character, the training repo's convention. Long texts become rows of at most `max_words`,
 cut at the strongest break near the limit (paragraph, then line) and never inside a span.
 """
 
@@ -14,12 +14,25 @@ from nerd.data.pii_swap import Span
 _WORD = re.compile(r"\S+")
 
 
+def _split_edges(start: int, word: str) -> list[tuple[int, int]]:
+    """`(Greg` -> `(`, `Greg`: leading and trailing punctuation as their own words, as the other corpora have it.
+
+    The training repo labels only a word's first sub-token, so a glued `(` would carry the name's tag.
+    """
+    alnum = [i for i, ch in enumerate(word) if ch.isalnum()]
+    if not alnum:
+        return [(start, start + len(word))]
+    first, last = alnum[0], alnum[-1] + 1
+    edges = [(0, first), (first, last), (last, len(word))]
+    return [(start + a, start + b) for a, b in edges if b > a]
+
+
 def words_with_tags(text: str, spans: Sequence[Span], *, per_char: bool = False) -> list[tuple[str, str, str]]:
     """`(word, tag, gap before it)` for every word; a word takes the tag of the span it overlaps."""
     pieces = (
         [(m.start(), m.end()) for m in re.finditer(r"\S", text)]
         if per_char
-        else [(m.start(), m.end()) for m in _WORD.finditer(text)]
+        else [piece for m in _WORD.finditer(text) for piece in _split_edges(m.start(), m.group())]
     )
     ordered = sorted(spans, key=lambda s: s.start)
     out: list[tuple[str, str, str]] = []

@@ -1,49 +1,51 @@
 import traceback
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from secrets import token_urlsafe
 from time import time
 
 from loguru import logger
 
-from cipher.utils.fastapi.settings import BaseServiceSettings
+from cipher.utils.fastapi.settings import LogConfig
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
-settings = BaseServiceSettings()
-DEBUG = True
+
+def log_middleware(log: LogConfig) -> Callable[[Request, Callable], Awaitable[Response]]:
+    """The request-logging middleware for a service, built from its own `settings.log`."""
+
+    async def dispatch(request: Request, call_next: Callable) -> Response:
+        """Log the request under a unique id; turn an unhandled exception into a 500."""
+        start_time = time()
+        request_id = token_urlsafe(8)
+        exception = None
+
+        with logger.contextualize(request_id=request_id):
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                exception = exc
+                logger.exception("Exception occurred during request processing")
+                response = _create_error_response(exc, request_id, show_errors=log.show_errors)
+
+            elapsed = time() - start_time
+            _log_request(request, response, elapsed, exception, to_json=log.to_json)
+
+            response.headers["X-Request-ID"] = request_id
+            response.headers["X-Processed-Time"] = f"{elapsed:.3f}"
+
+            return response
+
+    return dispatch
 
 
-async def log_middleware(request: Request, call_next: Callable) -> Response:
-    """Log requests with unique ID and handle exceptions."""
-    start_time = time()
-    request_id = token_urlsafe(8)
-    exception = None
-
-    with logger.contextualize(request_id=request_id):
-        try:
-            response = await call_next(request)
-        except Exception as exc:
-            exception = exc
-            logger.exception("Exception occurred during request processing")  # Add this
-            response = _create_error_response(exc, request_id)
-
-        elapsed = time() - start_time
-        _log_request(request, response, elapsed, exception)
-
-        response.headers["X-Request-ID"] = request_id
-        response.headers["X-Processed-Time"] = f"{elapsed:.3f}"
-
-        return response
-
-
-def _create_error_response(exc: Exception, request_id: str) -> JSONResponse:
-    """Create error response based on debug mode."""
+def _create_error_response(exc: Exception, request_id: str, *, show_errors: bool) -> JSONResponse:
+    """A 500 body: the request id, plus the exception and traceback only when `show_errors` is on."""
     error_data = {
         "error": "Internal Server Error",
         "request_id": request_id,
     }
 
-    if DEBUG:
+    if show_errors:
         error_data.update(
             {
                 "message": str(exc),
@@ -62,6 +64,8 @@ def _log_request(
     response: Response,
     elapsed: float,
     exception: Exception | None,
+    *,
+    to_json: bool,
 ) -> None:
     """Log request with appropriate level and format."""
     user_id = getattr(request.state, "user_id", None)
@@ -87,7 +91,7 @@ def _log_request(
         message = "Request completed"
 
     # Log based on format preference
-    if settings.log.to_json:
+    if to_json:
         log_level(message, **log_data, exc_info=exception)
     else:
         log_msg = (

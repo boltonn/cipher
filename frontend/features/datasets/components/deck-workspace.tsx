@@ -17,6 +17,7 @@ import { useIsAdmin, useMyDatasetIds } from "@/features/users/hooks/use-me";
 import { Globe, Layers, Network, PieChart, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const PAGE_SIZE = 25;
 const TYPES: { value: EntityType | undefined; label: string }[] = [
@@ -176,7 +177,7 @@ function DeckRow({ entity, deckId, canEdit }: { entity: Entity; deckId: string; 
     <TableRow>
       <TableCell>
         <Link href={`/entities/${entity.id}`} className="font-medium text-foreground hover:text-primary">
-          {entity.displayName}
+          {entityLabel(entity.displayName)}
         </Link>
       </TableCell>
       <TableCell>

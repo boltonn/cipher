@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from loguru import logger
 
@@ -9,24 +10,21 @@ from cipher.datastores.elasticsearch.config import ElasticsearchConfig
 from elasticsearch import AsyncElasticsearch, AuthenticationException, ConnectionError
 
 
-def get_client(config: ElasticsearchConfig, **kwargs) -> AsyncElasticsearch:
+def get_client(config: ElasticsearchConfig, **kwargs: Any) -> AsyncElasticsearch:
     """Construct an AsyncElasticsearch client from config."""
-    client_args = {
-        "hosts": f"https://{config.host}:{config.port}/",
-        "basic_auth": (config.username, config.password),
-        "verify_certs": False,
-        "ssl_show_warn": False,
-        "connections_per_node": 5,
-        "max_retries": 3,
-        "retry_on_timeout": True,
+    ca_certs = config.ca_cert.expanduser().as_posix() if config.ca_cert else None
+    if ca_certs:
+        kwargs["ca_certs"] = ca_certs
+    return AsyncElasticsearch(
+        hosts=f"https://{config.host}:{config.port}/",
+        basic_auth=(config.username, config.password),
+        verify_certs=ca_certs is not None,
+        ssl_show_warn=False,
+        connections_per_node=5,
+        max_retries=3,
+        retry_on_timeout=True,
         **kwargs,
-    }
-
-    if config.ca_cert:
-        client_args["ca_certs"] = config.ca_cert.expanduser().as_posix()
-        client_args["verify_certs"] = True
-
-    return AsyncElasticsearch(**client_args)
+    )
 
 
 @asynccontextmanager

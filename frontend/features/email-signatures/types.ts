@@ -4,11 +4,15 @@ import type { PaginatedResponse } from "@/types/common";
 /** A relationship between two mentions of one text (mirrors `MentionRelationshipView`). */
 export interface MentionRelationship {
   id: string;
-  datasetId: string;
+  /** Its mentions' datasets: the text's, or the copy's for header mentions. */
+  datasetIds: string[];
   srcMentionId: string;
   dstMentionId: string;
   relationshipType: RelationshipType;
   confidence: number;
+  /** The text both spans are in. */
+  textId: string | null;
+  /** The copy, for a relation between copy-level mentions. */
   fileId: string | null;
   attributes: Record<string, string>;
   /** `signature` (the email-signature reader), `manual` (drawn by an analyst), an NER model... */

@@ -16,6 +16,7 @@ CHANGE_COLUMNS: dict[str, str] = {
     "dataset_profile": "date_computed",
     "enrichment": "date_updated",
     "entity": "date_updated",
+    "entity_graph_metric": "date_updated",
     "entity_group": "date_updated",
     "entity_match": "date_updated",
     "entity_relationship": "date_updated",
@@ -92,7 +93,7 @@ PARENT_TOUCHES: tuple[ParentTouch, ...] = (
     ParentTouch("entity_relationship", "dst_entity_id", "entity"),
     ParentTouch("entity_match", "entity_id", "entity", on_update=True),
     ParentTouch("entity_match", "provisional_entity_id", "entity"),
-    ParentTouch("chunk", "file_id", "file"),
+    ParentTouch("chunk", "text_id", "extracted_text"),
     ParentTouch("file", "parent_id", "file"),
     ParentTouch("file", "sha256", "image"),
     ParentTouch("file", "sha256", "face", key="image_id"),
@@ -104,7 +105,7 @@ PARENT_TOUCHES: tuple[ParentTouch, ...] = (
     ParentTouch("face", "person_id", "person", on_update=True),
     ParentTouch("event_participant", "event_id", "event"),
     ParentTouch("event_place", "event_id", "event"),
-    ParentTouch("mention_relationship", "file_id", "extracted_text", key="file_id"),
+    ParentTouch("mention_relationship", "text_id", "extracted_text"),
     ParentTouch("user_dataset_access", "user_id", "user", on_insert=True),
     ParentTouch("user_dataset_access", "dataset_id", "dataset", on_insert=True),
 )
@@ -131,12 +132,12 @@ DECLARE
 BEGIN
     -- A name group has no row of its own: mark one remaining unresolved mention of each group changed.
     FOR gone IN
-        SELECT DISTINCT dataset_id, normalized_value FROM cipher_old
+        SELECT DISTINCT d AS dataset_id, normalized_value FROM cipher_old, unnest(dataset_ids) d
         WHERE entity_id IS NULL AND normalized_value IS NOT NULL
     LOOP
         UPDATE mention SET date_updated = clock_timestamp() WHERE ctid = (
             SELECT ctid FROM mention
-            WHERE dataset_id = gone.dataset_id AND normalized_value = gone.normalized_value AND entity_id IS NULL
+            WHERE dataset_ids @> ARRAY[gone.dataset_id] AND normalized_value = gone.normalized_value AND entity_id IS NULL
             LIMIT 1 FOR UPDATE SKIP LOCKED
         );
     END LOOP;
@@ -184,11 +185,11 @@ NAME_GROUP_STALE_FUNCTIONS = [
 CREATE OR REPLACE FUNCTION cipher_name_group_mark(keys jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
-    INSERT INTO name_group (dataset_id, normalized_value, is_stale, date_marked)
+    INSERT INTO name_group (dataset_id, normalized_value, is_stale, date_mentions_changed)
     SELECT DISTINCT k->>0, k->>1, true, clock_timestamp() FROM jsonb_array_elements(keys) k
     WHERE EXISTS (SELECT 1 FROM dataset d WHERE d.id = k->>0)  -- a dataset being deleted takes its names with it
     ON CONFLICT (dataset_id, normalized_value)
-    DO UPDATE SET is_stale = true, date_marked = clock_timestamp();
+    DO UPDATE SET is_stale = true, date_mentions_changed = clock_timestamp();
 END
 $$
 """,
@@ -198,20 +199,21 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE keys jsonb;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, normalized_value)) INTO keys FROM cipher_new
-        WHERE entity_attribute = 'name' AND normalized_value IS NOT NULL AND dataset_id IS NOT NULL;
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(d, normalized_value)) INTO keys FROM cipher_new, unnest(dataset_ids) d
+        WHERE entity_attribute = 'name' AND normalized_value IS NOT NULL;
     ELSIF TG_OP = 'DELETE' THEN
-        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, normalized_value)) INTO keys FROM cipher_old
-        WHERE entity_attribute = 'name' AND normalized_value IS NOT NULL AND dataset_id IS NOT NULL;
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(d, normalized_value)) INTO keys FROM cipher_old, unnest(dataset_ids) d
+        WHERE entity_attribute = 'name' AND normalized_value IS NOT NULL;
     ELSE
         SELECT jsonb_agg(DISTINCT k) INTO keys FROM (
-            SELECT jsonb_build_array(x.dataset_id, x.normalized_value) AS k
+            SELECT jsonb_build_array(d, x.normalized_value) AS k
             FROM cipher_new n JOIN cipher_old o USING (id),
-                LATERAL (VALUES (n.dataset_id, n.normalized_value, n.entity_attribute),
-                                (o.dataset_id, o.normalized_value, o.entity_attribute)) x(dataset_id, normalized_value, entity_attribute)
-            WHERE x.entity_attribute = 'name' AND x.normalized_value IS NOT NULL AND x.dataset_id IS NOT NULL
+                LATERAL (VALUES (n.dataset_ids, n.normalized_value, n.entity_attribute),
+                                (o.dataset_ids, o.normalized_value, o.entity_attribute)) x(dataset_ids, normalized_value, entity_attribute),
+                unnest(x.dataset_ids) d
+            WHERE x.entity_attribute = 'name' AND x.normalized_value IS NOT NULL
               AND (n.entity_id IS DISTINCT FROM o.entity_id OR n.normalized_value IS DISTINCT FROM o.normalized_value
-                   OR n.entity_attribute IS DISTINCT FROM o.entity_attribute OR n.dataset_id IS DISTINCT FROM o.dataset_id
+                   OR n.entity_attribute IS DISTINCT FROM o.entity_attribute OR n.dataset_ids IS DISTINCT FROM o.dataset_ids
                    OR n.surface_text IS DISTINCT FROM o.surface_text OR n.context IS DISTINCT FROM o.context
                    OR n.field_path IS DISTINCT FROM o.field_path OR n.file_id IS DISTINCT FROM o.file_id)
         ) changed;
@@ -242,12 +244,12 @@ ENTITY_EVIDENCE_STALE_FUNCTIONS = [
 CREATE OR REPLACE FUNCTION cipher_entity_evidence_mark(keys jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
-    INSERT INTO entity_evidence (dataset_id, entity_id, is_stale, date_marked)
+    INSERT INTO entity_evidence (dataset_id, entity_id, is_stale, date_mentions_changed)
     SELECT DISTINCT k->>0, k->>1, true, clock_timestamp() FROM jsonb_array_elements(keys) k
     WHERE EXISTS (SELECT 1 FROM dataset d WHERE d.id = k->>0)  -- a dataset or entity being deleted takes its rows
       AND EXISTS (SELECT 1 FROM entity e WHERE e.id = k->>1)
     ON CONFLICT (dataset_id, entity_id)
-    DO UPDATE SET is_stale = true, date_marked = clock_timestamp();
+    DO UPDATE SET is_stale = true, date_mentions_changed = clock_timestamp();
 END
 $$
 """,
@@ -257,18 +259,19 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE keys jsonb;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, entity_id)) INTO keys FROM cipher_new
-        WHERE entity_id IS NOT NULL AND dataset_id IS NOT NULL;
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(d, entity_id)) INTO keys FROM cipher_new, unnest(dataset_ids) d
+        WHERE entity_id IS NOT NULL;
     ELSIF TG_OP = 'DELETE' THEN
-        SELECT jsonb_agg(DISTINCT jsonb_build_array(dataset_id, entity_id)) INTO keys FROM cipher_old
-        WHERE entity_id IS NOT NULL AND dataset_id IS NOT NULL;
+        SELECT jsonb_agg(DISTINCT jsonb_build_array(d, entity_id)) INTO keys FROM cipher_old, unnest(dataset_ids) d
+        WHERE entity_id IS NOT NULL;
     ELSE
         SELECT jsonb_agg(DISTINCT k) INTO keys FROM (
-            SELECT jsonb_build_array(x.dataset_id, x.entity_id) AS k
+            SELECT jsonb_build_array(d, x.entity_id) AS k
             FROM cipher_new n JOIN cipher_old o USING (id),
-                LATERAL (VALUES (n.dataset_id, n.entity_id), (o.dataset_id, o.entity_id)) x(dataset_id, entity_id)
-            WHERE x.entity_id IS NOT NULL AND x.dataset_id IS NOT NULL
-              AND (n.entity_id IS DISTINCT FROM o.entity_id OR n.dataset_id IS DISTINCT FROM o.dataset_id
+                LATERAL (VALUES (n.dataset_ids, n.entity_id), (o.dataset_ids, o.entity_id)) x(dataset_ids, entity_id),
+                unnest(x.dataset_ids) d
+            WHERE x.entity_id IS NOT NULL
+              AND (n.entity_id IS DISTINCT FROM o.entity_id OR n.dataset_ids IS DISTINCT FROM o.dataset_ids
                    OR n.file_id IS DISTINCT FROM o.file_id OR n.field_path IS DISTINCT FROM o.field_path
                    OR n.extractor IS DISTINCT FROM o.extractor)
         ) changed;

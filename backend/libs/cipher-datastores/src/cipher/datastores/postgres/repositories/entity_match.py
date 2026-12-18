@@ -1,8 +1,8 @@
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, asc, delete, desc, func, or_, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import String, all_, and_, any_, asc, cast, delete, desc, func, or_, select, update
+from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.entity_match import EntityMatchRepository
@@ -73,7 +73,9 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         await self.session.commit()
         return len(matches)
 
-    async def create_name_group_match(self, match: EntityMatchCreate, *, confirmed: bool = False) -> None:
+    async def create_name_group_match(
+        self, match: EntityMatchCreate, *, confirmed: bool = False, commit: bool = True
+    ) -> None:
         """Propose (or auto-confirm) a group-level resolution for a whole name group.
 
         `match.mention_id` must be None and `match.normalized_value` set. A
@@ -86,7 +88,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         auto-resolved name doesn't linger in the queue; a `pending` proposal only
         refreshes the score/explanation of another still-`pending` row. An
         analyst decision (`confirmed`/`rejected` with `reviewed_by`) is never
-        touched.
+        touched. ``commit=False`` leaves the commit to the caller.
         """
         values = match.model_dump(by_alias=False, mode="json")
         refresh = {"similarity_score": values["similarity_score"], "match_method": values["match_method"]}
@@ -115,7 +117,8 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
         )
         await self.session.execute(stmt)
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
 
     async def prune_name_group_pending(
         self, *, dataset_id: str, normalized_value: str, keep_entity_ids: set[str]
@@ -127,28 +130,37 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         as `rejected` would pollute calibration data. Analyst-reviewed rows
         (`reviewed_by` set) are always kept.
         """
-        conds = [
-            EntityMatchTable.dataset_id == dataset_id,
-            EntityMatchTable.normalized_value == normalized_value,
-            EntityMatchTable.mention_id.is_(None),
-            EntityMatchTable.status == EntityMatchStatus.PENDING.value,
-            EntityMatchTable.reviewed_by.is_(None),
-        ]
-        if keep_entity_ids:
-            conds.append(EntityMatchTable.entity_id.notin_(keep_entity_ids))
-        result = await self.session.execute(delete(EntityMatchTable).where(*conds))
+        deleted = await self.prune_name_groups_pending(dataset_id=dataset_id, keep={normalized_value: keep_entity_ids})
         await self.session.commit()
+        return deleted
+
+    async def prune_name_groups_pending(self, *, dataset_id: str, keep: dict[str, set[str]]) -> int:
+        """`prune_name_group_pending` for many names in one statement (``{name: entity ids to keep}``); no commit."""
+        if not keep:
+            return 0
+        kept = [f"{name}\x1f{entity_id}" for name, entity_ids in keep.items() for entity_id in entity_ids]
+        result = await self.session.execute(
+            delete(EntityMatchTable).where(
+                EntityMatchTable.dataset_id == dataset_id,
+                EntityMatchTable.normalized_value == any_(cast(sorted(keep), ARRAY(String))),
+                EntityMatchTable.mention_id.is_(None),
+                EntityMatchTable.status == EntityMatchStatus.PENDING.value,
+                EntityMatchTable.reviewed_by.is_(None),
+                func.concat(EntityMatchTable.normalized_value, "\x1f", EntityMatchTable.entity_id)
+                != all_(cast(kept, ARRAY(String))),
+            )
+        )
         return affected_rows(result)
 
     # --- entity->entity merge proposals (dedupe-entities) --------------------
 
-    async def create_merge_match(self, match: EntityMatchCreate) -> None:
+    async def create_merge_match(self, match: EntityMatchCreate, *, commit: bool = True) -> None:
         """Propose merging a provisional entity into a canonical one.
 
         `match.provisional_entity_id` set; `mention_id` / `normalized_value` null.
         Idempotent on `(dataset_id, provisional_entity_id, entity_id)`; a re-run
         refreshes the score/explanation of a still-`pending` row and never
-        touches an analyst decision.
+        touches an analyst decision. ``commit=False`` leaves the commit to the caller.
         """
         values = match.model_dump(
             by_alias=False, mode="json", exclude={"entity_name", "entity_type", "provisional_name"}
@@ -168,7 +180,57 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
         )
         await self.session.execute(stmt)
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
+
+    async def prune_merges_pending(self, *, dataset_id: str, keep: dict[str, set[str]]) -> int:
+        """`prune_merge_pending` for many auto-created entities in one statement (``{entity id: ids to keep}``); no commit."""
+        if not keep:
+            return 0
+        kept = [f"{provisional}\x1f{entity_id}" for provisional, entity_ids in keep.items() for entity_id in entity_ids]
+        result = await self.session.execute(
+            delete(EntityMatchTable).where(
+                EntityMatchTable.dataset_id == dataset_id,
+                EntityMatchTable.provisional_entity_id == any_(cast(sorted(keep), ARRAY(String))),
+                EntityMatchTable.status == EntityMatchStatus.PENDING.value,
+                EntityMatchTable.reviewed_by.is_(None),
+                func.concat(EntityMatchTable.provisional_entity_id, "\x1f", EntityMatchTable.entity_id)
+                != all_(cast(kept, ARRAY(String))),
+            )
+        )
+        return affected_rows(result)
+
+    async def rejected_merge_targets_for_entities(
+        self, *, dataset_id: str, names: dict[str, str]
+    ) -> dict[str, set[str]]:
+        """`rejected_merge_targets` for many auto-created entities in one query (``{entity id: its name key}``)."""
+        if not names:
+            return {}
+        rows = await self.session.execute(
+            select(
+                EntityMatchTable.provisional_entity_id, EntityMatchTable.normalized_value, EntityMatchTable.entity_id
+            ).where(
+                EntityMatchTable.dataset_id == dataset_id,
+                EntityMatchTable.status == EntityMatchStatus.REJECTED.value,
+                EntityMatchTable.decision_source.is_distinct_from(DecisionSource.RECONCILE.value),
+                or_(
+                    EntityMatchTable.normalized_value == any_(cast(sorted(set(names.values())), ARRAY(String))),
+                    EntityMatchTable.provisional_entity_id == any_(cast(sorted(names), ARRAY(String))),
+                ),
+            )
+        )
+        by_name: dict[str, set[str]] = defaultdict(set)
+        by_entity: dict[str, set[str]] = defaultdict(set)
+        for provisional, name, entity_id in rows.all():
+            if name is not None:
+                by_name[name].add(entity_id)
+            if provisional is not None:
+                by_entity[provisional].add(entity_id)
+        return {
+            row_id: found
+            for row_id, key in names.items()
+            if (found := by_name.get(key, set()) | by_entity.get(row_id, set()))
+        }
 
     async def rejected_merge_targets(
         self, *, dataset_id: str, normalized_name: str, provisional_entity_id: str | None = None
@@ -193,6 +255,23 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
         ).scalars()
         return set(rows)
+
+    async def rejected_merge_targets_many(self, *, dataset_id: str, normalized_names: list[str]) -> dict[str, set[str]]:
+        """`rejected_merge_targets` (without an auto-created entity) for many names in one query: name -> entity ids."""
+        if not normalized_names:
+            return {}
+        rows = await self.session.execute(
+            select(EntityMatchTable.normalized_value, EntityMatchTable.entity_id).where(
+                EntityMatchTable.dataset_id == dataset_id,
+                EntityMatchTable.status == EntityMatchStatus.REJECTED.value,
+                EntityMatchTable.decision_source.is_distinct_from(DecisionSource.RECONCILE.value),
+                EntityMatchTable.normalized_value == any_(cast(normalized_names, ARRAY(String))),
+            )
+        )
+        out: dict[str, set[str]] = defaultdict(set)
+        for name, entity_id in rows.all():
+            out[name].add(entity_id)
+        return out
 
     async def merge_rule_counts(self, *, dataset_id: str) -> list[MergeRuleCount]:
         """Per automatic-merge rule: name groups still merged by it, and those a person unmerged since."""
@@ -396,7 +475,9 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
                 select(
                     MentionTable.normalized_value,
                     func.mode().within_group(MentionTable.surface_text).label("surface"),
-                    func.count(func.distinct(MentionTable.file_id)).label("files"),
+                    func.count(func.distinct(func.coalesce(MentionTable.file_id, MentionTable.mentioned_id))).label(
+                        "files"
+                    ),
                 )
                 .where(
                     MentionTable.entity_attribute == "name",
@@ -531,7 +612,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             await self.session.execute(
                 update(MentionTable)
                 .where(
-                    MentionTable.dataset_id == row.dataset_id,
+                    MentionTable.dataset_ids.contains([row.dataset_id]),
                     MentionTable.entity_id.is_(None),
                     MentionTable.entity_attribute == "name",
                     MentionTable.normalized_value == row.normalized_value,
@@ -581,7 +662,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             siblings = EntityMatchTable.mention_id == row.mention_id
         else:
             mentions = and_(
-                MentionTable.dataset_id == row.dataset_id,
+                MentionTable.dataset_ids.contains([row.dataset_id]),
                 MentionTable.entity_attribute == "name",
                 MentionTable.normalized_value == row.normalized_value,
             )

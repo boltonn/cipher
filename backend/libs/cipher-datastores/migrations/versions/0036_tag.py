@@ -35,9 +35,7 @@ _INSERT = (
 
 
 def _labels(target_type: str, rows: str, label: str) -> str:
-    return _INSERT.format(
-        target_type=target_type, label=f"'{label}'", score="NULL", source_type="USER", rows=rows
-    )
+    return _INSERT.format(target_type=target_type, label=f"'{label}'", score="NULL", source_type="USER", rows=rows)
 
 
 def _scores(target_type: str, rows: str) -> str:
@@ -47,7 +45,7 @@ def _scores(target_type: str, rows: str) -> str:
 def upgrade() -> None:
     """Create the table, backfill current tags as `unknown`, rebuild the denormalized columns."""
     bind = op.get_bind()
-    TagTable.__table__.create(bind, checkfirst=True)
+    TagTable.metadata.tables[TagTable.__tablename__].create(bind, checkfirst=True)
 
     for column, label in (("tags", "POSITIVE"), ("negative_tags", "NEGATIVE")):
         content = (
@@ -69,7 +67,9 @@ def upgrade() -> None:
         "SELECT e.id, jsonb_array_elements_text(l.tags) FROM location l JOIN entity e ON e.location_id = l.id"
     )
     op.execute(_labels("ENTITY", entity_tags, "POSITIVE"))
-    op.execute(_labels("EVENT", "SELECT id AS target_id, jsonb_array_elements_text(tags) AS tag FROM event", "POSITIVE"))
+    op.execute(
+        _labels("EVENT", "SELECT id AS target_id, jsonb_array_elements_text(tags) AS tag FROM event", "POSITIVE")
+    )
 
     for target_type in TagTargetType:
         ids = [

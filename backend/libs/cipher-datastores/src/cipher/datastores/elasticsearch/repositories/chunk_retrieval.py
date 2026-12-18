@@ -1,17 +1,19 @@
 """Chunk retrieval on Elasticsearch: BM25 / kNN (BBQ) / RRF over `cipher-chunks`, projected from Postgres `chunk`.
 
-Chunks are written once, to Postgres (`embed-text`); `cipher sync-search` projects them here. Each
-document is the chunk as Postgres search returns it (its file's extracted-text metadata included),
-its BBQ-indexed embedding, and what the filters need, so every filter is a plain term filter:
+Chunks are written once, to Postgres (`embed-text`); `cipher sync-search` projects them here. A chunk is a
+slice of a text shared by every copy (file) and dataset holding it: one document per chunk, shown through
+the text's earliest copy, with its BBQ-indexed embedding and what the filters need as keyword arrays:
 
+- `text_id`, `dataset_ids`, `filetype_groups`, and every copy's `filetypes` and content `tags`;
 - the chunk's mentions: `entity_ids`, `entity_types`, `selector_types`, `selector_subtypes`;
-- its file's current `tags`, `source_tags` and `message_states`;
-- its email's header parties: `sender_ids`, `recipient_ids`, `participant_ids`;
-- `date_content`, the file's content date.
+- the copy-level fields as Postgres keeps them on the chunk row (unions over the copies, `*_all` on every
+  copy): `sender_addresses`, `recipient_addresses`, `source_tags(_all)`, `message_states(_all)` and
+  `date_content_min` / `date_content_max`.
 
-Filters follow the Postgres semantics: every listed entity, entity type and selector type / subtype
-must be mentioned in the chunk; a graph expansion and each entity group match files mentioning any of
-their entities. See docs/search.md.
+Filters follow the Postgres semantics: every listed entity, entity type and selector type / subtype must be
+mentioned in the chunk; a graph expansion and each entity group match texts mentioning any of their
+entities; a person filter matches their addresses; one copy meeting every copy-level filter at once is
+checked on the page in Postgres. See docs/search.md.
 """
 
 from datetime import UTC, datetime, time, timedelta
@@ -23,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository, ChunkSpan
 from cipher.datastores.elasticsearch.read_model import (
+    DATA_DATE,
     KEYWORD,
     NOT_INDEXED,
     TEXT_ANALYZERS,
@@ -30,16 +33,26 @@ from cipher.datastores.elasticsearch.read_model import (
     IndexSpec,
     bool_query,
     ensure_index,
-    mget_sources,
     scan_sources,
     terms,
     vector,
 )
 from cipher.datastores.elasticsearch.repositories.text_chunk import ElasticsearchTextChunkRepository
 from cipher.datastores.elasticsearch.sync import Projection
-from cipher.datastores.postgres.repositories.chunk_retrieval import scored_chunk
-from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
+from cipher.datastores.postgres.repositories.chunk_retrieval import (
+    exact_copy_texts,
+    has_copy_filter,
+    party_addresses,
+    scored_chunk,
+    shown_copies,
+    structure_texts,
+    texts_mentioning,
+    to_text_ids,
+)
+from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
+from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION, COPY_ARRAY_COLUMNS
 from cipher.schemas._base.common import PaginatedResponse
+from cipher.schemas.content.results import PaginatedFileSearchResponse
 from cipher.schemas.content.search import (
     ChunkFilters,
     ChunkHybridSearchRequest,
@@ -66,7 +79,9 @@ CHUNKS = IndexSpec(
         "chunk_index": {"type": "integer"},
         "start_offset": {"type": "integer"},
         "end_offset": {"type": "integer"},
-        "date_content": {"type": "date_nanos"},
+        "date_content": DATA_DATE,
+        "date_content_min": DATA_DATE,
+        "date_content_max": DATA_DATE,
         "attachments": NOT_INDEXED,
         "recipients": NOT_INDEXED,
         "sent_to": NOT_INDEXED,
@@ -76,35 +91,25 @@ CHUNKS = IndexSpec(
         "headers": NOT_INDEXED,
         "metadata": NOT_INDEXED,
         **{name: KEYWORD for name in ("entity_ids", "entity_types", "selector_types", "selector_subtypes")},
-        **{
-            name: KEYWORD
-            for name in ("sender_ids", "recipient_ids", "participant_ids", "source_tags", "message_states")
-        },
+        **{name: KEYWORD for name in ("text_id", "dataset_ids", "filetype_groups", "filetypes", "tags")},
+        **{name: KEYWORD for name in COPY_ARRAY_COLUMNS},
     },
 )
 
 _CHUNKS = """
 SELECT c.*, c.embedding::real[] AS embedding_values FROM chunk c WHERE c.id = ANY(:ids)
 """
-_META = """
-SELECT t.file_id, t.metadata - 'tables' - 'document_structure' AS meta FROM extracted_text t
-WHERE t.file_id = ANY(:files)
+_COPY_LABELS = """
+SELECT f.text_id, array_agg(DISTINCT f.filetype) AS filetypes,
+       array(SELECT DISTINCT t FROM file g, jsonb_array_elements_text(g.tags) t WHERE g.text_id = f.text_id) AS tags
+FROM file f WHERE f.text_id = ANY(:texts) GROUP BY f.text_id
 """
-_FILES = "SELECT id, filename, filetype, tags, source_tags, message_states FROM file WHERE id = ANY(:files)"
 _MENTIONS = """
 SELECT chunk_id, array_agg(DISTINCT entity_id) FILTER (WHERE entity_id IS NOT NULL) AS entity_ids,
        array_agg(DISTINCT entity_type) FILTER (WHERE entity_type IS NOT NULL) AS entity_types,
        array_agg(DISTINCT selector_type) FILTER (WHERE selector_type IS NOT NULL) AS selector_types,
        array_agg(DISTINCT selector_subtype) FILTER (WHERE selector_subtype IS NOT NULL) AS selector_subtypes
 FROM mention WHERE chunk_id = ANY(:ids) GROUP BY chunk_id
-"""
-_PARTIES = r"""
-SELECT file_id,
-       array_agg(DISTINCT entity_id) FILTER (WHERE field_path ~ '^header\.(from|sender)') AS sender_ids,
-       array_agg(DISTINCT entity_id) FILTER (WHERE field_path ~ '^header\.(to|cc|bcc)\[') AS recipient_ids,
-       array_agg(DISTINCT entity_id) AS participant_ids
-FROM mention WHERE file_id = ANY(:files) AND field_path LIKE 'header.%' AND entity_id IS NOT NULL
-GROUP BY file_id
 """
 
 
@@ -113,73 +118,84 @@ def _values(names: list[str] | None, enum: type[Enum]) -> list[str]:
     return sorted(enum[name].value for name in names or [])
 
 
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
     rows = (await session.execute(text(_CHUNKS), {"ids": ids})).mappings().all()
-    files = sorted({row["file_id"] for row in rows})
-    meta = {r.file_id: r.meta or {} for r in (await session.execute(text(_META), {"files": files})).all()}
-    owners = {r.id: r for r in (await session.execute(text(_FILES), {"files": files})).all()}
-    for file_id, owner in owners.items():
-        meta[file_id] = {"filename": owner.filename, "filetype": owner.filetype, **meta.get(file_id, {})}
+    texts = sorted({row["text_id"] for row in rows})
+    copies = await shown_copies(session, text_ids=texts, filters=ChunkFilters())
+    labels = {r.text_id: r for r in (await session.execute(text(_COPY_LABELS), {"texts": texts})).all()}
     mentions = {r.chunk_id: r for r in (await session.execute(text(_MENTIONS), {"ids": ids})).all()}
-    parties = {r.file_id: r for r in (await session.execute(text(_PARTIES), {"files": files})).all()}
     docs = []
     for row in rows:
-        chunk = scored_chunk(dict(row), meta.get(row["file_id"], {}), 0.0, [])
-        found, owner, party = mentions.get(row["id"]), owners.get(row["file_id"]), parties.get(row["file_id"])
+        chunk = scored_chunk(dict(row), 0.0, [], copy=copies.get(row["text_id"]))
+        found, label = mentions.get(row["id"]), labels.get(row["text_id"])
         doc = chunk.model_dump(mode="json", exclude={"score", "mention_spans", "highlights"})
         doc.update(
             embedding=row["embedding_values"],
-            date_content=row["date_content"].isoformat() if row["date_content"] else None,
+            date_content=_iso(row["date_content"]),
+            date_content_min=_iso(row["date_content_min"]),
+            date_content_max=_iso(row["date_content_max"]),
+            filetypes=sorted(label.filetypes or []) if label else [],
+            tags=sorted(label.tags or []) if label else [],
             entity_ids=sorted(found.entity_ids or []) if found else [],
             entity_types=_values(found.entity_types if found else None, EntityType),
             selector_types=_values(found.selector_types if found else None, SelectorType),
             selector_subtypes=_values(found.selector_subtypes if found else None, SelectorSubtype),
-            tags=owner.tags or [] if owner else [],
-            source_tags=owner.source_tags or [] if owner else [],
-            message_states=owner.message_states or [] if owner else [],
-            sender_ids=sorted(party.sender_ids or []) if party else [],
-            recipient_ids=sorted(party.recipient_ids or []) if party else [],
-            participant_ids=sorted(party.participant_ids or []) if party else [],
+            **{column: list(row[column] or []) for column in COPY_ARRAY_COLUMNS},
         )
         docs.append((row["id"], doc))
     return docs
 
 
-_BY_FILE = "SELECT c.id FROM chunk c WHERE c.file_id IN ({files})"
+_BY_TEXT = "SELECT c.id FROM chunk c WHERE c.text_id IN ({texts})"
 
 CHUNK_PROJECTION = Projection(
     spec=CHUNKS,
     repository="chunk_retrieval",
     build=_build,
     all_ids_sql="SELECT id FROM chunk",
-    dataset_ids_sql="SELECT id FROM chunk WHERE dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM chunk WHERE dataset_ids @> ARRAY[cast(:dataset_id AS text)]",
     changed_sql=(
         "SELECT id FROM chunk WHERE date_updated > :since",
         "SELECT DISTINCT chunk_id FROM mention WHERE date_updated > :since",
-        _BY_FILE.format(files="SELECT id FROM file WHERE date_updated > :since"),
-        _BY_FILE.format(files="SELECT file_id FROM extracted_text WHERE date_last_updated > :since"),
-        _BY_FILE.format(files="SELECT file_id FROM mention WHERE field_path LIKE 'header.%' AND date_updated > :since"),
+        _BY_TEXT.format(texts="SELECT text_id FROM file WHERE date_updated > :since"),
+        _BY_TEXT.format(texts="SELECT id FROM extracted_text WHERE date_last_updated > :since"),
     ),
     tables=frozenset({"chunk", "mention", "file", "extracted_text"}),
 )
 
 
 class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
-    """Chunk search over `cipher-chunks`; a graph expansion walks the configured `graph` repository."""
+    """Chunk search over `cipher-chunks`; a graph expansion walks the configured `graph` repository.
+
+    `session` (Postgres) resolves what lives there: a file to its text, people to their header addresses,
+    mention filters to texts, and the copy each hit shows (one copy meeting every copy-level filter).
+    """
 
     def __init__(
         self,
         *,
         client: AsyncElasticsearch,
+        session: AsyncSession | None = None,
         graph_repo=None,  # noqa: ANN001 -- a GraphRepository
         graph_expand_entity_cap: int = _GRAPH_EXPAND_FILTER_CAP,
         **_: object,
     ):
         self.client = client
+        self.session = session
         self.index = CHUNKS.alias
         self.es = ElasticsearchTextChunkRepository(client=client, index=self.index)
         self.graph_repo = graph_repo
         self.graph_expand_entity_cap = graph_expand_entity_cap
+
+    @property
+    def _pg(self) -> AsyncSession:
+        if self.session is None:
+            raise RuntimeError("Elasticsearch chunk search needs a Postgres session for this filter")
+        return self.session
 
     @override
     async def ensure_schema(self) -> None:
@@ -189,24 +205,23 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
         response = await self.client.delete_by_query(
             index=self.index,
-            query=bool_query(filters=[{"term": {"dataset_id": dataset_id}}, {"term": {"is_summary": False}}]),
+            query=bool_query(filters=[{"term": {"dataset_ids": dataset_id}}, {"term": {"is_summary": False}}]),
             refresh=True,
             ignore_unavailable=True,
             conflicts="proceed",
         )
         return response.get("deleted", 0)
 
+    async def _text_of(self, file_id: str) -> str | None:
+        return (
+            await self._pg.execute(text("SELECT text_id FROM file WHERE id = :f"), {"f": file_id})
+        ).scalar_one_or_none()
+
     @override
     async def spans_for_file(self, file_id: str) -> list[ChunkSpan]:
-        found = bool_query(
-            filters=[
-                bool_query(
-                    should=[{"term": {"file_id": file_id}}, {"term": {"duplicate_file_ids": file_id}}],
-                    minimum_should_match=1,
-                ),
-                {"term": {"is_summary": False}},
-            ]
-        )
+        if (text_id := await self._text_of(file_id)) is None:
+            return []
+        found = bool_query(filters=[{"term": {"text_id": text_id}}, {"term": {"is_summary": False}}])
         spans = [
             ChunkSpan(chunk_id=c["id"], start_offset=c["start_offset"], end_offset=c["end_offset"])
             async for c in scan_sources(
@@ -216,58 +231,25 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
         return sorted(spans, key=lambda span: (span.start_offset, span.chunk_id))
 
     @override
-    async def summary_for(self, *, dataset_id: str, sha256: str) -> TextChunk | None:
+    async def summary_for(self, *, text_id: str) -> TextChunk | None:
         from cipher.datastores.elasticsearch.repositories.text_chunk import _from_hit
 
         response = await self.client.search(
             index=self.index,
-            query=bool_query(
-                filters=[
-                    {"term": {"dataset_id": dataset_id}},
-                    {"term": {"sha256": sha256}},
-                    {"term": {"is_summary": True}},
-                ]
-            ),
-            sort=[{"id": "asc"}],
+            query=bool_query(filters=[{"term": {"text_id": text_id}}, {"term": {"is_summary": True}}]),
             size=1,
             source_excludes=["embedding"],
         )
         hits = response["hits"]["hits"]
         return _from_hit(hits[0]) if hits else None
 
-    async def _mention_files(self, filters: list[dict], dataset_id: str | None) -> list[str]:
-        from cipher.datastores.elasticsearch.read_model import distinct_values
-        from cipher.datastores.elasticsearch.repositories.mention import MENTIONS
-
-        scope = [
-            *filters,
-            {"exists": {"field": "file_id"}},
-            *([{"term": {"dataset_id": dataset_id}}] if dataset_id else []),
-        ]
-        return await distinct_values(self.client, MENTIONS.alias, query=bool_query(filters=scope), field_name="file_id")
-
-    async def _files_mentioning(self, entity_ids: list[str], dataset_id: str | None) -> list[str]:
-        """Files with a mention resolved to any of `entity_ids`, headers and metadata included."""
-        return await self._mention_files(terms("entity_id", entity_ids), dataset_id)
-
-    async def _files_with_values(
+    async def _texts_with_values(
         self, values: list[str], dataset_id: str | None, *, provenance: list | None = None
     ) -> list[str]:
-        """Files with a mention of every one of `values` (as typed or name-folded), resolved or not."""
-        from cipher.datastores.postgres.utils import normalize_name
-
-        found: set[str] | None = None
-        for value in dict.fromkeys(values):
-            filters = [*terms("normalized_value", sorted({value, normalize_name(value)}))]
-            filters += terms("provenance", [p.value for p in provenance] if provenance else None)
-            files = set(await self._mention_files(filters, dataset_id))
-            found = files if found is None else found & files
-        return sorted(found or [])
-
-    async def _identity(self, entity_ids: list[str]) -> list[str]:
-        from cipher.datastores.elasticsearch.repositories.emails import _identity
-
-        return sorted({i for entity_id in entity_ids for i in await _identity(self.client, entity_id)})
+        sources = await PostgresMentionRepository(session=self._pg).file_ids_for_values(
+            dataset_id=dataset_id, values=values, provenance=provenance
+        )
+        return await to_text_ids(self._pg, sources)
 
     async def _filters(self, query: RetrievalQuery) -> list[dict]:
         """Every filter `_build_chunk_filters` doesn't cover, with the Postgres semantics."""
@@ -279,6 +261,8 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             ("selector_subtypes", f.selector_subtypes),
         ):
             clauses += terms(field_name, [v.value if hasattr(v, "value") else v for v in values] if values else None)
+        if f.file_id:
+            clauses.append({"term": {"text_id": await self._text_of(f.file_id) or ""}})
         if query.graph_expand and self.graph_repo:
             expanded = set(query.graph_expand.seed_entity_ids)
             for seed in query.graph_expand.seed_entity_ids:
@@ -290,58 +274,73 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
                     limit=self.graph_expand_entity_cap,
                 )
                 expanded |= {n.id for n in graph.nodes}
-            files = set(await self._files_mentioning(sorted(expanded)[: self.graph_expand_entity_cap], f.dataset_id))
+            found = set(
+                await texts_mentioning(
+                    self._pg, entity_ids=sorted(expanded)[: self.graph_expand_entity_cap], dataset_id=f.dataset_id
+                )
+            )
             for name in query.graph_expand.seed_names:
-                files |= set(await self._files_with_values([name], f.dataset_id))
-            clauses.append({"terms": {"file_id": sorted(files)}})
+                found |= set(await self._texts_with_values([name], f.dataset_id))
+            clauses.append({"terms": {"text_id": sorted(found)}})
         for group in f.entity_groups or []:
-            clauses.append({"terms": {"file_id": await self._files_mentioning(group, f.dataset_id)}})
+            in_group = await texts_mentioning(self._pg, entity_ids=group, dataset_id=f.dataset_id)
+            clauses.append({"terms": {"text_id": in_group}})
+        if (structured := await structure_texts(self._pg, f)) is not None:
+            texts, is_dropped = structured
+            clauses.append(
+                bool_query(must_not=[{"terms": {"text_id": texts}}]) if is_dropped else {"terms": {"text_id": texts}}
+            )
         if f.mention_values:
-            files = await self._files_with_values(f.mention_values, f.dataset_id, provenance=f.mention_provenance)
-            clauses.append({"terms": {"file_id": files}})
+            valued = await self._texts_with_values(f.mention_values, f.dataset_id, provenance=f.mention_provenance)
+            clauses.append({"terms": {"text_id": valued}})
         if f.sent_from:
-            clauses += terms("sender_ids", await self._identity(f.sent_from))
+            clauses.append({"terms": {"sender_addresses": await party_addresses(self._pg, list(f.sent_from))}})
         if f.sent_to:
-            clauses += terms("recipient_ids", await self._identity(f.sent_to))
+            clauses.append({"terms": {"recipient_addresses": await party_addresses(self._pg, list(f.sent_to))}})
         for participant in f.participants or []:
-            clauses += terms("participant_ids", await self._identity([participant]))
-        bounds = {}
+            addresses = await party_addresses(self._pg, [participant])
+            clauses.append(
+                bool_query(
+                    should=[{"terms": {"sender_addresses": addresses}}, {"terms": {"recipient_addresses": addresses}}],
+                    minimum_should_match=1,
+                )
+            )
         if f.date_from:
-            bounds["gte"] = datetime.combine(f.date_from, time(), tzinfo=UTC).isoformat()
+            start = datetime.combine(f.date_from, time(), tzinfo=UTC).isoformat()
+            clauses.append({"range": {"date_content_max": {"gte": start}}})
         if f.date_to:
-            bounds["lt"] = datetime.combine(f.date_to + timedelta(days=1), time(), tzinfo=UTC).isoformat()
-        if bounds:
-            clauses.append({"range": {"date_content": bounds}})
+            before = datetime.combine(f.date_to + timedelta(days=1), time(), tzinfo=UTC).isoformat()
+            clauses.append({"range": {"date_content_min": {"lt": before}}})
         for column, include, exclude in (
             ("source_tags", f.source_tags, f.exclude_source_tags),
             ("message_states", f.message_states, f.exclude_message_states),
         ):
             clauses += terms(column, include or None)
             if exclude:
-                clauses.append(bool_query(must_not=terms(column, exclude)))
+                clauses.append(bool_query(must_not=terms(f"{column}_all", exclude)))
         return clauses
 
     @override
     async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:
-        filters = [{"terms": {"dataset_id": dataset_ids}}] if dataset_ids is not None else []
+        filters = [{"terms": {"dataset_ids": dataset_ids}}] if dataset_ids is not None else []
         response = await self.client.search(
             index=self.index,
             query={"bool": {"filter": filters, "must_not": [{"term": {"is_summary": True}}]}},
             size=0,
             aggs={
                 "languages": {
-                    "terms": {"field": "language", "size": 500, "order": [{"files": "desc"}, {"_key": "asc"}]},
-                    "aggs": {"files": {"cardinality": {"field": "file_id"}}},
+                    "terms": {"field": "language", "size": 500, "order": [{"texts": "desc"}, {"_key": "asc"}]},
+                    "aggs": {"texts": {"cardinality": {"field": "text_id"}}},
                 }
             },
         )
         return [
-            SourceValueCount(value=bucket["key"], file_count=bucket["files"]["value"])
+            SourceValueCount(value=bucket["key"], file_count=bucket["texts"]["value"])
             for bucket in response["aggregations"]["languages"]["buckets"]
         ]
 
     @override
-    async def search(self, query: RetrievalQuery) -> PaginatedResponse:
+    async def search(self, query: RetrievalQuery) -> PaginatedFileSearchResponse:
         clauses = await self._filters(query)
         extra_filter = {"bool": {"filter": clauses}} if clauses else None
         has_text = bool(query.text and query.text.strip())
@@ -350,6 +349,7 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
         if mode == RetrievalMode.KEYWORD and not has_text:
             mode = RetrievalMode.SEMANTIC if has_vec else RetrievalMode.HYBRID
         handled_here = {
+            "file_id": None,
             "entity_ids": None,
             "entity_types": None,
             "selector_types": None,
@@ -361,7 +361,7 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             "date_to": None,
         }
         filters = query.filters.model_copy(update=handled_here)
-        text = (query.text or "").strip()
+        text_query = (query.text or "").strip()
         if mode == RetrievalMode.SEMANTIC and has_vec:
             request = ChunkSemanticSearchRequest(
                 embedding=query.embedding,
@@ -374,7 +374,7 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             page = await self.es.search_semantic(request, extra_filter=extra_filter)
         elif mode == RetrievalMode.HYBRID and has_vec:
             request = ChunkHybridSearchRequest(
-                query=text,
+                query=text_query,
                 embedding=query.embedding,
                 min_similarity=query.min_similarity,
                 filters=filters,
@@ -385,7 +385,7 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
             page = await self.es.search_hybrid(request, extra_filter=extra_filter)
         else:
             request = ChunkTextSearchRequest(
-                query=text,
+                query=text_query,
                 min_similarity=query.min_similarity,
                 filters=filters,
                 page=query.page,
@@ -393,64 +393,34 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
                 sort_order=query.sort_order,
             )
             page = await self.es.search_text(request, extra_filter=extra_filter)
-        return await self._with_file_labels(page)
+        return await self._shown_through_copies(page, query.filters)
 
-    async def _with_file_labels(self, page: PaginatedResponse) -> PaginatedResponse:
-        """Each result's current tags, source tags and message states, from `cipher-files`."""
-        from cipher.datastores.elasticsearch.repositories.file import FILES
+    async def _shown_through_copies(
+        self, page: PaginatedResponse, filters: ChunkFilters
+    ) -> PaginatedFileSearchResponse:
+        """Show each text through the copy the reader sees; drop texts no single copy matches the filters on.
 
-        files = await mget_sources(self.client, FILES.alias, [r.file_id for r in page.data])
+        The document's copy fields are unions, so a text can pass them without one copy passing them all;
+        such texts leave the page (it can come up short, and `total` is then a ceiling).
+        """
+        if self.session is None or not page.data:
+            return PaginatedFileSearchResponse(data=page.data, total=page.total, page=page.page, limit=page.limit)
+        text_ids = [result.chunks[0].text_id for result in page.data if result.chunks]
+        copies = await shown_copies(self.session, text_ids=text_ids, filters=filters)
+        if has_copy_filter(filters):
+            passing = await exact_copy_texts(self.session, filters, text_ids=text_ids)
+            copies = {text_id: copy for text_id, copy in copies.items() if text_id in passing}
+        kept = []
         for result in page.data:
-            if file := files.get(result.file_id):
-                result.tags = file.get("tags", [])
-                result.source_tags = file.get("source_tags", [])
-                result.message_states = file.get("message_states", [])
-        return page
-
-    # ---- request-model shims (the /search routes call these) ----
-
-    async def search_text(self, request: ChunkTextSearchRequest) -> PaginatedResponse:
-        """`ChunkTextSearchRequest` -> `search(mode=keyword)`."""
-        return await self.search(
-            RetrievalQuery(
-                mode=RetrievalMode.KEYWORD,
-                text=request.query,
-                exact_match=request.exact_match,
-                filters=request.filters,
-                graph_expand=request.graph_expand,
-                page=request.page,
-                limit=request.limit,
-                sort_order=request.sort_order,
-            )
-        )
-
-    async def search_semantic(self, request: ChunkSemanticSearchRequest) -> PaginatedResponse:
-        """`ChunkSemanticSearchRequest` -> `search(mode=semantic)`."""
-        return await self.search(
-            RetrievalQuery(
-                mode=RetrievalMode.SEMANTIC,
-                embedding=list(request.embedding),
-                filters=request.filters,
-                graph_expand=request.graph_expand,
-                min_similarity=request.min_similarity,
-                page=request.page,
-                limit=request.limit,
-                sort_order=request.sort_order,
-            )
-        )
-
-    async def search_hybrid(self, request: ChunkHybridSearchRequest) -> PaginatedResponse:
-        """`ChunkHybridSearchRequest` -> `search(mode=hybrid)`."""
-        return await self.search(
-            RetrievalQuery(
-                mode=RetrievalMode.HYBRID,
-                text=request.query,
-                embedding=list(request.embedding),
-                filters=request.filters,
-                graph_expand=request.graph_expand,
-                min_similarity=request.min_similarity,
-                page=request.page,
-                limit=request.limit,
-                sort_order=request.sort_order,
-            )
+            copy = copies.get(result.chunks[0].text_id) if result.chunks else None
+            if copy is None:
+                continue
+            result.file_id = copy.file_id
+            result.tags, result.source_tags, result.message_states = copy.tags, copy.source_tags, copy.message_states
+            for chunk in result.chunks:
+                chunk.file_id, chunk.filetype = copy.file_id, copy.filetype
+                chunk.copy_count, chunk.dataset_count = copy.copy_count, copy.dataset_count
+            kept.append(result)
+        return PaginatedFileSearchResponse(
+            data=kept, total=page.total, page=page.page, limit=page.limit, total_is_exact=len(kept) == len(page.data)
         )

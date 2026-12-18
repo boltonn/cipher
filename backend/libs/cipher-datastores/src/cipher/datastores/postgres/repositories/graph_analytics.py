@@ -1,19 +1,19 @@
-"""Projections out of `entity_relationship` and `graph-analytics` results back onto `entity.graph_metrics`."""
+"""Projections out of `entity_relationship` and `graph-analytics` results into `entity_graph_metric`."""
 
 import heapq
 from collections import defaultdict
 from datetime import datetime
 
-from sqlalchemy import bindparam, func, literal, select, text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy import and_, delete, func, insert, literal, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.types import String
 
 from cipher.datastores.postgres.tables.entity import EntityTable
+from cipher.datastores.postgres.tables.entity_graph_metric import EntityGraphMetricTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
-from cipher.datastores.postgres.utils import affected_rows, any_of
+from cipher.datastores.postgres.utils import any_of
 from cipher.names import is_role_address
 from cipher.schemas.graph.analytics import (
     CommunityEdge,
@@ -27,10 +27,21 @@ from cipher.schemas.graph.analytics import (
     OverviewEdge,
     OverviewNode,
 )
+from cipher.schemas.graph.entity import entity_label
 from cipher.schemas.graph.group import GroupKind
 from cipher.schemas.graph.ontology import EntityType, RelationshipType, SelectorType
 
 _WRITE_CHUNK = 5000
+
+
+def _of_key(key: GraphMetricsKey) -> list:
+    """The `entity_graph_metric` rows of one graph-analytics result (dataset + projection)."""
+    return [
+        EntityGraphMetricTable.dataset_id == key.dataset_id,
+        EntityGraphMetricTable.projection == str(key.projection),
+    ]
+
+
 _TOP_MEMBERS = 3
 _OUTLIER_SCORE = 0.8
 _OUTLIERS_KEPT = 200
@@ -81,7 +92,7 @@ _COPIED_TOGETHER_SQL = text(
         SELECT DISTINCT m.mentioned_id AS email_id, coalesce(o.owner_id, m.entity_id) AS node_id
         FROM mention m
         LEFT JOIN owners o ON o.selector_id = m.entity_id
-        WHERE m.dataset_id = :dataset_id AND m.selector_type = :email AND m.entity_id IS NOT NULL
+        WHERE m.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND m.selector_type = :email AND m.entity_id IS NOT NULL
           AND m.field_path ~ '^header\\.(to|cc)\\['
     ),
     sized AS (
@@ -185,40 +196,28 @@ class PostgresGraphAnalyticsRepository:
         return {entity_id for entity_id, name in rows.all() if "@" in name and is_role_address(name)}
 
     async def replace_metrics(self, *, key: GraphMetricsKey, metrics: dict[str, NodeMetrics]) -> int:
-        """Drop the key's previous results everywhere, then write this run's. Returns entities written."""
-        await self.session.execute(
-            text(
-                "UPDATE entity SET graph_metrics = graph_metrics - CAST(:key AS text), date_updated = now() "
-                "WHERE graph_metrics ? CAST(:key AS text)"
-            ),
-            {"key": key.key},
-        )
-        write = text(
-            """
-            UPDATE entity e SET graph_metrics = e.graph_metrics || jsonb_build_object(CAST(:key AS text), v.value),
-                                date_updated = now()
-            FROM unnest(:ids, :values) AS v(id, value)
-            WHERE e.id = v.id
-            """
-        ).bindparams(bindparam("ids", type_=ARRAY(String)), bindparam("values", type_=ARRAY(JSONB)))
+        """Drop the key's previous results, then write this run's. Returns entities written."""
+        metric = EntityGraphMetricTable
+        await self.session.execute(delete(metric).where(*_of_key(key)))
         items = list(metrics.items())
-        written = 0
         for start in range(0, len(items), _WRITE_CHUNK):
-            chunk = items[start : start + _WRITE_CHUNK]
-            result = await self.session.execute(
-                write,
-                {
-                    "key": key.key,
-                    "ids": [entity_id for entity_id, _ in chunk],
-                    "values": [
-                        {**m.model_dump(mode="json", by_alias=False), "links": [list(link) for link in m.links]}
-                        for _, m in chunk
-                    ],
-                },
+            await self.session.execute(
+                insert(metric),
+                [
+                    {
+                        "entity_id": entity_id,
+                        "dataset_id": key.dataset_id,
+                        "projection": str(key.projection),
+                        "metrics": {
+                            **m.model_dump(mode="json", by_alias=False),
+                            "links": [list(link) for link in m.links],
+                        },
+                    }
+                    for entity_id, m in items[start : start + _WRITE_CHUNK]
+                ],
             )
-            written += affected_rows(result)
         await self.session.commit()
-        return written
+        return len(items)
 
     async def _nodes(  # noqa: ANN002
         self, key: GraphMetricsKey, *where, limit: int | None = None, links: bool = True
@@ -227,9 +226,19 @@ class PostgresGraphAnalyticsRepository:
 
         `links=False` leaves out each node's link list, the bulk of its stored metrics.
         """
-        metrics = EntityTable.graph_metrics[key.key]
+        metric = EntityGraphMetricTable
+        metrics = metric.metrics
+        joined = EntityTable.__table__.join(
+            metric.__table__, (metric.entity_id == EntityTable.id) & and_(*_of_key(key))
+        )
         if limit is not None:
-            top = select(EntityTable.id).where(*where).order_by(metrics["pagerank"].as_float().desc()).limit(limit)
+            top = (
+                select(EntityTable.id)
+                .select_from(joined)
+                .where(*where)
+                .order_by(metrics["pagerank"].as_float().desc())
+                .limit(limit)
+            )
             where = (EntityTable.id.in_(top.scalar_subquery()),)
         rows = await self.session.execute(
             select(
@@ -242,7 +251,9 @@ class PostgresGraphAnalyticsRepository:
                 .limit(1)
                 .scalar_subquery(),
                 metrics if links else metrics.op("-", return_type=JSONB)(literal("links")),
-            ).where(*where)
+            )
+            .select_from(joined)
+            .where(*where)
         )
         return [
             OverviewNode(
@@ -270,7 +281,7 @@ class PostgresGraphAnalyticsRepository:
 
     async def community_summary(self, key: GraphMetricsKey) -> dict:
         """Communities and the links between them, from every node and edge (run once per graph-analytics run)."""
-        nodes = await self._nodes(key, EntityTable.graph_metrics.has_key(key.key))
+        nodes = await self._nodes(key)
         community_of = {n.id: n.metrics.community for n in nodes}
         edges = [
             e for e in await self.projection_edges(key=key) if e.src_id in community_of and e.dst_id in community_of
@@ -301,14 +312,15 @@ class PostgresGraphAnalyticsRepository:
         )
         if params.community is None:
             return overview
-        in_community = [EntityTable.graph_metrics.contains({key.key: {"community": params.community}})]
+        metric = EntityGraphMetricTable
+        in_community = [metric.metrics["community"].astext == str(params.community)]
         if not params.include_peripheral:
-            in_community.append(EntityTable.graph_metrics.contains({key.key: {"is_peripheral": False}}))
+            in_community.append(metric.metrics.contains({"is_peripheral": False}))
         members = await self._nodes(key, *in_community, limit=_MEMBERS_DRAWN)
         overview.member_count = len(members)
         if len(members) == _MEMBERS_DRAWN:
             overview.member_count = (
-                await self.session.execute(select(func.count()).select_from(EntityTable).where(*in_community))
+                await self.session.execute(select(func.count()).select_from(metric).where(*_of_key(key), *in_community))
             ).scalar_one()
         member_ids = {n.id for n in members}
         if members and not any(n.metrics.links for n in members):  # a run from before links were stored
@@ -361,7 +373,7 @@ def _community_summaries(
                 parent_community=group[0].metrics.parent_community,
                 size=len(group),
                 core_size=sum(not n.metrics.is_peripheral for n in group),
-                top_members=[n.display_name for n in ranked[:_TOP_MEMBERS]],
+                top_members=[entity_label(n.display_name) for n in ranked[:_TOP_MEMBERS]],
                 internal_weight=internal[community],
                 x=sum(n.metrics.x for n in group) / len(group),
                 y=sum(n.metrics.y for n in group) / len(group),

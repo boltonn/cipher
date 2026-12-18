@@ -1,50 +1,40 @@
 import hashlib
 from datetime import UTC, date, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field, model_validator
+from pydantic.alias_generators import to_camel
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams
 from cipher.schemas.graph.mention import MentionProvenance
 
 SUMMARY_CHUNK_INDEX = -1
-"""A summary chunk's `chunk_index` (offsets 0..0): one per (dataset, content hash), never part of the text."""
+"""A summary chunk's `chunk_index` (offsets 0..0): one per text, never part of the text."""
 
 
 class FileSummary(BaseModel):
-    """A file's AI summary, read from its summary chunk (shared by content-identical files)."""
+    """A file's AI summary, read from its text's summary chunk (shared by every copy of the text)."""
 
     chunk_id: str
-    sha256: str
+    text_id: str
     text: str
     generated_by: str | None = Field(default=None)
     date_created: datetime = Field(description="When the record was created")
 
 
-def chunk_id_for(*, dataset_id: str, sha256: str, chunk_index: int, start_offset: int) -> str:
+def chunk_id_for(*, text_id: str, chunk_index: int, start_offset: int) -> str:
     """Deterministic chunk id -- stable across re-embeds so `mention.chunk_id` survives.
 
-    Keyed on `(dataset_id, sha256, chunk_index, start_offset)`, not a random uuid:
-
-    - Re-running embedding with the same chunking reproduces the same ids (a
-      re-embed upserts instead of duplicating).
-    - Within a dataset, content-identical files (same `sha256`) resolve to the
-      same chunk ids -- so they share one chunk record (`duplicate_file_ids`)
-      rather than being processed twice, matching the retrieval store's
-      same-dataset dedup.
-    - `dataset_id` is in the key because chunk storage is per-dataset: a chunk
-      carries denormalized `dataset_id`/`tags`, so the same content in another
-      dataset is a separate record, not a shared one.
-
-    The value doubles as the retrieval store's document id (Elasticsearch `_id`
-    / `chunk.id`).
+    Keyed on the text, not the file or dataset: every copy of a text, in any dataset, shares its chunks,
+    and re-embedding with the same chunking upserts. The value doubles as the retrieval store's
+    document id (Elasticsearch `_id` / `chunk.id`).
     """
-    return hashlib.sha256(f"{dataset_id}:{sha256}:{chunk_index}:{start_offset}".encode()).hexdigest()
+    return hashlib.sha256(f"{text_id}:{chunk_index}:{start_offset}".encode()).hexdigest()
 
 
 class TextChunk(BaseModel):
-    """A contiguous, embedded slice of a parent file's extracted text.
+    """A contiguous, embedded slice of an extracted text, shared by every file and dataset holding the text.
 
     Shared base for chunk types across content sources (documents, emails,
     and eventually messages) via composition with source-specific metadata
@@ -55,23 +45,21 @@ class TextChunk(BaseModel):
 
     id: str = Field(
         default="",
-        description="Deterministic id from `chunk_id_for(dataset_id, sha256, chunk_index, start_offset)`; "
+        description="Deterministic id from `chunk_id_for(text_id, chunk_index, start_offset)`; "
         "filled on validation when left blank. Passed explicitly only when reconstructing a chunk "
         "read back from the store.",
     )
-    dataset_id: str = Field(description="Dataset this belongs to")
-    file_id: str = Field(description="The chunk's representative file -- see `duplicate_file_ids`")
-    sha256: str = Field(description="Content hash of the parent file, used to detect duplicate content")
-    duplicate_file_ids: Annotated[
-        list[str],
-        Field(
-            default_factory=list,
-            description="Other files in the same dataset with identical content (same `sha256`) that "
-            "share these chunks instead of storing/embedding their own copy. Always includes `file_id` "
-            "itself.",
-        ),
-    ]
-    filetype: str = Field(description="Specific file type of the parent file, e.g. 'pdf', 'docx', 'eml'")
+    text_id: str = Field(description="The extracted text this slice comes from")
+    dataset_ids: list[str] = Field(default_factory=list, description="Every dataset holding a copy of the text")
+    filetype_groups: list[str] = Field(
+        default_factory=list, description="The `filetype_group`s of the files holding the text"
+    )
+    file_id: str | None = Field(
+        default=None, description="The copy shown: the earliest file holding the text that the reader can see"
+    )
+    filetype: str | None = Field(default=None, description="That copy's file type, e.g. 'pdf', 'docx', 'eml'")
+    copy_count: int = Field(default=1, description="Files holding the text that the reader can see")
+    dataset_count: int = Field(default=1, description="Datasets holding the text that the reader can see")
     chunk_index: int = Field(description="0-based position of this chunk within its parent's extracted text")
     start_offset: int = Field(description="Start character offset within the parent's extracted text")
     end_offset: int = Field(description="End character offset within the parent's extracted text")
@@ -127,12 +115,7 @@ class TextChunk(BaseModel):
     @model_validator(mode="after")
     def _fill_deterministic_id(self) -> "TextChunk":
         if not self.id:
-            self.id = chunk_id_for(
-                dataset_id=self.dataset_id,
-                sha256=self.sha256,
-                chunk_index=self.chunk_index,
-                start_offset=self.start_offset,
-            )
+            self.id = chunk_id_for(text_id=self.text_id, chunk_index=self.chunk_index, start_offset=self.start_offset)
         return self
 
 
@@ -140,6 +123,14 @@ class SourceValueCount(BaseModel):
     """One value the data itself carries and how many files carry it."""
 
     value: str
+    file_count: int
+
+
+class FiletypeFacet(BaseModel):
+    """One filetype within its group, and how many files of it there are."""
+
+    filetype_group: str
+    filetype: str
     file_count: int
 
 
@@ -163,6 +154,14 @@ class RetrievalConfigInfo(BaseModel):
     text_ranker_effective: str = Field(description="Ranker that will actually run given installed extensions")
     installed_extensions: list[str] = Field(default_factory=list, description="Full-text-relevant extensions present")
     graph_expand_entity_cap: int = Field(description="Max entities a graph_expand fans out to before truncation")
+
+
+class FoundIn(StrEnum):
+    """Where a file was found: loose in the dataset, attached to an email, or inside an archive."""
+
+    TOP_LEVEL = "top_level"
+    EMAIL_ATTACHMENT = "email_attachment"
+    ARCHIVE_MEMBER = "archive_member"
 
 
 class ChunkSortField(StrEnum):
@@ -206,30 +205,67 @@ class CorrespondenceFilters(BaseModel):
 
 
 class ChunkFilters(CorrespondenceFilters):
-    """Reusable filter set for the unified document+email chunk search index."""
+    """Reusable filter set for the unified document+email chunk search index.
+
+    A hit is a text, shared by every copy (file) holding it. The copy-level filters -- correspondence,
+    dates, `tags`, `source_tags`, `message_states`, filetypes, attachments and their excludes -- must all
+    hold on one copy the reader can see, which is the copy the hit shows.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _single_filetype(cls, data: object) -> object:
+        """Saved searches and links from before the lists: `filetype_group` / `filetype` as one-item lists."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for old, new in (("filetype_group", "filetype_groups"), ("filetype", "filetypes")):
+            for key in {old, to_camel(old)} & data.keys():
+                value = data.pop(key)
+                if value and not (data.get(new) or data.get(to_camel(new))):
+                    data[new] = [value]
+        return data
 
     dataset_id: str | None = None
     dataset_ids: list[str] | None = Field(
         default=None, description="Restrict to any of these datasets (set server-side to the caller's access)"
     )
-    file_id: str | None = None
+    file_id: str | None = Field(default=None, description="Only this file's text (shared by all its copies)")
     tags: list[str] | None = None
     source_tags: list[str] | None = Field(
         default=None, description="Only files the data itself tagged with any of these (e.g. Gmail's `updates`)"
     )
     exclude_source_tags: list[str] | None = Field(
-        default=None, description="Drop files the data tagged with any of these (e.g. `promotions`)"
+        default=None, description="Drop texts whose every copy the data tagged with any of these (e.g. `promotions`)"
     )
     message_states: list[str] | None = Field(
         default=None, description="Only messages whose source recorded any of these states (e.g. `sent`)"
     )
     exclude_message_states: list[str] | None = Field(
-        default=None, description="Drop messages whose source recorded any of these states (e.g. `spam`)"
+        default=None,
+        description="Drop texts whose every copy the source recorded in any of these states (e.g. `spam`)",
     )
-    filetype_group: Literal["document", "email"] | None = Field(
-        default=None, description="Restrict to one filetype group; omit to search both"
+    filetype_groups: list[str] | None = Field(
+        default=None,
+        description="Files of any of these filetype groups (an image's text is its OCR), or of any of `filetypes`",
     )
-    filetype: str | None = Field(default=None, description="Restrict to one specific filetype, e.g. 'pdf'")
+    filetypes: list[str] | None = Field(
+        default=None, description="Files of any of these filetypes (e.g. `pdf`), or of any of `filetype_groups`"
+    )
+    has_attachments: bool | None = Field(
+        default=None,
+        description="Only emails with (True) or files without (False) true attachments; inline body images don't count",
+    )
+    attachment_filetype_groups: list[str] | None = Field(
+        default=None,
+        description="With `has_attachments`: an attachment of any of these filetype groups, or of `attachment_filetypes`",
+    )
+    attachment_filetypes: list[str] | None = Field(
+        default=None, description="With `has_attachments`: an attachment of any of these filetypes (e.g. `pdf`)"
+    )
+    found_in: list[FoundIn] | None = Field(
+        default=None, description="Only files found any of these ways; omit for anywhere"
+    )
     languages: list[str] | None = Field(
         default=None, description="Only passages detected as any of these ISO 639-1 languages (e.g. `ru`, `fa`)"
     )

@@ -194,12 +194,26 @@ class PaginatedEntityMatchesResponse(PaginatedResponse):
     data: list[EntityMatch] = Field(description="List of entity matches")
 
 
+class NameElsewhere(BaseModel):
+    """An entity in other datasets with the same full name: possibly the same, never merged automatically."""
+
+    entity_id: str
+    display_name: str
+    entity_type: str
+    is_verified: bool = False
+    dataset_names: list[str] = Field(default_factory=list, description="Its datasets the reviewer can see")
+
+
 class NameGroupInQueue(UnresolvedNameGroup):
     """One name group in the Resolve queue: the unresolved name plus its pending resolutions."""
 
     resolutions: list[EntityMatch] = Field(
         default_factory=list,
         description="Pending resolutions proposing this name group is an existing entity, best first",
+    )
+    elsewhere: list[NameElsewhere] = Field(
+        default_factory=list,
+        description="Entities only in other datasets the reviewer can see with this exact full name (possibly the same)",
     )
 
 

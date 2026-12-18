@@ -1,14 +1,20 @@
 """Mentions on Elasticsearch: one document per mention, with the file facts its filters need.
 
-`search` carries the file's source tags (for "hide promotions"), whether the mention sits in an email
-header (correspondents rank first), the name-group key (`dataset_id|normalized_value`) the Resolve
-queue groups by, and a sortable copy of the context snippet.
+`search` carries the source tags (for "hide promotions"), whether the mention sits in an email
+header (correspondents rank first), the name-group keys (`dataset_id|normalized_value`, one per dataset)
+the Resolve queue groups by, a sortable copy of the context snippet, and where it was found: `source`
+(its copy, or its text for a text span), `copy_file_id` (the earliest copy, for source listings) and
+`copies` (`dataset_id:file_id` of every copy, earliest first, filtered to the reader's datasets on read --
+Elasticsearch has no row-level security).
+
+A text span is in every copy of its text, so its source tags are the tags *every* copy carries:
+leaving a tag out hides it only when no copy without that tag holds it (as `outside_source_tags`).
 """
 
 from collections import Counter
 from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
-from typing import override
+from typing import cast, override
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,14 +37,17 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
     terms,
     trigram_similarity,
+    utc_iso,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountRequest, EmailCounts
 from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.mention import (
+    MAX_COPIES,
     EntitySourceFile,
     Mention,
     MentionedType,
@@ -60,25 +69,62 @@ MENTIONS = IndexSpec(
     properties={
         "surface_text": {
             **TEXT_FIELD,
-            "fields": {**TEXT_FIELD["fields"], "keyword": {"type": "keyword", "ignore_above": 1024}},
+            "fields": {**cast(dict, TEXT_FIELD["fields"]), "keyword": {"type": "keyword", "ignore_above": 1024}},
         },
         "context": TEXT_FIELD,
         "attributes": {"type": "object", "enabled": False},
         "bounding_box": {"type": "object", "enabled": False},
+        "dataset_ids": KEYWORD,
         "search": {
             "properties": {
                 "source_tags": KEYWORD,
                 "is_header": {"type": "boolean"},
                 "group_key": KEYWORD,
                 "context_key": {"type": "keyword", "ignore_above": 512},
+                "source": KEYWORD,
+                "copy_file_id": KEYWORD,
+                "copies": {"type": "keyword", "index": False, "doc_values": False},
             }
         },
     },
 )
 
-_ROWS = """
-SELECT m.*, coalesce(f.source_tags, '[]'::jsonb) AS file_source_tags
-FROM mention m LEFT JOIN file f ON f.id = m.file_id
+_SEARCH_EXCEPT_COPIES = [
+    "search.source_tags",
+    "search.is_header",
+    "search.group_key",
+    "search.context_key",
+    "search.source",
+    "search.copy_file_id",
+]
+"""A mention read keeps `search.copies`, which `copy_file_ids` is made from."""
+
+_STORED_COPIES = 500
+"""Copies kept on a mention document; enough that a reader's own copies are rarely cut off."""
+# Copies holding the mention (`m`): its own file, or every copy of its text.
+COPIES_SQL = "(f.id = m.file_id OR (m.file_id IS NULL AND f.text_id = m.mentioned_id))"
+# The source tags every copy carries, and the earliest copy.
+COPY_FACTS_SQL = f"""
+LEFT JOIN LATERAL (
+    SELECT coalesce(jsonb_agg(tag ORDER BY tag), '[]'::jsonb) AS source_tags FROM (
+        SELECT tag FROM file f, jsonb_array_elements_text(coalesce(f.source_tags, '[]'::jsonb)) tag
+        WHERE {COPIES_SQL} GROUP BY tag HAVING count(*) = (SELECT count(*) FROM file f WHERE {COPIES_SQL})
+    ) every_copy
+) tags ON true
+LEFT JOIN LATERAL (
+    SELECT f.id AS copy_file_id FROM file f WHERE {COPIES_SQL} ORDER BY f.date_created, f.id LIMIT 1
+) shown ON true
+LEFT JOIN LATERAL (
+    SELECT coalesce(array_agg(c.dataset_id || ':' || c.id ORDER BY c.date_created, c.id), '{{}}') AS copies
+    FROM (SELECT f.dataset_id, f.id, f.date_created FROM file f WHERE {COPIES_SQL}
+          ORDER BY f.date_created, f.id LIMIT {_STORED_COPIES}) c
+) held ON true
+"""
+
+_ROWS = f"""
+SELECT m.*, tags.source_tags AS file_source_tags, shown.copy_file_id, held.copies
+FROM mention m
+{COPY_FACTS_SQL}
 WHERE m.id = ANY(:ids)
 """
 
@@ -94,8 +140,13 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                     mention,
                     source_tags=row["file_source_tags"],
                     is_header=bool(row["field_path"] and row["field_path"].startswith("header.")),
-                    group_key=f"{mention.dataset_id}|{mention.normalized_value}" if mention.normalized_value else None,
+                    group_key=[f"{d}|{mention.normalized_value}" for d in mention.dataset_ids]
+                    if mention.normalized_value
+                    else None,
                     context_key=(row["context"] or "")[:512] or None,
+                    source=mention.file_id or mention.mentioned_id,
+                    copy_file_id=row["copy_file_id"],
+                    copies=list(row["copies"] or []),
                 ),
             )
         )
@@ -107,16 +158,17 @@ MENTION_PROJECTION = Projection(
     repository="mention",
     build=_build,
     all_ids_sql="SELECT id FROM mention",
-    dataset_ids_sql="SELECT id FROM mention WHERE dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM mention WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)]",
     changed_sql=(
         "SELECT id FROM mention WHERE date_updated > :since",
-        "SELECT m.id FROM mention m JOIN file f ON f.id = m.file_id WHERE f.date_updated > :since",
+        f"SELECT m.id FROM file f JOIN mention m ON {COPIES_SQL} WHERE f.date_updated > :since",
     ),
     tables=frozenset({"mention", "file"}),
 )
 
 
-_GROUP_KEY = "m.dataset_id || '|' || m.normalized_value"
+_GROUP_KEY = "ds.dataset_id || '|' || m.normalized_value"
+_IN_DATASETS = "mention m CROSS JOIN LATERAL unnest(m.dataset_ids) AS ds(dataset_id)"
 _UNRESOLVED_NAME = "m.entity_id IS NULL AND m.entity_attribute = 'name' AND m.normalized_value IS NOT NULL AND length(m.normalized_value) < 400"
 
 NAME_GROUPS = IndexSpec(
@@ -147,12 +199,13 @@ NAME_GROUPS = IndexSpec(
 """One document per unresolved name group (the Resolve queue), id `dataset_id|normalized_value`."""
 
 _GROUP_ROWS = f"""
-SELECT {_GROUP_KEY} AS key, m.dataset_id, m.normalized_value, coalesce(f.source_tags, '[]'::jsonb) AS source_tags,
+SELECT {_GROUP_KEY} AS key, ds.dataset_id, m.normalized_value, tags.source_tags,
        mode() WITHIN GROUP (ORDER BY m.surface_text) AS surface,
-       count(*) AS mention_count, count(DISTINCT m.file_id) AS file_count,
+       count(*) AS mention_count, count(DISTINCT coalesce(m.file_id, m.mentioned_id)) AS file_count,
        coalesce(bool_or(m.field_path LIKE 'header.%'), false) AS is_correspondent,
        min(m.context COLLATE "C") AS sample_context, (array_agg(m.surface_text ORDER BY m.context COLLATE "C", m.id))[1] AS sample_surface
-FROM mention m LEFT JOIN file f ON f.id = m.file_id
+FROM {_IN_DATASETS}
+{COPY_FACTS_SQL}
 WHERE {_UNRESOLVED_NAME} AND {_GROUP_KEY} = ANY(:ids)
 GROUP BY 1, 2, 3, 4
 """
@@ -160,7 +213,7 @@ _GROUP_TOTALS = f"""
 SELECT {_GROUP_KEY} AS key, mode() WITHIN GROUP (ORDER BY m.surface_text) AS surface, min(m.context COLLATE "C") AS sample_context,
        (array_agg(m.surface_text ORDER BY m.context COLLATE "C", m.id))[1] AS sample_surface,
        coalesce(array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL), '{{}}') AS extractors
-FROM mention m WHERE {_UNRESOLVED_NAME} AND {_GROUP_KEY} = ANY(:ids) GROUP BY 1
+FROM {_IN_DATASETS} WHERE {_UNRESOLVED_NAME} AND {_GROUP_KEY} = ANY(:ids) GROUP BY 1
 """
 
 
@@ -212,16 +265,32 @@ NAME_GROUP_PROJECTION = Projection(
     spec=NAME_GROUPS,
     repository="mention",
     build=_build_groups,
-    all_ids_sql=f"SELECT DISTINCT {_GROUP_KEY} FROM mention m WHERE {_UNRESOLVED_NAME}",
-    dataset_ids_sql=f"SELECT DISTINCT {_GROUP_KEY} FROM mention m WHERE {_UNRESOLVED_NAME} AND m.dataset_id = :dataset_id",
+    all_ids_sql=f"SELECT DISTINCT {_GROUP_KEY} FROM {_IN_DATASETS} WHERE {_UNRESOLVED_NAME}",
+    dataset_ids_sql=f"SELECT DISTINCT {_GROUP_KEY} FROM {_IN_DATASETS} WHERE {_UNRESOLVED_NAME} AND ds.dataset_id = :dataset_id",
     changed_sql=(
-        f"SELECT DISTINCT {_GROUP_KEY} FROM mention m WHERE m.normalized_value IS NOT NULL AND m.date_updated > :since",
-        f"SELECT DISTINCT {_GROUP_KEY} FROM mention m JOIN file f ON f.id = m.file_id "
+        f"SELECT DISTINCT {_GROUP_KEY} FROM {_IN_DATASETS} WHERE m.normalized_value IS NOT NULL AND m.date_updated > :since",
+        f"SELECT DISTINCT {_GROUP_KEY} FROM file f JOIN {_IN_DATASETS} ON {COPIES_SQL} "
         "WHERE m.normalized_value IS NOT NULL AND f.date_updated > :since",
-        "SELECT dataset_id || '|' || normalized_value FROM name_group WHERE date_computed > :since",
+        "SELECT dataset_id || '|' || normalized_value FROM name_group WHERE date_updated > :since",
     ),
     tables=frozenset({"mention", "file", "name_group"}),
 )
+
+
+def visible_copies(stored: list[str]) -> list[str]:
+    """File ids of the stored `dataset_id:file_id` copies the request may read, earliest first."""
+    scope = current_scope()
+    copies = [copy.split(":", 1) for copy in stored]
+    return [file_id for dataset_id, file_id in copies if scope is None or dataset_id in scope.readable][:MAX_COPIES]
+
+
+def _mention(source: dict) -> Mention:
+    """A mention document as the model, with the copies the reader can see it in."""
+    stored = (source.get("search") or {}).get("copies") or []
+    file_id = source.get("file_id")
+    return from_source(source, Mention).model_copy(
+        update={"copy_file_ids": [file_id] if file_id else visible_copies(stored)}
+    )
 
 
 def _round2(value: float) -> float:
@@ -243,16 +312,16 @@ class ElasticsearchMentionRepository(MentionRepository):
 
     @override
     async def get_mention(self, mention_id: str) -> Mention | None:
-        source = await get_source(self.client, self.index, mention_id)
-        return from_source(source, Mention) if source else None
+        source = await get_source(self.client, self.index, mention_id, excludes=_SEARCH_EXCEPT_COPIES)
+        return _mention(source) if source else None
 
     @override
     async def list_mentions(self, request: MentionSearchParameters) -> PaginatedMentionsResponse:
         filters = [
             *term("entity_id", request.entity_id),
-            *term("file_id", request.file_id),
-            *term("dataset_id", request.dataset_id),
-            *terms("dataset_id", request.dataset_ids),
+            *([await self._in_file(request.file_id)] if request.file_id else []),
+            *term("dataset_ids", request.dataset_id),
+            *terms("dataset_ids", request.dataset_ids),
             *term("mentioned_type", request.mentioned_type),
             *term("provenance", request.provenance),
             *term("entity_type", request.entity_type),
@@ -272,13 +341,28 @@ class ElasticsearchMentionRepository(MentionRepository):
             sort=[{"date_created": direction}, {"id": "asc"}],
             page=request.page,
             limit=request.limit,
+            source_excludes=_SEARCH_EXCEPT_COPIES,
         )
         return PaginatedMentionsResponse(
             total=page.total,
             page=request.page,
             limit=request.limit,
-            data=[from_source(s, Mention) for s in page.sources],
+            data=[_mention(s) for s in page.sources],
         )
+
+    async def _in_file(self, file_id: str) -> dict:
+        """Mentions found in a file: its own (copy-level) and the spans of its text."""
+        from cipher.datastores.elasticsearch.repositories.file import FILES
+
+        file = await get_source(self.client, FILES.alias, file_id)
+        text_id = file.get("text_id") if file else None
+        spans = bool_query(filters=[{"term": {"mentioned_id": text_id}}], must_not=[{"exists": {"field": "file_id"}}])
+        return {
+            "bool": {
+                "should": [{"term": {"file_id": file_id}}, *([spans] if text_id else [])],
+                "minimum_should_match": 1,
+            }
+        }
 
     @override
     async def entity_sources(
@@ -287,13 +371,7 @@ class ElasticsearchMentionRepository(MentionRepository):
         from cipher.datastores.elasticsearch.repositories.extracted_text import TEXTS
         from cipher.datastores.elasticsearch.repositories.file import FILES
 
-        query = bool_query(
-            filters=[
-                {"term": {"entity_id": entity_id}},
-                {"exists": {"field": "file_id"}},
-                *terms("dataset_id", dataset_ids),
-            ]
-        )
+        query = bool_query(filters=[{"term": {"entity_id": entity_id}}, *terms("dataset_ids", dataset_ids)])
         buckets, after = [], None
         while True:
             response = await self.client.search(
@@ -303,11 +381,12 @@ class ElasticsearchMentionRepository(MentionRepository):
                 aggs={
                     "files": {
                         "composite": {
-                            "sources": [{"file_id": {"terms": {"field": "file_id"}}}],
+                            "sources": [{"source": {"terms": {"field": "search.source"}}}],
                             "size": 10_000,
                             **({"after": after} if after else {}),
                         },
                         "aggs": {
+                            "copy": {"terms": {"field": "search.copy_file_id", "size": 1, "order": {"_key": "asc"}}},
                             "extractors": {"terms": {"field": "extractor", "size": 50}},
                             "in_text": {
                                 "filter": {"term": {"mentioned_type": MentionedType.EXTRACTED_TEXT.value}},
@@ -322,8 +401,19 @@ class ElasticsearchMentionRepository(MentionRepository):
             after = agg.get("after_key")
             if not agg["buckets"] or after is None:
                 break
+        # each source (a text, or a copy) is shown through one copy; a file's text and its own copy evidence merge
+        by_file: dict[str, dict] = {}
+        for bucket in buckets:
+            copies = bucket["copy"]["buckets"]
+            file_id = copies[0]["key"] if copies else bucket["key"]["source"]
+            focus = bucket["in_text"]["focus"]["value"]
+            merged = by_file.setdefault(file_id, {"extractors": set(), "mention_count": 0, "focus_offset": None})
+            merged["extractors"] |= {b["key"] for b in bucket["extractors"]["buckets"]}
+            merged["mention_count"] += bucket["doc_count"]
+            if focus is not None and (merged["focus_offset"] is None or focus < merged["focus_offset"]):
+                merged["focus_offset"] = int(focus)
         metadata: dict[str, dict] = {}
-        file_ids = [b["key"]["file_id"] for b in buckets]
+        file_ids = list(by_file)
         for start in range(0, len(file_ids), 5_000):
             texts = await self.client.mget(
                 index=TEXTS.alias,
@@ -334,33 +424,31 @@ class ElasticsearchMentionRepository(MentionRepository):
 
         def content_date(file_id: str) -> str:
             meta = metadata.get(file_id, {})
-            return meta.get("date_sent") or meta.get("date_content_created") or ""
+            return utc_iso(meta.get("date_sent") or meta.get("date_content_created"))
 
-        ordered = sorted(buckets, key=lambda b: b["key"]["file_id"])
-        ordered.sort(key=lambda b: content_date(b["key"]["file_id"]), reverse=True)
-        page_buckets = ordered[(page - 1) * limit : page * limit]
-        files = await mget_sources(self.client, FILES.alias, [b["key"]["file_id"] for b in page_buckets])
+        ordered = sorted(file_ids)
+        ordered.sort(key=content_date, reverse=True)
+        page_ids = ordered[(page - 1) * limit : page * limit]
+        files = await mget_sources(self.client, FILES.alias, page_ids)
         data = []
-        for bucket in page_buckets:
-            file_id = bucket["key"]["file_id"]
+        for file_id in page_ids:
             if (file := files.get(file_id)) is None:
                 continue
-            meta = metadata.get(file_id, {})
-            focus = bucket["in_text"]["focus"]["value"]
+            merged = by_file[file_id]
             data.append(
                 EntitySourceFile(
                     file_id=file_id,
                     dataset_id=file["dataset_id"],
                     filename=file["filename"],
                     filetype_group=file["filetype_group"],
-                    title=meta.get("title"),
+                    title=metadata.get(file_id, {}).get("title"),
                     date_content=content_date(file_id) or None,
-                    extractors=sorted(b["key"] for b in bucket["extractors"]["buckets"]),
-                    mention_count=bucket["doc_count"],
-                    focus_offset=None if focus is None else int(focus),
+                    extractors=sorted(merged["extractors"]),
+                    mention_count=merged["mention_count"],
+                    focus_offset=merged["focus_offset"],
                 )
             )
-        return PaginatedEntitySourceFilesResponse(total=len(buckets), page=page, limit=limit, data=data)
+        return PaginatedEntitySourceFilesResponse(total=len(by_file), page=page, limit=limit, data=data)
 
     @override
     async def unresolved_name_group_page(
@@ -518,7 +606,7 @@ class ElasticsearchMentionRepository(MentionRepository):
                     for owner, source in owners.get(selector_id, set())
                     if owner in owner_names
                 ),
-                key=lambda owner: (owner.display_name.encode(), owner.entity_id, owner.source),
+                key=lambda owner: ((owner.display_name or "").encode(), owner.entity_id, owner.source),
             )
             display_name = selectors[selector_id]["display_name"]
             evidence.append(
@@ -586,7 +674,7 @@ class ElasticsearchMentionRepository(MentionRepository):
 
         key = normalize_name(name)
         display_names = bool_query(
-            filters=[_HEADER, *term("dataset_id", dataset_id)], must_not=[{"exists": {"field": "selector_type"}}]
+            filters=[_HEADER, *term("dataset_ids", dataset_id)], must_not=[{"exists": {"field": "selector_type"}}]
         )
         values = await distinct_values(self.client, self.index, query=display_names, field_name="normalized_value")
         similar = [value for value in values if trigram_similarity(value, key) >= _SIMILAR_NAME]
@@ -669,7 +757,8 @@ class ElasticsearchMentionRepository(MentionRepository):
 
         folded = normalize_name(name)
         spellings = sorted({name.strip().lower(), folded})
-        scope = [*terms("normalized_value", spellings), *term("dataset_id", dataset_id)]
+        scope = [*terms("normalized_value", spellings), *term("dataset_ids", dataset_id)]
+        match_scope = [*terms("normalized_value", spellings), *term("dataset_id", dataset_id)]
         response = await self.client.search(
             index=self.index,
             query=bool_query(filters=scope),
@@ -680,11 +769,13 @@ class ElasticsearchMentionRepository(MentionRepository):
         mentions = response["hits"]["total"]["value"]
         if not mentions:
             return None
-        files = await distinct_count(self.client, self.index, query=bool_query(filters=scope), field_name="file_id")
+        files = await distinct_count(
+            self.client, self.index, query=bool_query(filters=scope), field_name="search.source"
+        )
         matches = await self.client.search(
             index=ENTITY_MATCHES.alias,
             query=bool_query(
-                filters=[*scope, {"term": {"status": "pending"}}],
+                filters=[*match_scope, {"term": {"status": "pending"}}],
                 must_not=[{"exists": {"field": "mention_id"}}],
             ),
             size=10_000,

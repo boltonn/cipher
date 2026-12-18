@@ -8,7 +8,8 @@ under new ids into:
 - `scale-bench-small-NN (synthetic)`: `--small` datasets of `--small-files`
   random source files each, so dataset filters are highly selective.
 
-Image files get a `bench:` sha256 prefix and their `image` rows are copied too,
+Texts are shared by every copy of them (docs/proposals/shared-content.md), so each bench copy gets its own
+texts (ids suffixed) to grow the chunk table like new data would. Image files get a `bench:` sha256 prefix and their `image` rows are copied too,
 so the image index grows. Mentions keep pointing at the shared entity graph.
 The chunk search indexes (HNSW / BM25 / tsvector) are dropped for the copy and
 rebuilt once at the end -- row-by-row index upkeep made one full copy take
@@ -33,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from cipher.api.settings import Settings
 from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
+from cipher.datastores.postgres.utils import affected_rows
 from cipher.schemas.ingestion.dataset import DatasetCreate
 
 BENCH_PREFIX = "scale-bench-"
@@ -45,13 +47,19 @@ _FILE_OVERRIDES = {
     "uri": "f.uri || :s",
     "sha256": f"CASE WHEN f.filetype_group = 'image' THEN '{IMAGE_PREFIX}' || :s || ':' || f.sha256 ELSE f.sha256 END",
     "parent_id": "CASE WHEN parent.id IS NOT NULL THEN f.parent_id || :s END",
+    "text_id": "CASE WHEN f.text_id IS NOT NULL THEN f.text_id || :s END",
 }
-_CHUNK_OVERRIDES = {"id": "c.id || :s", "dataset_id": ":ds", "file_id": "c.file_id || :s"}
+_IN_DATASET = "ARRAY[CAST(:ds AS text)]"
+_TEXT_OVERRIDES = {"id": "t.id || :s", "dataset_ids": _IN_DATASET}
+_CHUNK_OVERRIDES = {"id": "c.id || :s", "text_id": "c.text_id || :s", "dataset_ids": _IN_DATASET}
 _MENTION_OVERRIDES = {
     "id": "m.id || :s",
-    "dataset_id": ":ds",
+    "dataset_ids": _IN_DATASET,
     "chunk_id": "CASE WHEN copied.id IS NOT NULL THEN m.chunk_id || :s END",
-    "file_id": "m.file_id || :s",
+    "file_id": "CASE WHEN m.file_id IS NOT NULL THEN m.file_id || :s END",
+    # a text span's text, or a header's own file, is copied under the suffix too
+    "mentioned_id": "CASE WHEN m.mentioned_type = 'EXTRACTED_TEXT' OR m.mentioned_id = m.file_id "
+    "THEN m.mentioned_id || :s ELSE m.mentioned_id END",
 }
 _IMAGE_OVERRIDES = {"id": f"'{IMAGE_PREFIX}' || :s || ':' || i.id"}
 
@@ -80,14 +88,18 @@ async def _copy(
     if table == "image":
         sql += " ON CONFLICT DO NOTHING"
     result = await session.execute(text(sql), params)
-    return result.rowcount
+    return affected_rows(result)
 
 
 async def _copy_files(session: AsyncSession, dataset_id: str, suffix: str) -> dict[str, int]:
     """Copy every file in `bench_src` (and its chunks, mentions, images) into `dataset_id` under `suffix`."""
     params = {"ds": dataset_id, "s": suffix}
     in_src = "EXISTS (SELECT 1 FROM bench_src b WHERE b.id = {alias}.{col})"
+    in_texts = "EXISTS (SELECT 1 FROM bench_texts b WHERE b.id = {alias}.{col})"
     return {
+        "texts": await _copy(
+            session, "extracted_text", "t", _TEXT_OVERRIDES, in_texts.format(alias="t", col="id"), params
+        ),
         "files": await _copy(
             session,
             "file",
@@ -105,13 +117,16 @@ async def _copy_files(session: AsyncSession, dataset_id: str, suffix: str) -> di
             "i.id IN (SELECT f.sha256 FROM file f JOIN bench_src b ON b.id = f.id WHERE f.filetype_group = 'image')",
             params,
         ),
-        "chunks": await _copy(session, "chunk", "c", _CHUNK_OVERRIDES, in_src.format(alias="c", col="file_id"), params),
+        "chunks": await _copy(
+            session, "chunk", "c", _CHUNK_OVERRIDES, in_texts.format(alias="c", col="text_id"), params
+        ),
         "mentions": await _copy(
             session,
             "mention",
             "m",
             _MENTION_OVERRIDES,
-            in_src.format(alias="m", col="file_id"),
+            f"({in_src.format(alias='m', col='file_id')} OR "
+            f"(m.file_id IS NULL AND {in_texts.format(alias='m', col='mentioned_id')}))",
             params,
             joins="LEFT JOIN bench_chunks copied ON copied.id = m.chunk_id",
         ),
@@ -126,7 +141,7 @@ async def drop_bench(session: AsyncSession) -> None:
     )
     images = await session.execute(text("DELETE FROM image WHERE id LIKE :p"), {"p": f"{IMAGE_PREFIX}%"})
     await session.commit()
-    print(f"dropped {len(deleted.all())} datasets, {images.rowcount} images")
+    print(f"dropped {len(deleted.all())} datasets, {affected_rows(images)} images")
 
 
 async def build_dataset(
@@ -139,6 +154,7 @@ async def build_dataset(
     )
     await session.execute(text("DROP TABLE IF EXISTS bench_src"))
     await session.execute(text("DROP TABLE IF EXISTS bench_chunks"))
+    await session.execute(text("DROP TABLE IF EXISTS bench_texts"))
     if sample:
         await session.execute(text("SELECT setseed(:seed)"), {"seed": seed})
         await session.execute(
@@ -154,9 +170,17 @@ async def build_dataset(
     # Indexed membership tables: an `IN (subquery)` larger than work_mem degrades to a per-row rescan.
     await session.execute(text("ALTER TABLE bench_src ADD PRIMARY KEY (id)"))
     await session.execute(
-        text("CREATE TEMP TABLE bench_chunks AS SELECT c.id FROM chunk c JOIN bench_src b ON b.id = c.file_id")
+        text(
+            "CREATE TEMP TABLE bench_texts AS SELECT DISTINCT f.text_id AS id FROM file f "
+            "JOIN bench_src b ON b.id = f.id WHERE f.text_id IS NOT NULL"
+        )
+    )
+    await session.execute(text("ALTER TABLE bench_texts ADD PRIMARY KEY (id)"))
+    await session.execute(
+        text("CREATE TEMP TABLE bench_chunks AS SELECT c.id FROM chunk c JOIN bench_texts b ON b.id = c.text_id")
     )
     await session.execute(text("ALTER TABLE bench_chunks ADD PRIMARY KEY (id)"))
+    await session.execute(text("ANALYZE bench_texts"))
     await session.execute(text("ANALYZE bench_src"))
     await session.execute(text("ANALYZE bench_chunks"))
     totals: dict[str, int] = {}
@@ -180,6 +204,8 @@ async def main() -> None:
     args = parser.parse_args()
 
     pg = Settings().postgres
+    if pg is None:
+        raise SystemExit("Postgres is not configured (POSTGRES__* settings)")
     engine = create_async_engine(f"postgresql+asyncpg://{pg.username}:{pg.password}@{pg.host}:{pg.port}/{pg.database}")
     async with AsyncSession(engine, expire_on_commit=False) as session:
         await drop_bench(session)

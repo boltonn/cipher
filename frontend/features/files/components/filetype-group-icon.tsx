@@ -24,6 +24,11 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
   video: FileVideo,
 };
 
+/** The icon component of a filetype group, for places that take an icon (filter options). */
+export function filetypeGroupIcon(filetypeGroup: string | undefined): LucideIcon {
+  return (filetypeGroup && GROUP_ICONS[filetypeGroup]) || FileIcon;
+}
+
 /** The icon of a filetype group (`document`, `email`, `table`, ...), the same everywhere a file is shown. */
 export function FiletypeGroupIcon({ filetypeGroup, ...props }: { filetypeGroup?: string } & LucideProps) {
   const Icon = (filetypeGroup && GROUP_ICONS[filetypeGroup]) || FileIcon;

@@ -188,6 +188,15 @@ export function usePersonRepresentativeFaces(personId: string | undefined) {
   });
 }
 
+/** Verified faces the backend suggests as reference photos (and a better primary), most typical first. */
+export function usePersonSuggestedRepresentatives(personId: string | undefined) {
+  return useQuery({
+    queryKey: ["persons", personId, "suggested-representatives"],
+    queryFn: () => personsService.getSuggestedRepresentatives(personId as string),
+    enabled: !!personId,
+  });
+}
+
 export function useAddPersonExample(personId: string, onSuccess?: () => void) {
   const queryClient = useQueryClient();
 

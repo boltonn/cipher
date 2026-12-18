@@ -96,7 +96,7 @@ export function buildOverviewNetwork(overview: GraphOverview): BuiltNetwork {
   overview.nodes.forEach((node) => {
     const m = node.metrics;
     const selectorType =
-      node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName)) : null;
+      node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName ?? "")) : null;
     const byImportance = NODE_MIN + Math.sqrt(maxPagerank > 0 ? m.pagerank / maxPagerank : 0) * (NODE_MAX - NODE_MIN);
     const byDegree = NODE_MIN + Math.sqrt((m.degreeIn + m.degreeOut) / maxDegree) * (NODE_MAX - NODE_MIN);
     graph.addNode(node.id, {

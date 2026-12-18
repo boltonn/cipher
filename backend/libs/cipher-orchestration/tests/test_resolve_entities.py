@@ -1,5 +1,7 @@
 """Pure-logic tests for the resolve-entities sweep helpers (no DB)."""
 
+from datetime import UTC, datetime
+
 from cipher.orchestration.entity_resolution import ScoredCandidate
 from cipher.orchestration.resolve_entities import (
     _can_create,
@@ -80,10 +82,13 @@ def test_unit_order_ignores_arrival_order():
     assert order == [g["normalized_value"] for g in sorted(reversed(groups), key=_unit_order)]
 
 
+_CREATED = datetime(2026, 1, 1, tzinfo=UTC)
+
+
 def test_keeper_ties_break_by_name_not_row_order():
     rows = [
-        _EntityRow("b", EntityType.PERSON, "Greg Wexley", "greg wexley", False, 3, None),
-        _EntityRow("a", EntityType.PERSON, "GREG WEXLEY", "greg wexley", False, 3, None),
+        _EntityRow("b", EntityType.PERSON, "Greg Wexley", "greg wexley", False, 3, _CREATED),
+        _EntityRow("a", EntityType.PERSON, "GREG WEXLEY", "greg wexley", False, 3, _CREATED),
     ]
     assert _keeper(rows).id == _keeper(list(reversed(rows))).id
 
@@ -96,7 +101,7 @@ def test_provenance_reflects_structured_flag():
 
 def test_scoring_input_carries_group_fields():
     """The scorer input is built straight off the group + precomputed context."""
-    mi = _mention_scoring_input(_group(from_structured=True), name_df=5, selector_values=frozenset({"a@b.com"}))
+    mi = _mention_scoring_input(_group(from_structured=True), name_df=5, selector_files={"a@b.com": frozenset()})
     assert mi.name == "Greg Wexley"
     assert mi.normalized_name == "greg wexley"
     assert mi.entity_type is EntityType.PERSON

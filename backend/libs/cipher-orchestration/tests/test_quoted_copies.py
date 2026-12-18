@@ -33,8 +33,8 @@ def _reply() -> ExtractedText:
     )
 
 
-def _own(file_id: str, address: str, text: str) -> _OwnMessage:
-    return _OwnMessage(file_id=file_id, from_address=address, opening=_letters(text)[:60])
+def _own(text_id: str, address: str, text: str, dataset_id: str | None = None) -> _OwnMessage:
+    return _OwnMessage(text_id=text_id, from_address=address, opening=_letters(text)[:60], dataset_id=dataset_id)
 
 
 def test_quoted_copy_of_an_email_in_the_dataset_is_blanked_in_place():
@@ -57,10 +57,27 @@ def test_short_message_must_end_the_block_and_match_its_author():
     """`ok` is too short to search for, so it counts only as the whole end of its author's block."""
     greg = _own("greg-email", "greg@y.com", "ok")
     reply = _reply()
+    assert isinstance(reply.metadata, EmailMetadata)
     assert QuotedCopies({"thread-1": [greg]}).covered(reply) == [
         (reply.metadata.quoted_blocks[1].start_offset, len(REPLY) - 1)
     ]
     assert QuotedCopies({"thread-1": [_own("x", "petra@x.com", "ok")]}).covered(reply) == []
+
+
+def test_mask_is_decided_by_every_dataset_holding_the_text():
+    """Order-independent: the message being its own email in any of the text's datasets masks the block."""
+    lease = "Can we meet Tuesday to sign the lease with Kinsale Realty?"
+    reply = _reply().model_copy(update={"dataset_ids": ["ds-a", "ds-b"]})
+    in_b = _own("petra-email", "petra@x.com", lease, dataset_id="ds-b")
+    elsewhere = _own("petra-email", "petra@x.com", lease, dataset_id="ds-c")
+    assert QuotedCopies({"thread-1": [in_b]}).covered(reply)
+    assert QuotedCopies({"thread-1": [elsewhere]}).covered(reply) == []
+
+
+def test_same_text_is_never_its_own_quoted_copy():
+    """The same email in two inboxes shares one text: it doesn't mask itself."""
+    itself = _own("t3", "petra@x.com", "Can we meet Tuesday to sign the lease with Kinsale Realty?")
+    assert QuotedCopies({"thread-1": [itself]}).covered(_reply()) == []
 
 
 def test_blank_spans_keeps_offsets_and_newlines():

@@ -52,7 +52,7 @@ app = FastAPI(
         Exception: python_exception_handler,
     },
 )
-app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
+app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware(settings.log))
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"]
 )

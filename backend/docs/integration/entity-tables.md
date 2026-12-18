@@ -43,7 +43,7 @@ with and without a country code find each other.
 **Schemas**
 - `graph/entity.py`: `Entity.is_provisional` is a stored field (was a computed property);
   `EntityMergeRequest.choices`.
-- `identity/person.py`: `UNNAMED_PERSON`, `PersonMerge.choices`, `merge_choices()`,
+- `identity/person.py`: `PersonMerge.choices`, `merge_choices()`,
   `PersonSearchParameters.include_provisional`. The `Person` API shape is unchanged.
 - `graph/organization.py`: `aliases` removed.
 - `_base/exceptions.py`: `MergeConflictError(conflicts)`.
@@ -63,7 +63,7 @@ exported from `middleware/__init__.py`, registered in `backend/.../main.py`.
 - `repositories/entity.py`: `create_entity` sets `is_provisional` and creates the person /
   organization row; `promote_entity` clears the flag; `retype_entity` swaps detail rows;
   `merge_entities(..., choices)`; `same_phone()`; `upsert_person_entity` / `delete_person_entity` removed.
-- `repositories/face.py`: names and review state from `entity` (`nullif(display_name, UNNAMED_PERSON)`).
+- `repositories/face.py`: names and review state from `entity`.
 - `repositories/tag.py`: person tag mirror removed. `repositories/name_suggestion.py`,
   `tables/access.py`: the old inline rule replaced by `is_provisional`.
 - Elasticsearch: `repositories/person.py` (documents from `entity JOIN person`, `search.is_provisional`),
@@ -111,6 +111,8 @@ SELECT count(*) FROM entity e WHERE entity_type = 'ORGANIZATION' AND NOT EXISTS 
   invariant, and old code reading `person.name` fails.
 - `is_provisional` was inferred in several raw SQL strings; grep the target for
   `person_id IS NULL AND location_id IS NULL` and `source <> 'MANUAL'`.
-- Unnamed face clusters are `display_name = 'Unnamed Person'` on the entity; the API shows `name: null`.
+- Unnamed face clusters have `entity.display_name` NULL (migration 0106 removed the old `'Unnamed Person'`
+  placeholder); the API shows `name: null` / `displayName: null`. Text for people (agent answers, labels) goes
+  through `entity_label()` (backend) / `entityLabel()` (frontend `features/entities/lib/entity-label.ts`).
 - Frontend code that used `personId` to mean "has a person page" must use `isProvisional` now: every
   person entity has a `personId`.

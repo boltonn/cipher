@@ -3,7 +3,7 @@
 The HNSW graph indexes `binary_quantize(embedding)::bit(n)` (one bit per dimension, 32x smaller than
 the float vectors) and is searched by Hamming distance. A query takes `limit * oversample` candidates
 from it, then re-ranks only those by the exact distance on the stored float vectors. The oversample
-per embedding kind is `DATASTORE__VECTORS__*` (`cipher.datastores.vector_search`).
+per embedding kind is in `cipher.datastores.vector_search`.
 """
 
 from collections.abc import Sequence

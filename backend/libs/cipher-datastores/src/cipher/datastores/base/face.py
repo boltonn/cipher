@@ -10,6 +10,7 @@ from cipher.schemas._base.common import UriResponse
 from cipher.schemas.identity.face import (
     BaseFaceSearchParameters,
     Face,
+    FaceAssignmentMethod,
     FaceIdKnnSearchRequest,
     FacePublic,
     FaceSimilaritySearchRequest,
@@ -23,15 +24,18 @@ def face_public(
     face: Face,
     *,
     uri: str,
-    is_verified: bool | None,
     person_name: str | None,
     candidate_person_id: str | None,
     candidate_person_name: str | None,
 ) -> FacePublic:
-    """A face as listed: its image's uri, the assigned person's name and its best pending candidate."""
+    """A face as listed: its image's uri, the assigned person's name and its best pending candidate.
+
+    Verified means an analyst put the face on its person (assigned it or confirmed a match); a person
+    the machine assigned or proposed is only matched, whether or not the person is verified.
+    """
     if face.date_rejected:
         status = FaceStatus.REJECTED
-    elif face.person_id and is_verified:
+    elif face.person_id and face.assignment_method == FaceAssignmentMethod.MANUAL:
         status = FaceStatus.VERIFIED
     elif face.person_id or candidate_person_id:
         status = FaceStatus.MATCHED

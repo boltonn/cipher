@@ -1,13 +1,16 @@
 """Pure-logic tests for the free-text selector pass (no DB, no models)."""
 
+from typing import cast
+
+from cipher.datastores.postgres.repositories import PostgresEntityRepository
 from cipher.orchestration.extract_selectors import _context_snippet, _span_to_mention
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntityType, SelectorSubtype, SelectorType
 from cipher.schemas.graph.spans import SelectorSpan
 
 
-def _span(**kw):
-    base = dict(
+def _span(**kw) -> SelectorSpan:
+    base = SelectorSpan(
         selector_type=SelectorType.PHONE,
         raw_value="+1 415 555 2671",
         normalized_value="+14155552671",
@@ -15,8 +18,7 @@ def _span(**kw):
         end_offset=25,
         confidence=0.72,
     )
-    base.update(kw)
-    return SelectorSpan(**base)
+    return base.model_copy(update=kw)
 
 
 def test_context_snippet_windows_and_collapses_newlines():
@@ -30,7 +32,7 @@ def test_context_snippet_windows_and_collapses_newlines():
 def test_span_to_mention_carries_offsets_and_confidence():
     """Span to mention carries offsets and confidence."""
     content = "x" * 100
-    m = _span_to_mention(_span(), dataset_id="d", file_id="f", extracted_id="x", content=content, entity_id="sel1")
+    m = _span_to_mention(_span(), dataset_ids=["d"], extracted_id="x", content=content, entity_id="sel1")
     assert m.entity_id == "sel1"
     assert m.mentioned_type is MentionedType.EXTRACTED_TEXT
     assert m.entity_type is EntityType.SELECTOR
@@ -50,8 +52,7 @@ def test_span_to_mention_preserves_subtype():
             raw_value="bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
             normalized_value="bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
         ),
-        dataset_id="d",
-        file_id="f",
+        dataset_ids=["d"],
         extracted_id="x",
         content="y" * 200,
         entity_id="sel2",
@@ -61,7 +62,7 @@ def test_span_to_mention_preserves_subtype():
 
 def test_span_to_mention_unresolved_when_no_entity():
     """Span to mention unresolved when no entity."""
-    m = _span_to_mention(_span(), dataset_id="d", file_id="f", extracted_id="x", content="z" * 100)
+    m = _span_to_mention(_span(), dataset_ids=["d"], extracted_id="x", content="z" * 100)
     assert m.entity_id is None
 
 
@@ -70,27 +71,17 @@ class _FakeEntities:
         return type("E", (), {"id": f"sel:{kw['normalized_value']}"})(), True
 
 
-class _FakeMentions:
-    async def add_mentions_batch(self, mentions):
-        self.written = mentions
-        return len(mentions)
-
-
 async def _run_text_pass(content: str, skip_offsets=None):
     from cipher.orchestration.extract_selectors import _extract_text_selectors
 
-    extracted = type("X", (), {"id": "x", "content": content, "metadata": None})()
-    mentions = _FakeMentions()
-    await _extract_text_selectors(
+    extracted = type("X", (), {"id": "x", "content": content, "metadata": None, "dataset_ids": ["d"]})()
+    return await _extract_text_selectors(
         dataset_id="d",
-        file_id="f",
         extracted=extracted,
-        entity_repo=_FakeEntities(),
-        mention_repo=mentions,
+        entity_repo=cast(PostgresEntityRepository, _FakeEntities()),
         selector_cache={},
         skip_offsets=skip_offsets,
     )
-    return getattr(mentions, "written", [])
 
 
 async def test_every_repeat_of_an_address_is_kept():

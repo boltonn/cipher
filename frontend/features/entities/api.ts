@@ -28,6 +28,7 @@ import type {
   NameGroupKey,
   Ontology,
   PaginatedEntitiesResponse,
+  RestrictedEvidence,
   PaginatedEntityMatchesResponse,
   PaginatedEntityMatchGroupsResponse,
   PaginatedEntitySourceFilesResponse,
@@ -418,6 +419,10 @@ export const entitiesService = {
   getEntityAttributes: (entityId: string) =>
     apiClient.get<EntityAttributeValues[]>(`${entitiesBaseURL}/${entityId}/attributes`).then((res) => res.data),
 
+  // Evidence held only by datasets the reader can't see: counts and the discoverable datasets granting it.
+  getRestrictedEvidence: (entityId: string) =>
+    apiClient.get<RestrictedEvidence[]>(`${entitiesBaseURL}/${entityId}/restricted-evidence`).then((res) => res.data),
+
   // Merge proposals filed against one entity (empty unless it's a provisional stub).
   getEntityMergeCandidates: (entityId: string) =>
     apiClient.get<EntityMatch[]>(`${entitiesBaseURL}/${entityId}/merge-candidates`).then((res) => res.data),
@@ -502,6 +507,8 @@ export const mentionsService = {
     normalizedValue: string;
     /** leave out files naming exactly one full name (decided per person instead) */
     unclaimed?: boolean;
+    /** only the files where this person is the one named in full */
+    namedEntityId?: string;
     limit?: number;
     page?: number;
   }) =>

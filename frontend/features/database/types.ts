@@ -1,5 +1,5 @@
 /** How a table's rows are attributed to a dataset. */
-export type TableScope = "dataset" | "file" | "shared";
+export type TableScope = "datasets" | "dataset" | "file" | "shared";
 
 export interface TableMetrics {
   name: string;

@@ -34,6 +34,7 @@ from cipher.schemas.graph.entity_match import (
     PaginatedEntityMatchesResponse,
     PaginatedEntityMatchGroupsResponse,
 )
+from cipher.schemas.graph.resolution_feature import ResolutionFeature
 from elasticsearch import AsyncElasticsearch
 
 ENTITY_MATCHES = IndexSpec(
@@ -71,7 +72,7 @@ WHERE status = 'PENDING' AND provisional_entity_id = ANY(:ids) GROUP BY 1
 async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
     rows = (await session.execute(text(_ROWS), {"ids": ids})).mappings().all()
     targets = list({row["entity_id"] for row in rows})
-    pending = dict((await session.execute(text(_PENDING_MERGES), {"ids": targets})).all())
+    pending = {key: value for key, value in await session.execute(text(_PENDING_MERGES), {"ids": targets})}
     docs = []
     for row in rows:
         match = EntityMatch.model_validate({k: v for k, v in row.items() if k not in ("entity_name",)})
@@ -146,17 +147,12 @@ async def merge_suggestions(client: AsyncElasticsearch, entity_ids: list[str]) -
     for source in sources:
         features = sorted(
             (
-                f
+                ResolutionFeature.model_validate(f)
                 for f in (source.get("explanation") or {}).get("features", [])
-                if (f.get("contribution") or 0) > 0 or f.get("detail")
+                if f.get("level") not in ("none", "conflict") and ((f.get("contribution") or 0) > 0 or f.get("detail"))
             ),
-            key=lambda f: -(f.get("contribution") or 0),
+            key=lambda f: -f.contribution,
         )
-        reasons = [
-            f.get("detail") or f["name"].replace("_", " ")
-            for f in features
-            if f.get("level") not in ("none", "conflict")
-        ]
         out.setdefault(source["provisional_entity_id"], []).append(
             MergeSuggestion(
                 match_id=source["id"],
@@ -165,7 +161,7 @@ async def merge_suggestions(client: AsyncElasticsearch, entity_ids: list[str]) -
                 entity_type=source["search"]["entity_type"],
                 entity_is_provisional=not source["search"]["entity_is_canonical"],
                 similarity_score=source["similarity_score"],
-                reasons=reasons[:3],
+                features=features[:3],
             )
         )
     return out
@@ -364,7 +360,7 @@ class ElasticsearchEntityMatchRepository(EntityMatchRepository):
                     "terms": {"field": "normalized_value", "size": len(names)},
                     "aggs": {
                         "surface": {"terms": {"field": "surface_text.keyword", "size": 1}},
-                        "files": {"cardinality": {"field": "file_id", "precision_threshold": 40000}},
+                        "files": {"cardinality": {"field": "search.source", "precision_threshold": 40000}},
                     },
                 }
             },

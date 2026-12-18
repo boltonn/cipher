@@ -274,7 +274,7 @@ export interface Entity {
   /** Every dataset or deck it belongs to: a member of any one can see it. */
   datasetIds: string[];
   entityType: EntityType;
-  displayName: string;
+  displayName: string | null;
   displayNameNormalized: string;
   /** Curated alternate names -- not every name resolved to the entity (see ResolvedName). */
   aliases: string[];
@@ -316,8 +316,8 @@ export interface MergeSuggestion {
   entityType: EntityType;
   entityIsProvisional: boolean;
   similarityScore: number;
-  /** what agrees, strongest first ("same name", …) */
-  reasons: string[];
+  /** the signals that agree, strongest first */
+  features: ResolutionFeature[];
 }
 
 export interface EntityBreakdownItem {
@@ -336,7 +336,7 @@ export interface EntityBreakdown {
 export interface EntitySummary {
   id: string;
   entityType: EntityType;
-  displayName: string;
+  displayName: string | null;
   isVerified: boolean;
 }
 
@@ -412,12 +412,15 @@ export interface EntityDetail {
 
 export interface Mention {
   id: string;
-  datasetId: string;
+  /** Datasets holding the record it was found in: the text's (a text span) or its file's. */
+  datasetIds: string[];
   entityId?: string | null;
   mentionedType: MentionedType;
   /** derived evidence class, sent by the API */
   provenance: MentionProvenance;
+  /** The text id of a text span; else the image / contact / file record. */
   mentionedId: string;
+  /** The copy, for a copy-level mention (email header, contact); null for a text span. */
   fileId?: string | null;
   surfaceText: string;
   entityType?: EntityType | null;
@@ -530,6 +533,8 @@ export interface ResolutionFeature {
   weight: number;
   contribution: number;
   detail?: string | null;
+  /** files that show the evidence (first few) */
+  fileIds?: string[];
 }
 
 export interface ResolutionExplanation {
@@ -671,7 +676,7 @@ export interface ResolvedName {
 /** An entity a selector is linked to by `hasSelector`, and how (`manual`, `selectorInference`, ...). */
 export interface SelectorOwner {
   entityId: string;
-  displayName: string;
+  displayName: string | null;
   source: string;
 }
 
@@ -695,8 +700,8 @@ export interface SelectorLinkPayload {
   regionHint?: string | null;
 }
 
+/** A text span's datasets come from its text (`mentionedId`); a copy-level mention's from its file. */
 export interface MentionCreatePayload {
-  datasetId: string;
   entityId?: string | null;
   mentionedType: MentionedType;
   mentionedId: string;
@@ -760,6 +765,18 @@ export interface UnresolvedNameGroup {
   suggestedType?: EntityType | null;
   /** Pending resolutions: entities the resolver proposes this name group is, best first. */
   resolutions: EntityMatch[];
+  /** Entities only in other datasets you can see with this exact full name: possibly the same, never linked automatically. */
+  elsewhere?: NameElsewhere[];
+}
+
+/** An entity in another dataset with the same full name as an unresolved name (backend `NameElsewhere`). */
+export interface NameElsewhere {
+  entityId: string;
+  displayName: string;
+  entityType: EntityType;
+  isVerified: boolean;
+  /** Its datasets you can see. */
+  datasetNames: string[];
 }
 
 export interface ResolveNameGroupPayload {
@@ -873,4 +890,16 @@ export interface EntityAttributeValues {
   isOneValue: boolean;
   /** A one-value attribute with more than one value in the data and none stored (a stored value settles it). */
   isConflicting: boolean;
+}
+
+/** Evidence about an entity that can sit in content the reader can't see (backend `RestrictedEvidenceKind`). */
+export type RestrictedEvidenceKind = "mention" | "face" | "identityDocument";
+
+/** How much evidence of one kind the reader can't see, and the discoverable datasets that would grant it. */
+export interface RestrictedEvidence {
+  kind: RestrictedEvidenceKind;
+  count: number;
+  datasets: { id: string; name: string }[];
+  /** Datasets holding it that aren't discoverable (named only as "a dataset you can't see"). */
+  hiddenDatasetCount: number;
 }

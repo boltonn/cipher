@@ -270,9 +270,9 @@ async def people(
         kept.append((edge, person, unit, role, is_member))
     activity: dict[str, tuple[int, int]] = {}
     for person_id in sorted({person["id"] for _, person, _, _, _ in kept}):
-        query = bool_query(filters=[{"term": {"entity_id": person_id}}, *terms("dataset_id", request.dataset_ids)])
+        query = bool_query(filters=[{"term": {"entity_id": person_id}}, *terms("dataset_ids", request.dataset_ids)])
         count = (await client.count(index=mentions, query=query))["count"]
-        activity[person_id] = (count, await distinct_count(client, mentions, query=query, field_name="file_id"))
+        activity[person_id] = (count, await distinct_count(client, mentions, query=query, field_name="search.source"))
 
     def sort_value(row: tuple):  # noqa: ANN202
         edge, person, unit, role, _ = row

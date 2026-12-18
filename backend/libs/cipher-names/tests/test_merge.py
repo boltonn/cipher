@@ -57,3 +57,9 @@ def test_same_person_on_one_address():
     assert not same_person("Priya Wexley", "Greg Wexley")
     assert not same_person("Theodore Wexley", "Greg Wexley")
     assert not same_person("Greg", "Greg Wexley")
+
+
+def test_given_name_prefix_is_never_merged_without_a_period_or_on_one_address():
+    assert merge_rule("Theo Wexley", "Theodore Wexley", is_person=True, evidence=True) is None
+    assert merge_rule("Theod. Wexley", "Theodore Wexley", is_person=True, evidence=True) is not None
+    assert not same_person("Theo Wexley", "Theodore Wexley")

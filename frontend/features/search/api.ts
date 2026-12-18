@@ -3,6 +3,7 @@ import { apiClient } from "@/lib/api-client";
 import type {
   ChunkTextSearchRequest,
   FileSearchResultRaw,
+  FiletypeFacet,
   GroupedFileResult,
   PaginatedFileSearchResponse,
   SearchChunk,
@@ -14,9 +15,10 @@ import type {
 export function toSearchChunk(raw: SearchChunkRaw): SearchChunk {
   return {
     id: raw.id,
+    textId: raw.textId,
     fileId: raw.fileId,
     filetypeGroup: raw.filetypeGroup,
-    displayName: raw.filetypeGroup === "document" ? raw.filename : (raw.title ?? "(no subject)"),
+    displayName: raw.filetypeGroup === "email" ? (raw.title ?? "(no subject)") : raw.filename,
     isSummary: raw.isSummary ?? false,
     language: raw.language ?? null,
     chunkIndex: raw.chunkIndex,
@@ -28,14 +30,15 @@ export function toSearchChunk(raw: SearchChunkRaw): SearchChunk {
     dateCreated: raw.dateCreated,
     highlights: raw.highlights ?? [],
     mentionSpans: raw.mentionSpans ?? [],
-    pageNumber: raw.filetypeGroup === "document" ? raw.pageNumber : undefined,
-    headingPath: raw.filetypeGroup === "document" ? raw.headingPath : undefined,
+    pageNumber: raw.filetypeGroup === "email" ? undefined : raw.pageNumber,
+    headingPath: raw.filetypeGroup === "email" ? undefined : raw.headingPath,
   };
 }
 
 export function toGroupedFileResult(raw: FileSearchResultRaw): GroupedFileResult {
   const chunks = raw.chunks.map(toSearchChunk);
   const topChunk = chunks.find((c) => c.id === raw.topChunkId) ?? chunks[0];
+  const topRaw = raw.chunks.find((c) => c.id === raw.topChunkId) ?? raw.chunks[0];
   return {
     fileId: raw.fileId,
     displayName: topChunk.displayName,
@@ -44,6 +47,8 @@ export function toGroupedFileResult(raw: FileSearchResultRaw): GroupedFileResult
     topScore: raw.topScore,
     topChunkId: raw.topChunkId,
     matchCount: raw.matchCount,
+    copyCount: topRaw?.copyCount ?? 1,
+    datasetCount: topRaw?.datasetCount ?? 1,
     tags: raw.tags ?? [],
     sourceTags: raw.sourceTags ?? [],
     messageStates: raw.messageStates ?? [],
@@ -64,6 +69,11 @@ export const searchService = {
   // GET /search/source-facets -- tags and message states that came with the data, with file counts
   sourceFacets: (datasetIds?: string[]): Promise<SourceFacets> =>
     apiClient.get<SourceFacets>(`${searchBaseURL}/source-facets`, { params: { datasetIds } }).then((res) => res.data),
+
+  filetypeFacets: (datasetIds?: string[], attachments = false): Promise<FiletypeFacet[]> =>
+    apiClient
+      .get<FiletypeFacet[]>(`${searchBaseURL}/filetype-facets`, { params: { datasetIds, attachments } })
+      .then((res) => res.data),
 
   languageFacets: (datasetIds?: string[]): Promise<SourceValueCount[]> =>
     apiClient

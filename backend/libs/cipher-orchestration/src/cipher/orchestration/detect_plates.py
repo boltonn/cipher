@@ -63,7 +63,7 @@ async def _already_read(session: "AsyncSession", *, dataset_id: str, image_id: s
         await session.scalar(
             select(
                 exists().where(
-                    MentionTable.dataset_id == dataset_id,
+                    MentionTable.dataset_ids.contains([dataset_id]),
                     MentionTable.mentioned_id == image_id,
                     MentionTable.extractor == EXTRACTOR,
                 )
@@ -148,7 +148,7 @@ async def detect_plates(
                             suggested += 1
                         new_mentions.append(
                             MentionCreate(
-                                dataset_id=resource["dataset_id"],
+                                dataset_ids=[resource["dataset_id"]],
                                 entity_id=entity_id,
                                 mentioned_type=MentionedType.IMAGE,
                                 mentioned_id=image.id,

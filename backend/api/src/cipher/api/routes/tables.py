@@ -126,6 +126,8 @@ async def verify_mapping(id: str, access: DatasetAccessDep, datastore: TableMapp
     """Mark the mapping verified by you and queue its files for `cipher emit-tables` (replacing earlier output)."""
     await _accessible(datastore, id, access)
     record = await datastore.set_verified(id, user_id=access.user.id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Table mapping not found: {id}")
     await requeue_mapping_files(datastore.session, record)
     await datastore.session.commit()
     return await datastore.detail(id)

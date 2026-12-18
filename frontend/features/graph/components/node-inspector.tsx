@@ -26,6 +26,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { humanize } from "@/lib/utils";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /** Shared shell: the inspectors dock to the right of the canvas, so they never cover nodes. */
 export const INSPECTOR_SHELL = "flex w-72 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card";
@@ -120,7 +121,9 @@ export function NodeInspector({
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
           <div className="space-y-2">
             <div className="flex items-start gap-2">
-              <h2 className="flex-1 text-sm font-bold leading-snug text-foreground">{entity.displayName}</h2>
+              <h2 className="flex-1 text-sm font-bold leading-snug text-foreground">
+                {entityLabel(entity.displayName)}
+              </h2>
               {entity.isVerified && <BadgeCheck size={14} className="mt-0.5 shrink-0 text-primary" />}
             </div>
             <EntityTypeBadge type={entity.entityType} detail={selectorType} />

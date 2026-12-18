@@ -22,6 +22,7 @@ import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface EditEntityDialogProps {
   entity: Entity;
@@ -57,7 +58,7 @@ function EditEntityForm({
   detail?: EntityDetail | null;
   onDone: () => void;
 }) {
-  const [displayName, setDisplayName] = useState(entity.displayName);
+  const [displayName, setDisplayName] = useState(entity.displayName ?? "");
   const [tags, setTags] = useState<string[]>(entity.tags ?? []);
   const [notes, setNotes] = useState(entity.notes ?? "");
   const [isVerified, setIsVerified] = useState(entity.isVerified);
@@ -70,7 +71,7 @@ function EditEntityForm({
   const parent =
     parentChoice === undefined
       ? currentParent
-        ? { id: currentParent.id, name: currentParent.displayName }
+        ? { id: currentParent.id, name: entityLabel(currentParent.displayName) }
         : null
       : parentChoice;
   const addSubUnits = useAddSubUnits();
@@ -97,7 +98,7 @@ function EditEntityForm({
 
   const handleSubmit = async () => {
     await updateEntity.mutateAsync({
-      displayName: displayName.trim() || entity.displayName,
+      displayName: displayName.trim() || entity.displayName || undefined,
       tags,
       notes: notes.trim() || undefined,
       isVerified,

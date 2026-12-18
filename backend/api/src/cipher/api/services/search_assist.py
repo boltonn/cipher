@@ -16,7 +16,7 @@ from pydantic_ai.settings import ModelSettings
 
 from cipher.api.agent import build_model, resolve_llm_settings
 from cipher.api.services.global_search import plan_query, read_query_filters
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.datastores.base.entity import EntityRepository
 from cipher.datastores.base.mention import MentionRepository
 from cipher.names import (
@@ -28,7 +28,7 @@ from cipher.names import (
     fold,
     is_role_address,
 )
-from cipher.schemas.content.results import FileSearchResult
+from cipher.schemas.content.results import FileSearchResult, ScoredTextChunk
 from cipher.schemas.graph.entity import EntitySearchResult
 from cipher.schemas.graph.ontology import EntityType
 from cipher.schemas.ingestion.dataset_profile import DatasetProfile
@@ -43,8 +43,6 @@ from cipher.schemas.interaction.global_search import (
 )
 from cipher.schemas.interaction.llm import LLMProvider
 from cipher.schemas.interaction.search_record import SearchFilters, SearchRecord, SearchRequest
-
-settings = Settings()
 
 PASSAGES = 8
 PASSAGE_CHARS = 900
@@ -128,7 +126,7 @@ async def _run[T](agent: Agent[None, T], prompt: str, output_type: type[T]) -> t
     return result.output, f"{llm.provider}:{llm.model}"
 
 
-def _passages(results: list[FileSearchResult]) -> list[tuple[FileSearchResult, object]]:
+def _passages(results: list[FileSearchResult]) -> list[tuple[FileSearchResult, ScoredTextChunk]]:
     """The best chunk of each top file, best first."""
     passages = []
     for result in results[:PASSAGES]:

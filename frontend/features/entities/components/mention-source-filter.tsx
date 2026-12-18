@@ -1,30 +1,10 @@
 "use client";
 
-import { FilterGroup, type FilterOption } from "@/components/filter-group";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { FilterChoice, type FilterOption, FilterPill } from "@/components/filter-group";
+import { DropdownMenuCheckboxItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { SOURCE_ORIGIN } from "@/features/search/components/source-filter";
 import { useSourceFacets } from "@/features/search/hooks/use-source-facets";
-import {
-  Calendar,
-  ChevronDown,
-  Contact,
-  FileText,
-  IdCard,
-  Layers,
-  Mail,
-  Megaphone,
-  Signature,
-  Table2,
-  UserPen,
-} from "lucide-react";
+import { Calendar, Contact, FileText, IdCard, Layers, Mail, Megaphone, Signature, Table2, UserPen } from "lucide-react";
 
 /**
  * The mail client's non-personal inbox categories (Gmail tabs). Always sent whole (matches the backend's
@@ -62,7 +42,7 @@ export function sourceExtractors(value: MentionSource): string[] | undefined {
 }
 
 /**
- * "Source [Email headers ▾]": only names with at least one mention from that kind of source. The same menu
+ * "Source: Email headers": only names with at least one mention from that kind of source. The same menu
  * holds "Include promotional mail" (off by default): items whose only evidence is mail the client itself
  * filed under promotions, updates, social or forums drop out. That choice shows only when the datasets carry
  * those labels.
@@ -86,48 +66,35 @@ export function MentionSourceFilter({
   const current = SOURCES.find((source) => source.value === value) ?? SOURCES[0];
 
   return (
-    <FilterGroup label="Source">
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          aria-label="Source"
-          className="flex h-7 items-center gap-1.5 rounded-[min(var(--radius-md),10px)] border border-input px-2 text-xs font-medium outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          {current.Icon && <current.Icon size={12} className="shrink-0" />}
-          {current.label}
-          {present.length > 0 && includePromotional && <span className="text-muted-foreground">+ promotional</span>}
-          <ChevronDown size={14} className="shrink-0 opacity-50" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent className="w-60">
-          <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChange(next as MentionSource)}>
-            {SOURCES.map((source) => (
-              <DropdownMenuRadioItem key={source.value} value={source.value} className="text-xs">
-                {source.Icon && <source.Icon size={12} />}
-                {source.label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          {present.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuCheckboxItem
-                checked={includePromotional}
-                onCheckedChange={(checked) => onExcludeSourceTagsChange(checked ? undefined : HIDEABLE_SOURCE_TAGS)}
-                onSelect={(event) => event.preventDefault()}
-                className="items-start text-xs"
-                title={SOURCE_ORIGIN}
-              >
-                <Megaphone size={12} className="mt-0.5" />
-                <span>
-                  Include promotional mail
-                  <span className="block text-[11px] text-muted-foreground">
-                    Names seen only in mail filed under {present.join(", ")}
-                  </span>
-                </span>
-              </DropdownMenuCheckboxItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </FilterGroup>
+    <FilterPill
+      label="Source"
+      icon={current.Icon}
+      summary={value === "any" ? undefined : current.label}
+      onClear={() => onChange("any")}
+      menu
+      contentClassName="w-60"
+    >
+      <FilterChoice value={value} options={SOURCES} onChange={onChange} />
+      {present.length > 0 && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuCheckboxItem
+            checked={includePromotional}
+            onCheckedChange={(checked) => onExcludeSourceTagsChange(checked ? undefined : HIDEABLE_SOURCE_TAGS)}
+            onSelect={(event) => event.preventDefault()}
+            className="items-start text-xs"
+            title={SOURCE_ORIGIN}
+          >
+            <Megaphone size={12} className="mt-0.5" />
+            <span>
+              Include promotional mail
+              <span className="block text-[11px] text-muted-foreground">
+                Names seen only in mail filed under {present.join(", ")}
+              </span>
+            </span>
+          </DropdownMenuCheckboxItem>
+        </>
+      )}
+    </FilterPill>
   );
 }

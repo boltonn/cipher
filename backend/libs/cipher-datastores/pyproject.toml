@@ -9,6 +9,7 @@ dependencies = [
     "cipher-names",
     "cipher-schemas",
     "pydantic-settings",
+    "tqdm",
 ]
 
 [project.optional-dependencies]

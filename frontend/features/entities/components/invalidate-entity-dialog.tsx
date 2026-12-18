@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { Ban, Loader2, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 type Outcome = "discard" | "unlink";
 
@@ -63,7 +64,7 @@ export function InvalidateEntityDialog({ entity, open, onOpenChange, onDone }: I
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
-            Mark “{entity.displayName}” invalid?
+            Mark “{entityLabel(entity.displayName)}” invalid?
             <EntityTypeBadge type={entity.entityType} detail={entity.selectorType} subtype={entity.selectorSubtype} />
           </DialogTitle>
           <DialogDescription>

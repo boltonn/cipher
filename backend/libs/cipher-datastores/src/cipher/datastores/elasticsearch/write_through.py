@@ -10,7 +10,7 @@ the next `cipher sync-search`, which reconciles whenever an index holds more doc
 
 from collections.abc import Sequence
 
-from sqlalchemy import Delete, Insert, Update, event, select
+from sqlalchemy import Delete, Insert, TableClause, Update, event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session
 
@@ -44,6 +44,8 @@ def track_changes(session: AsyncSession) -> None:
         if not isinstance(statement, Insert | Update | Delete):
             return
         table = statement.table
+        if not isinstance(table, TableClause):
+            return
         state.session.info[_CHANGED].add(table.name)
         if isinstance(statement, Delete) and "id" in table.c and statement.whereclause is not None:
             ids = state.session.execute(select(table.c.id).where(statement.whereclause)).scalars()

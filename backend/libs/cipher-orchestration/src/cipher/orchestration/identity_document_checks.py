@@ -57,7 +57,7 @@ def _field_checks(zone: MrzResult, fields: IdentityDocumentFields) -> dict[Docum
         if not value or check is None:
             continue
         if name in stated and _plain(value if isinstance(value, str) else value.isoformat()) == _plain(stated[name]):
-            out[DocumentFieldName(name)] = check
+            out[DocumentFieldName(name)] = MrzCheck(**check.model_dump())
             continue
         computed = field_check_digit(name, str(value))
         is_valid = computed is not None and (check.digit == computed or (check.digit == "<" and computed == "0"))

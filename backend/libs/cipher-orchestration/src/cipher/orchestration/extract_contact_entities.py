@@ -111,7 +111,7 @@ def _name_mention(
     *, dataset_id: str, contact_id: str, file_id: str | None, name: str, entity_type: EntityType
 ) -> MentionCreate:
     return MentionCreate(
-        dataset_id=dataset_id,
+        dataset_ids=[dataset_id],
         entity_id=None,
         mentioned_type=MentionedType.STRUCTURED_FIELD,
         mentioned_id=contact_id,
@@ -181,7 +181,7 @@ async def extract_contact_entities_workflow(session: "AsyncSession", dataset_id:
             await mention_repo.add_mentions_batch(
                 [
                     MentionCreate(
-                        dataset_id=dataset_id,
+                        dataset_ids=[dataset_id],
                         entity_id=entity.id,
                         mentioned_type=MentionedType.STRUCTURED_FIELD,
                         mentioned_id=row.id,
@@ -217,7 +217,7 @@ async def extract_contact_entities_workflow(session: "AsyncSession", dataset_id:
                 await rel_repo.add_batch(
                     [
                         MentionRelationshipCreate(
-                            dataset_id=dataset_id,
+                            dataset_ids=[dataset_id],
                             src_mention_id=person[0].id,
                             dst_mention_id=org[0].id,
                             relationship_type=RelationshipType.MEMBER_OF,

@@ -1,6 +1,22 @@
 import numpy as np
-from sqlalchemy import Float, and_, asc, delete, desc, exists, func, literal, or_, select, tablesample, text
-from sqlalchemy.dialects.postgresql import array, insert as pg_insert
+from sqlalchemy import (
+    Float,
+    Text,
+    and_,
+    asc,
+    cast,
+    delete,
+    desc,
+    distinct,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    tablesample,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, array, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -10,7 +26,7 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION, ImageTable
 from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.datastores.postgres.vectors import nearest
-from cipher.datastores.vector_search import vector_search
+from cipher.datastores.vector_search import IMAGE_OVERSAMPLE, WINDOW
 from cipher.schemas._base.common import ModelTagType, SortOrder, UriResponse
 from cipher.schemas.content.image import (
     BaseImageSearchParameters,
@@ -45,6 +61,7 @@ def _upsert_set(excluded) -> dict:
         "gps_latitude": excluded.gps_latitude,
         "gps_longitude": excluded.gps_longitude,
         "gps_altitude": excluded.gps_altitude,
+        "dataset_ids": excluded.dataset_ids,
     }
 
 
@@ -89,26 +106,38 @@ def _tag_filters(request: BaseImageSearchParameters) -> list:
     return filters
 
 
-def _file_scoped_expr(datasets: list[str] | None, filetypes: list[str] | None):
-    """Build an "image belongs to at least one file matching these file-level filters".
+def _scope_filters(datasets: list[str] | None, filetypes: list[str] | None) -> list:
+    """An image in any of `datasets` (checked on the row) and held by a file of one of `filetypes`.
 
-    `datasets`/`filetypes` are file attributes, so instead of joining `file` (which
-    fans a row out per file that shares the image's sha256) the search matches on
-    an EXISTS against `file` -- keeping one row per distinct image.
+    `filetype` is a file attribute, so it matches through an EXISTS against `file` rather than a join
+    that would fan a row out per file sharing the image's sha256.
     """
-    conditions = [FileTable.sha256 == ImageTable.id]
+    filters = []
     if datasets:
-        conditions.append(FileTable.dataset_id.in_(datasets))
+        filters.append(ImageTable.dataset_ids.overlap(cast(datasets, ARRAY(Text))))
     if filetypes:
-        conditions.append(FileTable.filetype.in_(filetypes))
-    return exists(select(literal(1)).select_from(FileTable).where(*conditions))
+        conditions = [FileTable.sha256 == ImageTable.id, FileTable.filetype.in_(filetypes)]
+        if datasets:
+            conditions.append(FileTable.dataset_id.in_(datasets))
+        filters.append(exists(select(literal(1)).select_from(FileTable).where(*conditions)))
+    return filters
+
+
+async def datasets_by_sha256(session: AsyncSession, sha256s: list[str]) -> dict[str, list[str]]:
+    """The datasets holding a file with each of these bytes, sorted (an image row's `dataset_ids`)."""
+    if not sha256s:
+        return {}
+    rows = await session.execute(
+        select(FileTable.sha256, func.array_agg(distinct(FileTable.dataset_id)))
+        .where(FileTable.sha256.in_(sha256s))
+        .group_by(FileTable.sha256)
+    )
+    return {sha256: sorted(ids) for sha256, ids in rows.tuples().all()}
 
 
 def _search_filters(request: BaseImageSearchParameters) -> list:
     """Filters shared by the browse and similarity searches."""
-    filters = []
-    if request.datasets or request.filetypes:
-        filters.append(_file_scoped_expr(request.datasets, request.filetypes))
+    filters = _scope_filters(request.datasets, request.filetypes)
     if request.date_from:
         filters.append(ImageTable.date_taken >= request.date_from)
     if request.date_to:
@@ -154,7 +183,7 @@ class PostgresImageRepository(ImageRepository):
 
     async def get_tags(self, datasets: list[str] | None = None) -> list[str]:
         """The tags images carry -- labelled either way or scored by a model -- in `datasets` (None: all), by name."""
-        scope = "AND EXISTS (SELECT 1 FROM file f WHERE f.sha256 = i.id AND f.dataset_id = ANY(:datasets))"
+        scope = "AND i.dataset_ids && cast(:datasets AS text[])"
         result = await self.session.execute(
             text(
                 "SELECT t.tag FROM image i, LATERAL ("
@@ -178,9 +207,10 @@ class PostgresImageRepository(ImageRepository):
         Returns the existing row if this sha256 (`image.id`) is already stored --
         `file_id` is only used to shape the response, not stored.
         """
+        datasets = await datasets_by_sha256(self.session, [image.id])
         stmt = (
             pg_insert(ImageTable)
-            .values(**image.model_dump())
+            .values(**image.model_dump(), dataset_ids=datasets.get(image.id, []))
             .on_conflict_do_nothing(index_elements=["id"])
             .returning(ImageTable)
         )
@@ -299,15 +329,15 @@ class PostgresImageRepository(ImageRepository):
     async def capture_months(self, *, datasets: list[str] | None) -> CaptureMonths:
         """Distinct images per month they were taken (EXIF), oldest first, and how many have no capture date."""
         month = func.to_char(ImageTable.date_taken, "YYYY-MM")
-        scoped = _file_scoped_expr(datasets, None)
+        scoped = _scope_filters(datasets, None)
         rows = await self.session.execute(
             select(month, func.count())
-            .where(scoped, ImageTable.date_taken.is_not(None))
+            .where(*scoped, ImageTable.date_taken.is_not(None))
             .group_by(month)
             .order_by(month)
         )
         undated = await self.session.execute(
-            select(func.count()).select_from(ImageTable).where(scoped, ImageTable.date_taken.is_(None))
+            select(func.count()).select_from(ImageTable).where(*scoped, ImageTable.date_taken.is_(None))
         )
         return CaptureMonths(
             months=[MonthCount(month=m, files=n) for m, n in rows.tuples()], undated=undated.scalar_one()
@@ -325,7 +355,8 @@ class PostgresImageRepository(ImageRepository):
 
         `file_id` is only used to shape the response, not stored.
         """
-        stmt = pg_insert(ImageTable).values(**image.model_dump())
+        datasets = await datasets_by_sha256(self.session, [image.id])
+        stmt = pg_insert(ImageTable).values(**image.model_dump(), dataset_ids=datasets.get(image.id, []))
         upsert_stmt = stmt.on_conflict_do_update(index_elements=["id"], set_=_upsert_set(stmt.excluded)).returning(
             ImageTable
         )
@@ -337,11 +368,12 @@ class PostgresImageRepository(ImageRepository):
         return Image.model_validate({**image_table.__dict__, "file_id": file_id})
 
     async def upsert_image_batch(self, images: list[ImageCreate]) -> None:
-        """Upsert a batch of image content rows."""
+        """Upsert a batch of image content rows, each with the datasets holding its bytes."""
         if not images:
             return
 
-        rows = [img.model_dump() for img in images]
+        datasets = await datasets_by_sha256(self.session, [img.id for img in images])
+        rows = [{**img.model_dump(), "dataset_ids": datasets.get(img.id, [])} for img in images]
 
         stmt = pg_insert(ImageTable).values(rows)
         upsert_stmt = stmt.on_conflict_do_update(index_elements=["id"], set_=_upsert_set(stmt.excluded))
@@ -447,7 +479,7 @@ class PostgresImageRepository(ImageRepository):
                 .limit(batch_size)
             )
             if dataset_id:
-                stmt = stmt.where(_file_scoped_expr([dataset_id], None))
+                stmt = stmt.where(*_scope_filters([dataset_id], None))
             rows = (await self.session.execute(stmt)).all()
             if not rows:
                 return
@@ -459,8 +491,8 @@ class PostgresImageRepository(ImageRepository):
 
         Results are keyed by sha256 (`ImageTable.id`) only -- content is
         deduplicated across files. `datasets`/`filetypes` are file attributes, so
-        they filter via an EXISTS against `file` (see `_file_scoped_expr`) rather
-        than a join that would fan a row out per file. The files an image belongs
+        they filter on the row's `dataset_ids` (filetypes via an EXISTS against `file`,
+        see `_scope_filters`) rather than a join that would fan a row out per file. The files an image belongs
         to are fetched separately via `get_files_for_image`.
         """
         filters = _search_filters(request)
@@ -503,12 +535,11 @@ class PostgresImageRepository(ImageRepository):
 
         Results are keyed by sha256 (`ImageTable.id`) only -- the embedding lives
         on the image, so file occurrences are irrelevant to ranking. File-level
-        filters go through an EXISTS against `file` (no join, no fan-out), which
-        also keeps pgvector's index usable. The search ranks the `DATASTORE__VECTORS__WINDOW` nearest
+        filters are on-row `dataset_ids` (filetypes via an EXISTS against `file`), which
+        also keeps pgvector's index usable. The search ranks the `WINDOW` (`vector_search.py`) nearest
         images (binary-quantized shortlist, re-ranked exactly; `postgres/vectors.py`), then applies
         `min_similarity` and the sort; the total counts matches within that window.
         """
-        settings = vector_search()
         distance_expr = ImageTable.embedding.max_inner_product(request.embedding)
         # Without this, HNSW stops after `ef_search` candidates and a selective
         # dataset/tag filter silently returns fewer rows than exist.
@@ -520,8 +551,8 @@ class PostgresImageRepository(ImageRepository):
             query=request.embedding,
             dims=IMAGE_EMBEDDING_DIMENSION,
             where=_search_filters(request),
-            limit=max(settings.window, request.page * request.limit),
-            oversample=settings.image_oversample,
+            limit=max(WINDOW, request.page * request.limit),
+            oversample=IMAGE_OVERSAMPLE,
         )
         filters = [ImageTable.id.in_(window)]
         if request.min_similarity is not None:

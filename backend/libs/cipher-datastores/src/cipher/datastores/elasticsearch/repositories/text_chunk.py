@@ -6,6 +6,7 @@ separate indices. A hit is validated back into `ScoredDocumentTextChunk` or
 `ScoredEmailTextChunk` by its `filetype_group` field.
 """
 
+import asyncio
 import re
 
 from elastic_transport import ObjectApiResponse
@@ -13,9 +14,9 @@ from loguru import logger
 from tqdm import tqdm
 
 from cipher.datastores.elasticsearch.mappings import AnalyzerName, build_text_chunk_mapping
-from cipher.datastores.elasticsearch.read_model import distinct_count
+from cipher.datastores.elasticsearch.read_model import bool_query, distinct_count, terms
 from cipher.datastores.elasticsearch.utils import PaginatedResponse, paginate
-from cipher.datastores.vector_search import vector_search
+from cipher.datastores.vector_search import RESCORE_OVERSAMPLE
 from cipher.schemas.content.document import ScoredDocumentTextChunk
 from cipher.schemas.content.email import ScoredEmailTextChunk
 from cipher.schemas.content.results import FileSearchResult, ScoredTextChunk
@@ -32,12 +33,7 @@ from elasticsearch import AsyncElasticsearch, NotFoundError
 DEFAULT_INDEX = "text_chunks"
 
 # Vectors are indexed/searchable for kNN but never worth paying to transfer
-# back out to a caller that already has the chunk -- every path that returns
-# chunks to an API response excludes it. `list_by_file_id` is the one
-# exception: `embed_text.py`'s cross-dataset duplicate-content dedup (the
-# fallback tier, once `attach_duplicate` finds no same-dataset match) reuses
-# another file's already-computed embeddings verbatim via that method, so it
-# needs the real vector, not an empty stand-in.
+# back out to a caller that already has the chunk.
 _EXCLUDE_EMBEDDING_SOURCE = {"excludes": ["embedding"]}
 
 # FileSearchResult / ScoredTextChunk now live in cipher-schemas
@@ -45,47 +41,38 @@ _EXCLUDE_EMBEDDING_SOURCE = {"excludes": ["embedding"]}
 # imported above and re-exported via __all__ for existing importers.
 _MODEL_BY_FILETYPE_GROUP: dict[str, type[ScoredTextChunk]] = {
     "document": ScoredDocumentTextChunk,
+    "image": ScoredDocumentTextChunk,
     "email": ScoredEmailTextChunk,
 }
 
-# Matching chunks are capped per file (via `collapse`'s `inner_hits`) so one
-# huge file that matches everywhere can't blow up a response -- generous
+# Matching chunks are capped per text (via `collapse`'s `inner_hits`) so one
+# huge text that matches everywhere can't blow up a response -- generous
 # enough that any real "step through the matches" UI never notices the cap.
 _MAX_MATCHES_PER_FILE = 50
 
 __all__ = ["ElasticsearchTextChunkRepository", "FileSearchResult", "ScoredTextChunk"]
 
 
-def _file_id_clause(file_id: str) -> dict:
-    """Match chunks belonging to `file_id`, whether stored under it directly or shared via `attach_duplicate`.
-
-    `duplicate_file_ids` always includes a chunk's own representative `file_id` for docs
-    written after that field existed, but older chunks (indexed before `duplicate_file_ids`
-    was added) have no such field at all -- falling back to a plain `file_id` match keeps
-    those working without requiring a backfill/re-embed.
-    """
-    return {
-        "bool": {
-            "should": [{"term": {"file_id": file_id}}, {"term": {"duplicate_file_ids": file_id}}],
-            "minimum_should_match": 1,
-        }
-    }
-
-
 def _build_chunk_filters(filters: ChunkFilters) -> list[dict]:
     clauses: list[dict] = []
+    """The filters on the chunk document itself; copy-level ones are pre-filters over every copy's labels.
+
+    A chunk is shared by every copy of its text, so `dataset_ids`, `filetype_groups`, `filetypes` and `tags`
+    hold every copy's values (that one copy holds all requested labels is checked by the caller).
+    """
     if filters.dataset_id is not None:
-        clauses.append({"term": {"dataset_id": filters.dataset_id}})
+        clauses.append({"term": {"dataset_ids": filters.dataset_id}})
     if filters.dataset_ids is not None:
-        clauses.append({"terms": {"dataset_id": filters.dataset_ids}})
-    if filters.file_id is not None:
-        clauses.append(_file_id_clause(filters.file_id))
+        clauses.append({"terms": {"dataset_ids": filters.dataset_ids}})
     if filters.tags:
         clauses.append({"terms": {"tags": filters.tags}})
-    if filters.filetype_group is not None:
-        clauses.append({"term": {"filetype_group": filters.filetype_group}})
-    if filters.filetype is not None:
-        clauses.append({"term": {"filetype": filters.filetype}})
+    if filters.filetype_groups or filters.filetypes:
+        clauses.append(
+            bool_query(
+                should=[*terms("filetype_groups", filters.filetype_groups), *terms("filetypes", filters.filetypes)],
+                minimum_should_match=1,
+            )
+        )
     if filters.languages:
         clauses.append({"terms": {"language": filters.languages}})
     # Every listed entity id must be present (AND); the type/subtype lists are OR.
@@ -129,7 +116,13 @@ def _bm25_text_query(query: str) -> dict:
 
 
 def _knn_clause(
-    embedding: list[float], k: int, num_candidates: int, min_similarity: float | None, filters: list[dict]
+    embedding: list[float],
+    k: int,
+    num_candidates: int,
+    min_similarity: float | None,
+    filters: list[dict],
+    *,
+    rescore_oversample: float = RESCORE_OVERSAMPLE,
 ) -> dict:
     """Size `k` to cover through the end of the requested page (`offset + limit`), not just `limit`.
 
@@ -142,7 +135,7 @@ def _knn_clause(
         "query_vector": embedding,
         "k": k,
         "num_candidates": max(num_candidates, k),
-        "rescore_vector": {"oversample": vector_search().rescore_oversample},
+        "rescore_vector": {"oversample": rescore_oversample},
     }
     if filters:
         knn["filter"] = {"bool": {"filter": filters}}
@@ -171,13 +164,16 @@ def _from_hit(hit: dict) -> ScoredTextChunk:
     source = hit["_source"]
     model = _MODEL_BY_FILETYPE_GROUP[source["filetype_group"]]
     score = hit.get("_score") or hit.get("_knn_score") or 1.0
-    return model(**{**source, "id": hit["_id"], "score": score, "highlights": _matched_terms(hit)})
+    return model.model_validate({**source, "id": hit["_id"], "score": score, "highlights": _matched_terms(hit)})
 
 
-# Distinct-file total for pagination, computed by the same query that
-# collapses the hits -- a caller needs "how many files matched", not "how
+# Distinct-text total for pagination, computed by the same query that
+# collapses the hits -- a caller needs "how many texts matched", not "how
 # many chunks matched" (`hits.total`), which `collapse` alone doesn't give.
-_FILE_COUNT_AGG = {"file_count": {"cardinality": {"field": "file_id"}}}
+RRF_K = 60
+"""Reciprocal-rank-fusion constant for hybrid search (the same as Postgres's `_RRF_K`)."""
+
+_FILE_COUNT_AGG = {"file_count": {"cardinality": {"field": "text_id"}}}
 
 
 def _collapse_clause(highlight: bool) -> dict:
@@ -194,11 +190,11 @@ def _collapse_clause(highlight: bool) -> dict:
     }
     if highlight:
         inner_hits["highlight"] = _HIGHLIGHT_CLAUSE
-    return {"field": "file_id", "inner_hits": inner_hits}
+    return {"field": "text_id", "inner_hits": inner_hits}
 
 
 def _file_result_from_hit(hit: dict) -> FileSearchResult:
-    """Build one file's `FileSearchResult` from its collapsed top-level hit.
+    """Build one text's `FileSearchResult` from its collapsed top-level hit (shown through its earliest copy).
 
     `collapse`'s representative doc (this hit) is the file's best match by
     construction (it's what the outer query sorts by), but `inner_hits`'
@@ -218,7 +214,7 @@ def _file_result_from_hit(hit: dict) -> FileSearchResult:
         chunks.append(top_chunk)
     chunks.sort(key=lambda c: c.chunk_index)
     return FileSearchResult(
-        file_id=top_chunk.file_id,
+        file_id=top_chunk.file_id or top_chunk.text_id,
         top_score=top_chunk.score,
         top_chunk_id=top_chunk.id,
         match_count=inner_hits["total"]["value"],
@@ -271,105 +267,19 @@ class ElasticsearchTextChunkRepository:
         except NotFoundError:
             return False
 
-    async def list_by_file_id(self, file_id: str, limit: int = 500) -> list[ScoredTextChunk]:
-        """List every chunk belonging to a file, in original document order.
-
-        Unlike the search methods, this is a plain lookup with no relevance
-        scoring -- used to reconstruct a file's full extracted text.
-        """
-        resp = await self.client.search(
-            index=self.index,
-            body={
-                "query": _file_id_clause(file_id),
-                "sort": [{"chunk_index": {"order": "asc"}}],
-                "size": limit,
-            },
-        )
-        return [_from_hit(hit) for hit in resp["hits"]["hits"]]
-
-    async def attach_duplicate(self, dataset_id: str, sha256: str, file_id: str) -> bool:
-        """Share another file's already-indexed chunks with `file_id` instead of storing a copy.
-
-        Only applies if one exists in this dataset with identical content (`sha256`).
-        Returns whether a match was found (and `file_id` attached to it). A dataset can
-        legitimately contain the same content at multiple paths -- this only shares
-        storage *within* one dataset, since a chunk's denormalized `dataset_id`/`tags`
-        would otherwise leak one dataset's file identity into another's search results.
-        """
-        resp = await self.client.update_by_query(
-            index=self.index,
-            body={
-                "query": {
-                    "bool": {
-                        "filter": [{"term": {"dataset_id": dataset_id}}, {"term": {"sha256": sha256}}],
-                    }
-                },
-                "script": {
-                    "lang": "painless",
-                    "source": (
-                        "if (!ctx._source.duplicate_file_ids.contains(params.file_id)) "
-                        "{ ctx._source.duplicate_file_ids.add(params.file_id); }"
-                    ),
-                    "params": {"file_id": file_id},
-                },
-            },
-            refresh=True,
-            ignore_unavailable=True,
-            conflicts="proceed",
-        )
-        return resp.get("updated", 0) > 0
-
-    async def delete_by_file_id(self, file_id: str) -> int:
-        """Remove a file's chunks -- e.g. before re-embedding it, or when the file is deleted.
-
-        If other files in the dataset share these exact chunks (`duplicate_file_ids`), the
-        docs survive with `file_id` just removed from the list -- reassigning the
-        representative `file_id` to a remaining duplicate if it was the one removed --
-        instead of deleting content those other files still need. Chunks indexed before
-        `duplicate_file_ids` existed have no such field at all; the script treats a missing
-        field the same as "no other file shares this" and deletes outright, matching the
-        original one-file-per-chunk behavior.
-
-        `conflicts="proceed"`: update_by_query otherwise aborts the whole
-        request on a version conflict (e.g. a doc concurrently deleted or
-        reindexed since the query snapshot) -- for a purge, a conflicted doc
-        is one that's already gone, so skipping it is the desired outcome.
-        """
-        resp = await self.client.update_by_query(
-            index=self.index,
-            body={
-                "query": _file_id_clause(file_id),
-                "script": {
-                    "lang": "painless",
-                    "source": (
-                        "if (ctx._source.duplicate_file_ids == null) { ctx.op = 'delete'; return; } "
-                        "ctx._source.duplicate_file_ids.removeIf(id -> id == params.file_id); "
-                        "if (ctx._source.duplicate_file_ids.isEmpty()) { ctx.op = 'delete'; } "
-                        "else if (ctx._source.file_id == params.file_id) "
-                        "{ ctx._source.file_id = ctx._source.duplicate_file_ids[0]; }"
-                    ),
-                    "params": {"file_id": file_id},
-                },
-            },
-            refresh=True,
-            ignore_unavailable=True,
-            conflicts="proceed",
-        )
-        return resp.get("deleted", 0) + resp.get("updated", 0)
-
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete every chunk belonging to a dataset (e.g. before deleting the dataset itself).
+        """Delete every chunk of a text the dataset holds, shared ones too (e.g. before a re-embed).
 
         `ignore_unavailable=True` so this is a no-op rather than an error
         when the index hasn't been created yet (a dataset with no
         documents/emails ever extracted/embedded). `conflicts="proceed"` for
-        the same reason as `delete_by_file_id` -- an aborted purge here left
+        a version conflict is a doc already gone -- an aborted purge here left
         reset-text half-done (chunks partially deleted, enrichments never
         cleared).
         """
         resp = await self.client.delete_by_query(
             index=self.index,
-            body={"query": {"term": {"dataset_id": dataset_id}}},
+            body={"query": {"term": {"dataset_ids": dataset_id}}},
             refresh=True,
             ignore_unavailable=True,
             conflicts="proceed",
@@ -430,7 +340,7 @@ class ElasticsearchTextChunkRepository:
 
         resp = await self.client.search(index=self.index, body=body)
         # `cardinality` estimates; a text match or browse can reach tens of thousands of files.
-        total = await distinct_count(self.client, self.index, query=body["query"], field_name="file_id")
+        total = await distinct_count(self.client, self.index, query=body["query"], field_name="text_id")
         return paginate(
             data=[_file_result_from_hit(hit) for hit in resp["hits"]["hits"]],
             total=total,
@@ -484,56 +394,48 @@ class ElasticsearchTextChunkRepository:
     async def search_hybrid(
         self, request: ChunkHybridSearchRequest, *, extra_filter: dict | None = None
     ) -> PaginatedResponse[FileSearchResult]:
-        """Hybrid RRF search combining BM25 text matching and kNN embedding similarity, grouped by file.
+        """Hybrid search grouped by text: BM25 and kNN run as two searches, fused here by reciprocal rank.
 
-        Uses the `retriever` RRF form rather than the older top-level `rank`
-        parameter -- `collapse` (needed for file-grouping) is only supported
-        alongside RRF via a `retriever` tree, not the legacy `rank.rrf` form.
-
-        Unlike plain kNN, the knn leg's `k` here is fixed at `num_candidates`
-        rather than growing with `offset + limit`: RRF fuses by each leg's
-        *rank position*, not raw score, so changing how many candidates the
-        knn leg contributes between page requests shifts which documents
-        cross the fusion window and reshuffles the combined ranking -- pages
-        stop being stable slices of one ranking and start overlapping. See
-        `search_text` for what `extra_filter` is for.
+        Elasticsearch's own `rrf` retriever needs a paid license, so the fusion is done client-side, as Postgres
+        does it in SQL: each text scores `1 / (RRF_K + rank)` per leg it appears in. Both legs rank a fixed
+        `num_candidates` texts (not `offset + limit`), so pages stay slices of one ranking. A text keeps the
+        BM25 leg's hit when it has one, for its highlights. See `search_text` for what `extra_filter` is for.
         """
         clauses = _build_chunk_filters(request.filters)
         if extra_filter:
             clauses.append(extra_filter)
+        window = request.num_candidates
         knn = _knn_clause(
             embedding=request.embedding,
-            k=request.num_candidates,
-            num_candidates=request.num_candidates,
+            k=window,
+            num_candidates=window,
             min_similarity=request.min_similarity,
             filters=clauses,
         )
-        body: dict = {
-            "from": request.offset,
-            "size": request.limit,
-            "retriever": {
-                "rrf": {
-                    "retrievers": [
-                        {
-                            "standard": {
-                                "query": {"bool": {"must": [_bm25_text_query(request.query)], "filter": clauses}}
-                            }
-                        },
-                        {"knn": knn},
-                    ],
-                    "rank_window_size": request.num_candidates,
-                    "rank_constant": 60,
-                }
-            },
-            "_source": _EXCLUDE_EMBEDDING_SOURCE,
-            "highlight": _HIGHLIGHT_CLAUSE,
-            "collapse": _collapse_clause(highlight=True),
-            "aggs": _FILE_COUNT_AGG,
-        }
-        resp = await self.client.search(index=self.index, body=body)
+        shared = {"size": window, "_source": _EXCLUDE_EMBEDDING_SOURCE, "collapse": _collapse_clause(highlight=True)}
+        text_leg, knn_leg = await asyncio.gather(
+            self.client.search(
+                index=self.index,
+                body={
+                    "query": {"bool": {"must": [_bm25_text_query(request.query)], "filter": clauses}},
+                    "highlight": _HIGHLIGHT_CLAUSE,
+                    **shared,
+                },
+            ),
+            self.client.search(index=self.index, body={"knn": knn, **shared}),
+        )
+        scores: dict[str, float] = {}
+        hits: dict[str, dict] = {}
+        for leg in (text_leg, knn_leg):
+            for rank, hit in enumerate(leg["hits"]["hits"], start=1):
+                text_id = hit["_source"]["text_id"]
+                scores[text_id] = scores.get(text_id, 0.0) + 1.0 / (RRF_K + rank)
+                hits.setdefault(text_id, hit)
+        ranked = sorted(scores, key=lambda text_id: (-scores[text_id], text_id))
+        page = ranked[request.offset : request.offset + request.limit]
         return paginate(
-            data=[_file_result_from_hit(hit) for hit in resp["hits"]["hits"]],
-            total=resp["aggregations"]["file_count"]["value"],
+            data=[_file_result_from_hit({**hits[text_id], "_score": scores[text_id]}) for text_id in page],
+            total=len(ranked),
             page=request.page,
             limit=request.limit,
         )

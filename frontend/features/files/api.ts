@@ -8,6 +8,7 @@ import type {
   FileText,
   NormalizedBox,
   PageBlock,
+  TextCopies,
   TextCorrectionRequest,
   TextCorrectionSummary,
 } from "@/features/files/types";
@@ -19,6 +20,11 @@ export const filesService = {
   /** Label many files' content with one tag, as the current user. */
   tagMany: async (tag: string, fileIds: string[]): Promise<void> => {
     await apiClient.post("/files/tag", { tag, fileIds });
+  },
+  /** Files you can see holding a text (a text span's mentions point at the text, not a file). */
+  getTextCopies: async (textId: string): Promise<TextCopies> => {
+    const { data } = await apiClient.get<TextCopies>(`/files/texts/${textId}/copies`);
+    return data;
   },
   getById: async (id: string): Promise<FileRecord> => {
     const { data } = await apiClient.get<FileRecord>(`/files/${id}`);
@@ -125,6 +131,15 @@ export const fileQueryOptions = (fileId: string | undefined) =>
 
 export function useFile(fileId: string | undefined) {
   return useQuery(fileQueryOptions(fileId));
+}
+
+export function useTextCopies(textId: string | undefined) {
+  return useQuery({
+    queryKey: ["files", "texts", textId, "copies"],
+    queryFn: () => filesService.getTextCopies(textId as string),
+    enabled: !!textId,
+    staleTime: 60_000,
+  });
 }
 
 export function useFileChildren(fileId: string | undefined) {

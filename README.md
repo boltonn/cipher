@@ -101,7 +101,6 @@ required.
 | `POSTGRES__POOL_SIZE`, `__MAX_OVERFLOW` | 10, 20 | connection pool; a search page uses up to 7 connections |
 | `DATASTORE__BACKEND` | `postgres` | backend for every read repository |
 | `DATASTORE__OVERRIDES` | `{}` | per-repository backend, e.g. `{"chunk_retrieval": "elasticsearch", "graph": "neo4j"}` |
-| `DATASTORE__VECTORS__WINDOW`, `__CHUNK_OVERSAMPLE`, `__IMAGE_OVERSAMPLE`, `__FACE_OVERSAMPLE`, `__RESCORE_OVERSAMPLE` | 1000, 10, 20, 20, 3 | vector search recall vs speed |
 | `ELASTICSEARCH__HOST`, `__PORT`, `__USERNAME`, `__PASSWORD`, `__CA_CERT` | port 9200 | only if a repository is on Elasticsearch |
 | `NEO4J__URI`, `__USERNAME`, `__PASSWORD`, `__DATABASE` | `bolt://localhost:7687` | only if `graph` is on Neo4j |
 | `RETRIEVAL__TEXT_RANKER` | `pg_search` | keyword ranker: `pg_search`, `pgroonga`, `bigm`, `core` |

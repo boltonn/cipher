@@ -1,8 +1,9 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import (
+    ColumnElement,
     Text,
     and_,
     asc,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    true,
     union_all,
     update,
 )
@@ -36,7 +38,13 @@ from cipher.datastores.postgres.repositories.entity_name_key import (
     refresh_entity_name_keys,
 )
 from cipher.datastores.postgres.repositories.location import with_shape
-from cipher.datastores.postgres.repositories.mention import provenance_case
+from cipher.datastores.postgres.repositories.mention import (
+    first_copy_sql,
+    mention_source,
+    outside_source_tags_any,
+    provenance_case,
+    source_sql,
+)
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
 from cipher.datastores.postgres.tables.entity_evidence import EntityEvidenceTable
@@ -45,7 +53,7 @@ from cipher.datastores.postgres.tables.entity_relationship import EntityRelation
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
 from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.face import FaceTable
-from cipher.datastores.postgres.tables.file import FileTable, outside_source_tags
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.location import LocationTable
 from cipher.datastores.postgres.tables.mention import MentionTable
@@ -54,7 +62,7 @@ from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.tables.vehicle import VehicleTable
 from cipher.datastores.postgres.utils import affected_rows, contains_pattern, normalize_name, required, strip_null_bytes
-from cipher.names import entity_keys
+from cipher.names import blocking_keys, entity_keys, is_full_name
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.entity import (
@@ -73,6 +81,7 @@ from cipher.schemas.graph.entity import (
     EntitySortField,
     EntitySummary,
     EntityUpdate,
+    GrantingDataset,
     MergeSuggestion,
     PaginatedEntitiesResponse,
     PaginatedLinkedSelectorsResponse,
@@ -80,9 +89,11 @@ from cipher.schemas.graph.entity import (
     RelatedEntity,
     RelatedEntitySearchParameters,
     RelatedEntitySort,
+    RestrictedEvidence,
+    RestrictedEvidenceKind,
     SelectorMention,
 )
-from cipher.schemas.graph.entity_match import DecisionSource, EntityMatchStatus
+from cipher.schemas.graph.entity_match import DecisionSource, EntityMatchStatus, NameElsewhere
 from cipher.schemas.graph.entity_relationship import RelationshipCandidateStatus
 from cipher.schemas.graph.entity_resolution import ResolutionCandidate
 from cipher.schemas.graph.location import LocationCreate, LocationUpdate
@@ -113,6 +124,7 @@ from cipher.schemas.graph.organization import (
     OrganizationUpdate,
     PaginatedOrganizationPeople,
 )
+from cipher.schemas.graph.resolution_feature import ResolutionFeature
 from cipher.schemas.graph.selector import OwnedSelector, SelectorCreate, SelectorUpdate
 from cipher.schemas.graph.vehicle import VehicleUpdate
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
@@ -142,7 +154,49 @@ def _detail_key(entity_type: EntityType) -> QueryableAttribute[str]:
     return _DETAIL_KEY[entity_type]
 
 
-_NAME_TRGM_FLOOR = 0.3
+NAME_TRGM_FLOOR = 0.3
+
+
+def _trigram_name_match(normalized: "str | ColumnElement[str]"):  # noqa: ANN202
+    """Display name at least `NAME_TRGM_FLOOR` trigram-similar to ``normalized``, through `ix_entity_name_trgm`.
+
+    `%` is what the trigram index serves (`similarity() >= floor` alone recomputes it for every entity in
+    scope: 60 ms vs 9 ms per name on rag); the explicit floor keeps the cut independent of
+    `pg_trgm.similarity_threshold`.
+    """
+    return EntityTable.display_name_normalized.op("%")(normalized) & (
+        func.similarity(EntityTable.display_name_normalized, normalized) >= NAME_TRGM_FLOOR
+    )
+
+
+def _name_search_terms(
+    normalized: "str | ColumnElement[str]",
+) -> tuple[ColumnElement[bool], ColumnElement[int], ColumnElement[float]]:
+    """`search_by_name`'s match, rank (prefix 2, substring 1, fuzzy 0) and score, for a value or a column of values.
+
+    Shared by the one-name search and the many-name `_trigram_matches`, so the two can't drift.
+    """
+    column = EntityTable.display_name_normalized
+    trigram = _trigram_name_match(normalized)
+    if isinstance(normalized, str):
+        substring, prefix = column.ilike(f"%{normalized}%"), column.ilike(f"{normalized}%")
+        name_match = or_(substring, trigram) if len(normalized) >= 2 else trigram
+    else:
+        substring = column.ilike(func.concat("%", normalized, "%"))
+        prefix = column.ilike(func.concat(normalized, "%"))
+        name_match = or_(and_(func.length(normalized) >= 2, substring), trigram)
+    return name_match, case((prefix, 2), (substring, 1), else_=0), func.similarity(column, normalized)
+
+
+class CandidateRequest(NamedTuple):
+    """One name to find resolution candidates for (`get_resolution_candidates_many`)."""
+
+    name: str
+    normalized_value: str | None = None
+    entity_type: EntityType | None = None
+    selector_values: list[str] | None = None
+
+
 _SUMMARY_COLUMNS = ("id", "entity_type", "display_name", "is_verified")
 
 
@@ -194,7 +248,7 @@ def _counted_mentions(mention_where: list):  # noqa: ANN202
         select(
             MentionTable.entity_id,
             func.bool_or(MentionTable.field_path.like("header.%")).label("is_correspondent"),
-            func.count(distinct(MentionTable.file_id)).label("file_count"),
+            func.count(distinct(mention_source())).label("file_count"),
             func.count().label("mention_count"),
         )
         .where(*mention_where)
@@ -209,19 +263,87 @@ class PostgresEntityRepository(EntityRepository):
     def __init__(self, session: AsyncSession):
         self.session = session
 
+    async def same_name_elsewhere(
+        self, *, dataset_id: str, names: list[str], readable: list[str] | None, limit: int = 3
+    ) -> dict[str, list[NameElsewhere]]:
+        """Per full name, entities only in other datasets (`readable`; None: all) with that exact name, verified first.
+
+        Name matching resolves within a dataset; these are suggestions across datasets, so only full names count
+        (two or more tokens, none an initial) and only an exact transliterated or reordered match.
+        """
+        keys = {
+            key: name
+            for name in names
+            if is_full_name(name)
+            for key_type, key in blocking_keys(name).items()
+            if key_type in ("translit", "sorted_tokens")
+        }
+        if not keys:
+            return {}
+        rows = await self.session.execute(
+            text(
+                """
+                SELECT DISTINCT ON (k.key, e.id) k.key, e.id, e.display_name, e.entity_type, e.is_verified,
+                       array(SELECT d.name FROM dataset d
+                             WHERE d.id = ANY(e.dataset_ids)
+                               AND (cast(:readable AS text[]) IS NULL OR d.id = ANY(cast(:readable AS text[])))
+                             ORDER BY d.name) AS dataset_names
+                FROM entity_name_key k JOIN entity e ON e.id = k.entity_id
+                WHERE k.key_type IN ('translit', 'sorted_tokens') AND k.key = ANY(:keys)
+                  AND NOT e.dataset_ids @> ARRAY[cast(:dataset_id AS text)]
+                  AND (cast(:readable AS text[]) IS NULL OR e.dataset_ids && cast(:readable AS text[]))
+                """
+            ),
+            {"keys": list(keys), "dataset_id": dataset_id, "readable": readable},
+        )
+        found: dict[str, dict[str, NameElsewhere]] = {}
+        for row in rows.mappings():
+            found.setdefault(keys[row["key"]], {})[row["id"]] = NameElsewhere(
+                entity_id=row["id"],
+                display_name=row["display_name"],
+                entity_type=str(row["entity_type"]).lower(),
+                is_verified=row["is_verified"],
+                dataset_names=list(row["dataset_names"]),
+            )
+        return {
+            name: sorted(entities.values(), key=lambda e: (not e.is_verified, e.display_name))[:limit]
+            for name, entities in found.items()
+        }
+
+    async def restricted_evidence(self, entity_id: str, *, readable: list[str]) -> list[RestrictedEvidence]:
+        """Evidence about the entity held only by datasets outside `readable`: counts and discoverable datasets only."""
+        rows = await self.session.execute(
+            text("SELECT * FROM cipher_restricted_evidence(:entity_id, cast(:readable AS text[])) ORDER BY kind"),
+            {"entity_id": entity_id, "readable": readable},
+        )
+        return [
+            RestrictedEvidence(
+                kind=RestrictedEvidenceKind(row["kind"]),
+                count=row["evidence_count"],
+                datasets=[
+                    GrantingDataset(id=dataset_id, name=name)
+                    for dataset_id, name in zip(row["dataset_ids"], row["dataset_names"], strict=True)
+                ],
+                hidden_dataset_count=row["hidden_dataset_count"],
+            )
+            for row in rows.mappings()
+        ]
+
     async def create_entity(
         self,
         entity: EntityCreate,
         detail: OrganizationCreate | LocationCreate | SelectorCreate | None = None,
         *,
         source: TagSource | None = None,
+        commit: bool = True,
     ) -> Entity:
         """Create an entity node plus its type-specific detail row in one transaction.
 
         Its `tags` (and a location detail's) are recorded as `source`'s decision -- required when there are any.
+        With `commit=False` the rows are only flushed, for a caller that commits a whole batch once.
         """
         values = strip_null_bytes(entity.model_dump(by_alias=False, exclude={"tags"}))
-        values["display_name_normalized"] = normalize_name(entity.display_name)
+        values["display_name_normalized"] = normalize_name(entity.display_name) if entity.display_name else ""
         values["dataset_ids"] = [entity.dataset_id] if entity.dataset_id else []
         # The resolver's names start provisional; an analyst's entity or a gazetteer place doesn't.
         values["is_provisional"] = (
@@ -270,7 +392,7 @@ class PostgresEntityRepository(EntityRepository):
             row.person_id = row.id
 
         result = Entity.model_validate(row)
-        await self.session.commit()
+        await (self.session.commit() if commit else self.session.flush())
         if tags:
             if source is None:
                 raise ValueError("Entity tags need a source (who or what tagged them)")
@@ -379,7 +501,7 @@ class PostgresEntityRepository(EntityRepository):
         if entity is None:
             raise EntityNotFoundError("Entity", entity_id)
         mentioned = select(MentionTable.id).where(
-            MentionTable.entity_id == entity_id, MentionTable.dataset_id == dataset_id
+            MentionTable.entity_id == entity_id, MentionTable.dataset_ids.contains([dataset_id])
         )
         if await self.session.scalar(mentioned.exists().select()):
             return False
@@ -462,7 +584,7 @@ class PostgresEntityRepository(EntityRepository):
             else select(
                 MentionTable.entity_id,
                 func.count(MentionTable.id),
-                func.count(distinct(MentionTable.file_id)),
+                func.count(distinct(mention_source())),
                 func.bool_or(MentionTable.field_path.like("header.%")),
             )
             .where(*mention_where, MentionTable.entity_id.in_(entity_ids))
@@ -525,7 +647,7 @@ class PostgresEntityRepository(EntityRepository):
                 select(MentionTable.id)
                 .where(
                     MentionTable.entity_id == EntityTable.id,
-                    outside_source_tags(MentionTable.file_id, request.exclude_source_tags),
+                    outside_source_tags_any(request.exclude_source_tags),
                 )
                 .exists()
             )
@@ -538,7 +660,7 @@ class PostgresEntityRepository(EntityRepository):
             where.append(
                 or_(
                     EntityTable.display_name_normalized.ilike(f"%{floor}%"),
-                    func.similarity(EntityTable.display_name_normalized, floor) >= _NAME_TRGM_FLOOR,
+                    _trigram_name_match(floor),
                 )
             )
         if request.selector_type:
@@ -577,10 +699,10 @@ class PostgresEntityRepository(EntityRepository):
 
         mention_where = [MentionTable.entity_id.is_not(None)]
         if request.dataset_ids:
-            mention_where.append(MentionTable.dataset_id.in_(request.dataset_ids))
+            mention_where.append(MentionTable.dataset_ids.overlap(request.dataset_ids))
         if request.exclude_source_tags:
             # counts (and the evidence order) cover only the evidence left after the exclusion
-            mention_where.append(outside_source_tags(MentionTable.file_id, request.exclude_source_tags))
+            mention_where.append(outside_source_tags_any(request.exclude_source_tags))
         evidence = None
         if precounted and (
             request.exclude_source_tags
@@ -767,14 +889,14 @@ class PostgresEntityRepository(EntityRepository):
             return []
         rows = await self.session.execute(
             text(
-                """SELECT m.entity_attribute, m.normalized_value, count(*) AS mentions,
-                          count(DISTINCT m.file_id) AS files,
-                          (array_agg(DISTINCT m.file_id) FILTER (WHERE m.file_id IS NOT NULL))[1:5] AS file_ids,
+                f"""SELECT m.entity_attribute, m.normalized_value, count(*) AS mentions,
+                          count(DISTINCT {source_sql()}) AS files,
+                          (array_agg(DISTINCT {first_copy_sql(source_sql())}))[1:5] AS file_ids,
                           array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL) AS extractors
                    FROM mention m
                    WHERE m.entity_id = :entity_id AND m.entity_attribute = ANY(:attributes)
                      AND m.normalized_value IS NOT NULL
-                   GROUP BY 1, 2 ORDER BY 1, count(DISTINCT m.file_id) DESC, count(*) DESC, 2"""
+                   GROUP BY 1, 2 ORDER BY 1, count(DISTINCT {source_sql()}) DESC, count(*) DESC, 2"""
             ),
             {"entity_id": entity_id, "attributes": attributes},
         )
@@ -843,17 +965,13 @@ class PostgresEntityRepository(EntityRepository):
         for match, name, entity_type, is_canonical in rows.all():
             features = sorted(
                 (
-                    f
+                    ResolutionFeature.model_validate(f)
                     for f in (match.explanation or {}).get("features", [])
-                    if (f.get("contribution") or 0) > 0 or f.get("detail")
+                    if f.get("level") not in ("none", "conflict")
+                    and ((f.get("contribution") or 0) > 0 or f.get("detail"))
                 ),
-                key=lambda f: -(f.get("contribution") or 0),
+                key=lambda f: -f.contribution,
             )
-            reasons = [
-                f.get("detail") or f["name"].replace("_", " ")
-                for f in features
-                if f.get("level") not in ("none", "conflict")
-            ]
             out.setdefault(match.provisional_entity_id, []).append(
                 MergeSuggestion(
                     match_id=match.id,
@@ -862,7 +980,7 @@ class PostgresEntityRepository(EntityRepository):
                     entity_type=entity_type,
                     entity_is_provisional=not is_canonical,
                     similarity_score=match.similarity_score,
-                    reasons=reasons[:3],
+                    features=features[:3],
                 )
             )
         return out
@@ -944,10 +1062,7 @@ class PostgresEntityRepository(EntityRepository):
         prefixes matching long values like email selectors, where trigram
         similarity stays under the floor until most of the string is typed.
         """
-        normalized = normalize_name(query)
-        score = func.similarity(EntityTable.display_name_normalized, normalized)
-        substring = EntityTable.display_name_normalized.ilike(f"%{normalized}%")
-        name_match = or_(substring, score >= _NAME_TRGM_FLOOR) if len(normalized) >= 2 else score >= _NAME_TRGM_FLOOR
+        name_match, rank, score = _name_search_terms(normalize_name(query))
         where = [name_match]
         if dataset_id is not None:
             where.append(resolvable_in(dataset_id))
@@ -959,11 +1074,6 @@ class PostgresEntityRepository(EntityRepository):
         # Canonical entities ahead of auto-created ones (a name's many provisional
         # spellings would otherwise fill the page), then prefix hits, other
         # substring hits, pure fuzzy -- each tier by descending trigram score.
-        rank = case(
-            (EntityTable.display_name_normalized.ilike(f"{normalized}%"), 2),
-            (substring, 1),
-            else_=0,
-        )
         stmt = (
             select(EntityTable, score.label("score"))
             .where(*where)
@@ -1000,24 +1110,41 @@ class PostgresEntityRepository(EntityRepository):
         phonetic / surname / ...) -> name trigram. Returns deduped
         `ResolutionCandidate`s with `blocked_by` set; scoring is R2.
         """
+        request = CandidateRequest(
+            name=name, normalized_value=normalized_value, entity_type=entity_type, selector_values=selector_values
+        )
+        found = await self.get_resolution_candidates_many(
+            {"": request}, dataset_id=dataset_id, cross_dataset=cross_dataset, limit=limit
+        )
+        return found.get("", [])
+
+    async def get_resolution_candidates_many(
+        self,
+        requests: dict[str, CandidateRequest],
+        *,
+        dataset_id: str | None,
+        cross_dataset: bool = False,
+        limit: int = 50,
+    ) -> dict[str, list[ResolutionCandidate]]:
+        """`get_resolution_candidates` for many names at once: one query per strategy, not per name."""
         if dataset_id is None and not cross_dataset:
             raise ValueError("Resolution candidates need a dataset_id unless cross_dataset")
         scope = None if cross_dataset else dataset_id
-        normalized = normalized_value or normalize_name(name)
-        acc: dict[str, dict] = {}  # entity_id -> {"blocked_by": set, "trigram": float | None}
+        normalized = {key: r.normalized_value or normalize_name(r.name) for key, r in requests.items()}
+        acc: dict[str, dict[str, dict]] = {key: {} for key in requests}  # request -> entity -> blocked_by/trigram
 
-        def _mark(entity_id: str, tag: str, trigram: float | None = None) -> None:
-            slot = acc.setdefault(entity_id, {"blocked_by": set(), "trigram": None})
+        def _mark(key: str, entity_id: str, tag: str, trigram: float | None = None) -> None:
+            slot = acc[key].setdefault(entity_id, {"blocked_by": set(), "trigram": None})
             slot["blocked_by"].add(tag)
             if trigram is not None and (slot["trigram"] is None or trigram > slot["trigram"]):
                 slot["trigram"] = trigram
 
-        if selector_values:
+        if values := sorted({v for r in requests.values() for v in r.selector_values or ()}):
             actor_q = (
-                select(EntityRelationshipTable.src_entity_id)
+                select(SelectorTable.normalized_value, EntityRelationshipTable.src_entity_id)
                 .join(SelectorTable, SelectorTable.entity_id == EntityRelationshipTable.dst_entity_id)
                 .where(
-                    SelectorTable.normalized_value.in_(selector_values),
+                    SelectorTable.normalized_value.in_(values),
                     EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
                 )
                 .distinct()
@@ -1026,53 +1153,58 @@ class PostgresEntityRepository(EntityRepository):
                 actor_q = actor_q.join(EntityTable, EntityTable.id == EntityRelationshipTable.src_entity_id).where(
                     resolvable_in(scope)
                 )
-            for (eid,) in (await self.session.execute(actor_q)).all():
-                _mark(eid, "selector")
+            actors: dict[str, set[str]] = {}
+            for value, eid in (await self.session.execute(actor_q)).all():
+                actors.setdefault(value, set()).add(eid)
+            for key, r in requests.items():
+                for eid in {eid for v in r.selector_values or () for eid in actors.get(v, ())}:
+                    _mark(key, eid, "selector")
 
-        if normalized:
-            # Selectors resolve by value, never by name -- keep them out of the
-            # name/trigram branches (they otherwise trigram-match their own
-            # address string and get vetoed downstream).
-            exact_q = select(EntityTable.id).where(
-                EntityTable.display_name_normalized == normalized,
-                EntityTable.entity_type != EntityType.SELECTOR,
+        # Selectors resolve by value, never by name -- keep them out of the
+        # name/trigram branches (they otherwise trigram-match their own
+        # address string and get vetoed downstream).
+        if names := sorted({n for n in normalized.values() if n}):
+            exact_q = select(EntityTable.display_name_normalized, EntityTable.entity_type, EntityTable.id).where(
+                EntityTable.display_name_normalized.in_(names), EntityTable.entity_type != EntityType.SELECTOR
             )
-            if entity_type is not None:
-                exact_q = exact_q.where(EntityTable.entity_type == entity_type)
             if scope is not None:
                 exact_q = exact_q.where(resolvable_in(scope))
-            for (eid,) in (await self.session.execute(exact_q.limit(limit))).all():
-                _mark(eid, "name_exact")
+            exact: dict[str, list[tuple[EntityType, str]]] = {}
+            for value, found_type, eid in (await self.session.execute(exact_q)).all():
+                exact.setdefault(value, []).append((found_type, eid))
+            for key, r in requests.items():
+                hits = [
+                    eid for found_type, eid in exact.get(normalized[key], ()) if r.entity_type in (None, found_type)
+                ]
+                for eid in hits[:limit]:
+                    _mark(key, eid, "name_exact")
 
-        key_repo = PostgresEntityNameKeyRepository(self.session)
-        for eid, key_types in await key_repo.candidates(
-            keys=entity_keys(name),
+        key_hits = await PostgresEntityNameKeyRepository(self.session).candidates_many(
+            {key: (entity_keys(r.name), r.entity_type) for key, r in requests.items() if normalized[key]},
             dataset_id=dataset_id,
-            entity_type=entity_type,
             cross_dataset=cross_dataset,
             limit=limit,
-        ):
-            for key_type in key_types:
-                _mark(eid, f"key:{key_type}")
+        )
+        for key, found in key_hits.items():
+            for eid, key_types in found:
+                for key_type in key_types:
+                    _mark(key, eid, f"key:{key_type}")
 
         if dataset_id is not None and not cross_dataset:
-            for result in await self.search_by_name(
-                dataset_id=dataset_id, query=name, limit=limit, entity_type=entity_type
-            ):
-                _mark(result.id, "trigram", result.score)
+            wanted = {key: (r.name, r.entity_type) for key, r in requests.items() if normalized[key]}
+            for key, eid, score in await self._trigram_matches(wanted, dataset_id=dataset_id, limit=limit):
+                _mark(key, eid, "trigram", max(0.0, min(1.0, float(score))))
 
-        if not acc:
-            return []
-
+        ids = {eid for found in acc.values() for eid in found}
+        if not ids:
+            return {}
         # Drop selector nodes that a trigram/ilike branch pulled in on their own
         # value; they are not name-resolution targets.
         summaries = {
             row.id: EntitySummary.model_validate(row)
             for row in (
                 await self.session.execute(
-                    select(EntityTable).where(
-                        EntityTable.id.in_(acc.keys()), EntityTable.entity_type != EntityType.SELECTOR
-                    )
+                    select(EntityTable).where(EntityTable.id.in_(ids), EntityTable.entity_type != EntityType.SELECTOR)
                 )
             ).scalars()
         }
@@ -1080,23 +1212,53 @@ class PostgresEntityRepository(EntityRepository):
         def _rank(item: tuple[str, dict]) -> tuple:
             tags = item[1]["blocked_by"]
             key_hits = sum(1 for t in tags if t.startswith("key:"))
-            return (
-                "selector" in tags,
-                "name_exact" in tags,
-                key_hits,
-                item[1]["trigram"] or 0.0,
-            )
+            return ("selector" in tags, "name_exact" in tags, key_hits, item[1]["trigram"] or 0.0)
 
-        candidates = [
-            ResolutionCandidate(
-                entity=summaries[eid],
-                blocked_by=sorted(slot["blocked_by"]),
-                trigram_score=slot["trigram"],
+        out: dict[str, list[ResolutionCandidate]] = {}
+        for key, found in acc.items():
+            ranked = [
+                ResolutionCandidate(
+                    entity=summaries[eid], blocked_by=sorted(slot["blocked_by"]), trigram_score=slot["trigram"]
+                )
+                for eid, slot in sorted(found.items(), key=_rank, reverse=True)
+                if eid in summaries
+            ][:limit]
+            if ranked:
+                out[key] = ranked
+        return out
+
+    async def _trigram_matches(
+        self, queries: dict[str, tuple[str, EntityType | None]], *, dataset_id: str, limit: int
+    ) -> list[tuple[str, str, float]]:
+        """`search_by_name` for many names in one query: `(query key, entity id, trigram score)`, its order and cut."""
+        if not queries:
+            return []
+        keys = list(queries)
+        wanted = (
+            func.unnest(
+                cast(keys, ARRAY(Text)),
+                cast([normalize_name(queries[key][0]) for key in keys], ARRAY(Text)),
+                cast([t.name if (t := queries[key][1]) else None for key in keys], ARRAY(Text)),
             )
-            for eid, slot in sorted(acc.items(), key=_rank, reverse=True)
-            if eid in summaries
-        ]
-        return candidates[:limit]
+            .table_valued("key", "normalized", "entity_type")
+            .render_derived(name="wanted")
+        )
+        name_match, rank, score = _name_search_terms(wanted.c.normalized)
+        hit = (
+            select(EntityTable.id, score.label("score"))
+            .where(
+                name_match,
+                resolvable_in(dataset_id),
+                or_(wanted.c.entity_type.is_(None), EntityTable.entity_type == wanted.c.entity_type),
+            )
+            .order_by(desc(is_canonical_entity()), desc(rank), desc(score))
+            .limit(limit)
+            .lateral("hit")
+        )
+        rows = await self.session.execute(
+            select(wanted.c.key, hit.c.id, hit.c.score).select_from(wanted.join(hit, true()))
+        )
+        return [(key, eid, value) for key, eid, value in rows.all()]
 
     async def owned_selectors(self, entity_ids: list[str]) -> list[OwnedSelector]:
         """Every selector linked by `has_selector` out of `entity_ids`."""
@@ -1130,15 +1292,21 @@ class PostgresEntityRepository(EntityRepository):
         ]
 
     async def search_by_selector(
-        self, *, dataset_id: str | None, normalized_value: str, selector_type: SelectorType | None = None
+        self,
+        *,
+        dataset_id: str | None,
+        normalized_value: str,
+        selector_type: SelectorType | None = None,
+        is_any_dataset: bool = False,
     ) -> Entity | None:
         """Exact lookup of the entity owning a normalized selector value.
 
         A ``dataset_id`` matches that dataset *or* a dataset-agnostic
         (analyst-attached) selector; ``None`` matches any selector with the value.
+        ``is_any_dataset`` matches every dataset, preferring ``dataset_id``'s own.
         """
         where = [SelectorTable.normalized_value == normalized_value]
-        if dataset_id is not None:
+        if dataset_id is not None and not is_any_dataset:
             where.append(or_(SelectorTable.dataset_id == dataset_id, SelectorTable.dataset_id.is_(None)))
         if selector_type:
             where.append(SelectorTable.selector_type == selector_type)
@@ -1146,7 +1314,11 @@ class PostgresEntityRepository(EntityRepository):
             select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
             .join(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(*where)
-            .order_by(SelectorTable.dataset_id.is_(None))  # prefer a dataset-scoped hit
+            .order_by(
+                SelectorTable.dataset_id.is_distinct_from(dataset_id),
+                SelectorTable.dataset_id.is_(None),  # prefer a dataset-scoped hit
+                EntityTable.date_created,
+            )
             .limit(1)
         )
         row = (await self.session.execute(stmt)).first()
@@ -1195,6 +1367,7 @@ class PostgresEntityRepository(EntityRepository):
         region_hint: str | None = None,
         display_name: str | None = None,
         attributes: dict[str, str] | None = None,
+        commit: bool = True,
     ) -> tuple[Entity, bool]:
         """Return the entity for a normalized selector value, creating it if absent.
 
@@ -1202,12 +1375,22 @@ class PostgresEntityRepository(EntityRepository):
         external knowledge, not observed in a dataset. On a dedupe hit, new
         ``attributes`` keys are merged onto the existing selector detail.
 
-        Returns (entity, created).
+        A selector is an exact key, so it is shared across datasets: a hit made in another dataset gains
+        ``dataset_id`` in its ``dataset_ids`` (docs/proposals/shared-content.md §4.1).
+
+        Returns (entity, created). With `commit=False` a new selector is only flushed (see `create_entity`).
         """
         existing = await self.search_by_selector(
-            dataset_id=dataset_id, normalized_value=normalized_value, selector_type=selector_type
+            dataset_id=dataset_id, normalized_value=normalized_value, selector_type=selector_type, is_any_dataset=True
         )
         if existing:
+            if dataset_id is not None and dataset_id not in existing.dataset_ids:
+                await self.session.execute(
+                    update(EntityTable)
+                    .where(EntityTable.id == existing.id, ~EntityTable.dataset_ids.contains([dataset_id]))
+                    .values(dataset_ids=EntityTable.dataset_ids + [dataset_id])
+                )
+                existing.dataset_ids = [*existing.dataset_ids, dataset_id]
             if attributes:
                 await self.session.execute(
                     update(SelectorTable)
@@ -1232,6 +1415,7 @@ class PostgresEntityRepository(EntityRepository):
                 region_hint=region_hint,
                 attributes=attributes or {},
             ),
+            commit=commit,
         )
         return entity, True
 
@@ -1647,10 +1831,10 @@ class PostgresEntityRepository(EntityRepository):
         role = rel.attributes["role"].astext
         mention_where = [MentionTable.entity_id == person.c.id]
         if request.dataset_ids:
-            mention_where.append(MentionTable.dataset_id.in_(request.dataset_ids))
+            mention_where.append(MentionTable.dataset_ids.overlap(request.dataset_ids))
         mention_count = select(func.count()).where(*mention_where).correlate(person).scalar_subquery()
         file_count = (
-            select(func.count(distinct(MentionTable.file_id))).where(*mention_where).correlate(person).scalar_subquery()
+            select(func.count(distinct(mention_source()))).where(*mention_where).correlate(person).scalar_subquery()
         )
 
         where = []
@@ -1794,9 +1978,8 @@ class PostgresEntityRepository(EntityRepository):
         # mentions; selector hits show under Selectors.
         file_count = (
             await self.session.execute(
-                select(func.count(func.distinct(MentionTable.file_id))).where(
+                select(func.count(distinct(mention_source()))).where(
                     MentionTable.entity_id == entity_id,
-                    MentionTable.file_id.is_not(None),
                     provenance_case() == MentionProvenance.TEXT.value,
                 )
             )

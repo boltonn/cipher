@@ -49,7 +49,9 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
     docs = []
     for row in rows:
         location = location_from_row(row)
-        is_observed = location.source != LocationSource.NAME_MENTION or location.file_id is not None
+        is_observed = location.geo_json is not None and (
+            location.source != LocationSource.NAME_MENTION or location.file_id is not None
+        )
         docs.append(
             (
                 location.id,

@@ -12,6 +12,15 @@ export type CitationKind =
   | "entity"
   | "action";
 
+/** One file holding a cited passage (backend `CitationCopy`): the same text can be in several files. */
+export interface CitationCopy {
+  fileId: string;
+  displayName: string;
+  datasetName?: string;
+  /** ISO datetime it was sent / authored, else ingested. */
+  date?: string;
+}
+
 /** A source the chat agent grounded its answer in.
  *
  * - `document` / `email`: a retrieved passage. Has `fileId` + offsets, opens the
@@ -47,6 +56,8 @@ export interface ChatCitation {
   dateSent?: string;
   /** For a counted party (`search_graph` over a period): its email count. */
   count?: number;
+  /** Passage citations: every file holding the passage that the reader can see, earliest first (set when several). */
+  copies?: CitationCopy[];
 
   // Record citations (kind in {person, dataset, entity}).
   targetId?: string;
@@ -66,6 +77,11 @@ export interface JudgedSource {
   relevance: Relevance;
   displayName: string;
   fileId?: string;
+}
+
+/** The citation opened in one of its copies. */
+export function inCopy(citation: ChatCitation, copy: CitationCopy): ChatCitation {
+  return { ...citation, fileId: copy.fileId, displayName: copy.displayName, copies: undefined };
 }
 
 /** A stable key for a source across tool calls and turns. */

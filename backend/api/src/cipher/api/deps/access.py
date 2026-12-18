@@ -99,6 +99,14 @@ class DatasetAccess:
         if not any(self.allows(dataset_id) for dataset_id in dataset_ids):
             raise _forbidden()
 
+    def require_any(self, dataset_ids: list[str]) -> None:
+        """Raise 403 unless the user can access one of a shared row's `dataset_ids` (none: admins only)."""
+        self.require(*(dataset_ids or [None]))
+
+    def accessible(self, dataset_ids: list[str]) -> list[str]:
+        """The datasets of a shared row the user can access, in order."""
+        return [dataset_id for dataset_id in dataset_ids if self.allows(dataset_id)]
+
     def require_all(self, *dataset_ids: str) -> None:
         """Raise 403 unless the user can access every one of these datasets."""
         if not all(self.allows(dataset_id) for dataset_id in dataset_ids):
@@ -205,7 +213,7 @@ async def require_mention(mention_id: str, access: DatasetAccessDep, datastore: 
     mention = await datastore.get_mention(mention_id)
     if mention is None:
         raise EntityNotFoundError("Mention", mention_id)
-    access.require(mention.dataset_id)
+    access.require_any(mention.dataset_ids)
     return mention
 
 

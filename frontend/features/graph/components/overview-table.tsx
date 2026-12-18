@@ -10,13 +10,14 @@ import type { OverviewNode } from "@/features/graph/types";
 import { cn } from "@/lib/utils";
 import { ChevronDown, ChevronUp, ChevronsUpDown, Target, Spline, UsersRound } from "lucide-react";
 import { useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 type SortKey = "name" | "community" | "importance" | "connections" | "sent" | "received" | "bridging" | "outlier";
 
 const PAGE_SIZES = [25, 50, 100, 200];
 
 const VALUE: Record<SortKey, (n: OverviewNode) => number | string> = {
-  name: (n) => n.displayName.toLowerCase(),
+  name: (n) => entityLabel(n.displayName).toLowerCase(),
   community: (n) => n.metrics.community,
   importance: (n) => n.metrics.pagerank,
   connections: (n) => n.metrics.degreeIn + n.metrics.degreeOut,
@@ -223,7 +224,7 @@ export function OverviewTable({
                   <TableCell className="max-w-64">
                     <span className="flex items-center gap-2">
                       <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
-                      <span className="truncate font-medium text-foreground">{n.displayName}</span>
+                      <span className="truncate font-medium text-foreground">{entityLabel(n.displayName)}</span>
                     </span>
                   </TableCell>
                   <TableCell>

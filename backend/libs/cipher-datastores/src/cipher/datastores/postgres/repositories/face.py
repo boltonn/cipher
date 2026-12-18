@@ -1,11 +1,13 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import Float, asc, cast, delete, desc, exists, func, literal, or_, select, text, true, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+import numpy as np
+from sqlalchemy import Float, Text, asc, cast, delete, desc, exists, func, literal, or_, select, text, true, update
+from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
 from cipher.datastores.base.face import FaceRepository, face_public
+from cipher.datastores.face_anchors import PRIMARY_SUGGESTION_MARGIN, average_face, pick_varied_faces
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
@@ -13,7 +15,7 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.datastores.postgres.vectors import candidates, nearest
-from cipher.datastores.vector_search import vector_search
+from cipher.datastores.vector_search import FACE_OVERSAMPLE, WINDOW
 from cipher.schemas._base.common import SortOrder, UriResponse
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.identity.face import (
@@ -26,6 +28,7 @@ from cipher.schemas.identity.face import (
     FaceCreate,
     FaceIdKnnSearchRequest,
     FacePublic,
+    FaceRepresentativeSuggestions,
     FaceRepresentativeUpdate,
     FaceSimilarityResult,
     FaceSimilaritySearchRequest,
@@ -34,7 +37,6 @@ from cipher.schemas.identity.face import (
     PaginatedFacesResponse,
 )
 from cipher.schemas.identity.face_match import FaceMatchMethod, FaceMatchStatus
-from cipher.schemas.identity.person import UNNAMED_PERSON
 
 MAX_REPRESENTATIVE_FACES_PER_PERSON = 10
 MAX_AUTO_REJECT_NEIGHBOURS = 1000
@@ -57,19 +59,27 @@ class PostgresFaceRepository(FaceRepository):
         result = await self.session.execute(select(func.count(FaceTable.id)))
         return result.scalar_one()
 
+    async def _image_datasets(self, image_ids: list[str]) -> dict[str, list[str]]:
+        rows = await self.session.execute(
+            select(ImageTable.id, ImageTable.dataset_ids).where(ImageTable.id.in_(image_ids))
+        )
+        return dict(rows.tuples().all())
+
     async def add_face(self, face: FaceCreate) -> Face:
-        """Add a single detected face."""
-        face_table = FaceTable(**face.model_dump())
+        """Add a single detected face (in its image's datasets)."""
+        datasets = await self._image_datasets([face.image_id])
+        face_table = FaceTable(**face.model_dump(), dataset_ids=datasets.get(face.image_id, []))
         self.session.add(face_table)
         await self.session.commit()
         await self.session.refresh(face_table)
         return Face.model_validate(face_table)
 
     async def add_faces_batch(self, faces: list[FaceCreate]) -> None:
-        """Bulk insert detected faces, e.g. from a face detection job."""
+        """Bulk insert detected faces, e.g. from a face detection job, each in its image's datasets."""
         if not faces:
             return
-        self.session.add_all([FaceTable(**f.model_dump()) for f in faces])
+        datasets = await self._image_datasets(list({f.image_id for f in faces}))
+        self.session.add_all([FaceTable(**f.model_dump(), dataset_ids=datasets.get(f.image_id, [])) for f in faces])
         await self.session.commit()
 
     async def get_face_by_id(self, face_id: str) -> Face | None:
@@ -386,7 +396,7 @@ class PostgresFaceRepository(FaceRepository):
                 embedding=nearby.embedding,
                 query=exemplars.c.embedding,
                 dims=FACE_EMBEDDING_DIMENSION,
-                oversample=vector_search().face_oversample,
+                oversample=FACE_OVERSAMPLE,
                 where=[nearby.person_id.is_(None), nearby.date_rejected.is_(None)],
                 limit=MAX_AUTO_REJECT_NEIGHBOURS,
             )
@@ -435,7 +445,6 @@ class PostgresFaceRepository(FaceRepository):
     def _to_face_public(
         face: FaceTable,
         uri: str,
-        is_verified: bool | None,
         person_name: str | None,
         candidate_person_id: str | None,
         candidate_person_name: str | None,
@@ -444,7 +453,6 @@ class PostgresFaceRepository(FaceRepository):
         return face_public(
             Face.model_validate({k: v for k, v in face.__dict__.items() if not k.startswith("_")}),
             uri=uri,
-            is_verified=is_verified,
             person_name=person_name,
             candidate_person_id=candidate_person_id,
             candidate_person_name=candidate_person_name,
@@ -453,9 +461,8 @@ class PostgresFaceRepository(FaceRepository):
     def _joined_for_public(self, stmt):
         """Join everything `_to_face_public` needs onto a Face select.
 
-        Adds `(uri, is_verified, person_name, candidate_person_id, candidate_person_name)` columns.
-        Joins through Image->File (display uri), Person (assignment
-        verification), and each face's single best still-pending FaceMatch
+        Adds `(uri, person_name, candidate_person_id, candidate_person_name)` columns.
+        Joins through Image->File (display uri), Person (name), and each face's single best still-pending FaceMatch
         candidate (for the "matched but not yet confirmed" status and its
         candidate name).
 
@@ -489,10 +496,9 @@ class PostgresFaceRepository(FaceRepository):
             .outerjoin(candidate_person, top_match.c.person_id == candidate_person.id)
             .add_columns(
                 file_repr.c.uri,
-                person.is_verified,
-                func.nullif(person.display_name, UNNAMED_PERSON),
+                person.display_name,
                 candidate_person.id,
-                func.nullif(candidate_person.display_name, UNNAMED_PERSON),
+                candidate_person.display_name,
             )
         )
 
@@ -537,13 +543,7 @@ class PostgresFaceRepository(FaceRepository):
                 )
             )
         if request.datasets:
-            filters.append(
-                exists(
-                    select(literal(1))
-                    .select_from(FileTable)
-                    .where(FileTable.sha256 == FaceTable.image_id, FileTable.dataset_id.in_(request.datasets))
-                )
-            )
+            filters.append(FaceTable.dataset_ids.overlap(cast(request.datasets, ARRAY(Text))))
         return filters
 
     async def get_image_ids(self, face_ids: list[str]) -> list[str]:
@@ -614,7 +614,6 @@ class PostgresFaceRepository(FaceRepository):
         filters = self._filters(request)
         if exclude_face_id:
             filters.append(FaceTable.id != exclude_face_id)
-        settings = vector_search()
         await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
         window = nearest(
             id_column=FaceTable.id,
@@ -623,8 +622,8 @@ class PostgresFaceRepository(FaceRepository):
             query=embedding,
             dims=FACE_EMBEDDING_DIMENSION,
             where=filters,
-            limit=max(settings.window, request.page * request.limit),
-            oversample=settings.face_oversample,
+            limit=max(WINDOW, request.page * request.limit),
+            oversample=FACE_OVERSAMPLE,
             joins=[(ImageTable, FaceTable.image_id == ImageTable.id)],
         )
         filters = [FaceTable.id.in_(window)]
@@ -661,41 +660,136 @@ class PostgresFaceRepository(FaceRepository):
     @staticmethod
     def _row_to_similarity_result(row) -> FaceSimilarityResult:
         """Map a `(FaceTable, similarity, *public-status cols)` row to a result model."""
-        face, similarity_score, uri, is_verified, person_name, candidate_person_id, candidate_person_name = row
+        face, similarity_score, uri, person_name, candidate_person_id, candidate_person_name = row
         return FaceSimilarityResult(
             **PostgresFaceRepository._to_face_public(
-                face, uri, is_verified, person_name, candidate_person_id, candidate_person_name
+                face, uri, person_name, candidate_person_id, candidate_person_name
             ).model_dump(),
             # 0-1 "match strength", not a raw signed cosine value: floor negative
             # similarity to 0, cap float32 rounding overshoot (1.0000001192...) to 1.
             similarity_score=max(0.0, min(1.0, similarity_score)),
         )
 
-    async def representative_faces(self, *, verified_only: bool = False) -> list[tuple[str, str]]:
-        """`(face_id, person_id)` for every representative face -- the anchors for batch matching."""
+    async def _verified_faces(
+        self, *, person_id: str | None, verified_only: bool
+    ) -> dict[str, tuple[list[str], np.ndarray, np.ndarray]]:
+        """Per person: the ids, unit embeddings and qualities of the faces an analyst assigned."""
         stmt = (
-            select(FaceTable.id, FaceTable.person_id)
+            select(FaceTable.person_id, FaceTable.id, FaceTable.embedding, FaceTable.quality_score)
+            .join(EntityTable, EntityTable.id == FaceTable.person_id)
+            .where(FaceTable.assignment_method == FaceAssignmentMethod.MANUAL, FaceTable.embedding.is_not(None))
+            .order_by(FaceTable.person_id, FaceTable.id)
+        )
+        if person_id is not None:
+            stmt = stmt.where(FaceTable.person_id == person_id)
+        if verified_only:
+            stmt = stmt.where(EntityTable.is_verified.is_(True))
+        grouped: dict[str, tuple[list[str], list, list[float]]] = {}
+        for owner, face_id, embedding, quality in (await self.session.execute(stmt)).all():
+            ids, embeddings, qualities = grouped.setdefault(owner, ([], [], []))
+            ids.append(face_id)
+            embeddings.append(embedding)
+            qualities.append(quality or 0.0)
+        result = {}
+        for owner, (ids, embeddings, qualities) in grouped.items():
+            matrix = np.asarray(embeddings, dtype=np.float32)
+            matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
+            result[owner] = (ids, matrix, np.asarray(qualities, dtype=np.float32))
+        return result
+
+    async def match_anchors(
+        self, *, person_id: str | None = None, verified_only: bool = False
+    ) -> list[tuple[str, list[float]]]:
+        """`(person_id, embedding)` pairs that matching searches from.
+
+        Each person's representative faces, plus -- once an analyst has verified
+        faces of them -- the average of those and up to five varied ones among
+        them, so matching improves as faces are verified without anyone
+        re-picking reference photos.
+        """
+        stmt = (
+            select(FaceTable.person_id, FaceTable.id, FaceTable.embedding)
             .join(EntityTable, EntityTable.id == FaceTable.person_id)
             .where(FaceTable.is_representative.is_(True), FaceTable.embedding.is_not(None))
         )
+        if person_id is not None:
+            stmt = stmt.where(FaceTable.person_id == person_id)
         if verified_only:
             stmt = stmt.where(EntityTable.is_verified.is_(True))
-        rows = (await self.session.execute(stmt)).all()
-        return [(r[0], r[1]) for r in rows]
+        representatives = (await self.session.execute(stmt)).all()
+        anchors = [(owner, list(embedding)) for owner, _, embedding in representatives]
+        representative_ids = {face_id for _, face_id, _ in representatives}
+        for owner, (ids, embeddings, qualities) in (
+            await self._verified_faces(person_id=person_id, verified_only=verified_only)
+        ).items():
+            anchors.append((owner, average_face(embeddings).tolist()))
+            anchors.extend(
+                (owner, embeddings[i].tolist())
+                for i in pick_varied_faces(embeddings, qualities)
+                if ids[i] not in representative_ids
+            )
+        return anchors
+
+    async def suggest_representatives(self, person_id: str) -> FaceRepresentativeSuggestions:
+        """Varied verified faces to offer as reference photos, and a better primary when there is one.
+
+        The primary suggestion is the most typical verified face, offered only when it sits at
+        least `PRIMARY_SUGGESTION_MARGIN` closer to the average than the current primary does.
+        """
+        verified = (await self._verified_faces(person_id=person_id, verified_only=False)).get(person_id)
+        if verified is None:
+            return FaceRepresentativeSuggestions()
+        ids, embeddings, qualities = verified
+        picked = pick_varied_faces(embeddings, qualities)
+        current = (
+            await self.session.execute(
+                select(FaceTable.id, FaceTable.is_primary, FaceTable.embedding).where(
+                    FaceTable.person_id == person_id, FaceTable.is_representative.is_(True)
+                )
+            )
+        ).all()
+        representative_ids = {face_id for face_id, _, _ in current}
+        primary = next((row for row in current if row[1]), None)
+        average = average_face(embeddings)
+        typical_id = ids[picked[0]]
+        primary_face_id = None
+        if primary is None or primary[2] is None:
+            primary_face_id = typical_id
+        elif typical_id != primary[0]:
+            primary_embedding = np.asarray(primary[2], dtype=np.float32)
+            primary_score = float(primary_embedding @ average / np.linalg.norm(primary_embedding))
+            if float(embeddings[picked[0]] @ average) - primary_score >= PRIMARY_SUGGESTION_MARGIN:
+                primary_face_id = typical_id
+        suggested_ids = [ids[i] for i in picked if ids[i] not in representative_ids or ids[i] == primary_face_id]
+        if not suggested_ids:
+            return FaceRepresentativeSuggestions()
+        rows = (
+            await self.session.execute(
+                self._joined_for_public(select(FaceTable))
+                .options(defer(FaceTable.embedding))
+                .where(FaceTable.id.in_(suggested_ids))
+            )
+        ).all()
+        by_id = {face.id: self._to_face_public(face, *rest) for face, *rest in rows}
+        return FaceRepresentativeSuggestions(
+            faces=[by_id[face_id] for face_id in suggested_ids if face_id in by_id],
+            primary_face_id=primary_face_id,
+        )
 
     async def get_potential_person_matches(
         self,
-        face_id: str,
+        embedding: list[float],
+        *,
         min_similarity: float = DEFAULT_FACE_SIMILARITY,
         limit: int = 10_000,
         dataset_id: str | None = None,
+        exclude_face_id: str | None = None,
     ) -> list[tuple[str, float]]:
-        """KNN-search for still-unassigned faces similar to `face_id`, above `min_similarity`.
+        """KNN-search for still-unassigned faces similar to `embedding`, above `min_similarity`.
 
-        The one definition of "a potential match" for a face -- proposing
-        candidates for analyst review (via `FaceMatch`) after a person gains a
-        new reference face, and any future ingestion-time matcher, should both
-        call this rather than each constructing their own KNN query.
+        The one definition of "a potential match" -- `potential_matches_for_person`
+        and the batch `match-faces` sweep both search from `match_anchors` through
+        this rather than each constructing their own KNN query.
 
         Returns `(face_id, similarity_score)` pairs, similarity descending.
         Deliberately a bare index scan over `face` alone -- no uri/status
@@ -705,45 +799,47 @@ class PostgresFaceRepository(FaceRepository):
         match at the expected scale, so an analyst never sees an unexplained
         "why didn't this face match?".
         """
-        embedding = await self.get_embedding_by_face_id(face_id)
-        if embedding is None:
-            return []
-
         distance_expr = FaceTable.embedding.max_inner_product(embedding)
-        where = [
-            FaceTable.person_id.is_(None),
-            FaceTable.date_rejected.is_(None),
-            FaceTable.id != face_id,
-            distance_expr <= -min_similarity,
-        ]
+        where = [FaceTable.person_id.is_(None), FaceTable.date_rejected.is_(None)]
+        if exclude_face_id is not None:
+            where.append(FaceTable.id != exclude_face_id)
         if dataset_id is not None:
-            # `image` is content-keyed and dataset-agnostic; the dataset link is on `file`.
-            where.append(
-                exists(
-                    select(literal(1)).where(
-                        FileTable.sha256 == FaceTable.image_id,
-                        FileTable.dataset_id == dataset_id,
-                    )
-                )
-            )
+            where.append(FaceTable.dataset_ids.contains([dataset_id]))
         shortlist = candidates(
             id_column=FaceTable.id,
             embedding=FaceTable.embedding,
             query=embedding,
             dims=FACE_EMBEDDING_DIMENSION,
-            oversample=vector_search().face_oversample,
-            where=where[:3] + where[4:],
+            oversample=FACE_OVERSAMPLE,
+            where=where,
             limit=limit,
         )
         await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
         stmt = (
             select(FaceTable.id, -distance_expr)
-            .where(*where, FaceTable.id.in_(shortlist))
+            .where(*where, distance_expr <= -min_similarity, FaceTable.id.in_(shortlist))
             .order_by(asc(distance_expr), FaceTable.id)
             .limit(limit)
         )
         rows = (await self.session.execute(stmt)).all()
         return [(face_id_, max(0.0, min(1.0, score))) for face_id_, score in rows]
+
+    async def potential_matches_for_person(
+        self,
+        person_id: str,
+        *,
+        min_similarity: float = DEFAULT_FACE_SIMILARITY,
+        limit: int = 10_000,
+        dataset_id: str | None = None,
+    ) -> list[tuple[str, float]]:
+        """Unassigned faces close to any of the person's `match_anchors`, best score per face, best first."""
+        best: dict[str, float] = {}
+        for _, embedding in await self.match_anchors(person_id=person_id):
+            for face_id, score in await self.get_potential_person_matches(
+                embedding, min_similarity=min_similarity, limit=limit, dataset_id=dataset_id
+            ):
+                best[face_id] = max(score, best.get(face_id, 0.0))
+        return sorted(best.items(), key=lambda item: (-item[1], item[0]))
 
     # --- Face clustering (unsupervised identity discovery) -------------------
     #
@@ -766,7 +862,7 @@ class PostgresFaceRepository(FaceRepository):
         For up to `max_faces` unassigned faces (oldest first), the HNSW index
         yields each one's `k` nearest unassigned neighbours; a pair is emitted
         when cosine similarity (`-(a <#> b)`, embeddings are L2-normalised) is
-        at least `min_similarity`. Scoped to one dataset via `image.dataset_id`
+        at least `min_similarity`. Scoped to one dataset via `face.dataset_ids`
         when given. Returns `(face_a, face_b, similarity)` rows (directed hits;
         the caller de-dupes via union-find).
         """
@@ -774,14 +870,7 @@ class PostgresFaceRepository(FaceRepository):
         neighbour = aliased(FaceTable)
 
         def _in_dataset(face_alias):
-            # `image` is keyed by content (sha256) and dataset-agnostic; the
-            # dataset link lives on `file` (file.sha256 == image.id == face.image_id).
-            return exists(
-                select(literal(1)).where(
-                    FileTable.sha256 == face_alias.image_id,
-                    FileTable.dataset_id == dataset_id,
-                )
-            )
+            return face_alias.dataset_ids.contains([dataset_id])
 
         anchor_q = select(anchor_face.id.label("id"), anchor_face.embedding.label("embedding")).where(
             anchor_face.person_id.is_(None), anchor_face.date_rejected.is_(None), anchor_face.embedding.is_not(None)
@@ -808,7 +897,7 @@ class PostgresFaceRepository(FaceRepository):
             embedding=nearby.embedding,
             query=anchor_q.c.embedding,
             dims=FACE_EMBEDDING_DIMENSION,
-            oversample=vector_search().face_oversample,
+            oversample=FACE_OVERSAMPLE,
             where=nearby_where,
             limit=k + 1,
         )
@@ -877,7 +966,7 @@ class PostgresFaceRepository(FaceRepository):
                         embedding=nearby.embedding,
                         query=anchors.c.embedding,
                         dims=FACE_EMBEDDING_DIMENSION,
-                        oversample=vector_search().face_oversample,
+                        oversample=FACE_OVERSAMPLE,
                         where=[nearby.person_id.is_not(None)],
                         limit=1,
                     )

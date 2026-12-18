@@ -28,7 +28,7 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
-from cipher.schemas.content.search import SourceFacets, SourceValueCount
+from cipher.schemas.content.search import FiletypeFacet, SourceFacets, SourceValueCount
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserRequest,
@@ -51,6 +51,7 @@ FILES = IndexSpec(
     properties={
         "path": KEYWORD,
         "filename": KEYWORD,
+        "text_id": KEYWORD,
         "uri": {"type": "keyword", "index": False},
         "compression": NOT_INDEXED,
         "tag_scores": NOT_INDEXED,
@@ -73,7 +74,7 @@ FILES = IndexSpec(
 
 _ROWS = """
 SELECT f.*,
-       EXISTS (SELECT 1 FROM chunk c WHERE c.file_id = f.id AND NOT c.is_summary) AS has_text,
+       EXISTS (SELECT 1 FROM chunk c WHERE c.text_id = f.text_id AND NOT c.is_summary) AS has_text,
        (SELECT count(*) FROM file child WHERE child.parent_id = f.id) AS member_count
 FROM file f WHERE f.id = ANY(:ids)
 """
@@ -129,7 +130,7 @@ FILE_PROJECTION = Projection(
     changed_sql=(
         "SELECT id FROM file WHERE date_updated > :since",
         "SELECT parent_id FROM file WHERE date_updated > :since AND parent_id IS NOT NULL",
-        "SELECT DISTINCT file_id FROM chunk WHERE date_updated > :since",
+        "SELECT f.id FROM chunk c JOIN file f ON f.text_id = c.text_id WHERE c.date_updated > :since",
     ),
     tables=frozenset({"file", "chunk"}),
 )
@@ -217,6 +218,31 @@ class ElasticsearchFileRepository(FileRepository):
                 for column in ("source_tags", "message_states")
             }
         )
+
+    @override
+    async def filetype_facets(self, *, dataset_ids: list[str] | None, attachments: bool = False) -> list[FiletypeFacet]:
+        which = {"term": {"is_attachment": True}} if attachments else {"term": {"search.has_text": True}}
+        response = await self.client.search(
+            index=self.index,
+            query=bool_query(filters=[*_dataset_filter(dataset_ids), which]),
+            size=0,
+            aggs={
+                "groups": {
+                    "terms": {"field": "filetype_group", "size": _MAX_BUCKETS, "missing": ""},
+                    "aggs": {"types": {"terms": {"field": "filetype", "size": _MAX_BUCKETS, "missing": ""}}},
+                }
+            },
+        )
+        facets = [
+            FiletypeFacet(
+                filetype_group=group["key"] or "unknown",
+                filetype=kind["key"] or "unknown",
+                file_count=kind["doc_count"],
+            )
+            for group in response["aggregations"]["groups"]["buckets"]
+            for kind in group["types"]["buckets"]
+        ]
+        return sorted(facets, key=lambda facet: (-facet.file_count, facet.filetype))
 
     @override
     async def common_folder(self, *, dataset_ids: list[str] | None) -> str:
@@ -394,8 +420,9 @@ class ElasticsearchFileRepository(FileRepository):
     @override
     async def browse_directory(self, dataset_id: str, req: FileBrowserRequest) -> FileBrowserResponse:
         offset = (req.page - 1) * req.limit
-        folders = [] if req.path is None else await self._subfolders(dataset_id, _prefix(req.path))
-        entries = [folder_browser_item(path=req.path, name=name) for name in folders[offset : offset + req.limit]]
+        path = req.path
+        folders = [] if path is None else await self._subfolders(dataset_id, _prefix(path))
+        entries = [folder_browser_item(path=path or "", name=name) for name in folders[offset : offset + req.limit]]
         remaining = req.limit - len(entries)
         files, file_count = await self._browse_files(
             dataset_id, req, offset=max(0, offset - len(folders)), limit=max(remaining, 0)
@@ -407,5 +434,4 @@ class ElasticsearchFileRepository(FileRepository):
             page=req.page,
             limit=req.limit,
             total=total,
-            total_pages=(total + req.limit - 1) // req.limit,
         )

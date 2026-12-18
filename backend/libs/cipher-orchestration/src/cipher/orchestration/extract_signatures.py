@@ -35,9 +35,10 @@ calls are retried on the next run, and `reset-entities` / `--rebuild` clear it.
 import asyncio
 import hashlib
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -196,6 +197,7 @@ def _header_name_agreement(signer: str, sender_name: str | None) -> SignerAgreem
     sender_tokens = tokens(sender_name or "")
     if not sender_tokens:
         return SignerAgreement.NEUTRAL
+    sender_name = sender_name or ""
     compact = to_latin(signer).replace(" ", "")
     if len(compact) >= 3 and compact == to_latin(sender_name).replace(" ", ""):  # 李娜 / Li Na
         return SignerAgreement.MATCH
@@ -248,7 +250,7 @@ def find_candidate(
     *,
     sender_name: str | None,
     sender_address: str | None = None,
-    ner_spans: list[tuple[EntityType, int]] = (),
+    ner_spans: Sequence[tuple[EntityType, int]] = (),
 ) -> SignatureCandidate | None:
     """The last lines the sender wrote, if someone may sign off there *and* there is something to learn.
 
@@ -392,7 +394,7 @@ class _Emitter:
         self, *, text_id, file_id, span: Span, entity_type, field_path, context, confidence, key=None, attribute="name"
     ):
         return MentionCreate(
-            dataset_id=self.dataset_id,
+            dataset_ids=[self.dataset_id],
             mentioned_type=MentionedType.EXTRACTED_TEXT,
             mentioned_id=text_id,
             file_id=file_id,
@@ -435,7 +437,7 @@ class _Emitter:
             )
             rows.append(
                 MentionCreate(
-                    dataset_id=self.dataset_id,
+                    dataset_ids=[self.dataset_id],
                     entity_id=entity.id,
                     mentioned_type=mentioned_type,
                     mentioned_id=text_id,
@@ -490,80 +492,71 @@ class _Emitter:
         addresses = rest[len(found.units) : len(found.units) + len(found.addresses)]
         place_mentions = rest[len(found.units) + len(found.addresses) :]
 
-        relation = dict(
-            dataset_id=self.dataset_id,
+        relation = partial(
+            MentionRelationshipCreate,
+            dataset_ids=[self.dataset_id],
             confidence=found.confidence,
             file_id=file_id,
             context=found.context,
             extractor=EXTRACTOR,
         )
         relations = [
-            MentionRelationshipCreate(
+            relation(
                 src_mention_id=person.id,
                 dst_mention_id=units[-1].id,
                 relationship_type=RelationshipType.EMPLOYED_BY,
                 attributes={"role": found.role} if found.role else {},
-                **relation,
             ),
             *(
-                MentionRelationshipCreate(
+                relation(
                     src_mention_id=child.id,
                     dst_mention_id=parent.id,
                     relationship_type=RelationshipType.SUB_ORG_OF,
-                    **relation,
                 )
                 for parent, child in zip(units, units[1:], strict=False)
             ),
             *(
-                MentionRelationshipCreate(
+                relation(
                     src_mention_id=units[0].id,
                     dst_mention_id=address.id,
                     relationship_type=RelationshipType.LOCATED_IN,
-                    **relation,
                 )
                 for address in addresses
             ),
             *(
-                MentionRelationshipCreate(
+                relation(
                     src_mention_id=addresses[index].id,
                     dst_mention_id=place.id,
                     relationship_type=RelationshipType.LOCATED_IN,
-                    **relation,
                 )
                 for (index, _), place in zip(places, place_mentions, strict=True)
             ),
         ]
         await self.relations.add_batch(relations)
 
-        selector = dict(text_id=text_id, file_id=file_id, region=None, context=found.context)
+        selector = partial(self._selectors, text_id=text_id, file_id=file_id, region=None, context=found.context)
         person_selectors = [
-            *await self._selectors(
-                spans=found.phones, selector_type=SelectorType.PHONE, field_path=PERSON_FIELD, **selector
-            ),
-            *await self._selectors(
-                spans=found.emails, selector_type=SelectorType.EMAIL, field_path=PERSON_FIELD, **selector
-            ),
+            *await selector(spans=found.phones, selector_type=SelectorType.PHONE, field_path=PERSON_FIELD),
+            *await selector(spans=found.emails, selector_type=SelectorType.EMAIL, field_path=PERSON_FIELD),
         ]
         if found.signer_is_sender and sender_address:
             # the confirmed signer owns the sending address: resolution links them (has_selector)
-            person_selectors += await self._selectors(
+            person_selectors += await selector(
                 spans=[Span(sender_address, -1, -1)],
                 selector_type=SelectorType.EMAIL,
                 field_path=PERSON_FIELD,
                 mentioned_type=MentionedType.STRUCTURED_FIELD,
-                **selector,
             )
-        websites = await self._selectors(
-            spans=found.websites, selector_type=SelectorType.DOMAIN, field_path="signature.unit.0", **selector
+        websites = await selector(
+            spans=found.websites, selector_type=SelectorType.DOMAIN, field_path="signature.unit.0"
         )
         # offered for review beside the other relations; resolution also links them by field_path
         await self.relations.add_batch(
             [
-                MentionRelationshipCreate(
+                relation(
                     src_mention_id=owner.id,
                     dst_mention_id=mention.id,
                     relationship_type=RelationshipType.HAS_SELECTOR,
-                    **relation,
                 )
                 for owner, owned in ((person, person_selectors), (units[0], websites))
                 for mention in owned
@@ -632,16 +625,17 @@ _RESET_STATEMENTS = (
        AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.entity_id = e.id AND m.extractor IS DISTINCT FROM :extractor)""",
     """DELETE FROM entity_relationship_candidate WHERE dataset_id = :dataset_id AND status = 'PENDING'
        AND method = 'SIGNATURE'""",
-    "DELETE FROM mention_relationship WHERE dataset_id = :dataset_id AND extractor = :extractor",
-    "DELETE FROM mention WHERE dataset_id = :dataset_id AND extractor = :extractor",
+    "DELETE FROM mention_relationship WHERE dataset_ids @> ARRAY[cast(:dataset_id AS text)] AND extractor = :extractor",
+    "DELETE FROM mention WHERE dataset_ids @> ARRAY[cast(:dataset_id AS text)] AND extractor = :extractor",
 )
 
+# NER spans in each email's text (shared by its copies), by file
 _NER_SPANS = text(
     """
-    SELECT file_id, entity_type, start_offset FROM mention
-    WHERE file_id = ANY(CAST(:file_ids AS text[])) AND extractor IS DISTINCT FROM :extractor
-      AND entity_type IN ('PERSON', 'ORGANIZATION') AND mentioned_type = 'EXTRACTED_TEXT'
-      AND start_offset IS NOT NULL
+    SELECT f.id, m.entity_type, m.start_offset FROM file f
+    JOIN mention m ON m.mentioned_type = 'EXTRACTED_TEXT' AND m.mentioned_id = f.text_id
+    WHERE f.id = ANY(CAST(:file_ids AS text[])) AND m.extractor IS DISTINCT FROM :extractor
+      AND m.entity_type IN ('PERSON', 'ORGANIZATION') AND m.start_offset IS NOT NULL
     """
 )
 
@@ -722,17 +716,22 @@ async def extract_signatures_workflow(
         cache.put(sender.value.lower(), candidate, reading)
         return reading
 
-    pending_filter = dict(
+    total = await enrichments.count_pending(
         enrichment_type=EnrichmentType.SIGNATURE_EXTRACTION,
         enrichable_type=EnrichableType.FILE,
         dataset_id=dataset_id,
         filetype_group_filter=_EMAIL_FILETYPE_GROUP,
     )
-    total = await enrichments.count_pending(**pending_filter)
     with tqdm(total=min(total, limit or total), desc="Reading signatures", unit=" email") as progress:
         while limit is None or counts["emails"] < limit:
             size = batch_size if limit is None else min(batch_size, limit - counts["emails"])
-            batch = await enrichments.get_pending_batch(batch_size=size, **pending_filter)
+            batch = await enrichments.get_pending_batch(
+                enrichment_type=EnrichmentType.SIGNATURE_EXTRACTION,
+                enrichable_type=EnrichableType.FILE,
+                batch_size=size,
+                dataset_id=dataset_id,
+                filetype_group_filter=_EMAIL_FILETYPE_GROUP,
+            )
             if not batch:
                 break
             await enrichments.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])

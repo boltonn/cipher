@@ -9,6 +9,7 @@ from datetime import datetime
 
 from cipher.schemas.content.email import ConversationEmailText
 from cipher.schemas.content.extraction import ExtractedText
+from cipher.schemas.ingestion.file import FileCopy
 
 
 class ExtractedTextRepository(ABC):
@@ -17,6 +18,12 @@ class ExtractedTextRepository(ABC):
     @abstractmethod
     async def get_by_file_id(self, file_id: str) -> ExtractedText | None:
         """The extracted text of a file, if it has been extracted."""
+
+    @abstractmethod
+    async def get_copy_cards(
+        self, *, text_ids: list[str], dataset_ids: frozenset[str] | None
+    ) -> dict[str, list[FileCopy]]:
+        """Per text, the files holding it in `dataset_ids` (None: all), earliest first, at most `MAX_COPIES` each."""
 
     @abstractmethod
     async def get_email_copies(

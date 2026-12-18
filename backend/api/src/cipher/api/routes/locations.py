@@ -122,7 +122,7 @@ async def list_countries() -> list[Country]:
     """The country picker's options: alpha-2 code (what is stored), alpha-3 and name, from the offline gazetteer."""
     from cipher.places import countries
 
-    return [Country(code=p.country_code, code3=p.country_code3, name=p.name) for p in countries()]
+    return [Country(code=p.country_code, code3=p.country_code3, name=p.name) for p in countries() if p.country_code]
 
 
 @router.get("/{location_id}", summary="Get a location", response_model=Location)

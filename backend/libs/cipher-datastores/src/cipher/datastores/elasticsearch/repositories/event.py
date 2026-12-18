@@ -291,7 +291,9 @@ class ElasticsearchEventRepository(EventRepository):
             EventMonthCount(month=b["key"], count=b["doc_count"]) for b in response["aggregations"]["months"]["buckets"]
         ]
 
-    async def _values(self, column: str, *, dataset_ids: list[str] | None, q: str | None, order: list) -> list[dict]:
+    async def _values(
+        self, column: str, *, dataset_ids: list[str] | None, q: str | None, order: list | dict
+    ) -> list[dict]:
         response = await self.client.search(
             index=self.index,
             query=bool_query(filters=_scope(dataset_ids)),

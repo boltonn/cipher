@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.tables.entity import EntityTable
+from cipher.datastores.postgres.tables.entity_graph_metric import EntityGraphMetricTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.schemas.graph.ontology import EntityType, RelationshipType
 
@@ -51,6 +52,7 @@ def _edge_props(edge: EntityRelationshipTable) -> dict:
     props = {
         "id": edge.id,
         "dataset_id": edge.dataset_id,
+        "dataset_ids": list(edge.dataset_ids),
         "directed": edge.directed,
         "weight": edge.weight,
         "source": edge.source.name,
@@ -63,20 +65,41 @@ def _edge_props(edge: EntityRelationshipTable) -> dict:
     return {key: value for key, value in props.items() if value is not None}
 
 
+def _graph_metrics():  # noqa: ANN202
+    """Every graph-analytics result of the entity as `{"<projection>:<dataset id>": metrics}` (the node property)."""
+    metric = EntityGraphMetricTable
+    return (
+        select(func.jsonb_object_agg(func.concat(metric.projection, ":", metric.dataset_id), metric.metrics))
+        .where(metric.entity_id == EntityTable.id)
+        .scalar_subquery()
+    )
+
+
 async def _sync_entities(session: AsyncSession, driver, database: str, since: datetime | None) -> int:  # noqa: ANN001
     stmt = select(
         EntityTable.id,
         EntityTable.entity_type,
         EntityTable.display_name,
         EntityTable.dataset_id,
+        EntityTable.dataset_ids,
         EntityTable.is_verified,
-        EntityTable.graph_metrics,
+        _graph_metrics(),
     )
     if since:
-        stmt = stmt.where(EntityTable.date_updated > since)
+        metric = EntityGraphMetricTable
+        changed_metrics = select(metric.entity_id).where(
+            metric.entity_id == EntityTable.id, metric.date_updated > since
+        )
+        stmt = stmt.where((EntityTable.date_updated > since) | changed_metrics.exists())
     by_type: dict[EntityType, list[dict]] = {}
-    for entity_id, entity_type, name, dataset_id, verified, metrics in (await session.execute(stmt)).all():
-        row = {"id": entity_id, "display_name": name, "is_verified": verified, "graph_metrics": json.dumps(metrics)}
+    for entity_id, entity_type, name, dataset_id, dataset_ids, verified, metrics in (await session.execute(stmt)).all():
+        row = {
+            "id": entity_id,
+            "display_name": name,
+            "dataset_ids": list(dataset_ids),
+            "is_verified": verified,
+            "graph_metrics": json.dumps(metrics or {}),
+        }
         if dataset_id:
             row["dataset_id"] = dataset_id
         by_type.setdefault(entity_type, []).append(row)

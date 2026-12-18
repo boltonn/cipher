@@ -88,3 +88,7 @@ class Settings(BaseServiceSettings):
     max_upload_gib: float = Field(default=5, description="Most GiB one dataset upload may hold", alias="MAX_UPLOAD_GIB")
 
     model_config = SettingsConfigDict(env_file=".env", extra="allow")
+
+
+settings = Settings()
+"""The API's settings, read once from the environment and `.env`; import this, never build another."""

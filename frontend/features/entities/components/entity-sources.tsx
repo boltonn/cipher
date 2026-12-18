@@ -1,5 +1,6 @@
 "use client";
 
+import { RestrictedEvidenceNote } from "@/features/entities/components/restricted-evidence";
 import { Pagination } from "@/components/pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -72,6 +73,7 @@ export function EntitySourcesSection({
       }
     >
       <EntitySources entityId={entityId} from={from} />
+      <RestrictedEvidenceNote entityId={entityId} kind="mention" className="mt-3" />
     </Section>
   );
 }

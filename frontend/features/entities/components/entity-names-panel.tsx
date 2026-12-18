@@ -10,6 +10,7 @@ import type { Entity } from "@/features/entities/types";
 import { Check, Plus, Sparkles, Undo2 } from "lucide-react";
 import { mentionSearchHref } from "@/features/search/links";
 import Link from "next/link";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /**
  * The names the evidence uses for an entity -- every resolved name group -- next to its
@@ -32,10 +33,10 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
   return (
     <div className="space-y-2">
       <p className="text-[11px] text-muted-foreground">
-        How the evidence refers to {entity.displayName}. Resolving a name points its mentions here; it doesn&apos;t make
-        it an alias. Names with a <span className="text-annotation">rule</span> were merged automatically. Add real
-        alternate names (a full name, a nickname) — not typos, a bare surname, or greetings. Click a name to review its
-        hits; <b>Unmerge name group</b> takes a wrong one off.{" "}
+        How the evidence refers to {entityLabel(entity.displayName)}. Resolving a name points its mentions here; it
+        doesn&apos;t make it an alias. Names with a <span className="text-annotation">rule</span> were merged
+        automatically. Add real alternate names (a full name, a nickname) — not typos, a bare surname, or greetings.
+        Click a name to review its hits; <b>Unmerge name group</b> takes a wrong one off.{" "}
         <InfoHint
           className="inline-flex align-middle"
           text={
@@ -44,13 +45,13 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
                 A <b>name group</b> is every mention of one spelling, such as all the &ldquo;Greg W&rdquo; mentions.
               </p>
               <p>
-                <b>Unmerge name group</b> takes those mentions off {entity.displayName} and sends the name back to the
-                Resolve queue. Nothing is deleted.
+                <b>Unmerge name group</b> takes those mentions off {entityLabel(entity.displayName)} and sends the name
+                back to the Resolve queue. Nothing is deleted.
               </p>
               <p>
-                If it was merged automatically (the rule shows beside it), it is never merged into {entity.displayName}{" "}
-                again: the next resolution run gives it its own entity or suggests another one. If you resolved it
-                yourself, its suggestions reopen. Aliases stay as they are.
+                If it was merged automatically (the rule shows beside it), it is never merged into{" "}
+                {entityLabel(entity.displayName)} again: the next resolution run gives it its own entity or suggests
+                another one. If you resolved it yourself, its suggestions reopen. Aliases stay as they are.
               </p>
             </>
           }

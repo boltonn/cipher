@@ -9,6 +9,7 @@ import { motion } from "motion/react";
 import { ArrowUpRight, BadgeCheck, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface EntityTooltipCardProps {
   entityId: string;
@@ -48,7 +49,7 @@ export function EntityTooltipCard({ entityId }: EntityTooltipCardProps) {
         </span>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-semibold text-foreground">{entity.displayName}</span>
+            <span className="truncate text-sm font-semibold text-foreground">{entityLabel(entity.displayName)}</span>
             {entity.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
           </div>
           <span className={cn("text-[11px] font-bold uppercase tracking-wide", meta.textClass)}>

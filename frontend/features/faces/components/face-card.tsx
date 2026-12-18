@@ -19,7 +19,9 @@ import {
   UserPlus,
 } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import { memo } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface FaceCardProps {
   face: FacePublic | FaceSimilarityResult;
@@ -68,6 +70,7 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
   // Name is denormalized onto FacePublic (personName / candidatePersonName), so
   // a grid of cards never fetches a person per card.
   const displayName = face.personId ? face.personName : face.candidatePersonName;
+  const personLinkId = face.personId ?? (isCandidateOnly ? face.candidatePersonId : undefined);
 
   return (
     <div
@@ -176,17 +179,8 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
             Verified
           </Badge>
         ) : face.status === "matched" ? (
-          <Badge
-            className={cn(
-              "text-[11px] font-bold uppercase tracking-tight border-none px-1.5 py-0.5 gap-1 w-full justify-start",
-              isCandidateOnly ? "bg-annotation/10 text-annotation" : "bg-primary/10 text-primary"
-            )}
-          >
-            {isCandidateOnly ? (
-              <Sparkles size={10} className="shrink-0" />
-            ) : (
-              <UserCheck size={10} className="shrink-0" />
-            )}
+          <Badge className="text-[11px] font-bold uppercase tracking-tight border-none px-1.5 py-0.5 gap-1 w-full justify-start bg-annotation/10 text-annotation">
+            <Sparkles size={10} className="shrink-0" />
             Matched
           </Badge>
         ) : (
@@ -197,14 +191,23 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
         )}
         {/* Always rendered (nbsp when empty) so every card is the same height and
             the virtualized grid doesn't have to re-measure rows on scroll. */}
-        <p
-          className={cn(
-            "text-[11px] truncate px-0.5",
-            isCandidateOnly || isAutoRejected ? "text-annotation/80 italic" : "text-muted-foreground"
-          )}
-        >
-          {displayName ? (isCandidateOnly ? `(${displayName})` : displayName) : " "}
-        </p>
+        {personLinkId ? (
+          <Link
+            href={`/persons/${personLinkId}`}
+            title={isCandidateOnly ? `Suggested match: ${displayName}` : entityLabel(displayName)}
+            className={cn(
+              "block text-[11px] truncate px-0.5 hover:underline",
+              face.status === "matched" || isAutoRejected
+                ? "text-annotation"
+                : "text-muted-foreground hover:text-foreground",
+              isCandidateOnly && "italic"
+            )}
+          >
+            {isCandidateOnly ? `(${displayName})` : entityLabel(displayName)}
+          </Link>
+        ) : (
+          <p className="text-[11px] truncate px-0.5">{"\u00a0"}</p>
+        )}
       </div>
     </div>
   );

@@ -33,7 +33,7 @@ async def test_scoped_replan_matches_the_full_sweep_for_the_entitys_addresses():
 
         def header(file_id: str, slot: str, name: str, actor: str, address_id: str, address: str) -> None:
             common = {
-                "dataset_id": dataset_id,
+                "dataset_ids": [dataset_id],
                 "mentioned_type": "STRUCTURED_FIELD",
                 "mentioned_id": file_id,
                 "file_id": file_id,

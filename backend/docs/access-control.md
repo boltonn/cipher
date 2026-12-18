@@ -27,12 +27,38 @@ made through the API applies immediately, one made from the CLI within that time
 
 ## 2. What belongs to datasets, and how it's enforced
 
-### Dataset content: checked per route
+### Dataset content: stored once, visible through any dataset holding it
 
-Files, extracted text, chunks / search, images, faces, email counts, the dataset profile and
-comments carry one `dataset_id`. Routes check it through `DatasetAccessDep`
-(`api/src/cipher/api/deps/access.py`): `require(...)` a dataset, or `scope(...)` a filter to
-the user's datasets. Elasticsearch repositories apply the same ids as a required `terms` filter.
+A **file** (a copy) is found in one place and keeps one `dataset_id`. What is derived from its
+content is stored once however many copies hold it, and carries `dataset_ids`: every dataset holding
+a copy ([proposals/shared-content.md](proposals/shared-content.md)).
+
+| Level | Rows | Datasets |
+|---|---|---|
+| copy | `file` (path, headers in `file.metadata`, source tags, message states) | `dataset_id` |
+| bytes (`sha256`) | `image`, `face`, `identity_document` | `dataset_ids` from the files with those bytes |
+| text (`text_id`) | `extracted_text`, `chunk` | `dataset_ids` from the files with `file.text_id` = it |
+| evidence | `mention`, `mention_relationship` | a text span: its text's; a copy-level mention (email header, contact, table row): its file's |
+
+`file` is the source of truth: `cipher_content_datasets(text_ids, sha256s)` recomputes the lists
+for a batch, and steps write them when they create a row (rewriting a row re-inserts it into every
+index). A correction to shared content (OCR text, mention span, identity-document field) applies to
+every dataset holding it. Routes still check datasets through `DatasetAccessDep`
+(`api/src/cipher/api/deps/access.py`), and Elasticsearch repositories apply the same ids as a
+required `terms` filter on `dataset_ids`.
+
+**Evidence you can't see.** A person or entity page counts the evidence about it that sits only in
+datasets the reader can't see (mentions, faces, identity documents), and names the **discoverable**
+datasets that would show it ("You need access to one of: …"); the rest read "a dataset you can't
+see". `cipher_restricted_evidence(entity_id, readable)` is `SECURITY DEFINER`, so it counts past
+row-level security but returns only counts and dataset names, never content
+(`GET /entities/{id}/restricted-evidence`; empty for admins, who see everything).
+
+**Citations list every copy you can see.** A chat citation or mention evidence on a text span lists
+the copies of that text the reader can see (title, dataset, date; at most 20), so one chip stands for
+"in 3 files"; a header mention cites its own file. Postgres finds them through `file.text_id` under
+row-level security; Elasticsearch mention documents store `dataset_id:file_id` pairs and filter them
+by the request's scope on read.
 
 ### Knowledge: Postgres row-level security
 
@@ -60,11 +86,14 @@ the check itself.
 | `person`, `organization`, `selector`, `entity_group`, `entity_name_key` | their entity is visible |
 | `event_participant`, `event_place` | their event is visible |
 | `location` | its `dataset_id` is readable, or its place entity is visible |
-| `mention`, `entity_match`, `mention_relationship`, `entity_relationship_candidate` | `dataset_id` is readable |
+| `file` | its `dataset_id` is readable |
+| `extracted_text`, `chunk`, `image`, `face`, `identity_document`, `mention`, `mention_relationship` | `dataset_ids` overlaps the readable datasets |
+| `entity_match`, `entity_relationship_candidate` | `dataset_id` is readable |
 
 Writes (insert / update / delete) use the writable datasets, so an open deck is read-only for
-non-members. Files, text and chunks are deliberately **not** under row-level security: it would
-stop text search from using its indexes.
+non-members. Search keeps its plans under these policies (measured: pg_search top-N and filtered
+HNSW, proposals/shared-content.md §6); repositories still write the explicit `dataset_ids`
+predicate, which is what picks a per-dataset index.
 
 Admins and pipelines (`cipher ...`) run as the owning role, which row-level security doesn't apply
 to. In production, the API's database user must be able to `SET ROLE cipher_member` (the
@@ -79,7 +108,7 @@ confirmed.
 |---|---|---|
 | a row is created | the dataset it was found in | `cipher_seed_dataset_ids` trigger |
 | a relationship found in no one dataset (face co-occurrence) | the datasets both ends share | `cipher_seed_relationship_dataset_ids` trigger |
-| a mention in dataset B is resolved to an entity (pipeline or reviewer) | B | `cipher_mention_dataset_ids_*` triggers on `mention` |
+| a mention held by dataset B is resolved to an entity (pipeline or reviewer) | every dataset in the mention's `dataset_ids` | `cipher_mention_dataset_ids_*` triggers on `mention` |
 | a user adds the entity to a dataset or deck | that one; the user must be a member of it | `POST /entities/attach`, `cipher deck attach` |
 | two entities are merged | both entities' datasets | `fold_entity` |
 
@@ -93,9 +122,10 @@ knowledge crosses between datasets.
 `DELETE /entities/{id}/datasets/{datasetId}` takes a dataset or deck off an entity if you're a
 member of it and the entity has no mentions there (409 otherwise: unresolve them first).
 
-Deleting a dataset (`cipher_dataset_detach` trigger) takes it out of every `dataset_ids`. Rows
-found in it that still belong elsewhere survive with their found-in dataset cleared; provisional
-entities left in no dataset are deleted. A verified or analyst-made entity left in no dataset is
+Deleting a dataset (`cipher_dataset_detach` trigger) takes it out of every `dataset_ids`. Content
+and evidence held only by it are deleted (texts take their chunks, images their faces). Rows found
+in it that still belong elsewhere survive with their found-in dataset cleared; provisional entities
+left in no dataset are deleted. A verified or analyst-made entity left in no dataset is
 visible to admins only.
 
 ### Reference data
@@ -194,7 +224,9 @@ GET    /admin/users/{id}/datasets
 ## 6. Not built yet
 
 - **Cross-dataset match proposals** (decision 6): the resolver doesn't look outside the mention's
-  dataset yet.
+  dataset. The Resolve queue only *shows* entities with the same full name (two or more words, no
+  initials; exact transliterated or reordered match) that exist only in other datasets you can see,
+  as "Same name in other datasets", for a reviewer to link by hand.
 - **Deck export / import** (decision 5).
 - **Members adding members** to a deck they created: admins only for now.
 - **Aliases and notes are stored on the entity row** (`entity.aliases`, `entity.notes`, and

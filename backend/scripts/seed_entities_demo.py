@@ -60,11 +60,11 @@ async def _pick_files(limit: int = 6) -> tuple[list[dict], str]:
             await session.execute(
                 select(
                     FileTable.id,
-                    FileTable.name,
+                    FileTable.filename,
                     ExtractedTextTable.id,
                     ExtractedTextTable.content,
                 )
-                .join(ExtractedTextTable, ExtractedTextTable.file_id == FileTable.id)
+                .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
                 .where(
                     FileTable.dataset_id == dataset_id,
                     func.length(ExtractedTextTable.content) > 400,
@@ -138,11 +138,10 @@ async def _seed() -> None:
         ) -> str:
             content = next(f["content"] for f in files if f["file_id"] == file_id)
             body = {
-                "datasetId": dataset_id,
+                "datasetIds": [dataset_id],
                 "entityId": entity_id,
                 "mentionedType": "extracted_text",
-                "mentionedId": text_id,
-                "fileId": file_id,
+                "mentionedId": text_id,  # a text span: in every copy of the text, so no file
                 "surfaceText": surface,
                 "entityType": entity_type,
                 "selectorType": selector_type,
@@ -195,7 +194,7 @@ async def _seed() -> None:
                 entity_type="person",
             )
 
-        selectors: list[str] = []
+        selectors: list[tuple[str, str]] = []
         if "email" in s:
             raw, start, end = s["email"]
             eid = await make_entity("selector", raw.lower())

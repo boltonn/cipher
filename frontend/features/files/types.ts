@@ -44,10 +44,10 @@ export interface CompressionInfo {
   dateModified: string | null;
 }
 
-/** A file's AI summary: its summary chunk, shared by content-identical files. */
+/** A file's AI summary: its text's summary chunk, shared by every file holding the text. */
 export interface FileSummary {
   chunkId: string;
-  sha256: string;
+  textId: string;
   text: string;
   generatedBy: string | null;
   dateCreated: string;
@@ -55,6 +55,7 @@ export interface FileSummary {
 
 /** Reconstructed extracted text for a file, from its indexed search chunks. */
 export interface FileText {
+  /** The text id: the shared text every copy of it points at. */
   extractedTextId: string;
   text: string;
   chunkCount: number;
@@ -71,6 +72,14 @@ export interface FileText {
   correctedRanges: [number, number][];
   /** OCR'd pages' text blocks with their boxes (Indra OCR; jina-ocr records none). */
   layout: PageBlock[];
+  /** Other files you can see holding this same text. */
+  copyFileIds: string[];
+}
+
+/** The files you can see holding one extracted text, oldest first. */
+export interface TextCopies {
+  textId: string;
+  fileIds: string[];
 }
 
 /** A box normalized to its page (0-1, top-left origin). Mirrors `cipher.schemas._base.detection.BoundingBox`. */

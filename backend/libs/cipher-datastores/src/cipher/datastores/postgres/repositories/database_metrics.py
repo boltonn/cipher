@@ -19,8 +19,10 @@ _TABLES_SQL = text("""
            pg_total_relation_size(c.oid),
            pg_indexes_size(c.oid),
            c.reltuples::bigint,
+           bool_or(a.attname = 'dataset_ids'),
            bool_or(a.attname = 'dataset_id'),
-           bool_or(a.attname = 'file_id')
+           bool_or(a.attname = 'file_id'),
+           bool_or(a.attname = 'dataset_ids' AND a.atttypid = 'jsonb'::regtype)
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
@@ -30,7 +32,9 @@ _TABLES_SQL = text("""
 """)
 
 
-def _scope(has_dataset_id: bool, has_file_id: bool) -> TableScope:
+def _scope(*, has_dataset_ids: bool, has_dataset_id: bool, has_file_id: bool) -> TableScope:
+    if has_dataset_ids:
+        return TableScope.DATASETS
     if has_dataset_id:
         return TableScope.DATASET
     return TableScope.FILE if has_file_id else TableScope.SHARED
@@ -41,25 +45,29 @@ class PostgresDatabaseMetricsRepository:
 
     def __init__(self, session: AsyncSession):
         self.session = session
+        self._jsonb_dataset_ids: set[str] = set()
 
     async def _tables(self) -> list[TableMetrics]:
+        tables = (await self.session.execute(_TABLES_SQL)).all()
+        self._jsonb_dataset_ids = {table[0] for table in tables if table[7]}
         return [
             TableMetrics(
                 name=name,
-                scope=_scope(has_dataset_id, has_file_id),
+                scope=_scope(has_dataset_ids=has_dataset_ids, has_dataset_id=has_dataset_id, has_file_id=has_file_id),
                 total_bytes=total,
                 index_bytes=indexes,
                 row_count=rows if rows >= 0 else None,
             )
-            for name, total, indexes, rows, has_dataset_id, has_file_id in (
-                await self.session.execute(_TABLES_SQL)
-            ).all()
+            for name, total, indexes, rows, has_dataset_ids, has_dataset_id, has_file_id, _ in tables
         ]
 
     async def _dataset_row_counts(self, table: TableMetrics, dataset_id: str | None) -> tuple[dict[str, int], int]:
         """Rows per dataset in one attributable table (only `dataset_id` when given), plus the table's row count."""
-        dataset_column = "t.dataset_id" if table.scope == TableScope.DATASET else "f.dataset_id"
-        join = "" if table.scope == TableScope.DATASET else "JOIN file f ON f.id = t.file_id"
+        expand = "jsonb_array_elements_text" if table.name in self._jsonb_dataset_ids else "unnest"
+        dataset_column, join = {
+            TableScope.DATASETS: ("d", f"CROSS JOIN {expand}(t.dataset_ids) d"),
+            TableScope.DATASET: ("t.dataset_id", ""),
+        }.get(table.scope, ("f.dataset_id", "JOIN file f ON f.id = t.file_id"))
         where = "" if dataset_id is None else f"WHERE {dataset_column} = :dataset_id"
         statement = text(f'SELECT {dataset_column}, count(*) FROM "{table.name}" t {join} {where} GROUP BY 1')
         rows = (await self.session.execute(statement, {"dataset_id": dataset_id})).all()
@@ -82,14 +90,11 @@ class PostgresDatabaseMetricsRepository:
                         estimated_index_bytes=round(table.index_bytes * share),
                     )
                 )
-        names = dict(
-            (
-                await self.session.execute(
-                    text("SELECT id, name FROM dataset WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),
-                    {"ids": list(usage) or [""]},
-                )
-            ).all()
+        rows = await self.session.execute(
+            text("SELECT id, name FROM dataset WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),
+            {"ids": list(usage) or [""]},
         )
+        names = {dataset_id: name for dataset_id, name in rows.all()}
         datasets = [
             DatasetDatabaseUsage(
                 dataset_id=key,

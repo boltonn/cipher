@@ -28,13 +28,13 @@ if TYPE_CHECKING:
 _EXECUTOR = ThreadPoolExecutor(max_workers=10)
 
 
-def _extract(uri: str) -> dict | None:
+def _extract(uri: str) -> dict:
     """CPU worker: fetch an image and pull its EXIF metadata dict."""
     from PIL import Image
     from setfitcv.utils import ImageMetadataExtractor
 
     img = Image.open(BytesIO(read_bytes(uri))).convert("RGB")
-    return ImageMetadataExtractor.extract_metadata(img) or {}
+    return dict(ImageMetadataExtractor.extract_metadata(img) or {})
 
 
 async def queue_exif_location_enrichments(session: "AsyncSession", dataset_id: str) -> int:
@@ -91,7 +91,7 @@ async def extract_exif_locations(
 
             locations, completed, failed = [], [], {}
             for item, res in zip(batch, results, strict=True):
-                if isinstance(res, Exception):
+                if isinstance(res, BaseException):
                     logger.warning(f"EXIF read failed for file {item.resource['id']}: {res}")
                     failed[item.enrichment.id] = res
                     continue

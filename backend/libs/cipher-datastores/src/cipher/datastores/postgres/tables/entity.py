@@ -47,7 +47,7 @@ class EntityTable(Base):
     """Every dataset or deck this belongs to; a member of any one can see it (row-level security)."""
     entity_type: Mapped[EntityType] = mapped_column(Enum(EntityType, native_enum=False), nullable=False)
 
-    display_name: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
+    display_name: Mapped[str | None] = mapped_column(String(512), nullable=True, index=True)
     display_name_normalized: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     aliases: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
@@ -62,7 +62,6 @@ class EntityTable(Base):
     is_display_name_set: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     """An analyst set the display name; resolution never re-picks it (`cipher.names.pick_display_name`)."""
 
-    graph_metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     """`graph-analytics` results per `<projection>:<dataset_id>` (`NodeMetrics`), replaced on each run."""
 
     person_id: Mapped[str | None] = mapped_column(
@@ -101,7 +100,6 @@ class EntityTable(Base):
         Index("ix_entity_dataset_type", "dataset_id", "entity_type"),
         Index("ix_entity_dataset_ids", "dataset_ids", postgresql_using="gin"),
         Index("ix_entity_tags_gin", "tags", postgresql_using="gin"),
-        Index("ix_entity_graph_metrics_gin", "graph_metrics", postgresql_using="gin"),
         Index("ix_entity_provisional", "entity_type", postgresql_where=text("is_provisional")),
     )
 

@@ -6,7 +6,7 @@ birth and sex, and faces point at it. docs/proposals/entity-tables.md.
 
 from uuid import uuid4
 
-from sqlalchemy import asc, delete, desc, exists, func, literal, or_, select, text, update
+from sqlalchemy import and_, asc, delete, desc, exists, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.person import PersonRepository
@@ -26,13 +26,12 @@ from cipher.datastores.postgres.utils import (
     strip_null_bytes,
 )
 from cipher.datastores.postgres.vectors import nearest
-from cipher.datastores.vector_search import vector_search
+from cipher.datastores.vector_search import FACE_OVERSAMPLE, WINDOW
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.ontology import EntitySource, EntityType
 from cipher.schemas.identity.face import FACE_EMBEDDING_DIMENSION
 from cipher.schemas.identity.face_match import FaceMatchStatus
 from cipher.schemas.identity.person import (
-    UNNAMED_PERSON,
     PaginatedPersonsResponse,
     Person,
     PersonCreate,
@@ -53,7 +52,7 @@ def person_from_rows(entity: EntityTable, person: PersonTable) -> Person:
     """The API's person: the entity's shared fields plus the person row's own."""
     return Person(
         id=entity.id,
-        name=None if entity.display_name == UNNAMED_PERSON else entity.display_name,
+        name=entity.display_name,
         aliases=list(entity.aliases or []),
         notes=entity.notes,
         tags=list(entity.tags or []),
@@ -95,14 +94,14 @@ class PostgresPersonRepository(PersonRepository):
         if person.tags and source is None:
             raise ValueError("Person tags need a source (who or what tagged them)")
         person_id = str(uuid4())
-        display_name = person.name or UNNAMED_PERSON
+        display_name = person.name or None
         entity = EntityTable(
             **strip_null_bytes(
                 {
                     "id": person_id,
                     "entity_type": EntityType.PERSON,
                     "display_name": display_name,
-                    "display_name_normalized": normalize_name(display_name),
+                    "display_name_normalized": normalize_name(display_name) if display_name else "",
                     "aliases": person.aliases,
                     "notes": person.notes,
                     "is_verified": person.is_verified,
@@ -158,8 +157,11 @@ class PostgresPersonRepository(PersonRepository):
             changes["nationalities"] = list(dict.fromkeys(changes["nationalities"] or []))
         entity_values = {k: v for k, v in changes.items() if k in _ENTITY_FIELDS}
         if "name" in changes:
-            display_name = changes["name"] or UNNAMED_PERSON
-            entity_values |= {"display_name": display_name, "display_name_normalized": normalize_name(display_name)}
+            display_name = changes["name"] or None
+            entity_values |= {
+                "display_name": display_name,
+                "display_name_normalized": normalize_name(display_name) if display_name else "",
+            }
         if entity_values:
             await self.session.execute(
                 update(EntityTable).where(EntityTable.id == person_id).values(**strip_null_bytes(entity_values))
@@ -259,7 +261,7 @@ class PostgresPersonRepository(PersonRepository):
 
     async def search_persons(self, request: PersonSearchParameters) -> PaginatedPersonsResponse:
         """Query persons with filtering, pagination, and sorting."""
-        is_named = EntityTable.display_name != UNNAMED_PERSON
+        is_named = EntityTable.display_name.is_not(None)
         where_clause = [EntityTable.entity_type == EntityType.PERSON]
         if not request.include_provisional:
             where_clause.append(EntityTable.is_provisional.is_(False))
@@ -268,8 +270,13 @@ class PostgresPersonRepository(PersonRepository):
             tag_matches = func.jsonb_array_elements_text(EntityTable.tags).table_valued("value")
             where_clause.append(
                 or_(
-                    EntityTable.display_name_normalized.ilike(contains_pattern(normalize_name(request.query))),
-                    EntityTable.display_name.ilike(pattern),
+                    and_(
+                        is_named,
+                        or_(
+                            EntityTable.display_name_normalized.ilike(contains_pattern(normalize_name(request.query))),
+                            EntityTable.display_name.ilike(pattern),
+                        ),
+                    ),
                     exists(select(literal(1)).select_from(tag_matches).where(tag_matches.c.value.ilike(pattern))),
                 )
             )
@@ -330,7 +337,6 @@ class PostgresPersonRepository(PersonRepository):
         persons (quantized shortlist, re-ranked exactly; `postgres/vectors.py`); each person keeps their
         best similarity. Returns nothing if this person has no representative face with an embedding.
         """
-        settings = vector_search()
         mine = (
             await self.session.execute(
                 select(FaceTable.embedding).where(
@@ -359,8 +365,8 @@ class PostgresPersonRepository(PersonRepository):
                 query=vector,
                 dims=FACE_EMBEDDING_DIMENSION,
                 where=others,
-                limit=max(settings.window, limit),
-                oversample=settings.face_oversample,
+                limit=max(WINDOW, limit),
+                oversample=FACE_OVERSAMPLE,
             )
             rows = await self.session.execute(
                 select(FaceTable.person_id, -distance).where(FaceTable.id.in_(window), distance <= -min_similarity)

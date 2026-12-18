@@ -12,6 +12,15 @@ def test_list_counter_is_not_part_of_the_name():
     assert [text[s:e] for s, e, _, _ in spans] == ["Greg Wexley", "Zoe Wexley"]
 
 
+def test_file_extension_is_not_part_of_the_name():
+    """`<Interview Itinerary - Greg Wexley.doc>`: the attachment's extension stays out of the span."""
+    text = "Itinerary - Greg Wexley.doc>"
+    offsets = [(0, 9), (10, 11), (12, 16), (17, 23), (23, 24), (24, 27), (27, 28)]
+    tags = ["O", "O", "B-person.name", "I-person.name", "I-person.name", "I-person.name", "O"]
+    spans = NerdModel._merge(NerdModel.__new__(NerdModel), text, offsets, tags, [0.9] * len(tags))
+    assert [text[s:e] for s, e, _, _ in spans] == ["Greg Wexley"]
+
+
 def test_addresses_and_urls_are_blanked_in_place():
     text = "Greg Wexley gwexley04@gmail.com http://www.wexley.example"
     masked = _mask(text)

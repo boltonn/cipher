@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from loguru import logger
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from tqdm import tqdm
 
@@ -254,7 +254,7 @@ class _EdgeAgg:
         out: dict = {**self.attributes, "rows": self.rows}
         if self.amounts:
             out["amount_total"] = round(self.amount_total, 2)
-        if self.span.first:
+        if self.span.first and self.span.last:
             out["date_first"], out["date_last"] = self.span.first.isoformat(), self.span.last.isoformat()
         if self.roles:
             # A person can hold several roles over time: keep them all, newest as `role`.
@@ -266,7 +266,7 @@ class _EdgeAgg:
                 {
                     "role": role,
                     "rows": s.rows,
-                    **({"first": s.first.isoformat(), "last": s.last.isoformat()} if s.first else {}),
+                    **({"first": s.first.isoformat(), "last": s.last.isoformat()} if s.first and s.last else {}),
                 }
                 for role, s in history
             ]
@@ -461,6 +461,8 @@ def _location_row(
     rows: int | None = None,
 ) -> dict:
     """A `location` row for a slot record's coordinate: one dated observation, or an undated point with its row count."""
+    if rec.coordinate is None:
+        raise ValueError(f"slot record {rec.slot} has no coordinate")
     lat, lon = rec.coordinate
     attributes = {"extractor": EXTRACTOR, "field_path": f"{field_prefix}{rec.slot}"}
     if rows is not None:
@@ -513,7 +515,7 @@ def _mentions(
         )
         surface = dict(rec.surface)
         base = {
-            "dataset_id": dataset_id,
+            "dataset_ids": [dataset_id],
             "mentioned_type": MentionedType.STRUCTURED_FIELD,
             "mentioned_id": mentioned_id,
             "file_id": file_id,
@@ -608,7 +610,7 @@ def _edges(
                 continue
             total = entity_edges.setdefault(pair, _Span())
             total.rows += agg.rows
-            if agg.span.first:
+            if agg.span.first and agg.span.last:
                 total.first = min(total.first, agg.span.first) if total.first else agg.span.first
                 total.last = max(total.last, agg.span.last) if total.last else agg.span.last
             continue
@@ -617,7 +619,7 @@ def _edges(
         mention_edges.append(
             {
                 "id": str(uuid4()),
-                "dataset_id": dataset_id,
+                "dataset_ids": [dataset_id],
                 "src_mention_id": src.anchor_id,
                 "dst_mention_id": dst.anchor_id,
                 "relationship_type": verb,
@@ -748,7 +750,10 @@ async def _retract_sheet(session: "AsyncSession", *, dataset_id: str, file_id: s
 async def _selector_entities(
     session: "AsyncSession", *, dataset_id: str, records: "list[SlotRecord]"
 ) -> dict[tuple[SelectorType, str], str]:
-    """Selector entity id per (type, normalized value): existing ones (dataset or global) looked up in bulk, the rest created."""
+    """Selector entity id per (type, normalized value): existing ones (any dataset, this one's first) looked up in bulk.
+
+    A selector is an exact key shared across datasets (docs/proposals/shared-content.md §4.1); the rest are created.
+    """
     wanted = {}
     for rec in records:
         for s in rec.selectors:
@@ -761,9 +766,8 @@ async def _selector_entities(
             select(SelectorTable.selector_type, SelectorTable.normalized_value, SelectorTable.entity_id)
             .where(
                 SelectorTable.normalized_value.in_([v for _, v in chunk]),
-                or_(SelectorTable.dataset_id == dataset_id, SelectorTable.dataset_id.is_(None)),
             )
-            .order_by(SelectorTable.dataset_id.is_(None))
+            .order_by(SelectorTable.dataset_id.is_distinct_from(dataset_id), SelectorTable.dataset_id.is_(None))
         )
         for selector_type, value, entity_id in rows.all():
             found.setdefault((selector_type, value), entity_id)

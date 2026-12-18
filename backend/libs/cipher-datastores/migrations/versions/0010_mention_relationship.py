@@ -24,10 +24,16 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    """Create the `mention_relationship` table."""
     bind = op.get_bind()
-    Base.metadata.create_all(bind=bind, tables=[MentionRelationshipTable.__table__], checkfirst=True)
+    Base.metadata.create_all(
+        bind=bind, tables=[Base.metadata.tables[MentionRelationshipTable.__tablename__]], checkfirst=True
+    )
 
 
 def downgrade() -> None:
+    """Drop the `mention_relationship` table."""
     bind = op.get_bind()
-    Base.metadata.drop_all(bind=bind, tables=[MentionRelationshipTable.__table__], checkfirst=True)
+    Base.metadata.drop_all(
+        bind=bind, tables=[Base.metadata.tables[MentionRelationshipTable.__tablename__]], checkfirst=True
+    )

@@ -86,7 +86,7 @@ class SelectorOwner(BaseModel):
     """An entity a selector is linked to by `has_selector`, and how that link was made."""
 
     entity_id: str
-    display_name: str
+    display_name: str | None = Field(default=None, description="None for a person nobody has named yet")
     source: str = Field(description="How the link was made, e.g. 'manual' or 'selector_inference'")
 
 

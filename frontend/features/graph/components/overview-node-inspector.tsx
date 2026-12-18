@@ -12,6 +12,7 @@ import { percent } from "@/features/graph/lib/community-explain";
 import { ExternalLink, Plus, Target, Sparkles, UsersRound, X } from "lucide-react";
 import { useState } from "react";
 import Link from "next/link";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface OverviewNodeInspectorProps {
   node: OverviewNode;
@@ -86,7 +87,7 @@ export function OverviewNodeInspector({
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
         <div className="flex flex-col gap-1.5">
-          <p className="break-words text-sm font-semibold text-foreground">{node.displayName}</p>
+          <p className="break-words text-sm font-semibold text-foreground">{entityLabel(node.displayName)}</p>
           <EntityTypeBadge type={node.entityType} />
         </div>
 

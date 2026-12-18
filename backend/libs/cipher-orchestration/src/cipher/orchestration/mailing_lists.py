@@ -32,7 +32,6 @@ from sqlalchemy.orm import aliased
 
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
-from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.mention import MentionTable
@@ -52,23 +51,28 @@ def _headers_mailing_list(uri: str) -> MailingList | None:
 
 
 async def _list_emails(session: AsyncSession, dataset_id: str) -> list[tuple[MailingList, str | None, str]]:
-    """(list, sender address, text id) for every list email in the dataset, backfilling `mailing_list` on old rows."""
+    """(list, sender address, file id) for every list email in the dataset, backfilling `mailing_list` on old rows.
+
+    List headers belong to the copy (`file.metadata`), like the header mentions keyed by the file.
+    """
     rows = (
         await session.execute(
             select(
-                ExtractedTextTable.id,
+                FileTable.id,
                 FileTable.uri,
-                ExtractedTextTable.metadata_.has_key("mailing_list"),
-                ExtractedTextTable.metadata_["mailing_list"],
-                ExtractedTextTable.metadata_["sent_from"]["value"].astext,
+                FileTable.metadata_.has_key("mailing_list"),
+                FileTable.metadata_["mailing_list"],
+                FileTable.metadata_["sent_from"]["value"].astext,
+            ).where(
+                FileTable.dataset_id == dataset_id,
+                FileTable.filetype_group == _EMAIL_GROUP,
+                FileTable.metadata_.is_not(None),
             )
-            .join(FileTable, FileTable.id == ExtractedTextTable.file_id)
-            .where(FileTable.dataset_id == dataset_id, FileTable.filetype_group == _EMAIL_GROUP)
         )
     ).all()
     found: list[tuple[MailingList, str | None, str]] = []
     backfilled = 0
-    for text_id, uri, has_key, stored, sender in rows:
+    for file_id, uri, has_key, stored, sender in rows:
         if has_key:
             mailing_list = MailingList.model_validate(stored) if stored else None
         else:
@@ -79,13 +83,13 @@ async def _list_emails(session: AsyncSession, dataset_id: str) -> list[tuple[Mai
                 continue
             value = mailing_list.model_dump() if mailing_list else None
             await session.execute(
-                update(ExtractedTextTable)
-                .where(ExtractedTextTable.id == text_id)
-                .values(metadata_=ExtractedTextTable.metadata_.op("||")(literal({"mailing_list": value}, type_=JSONB)))
+                update(FileTable)
+                .where(FileTable.id == file_id)
+                .values(metadata_=FileTable.metadata_.op("||")(literal({"mailing_list": value}, type_=JSONB)))
             )
             backfilled += 1
         if mailing_list:
-            found.append((mailing_list, sender, text_id))
+            found.append((mailing_list, sender, file_id))
     if backfilled:
         logger.info(f"Read list headers from {backfilled} emails parsed before list detection")
     return found
@@ -131,14 +135,14 @@ async def _group_ids(session: AsyncSession, dataset_id: str, lists: dict[str, Ma
     return existing
 
 
-async def _relayed_posters(session: AsyncSession, text_ids: list[str]) -> dict[str, str]:
-    """Text id -> the person a relayed sender's name mention (`header.from.relayed`) resolved to."""
+async def _relayed_posters(session: AsyncSession, file_ids: list[str]) -> dict[str, str]:
+    """File id -> the person a relayed sender's name mention (`header.from.relayed`) resolved to."""
     rows = (
         await session.execute(
             select(MentionTable.mentioned_id, MentionTable.entity_id)
             .join(EntityTable, EntityTable.id == MentionTable.entity_id)
             .where(
-                MentionTable.mentioned_id.in_(text_ids),
+                MentionTable.mentioned_id.in_(file_ids),
                 MentionTable.field_path == f"header.from{RELAYED_SUFFIX}",
                 EntityTable.entity_type == EntityType.PERSON,
             )
@@ -177,14 +181,14 @@ async def _upsert_edges(session: AsyncSession, values: list[dict]) -> None:
     )
 
 
-async def _relayed_names(session: AsyncSession, text_ids: list[str]) -> dict[str, str]:
-    """Text id -> the normalized name of a relayed sender ("Simon Ashby (Meetup)"), resolved or not."""
+async def _relayed_names(session: AsyncSession, file_ids: list[str]) -> dict[str, str]:
+    """File id -> the normalized name of a relayed sender ("Simon Ashby (Meetup)"), resolved or not."""
     rows = await session.execute(
         select(MentionTable.mentioned_id, MentionTable.normalized_value).where(
-            MentionTable.mentioned_id.in_(text_ids), MentionTable.field_path == f"header.from{RELAYED_SUFFIX}"
+            MentionTable.mentioned_id.in_(file_ids), MentionTable.field_path == f"header.from{RELAYED_SUFFIX}"
         )
     )
-    return {text_id: name for text_id, name in rows.all() if name}
+    return {file_id: name for file_id, name in rows.all() if name}
 
 
 async def _prune_groups(session: AsyncSession, *, dataset_id: str, keep: set[str]) -> int:
@@ -224,10 +228,10 @@ async def link_mailing_lists(
     from pyselectors.normalize import normalize_email
 
     list_emails = [found for found in await _list_emails(session, dataset_id) if found[0].is_posting_list]
-    relayed_names = await _relayed_names(session, [text_id for _, _, text_id in list_emails])
+    relayed_names = await _relayed_names(session, [file_id for _, _, file_id in list_emails])
     posters: dict[str, set[str]] = defaultdict(set)
-    for mailing_list, sender, text_id in list_emails:
-        if name := relayed_names.get(text_id):
+    for mailing_list, sender, file_id in list_emails:
+        if name := relayed_names.get(file_id):
             posters[mailing_list.key].add(f"name:{name}")
         elif sender and normalize_email(sender) != normalize_email(mailing_list.address or ""):
             posters[mailing_list.key].add(normalize_email(sender))
@@ -245,7 +249,7 @@ async def link_mailing_lists(
         if sender and (selector_id := selector_index.get(normalize_email(sender))):
             posts[mailing_list.key][selector_id] += 1
     owners = await _sole_person_owners(session, {s for counter in posts.values() for s in counter})
-    relayed = await _relayed_posters(session, [text_id for _, _, text_id in list_emails])
+    relayed = await _relayed_posters(session, [file_id for _, _, file_id in list_emails])
 
     edge = {"dataset_id": dataset_id, "directed": True, "source": RelationshipSource.EXTRACTION}
     address_edges = [
@@ -265,8 +269,8 @@ async def link_mailing_lists(
         for selector_id, count in counter.items():
             if person_id := owners.get(selector_id):
                 member_posts[(person_id, group_ids[key])] += count
-    for mailing_list, _, text_id in list_emails:
-        if person_id := relayed.get(text_id):
+    for mailing_list, _, file_id in list_emails:
+        if person_id := relayed.get(file_id):
             member_posts[(person_id, group_ids[mailing_list.key])] += 1
     member_edges = [
         {
@@ -299,7 +303,7 @@ async def _header_name_for(session: AsyncSession, *, dataset_id: str, selector_i
             select(name.surface_text, func.count().label("uses"))
             .join(address, (address.file_id == name.file_id) & (address.field_path == name.field_path))
             .where(
-                address.dataset_id == dataset_id,
+                address.dataset_ids.contains([dataset_id]),
                 address.entity_id == selector_id,
                 name.selector_type.is_(None),
                 name.entity_attribute == "name",

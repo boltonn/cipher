@@ -20,6 +20,7 @@ from time import monotonic
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import (
     PostgresEnrichmentRunRepository,
@@ -45,7 +46,7 @@ from cipher.orchestration.resolve_locations import resolve_locations_workflow
 from cipher.orchestration.run_recorder import RUN_ID_ENV, keep_alive
 from cipher.orchestration.session import get_async_engine_from_settings
 from cipher.places import default_gazetteer_path
-from cipher.schemas.graph.entity_resolution import EntityResolutionConfig
+from cipher.schemas.graph.entity_resolution import DEFAULT_RESOLUTION_CONFIG, EntityResolutionConfig
 from cipher.schemas.ingestion.enrichment import RESOLUTION_RUN
 
 RESOLUTION_STEPS = (
@@ -53,6 +54,7 @@ RESOLUTION_STEPS = (
     ("names", "Match names"),
     ("short_names", "Short names in context"),
     ("entities", "Match new entities"),
+    ("counts", "Counts and display names"),
     ("places", "Places"),
     ("links", "Links and suggestions"),
 )
@@ -60,7 +62,10 @@ _WRITE_EVERY_SECONDS = 2.0
 
 
 class StepProgress:
-    """The run's per-step progress on `enrichment_run.progress`, written at most every 2 seconds."""
+    """The run's per-step progress, as a terminal progress bar per step and for the processing page.
+
+    The page reads `enrichment_run.progress`, written at most every 2 seconds.
+    """
 
     def __init__(self, engine: AsyncEngine, run_id: str):
         self.engine = engine
@@ -71,12 +76,26 @@ class StepProgress:
         }
         self._written = 0.0
         self._lock = asyncio.Lock()
+        self._bars: dict[str, tqdm] = {}
 
-    async def __call__(self, step: str, done: int, total: int) -> None:
-        """Advance `step`; it completes when `done` reaches `total`."""
+    async def __call__(self, step: str, done: int, total: int, *, detail: str | None = None) -> None:
+        """Advance `step`; it completes when `done` reaches `total`. `detail` names the part now running."""
         finished = done >= total
         self.steps[step].update(done=done, total=total, status="completed" if finished else "running")
+        self._show(step, done=done, total=total, detail=detail, finished=finished)
         await self._write(force=finished)
+
+    def _show(self, step: str, *, done: int, total: int, detail: str | None, finished: bool) -> None:
+        bar = self._bars.get(step)
+        if bar is None:
+            bar = self._bars[step] = tqdm(total=total, desc=self.steps[step]["label"], unit=" unit")
+        bar.total = total
+        bar.n = done
+        if detail is not None:
+            bar.set_postfix_str(detail, refresh=False)
+        bar.refresh()
+        if finished:
+            bar.close()
 
     async def _write(self, *, force: bool = False) -> None:
         if not force and monotonic() - self._written < _WRITE_EVERY_SECONDS:
@@ -90,9 +109,9 @@ class StepProgress:
 
 async def _links(
     session: AsyncSession, dataset_id: str, *, link_selectors: bool, progress: StepProgress
-) -> dict[str, int]:
+) -> dict[str, int | dict[str, int]]:
     """Everything derived from settled identities, in dependency order."""
-    counts: dict[str, int] = {}
+    counts: dict[str, int | dict[str, int]] = {}
     steps = [
         ("national_phones_folded", lambda: fold_national_phones(session, dataset_id)),
         ("has_selector_edges", lambda: PostgresGraphRepository(session=session).link_header_selectors(dataset_id)),
@@ -117,6 +136,7 @@ async def _links(
     if not link_selectors:
         steps = [steps[0], *steps[3:]]
     for done, (name, run) in enumerate(steps, start=1):
+        await progress("links", done - 1, len(steps), detail=name.replace("_", " "))
         counts[name] = await run()
         await progress("links", done, len(steps))
     return counts
@@ -134,9 +154,11 @@ async def resolution_workflow(
 ) -> dict:
     """Run the whole resolution stage for one dataset. Returns each step's counts.
 
-    Auto-created entities are re-scored only when created since the last completed run
-    (`full` re-scores them all).
+    Incremental unless `full`: auto-created entities are scored only when created since the last completed
+    run, and names only when something changed for them since it finished -- provided it ran with the same
+    scoring settings (recorded in the run's `params`); otherwise everything is rescored.
     """
+    settings = (config or DEFAULT_RESOLUTION_CONFIG).model_dump(mode="json")
     engine = get_async_engine_from_settings()
     async with AsyncSession(engine, expire_on_commit=False) as run_session:
         runs = PostgresEnrichmentRunRepository(session=run_session)
@@ -155,7 +177,7 @@ async def resolution_workflow(
                 dataset_id=dataset_id,
                 device="na",
                 unit="name",
-                params={"full": full, "concurrency": concurrency, "locations": locations},
+                params={"full": full, "concurrency": concurrency, "locations": locations, "config": settings},
             )
         progress = StepProgress(engine, run_id)
         try:
@@ -166,6 +188,11 @@ async def resolution_workflow(
                     config=config,
                     concurrency=concurrency,
                     entities_since=last.date_started if last else None,
+                    last_run=(
+                        (last.date_started, last.date_completed)
+                        if last and last.date_completed and last.params.get("config") == settings
+                        else None
+                    ),
                     report=progress,
                 )
                 if locations and default_gazetteer_path().exists():

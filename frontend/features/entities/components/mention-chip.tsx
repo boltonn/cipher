@@ -248,10 +248,8 @@ export function MentionLabelToolbar({ rect, span, onMore, onClose }: MentionLabe
   const create = useCreateMention(onClose);
   const label = ({ entityType, selectorType }: MentionLabel) =>
     create.mutate({
-      datasetId: span.datasetId,
       mentionedType: "extractedText",
       mentionedId: span.textId,
-      fileId: span.fileId,
       surfaceText: span.surfaceText,
       entityType,
       selectorType,

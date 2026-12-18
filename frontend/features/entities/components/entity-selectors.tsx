@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn, humanize } from "@/lib/utils";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface EntitySelectorsProps {
   /** Owning entity (person bridge id works too). */
@@ -129,7 +130,7 @@ export function EntitySelectors({
                 href={`/entities/${s.id}`}
                 className="min-w-0 flex-1 truncate font-mono text-foreground hover:text-primary hover:underline"
               >
-                {s.displayName}
+                {entityLabel(s.displayName)}
               </Link>
 
               <div className="flex shrink-0 items-center gap-1">
@@ -166,8 +167,8 @@ export function EntitySelectors({
                   description={
                     <>
                       This removes the relationship between{" "}
-                      <span className="font-medium text-foreground">{s.displayName}</span> and this person. The selector
-                      and its mentions are kept — only the relationship is removed.
+                      <span className="font-medium text-foreground">{entityLabel(s.displayName)}</span> and this person.
+                      The selector and its mentions are kept — only the relationship is removed.
                     </>
                   }
                   confirmLabel="Remove"

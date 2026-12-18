@@ -1,7 +1,7 @@
-"""Correct a file's extracted text (OCR mistakes) on every copy of its content.
+"""Correct a file's extracted text (OCR mistakes), for every copy and dataset holding it.
 
-Text is keyed by content: every file with the same sha256 holds the same text, and
-chunks are shared on that assumption, so a correction rewrites all of them together.
+A text is stored once (`file.text_id`) and its chunks and text mentions are shared by every
+copy, so a correction rewrites that one text, in place: its id stays, so nothing loses its anchor.
 A correction only moves what points into the text (`TextCorrection`); nothing is
 re-run unless the admin asks for it:
 
@@ -29,7 +29,9 @@ from cipher.datastores.postgres.repositories import (
     PostgresExtractedTextRepository,
     PostgresFileRepository,
 )
+from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.orchestration.embed_text import _build_chunk, _spans_for
@@ -127,20 +129,21 @@ async def correct_text(
     tokenizer=None,
     dry_run: bool = False,
 ) -> TextCorrectionSummary:
-    """Replace `file_id`'s text (and every same-content copy's) with `content`. See the module docstring.
+    """Replace `file_id`'s text (shared by every copy) with `content`. See the module docstring.
 
     `chunk_store` must be bound to `session`; `embed`/`tokenizer` are only needed to re-run text
     embedding. Raises `ValueError` when `rerun` names a step that can't be redone on these files.
     """
-    file_repo = PostgresFileRepository(session=session)
-    file = await file_repo.get_file_by_id(file_id=file_id)
-    copies = await file_repo.find_duplicates(sha256=file.sha256)
-    texts = await PostgresExtractedTextRepository(session=session).get_by_file_ids([f.id for f in copies])
-    texts = {fid: text for fid, text in texts.items() if text.content != content}
-    summary = TextCorrectionSummary(file_count=len(texts), kept_count=0)
-    if not texts:
-        return summary
-    impact = await text_change_impact(session, file_ids=list(texts))
+    text_repo = PostgresExtractedTextRepository(session=session)
+    edited = await text_repo.get_by_file_id(file_id)
+    if edited is None or edited.content == content:
+        return TextCorrectionSummary(file_count=0, kept_count=0)
+    copy_ids = await text_repo.get_copies(edited.id)
+    file = await PostgresFileRepository(session=session).get_file_by_id(file_id=file_id)
+    if file is None:
+        raise ValueError(f"No file {file_id}")
+    summary = TextCorrectionSummary(file_count=len(copy_ids), kept_count=0)
+    impact = await text_change_impact(session, file_ids=copy_ids)
     summary.rerunnable, summary.running = impact.rerunnable, impact.running
     rerun = list(dict.fromkeys(rerun or []))
     if unknown := [step for step in rerun if step not in impact.rerunnable]:
@@ -148,13 +151,13 @@ async def correct_text(
     if EnrichmentType.TEXT_EMBEDDING in rerun and (embed is None or tokenizer is None):
         raise ValueError("Re-running text embedding needs the embedding model")
 
-    corrections: dict[str, TextCorrection] = {}
+    correction = TextCorrection(edited.content, content)
     rows = (
         (
             await session.execute(
                 select(MentionTable).where(
                     MentionTable.mentioned_type == MentionedType.EXTRACTED_TEXT,
-                    MentionTable.mentioned_id.in_([text.id for text in texts.values()]),
+                    MentionTable.mentioned_id == edited.id,
                     MentionTable.start_offset.is_not(None),
                 )
             )
@@ -162,12 +165,11 @@ async def correct_text(
         .scalars()
         .all()
     )
-    by_text = {text.id: text for text in texts.values()}
     updates: list[dict] = []
     deletes: list[str] = []
     for row in rows:
-        old = by_text[row.mentioned_id].content
-        correction = corrections.setdefault(old, TextCorrection(old, content))
+        if row.start_offset is None or row.end_offset is None:
+            continue
         move = correction.remap_span(row.start_offset, row.end_offset)
         if move.fate in (SpanFate.MOVED, SpanFate.RELOCATED):
             summary.kept_count += 1
@@ -188,38 +190,33 @@ async def correct_text(
             deletes.append(row.id)
             summary.lost.append(CorrectedMention(mention_id=row.id, label=_label(row), surface_text=row.surface_text))
 
-    edited = texts.get(file_id) or next(iter(texts.values()))
-    correction = corrections.setdefault(edited.content, TextCorrection(edited.content, content))
     summary.corrected_ranges = correction.changed_ranges(edited.corrected_ranges)
-    new_texts = {}
-    for fid, text in texts.items():
-        each = corrections.setdefault(text.content, TextCorrection(text.content, content))
-        new_texts[fid] = text.model_copy(
-            update={
-                "content": content,
-                "prechunked": _carry_prechunked(each, text.prechunked),
-                "layout": _carry_layout(each, text.layout),
-                "is_content_corrected": True,
-                "content_corrected_by": corrected_by,
-                "corrected_ranges": each.changed_ranges(text.corrected_ranges),
-            }
-        )
+    new_text = edited.model_copy(
+        update={
+            "content": content,
+            "prechunked": _carry_prechunked(correction, edited.prechunked),
+            "layout": _carry_layout(correction, edited.layout),
+            "is_content_corrected": True,
+            "content_corrected_by": corrected_by,
+            "corrected_ranges": summary.corrected_ranges,
+        }
+    )
     if dry_run or impact.running:
         return summary
 
-    for text in new_texts.values():
-        await session.execute(
-            update(ExtractedTextTable)
-            .where(ExtractedTextTable.id == text.id)
-            .values(
-                content=content,
-                prechunked=[span.model_dump(mode="json") for span in text.prechunked] if text.prechunked else None,
-                layout=[block.model_dump(mode="json") for block in text.layout] if text.layout else None,
-                is_content_corrected=True,
-                content_corrected_by=corrected_by,
-                corrected_ranges=[list(r) for r in text.corrected_ranges],
-            )
+    # The text keeps its id (sha256 of the content it was first stored with), so nothing loses its anchor.
+    await session.execute(
+        update(ExtractedTextTable)
+        .where(ExtractedTextTable.id == edited.id)
+        .values(
+            content=content,
+            prechunked=[span.model_dump(mode="json") for span in new_text.prechunked] if new_text.prechunked else None,
+            layout=[block.model_dump(mode="json") for block in new_text.layout] if new_text.layout else None,
+            is_content_corrected=True,
+            content_corrected_by=corrected_by,
+            corrected_ranges=[list(r) for r in new_text.corrected_ranges or []],
         )
+    )
     if deletes:
         await session.execute(delete(MentionTable).where(MentionTable.id.in_(deletes)))
     for patch in updates:
@@ -228,27 +225,28 @@ async def correct_text(
         patch["chunk_id"] = None
         await session.execute(update(MentionTable).where(MentionTable.id == mention_id).values(**patch))
 
-    if EnrichmentType.TEXT_EMBEDDING in rerun:
+    if EnrichmentType.TEXT_EMBEDDING in rerun and embed is not None:
         summary.chunk_count = await _rebuild_chunks(
-            chunk_store, copies=copies, new_texts=new_texts, embed=embed, tokenizer=tokenizer
+            session,
+            chunk_store,
+            text=new_text,
+            filetype_group=file.filetype_group,
+            embed=embed,
+            tokenizer=tokenizer,
         )
     else:
-        summary.chunk_count = await _carry_chunks(
-            session,
-            sha256=file.sha256,
-            old_content={fid: text.content for fid, text in texts.items()},
-            corrections=corrections,
-        )
-    await _assign_chunks(session, file_ids=list(texts))
+        summary.chunk_count = await _carry_chunks(session, text_id=edited.id, correction=correction)
+    await _assign_chunks(session, text_id=edited.id)
     await restage_text_readers(
         session,
-        file_ids=list(texts),
+        file_ids=copy_ids,
         sha256s=[file.sha256],
         steps=[step for step in rerun if step not in REBUILT_IN_PLACE],
     )
     if deletes:
         entity_repo = PostgresEntityRepository(session=session)
-        for dataset_id in {f.dataset_id for f in copies if f.id in texts}:
+        datasets = await session.scalars(select(FileTable.dataset_id).where(FileTable.id.in_(copy_ids)).distinct())
+        for dataset_id in datasets.all():
             await entity_repo.delete_empty_provisional(dataset_id)
     await session.commit()
     summary.rerun = rerun
@@ -256,23 +254,17 @@ async def correct_text(
     return summary
 
 
-async def _carry_chunks(
-    session: "AsyncSession", *, sha256: str, old_content: dict[str, str], corrections: dict[str, TextCorrection]
-) -> int:
-    """Move the content's search chunks onto the new text in place: same ids and embeddings, new offsets and text."""
+async def _carry_chunks(session: "AsyncSession", *, text_id: str, correction: TextCorrection) -> int:
+    """Move the text's search chunks onto the new text in place: same ids and embeddings, new offsets and text."""
     from sqlalchemy import text
 
     rows = (
         await session.execute(
-            text("SELECT id, file_id, start_offset, end_offset FROM chunk WHERE sha256 = :s AND NOT is_summary"),
-            {"s": sha256},
+            text("SELECT id, start_offset, end_offset FROM chunk WHERE text_id = :t AND NOT is_summary"),
+            {"t": text_id},
         )
     ).all()
-    carried = 0
     for row in rows:
-        if row.file_id not in old_content:
-            continue
-        correction = corrections[old_content[row.file_id]]
         start, end = _carry_piece(correction, row.start_offset, row.end_offset)
         await session.execute(
             text(
@@ -282,61 +274,48 @@ async def _carry_chunks(
             ),
             {"id": row.id, "start": start, "end": end, "text": correction.new[start:end]},
         )
-        carried += 1
-    return carried
+    return len(rows)
 
 
 async def _rebuild_chunks(
+    session: "AsyncSession",
     chunk_store: "ChunkRetrievalRepository",
     *,
-    copies: list,
-    new_texts: dict[str, ExtractedText],
+    text: ExtractedText,
+    filetype_group: str,
     embed: EmbedPassages,
-    tokenizer,
+    tokenizer,  # noqa: ANN001 -- a Hugging Face tokenizer
 ) -> int:
-    """Re-split and re-embed the new text once, writing one chunk set per dataset that had chunks."""
+    """Re-split and re-embed the new text once (it is shared by every copy), if it had chunks."""
     from clir.utils.text_chunk import PlainTextChunker
 
-    embedded = [fid for fid in new_texts if await chunk_store.spans_for_file(fid)]
-    if not embedded:
+    if not await chunk_store.spans_for_file(text.file_id):
         return 0
     chunker = PlainTextChunker(tokenizer=deepcopy(tokenizer), chunk_size=DEFAULT_CHUNK_SIZE)
-    spans = _spans_for(new_texts[embedded[0]], chunker)
+    spans = _spans_for(text, chunker)
     embeddings = await embed([span["content"] for span in spans]) if spans else []
-    by_id = {f.id: f for f in copies}
-    chunks: list[TextChunk] = []
-    for dataset_id in sorted({by_id[fid].dataset_id for fid in embedded}):
-        members = [fid for fid in embedded if by_id[fid].dataset_id == dataset_id]
-        owner = by_id[members[0]]
-        for index, (span, embedding) in enumerate(zip(spans, embeddings, strict=True)):
-            chunk = _build_chunk(
-                extracted=new_texts[owner.id],
-                dataset_id=dataset_id,
-                filetype=owner.filetype,
-                sha256=owner.sha256,
-                span=span,
-                chunk_index=index,
-                embedding=embedding,
-            )
-            chunks.append(chunk.model_copy(update={"duplicate_file_ids": members}))
-    for fid in embedded:
-        await chunk_store.delete_by_file_id(fid)
-    await chunk_store.bulk_index(chunks)
+    chunks: list[TextChunk] = [
+        _build_chunk(extracted=text, filetype_group=filetype_group, span=span, chunk_index=index, embedding=embedding)
+        for index, (span, embedding) in enumerate(zip(spans, embeddings, strict=True))
+    ]
+    writer = PostgresChunkRetrievalRepository(session=session)  # chunks are always written to Postgres
+    await writer.delete_by_text_ids([text.id])
+    await writer.bulk_index(chunks)
     return len(spans)
 
 
-async def _assign_chunks(session: "AsyncSession", *, file_ids: list[str]) -> None:
-    """Point these files' text mentions at the chunk holding their start offset."""
+async def _assign_chunks(session: "AsyncSession", *, text_id: str) -> None:
+    """Point the text's span mentions at the chunk holding their start offset."""
     from sqlalchemy import text
 
     await session.execute(
         text(
             "UPDATE mention m SET chunk_id = c.id FROM chunk c "
-            "WHERE m.file_id = ANY(:files) AND m.start_offset IS NOT NULL AND NOT c.is_summary "
-            "AND c.duplicate_file_ids @> to_jsonb(m.file_id) "
+            "WHERE m.mentioned_type = 'EXTRACTED_TEXT' AND m.mentioned_id = :t AND c.text_id = :t "
+            "AND m.start_offset IS NOT NULL AND NOT c.is_summary "
             "AND m.start_offset >= c.start_offset AND m.start_offset < c.end_offset"
         ),
-        {"files": file_ids},
+        {"t": text_id},
     )
 
 
@@ -359,26 +338,21 @@ def move_block(block: PageBlock, box: BoundingBox) -> PageBlock:
 
 
 async def correct_block_box(session: "AsyncSession", *, file_id: str, index: int, box: BoundingBox) -> PageBlock:
-    """Set where OCR block `index` of `file_id`'s text sits, on every copy of the file's content. Caller commits.
+    """Set where OCR block `index` of `file_id`'s text sits (shared by every copy). Caller commits.
 
     Raises `ValueError` when the file has no such block or the box isn't inside the page (0-1).
     """
     if not (0 <= box.xmin < box.xmax <= 1 and 0 <= box.ymin < box.ymax <= 1):
         raise ValueError("The box must lie inside the page (0-1) with a positive width and height")
-    file_repo = PostgresFileRepository(session=session)
-    file = await file_repo.get_file_by_id(file_id=file_id)
-    copies = await file_repo.find_duplicates(sha256=file.sha256)
-    texts = await PostgresExtractedTextRepository(session=session).get_by_file_ids([copy.id for copy in copies])
-    layout = texts[file_id].layout if file_id in texts else None
-    if not layout or not 0 <= index < len(layout):
+    text = await PostgresExtractedTextRepository(session=session).get_by_file_id(file_id)
+    layout = text.layout if text else None
+    if text is None or not layout or not 0 <= index < len(layout):
         raise ValueError(f"No text block {index} on this file")
     moved = move_block(layout[index], box)
-    for text in texts.values():
-        if text.layout and len(text.layout) == len(layout):
-            blocks = [moved if number == index else block for number, block in enumerate(text.layout)]
-            await session.execute(
-                update(ExtractedTextTable)
-                .where(ExtractedTextTable.id == text.id)
-                .values(layout=[block.model_dump(mode="json") for block in blocks])
-            )
+    blocks = [moved if number == index else block for number, block in enumerate(layout)]
+    await session.execute(
+        update(ExtractedTextTable)
+        .where(ExtractedTextTable.id == text.id)
+        .values(layout=[block.model_dump(mode="json") for block in blocks])
+    )
     return moved

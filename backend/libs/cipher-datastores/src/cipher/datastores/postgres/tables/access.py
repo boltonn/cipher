@@ -7,9 +7,10 @@ and `cipher.member_dataset_ids` (writable) set (`postgres/scope.py`).
 Admins and pipelines run as the owning role, which row-level security doesn't apply to.
 
 Detail tables (person, organization, selector, group, vehicle, name keys, event participants and places)
-follow their entity or event; per-dataset tables (mentions, matches, mention relationships,
-relationship candidates, identity documents) follow their `dataset_id`. Files, text, chunks and images stay
-route-guarded: row-level security would stop text search from using its indexes.
+follow their entity or event; per-dataset tables (matches, relationship candidates) follow their
+`dataset_id`. Shared content (texts, chunks, images, faces, identity documents) and the evidence found in it
+(mentions, mention relationships) carry `dataset_ids`, derived from the `file` rows holding the content
+(`cipher_content_datasets`); a file follows its `dataset_id`. See docs/proposals/shared-content.md.
 """
 
 from sqlalchemy import DDL, MetaData, event, text
@@ -69,11 +70,17 @@ VISIBILITY: dict[str, tuple[str, bool]] = {
     "event_participant": (_of_event("event_participant"), False),
     "event_place": (_of_event("event_place"), False),
     "location": (f"{_IN_DATASET} OR EXISTS (SELECT 1 FROM entity e WHERE e.location_id = location.id)", False),
-    "mention": (_IN_DATASET, True),
-    "identity_document": (_IN_DATASET, True),
+    "file": (_IN_DATASET, False),
+    "extracted_text": (_IN_DATASETS, False),
+    "chunk": (_IN_DATASETS, False),
+    "image": (_IN_DATASETS, False),
+    "face": (_IN_DATASETS, False),
+    "identity_document": (_IN_DATASETS, False),
+    "mention": (_IN_DATASETS, True),
+    "mention_relationship": (_IN_DATASETS, True),
     "entity_match": (_IN_DATASET, True),
-    "mention_relationship": (_IN_DATASET, True),
     "entity_relationship_candidate": (_IN_DATASET, True),
+    "entity_graph_metric": (_IN_DATASET, True),
 }
 """Table -> (who can see a row, whether a new row must already be visible).
 
@@ -137,21 +144,128 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
     UPDATE entity e SET dataset_ids = ARRAY(SELECT DISTINCT unnest(e.dataset_ids || n.ids))
     FROM (
-        SELECT entity_id, array_agg(DISTINCT dataset_id::text) AS ids
-        FROM cipher_new WHERE entity_id IS NOT NULL GROUP BY entity_id
+        SELECT entity_id, array_agg(DISTINCT d) AS ids
+        FROM cipher_new, unnest(dataset_ids) d WHERE entity_id IS NOT NULL GROUP BY entity_id
     ) n
     WHERE e.id = n.entity_id AND NOT e.dataset_ids @> n.ids;
     RETURN NULL;
 END
 $$
 """,
+    # Shared content's datasets are those of the files holding it: recompute them for these texts and
+    # bytes (call once per batch after writing files or content). Rows already right aren't rewritten,
+    # since rewriting a row re-inserts it into every index.
+    """
+CREATE OR REPLACE FUNCTION cipher_content_datasets(text_ids text[], sha256s text[]) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    UPDATE extracted_text t SET dataset_ids = d.ids
+    FROM (
+        SELECT t2.id, coalesce(array(
+            SELECT DISTINCT f.dataset_id::text FROM file f WHERE f.text_id = t2.id ORDER BY 1
+        ), '{}') AS ids
+        FROM extracted_text t2 WHERE t2.id = ANY (text_ids)
+    ) d
+    WHERE t.id = d.id AND t.dataset_ids IS DISTINCT FROM d.ids;
+    UPDATE chunk c SET dataset_ids = t.dataset_ids
+    FROM extracted_text t
+    WHERE t.id = ANY (text_ids) AND c.text_id = t.id AND c.dataset_ids IS DISTINCT FROM t.dataset_ids;
+    -- The copy-level filter fields on chunks: the union over the text's copies (`*_all`: on every copy).
+    WITH copies AS (
+        SELECT f.id, f.text_id, f.metadata, f.source_tags, f.message_states,
+               cast(coalesce(f.metadata->>'date_sent', f.metadata->>'date_content_created') AS timestamptz) AS dt
+        FROM file f WHERE f.text_id = ANY (text_ids)
+    ), per_text AS (
+        SELECT text_id, count(*) AS n, min(dt) AS lo, max(dt) AS hi FROM copies GROUP BY text_id
+    ), addresses AS (
+        SELECT c.text_id, x.role, lower(btrim(x.value, ' <>')) AS address
+        FROM copies c, LATERAL (
+            SELECT 'sender', c.metadata->'sent_from'->>'value'
+            UNION ALL SELECT 'sender', c.metadata->'sender'->>'value'
+            UNION ALL SELECT 'recipient', p->>'value' FROM jsonb_array_elements(
+                coalesce(c.metadata->'sent_to', '[]') || coalesce(c.metadata->'cc', '[]')
+                || coalesce(c.metadata->'bcc', '[]')
+            ) p WHERE jsonb_typeof(p) = 'object'
+        ) x(role, value)
+        WHERE x.value IS NOT NULL AND btrim(x.value, ' <>') <> ''
+    ), labels AS (
+        SELECT c.text_id, 'source_tags' AS kind, v, count(DISTINCT c.id) AS k
+        FROM copies c, jsonb_array_elements_text(coalesce(c.source_tags, '[]')) v GROUP BY 1, 2, 3
+        UNION ALL
+        SELECT c.text_id, 'message_states', v, count(DISTINCT c.id)
+        FROM copies c, jsonb_array_elements_text(coalesce(c.message_states, '[]')) v GROUP BY 1, 2, 3
+    ), fields AS (
+        SELECT t.text_id, t.lo, t.hi,
+            array(SELECT DISTINCT a.address FROM addresses a WHERE a.text_id = t.text_id AND a.role = 'sender' ORDER BY 1) AS senders,
+            array(SELECT DISTINCT a.address FROM addresses a WHERE a.text_id = t.text_id AND a.role = 'recipient' ORDER BY 1) AS recipients,
+            array(SELECT l.v FROM labels l WHERE l.text_id = t.text_id AND l.kind = 'source_tags' ORDER BY 1) AS source_tags,
+            array(SELECT l.v FROM labels l WHERE l.text_id = t.text_id AND l.kind = 'message_states' ORDER BY 1) AS message_states,
+            array(SELECT l.v FROM labels l WHERE l.text_id = t.text_id AND l.kind = 'source_tags' AND l.k = t.n ORDER BY 1) AS source_tags_all,
+            array(SELECT l.v FROM labels l WHERE l.text_id = t.text_id AND l.kind = 'message_states' AND l.k = t.n ORDER BY 1) AS message_states_all
+        FROM per_text t
+    )
+    UPDATE chunk c SET date_content = coalesce(d.lo, c.date_content), date_content_min = d.lo, date_content_max = d.hi,
+        sender_addresses = d.senders, recipient_addresses = d.recipients,
+        source_tags = d.source_tags, message_states = d.message_states,
+        source_tags_all = d.source_tags_all, message_states_all = d.message_states_all
+    FROM fields d
+    WHERE c.text_id = d.text_id AND (
+        c.date_content_min, c.date_content_max, c.sender_addresses, c.recipient_addresses, c.source_tags,
+        c.message_states, c.source_tags_all, c.message_states_all
+    ) IS DISTINCT FROM (
+        d.lo, d.hi, d.senders, d.recipients, d.source_tags, d.message_states, d.source_tags_all, d.message_states_all
+    );
+    UPDATE mention m SET dataset_ids = t.dataset_ids
+    FROM extracted_text t
+    WHERE t.id = ANY (text_ids) AND m.mentioned_type = 'EXTRACTED_TEXT' AND m.mentioned_id = t.id
+      AND m.file_id IS NULL AND m.dataset_ids IS DISTINCT FROM t.dataset_ids;
+    UPDATE mention_relationship r SET dataset_ids = t.dataset_ids
+    FROM extracted_text t
+    WHERE t.id = ANY (text_ids) AND r.text_id = t.id AND r.dataset_ids IS DISTINCT FROM t.dataset_ids;
+    UPDATE image i SET dataset_ids = d.ids
+    FROM (
+        SELECT i2.id, coalesce(array(
+            SELECT DISTINCT f.dataset_id::text FROM file f WHERE f.sha256 = i2.id ORDER BY 1
+        ), '{}') AS ids
+        FROM image i2 WHERE i2.id = ANY (sha256s)
+    ) d
+    WHERE i.id = d.id AND i.dataset_ids IS DISTINCT FROM d.ids;
+    UPDATE face x SET dataset_ids = i.dataset_ids
+    FROM image i
+    WHERE i.id = ANY (sha256s) AND x.image_id = i.id AND x.dataset_ids IS DISTINCT FROM i.dataset_ids;
+    UPDATE identity_document x SET dataset_ids = d.ids
+    FROM (
+        SELECT DISTINCT x2.sha256, coalesce(array(
+            SELECT DISTINCT f.dataset_id::text FROM file f WHERE f.sha256 = x2.sha256 ORDER BY 1
+        ), '{}') AS ids
+        FROM identity_document x2 WHERE x2.sha256 = ANY (sha256s)
+    ) d
+    WHERE x.sha256 = d.sha256 AND x.dataset_ids IS DISTINCT FROM d.ids;
+END
+$$
+""",
     # Deleting a dataset takes it out of everything it was attached to; what still belongs to
     # another dataset survives (its found-in dataset is cleared), provisional leftovers go.
+    # Shared content and its evidence left in no dataset go too (texts take their chunks, images their faces).
     """
 CREATE OR REPLACE FUNCTION cipher_dataset_detach() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE gone text := OLD.id::text;
 BEGIN
+    DELETE FROM mention_relationship WHERE dataset_ids = ARRAY[gone];
+    DELETE FROM mention WHERE dataset_ids = ARRAY[gone];
+    DELETE FROM identity_document WHERE dataset_ids = ARRAY[gone];
+    DELETE FROM extracted_text WHERE dataset_ids = ARRAY[gone];
+    DELETE FROM chunk WHERE dataset_ids = ARRAY[gone];
+    DELETE FROM image WHERE dataset_ids = ARRAY[gone];
+    DELETE FROM face WHERE dataset_ids = ARRAY[gone];
+    UPDATE mention_relationship SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    UPDATE mention SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    UPDATE identity_document SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    UPDATE extracted_text SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    UPDATE chunk SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    UPDATE image SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    UPDATE face SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
     UPDATE entity SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
     UPDATE entity_relationship SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
     UPDATE event SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
@@ -174,6 +288,34 @@ END
 $$
 """,
 ]
+
+RESTRICTED_EVIDENCE_FUNCTION = """
+CREATE OR REPLACE FUNCTION cipher_restricted_evidence(target text, readable text[])
+RETURNS TABLE (kind text, evidence_count integer, dataset_ids text[], dataset_names text[], hidden_dataset_count integer)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    -- Evidence about an entity held only by datasets outside `readable`: counts and the discoverable
+    -- datasets that would grant it, never the evidence itself. Runs as the owner, past row-level security.
+    WITH hidden AS (
+        SELECT 'mention' AS kind, m.dataset_ids FROM mention m
+        WHERE m.entity_id = target AND NOT m.dataset_ids && readable
+        UNION ALL
+        SELECT 'face', f.dataset_ids FROM face f
+        WHERE f.person_id = (SELECT e.person_id FROM entity e WHERE e.id = target) AND f.date_rejected IS NULL
+          AND NOT f.dataset_ids && readable
+        UNION ALL
+        SELECT 'identity_document', d.dataset_ids FROM identity_document d
+        WHERE d.person_id = target AND NOT d.dataset_ids && readable
+    ), granting AS (
+        SELECT DISTINCT h.kind, x.id, x.name, x.is_discoverable
+        FROM hidden h CROSS JOIN LATERAL unnest(h.dataset_ids) g JOIN dataset x ON x.id = g
+    )
+    SELECT h.kind, count(*)::integer,
+           coalesce((SELECT array_agg(g.id ORDER BY g.name) FROM granting g WHERE g.kind = h.kind AND g.is_discoverable), '{}'),
+           coalesce((SELECT array_agg(g.name ORDER BY g.name) FROM granting g WHERE g.kind = h.kind AND g.is_discoverable), '{}'),
+           (SELECT count(*)::integer FROM granting g WHERE g.kind = h.kind AND NOT g.is_discoverable)
+    FROM hidden h GROUP BY h.kind
+$$
+"""
 
 TRIGGER_SQL: dict[tuple[str, str], list[str]] = (
     {
@@ -208,7 +350,7 @@ TRIGGER_SQL: dict[tuple[str, str], list[str]] = (
 
 def access_sql() -> list[str]:
     """Every statement setting up dataset access, in order (idempotent)."""
-    statements = [*SCOPE_FUNCTIONS, *ROLE_SQL, *TRIGGER_FUNCTIONS]
+    statements = [*SCOPE_FUNCTIONS, *ROLE_SQL, *TRIGGER_FUNCTIONS, RESTRICTED_EVIDENCE_FUNCTION]
     for table, (visible, check_insert) in VISIBILITY.items():
         statements += policy_sql(table, visible, check_insert=check_insert)
     for trigger_statements in TRIGGER_SQL.values():

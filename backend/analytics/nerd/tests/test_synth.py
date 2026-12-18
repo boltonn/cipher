@@ -4,7 +4,7 @@ import random
 
 import pytest
 from nerd.data.bio_rows import rows, words_with_tags
-from nerd.data.pii_swap import ADDRESS, ORG, PERSON, PLACE, Span, clean_spans, swap_text
+from nerd.data.pii_swap import ADDRESS, ORG, PERSON, PLACE, Span, clean_spans, org_key, swap_text
 
 pytest.importorskip("faker")
 
@@ -52,14 +52,47 @@ def test_address_pieces_join_and_keep_their_form():
 def test_rows_tag_whole_words_and_never_cut_a_span():
     text = "a (Greg Wexley) b\n\nc Zoe Wexley d"
     words = words_with_tags(text, _spans(text, ("Greg Wexley", PERSON), ("Zoe Wexley", PERSON)))
-    assert [t for _, t, _ in words] == [
-        "O",
-        "B-person.name",
-        "I-person.name",
-        "O",
-        "O",
-        "B-person.name",
-        "I-person.name",
-        "O",
+    assert [(w, t) for w, t, _ in words] == [
+        ("a", "O"),
+        ("(", "O"),
+        ("Greg", "B-person.name"),
+        ("Wexley", "I-person.name"),
+        (")", "O"),
+        ("b", "O"),
+        ("c", "O"),
+        ("Zoe", "B-person.name"),
+        ("Wexley", "I-person.name"),
+        ("d", "O"),
     ]
-    assert [len(tokens) for tokens, _ in rows(words, max_words=6)] == [4, 4]
+    assert [len(tokens) for tokens, _ in rows(words, max_words=7)] == [6, 4]
+
+
+def test_address_stops_before_a_copyright_line():
+    text = "418 Larkmoor St, Thistlebury, CA 94199\n©2026 Wexley Media"
+    (span,) = clean_spans(text, [Span(0, len(text) - 12, ADDRESS)])
+    assert text[span.start : span.end] == "418 Larkmoor St, Thistlebury, CA 94199"
+
+
+def test_city_named_like_its_state_keeps_the_street():
+    text = "230 Larkmoor Avenue South, New York, NY 10003"
+    out, _ = swap_text(
+        text, [Span(0, len(text), ADDRESS)], rng=random.Random(2), given_names=frozenset(), common_words=frozenset()
+    )
+    street, town, state_zip = out.split(", ")
+    assert street.endswith(" Avenue South") and "Larkmoor" not in street
+    assert town != "New York" and state_zip[:2] != "NY" and state_zip[3:].isdigit()
+
+
+def test_public_organizations_stay_and_private_ones_are_swapped():
+    text = "Your Wexley Fitness pass and your FedEx tracking number"
+    spans = _spans(text, ("Wexley Fitness", ORG), ("FedEx", ORG))
+    out, moved = swap_text(
+        text,
+        spans,
+        rng=random.Random(4),
+        given_names=frozenset(),
+        common_words=frozenset({"fitness"}),
+        public_orgs=frozenset({org_key("FedEx, Inc.")}),
+    )
+    private, public = [out[s.start : s.end] for s in moved]
+    assert public == "FedEx" and private.endswith(" Fitness") and "Wexley" not in private

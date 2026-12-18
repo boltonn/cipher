@@ -30,6 +30,7 @@ import { Check, ChevronDown, Loader2, Pencil, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const SORTS: { value: RelatedEntitySort; label: string }[] = [
   { value: "weight", label: "Strength" },
@@ -138,7 +139,7 @@ function RelatedRow({ row: r, entityId }: { row: RelatedRowData; entityId: strin
         <Link href={`/entities/${r.entity.id}`} className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-xs">
           <Glyph size={13} className={cn("shrink-0", meta.textClass)} aria-label={selectorLabel ?? undefined} />
           <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-            {r.entity.displayName}
+            {entityLabel(r.entity.displayName)}
             {selectorLabel && <span className="ml-2 font-normal text-muted-foreground">{selectorLabel}</span>}
           </span>
           <span className="shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground">

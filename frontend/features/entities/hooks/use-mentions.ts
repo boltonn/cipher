@@ -100,7 +100,7 @@ export function useResolveNameGroup(onSuccess?: () => void) {
 
 /** Files of one unresolved name, for deciding per file. */
 export function useNameGroupFiles(
-  params: { datasetId: string; normalizedValue: string; unclaimed?: boolean; page: number },
+  params: { datasetId: string; normalizedValue: string; unclaimed?: boolean; namedEntityId?: string; page: number },
   enabled: boolean
 ) {
   return useQuery({

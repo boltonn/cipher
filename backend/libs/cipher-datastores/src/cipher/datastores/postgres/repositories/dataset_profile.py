@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset_profile import IMAGE_SAMPLE_SIZE, TOP_N, DatasetProfileRepository, merge_profiles
+from cipher.datastores.postgres.repositories.correspondence import content_date_sql
 from cipher.datastores.postgres.tables.dataset_profile import DatasetProfileTable
 from cipher.schemas.ingestion.dataset_profile import (
     DEFAULT_BULK_MESSAGE_STATES,
@@ -29,12 +30,21 @@ WITH bulk AS (
     SELECT id FROM file
     WHERE dataset_id = :ds AND (source_tags ?| cast(:bulk_tags AS text[]) OR message_states ?| cast(:bulk_states AS text[]))
 ),
+kept AS (
+    SELECT id, text_id FROM file f WHERE dataset_id = :ds AND NOT EXISTS (SELECT 1 FROM bulk b WHERE b.id = f.id)
+),
+-- a text counts once however many copies hold it; it counts when any non-bulk copy here holds it
+found AS (
+    SELECT m.entity_id, m.file_id AS source FROM mention m JOIN kept k ON k.id = m.file_id
+    WHERE m.dataset_ids @> ARRAY[CAST(:ds AS text)] AND m.entity_id IS NOT NULL
+    UNION ALL
+    SELECT m.entity_id, m.mentioned_id FROM mention m
+    WHERE m.dataset_ids @> ARRAY[CAST(:ds AS text)] AND m.entity_id IS NOT NULL AND m.file_id IS NULL
+      AND m.mentioned_id IN (SELECT text_id FROM kept)
+),
 counts AS (
-    SELECT e.id, e.display_name, e.entity_type, count(DISTINCT m.file_id) AS files
-    FROM mention m
-    JOIN entity e ON e.id = m.entity_id
-    LEFT JOIN bulk b ON b.id = m.file_id
-    WHERE m.dataset_id = :ds AND m.file_id IS NOT NULL AND b.id IS NULL
+    SELECT e.id, e.display_name, e.entity_type, count(DISTINCT found.source) AS files
+    FROM found JOIN entity e ON e.id = found.entity_id
     GROUP BY e.id, e.display_name, e.entity_type
 )
 SELECT id, display_name, entity_type, files FROM (
@@ -49,7 +59,8 @@ WHERE rank <= :top
 
 _DATE_HISTOGRAM_SQL = """
 SELECT to_char(date_trunc('month', first_date), 'YYYY-MM') AS month, count(*) AS files
-FROM (SELECT min(date_content) AS first_date FROM chunk WHERE dataset_id = :ds AND NOT is_summary AND date_content IS NOT NULL GROUP BY file_id) per_file
+FROM (SELECT {date} AS first_date FROM file f WHERE f.dataset_id = :ds AND f.metadata IS NOT NULL) per_file
+WHERE first_date IS NOT NULL
 GROUP BY 1 ORDER BY 1
 """
 
@@ -61,8 +72,10 @@ WITH bulk AS (
     WHERE dataset_id = :ds AND (source_tags ?| cast(:bulk_tags AS text[]) OR message_states ?| cast(:bulk_states AS text[]))
 ),
 bulk_only AS (
-    SELECT m.entity_id FROM mention m LEFT JOIN bulk b ON b.id = m.file_id
-    WHERE m.dataset_id = :ds AND m.entity_id IS NOT NULL
+    -- header mentions: one per copy
+    SELECT m.entity_id FROM mention m JOIN file f ON f.id = m.file_id AND f.dataset_id = :ds
+    LEFT JOIN bulk b ON b.id = m.file_id
+    WHERE m.dataset_ids @> ARRAY[CAST(:ds AS text)] AND m.entity_id IS NOT NULL
     GROUP BY m.entity_id HAVING avg((b.id IS NOT NULL)::int) >= :bulk_sender_share
 )
 SELECT r.src_entity_id, s.display_name AS src_name, r.dst_entity_id, d.display_name AS dst_name, r.weight
@@ -93,14 +106,16 @@ class PostgresDatasetProfileRepository(DatasetProfileRepository):
         ds = {"ds": dataset_id}
         groups = await self._pairs("SELECT filetype_group, count(*) FROM file WHERE dataset_id = :ds GROUP BY 1", ds)
         languages = await self._pairs(
-            "SELECT language, count(DISTINCT file_id) FROM chunk WHERE dataset_id = :ds AND NOT is_summary AND language IS NOT NULL "
-            "GROUP BY 1",
+            "SELECT c.language, count(DISTINCT f.id) FROM file f JOIN chunk c ON c.text_id = f.text_id "
+            "WHERE f.dataset_id = :ds AND NOT c.is_summary AND c.language IS NOT NULL GROUP BY 1",
             ds,
         )
         chunk_count = (
-            await self.session.execute(text("SELECT count(*) FROM chunk WHERE dataset_id = :ds AND NOT is_summary"), ds)
+            await self.session.execute(
+                text("SELECT count(*) FROM chunk WHERE dataset_ids @> ARRAY[CAST(:ds AS text)] AND NOT is_summary"), ds
+            )
         ).scalar()
-        months = (await self.session.execute(text(_DATE_HISTOGRAM_SQL), ds)).all()
+        months = (await self.session.execute(text(_DATE_HISTOGRAM_SQL.format(date=content_date_sql("f"))), ds)).all()
         bulk = {"bulk_tags": list(bulk_source_tags), "bulk_states": list(bulk_message_states)}
         ranked = await self.session.execute(text(_TOP_ENTITIES_SQL), {**ds, **bulk, "top": TOP_N})
         lists: dict[str, list[dict]] = {"top_people_orgs": [], "top_selectors": [], "top_places": []}

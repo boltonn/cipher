@@ -18,6 +18,7 @@ from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import kreuzberg
 from filetyper.models.magic import MagicNumberFilterTyper
@@ -25,6 +26,7 @@ from loguru import logger
 from pydantic_ai import RunContext
 from pydantic_ai.framing import register_tag, wrap
 from pydantic_ai.messages import BinaryContent, ModelMessage, ModelRequest, UserContent, UserPromptPart
+from pydantic_ai.models import Model
 from pyocr.pages import page_count, render_pages, unreadable_pages
 from pyocr.schemas import OcrRequest
 from pyparse.parsers.email import parse_email
@@ -82,6 +84,12 @@ class AttachmentContent:
     is_cut: bool = False
     """Reading stopped at `MAX_TEXT_CHARS`."""
     note: str | None = None
+
+
+def _text_layer_only(**options: Any) -> kreuzberg.ExtractionConfig:
+    """Extraction from the text layer only (OCR runs separately); `disable_ocr` is missing from kreuzberg's stubs."""
+    config: dict[str, Any] = {"disable_ocr": True, **options}
+    return kreuzberg.ExtractionConfig(**config)
 
 
 def typed_attachment(*, number: int, name: str, media_type: str, data: bytes) -> Attachment:
@@ -216,7 +224,7 @@ async def _read_pdf(data: bytes) -> AttachmentContent:
     result = await kreuzberg.extract_bytes(
         data,
         "application/pdf",
-        kreuzberg.ExtractionConfig(disable_ocr=True, pages=kreuzberg.PageConfig(extract_pages=True)),
+        _text_layer_only(pages=kreuzberg.PageConfig(extract_pages=True)),
     )
     layer = {page["page_number"]: page["content"].strip() for page in result.pages or []}
     total = await asyncio.to_thread(page_count, data)
@@ -233,13 +241,13 @@ async def _read_pdf(data: bytes) -> AttachmentContent:
 async def _read_document(attachment: Attachment) -> AttachmentContent:
     """Office, text and markup files; one that is only pictures (a scan saved as Word) is read by OCR."""
     data, media_type = attachment.data, attachment.media_type
-    result = await kreuzberg.extract_bytes(data, media_type, kreuzberg.ExtractionConfig(disable_ocr=True))
+    result = await kreuzberg.extract_bytes(data, media_type, _text_layer_only())
     if result.content.strip():
         return _capped(result.content, pages=[])
     with_images = await kreuzberg.extract_bytes(
         data,
         media_type,
-        kreuzberg.ExtractionConfig(disable_ocr=True, images=kreuzberg.ImageExtractionConfig(extract_images=True)),
+        _text_layer_only(images=kreuzberg.ImageExtractionConfig(extract_images=True)),
     )
     scans = [
         image["data"]
@@ -417,7 +425,7 @@ def _shown_pictures(
     ctx: RunContext[ChatDeps], attachments: list[Attachment], contents: list[AttachmentContent]
 ) -> set[tuple[int, int]]:
     """(attachment number, picture index) of the pictures this request shows: the latest `max_images`."""
-    if ctx.model is None or not ctx.model.profile.get("supports_image_input", False):
+    if not isinstance(ctx.model, Model) or not ctx.model.profile.get("supports_image_input", False):
         return set()
     pictures = [
         (attachment.number, index)

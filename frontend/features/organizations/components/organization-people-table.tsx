@@ -11,6 +11,7 @@ import { cn, humanize } from "@/lib/utils";
 import { BadgeCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const label = (value: string) => humanize(value);
 
@@ -44,7 +45,7 @@ function columns(
           onClick={(ev) => ev.stopPropagation()}
           className="flex min-w-0 items-center gap-1.5 font-medium text-foreground hover:text-primary"
         >
-          <span className="truncate">{row.person.displayName}</span>
+          <span className="truncate">{entityLabel(row.person.displayName)}</span>
           {row.person.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
         </Link>
       ),
@@ -75,7 +76,7 @@ function columns(
           }}
           className="truncate text-left hover:text-primary hover:underline"
         >
-          {row.unit.displayName}
+          {entityLabel(row.unit.displayName)}
         </button>
       ),
     },

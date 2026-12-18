@@ -42,7 +42,7 @@ def _reading(**overrides) -> LlmIdentityDocument:
         date_of_expiry="2012-04-15",
         address=None,
     )
-    return LlmIdentityDocument(**(values | overrides))
+    return LlmIdentityDocument.model_validate(values | overrides)
 
 
 def _document(reading: LlmIdentityDocument | None, text: str = TD3):

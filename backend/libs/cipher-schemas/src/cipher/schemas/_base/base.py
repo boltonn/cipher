@@ -1,5 +1,6 @@
 import enum
 import re
+from functools import cache
 from typing import Annotated, Any
 
 from pydantic import (
@@ -10,8 +11,11 @@ from pydantic import (
     PlainSerializer,
     SerializationInfo,
 )
-from pydantic.alias_generators import to_camel, to_snake
+from pydantic.alias_generators import to_camel, to_snake as _to_snake
 from pydantic_core import CoreSchema, core_schema
+
+to_snake = cache(_to_snake)
+"""pydantic's `to_snake` (several regex passes, in Python) remembered per string: keys and enum values repeat."""
 
 
 def camelize_keys(data: dict[str, Any]) -> dict[str, Any]:

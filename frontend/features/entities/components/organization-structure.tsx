@@ -12,6 +12,7 @@ import { ChevronRight, GitBranchPlus, MapPinPlus, UserRoundPlus, type LucideIcon
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 type AddKind = "child" | "location" | "person";
 
@@ -150,7 +151,7 @@ function EntityLink({ entity }: { entity: EntitySummary }) {
       className="inline-flex min-w-0 items-center gap-1 hover:text-primary hover:underline"
     >
       <Icon size={12} className="shrink-0" />
-      <span className="truncate">{entity.displayName}</span>
+      <span className="truncate">{entityLabel(entity.displayName)}</span>
     </Link>
   );
 }

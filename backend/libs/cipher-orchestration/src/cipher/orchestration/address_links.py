@@ -38,20 +38,17 @@ WHERE l.dataset_id = :ds AND l.source = 'ADDRESS'
 """
 _ADDRESS_MENTIONS_SQL = """
 SELECT id, surface_text FROM mention
-WHERE dataset_id = :ds AND entity_type = 'LOCATION' AND entity_attribute = 'address' AND entity_id IS NULL
+WHERE dataset_ids @> ARRAY[CAST(:ds AS text)] AND entity_type = 'LOCATION' AND entity_attribute = 'address' AND entity_id IS NULL
 """
 _DOCUMENT_ADDRESSES_SQL = """
 SELECT d.id, d.person_id, d.details->>'address' AS address, d.date_of_issue FROM identity_document d
-WHERE d.dataset_id = :ds AND d.person_id IS NOT NULL AND d.date_rejected IS NULL AND NOT d.is_specimen
+WHERE d.dataset_ids @> ARRAY[CAST(:ds AS text)] AND d.person_id IS NOT NULL AND d.date_rejected IS NULL AND NOT d.is_specimen
   AND d.details ? 'address'
 """
-_ADDRESS_BLOCKS_SQL = f"""
+_ADDRESS_BLOCKS_SQL = rf"""
 SELECT n.entity_id AS person_id, a.entity_id AS address_id, min(a.id) AS mention_id,
        count(DISTINCT a.mentioned_id) AS texts,
-       min(CASE WHEN t.metadata->>'date_sent' ~ '^\d{4}-\d{2}-\d{2}' THEN (t.metadata->>'date_sent')::timestamptz END)
-           AS date_first,
-       max(CASE WHEN t.metadata->>'date_sent' ~ '^\d{4}-\d{2}-\d{2}' THEN (t.metadata->>'date_sent')::timestamptz END)
-           AS date_last
+       min(sent.date_first) AS date_first, max(sent.date_last) AS date_last
 FROM mention a
 JOIN mention n ON n.mentioned_id = a.mentioned_id AND n.mentioned_type = 'EXTRACTED_TEXT'
   AND n.entity_type = 'PERSON' AND n.entity_attribute = 'name' AND n.entity_id IS NOT NULL
@@ -59,7 +56,15 @@ JOIN mention n ON n.mentioned_id = a.mentioned_id AND n.mentioned_type = 'EXTRAC
 JOIN entity p ON p.id = n.entity_id AND p.entity_type = 'PERSON'
 JOIN extracted_text t ON t.id = a.mentioned_id
 CROSS JOIN LATERAL (SELECT substr(t.content, n.end_offset + 1, a.start_offset - n.end_offset) AS gap) g
-WHERE a.dataset_id = :ds AND a.mentioned_type = 'EXTRACTED_TEXT'
+-- when the text was sent: its copies' dates in this dataset
+LEFT JOIN LATERAL (
+    SELECT min(d.date_sent) AS date_first, max(d.date_sent) AS date_last
+    FROM file f, LATERAL (
+        SELECT CASE WHEN f.metadata->>'date_sent' ~ '^\d{{4}}-\d{{2}}-\d{{2}}' THEN (f.metadata->>'date_sent')::timestamptz END
+    ) d(date_sent)
+    WHERE f.text_id = a.mentioned_id AND f.dataset_id = :ds
+) sent ON true
+WHERE a.dataset_ids @> ARRAY[CAST(:ds AS text)] AND a.mentioned_type = 'EXTRACTED_TEXT'
   AND a.entity_type = 'LOCATION' AND a.entity_attribute = 'address' AND a.entity_id IS NOT NULL
   AND g.gap ~ '^[[:space:],.:>|*-]*$' AND position(chr(10) IN g.gap) > 0
   AND NOT EXISTS (

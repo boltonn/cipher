@@ -96,7 +96,7 @@ class PostgresTranslationRepository:
         total = await self.session.scalar(select(func.count()).select_from(TranslationTable).where(*conditions))
         holding = [ChunkTable.translation_ids.contains(array([TranslationTable.id]))]
         if dataset_ids is not None:
-            holding.append(ChunkTable.dataset_id.in_(dataset_ids))
+            holding.append(ChunkTable.dataset_ids.overlap(dataset_ids))
         chunk_count = (
             select(func.count()).select_from(ChunkTable).where(*holding).correlate(TranslationTable).scalar_subquery()
         )

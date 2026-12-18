@@ -19,6 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import text
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.tables.columns import dataset_ids_column
 from cipher.datastores.postgres.vectors import quantized_index
 from cipher.schemas.identity.face import FACE_EMBEDDING_DIMENSION, FaceAssignmentMethod
 
@@ -46,6 +47,8 @@ class FaceTable(Base):
         nullable=False,
         index=True,
     )
+    dataset_ids: Mapped[list[str]] = dataset_ids_column()
+    """Its image's datasets."""
     person_id: Mapped[str | None] = mapped_column(
         String,
         ForeignKey("person.id", ondelete="SET NULL"),
@@ -91,6 +94,7 @@ class FaceTable(Base):
     __table_args__ = (
         quantized_index("ix_face_embedding_bq", column="embedding", dims=FACE_EMBEDDING_DIMENSION),
         Index("ix_face_image_person", "image_id", "person_id"),
+        Index("ix_face_dataset_ids", "dataset_ids", postgresql_using="gin"),
         Index(
             "ix_face_representative_lookup",
             "person_id",

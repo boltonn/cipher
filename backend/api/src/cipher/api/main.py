@@ -16,7 +16,6 @@ from cipher.api.routes import (
     chat,
     comments,
     datasets,
-    documents,
     emails,
     enrichments,
     entities,
@@ -38,7 +37,7 @@ from cipher.api.routes import (
     translations,
     users,
 )
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.schemas._base.exceptions import (
     BackendNotImplementedError,
     EntityAlreadyExistsError,
@@ -59,7 +58,6 @@ from cipher.utils.fastapi.middleware import (
     validation_exception_handler,
 )
 
-settings = Settings()
 service_info = get_package_info(name="cipher-api")
 # Every route, the docs and the static files live under /api (the frontend calls http://host:8000/api/...).
 API_PREFIX = "/api"
@@ -87,7 +85,7 @@ app = FastAPIOffline(
         Exception: python_exception_handler,
     },
 )
-app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
+app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware(settings.log))
 app.add_middleware(QueryCaseMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -105,7 +103,6 @@ SCOPED = [DatasetAccessDep]
 api = APIRouter(prefix=API_PREFIX)
 
 api.include_router(chat.router, dependencies=SCOPED)
-api.include_router(documents.router, dependencies=SCOPED)
 api.include_router(emails.router, dependencies=SCOPED)
 api.include_router(runs.router, dependencies=SCOPED)
 api.include_router(datasets.router, dependencies=SCOPED)

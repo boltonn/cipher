@@ -19,7 +19,7 @@ import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from io import BytesIO
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from openai import APIConnectionError, AuthenticationError, NotFoundError
@@ -51,7 +51,6 @@ from cipher.schemas.content.translation import (
 )
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
-    TEXT_NATIVE_GROUPS,
     EnrichableType,
     EnrichmentType,
 )
@@ -61,7 +60,7 @@ if TYPE_CHECKING:
     from pyprompt import PromptRunner
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from cipher.schemas.content.layout import DocumentLayout, Segment
+    from cipher.schemas.content.layout import DocumentLayout, Segment as LayoutSegment
 
 MAX_SEGMENT_CHARS = 2000
 DEFAULT_CONCURRENCY = 64
@@ -305,19 +304,19 @@ async def translate_chunks(
         concurrency: Model calls in flight at once.
         dataset_ids: Only chunks in these datasets (the caller's access); None for all.
     """
-    scope = " AND c.dataset_id = ANY(:datasets)" if dataset_ids is not None else ""
+    scope = " AND c.dataset_ids && cast(:datasets AS text[])" if dataset_ids is not None else ""
     rows = (
         await session.execute(
             sa_text(
-                "SELECT c.id, c.dataset_id, c.file_id, c.start_offset, c.end_offset, c.text, c.language, e.content "
-                "FROM chunk c LEFT JOIN extracted_text e ON e.file_id = c.file_id "
+                "SELECT c.id, c.dataset_ids, c.start_offset, c.end_offset, c.text, c.language, e.content "
+                "FROM chunk c LEFT JOIN extracted_text e ON e.id = c.text_id "
                 f"WHERE c.id = ANY(:ids) AND NOT c.is_summary{scope}"
             ),
             {"ids": list(chunk_ids), **({"datasets": dataset_ids} if dataset_ids is not None else {})},
         )
     ).all()
     # Whole paragraphs of the file's text, so a hit shares its translations with the file view and `cipher translate`.
-    sources = {
+    sources: dict[str, tuple[str, int, int]] = {
         row.id: (row.content, row.start_offset, row.end_offset)
         if row.content and row.content[row.start_offset : row.end_offset] == row.text
         else (row.text, 0, len(row.text))
@@ -342,10 +341,9 @@ async def translate_chunks(
         mine = translated[cursor : cursor + len(segments_by_chunk[row.id])]
         cursor += len(mine)
         used = [segment.translation.id for segment in mine if segment.translation]
-        await repository.record(
-            {segment.translation.id: segment.text for segment in mine if segment.translation},
-            dataset_id=row.dataset_id,
-        )
+        originals = {segment.translation.id: segment.text for segment in mine if segment.translation}
+        for dataset_id in row.dataset_ids or [None]:  # a shared text's translations serve each dataset holding it
+            await repository.record(originals, dataset_id=dataset_id)
         text, start, end = sources[row.id]
         if mine:
             start, end = min(start, mine[0].start_offset), max(end, mine[-1].end_offset)
@@ -367,8 +365,8 @@ async def translate_chunks(
 async def _file_languages(session: "AsyncSession", file_id: str) -> set[str]:
     rows = await session.execute(
         sa_text(
-            "SELECT DISTINCT language FROM chunk WHERE language IS NOT NULL AND NOT is_summary "
-            "AND (file_id = :f OR duplicate_file_ids @> to_jsonb(cast(:f as text)))"
+            "SELECT DISTINCT c.language FROM file f JOIN chunk c ON c.text_id = f.text_id "
+            "WHERE f.id = :f AND c.language IS NOT NULL AND NOT c.is_summary"
         ),
         {"f": file_id},
     )
@@ -427,7 +425,7 @@ async def file_segments(
 async def _segment_replacements(
     session: "AsyncSession",
     runner: "PromptRunner",
-    segments: Sequence["Segment"],
+    segments: Sequence["LayoutSegment"],
     *,
     target_language: str,
     concurrency: int,
@@ -515,7 +513,7 @@ async def _layout_replacements(
     """
     by_id = {segment.id: segment for segment in layout.segments}
     grouped = {segment_id for group in groups for segment_id in group}
-    options = dict(target_language=target_language, concurrency=concurrency, dataset_id=dataset_id)
+    options: dict[str, Any] = dict(target_language=target_language, concurrency=concurrency, dataset_id=dataset_id)
     replacements = await _segment_replacements(
         session, runner, [segment for segment in layout.segments if segment.id not in grouped], **options
     )
@@ -846,11 +844,7 @@ async def _queue(session: "AsyncSession", dataset_id: str, filetype_groups: Sequ
     enrichments = PostgresEnrichmentRepository(session=session)
     count = 0
     for group in filetype_groups:
-        queue = (
-            enrichments.queue_enrichments_by_filter
-            if group in TEXT_NATIVE_GROUPS
-            else enrichments.queue_files_with_text
-        )
+        queue = enrichments.queue_text_readers
         count += await queue(dataset_id=dataset_id, enrichment_type=EnrichmentType.TRANSLATION, filetype_group=group)
     await session.commit()
     return count
@@ -859,8 +853,8 @@ async def _queue(session: "AsyncSession", dataset_id: str, filetype_groups: Sequ
 async def _needs_translation(session: "AsyncSession", file_ids: list[str], target_language: str) -> set[str]:
     rows = await session.execute(
         sa_text(
-            "SELECT DISTINCT file_id FROM chunk WHERE file_id = ANY(:f) AND NOT is_summary "
-            "AND language IS NOT NULL AND language <> :target"
+            "SELECT DISTINCT f.id FROM file f JOIN chunk c ON c.text_id = f.text_id WHERE f.id = ANY(:f) "
+            "AND NOT c.is_summary AND c.language IS NOT NULL AND c.language <> :target"
         ),
         {"f": file_ids, "target": target_language},
     )
@@ -870,9 +864,13 @@ async def _needs_translation(session: "AsyncSession", file_ids: list[str], targe
 async def _write_files_chunk_english(
     session: "AsyncSession", runner: "PromptRunner", file_ids: list[str], *, target_language: str
 ) -> None:
-    """Give every chunk of these (just translated) files its English, for keyword search; no model calls."""
+    """Give every chunk of these (just translated) files' texts its English, for keyword search; no model calls."""
     rows = await session.execute(
-        sa_text("SELECT id FROM chunk WHERE file_id = ANY(:files) AND NOT is_summary"), {"files": file_ids}
+        sa_text(
+            "SELECT DISTINCT c.id FROM file f JOIN chunk c ON c.text_id = f.text_id "
+            "WHERE f.id = ANY(:files) AND NOT c.is_summary"
+        ),
+        {"files": file_ids},
     )
     chunk_ids = [row[0] for row in rows]
     for start in range(0, len(chunk_ids), 200):
@@ -916,7 +914,7 @@ async def translate_workflow(
     runner = PromptRunner(Settings())
     enrichments = PostgresEnrichmentRepository(session=session)
     await _queue(session, dataset_id, filetype_groups)
-    pending = dict(
+    pending: dict[str, Any] = dict(
         enrichment_type=EnrichmentType.TRANSLATION, enrichable_type=EnrichableType.FILE, dataset_id=dataset_id
     )
     total = await enrichments.count_pending(**pending)
@@ -932,7 +930,7 @@ async def translate_workflow(
                 await enrichments.mark_processing(enrichment_ids=ids)
                 await session.commit()
                 foreign = await _needs_translation(session, [item.resource["id"] for item in batch], target_language)
-                failed: dict[str, Exception] = {}
+                failed: dict[str, str | BaseException] = {}
                 plans = {}
                 for item in batch:
                     if item.resource["id"] in foreign and (plan := await _file_plan(session, item.resource["id"])):

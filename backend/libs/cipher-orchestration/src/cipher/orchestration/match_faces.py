@@ -2,12 +2,13 @@
 
 Assigns loose faces to **known people** -- the sweep counterpart to the reactive
 matcher that already runs inline when an analyst adds a reference face
-(`routes/persons._propose_potential_matches`). Person-level, not per-face: for
-each person's representative face, KNN off the face HNSW index for still-unassigned
-faces above the similarity floor and record a **pending `FaceMatch`** for analyst
-review -- nothing is auto-assigned.
+(`routes/persons._propose_potential_matches`). Person-level, not per-face: from
+each person's match anchors (representative faces, plus the average of their
+analyst-verified faces and a few varied ones -- `face_anchors`), KNN off the face
+HNSW index for still-unassigned faces above the similarity floor and record a
+**pending `FaceMatch`** for analyst review -- nothing is auto-assigned.
 
-Cheap by construction: O(representative faces) index probes, not O(all faces).
+Cheap by construction: a handful of index probes per person, not O(all faces).
 Idempotent -- `create_matches_batch` is `ON CONFLICT DO NOTHING` on
 `(face_id, person_id)`, and only `person_id IS NULL` faces are considered, so a
 re-run only proposes matches for faces detected since last time.
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
 def _dedupe_matches(proposals: list[tuple[str, str, float]]) -> list[FaceMatchCreate]:
     """`(face_id, person_id, score)` proposals -> one `FaceMatchCreate` per pair, best score kept.
 
-    A person can have several representative faces, so the same unassigned face
+    A person has several anchors, so the same unassigned face
     can be proposed for that person more than once in a run; keep the highest
     similarity. Distinct people for one face are all kept (the review queue and
     `appears_in_photo_with` already handle an ambiguous face).
@@ -71,15 +72,15 @@ async def match_faces_workflow(
     face_repo = PostgresFaceRepository(session=session)
     match_repo = PostgresFaceMatchRepository(session=session)
 
-    anchors = await face_repo.representative_faces(verified_only=verified_only)
+    anchors = await face_repo.match_anchors(verified_only=verified_only)
     if not anchors:
-        logger.warning("No representative faces to match against -- create/curate some people first.")
+        logger.warning("No representative or verified faces to match against -- create/curate some people first.")
         return {"anchors": 0, "matches_proposed": 0, "faces_touched": 0}
 
     proposals: list[tuple[str, str, float]] = []
-    for rep_face_id, person_id in tqdm(anchors, desc="Matching faces", unit=" anchor"):
+    for person_id, embedding in tqdm(anchors, desc="Matching faces", unit=" anchor"):
         candidates = await face_repo.get_potential_person_matches(
-            face_id=rep_face_id,
+            embedding,
             min_similarity=min_similarity,
             limit=per_face_limit,
             dataset_id=dataset_id,

@@ -18,7 +18,7 @@ const STATUS_LABEL: Record<string, string> = {
 /**
  * Entity resolution as one pipeline stage: not a per-file enrichment but a dataset-wide sweep
  * (`cipher resolve-entities`), so it reports its own steps -- same names, match names, match
- * new entities, places, links -- each with a bar while it runs.
+ * new entities, counts and display names, places, links -- each with a bar while it runs.
  */
 export function ResolutionStage({
   datasetId,

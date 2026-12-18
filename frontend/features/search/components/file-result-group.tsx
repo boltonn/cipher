@@ -2,7 +2,8 @@
 
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
-import { Database, FileText, Languages, Mail, Target, Sparkles } from "lucide-react";
+import { Database, Languages, Target, Sparkles } from "lucide-react";
+import { FiletypeGroupIcon } from "@/features/files/components/filetype-group-icon";
 import { matchTerms, snippetRange } from "../highlight";
 import type { GroupedFileResult, SearchMode } from "../types";
 import { MentionMarkedText } from "./mention-marked-text";
@@ -27,8 +28,16 @@ interface FileResultGroupProps {
  * navigator. BM25 text search (and browsing) skips the count: every chunk
  * of a file that mentions the term "matches" in some literal sense, so the
  * number doesn't carry the same signal a fuzzy semantic/hybrid match count does. */
+const FILETYPE_GROUP_LABELS = { document: "Document", email: "Email", image: "Image" } as const;
+
+/** "2 copies · 2 datasets" when the same text is held by more than one file you can see. */
+function copiesLabel(copyCount: number, datasetCount: number): string | null {
+  if (copyCount <= 1) return null;
+  const copies = `${copyCount} copies`;
+  return datasetCount > 1 ? `${copies} · ${datasetCount} datasets` : copies;
+}
+
 export function FileResultGroup({ group, isSelected, onSelect, searchMode, query, translation }: FileResultGroupProps) {
-  const Icon = group.filetypeGroup === "email" ? Mail : FileText;
   const topChunk = group.chunks.find((c) => c.id === group.topChunkId) ?? group.chunks[0];
   const showMatchSignals = searchMode === "semantic" || searchMode === "hybrid";
 
@@ -39,9 +48,10 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
     return Number.isNaN(d.getTime()) ? null : format(d, "MMM d, yyyy");
   })();
   const meta = [
-    group.filetypeGroup === "email" ? "Email" : "Document",
+    FILETYPE_GROUP_LABELS[group.filetypeGroup],
     topChunk.pageNumber ? `p. ${topChunk.pageNumber}` : null,
     dateLabel,
+    copiesLabel(group.copyCount, group.datasetCount),
   ].filter(Boolean);
   const terms = matchTerms(topChunk, query, searchMode);
   // Translated text has no mention offsets; query terms are still marked (an English query finds English words).
@@ -66,7 +76,7 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
       )}
     >
       <div className="mb-1 flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground">
-        <Icon className="h-3 w-3 shrink-0" />
+        <FiletypeGroupIcon filetypeGroup={group.filetypeGroup} className="h-3 w-3 shrink-0" />
         <span className="flex-1 truncate">{group.displayName}</span>
         {showMatchSignals && group.matchCount > 1 && (
           <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold text-muted-foreground">

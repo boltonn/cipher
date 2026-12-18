@@ -31,7 +31,7 @@ export interface NodeMetrics {
 export interface OverviewNode {
   id: string;
   entityType: EntityType;
-  displayName: string;
+  displayName: string | null;
   /** only for selector nodes */
   selectorType?: SelectorType | null;
   isVerified: boolean;

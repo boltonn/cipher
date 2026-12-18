@@ -19,7 +19,6 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
-    RetryPromptPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
@@ -57,6 +56,7 @@ from cipher.schemas.graph.entity import (
     EntitySearchResult,
     RelatedEntitySearchParameters,
     RelatedEntitySort,
+    entity_label,
 )
 from cipher.schemas.graph.entity_match import EntityMatchCreate, EntityMatchMethod
 from cipher.schemas.graph.entity_relationship import TopConnectionsRequest, TraversalDirection
@@ -64,7 +64,7 @@ from cipher.schemas.graph.event import Event, EventSearchParameters, EventType
 from cipher.schemas.graph.ontology import EntityType, RelationshipType, SelectorType, WeightedRelationshipType
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY, FaceSimilarityResult, FaceSimilaritySearchRequest
 from cipher.schemas.ingestion.dataset import DatasetsRequest
-from cipher.schemas.interaction.chat import ChatAutonomy
+from cipher.schemas.interaction.chat import ChatAutonomy, CitationCopy
 
 _MAX_FILE_CHARS = 6000
 _MAX_HOPS = 3
@@ -104,10 +104,35 @@ _CHART_NOTE = (
 )
 
 
+async def _copies(ctx: RunContext[ChatDeps], text_ids: list[str]) -> dict[str, list[CitationCopy]]:
+    """Per text, the files holding it that this chat can read, earliest first, with their dataset names."""
+    readable = ctx.deps.access.scope(None)
+    cards = await ctx.deps.extracted_text.get_copy_cards(
+        text_ids=sorted(set(text_ids)), dataset_ids=None if readable is None else frozenset(readable)
+    )
+    names: dict[str, str | None] = {}
+    for dataset_id in {card.dataset_id for copies in cards.values() for card in copies}:
+        dataset = await ctx.deps.datasets.get_dataset_by_id(dataset_id)
+        names[dataset_id] = dataset.name if dataset else None
+    return {
+        text_id: [
+            CitationCopy(
+                file_id=card.file_id,
+                display_name=card.display_name,
+                dataset_name=names[card.dataset_id],
+                date=card.date,
+            )
+            for card in copies
+        ]
+        for text_id, copies in cards.items()
+    }
+
+
 async def _names(ctx: RunContext[ChatDeps], entity_ids: list[str]) -> str:
     entities = [await ctx.deps.entities.get_entity(entity_id) for entity_id in entity_ids]
     return ", ".join(
-        entity.display_name if entity else entity_id for entity, entity_id in zip(entities, entity_ids, strict=True)
+        entity_label(entity.display_name) if entity else entity_id
+        for entity, entity_id in zip(entities, entity_ids, strict=True)
     )
 
 
@@ -152,7 +177,7 @@ async def search_text(
     participants: list[str] | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    filetype_group: Literal["document", "email"] | None = None,
+    filetype_group: Literal["document", "email", "image"] | None = None,
     tags: list[str] | None = None,
     include_promotions_and_spam: bool = False,
     sort_by: ChunkSortField = ChunkSortField.SCORE,
@@ -175,7 +200,7 @@ async def search_text(
     - `selector_type` -- only text containing that kind of identifier (phone, crypto_address...).
     - `sent_from` / `sent_to` (to/cc/bcc) / `participants` (all of them on the email) -- entity
       ids or raw addresses. `date_from` / `date_to` -- inclusive YYYY-MM-DD, sent or authored.
-    - `filetype_group` -- "email" or "document"; `tags` -- files labelled with any of these.
+    - `filetype_group` -- "email", "document" or "image" (text read off images); `tags` -- files labelled with any of these.
     - `include_promotions_and_spam` -- promotions / social / forums mail and spam are left out unless true: set
       it for questions about marketing, vendors, newsletters or spam, or when nothing else turns up.
 
@@ -201,7 +226,7 @@ async def search_text(
         participants=await _entity_refs(ctx, participants),
         date_from=date_from,
         date_to=date_to,
-        filetype_group=filetype_group,
+        filetype_groups=[filetype_group] if filetype_group else None,
         tags=tags or None,
         exclude_source_tags=None if include_promotions_and_spam else list(PROMOTION_SOURCE_TAGS),
         exclude_message_states=None if include_promotions_and_spam else list(SPAM_MESSAGE_STATES),
@@ -242,6 +267,8 @@ async def search_text(
         )
     except ValueError as exc:
         raise ModelRetry(str(exc)) from exc
+    chunks = [top_chunk(r) for r in result.data]
+    copies = await _copies(ctx, [chunk.text_id for chunk in chunks if chunk.copy_count > 1])
     out: dict = {
         "searched": {
             "query": text or None,
@@ -250,7 +277,7 @@ async def search_text(
             "promotionsAndSpamHidden": not include_promotions_and_spam,
         },
         "total": result.total,
-        "citations": [chunk_citation(top_chunk(r)) for r in result.data],
+        "citations": [chunk_citation(chunk, copies=copies.get(chunk.text_id)) for chunk in chunks],
         "openAll": await _open_all(ctx, text=text, mode=mode, filters=filters, graph_expand=graph_expand),
     }
     if not result.data:
@@ -287,12 +314,17 @@ def awaiting_check_in(ctx: RunContext[ChatDeps]) -> bool:
     """Whether the agent was told to check in this turn and the analyst hasn't been asked yet."""
     messages = this_turn(ctx)
     rejected = {
-        part.tool_call_id for message in messages for part in message.parts if isinstance(part, RetryPromptPart)
+        part.tool_call_id
+        for message in messages
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.outcome == "retried"
     }
     raised = asked = False
     for message in messages:
         for part in message.parts:
-            raised |= isinstance(part, ToolReturnPart) and CHECK_IN in part.model_response_str()
+            raised |= (
+                isinstance(part, ToolReturnPart) and part.outcome == "success" and CHECK_IN in part.model_response_str()
+            )
             asked |= (
                 raised
                 and isinstance(part, ToolCallPart)
@@ -324,7 +356,7 @@ async def _open_all(
     labels = []
     for entity_id in graph_expand.seed_entity_ids if graph_expand else []:
         entity = await ctx.deps.entities.get_entity(entity_id)
-        labels.append(entity.display_name if entity else entity_id)
+        labels.append(entity_label(entity.display_name) if entity else entity_id)
     labels += graph_expand.seed_names if graph_expand else []
     dataset_ids = ctx.deps.access.dataset_ids
     return {
@@ -360,7 +392,7 @@ async def _without_filtered_names(
     """`text` minus the names already applied as filters -- a name in every hit's text drowns out the topic."""
     filtered = list(names)
     for entity_id in entity_ids:
-        if (entity := await ctx.deps.entities.get_entity(entity_id)) is not None:
+        if (entity := await ctx.deps.entities.get_entity(entity_id)) is not None and entity.display_name:
             filtered.append(entity.display_name)
     tokens = {token for name in filtered for token in re.findall(r"\w+", name.lower()) if len(token) > 1}
     if not tokens:
@@ -511,7 +543,9 @@ async def search_files(
     )
     out: dict = {
         "total": found.total,
-        "citations": [file_citation(file, path=await ctx.deps.relative(file.path)) for file in found.data],
+        "citations": [
+            file_citation(file, path=await ctx.deps.relative(file.path or file.filename)) for file in found.data
+        ],
     }
     if folder or not (name or filetype_group or extensions or date_from or date_to):
         out |= await _folders(ctx, folder)
@@ -573,7 +607,7 @@ async def search_entity(
         row
         for row in other_addresses
         if not is_role_address(row.address)
-        and address_name_agreement(row.address, [name, *(e.display_name for e in unique[:1])])
+        and address_name_agreement(row.address, [n for n in (name, *(e.display_name for e in unique[:1])) if n])
         != AddressAgreement.CONFLICT
     ]
     name_group = await ctx.deps.mentions.name_group(name=name, dataset_id=dataset_id) if name else None
@@ -653,7 +687,7 @@ def _same_name_groups(name: str, entities: list[Entity]) -> list[list[Entity]]:
     words = set(re.findall(r"\w+", name.lower()))
     groups: list[list[Entity]] = []
     for entity in entities:
-        if entity.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION):
+        if entity.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION) or not entity.display_name:
             continue
         if not words <= set(re.findall(r"\w+", " ".join([entity.display_name, *entity.aliases]).lower())):
             continue
@@ -662,7 +696,7 @@ def _same_name_groups(name: str, entities: list[Entity]) -> list[list[Entity]]:
                 g
                 for g in groups
                 if g[0].entity_type == entity.entity_type
-                and compare_names(g[0].display_name, entity.display_name).level >= Level.STRONG
+                and compare_names(g[0].display_name or "", entity.display_name).level >= Level.STRONG
             ),
             None,
         )
@@ -781,7 +815,7 @@ async def search_graph(
             "note": "Answer with the top few as a ranked list: name -- weight. Weights are all-time totals.",
         }
         if show_chart:
-            seed_names = ", ".join(seed.display_name for seed in result.seeds)
+            seed_names = ", ".join(entity_label(seed.display_name) for seed in result.seeds)
             emailed = relationship_type == RelationshipType.EMAILED
             title = (
                 f"Who {seed_names} emails most, all time"
@@ -941,8 +975,8 @@ async def search_faces(ctx: RunContext[ChatDeps], attachment: int, face: int | N
     chosen = [face] if face is not None else range(1, len(detected) + 1)
     faces, citations = [], []
     for number in chosen:
-        found = detected[number - 1]
-        matches = await _face_matches(ctx, embedding=found["embedding"], limit=limit)
+        embedding = detected[number - 1]["embedding"]
+        matches = await _face_matches(ctx, embedding=embedding, limit=limit) if embedding is not None else []
         people: dict[str, dict] = {}
         for match in matches:
             if match.person_id and match.person_id not in people:
@@ -967,6 +1001,8 @@ async def search_faces(ctx: RunContext[ChatDeps], attachment: int, face: int | N
 
 async def _face_matches(ctx: RunContext[ChatDeps], *, embedding: list[float], limit: int) -> list[FaceSimilarityResult]:
     """This face's matches in the chat's datasets, one per image (closest first)."""
+    if ctx.deps.faces is None:
+        return []
     result = await ctx.deps.faces.search_similar_faces(
         FaceSimilaritySearchRequest(
             embedding=embedding, datasets=ctx.deps.dataset_ids, min_similarity=DEFAULT_FACE_SIMILARITY, limit=limit
@@ -1062,9 +1098,9 @@ async def read_entity(ctx: RunContext[ChatDeps], entity_id: str) -> dict:
     profile = await ctx.deps.entities.get_profile(entity_id.strip())
     if profile is None:
         raise ModelRetry(f"No entity found with id {entity_id!r}. Use `search_entity` to look one up.")
-    top_mentions = [
-        c for m in profile.top_mentions if ctx.deps.access.allows(m.dataset_id) and (c := mention_citation(m))
-    ]
+    visible = [m for m in profile.top_mentions if ctx.deps.access.accessible(m.dataset_ids)]
+    copies = await _copies(ctx, [m.mentioned_id for m in visible if m.file_id is None])
+    top_mentions = [c for m in visible if (c := mention_citation(m, copies=copies.get(m.mentioned_id)))]
     # Face ids are for the profile page, not the model (it has no face tool): a count, not 100+ uuids.
     out = to_jsonable_python(
         profile.model_copy(update={"top_mentions": [], "face_ids": []}), by_alias=True, exclude_none=True
@@ -1133,16 +1169,16 @@ async def _split_entries(ctx: RunContext[ChatDeps], entity: Entity) -> list[dict
             if other
         ]
     found: dict[str, EntitySearchResult] = {}
-    for word in dict.fromkeys(re.findall(r"\w{3,}", entity.display_name)):
+    for word in dict.fromkeys(re.findall(r"\w{3,}", entity.display_name or "")):
         for other in await ctx.deps.entities.search_by_name(
             dataset_id=ctx.deps.dataset_id, query=word, limit=25, entity_type=entity.entity_type
         ):
             found.setdefault(other.id, other)
-    names = [entity.display_name, *entity.aliases]
+    names = [name for name in [entity.display_name, *entity.aliases] if name]
     levels = {
         other.id: max(compare_names(name, other.display_name).level for name in names)
         for other in found.values()
-        if other.id != entity.id
+        if other.id != entity.id and names
     }
     strong = sorted((i for i, level in levels.items() if level >= Level.STRONG), key=lambda i: -levels[i])
     entries = []
@@ -1163,7 +1199,7 @@ async def _selector_names(ctx: RunContext[ChatDeps], entity_id: str) -> list[str
         entity_id,
         RelatedEntitySearchParameters(entity_type=EntityType.SELECTOR, sort=RelatedEntitySort.NAME, limit=12, page=1),
     )
-    return [related.entity.display_name for related in selectors.data]
+    return [related.entity.display_name for related in selectors.data if related.entity.display_name]
 
 
 TimelineOf = Literal["emails", "events"]

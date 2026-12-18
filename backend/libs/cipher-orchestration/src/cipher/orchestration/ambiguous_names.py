@@ -58,7 +58,7 @@ INSERT INTO name_group AS g (dataset_id, normalized_value, is_ambiguous, ambigui
 VALUES (:ds, :key, :ambiguous, :by, true)
 ON CONFLICT (dataset_id, normalized_value) DO UPDATE
 SET is_ambiguous = EXCLUDED.is_ambiguous, ambiguity_reviewed_by = EXCLUDED.ambiguity_reviewed_by,
-    date_computed = now()
+    date_updated = now()
 """
 
 

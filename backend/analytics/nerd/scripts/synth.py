@@ -6,6 +6,9 @@
 * ``bio`` -- one or more swapped JSONL files of one language -> `<out>/<corpus>-<lang>/{train,val}.parquet`
   in the training repo's row format.
 
+* ``public-orgs`` -- organization names kept real by ``swap --public-orgs``: those in the public corpora, and
+  those sent from many domains (brands, publications), so the model keeps learning real names as organizations.
+
 Faker is used offline and outside the project's dependencies::
 
     uv run --no-sync --offline --with faker python analytics/nerd/scripts/synth.py swap
@@ -24,7 +27,7 @@ from pathlib import Path
 
 import pandas as pd
 from nerd.data.bio_rows import rows, split_of, words_with_tags
-from nerd.data.pii_swap import NAME_LOCALES, Span, clean_spans, swap_text
+from nerd.data.pii_swap import NAME_LOCALES, ORG, Span, clean_spans, org_key, swap_text
 from nerd.model import _mask
 from tqdm import tqdm
 
@@ -54,13 +57,75 @@ def common_words(texts: list[str], *, min_lower: int = 20) -> frozenset[str]:
     return frozenset(w for w, n in lower.items() if n >= min_lower and n >= 2 * capital[w])
 
 
-def swap(*, texts_path: Path, labels_path: Path, out: Path, seed: int) -> None:
-    """Write swapped texts for every labelled one."""
-    labels = {
-        r["doc_id"]: r["spans"]
-        for line in labels_path.read_text().split("\n")
+def corpus_orgs(processed: Path) -> set[str]:
+    """`org_key`s of every organization in the public corpora (`ORG` tags; generated corpora skipped)."""
+    keys: set[str] = set()
+    for path in processed.glob("*/train.parquet"):
+        if path.parent.name.startswith(("ragllm", "address")):
+            continue
+        frame = pd.read_parquet(path, columns=["tokens", "tags"])
+        for tokens, tags in zip(frame["tokens"], frame["tags"], strict=True):
+            current: list[str] = []
+            for token, tag in [*zip(tokens, tags, strict=True), ("", "O")]:
+                prefix, _, kind = str(tag).partition("-")
+                if kind.upper() == "ORG" and (prefix == "I" and current):
+                    current.append(token)
+                    continue
+                if current:
+                    keys.add(org_key(" ".join(current)))
+                current = [token] if kind.upper() == "ORG" else []
+    return keys
+
+
+def public_orgs(*, texts_path: Path, labels_path: Path, processed: Path, min_domains: int, out: Path) -> None:
+    """Write the `org_key`s kept as real names: in the public corpora, or sent from `min_domains`+ domains."""
+    domains = {r["doc_id"]: r.get("sender_domain") for r in _jsonl(texts_path)}
+    texts = {r["doc_id"]: r["text"] for r in _jsonl(texts_path)}
+    spread: dict[str, set[str]] = {}
+    for doc_id, spans in read_spans(labels_path).items():
+        for span in spans:
+            if span.label == ORG and doc_id in texts and (domain := domains.get(doc_id)):
+                spread.setdefault(org_key(texts[doc_id][span.start : span.end]), set()).add(domain)
+    from_corpora = corpus_orgs(processed)
+    widely_sent = {key for key, seen in spread.items() if len(seen) >= min_domains}
+    out.write_text(json.dumps(sorted(from_corpora | widely_sent), ensure_ascii=False))
+    print(
+        f"{len(from_corpora)} from public corpora + {len(widely_sent - from_corpora)} sent from {min_domains}+ domains -> {out}"
+    )
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().split("\n") if line.strip()]
+
+
+def read_spans(path: Path, *, min_score: float = 0.0) -> dict[str, list[Span]]:
+    """`doc_id` -> spans of a labels JSONL (`llm_label.py` / `nerd_label.py`), those scoring below `min_score` dropped."""
+    return {
+        r["doc_id"]: [Span(s["start"], s["end"], s["label"]) for s in r["spans"] if s.get("score", 1.0) >= min_score]
+        for line in path.read_text().split("\n")
         if line.strip() and (r := json.loads(line))
     }
+
+
+def merged(primary: list[Span], extra: list[Span]) -> list[Span]:
+    """`primary` plus every `extra` span that overlaps none of them (fills what the first labeller missed)."""
+    return primary + [e for e in extra if not any(p.start < e.end and e.start < p.end for p in primary)]
+
+
+def swap(
+    *,
+    texts_path: Path,
+    labels_path: Path,
+    out: Path,
+    seed: int,
+    extra_path: Path | None,
+    extra_min_score: float,
+    public_path: Path | None,
+) -> None:
+    """Write swapped texts for every labelled one."""
+    labels = read_spans(labels_path)
+    extra = read_spans(extra_path, min_score=extra_min_score) if extra_path else {}
+    public = frozenset(json.loads(public_path.read_text())) if public_path else frozenset()
     texts = [
         r for line in texts_path.read_text().split("\n") if line.strip() and (r := json.loads(line))["doc_id"] in labels
     ]
@@ -69,9 +134,9 @@ def swap(*, texts_path: Path, labels_path: Path, out: Path, seed: int) -> None:
     with out.open("w") as f:
         for row in tqdm(texts, mininterval=30):
             text = row["text"]
-            spans = clean_spans(text, [Span(s["start"], s["end"], s["label"]) for s in labels[row["doc_id"]]])
+            spans = clean_spans(text, merged(labels[row["doc_id"]], extra.get(row["doc_id"], [])))
             rng = random.Random(f"{seed}:{row['doc_id']}")
-            swapped, moved = swap_text(text, spans, rng=rng, given_names=given, common_words=common)
+            swapped, moved = swap_text(text, spans, rng=rng, given_names=given, common_words=common, public_orgs=public)
             counts.update(s.label for s in moved)
             out_spans = [{"start": s.start, "end": s.end, "label": s.label} for s in moved]
             f.write(
@@ -118,6 +183,15 @@ def main() -> None:
     swap_cmd.add_argument("labels", type=Path)
     swap_cmd.add_argument("--out", type=Path, required=True)
     swap_cmd.add_argument("--seed", type=int, default=1)
+    swap_cmd.add_argument("--extra-labels", type=Path, help="a second labeller's spans, added where the first has none")
+    swap_cmd.add_argument("--extra-min-score", type=float, default=0.9)
+    swap_cmd.add_argument("--public-orgs", type=Path, help="`public-orgs` output: organizations kept as real names")
+    orgs_cmd = commands.add_parser("public-orgs")
+    orgs_cmd.add_argument("texts", type=Path)
+    orgs_cmd.add_argument("labels", type=Path)
+    orgs_cmd.add_argument("--out", type=Path, required=True)
+    orgs_cmd.add_argument("--processed", type=Path, default=PROCESSED)
+    orgs_cmd.add_argument("--min-domains", type=int, default=8)
     bio_cmd = commands.add_parser("bio")
     bio_cmd.add_argument("sources", type=Path, nargs="+")
     bio_cmd.add_argument("--lang", required=True, help="ISO 639-3, e.g. eng, rus, zho")
@@ -126,7 +200,23 @@ def main() -> None:
     bio_cmd.add_argument("--max-words", type=int, default=300)
     args = parser.parse_args()
     if args.command == "swap":
-        swap(texts_path=args.texts, labels_path=args.labels, out=args.out, seed=args.seed)
+        swap(
+            texts_path=args.texts,
+            labels_path=args.labels,
+            out=args.out,
+            seed=args.seed,
+            extra_path=args.extra_labels,
+            extra_min_score=args.extra_min_score,
+            public_path=args.public_orgs,
+        )
+    elif args.command == "public-orgs":
+        public_orgs(
+            texts_path=args.texts,
+            labels_path=args.labels,
+            processed=args.processed,
+            min_domains=args.min_domains,
+            out=args.out,
+        )
     else:
         bio(sources=args.sources, lang=args.lang, corpus=args.corpus, out_dir=args.out_dir, max_words=args.max_words)
 

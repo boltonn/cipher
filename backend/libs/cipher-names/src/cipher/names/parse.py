@@ -6,6 +6,7 @@ small pure function; when a name doesn't fit its culture's shape the generic
 "first token given, last token surname" fallback applies rather than an error.
 """
 
+import re
 from dataclasses import dataclass
 
 from cipher.names.culture import PARTICLES, PATRONYMIC_SUFFIXES, Culture, infer_culture
@@ -310,6 +311,18 @@ _PARSERS = {
 }
 
 
+# Not part of the name: a bracketed note (`(Finance)`, `(customer no. 1073)`) or a trailing
+# ` - <team / school / company>` that mailing lists and directories append to a display name.
+_BRACKETED = re.compile(r"\s*[(\[][^)\]]*[)\]]")
+_TRAILING_QUALIFIER = re.compile(r"\s+[-–—]\s+\S.*$")
+
+
+def strip_qualifiers(raw: str) -> str:
+    """`Taylor James - Atlantic County Boys` -> `Taylor James`; `Mr Greg Wexley (customer no. 5)` -> `Mr Greg Wexley`."""
+    stripped = _TRAILING_QUALIFIER.sub("", _BRACKETED.sub("", raw)).strip()
+    return stripped or raw
+
+
 def parse_name(
     raw: str,
     *,
@@ -321,7 +334,7 @@ def parse_name(
     script = dominant_script(raw)
     resolved = culture or infer_culture(region_hint=region_hint, language=language, text=raw)
 
-    folded = fold(_spread_initials(raw))
+    folded = fold(_spread_initials(strip_qualifiers(raw)))
     # "Surname, Given ..." -> tokens in "Given ... Surname" order
     if "," in folded:
         left, _, right = folded.partition(",")

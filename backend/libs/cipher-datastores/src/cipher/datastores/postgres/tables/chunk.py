@@ -13,10 +13,11 @@ from sqlalchemy import (
     func,
     text as sa_text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.tables.columns import dataset_ids_column
 from cipher.datastores.postgres.vectors import quantized_index
 
 # CLIR multilingual text embedding (Jina). Kept local to the table like
@@ -24,15 +25,28 @@ from cipher.datastores.postgres.vectors import quantized_index
 CHUNK_EMBEDDING_DIMENSION = 1024
 
 
+COPY_ARRAY_COLUMNS = (
+    "sender_addresses",
+    "recipient_addresses",
+    "source_tags",
+    "message_states",
+    "source_tags_all",
+    "message_states_all",
+)
+
+
+def _string_array() -> Mapped[list[str]]:
+    return mapped_column(ARRAY(Text), nullable=False, default=list, server_default=sa_text("'{}'"))
+
+
 class ChunkTable(Base):
-    """One embedded slice of a file's extracted text -- the retrieval unit.
+    """One embedded slice of an extracted text -- the retrieval unit, stored once per text.
 
     Identity + span + the searchable copy (`text`, `embedding`, and, only for the
     `core` keyword ranker, `text_tsv`). Every `mention` joins here via
-    `mention.chunk_id`, and the embed pipeline diffs against this row on
-    re-extraction so that join survives a re-embed. `id` is deterministic --
-    `cipher.schemas.content.search.chunk_id_for` -- so a re-embed upserts and
-    content-identical files in a dataset share one row.
+    `mention.chunk_id`. `id` is deterministic -- `cipher.schemas.content.search.chunk_id_for`
+    over the text id -- so a re-embed upserts, and every file and dataset holding the text
+    shares the row.
 
     The ranker-specific keyword index on `text` (BM25 for `pg_search`, GIN for
     `pg_bigm`/`pgroonga`) is created by `PostgresChunkRetrievalRepository`
@@ -50,18 +64,16 @@ class ChunkTable(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
 
-    dataset_id: Mapped[str] = mapped_column(
-        String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=False, index=True
+    text_id: Mapped[str] = mapped_column(
+        String, ForeignKey("extracted_text.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    file_id: Mapped[str] = mapped_column(String, ForeignKey("file.id", ondelete="CASCADE"), nullable=False, index=True)
-    sha256: Mapped[str] = mapped_column(String, nullable=False, index=True)
-    filetype_group: Mapped[str] = mapped_column(String, nullable=False)
-
-    # Files in this dataset with identical content (same sha256) that share this
-    # chunk record instead of storing their own copy. Always includes `file_id`.
-    # Mirrors the retrieval store's own dedup; a mention in any of these files
-    # resolves to this row (the chunk<->mention join is content-keyed).
-    duplicate_file_ids: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    """The text this slice comes from; every file holding that text shares the chunk."""
+    dataset_ids: Mapped[list[str]] = dataset_ids_column()
+    """Every dataset holding a copy of the text (its `extracted_text.dataset_ids`)."""
+    filetype_groups: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default=sa_text("'{}'")
+    )
+    """The `filetype_group`s of the files holding the text (almost always one)."""
 
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     start_offset: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -88,27 +100,36 @@ class ChunkTable(Base):
     # the effective keyword ranker isn't pg_search; NULL under pg_search.
     text_tsv: Mapped[str | None] = mapped_column(TSVECTOR, nullable=True)
 
-    # When the content was written (email `date_sent` / document `date_content_created`),
-    # copied from the file's extracted-text metadata so browse ordering + date filters
-    # read an indexed column instead of detoasting that JSONB per chunk.
+    # When the content was written (email `date_sent` / document `date_content_created`) -- the
+    # earliest copy's, copied from `file.metadata` so browse ordering + date filters read an
+    # indexed column instead of detoasting that JSONB per chunk.
     date_content: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The range over every copy's content date: an index-safe pre-filter for date filters, which a copy
+    # must then pass itself (copies of one text can differ in date).
+    date_content_min: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    date_content_max: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Copy-level filter fields as the union over the text's copies (`*_all`: on every copy, for excludes),
+    # filtered on-row next to the vector / BM25 index; that one copy matches them all is checked after.
+    # Addresses are normalized email / phone values (not entity ids), so resolution never rewrites chunks.
+    sender_addresses: Mapped[list[str]] = _string_array()
+    recipient_addresses: Mapped[list[str]] = _string_array()
+    source_tags: Mapped[list[str]] = _string_array()
+    message_states: Mapped[list[str]] = _string_array()
+    source_tags_all: Mapped[list[str]] = _string_array()
+    message_states_all: Mapped[list[str]] = _string_array()
     date_created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     __table_args__ = (
-        Index("ix_chunk_file_offset", "file_id", "start_offset"),
-        Index("ix_chunk_dataset_date_content", "dataset_id", sa_text("date_content DESC NULLS LAST")),
-        # covers browse's distinct-file total as an index-only scan
-        Index("ix_chunk_dataset_group_file", "dataset_id", "filetype_group", "file_id"),
+        Index("ix_chunk_text_offset", "text_id", "start_offset"),
+        Index("ix_chunk_dataset_ids", "dataset_ids", postgresql_using="gin"),
+        Index("ix_chunk_filetype_groups", "filetype_groups", postgresql_using="gin"),
+        Index("ix_chunk_date_content", sa_text("date_content DESC NULLS LAST")),
+        Index("ix_chunk_date_content_range", "date_content_min", "date_content_max"),
+        *(Index(f"ix_chunk_{column}", column, postgresql_using="gin") for column in COPY_ARRAY_COLUMNS),
         quantized_index("ix_chunk_embedding_bq", column="embedding", dims=CHUNK_EMBEDDING_DIMENSION),
         Index("ix_chunk_text_tsv", "text_tsv", postgresql_using="gin"),
         Index("ix_chunk_translation_ids", "translation_ids", postgresql_using="gin"),
-        Index(
-            "ix_chunk_duplicate_file_ids",
-            "duplicate_file_ids",
-            postgresql_using="gin",
-            postgresql_ops={"duplicate_file_ids": "jsonb_path_ops"},
-        ),
-        Index("ix_chunk_summary_sha256", "sha256", postgresql_where=sa_text("is_summary")),
+        Index("ix_chunk_summary_text", "text_id", postgresql_where=sa_text("is_summary")),
     )

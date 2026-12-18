@@ -5,9 +5,10 @@ from fastapi import APIRouter, Query
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdsQueryDep, MentionDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import EntityMatchRepositoryDep, MentionRepositoryDep
+from cipher.api.deps.datastores import EntityMatchRepositoryDep, FileRepositoryDep, MentionRepositoryDep
 from cipher.api.deps.postgres import (
     EntityDatastoreDep,
+    ExtractedTextDatastoreDep,
     GraphDatastoreDep,
     MentionDatastoreDep,
 )
@@ -27,6 +28,7 @@ from cipher.schemas.graph.mention import (
     DismissNameGroupsRequest,
     Mention,
     MentionCreate,
+    MentionedType,
     MentionResolve,
     MentionSearchParameters,
     MentionUpdate,
@@ -71,12 +73,29 @@ async def list_mentions(
 
 
 @router.post("", summary="Create a mention", response_model=Mention)
-async def create_mention(mention: MentionCreate, access: DatasetAccessDep, datastore: MentionDatastoreDep) -> Mention:
+async def create_mention(
+    mention: MentionCreate,
+    access: DatasetAccessDep,
+    datastore: MentionDatastoreDep,
+    texts: ExtractedTextDatastoreDep,
+    files: FileRepositoryDep,
+) -> Mention:
     """Record an analyst-authored mention span, keyed into its name group / selector value.
 
-    Whitespace at the span's edges is trimmed, and mentions the span overlaps are replaced.
+    A text span belongs to the shared text (every dataset holding it); a copy-level mention to its file's
+    dataset. Whitespace at the span's edges is trimmed, and mentions the span overlaps are replaced.
     """
-    access.require(mention.dataset_id)
+    if mention.mentioned_type == MentionedType.EXTRACTED_TEXT:
+        text = await texts.get_by_id(mention.mentioned_id)
+        if text is None:
+            raise EntityNotFoundError("ExtractedText", mention.mentioned_id)
+        mention = mention.model_copy(update={"dataset_ids": text.dataset_ids, "file_id": None})
+    elif mention.file_id is not None:
+        file = await files.get_file_by_id(file_id=mention.file_id)
+        if file is None:
+            raise EntityNotFoundError("File", mention.file_id)
+        mention = mention.model_copy(update={"dataset_ids": [file.dataset_id]})
+    access.require_any(mention.dataset_ids)
     is_selector = mention.selector_type is not None or mention.entity_type == EntityType.SELECTOR
     mention = mention.model_copy(
         update=_trimmed_span(
@@ -103,6 +122,8 @@ async def list_unresolved_names(
     datastore: MentionRepositoryDep,
     dataset_ids: DatasetIdsQueryDep,
     matches: EntityMatchRepositoryDep,
+    entities: EntityDatastoreDep,
+    access: DatasetAccessDep,
     q: Annotated[str | None, Query(description="Filter by name substring")] = None,
     has_resolution: Annotated[
         bool | None,
@@ -137,7 +158,8 @@ async def list_unresolved_names(
     One row per name group (not per mention), so "Greg Wexley" seen in 900 emails is a
     single item -- per dataset, since resolution runs per dataset. `resolutions` are the entities the resolver proposes the name is, best
     first -- accept or reject them, or create a new entity. `suggestedType` is a
-    heuristic guess only.
+    heuristic guess only. `elsewhere` lists entities with the same full name that are only in other
+    datasets you can see: possibly the same, for a person to merge, never resolved automatically.
     """
     result = await datastore.unresolved_name_group_page(
         dataset_ids=dataset_ids,
@@ -159,6 +181,11 @@ async def list_unresolved_names(
         dataset_id: await matches.pending_resolutions(dataset_id=dataset_id, names=names)
         for dataset_id, names in names_by_dataset.items()
     }
+    readable = access.scope(None)
+    elsewhere = {
+        dataset_id: await entities.same_name_elsewhere(dataset_id=dataset_id, names=names, readable=readable)
+        for dataset_id, names in names_by_dataset.items()
+    }
     return PaginatedResolveQueueResponse(
         total=result.total,
         page=result.page,
@@ -168,6 +195,7 @@ async def list_unresolved_names(
                 **group.model_dump(exclude={"suggested_type"}),
                 suggested_type=guess_actor_type(group.surface),
                 resolutions=resolutions[group.dataset_id].get(group.normalized_value, [])[:3],
+                elsewhere=elsewhere[group.dataset_id].get(group.normalized_value, []),
             )
             for group in result.data
         ],
@@ -206,13 +234,22 @@ async def list_name_group_files(
     unclaimed: Annotated[
         bool, Query(description="Leave out files naming exactly one full name (decided per person instead)")
     ] = False,
+    named_entity_id: Annotated[
+        str | None,
+        Query(alias="namedEntityId", description="Only the files where this person is the one named in full"),
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> PaginatedNameGroupFilesResponse:
     """Each file holding the name's unresolved mentions, with the full names in it the name could stand for."""
     access.require(dataset_id)
     return await mentions.name_group_files(
-        dataset_id=dataset_id, normalized_value=normalized_value, unclaimed=unclaimed, limit=limit, page=page
+        dataset_id=dataset_id,
+        normalized_value=normalized_value,
+        unclaimed=unclaimed,
+        named_entity_id=named_entity_id,
+        limit=limit,
+        page=page,
     )
 
 
@@ -361,7 +398,7 @@ async def get_mention(mention: MentionDep) -> Mention:
     response_model=MentionResolution,
 )
 async def get_mention_resolution(
-    mention_id: str, mention: MentionDep, matches: EntityMatchRepositoryDep
+    mention_id: str, mention: MentionDep, access: DatasetAccessDep, matches: EntityMatchRepositoryDep
 ) -> MentionResolution:
     """The scored candidates + per-feature explanation for a mention's name group.
 
@@ -370,10 +407,10 @@ async def get_mention_resolution(
     """
     candidates: list[EntityMatchRef] = []
     resolved_by = None
-    if mention.normalized_value:
-        rows = await matches.list_for_name_group(
-            dataset_id=mention.dataset_id, normalized_value=mention.normalized_value
-        )
+    # Name groups (and their candidates) are per dataset: read the first of the mention's datasets you can see.
+    dataset_id = next(iter(access.accessible(mention.dataset_ids)), None)
+    if mention.normalized_value and dataset_id:
+        rows = await matches.list_for_name_group(dataset_id=dataset_id, normalized_value=mention.normalized_value)
         candidates = [
             EntityMatchRef(
                 id=r.id,

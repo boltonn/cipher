@@ -67,7 +67,7 @@ export function buildNetwork({ nodes, edges, seedIds, expandedIds, layout, pinne
     const angle = (2 * Math.PI * i) / Math.max(1, nodes.length);
     const radius = 8 + i * 0.12;
     const selectorType =
-      node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName)) : null;
+      node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName ?? "")) : null;
     graph.addNode(node.id, {
       label: node.displayName,
       entityType: node.entityType,

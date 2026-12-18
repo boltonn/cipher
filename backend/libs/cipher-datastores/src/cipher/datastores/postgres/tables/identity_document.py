@@ -1,11 +1,12 @@
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.tables.columns import dataset_ids_column
 
 
 class IdentityDocumentTable(Base):
@@ -19,7 +20,8 @@ class IdentityDocumentTable(Base):
     __tablename__ = "identity_document"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
-    dataset_id: Mapped[str] = mapped_column(String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=False)
+    dataset_ids: Mapped[list[str]] = dataset_ids_column()
+    """Every dataset holding the image (maintained from `file`)."""
     sha256: Mapped[str] = mapped_column(String, nullable=False, index=True)
     page_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     bounding_box: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -72,5 +74,6 @@ class IdentityDocumentTable(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("dataset_id", "sha256", "page_number", name="uq_identity_document_dataset_image"),
+        UniqueConstraint("sha256", "page_number", name="uq_identity_document_image"),
+        Index("ix_identity_document_dataset_ids", "dataset_ids", postgresql_using="gin"),
     )

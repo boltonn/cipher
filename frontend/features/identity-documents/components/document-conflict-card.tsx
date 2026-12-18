@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ArrowLeftRight, Check } from "lucide-react";
 import Link from "next/link";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const FIELD_LABELS: Partial<Record<keyof IdentityDocumentFields, string>> = {
   dateOfBirth: "Date of birth",
@@ -183,7 +184,7 @@ export function DocumentConflictCard({
             href={`/entities/${conflict.personId}`}
             className="text-sm font-medium text-foreground hover:text-primary"
           >
-            {conflict.personName ?? "Unnamed person"}
+            {entityLabel(conflict.personName)}
           </Link>
         )}
         {conflict.fields.map((field) => (

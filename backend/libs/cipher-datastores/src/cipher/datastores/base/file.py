@@ -7,7 +7,7 @@ Postgres class. See docs/datastores.md.
 from abc import ABC, abstractmethod
 from datetime import datetime
 
-from cipher.schemas.content.search import SourceFacets
+from cipher.schemas.content.search import FiletypeFacet, SourceFacets
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserItem,
@@ -68,6 +68,10 @@ class FileRepository(ABC):
     @abstractmethod
     async def source_facets(self, *, dataset_ids: list[str] | None) -> SourceFacets:
         """Counts of each `source_tags` / `message_states` value over files with searchable text."""
+
+    @abstractmethod
+    async def filetype_facets(self, *, dataset_ids: list[str] | None, attachments: bool = False) -> list[FiletypeFacet]:
+        """Files per filetype (with its group), most first: searchable files, or email attachments."""
 
     @abstractmethod
     async def common_folder(self, *, dataset_ids: list[str] | None) -> str:

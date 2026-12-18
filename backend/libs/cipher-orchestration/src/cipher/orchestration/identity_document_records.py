@@ -8,10 +8,14 @@ contact card; `identity_document_links` then gives the person the other name for
 Shared by `cipher read-identity-documents` and the API's corrections, so it imports no OCR or model.
 """
 
+from functools import partial
+
 from loguru import logger
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories import PostgresEntityRepository, PostgresMentionRepository
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.places import country_code
 from cipher.schemas.graph.mention import MentionCreate, MentionedType
@@ -109,7 +113,7 @@ class DocumentRecorder:
         if document.issuing_country:
             attributes["issuing_country"] = document.issuing_country
         entity, created = await self.entities.get_or_create_selector(
-            dataset_id=document.dataset_id,
+            dataset_id=document.dataset_ids[0] if document.dataset_ids else None,
             selector_type=selector_type,
             raw_value=document.document_number,
             normalized_value=value,
@@ -118,21 +122,28 @@ class DocumentRecorder:
         )
         return entity.id, selector_type, value, created
 
-    async def record(self, document: IdentityDocument, *, file_id: str | None) -> bool:
+    async def record(self, document: IdentityDocument) -> bool:
         """Replace the document's record mentions (specimens, rejected and nameless documents get none).
+
+        A document is read once per image, but its mentions are per copy: one set for every file holding
+        the image, in that file's dataset, so evidence and resolution stay per dataset.
 
         Returns whether a new selector was created.
         """
         await self.mentions.delete_extractor_mentions(mentioned_id=document.id, extractor=EXTRACTOR)
         forms = name_forms(document)
-        if document.is_specimen or document.date_rejected or not forms:
+        copies = (
+            await self.session.execute(
+                select(FileTable.id, FileTable.dataset_id).where(FileTable.sha256 == document.sha256)
+            )
+        ).all()
+        if document.is_specimen or document.date_rejected or not forms or not copies:
             await self.session.commit()
             return False
-        common = dict(
-            dataset_id=document.dataset_id,
+        common = partial(
+            MentionCreate,
             mentioned_type=MentionedType.STRUCTURED_FIELD,
             mentioned_id=document.id,
-            file_id=file_id,
             field_path=FIELD_PATH,
             context=f"{document.document_type.value.replace('_', ' ')} · page {document.page_number}",
             extractor=EXTRACTOR,
@@ -140,33 +151,31 @@ class DocumentRecorder:
         )
         # One name per record: the other forms become aliases once it resolves (identity_document_links).
         rows = [
-            MentionCreate(
+            common(
                 entity_id=document.person_id,
                 surface_text=forms[0],
                 entity_type=EntityType.PERSON,
                 entity_attribute="name",
                 normalized_value=normalize_name(forms[0]),
                 extraction_confidence=1.0,
-                **common,
             )
         ]
         for attribute, value in claims(document).items():
             rows.append(
-                MentionCreate(
+                common(
                     entity_id=document.person_id,
                     surface_text=value,
                     entity_type=EntityType.PERSON,
                     entity_attribute=attribute,
                     normalized_value=value,
                     extraction_confidence=_claim_confidence(document, attribute),
-                    **common,
                 )
             )
         created = False
         if selector := await self._selector(document):
             selector_id, selector_type, number, created = selector
             rows.append(
-                MentionCreate(
+                common(
                     entity_id=selector_id,
                     surface_text=document.document_number,
                     entity_type=EntityType.SELECTOR,
@@ -174,9 +183,14 @@ class DocumentRecorder:
                     selector_type=selector_type,
                     normalized_value=number,
                     extraction_confidence=_claim_confidence(document, "document_number"),
-                    **common,
                 )
             )
-        await self.mentions.add_mentions_batch(rows)
+        await self.mentions.add_mentions_batch(
+            [
+                row.model_copy(update={"file_id": file_id, "dataset_ids": [dataset_id]})
+                for file_id, dataset_id in copies
+                for row in rows
+            ]
+        )
         await self.session.commit()
         return created

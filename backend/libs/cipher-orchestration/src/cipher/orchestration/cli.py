@@ -11,8 +11,9 @@ import asyncio
 import json
 import os
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from loguru import logger
@@ -92,6 +93,7 @@ from cipher.orchestration.session import get_elasticsearch_client_context, get_s
 from cipher.orchestration.settings import output_store, settings
 
 if TYPE_CHECKING:
+    from pytabular.detectors import Detector
     from sqlalchemy.ext.asyncio import AsyncSession
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.content.email import EmailCategory, MessageState
@@ -286,7 +288,7 @@ def runs_cmd(
             )
             names = {
                 dataset_id: (await PostgresDatasetRepository(session=session).get_dataset_by_id(dataset_id=dataset_id))
-                for dataset_id in {step.dataset_id for step in steps}
+                for dataset_id in {step.dataset_id for step in steps if step.dataset_id}
             }
         if not steps:
             typer.echo("Nothing queued or running" + (" on this host." if here else "."))
@@ -337,12 +339,12 @@ def embed_images_cmd(
 
     if classify and heads_dir is None:
         raise typer.BadParameter("--classify needs --heads-dir (or IMAGE_HEADS_DIR in .env)")
-    heads = TagHeads.load(heads_dir) if classify else None
+    heads = TagHeads.load(heads_dir) if classify and heads_dir is not None else None
 
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
-            model = CLIP(model_dir=model_dir, device=device.value)
+            model = CLIP(model_dir=model_dir, device=device)
             async with record_run(
                 enrichment_type=EnrichmentType.IMAGE_EMBEDDING,
                 dataset_id=resolved_id,
@@ -587,7 +589,7 @@ def read_identity_documents_cmd(
         from cipher.orchestration.ocr import ClipTagFilter
 
         clip_filter = ClipTagFilter.from_model(
-            model=CLIP(model_dir=clip_model_dir, device="cpu", warmup=False),
+            model=CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False),
             model_name=f"clip:{Path(clip_model_dir).name}",
             tags=list(CLIP_TAGS),
             negative_tags=list(CLIP_NEGATIVE_TAGS),
@@ -638,7 +640,7 @@ async def _unpack(
     *,
     output_uri: str | None = None,
     max_depth: int = DEFAULT_MAX_DEPTH,
-    limits: dict[str, float | str] | None = None,
+    limits: dict[str, Any] | None = None,
     passwords_file: Path = settings.archive_passwords_file,
 ) -> Counter:
     """Archive extraction as its own recorded run (shared by extract-archives and extract-text)."""
@@ -936,7 +938,7 @@ def ocr_cmd(
         from setfitcv.model import CLIP
 
         clip_filter = ClipTagFilter.from_model(
-            model=CLIP(model_dir=clip_model_dir, device="cpu", warmup=False),
+            model=CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False),
             model_name=f"clip:{Path(clip_model_dir).name}",
             tags=clip_tag or list(DEFAULT_CLIP_TAGS),
             negative_tags=clip_negative_tag or list(DEFAULT_CLIP_NEGATIVE_TAGS),
@@ -1045,7 +1047,7 @@ def embed_text_cmd(
     groups = filetype_group or list(DEFAULT_FILETYPE_GROUPS[EnrichmentType.TEXT_EMBEDDING])
 
     async def _run():
-        model = TextEmbeddingPytorchModel(model_dir=model_dir, device=device.value)
+        model = TextEmbeddingPytorchModel(model_dir=model_dir, device=device)
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
             async with record_run(
@@ -1171,8 +1173,8 @@ def graph_analytics_cmd(
 ):
     """Communities, centrality, layout and outlier scores for a dataset's graph (docs/entities.md §4).
 
-    Re-derived from scratch each run and filed on `entity.graph_metrics` under
-    `<projection>:<dataset_id>`, replacing the previous run's. Run after
+    Re-derived from scratch each run and filed in `entity_graph_metric` (one row per entity, dataset
+    and projection), replacing the previous run's. Run after
     `extract-relationships` and `resolve-entities` (resolution rolls addresses up to people).
     """
     ensure_stage_env("graph-analytics")
@@ -1471,10 +1473,8 @@ def extract_events_cmd(
     `event` in `file.tags` / `file.negative_tags`. `--no-gate` reads everything.
     """
     use_gate = gate and (llm or llm_only)
-    skip = {
-        "skip_categories": frozenset(gate_skip_category or DEFAULT_GATE_SKIP_CATEGORIES),
-        "skip_states": frozenset(gate_skip_state or DEFAULT_GATE_SKIP_STATES),
-    }
+    skip_categories = frozenset(gate_skip_category or DEFAULT_GATE_SKIP_CATEGORIES)
+    skip_states = frozenset(gate_skip_state or DEFAULT_GATE_SKIP_STATES)
     if use_gate and not gliner_model_dir:
         raise typer.BadParameter(
             "the gate needs --gliner-model-dir (or GLINER_MODEL_DIR in .env); pass --no-gate to skip it"
@@ -1495,7 +1495,8 @@ def extract_events_cmd(
                     "docs": docs,
                     "gate": use_gate,
                     "gate_threshold": gate_threshold,
-                    **{k: sorted(v) for k, v in skip.items()},
+                    "skip_categories": sorted(skip_categories),
+                    "skip_states": sorted(skip_states),
                 },
             ) as run:
                 if not llm_only:
@@ -1505,7 +1506,7 @@ def extract_events_cmd(
                         run.units += ics_count
                 if llm or llm_only:
                     groups = TEXT_EVENT_GROUPS_ALL if docs else TEXT_EVENT_GROUPS_EMAIL
-                    if use_gate:
+                    if use_gate and gliner_model_dir:
                         from pygliner.model import GlinerModel
 
                         gliner = GlinerModel(gliner_model_dir, device=device)
@@ -1517,7 +1518,8 @@ def extract_events_cmd(
                             ],
                             threshold=gate_threshold,
                             sample_rate=gate_sample_rate,
-                            **skip,
+                            skip_categories=skip_categories,
+                            skip_states=skip_states,
                             filetype_groups=groups,
                             model=f"gliner:{Path(gliner_model_dir).name}",
                         )
@@ -1532,7 +1534,13 @@ def extract_events_cmd(
                     logger.success(f"Extracted events for {text_count} text files (llm)")
                     run.units += text_count
                     if use_gate:
-                        report = await get_event_gate_report(session, resolved_id, threshold=gate_threshold, **skip)
+                        report = await get_event_gate_report(
+                            session,
+                            resolved_id,
+                            threshold=gate_threshold,
+                            skip_categories=skip_categories,
+                            skip_states=skip_states,
+                        )
                         typer.echo(json.dumps(report, indent=2))
 
     _run_llm_pass(_run())
@@ -1948,6 +1956,35 @@ def rekey_cmd(
                 session, dataset_id=resolved_id, parts=chosen, dry_run=dry_run, purge_name_keys=purge_name_keys
             )
             typer.echo(json.dumps(counts, indent=2))
+
+    asyncio.run(_run())
+
+
+@app.command("vector-indexes")
+def vector_indexes_cmd(
+    dry_run: Annotated[bool, typer.Option(help="List what would be built or dropped; change nothing")] = False,
+):
+    """Build a partial vector index for each dataset too big to rank exactly; drop the ones no longer needed.
+
+    A filtered kNN search over at most `EXACT_SCAN_LIMIT` (20,000) rows ranks them exactly;
+    above that, a dataset's own HNSW index (rows of that dataset only) keeps the search fast and its recall
+    high. Run after loading or deleting a large dataset. Chunks and images, on the repositories served by
+    Postgres (skipped for one on Elasticsearch). Builds concurrently: searches keep running.
+    """
+    from cipher.datastores.postgres.vector_indexes import sync_vector_indexes
+    from cipher.datastores.registry import Backend
+    from cipher.orchestration.session import get_async_engine_from_settings
+
+    async def _run():
+        engine = get_async_engine_from_settings()
+        report = {}
+        for table, repository in (("chunk", "chunk_retrieval"), ("image", "image")):
+            if settings.datastore.backend_for(repository) == Backend.ELASTICSEARCH:
+                report[table] = "skipped: served by Elasticsearch"
+                continue
+            report[table] = await sync_vector_indexes(engine, table=table, dry_run=dry_run)
+        await engine.dispose()
+        typer.echo(json.dumps(report, indent=2))
 
     asyncio.run(_run())
 
@@ -2406,7 +2443,9 @@ def prune_search_history_cmd(
     asyncio.run(_run())
 
 
-def _table_detectors(detectors: str, *, gliner_url, gliner_model_dir, nerd_url, nerd_model_dir, llm_model, device):
+def _table_detectors(
+    detectors: str, *, gliner_url, gliner_model_dir, nerd_url, nerd_model_dir, llm_model, device
+) -> list["Detector"]:
     from pytabular.build import ModelEndpoints, build_detectors
 
     endpoints = ModelEndpoints(
@@ -2765,9 +2804,9 @@ def eval_table_typing_cmd(
         ]
         logger.info(f"Generated {len(tables)} synthetic tables in {directory}")
 
-    cache: dict[str, object] = {}
+    cache: dict[str, Detector] = {}
 
-    def detector(name: str):
+    def detector(name: str) -> Detector:
         if name not in cache:
             cache[name] = _table_detectors(
                 name,
@@ -2780,7 +2819,7 @@ def eval_table_typing_cmd(
             )[0]
         return cache[name]
 
-    combo_map = {
+    combo_map: dict[str, Sequence[Detector]] = {
         combo.strip(): [detector(n.strip()) for n in combo.split(",") if n.strip()]
         for combo in combos.split(";")
         if combo.strip()

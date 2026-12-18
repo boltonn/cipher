@@ -19,6 +19,7 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { humanize } from "@/lib/utils";
 import { textOffsets } from "@/lib/text-offsets";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /**
  * Why a suggestion exists and every source behind it: each email signature (both names
@@ -45,9 +46,9 @@ export function SuggestionEvidenceDialog({
           <>
             <DialogHeader>
               <DialogTitle>
-                {suggestion.entity.displayName}
+                {entityLabel(suggestion.entity.displayName)}
                 <span className="font-normal text-muted-foreground"> {humanize(suggestion.relationshipType)} </span>
-                {suggestion.unit.displayName}
+                {entityLabel(suggestion.unit.displayName)}
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
                 {suggestion.role ? `${suggestion.role} · ` : ""}

@@ -41,6 +41,7 @@ import { ArrowRight, Check, Link2Off, Loader2, MousePointer2, Plus, Search, Spar
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface EntityMentionPopoverProps {
   /** Viewport rect of the selected / existing span to anchor the panel + highlight to. */
@@ -138,10 +139,8 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
     deleteMention.isPending;
 
   const span = {
-    datasetId,
     mentionedType: "extractedText" as const,
     mentionedId: props.textId,
-    fileId: props.fileId,
     surfaceText: surface,
     entityType,
     selectorType: isSelector ? selectorType : null,
@@ -310,7 +309,7 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
                         className="gap-2 text-xs"
                       >
                         <meta.Icon size={12} className={meta.textClass} />
-                        <span className="flex-1 truncate">{r.displayName}</span>
+                        <span className="flex-1 truncate">{entityLabel(r.displayName)}</span>
                         <span className="text-[11px] text-muted-foreground">{r.matchReason}</span>
                       </CommandItem>
                     );

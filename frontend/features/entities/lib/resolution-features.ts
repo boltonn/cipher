@@ -22,31 +22,32 @@ export const RESOLUTION_FEATURE_META: Record<string, FeatureMeta> = {
       "This name and the candidate entity appear on the same email address or phone number. Strong evidence, but a shared family mailbox or a role account can put two different people on one address.",
   },
   addressName: {
-    label: "address spells name",
+    label: "email spells name",
     blurb:
       "An email address on one side spells the other side's name — “gwexley04@” for Greg Wexley. Spelling someone else's name (“pwexley@”) counts against, softly: family mailboxes are shared.",
   },
   nameExact: {
-    label: "name exact",
+    label: "same name",
     blurb: "The two names are identical once case, accents, and punctuation are normalised.",
   },
   nameTranslit: {
-    label: "name transliterated",
+    label: "same name, other script",
     blurb: "The names match after romanising both to the Latin alphabet — e.g. «Иван Петров» and “Ivan Petrov”.",
   },
   namePhonetic: {
-    label: "sounds like",
-    blurb: "The names don't match as text but sound the same — e.g. a typo like “Priya Wexly” for “Priya Wexley”.",
+    label: "phonetic similarity",
+    blurb:
+      "The names are spelled differently but sound the same — a typo or spelling variant like “Priya Wexly” for “Priya Wexley”, or “Smyth” for “Smith”.",
   },
   nameTrigram: {
-    label: "name similar",
+    label: "spelling similarity",
     blurb:
       "Fuzzy character-overlap similarity between the two strings, when there is no exact, transliterated, or phonetic match.",
   },
   nameStructure: {
-    label: "name structure",
+    label: "name parts",
     blurb:
-      "A culture-aware breakdown of the name into given / surname / patronymic and how well those parts agree. Same surname but a clearly different first name is treated as a conflict — that's usually a relative, not the same person.",
+      "People: the name split into first name / surname / patronymic and how well those parts agree; same surname but a clearly different first name is a conflict — usually a relative. A completely different name is a conflict too, unless it keeps turning up with a shared email address (most of the emails it is in): that may be an alias on a burner account, so it comes up for review instead. Organisations: the same name without legal suffixes (Inc, LLC, GmbH), a leading “The” or mailbox words, or one name is the other's acronym; no distinctive word in common is a conflict.",
     veto: true,
   },
   attributeAgreement: {

@@ -221,7 +221,11 @@ def compare_org_names(a: str, b: str) -> NameComparison:
     """
     ca, cb = org_core(a), org_core(b)
     if ca == cb:
-        return NameComparison(Level.EXACT, {"core": "exact"}, "same name apart from legal form / noise")
+        return NameComparison(
+            Level.EXACT,
+            {"core": "exact"},
+            "same name without legal suffixes (Inc, LLC), a leading 'The' or mailbox words",
+        )
     if "".join(ca) == "".join(cb):
         return NameComparison(Level.EXACT, {"core": "spacing"}, "same name apart from spacing")
     for short, long in ((ca, cb), (cb, ca)):

@@ -47,13 +47,12 @@ from cipher.api.deps.postgres import (
     DatasetProfileDatastoreDep,
     EntityMatchDatastoreDep,
 )
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.schemas.interaction.chat import AttachmentReading, ChatAutonomy, RelevanceJudgments
 from cipher.schemas.interaction.llm import AgentConfig, LLMProvider, ModelOption
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
-settings = Settings()
 
 # Appended after the short message in an error chunk's `errorText`, ahead of the full
 # traceback -- the frontend splits on this to show the short message with the trace collapsed.

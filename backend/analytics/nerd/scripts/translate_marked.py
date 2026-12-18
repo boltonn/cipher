@@ -68,14 +68,27 @@ def cut(text: str, spans: list[dict], *, max_chars: int) -> tuple[str, list[dict
     return text[:end], [s for s in spans if s["end"] <= end]
 
 
+def name_part(fake, *, kind: str, gender: str) -> str:  # noqa: ANN001 -- faker is an optional extra
+    """A `kind` ("first", "middle", "last") name of `gender`; ungendered or a given name where the locale has none."""
+    for attr in (f"{kind}_name_{gender}", f"{kind}_name"):
+        if hasattr(fake, attr):
+            return getattr(fake, attr)()
+    return getattr(fake, f"first_name_{gender}")()
+
+
 def native_people(text: str, spans: list[dict], *, lang: str, rng: random.Random) -> dict[str, str]:
-    """One native fake per distinct person surface (`Greg` and `Greg Wexley` share a given name)."""
+    """One native fake per distinct person surface, one gender per person.
+
+    `Greg` and `Greg Wexley` share a given name; middle words become patronymics where the locale has them and
+    `Surname, Given` keeps its order.
+    """
     locale = LANGUAGES[lang][1]
     if locale is None:
         return {}
     fake = _faker(locale)
     fake.seed_instance(rng.random())
-    words: dict[str, str] = {}
+    genders: dict[str, str] = {}
+    words: dict[tuple[str, str], str] = {}
     mapping: dict[str, str] = {}
     for span in spans:
         if span["label"] != PERSON:
@@ -84,15 +97,19 @@ def native_people(text: str, spans: list[dict], *, lang: str, rng: random.Random
         if surface in mapping:
             continue
         tokens = surface.replace(",", " ").split()
+        if not tokens:
+            continue
+        given = 1 if "," in surface and len(tokens) > 1 else 0
+        gender = genders.setdefault(tokens[given].casefold().strip("."), rng.choice(["male", "female"]))
         if lang == "zho":
-            mapping[surface] = words.setdefault(surface.casefold(), fake.name())
+            mapping[surface] = words.setdefault((surface.casefold(), gender), getattr(fake, f"name_{gender}")())
             continue
         new = []
         for i, token in enumerate(tokens):
-            key = token.casefold().strip(".")
-            given = i == 0 and len(tokens) > 1 and "," not in surface
+            kind = "first" if i == given or len(tokens) == 1 else "last" if i == len(tokens) - 1 or i == 0 else "middle"
+            key = (token.casefold().strip("."), gender)
             if key not in words:
-                words[key] = fake.first_name() if given or len(tokens) == 1 else fake.last_name()
+                words[key] = name_part(fake, kind=kind, gender=gender)
             new.append(words[key])
         mapping[surface] = " ".join(new)
     return mapping

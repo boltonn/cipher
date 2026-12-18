@@ -25,7 +25,7 @@ from cipher.api.deps.postgres import (
     ExtractedTextDatastoreDep,
     FileDatastoreDep,
 )
-from cipher.api.settings import Settings as ApiSettings
+from cipher.api.settings import settings as _settings
 from cipher.api.utils import download_uri, file_response, resized_image_response
 from cipher.datastores.base.file import FileRepository
 from cipher.orchestration.quoted_copies import QuotingEmail, linked_by_quotes, quoting_email
@@ -46,8 +46,6 @@ from cipher.schemas.content.search import FileSummary
 from cipher.schemas.content.text_correction import PageBlockBoxRequest, TextCorrectionRequest, TextCorrectionSummary
 from cipher.schemas.ingestion.file import File, FilesTagRequest
 from cipher.schemas.interaction.tag import TagSource
-
-_settings = ApiSettings()
 
 router = APIRouter(
     prefix="/files",
@@ -73,6 +71,22 @@ async def tag_files(body: FilesTagRequest, access: DatasetAccessDep, datastore: 
     await datastore.tag_files(
         file_ids=body.file_ids, tag=body.tag, label=ModelTagType.POSITIVE, source=TagSource.user(access.user.id)
     )
+
+
+class TextCopies(BaseModel):
+    """The files holding one extracted text that the reader can see, oldest first."""
+
+    text_id: str
+    file_ids: list[str]
+
+
+@router.get("/texts/{text_id}/copies", summary="Files holding an extracted text", response_model=TextCopies)
+async def get_text_copies(text_id: str, texts: ExtractedTextDatastoreDep) -> TextCopies:
+    """Copies of a shared text (a text span's mentions point at the text, not a file); 404 when none is visible."""
+    file_ids = await texts.get_copies(text_id)
+    if not file_ids:
+        raise HTTPException(status_code=404, detail=f"No visible file holds text: {text_id}")
+    return TextCopies(text_id=text_id, file_ids=file_ids)
 
 
 @router.get("/{id}", summary="Get file by ID", response_model=File)
@@ -130,7 +144,7 @@ def _runner():
 def _summary(chunk) -> FileSummary:
     return FileSummary(
         chunk_id=chunk.id,
-        sha256=chunk.sha256,
+        text_id=chunk.text_id,
         text=chunk.text,
         generated_by=chunk.generated_by,
         date_created=chunk.date_created,
@@ -139,11 +153,16 @@ def _summary(chunk) -> FileSummary:
 
 @router.get("/{id}/summary", summary="A file's cached AI summary", response_model=FileSummary)
 async def get_file_summary(
-    id: str, access: DatasetAccessDep, datastore: FileRepositoryDep, chunks: ChunkRetrievalRepositoryDep
+    id: str,
+    access: DatasetAccessDep,
+    datastore: FileRepositoryDep,
+    texts: ExtractedTextDatastoreDep,
+    chunks: ChunkRetrievalRepositoryDep,
 ):
-    """404 until the file (or a content-identical one in the dataset) has been summarized."""
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    chunk = await chunks.summary_for(dataset_id=file.dataset_id, sha256=file.sha256)
+    """404 until the file's text (shared by every copy) has been summarized."""
+    await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    text_id = (await texts.get_text_ids([id])).get(id)
+    chunk = await chunks.summary_for(text_id=text_id) if text_id else None
     if chunk is None:
         raise HTTPException(status_code=404, detail="Not summarized yet")
     return _summary(chunk)
@@ -161,8 +180,8 @@ async def summarize_file(
 ):
     """Return the file's summary, writing one first if its content has none (or `force`).
 
-    Stored as a summary chunk (embedded now, so it's searchable straight away) and shared by
-    content-identical files; another dataset's summary is reused. 422 when there's nothing to read yet.
+    Stored as a summary chunk (embedded now, so it's searchable straight away) on the file's text,
+    so every copy of the text, in any dataset, shares it. 422 when there's nothing to read yet.
     """
     from cipher.orchestration.summarize import summarize_file as summarize
 
@@ -327,7 +346,7 @@ def link_conversation(
         members=[quoting for file_id, (_, quoting, _) in prepared.items() if file_id in member_ids],
         candidates=[quoting for file_id, (_, quoting, _) in prepared.items() if file_id not in member_ids],
     )
-    kept = member_ids | {quoting.message.file_id for quoting in linked}
+    kept = member_ids | {quoting.message.text_id for quoting in linked}
     emails = [
         email.model_copy(update={"preview": preview})
         for file_id, (email, _, preview) in prepared.items()
@@ -407,7 +426,7 @@ async def get_file_image(
 class FileText(BaseModel):
     """A file's extracted text plus how many search chunks it was indexed into."""
 
-    extracted_text_id: str = Field(description="The extracted_text row this text is stored in")
+    extracted_text_id: str = Field(description="The text id: the shared text every copy of it points at")
     text: str = Field(description="The file's full extracted text")
     chunk_count: int = Field(description="How many search chunks the text was indexed into")
     image_pages: list[int] = Field(default=[], description="Pages with no usable text layer (scanned)")
@@ -418,6 +437,9 @@ class FileText(BaseModel):
     corrected_ranges: list[tuple[int, int]] = Field(default=[], description="Stretches of the text a person wrote")
     layout: list[PageBlock] = Field(
         default=[], description="OCR'd pages' text blocks with their boxes (engines that report positions)"
+    )
+    copy_file_ids: list[str] = Field(
+        default=[], description="Other files holding this same text, in datasets you can see"
     )
 
 
@@ -431,6 +453,7 @@ async def get_file_text(
     access: DatasetAccessDep,
     datastore: FileRepositoryDep,
     extracted_text_datastore: ExtractedTextRepositoryDep,
+    texts: ExtractedTextDatastoreDep,
     chunk_datastore: ChunkRetrievalRepositoryDep,
 ):
     """Return the stored extractor output verbatim.
@@ -446,6 +469,7 @@ async def get_file_text(
         raise HTTPException(status_code=404, detail=f"No extracted text found for file: {id}")
 
     chunk_count = len(await chunk_datastore.spans_for_file(id))
+    copies = [file_id for file_id in await texts.get_copies(extracted.id) if file_id != id]
     metadata = extracted.metadata if isinstance(extracted.metadata, DocumentMetadata) else None
     return FileText(
         extracted_text_id=extracted.id,
@@ -458,6 +482,7 @@ async def get_file_text(
         content_corrected_by=extracted.content_corrected_by,
         corrected_ranges=extracted.corrected_ranges or [],
         layout=extracted.layout or [],
+        copy_file_ids=copies,
     )
 
 
@@ -478,7 +503,7 @@ async def correct_file_text(
     stores: DatastoresDep,
     model: TextEmbeddingModelDep,
 ):
-    """Admin: replace an OCR'd text on every copy of the file's content, moving its mentions and chunks along.
+    """Admin: correct an OCR'd text -- shared by every file and dataset holding it -- moving its mentions and chunks along.
 
     Nothing is re-run unless `rerun` names steps (from a dry run's `rerunnable`). `dryRun` reports what
     would happen (mentions renamed or lost) without writing. 409 while a step that reads the text is

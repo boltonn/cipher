@@ -393,7 +393,7 @@ function MetadataView({ file }: { file: FileBrowserItem }) {
             <CopyableId id={file.id} />
           </div>
         )}
-        <FileSidePanel file={file} showText={false} />
+        <FileSidePanel file={file} />
       </div>
     </div>
   );

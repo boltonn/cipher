@@ -38,7 +38,9 @@ interface EmailViewerProps {
  * themselves, with search marks and entities, are the viewer's Text view.
  */
 export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps) {
-  const [view, setView] = useState<"html" | "plain">(locationTarget || !email.html ? "plain" : "html");
+  // a citation target highlights in the plain text -- only when there is one (an HTML-only email stays as sent)
+  const targetsPlain = !!locationTarget && !!email.plain;
+  const [view, setView] = useState<"html" | "plain">(targetsPlain || !email.html ? "plain" : "html");
   const markRef = useRef<HTMLElement>(null);
   // citation offsets count code points; the text indexes UTF-16 (an emoji is two units)
   const offsets = textOffsets(email.plain ?? "");
@@ -56,7 +58,7 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
   if (targetKey !== lastTargetKey) {
     setLastTargetKey(targetKey);
     if (targetKey) {
-      setView("plain");
+      if (email.plain) setView("plain");
       setOpenAttachmentId(null);
     }
   }
@@ -117,7 +119,12 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
               onStep={(offset) => setOpenAttachmentId(attachments[openIndex + offset]?.id ?? null)}
             />
           ) : view === "html" ? (
-            <EmailIframe body={email.html || email.plain || ""} />
+            <div className="flex h-full flex-col">
+              <WebImagesNotice html={email.html} />
+              <div className="min-h-0 flex-1">
+                <EmailIframe body={email.html || email.plain || ""} />
+              </div>
+            </div>
           ) : (
             <pre className="h-full overflow-auto p-4 text-xs text-foreground whitespace-pre-wrap break-words font-sans">
               {email.plain ? (
@@ -328,5 +335,34 @@ function CopiesLink({ fileIds, matchedBy }: { fileIds: string[]; matchedBy: stri
         </ul>
       </PopoverContent>
     </Popover>
+  );
+}
+
+const INVISIBLE_CHARS = /[\s\u200b-\u200d\u2060\ufeff\u00ad\u034f]/g;
+
+/** How many web-hosted images an email is made of, when they are all it shows: no visible text of its own. */
+function webImagesOnly(html: string | null | undefined): number {
+  if (!html || typeof DOMParser === "undefined") return 0;
+  const body = new DOMParser().parseFromString(html, "text/html").body;
+  const webImages = [...body.querySelectorAll("img")].filter((img) => /^https?:/i.test(img.getAttribute("src") ?? ""));
+  if (!webImages.length) return 0;
+  body.querySelectorAll("style, script, [hidden]").forEach((el) => el.remove());
+  body.querySelectorAll<HTMLElement>("[style]").forEach((el) => {
+    if (/display:\s*none|visibility:\s*hidden|font-size:\s*0|max-height:\s*0/i.test(el.getAttribute("style") ?? ""))
+      el.remove();
+  });
+  return (body.textContent ?? "").replace(INVISIBLE_CHARS, "") ? 0 : webImages.length;
+}
+
+/** Explains an email made of web pictures: they're shown as placeholders, never fetched. */
+function WebImagesNotice({ html }: { html: string | null | undefined }) {
+  const count = webImagesOnly(html);
+  if (!count) return null;
+  return (
+    <p className="border-b border-border bg-muted/40 px-4 py-2 text-[11px] text-muted-foreground">
+      This email is {count} picture{count === 1 ? "" : "s"} hosted on the web. They&apos;re never loaded here (that
+      would tell the sender it was opened), so each shows as a dashed placeholder: hover one for its address. Any words
+      hidden in the email (often filler added to get past spam filters) are under <b>Text</b>.
+    </p>
   );
 }

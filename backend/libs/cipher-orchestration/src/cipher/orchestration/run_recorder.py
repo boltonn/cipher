@@ -52,7 +52,8 @@ class RunTally:
     """Mutable handle the caller sets `units` on before the block exits (`run_id` for live progress)."""
 
     units: int = 0
-    run_id: str | None = None
+    run_id: str = ""
+    """Set before the block runs."""
 
 
 def progress_writer(run_id: str) -> Callable[[dict], Awaitable[None]]:

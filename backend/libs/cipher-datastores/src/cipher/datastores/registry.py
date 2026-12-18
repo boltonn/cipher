@@ -17,7 +17,6 @@ from importlib import import_module
 
 from pydantic import BaseModel, Field, field_validator
 
-from cipher.datastores.vector_search import VectorSearchConfig
 from cipher.schemas._base.exceptions import BackendNotImplementedError
 
 
@@ -230,9 +229,6 @@ class DatastoreConfig(BaseModel):
     overrides: dict[str, Backend] = Field(
         default_factory=dict, description='Per-repository backend, e.g. {"graph": "neo4j", "tag": "postgres"}'
     )
-    vectors: VectorSearchConfig = Field(
-        default_factory=VectorSearchConfig, description="Nearest-neighbour recall vs speed (`DATASTORE__VECTORS__*`)"
-    )
 
     @field_validator("overrides")
     @classmethod
@@ -303,11 +299,14 @@ def _not_built(support_level: Support, reason: str | None) -> Callable:
         async def raise_not_built(self, *args, **kwargs):
             repository, backend = _repository_and_backend(type(self))
             raise BackendNotImplementedError(
-                repository=repository, backend=backend, method=method.__name__, support=support_level, reason=reason
+                repository=repository,
+                backend=backend,
+                method=getattr(method, "__name__", repr(method)),
+                support=support_level,
+                reason=reason,
             )
 
-        raise_not_built.__support__ = support_level
-        raise_not_built.__support_reason__ = reason
+        vars(raise_not_built).update(__support__=support_level, __support_reason__=reason)
         return raise_not_built
 
     return decorate

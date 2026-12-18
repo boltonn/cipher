@@ -1,5 +1,3 @@
-import sys
-import traceback
 from enum import StrEnum
 
 from loguru import logger
@@ -50,22 +48,15 @@ def error_code_for(status_code: int) -> ErrorCode:
     return ErrorCode.SERVER_ERROR if status_code >= 500 else ErrorCode.ERROR
 
 
-def get_error_response(exc) -> dict:
-    """Generic error handling function."""
-    error_response = {
+def get_error_response(exc: Exception) -> dict:
+    """The error body: a validation error says what was wrong; any other error stays generic (details go to the log)."""
+    invalid = isinstance(exc, RequestValidationError)
+    return {
         "error": True,
-        "code": ErrorCode.INVALID if isinstance(exc, RequestValidationError) else ErrorCode.SERVER_ERROR,
-        "message": str(exc),
-        "error_type": exc.__class__.__name__,
+        "code": ErrorCode.INVALID if invalid else ErrorCode.SERVER_ERROR,
+        "message": str(exc) if invalid else "An unexpected error occurred.",
+        "error_type": exc.__class__.__name__ if invalid else "InternalServerError",
     }
-
-    # Add detailed traceback if in debug mode
-    exc_trb, exc_type, exc_value = sys.exc_info()
-
-    # Return traceback info if debug mode is on
-    error_response["traceback"] = "".join(traceback.format_exception(exc_trb, exc_type, exc_value))
-
-    return error_response
 
 
 async def entity_exists_handler(request: Request, exc: EntityAlreadyExistsError) -> JSONResponse:
@@ -135,6 +126,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 async def python_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handling any internal error."""
+    logger.opt(exception=exc).error("Unhandled exception")
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content=get_error_response(exc),

@@ -10,8 +10,16 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from cipher.schemas._base.common import PaginatedResponse
-from cipher.schemas.content.results import FileSearchResult  # noqa: F401  (documents `search()` payload)
-from cipher.schemas.content.search import RetrievalQuery, SourceValueCount, TextChunk
+from cipher.schemas.content.results import PaginatedFileSearchResponse
+from cipher.schemas.content.search import (
+    ChunkHybridSearchRequest,
+    ChunkSemanticSearchRequest,
+    ChunkTextSearchRequest,
+    RetrievalMode,
+    RetrievalQuery,
+    SourceValueCount,
+    TextChunk,
+)
 
 
 @dataclass(frozen=True)
@@ -27,34 +35,77 @@ class ChunkRetrievalRepository(ABC):
     """Ranked chunk search, a file's chunk spans and summaries."""
 
     @abstractmethod
-    async def search(self, query: RetrievalQuery) -> PaginatedResponse:
-        """Rank chunks by `query.mode`, apply every filter, group by file.
+    async def search(self, query: RetrievalQuery) -> PaginatedFileSearchResponse:
+        """Rank chunks by `query.mode`, apply every filter, group by text (one result per text).
 
-        Returns a `PaginatedResponse` whose `data` is a list of `FileSearchResult`.
-        `total` is a true distinct-file count and a page is exactly `limit` files,
-        matching the current `/search` contract.
+        Returns a `PaginatedFileSearchResponse` whose `data` is a list of `FileSearchResult`, each shown through the
+        earliest copy the reader can see that passes the copy-level filters (`file_id`); its chunks carry
+        `copy_count` / `dataset_count` over what the reader can see. `total` counts texts.
         """
+
+    # ---- request-model shims (the /search routes call these) ----
+
+    async def search_text(self, request: ChunkTextSearchRequest) -> PaginatedResponse:
+        """`ChunkTextSearchRequest` -> `search(mode=keyword)`."""
+        return await self.search(
+            RetrievalQuery(
+                mode=RetrievalMode.KEYWORD,
+                text=request.query,
+                exact_match=request.exact_match,
+                filters=request.filters,
+                graph_expand=request.graph_expand,
+                page=request.page,
+                limit=request.limit,
+                sort_order=request.sort_order,
+            )
+        )
+
+    async def search_semantic(self, request: ChunkSemanticSearchRequest) -> PaginatedResponse:
+        """`ChunkSemanticSearchRequest` -> `search(mode=semantic)`."""
+        return await self.search(
+            RetrievalQuery(
+                mode=RetrievalMode.SEMANTIC,
+                embedding=list(request.embedding),
+                filters=request.filters,
+                graph_expand=request.graph_expand,
+                min_similarity=request.min_similarity,
+                page=request.page,
+                limit=request.limit,
+                sort_order=request.sort_order,
+            )
+        )
+
+    async def search_hybrid(self, request: ChunkHybridSearchRequest) -> PaginatedResponse:
+        """`ChunkHybridSearchRequest` -> `search(mode=hybrid)`."""
+        return await self.search(
+            RetrievalQuery(
+                mode=RetrievalMode.HYBRID,
+                text=request.query,
+                embedding=list(request.embedding),
+                filters=request.filters,
+                graph_expand=request.graph_expand,
+                min_similarity=request.min_similarity,
+                page=request.page,
+                limit=request.limit,
+                sort_order=request.sort_order,
+            )
+        )
 
     @abstractmethod
     async def spans_for_file(self, file_id: str) -> list[ChunkSpan]:
-        """Every chunk's id + span for a file, ordered by `start_offset`.
-
-        The input to the mention -> chunk assignment at extraction time. Resolves
-        through `duplicate_file_ids`, so a content-duplicate file returns the
-        shared rows.
-        """
+        """Every chunk's id + span of the file's text, ordered by `start_offset` (shared by every copy)."""
 
     @abstractmethod
-    async def summary_for(self, *, dataset_id: str, sha256: str) -> TextChunk | None:
-        """The dataset's summary chunk for this content, if one was written."""
+    async def summary_for(self, *, text_id: str) -> TextChunk | None:
+        """The text's summary chunk, if one was written (shared by every copy and dataset)."""
 
     @abstractmethod
     async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:
-        """Each detected passage language (ISO 639-1) with the number of files that have text in it, most first."""
+        """Each detected passage language (ISO 639-1) with the number of texts in it, most first."""
 
     @abstractmethod
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete every text chunk in a dataset (summaries, an LLM call each, survive); the number deleted."""
+        """Delete the text chunks of every text the dataset holds, shared ones too (summaries survive); how many."""
 
     @abstractmethod
     async def ensure_schema(self) -> None:

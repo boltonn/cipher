@@ -11,9 +11,12 @@ import re
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
+
+from elastic_transport import ListApiResponse
 
 from cipher.datastores.elasticsearch.mappings.analyzers import AnalyzerName, build_analysis
-from cipher.datastores.vector_search import vector_search
+from cipher.datastores.vector_search import RESCORE_OVERSAMPLE, WINDOW
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.exceptions import ConfigurationError
 from elasticsearch import AsyncElasticsearch, NotFoundError
@@ -63,8 +66,20 @@ TEXT_FIELD = {
 }
 """Free text in an unknown language: ICU everywhere, plus one stemmed sub-field per target language."""
 
+DATA_DATE = {"type": "date"}
+"""A date read from the data (birth, issue, sent, content, event): any year, millisecond precision."""
+SYSTEM_DATE = {"type": "date_nanos"}
+"""A time the system recorded (created, updated, reviewed): 1970 onward, the same precision Postgres sorts on."""
+
 _DYNAMIC_TEMPLATES = [
-    {"dates": {"match": "date_*", "mapping": {"type": "date_nanos"}}},
+    {
+        "data_dates": {
+            "match_pattern": "regex",
+            "match": "^date_(of_.+|content.*|sent|received|start|end|taken|observed.*|first_seen|last_seen)$",
+            "mapping": DATA_DATE,
+        }
+    },
+    {"dates": {"match": "date_*", "mapping": SYSTEM_DATE}},
     {"strings": {"match_mapping_type": "string", "mapping": {"type": "keyword", "ignore_above": 2048}}},
 ]
 
@@ -85,21 +100,21 @@ def knn_query(
     min_similarity: float | None,
     wanted: int,
     field: str = "search.embedding",
+    window: int = WINDOW,
+    rescore_oversample: float = RESCORE_OVERSAMPLE,
 ) -> dict:
     """Nearest neighbours of `embedding` among documents matching `filters`, at least `min_similarity` apart.
 
-    `wanted` is how far the caller pages (`page * limit`); at least `DATASTORE__VECTORS__WINDOW` are
-    ranked, and the total counts matches within them. Candidates come from the BBQ graph and are
-    rescored on the float vectors (`DATASTORE__VECTORS__RESCORE_OVERSAMPLE`).
+    `wanted` is how far the caller pages (`page * limit`); at least `window` are ranked, and the total
+    counts matches within them. Candidates come from the BBQ graph and are rescored on the float vectors.
     """
-    settings = vector_search()
-    k = max(wanted, settings.window)
+    k = max(wanted, window)
     knn = {
         "field": field,
         "query_vector": embedding,
         "k": k,
         "num_candidates": min(10_000, max(2 * k, 100)),
-        "rescore_vector": {"oversample": settings.rescore_oversample},
+        "rescore_vector": {"oversample": rescore_oversample},
     }
     if filters:
         knn["filter"] = filters
@@ -152,7 +167,8 @@ async def _check_plugins(client: AsyncElasticsearch, spec: IndexSpec) -> None:
     needed = {_PLUGINS[a] for a in spec.analyzers if a in _PLUGINS}
     if not needed:
         return
-    installed = {row["component"] for row in await client.cat.plugins(format="json")}
+    plugins = await client.cat.plugins(format="json")
+    installed = {row["component"] for row in plugins.body} if isinstance(plugins, ListApiResponse) else set()
     missing = sorted(needed - installed)
     if missing:
         raise ConfigurationError(
@@ -206,6 +222,14 @@ async def set_watermark(client: AsyncElasticsearch, index: str, value: datetime)
 def document(model: BaseModel, **search: object) -> dict:
     """A document for `model`, with derived fields under `search`."""
     return {**model.model_dump(mode="json", by_alias=False), "search": search}
+
+
+def utc_iso(value: str | None) -> str:
+    """A date string from the data as UTC ISO 8601 (no offset means UTC, as Postgres reads it); "" when missing."""
+    if not value:
+        return ""
+    parsed = datetime.fromisoformat(value)
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
 
 
 def from_source[M: BaseModel](source: dict, model: type[M]) -> M:
@@ -324,7 +348,9 @@ def bool_query(
     minimum_should_match: int | None = None,
 ) -> dict:
     """A `bool` query from the non-empty clause lists (match_all when all are empty)."""
-    clauses = {k: v for k, v in {"must": must, "filter": filters, "should": should, "must_not": must_not}.items() if v}
+    clauses: dict[str, Any] = {
+        k: v for k, v in {"must": must, "filter": filters, "should": should, "must_not": must_not}.items() if v
+    }
     if not clauses:
         return {"match_all": {}}
     if should and minimum_should_match is not None:

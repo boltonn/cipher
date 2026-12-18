@@ -71,7 +71,7 @@ def merge_rule(name: str, other: str, *, is_person: bool, evidence: bool) -> str
         return "same name, middle name on one side; other evidence agrees"
     if given == "nickname":
         return "nickname, same surname; other evidence agrees"
-    if given == "differ" and (_shortened(a, pa, pb) or _shortened(b, pb, pa)):
+    if given in ("differ", "prefix") and (_shortened(a, pa, pb) or _shortened(b, pb, pa)):
         return "given name shortened, same surname; other evidence agrees"
     if given == "initial" and (pa.middle if len(pa.given_primary or "") == 1 else pb.middle):
         return "initials agree with the full name; other evidence agrees"
@@ -83,7 +83,7 @@ def same_person(a: str, b: str, *, surname_words: frozenset[str] = frozenset()) 
     c = compare_names(a, b, surname_words=surname_words)
     return (
         c.level >= Level.MODERATE
-        and c.components.get("given") != "differ"
+        and c.components.get("given") not in ("differ", "prefix")
         and c.components.get("surname") not in ("differ", "unknown")
     )
 

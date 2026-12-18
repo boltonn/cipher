@@ -61,7 +61,7 @@ WITH slot AS (
     FROM mention n
     JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path
         AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL {m_file_filter}
-    WHERE n.dataset_id = :dataset_id AND n.field_path LIKE 'header.%' AND n.selector_type IS NULL
+    WHERE n.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND n.field_path LIKE 'header.%' AND n.selector_type IS NULL
     {n_file_filter}
 ),
 list_label AS (
@@ -89,7 +89,7 @@ SELECT DISTINCT m.entity_id
 FROM mention n
 JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path
     AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL
-WHERE n.dataset_id = :dataset_id AND n.entity_id = ANY(:entity_ids) AND n.field_path LIKE 'header.%'
+WHERE n.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND n.entity_id = ANY(:entity_ids) AND n.field_path LIKE 'header.%'
 """
 
 # A pair of already-identified people sharing a single photo is a weak signal;
@@ -745,15 +745,14 @@ class PostgresGraphRepository(GraphRepository):
                 actor.join(
                     selector,
                     and_(
-                        selector.c.file_id == actor.c.file_id,
+                        selector.c.file_id.is_not_distinct_from(actor.c.file_id),
                         selector.c.mentioned_id == actor.c.mentioned_id,
                         selector.c.field_path == actor.c.field_path,
-                        selector.c.dataset_id == actor.c.dataset_id,
                     ),
                 ).join(EntityTable, EntityTable.id == actor.c.entity_id)
             )
             .where(
-                actor.c.dataset_id == dataset_id,
+                actor.c.dataset_ids.contains([dataset_id]),
                 actor.c.entity_attribute == "name",
                 actor.c.entity_id.is_not(None),
                 actor.c.field_path.is_not(None),

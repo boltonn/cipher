@@ -6,6 +6,7 @@ from cipher.schemas._base.base import BaseModel, StrEnum
 class TableScope(StrEnum):
     """How a table's rows are attributed to a dataset."""
 
+    DATASETS = "datasets"  # dataset_ids: a shared row counts toward every dataset holding it
     DATASET = "dataset"  # its own dataset_id column
     FILE = "file"  # through file_id -> file.dataset_id
     SHARED = "shared"  # content-addressed or global, not attributable to one dataset

@@ -18,36 +18,42 @@ WITH k AS (
     SELECT * FROM unnest(CAST(:dataset_ids AS text[]), CAST(:entity_ids AS text[])) AS k(dataset_id, entity_id)
 ),
 agg AS (
-    SELECT m.dataset_id, m.entity_id,
+    -- `file_count` counts sources: a text (however many copies hold it) or a copy for copy-level evidence
+    SELECT k.dataset_id, m.entity_id,
         count(*) AS mention_count,
-        count(DISTINCT m.file_id) AS file_count,
+        count(DISTINCT coalesce(m.file_id, m.mentioned_id)) AS file_count,
         coalesce(bool_or(m.field_path LIKE 'header.%'), false) AS is_correspondent,
         count(*) FILTER (WHERE v) AS visible_mention_count,
-        count(DISTINCT m.file_id) FILTER (WHERE v) AS visible_file_count,
+        count(DISTINCT coalesce(m.file_id, m.mentioned_id)) FILTER (WHERE v) AS visible_file_count,
         coalesce(bool_or(m.field_path LIKE 'header.%') FILTER (WHERE v), false) AS visible_is_correspondent,
         coalesce(array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL), '{}') AS extractors
     FROM k
-    JOIN mention m ON m.dataset_id = k.dataset_id AND m.entity_id = k.entity_id
-    LEFT JOIN file f ON f.id = m.file_id,
-    LATERAL (SELECT NOT coalesce(f.source_tags ?| CAST(:hideable AS text[]), false) AS v) visible
-    GROUP BY m.dataset_id, m.entity_id
+    JOIN mention m ON m.entity_id = k.entity_id AND m.dataset_ids @> ARRAY[k.dataset_id],
+    LATERAL (
+        SELECT EXISTS (
+            SELECT 1 FROM file f
+            WHERE (f.id = m.file_id OR (m.file_id IS NULL AND f.text_id = m.mentioned_id))
+              AND f.dataset_id = k.dataset_id AND NOT coalesce(f.source_tags ?| CAST(:hideable AS text[]), false)
+        ) AS v
+    ) visible
+    GROUP BY k.dataset_id, m.entity_id
 ),
 gone AS (
     DELETE FROM entity_evidence e USING k
-    WHERE e.dataset_id = k.dataset_id AND e.entity_id = k.entity_id AND e.date_marked < statement_timestamp()
+    WHERE e.dataset_id = k.dataset_id AND e.entity_id = k.entity_id AND e.date_mentions_changed < statement_timestamp()
       AND NOT EXISTS (SELECT 1 FROM agg a WHERE a.dataset_id = k.dataset_id AND a.entity_id = k.entity_id)
 )
 INSERT INTO entity_evidence AS e (
     dataset_id, entity_id, mention_count, file_count, is_correspondent,
-    visible_mention_count, visible_file_count, visible_is_correspondent, extractors, is_stale, date_computed,
-    date_marked
+    visible_mention_count, visible_file_count, visible_is_correspondent, extractors, is_stale, date_updated,
+    date_mentions_changed
 )
 SELECT agg.*, false, now(), statement_timestamp() FROM agg
 ON CONFLICT (dataset_id, entity_id) DO UPDATE SET
     mention_count = EXCLUDED.mention_count, file_count = EXCLUDED.file_count,
     is_correspondent = EXCLUDED.is_correspondent, visible_mention_count = EXCLUDED.visible_mention_count,
     visible_file_count = EXCLUDED.visible_file_count, visible_is_correspondent = EXCLUDED.visible_is_correspondent,
-    extractors = EXCLUDED.extractors, is_stale = e.date_marked >= statement_timestamp(), date_computed = now()
+    extractors = EXCLUDED.extractors, is_stale = e.date_mentions_changed >= statement_timestamp(), date_updated = now()
 """
 
 

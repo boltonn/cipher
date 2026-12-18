@@ -14,11 +14,15 @@ import random
 import re
 from dataclasses import dataclass, field
 from functools import cache
+from typing import TYPE_CHECKING
 
 from cipher.places.address import STREET_SUFFIXES, US_STATES
 from nerd.model import _mask
 
 PERSON, ORG, PLACE, ADDRESS = "person.name", "organization.name", "location.name", "location.address"
+if TYPE_CHECKING:
+    from cipher.places import Gazetteer
+
 NAME_LOCALES = {
     "en_US": 8,
     "en_GB": 2,
@@ -186,6 +190,15 @@ _ADDRESS_KEEP = (
         ]
     )
 )
+_FOREIGN_STREET_WORDS = frozenset(
+    "calle avenida avda carrera paseo plaza rua avenue rue boulevard chemin allée impasse via viale piazza corso "
+    "vicolo strasse straße platz allee weg gasse ring damm ufer straat laan plein gracht kade weg ulica aleja "
+    "plac osiedle vej gade gatan gata vägen katu tie utca út tér sokak caddesi cadde mahallesi sk cd mah".split()
+)
+_COMPOUND_STREET_ENDINGS = (
+    "straße", "strasse", "str", "weg", "platz", "allee", "gasse", "ring", "damm", "ufer", "straat", "laan",
+    "plein", "gracht", "vej", "gade", "gatan", "vägen", "katu", "tie", "utca",
+)
 _US_STATE_NAMES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
     "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia", "FL": "Florida", "GA": "Georgia",
@@ -217,6 +230,28 @@ def _faker(locale: str):  # noqa: ANN202 -- faker is an optional, offline-instal
     return Faker(locale)
 
 
+_LEGAL_SUFFIX = re.compile(r"(,?\s+(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|ag|pty|lp|llp))+\.?$")
+_ONSETS = "b bl br c ch cl cr d dr f fl fr g gl gr h j k kl l m n p pl pr qu r s sc sh sk sl sp st t tr v w z".split()
+_VOWELS = "a e i o u a e i o ai ea io ou y".split()
+_CODAS = "n r s l x m nd rt st nt sk ck x ly ra ia on um ex is o a".split()
+
+
+def org_key(name: str) -> str:
+    """`The Wexley Group, Inc.` / `wexleygroup.com` / `Wexley Group's` -> `wexley group` / `wexleygroup`."""
+    key = re.sub(r"\s+", " ", name).strip(" .,:;|·•-\"'“”").casefold()
+    key = re.sub(r"[’']s$", "", key)
+    key = re.sub(r"^the\s+", "", key)
+    key = _LEGAL_SUFFIX.sub("", key)
+    return re.sub(r"\.(com|ai|io|org|net|co)$", "", key).strip(" .,")
+
+
+def brand_word(rng: random.Random) -> str:
+    """An invented brand-like word (`Quindex`, `Velloria`), so fake organizations are not all surnames."""
+    syllables = rng.choice([2, 2, 3])
+    word = "".join(rng.choice(_ONSETS) + rng.choice(_VOWELS) for _ in range(syllables - 1)) + rng.choice(_CODAS)
+    return word.capitalize()
+
+
 def shape_like(fake: str, real: str) -> str:
     """`fake` in `real`'s casing: `WEXLEY`, `wexley`, `Wexley`."""
     if real.isupper() and len(real) > 1:
@@ -240,14 +275,20 @@ def digits_like(real: str, rng: random.Random) -> str:
 
 
 @cache
+def _gazetteer() -> "Gazetteer":
+    from cipher.places import Gazetteer
+
+    return Gazetteer.load()
+
+
+@cache
 def _us_towns() -> list[tuple[str, str]]:
     """(town, state code) of every US place in the gazetteer."""
-    from cipher.places import Gazetteer
     from cipher.places.gazetteer import PlaceKind
 
     return [
         (place.name, place.admin1_code)
-        for place in Gazetteer.load().places(kind=PlaceKind.CITY)
+        for place in _gazetteer().places(kind=PlaceKind.CITY)
         if place.country_code == "US" and place.admin1_code in _US_STATE_NAMES
     ]
 
@@ -259,6 +300,7 @@ class DocSwapper:
     rng: random.Random
     given_names: frozenset[str]
     common_words: frozenset[str] = frozenset()
+    public_orgs: frozenset[str] = frozenset()
     tokens: dict[str, str] = field(default_factory=dict)
     orgs: dict[str, str] = field(default_factory=dict)
     addresses: dict[str, str] = field(default_factory=dict)
@@ -306,8 +348,12 @@ class DocSwapper:
         """
         if text in self.orgs:
             return self.orgs[text]
+        if org_key(text) in self.public_orgs:
+            self.orgs[text] = text
+            return text
         fake = _faker(self._locale())
         fake.seed_instance(self.rng.random())
+        brand_like = self.rng.random() < 0.5
 
         def swap(match: re.Match[str]) -> str:
             word = match.group()
@@ -318,7 +364,7 @@ class DocSwapper:
                 return shape_like(self.tokens[key], word)
             if word.isupper() and len(word) <= 5:
                 return "".join(chr(self.rng.randint(65, 90)) for _ in word)
-            return shape_like(fake.last_name().split()[0], word)
+            return shape_like(brand_word(self.rng) if brand_like else fake.last_name().split()[0], word)
 
         self.orgs[text] = _NAME_WORD.sub(swap, text)
         return self.orgs[text]
@@ -333,13 +379,22 @@ class DocSwapper:
         fake.seed_instance(self.rng.random())
         out = _replace_state_and_town(text, town=town, state=state, state_name=state_name)
         town_words = {w.casefold() for w in f"{town} {state_name}".replace(",", " ").split()}
+        keep_from = len(out)
+        if out == text and (found := _gazetteer().place_in_address(text)):
+            keep_from = found[1]  # outside the US: the real town, region and country stay, the street is swapped
         out = re.sub(r"\d+", lambda m: digits_like(m.group(), self.rng), out)
 
         def swap(match: re.Match[str]) -> str:
             word = match.group()
-            if len(word) <= 2 or word.casefold() in _ADDRESS_KEEP or word.casefold() in town_words:
+            key = word.casefold()
+            if match.start() >= keep_from or len(word) <= 2 or key in _ADDRESS_KEEP or key in town_words:
                 return word
-            return shape_like(fake.last_name().split()[0], word)
+            if key in _FOREIGN_STREET_WORDS:
+                return word
+            stem = fake.last_name().split()[0]
+            lower = word.lower()
+            size = next((len(s) for s in _COMPOUND_STREET_ENDINGS if lower.endswith(s) and len(lower) > len(s) + 2), 0)
+            return shape_like(stem, word[: len(word) - size]) + word[len(word) - size :]
 
         self.addresses[text] = _NAME_WORD.sub(swap, out)
         return self.addresses[text]
@@ -350,10 +405,13 @@ def _replace_state_and_town(text: str, *, town: str, state: str, state_name: str
     codes = "|".join(US_STATES)
     names = "|".join(re.escape(n) for n in _US_STATE_NAMES.values())
     pattern = re.compile(rf"([^\W\d_][^\W\d_ .'-]*(?:[ .'-]+[^\W\d_]+){{0,3}})(\s*,?\s*)\b({codes}|(?i:{names}))\b")
-    matches = list(pattern.finditer(text))
+    starts = [w.start() for w in re.finditer(r"\b[^\W\d_]", text)]
+    matches = [m for start in starts if (m := pattern.match(text, start))]
     if not matches:
         return text
-    match = matches[-1]  # the last state-like word is the address's state
+    with_zip = [m for m in matches if re.match(r"\s*\d{5}", text[m.end(3) :])]
+    state_end = (with_zip or matches)[-1].end(3)  # the state before the ZIP, else the last state-like word
+    match = next(m for m in matches if m.end(3) == state_end)  # the longest town before it
     real_state = match.group(3)
     new_state = state if len(real_state) == 2 else state_name
     new_town = town.split(",")[0]
@@ -366,10 +424,21 @@ def _replace_state_and_town(text: str, *, town: str, state: str, state_name: str
     )
 
 
+def _trim_address(text: str, span: Span) -> Span:
+    surface = text[span.start : span.end]
+    cut = surface.find("©")
+    if cut < 0:
+        return span
+    end = span.start + len(surface[:cut].rstrip(" \t\n,|·•-"))
+    return Span(span.start, end, span.label)
+
+
 def clean_spans(text: str, spans: list[Span]) -> list[Span]:
-    """Overlaps resolved (longer wins), and address pieces split only by separators joined into one span."""
+    """Overlaps resolved (longer wins), address pieces split only by separators joined into one span, and an
+    address cut before a `©` line it ran into."""
     kept: list[Span] = []
-    for span in sorted(spans, key=lambda s: (s.start, -(s.end - s.start))):
+    trimmed = [_trim_address(text, span) if span.label == ADDRESS else span for span in spans]
+    for span in sorted((s for s in trimmed if s.end > s.start), key=lambda s: (s.start, -(s.end - s.start))):
         if kept and span.start < kept[-1].end:
             continue
         if (
@@ -388,7 +457,13 @@ def clean_spans(text: str, spans: list[Span]) -> list[Span]:
 
 
 def swap_text(
-    text: str, spans: list[Span], *, rng: random.Random, given_names: frozenset[str], common_words: frozenset[str]
+    text: str,
+    spans: list[Span],
+    *,
+    rng: random.Random,
+    given_names: frozenset[str],
+    common_words: frozenset[str],
+    public_orgs: frozenset[str] = frozenset(),
 ) -> tuple[str, list[Span]]:
     """The text with fakes in place of every person, organization and address, and the spans moved with them.
 
@@ -399,8 +474,10 @@ def swap_text(
         given_names: Lower-cased given names, to tell a lone `Greg` (given) from a lone `Wexley` (surname).
         common_words: Lower-cased words seen in lower case often enough to be ordinary words (`will`, `mark`),
             which are never treated as a leftover name outside a span.
+        public_orgs: `org_key`s of public organizations (brands, universities, agencies), kept as they are so
+            the model still learns real names as organizations.
     """
-    swapper = DocSwapper(rng=rng, given_names=given_names, common_words=common_words)
+    swapper = DocSwapper(rng=rng, given_names=given_names, common_words=common_words, public_orgs=public_orgs)
     pieces: list[str] = []
     new_spans: list[Span] = []
     pos = shift = 0

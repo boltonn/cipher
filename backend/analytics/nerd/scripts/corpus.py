@@ -27,10 +27,13 @@ _WORD = re.compile(r"[^\W\d_]+|\d+")
 _BANDS = 4
 
 _TEXTS_SQL = """
-select distinct on (f.sha256) t.file_id, t.content from extracted_text t
-join file f on f.id = t.file_id join dataset d on d.id = f.dataset_id
+select distinct on (t.id) f.id, t.content,
+  (select lower(split_part(m.surface_text, '@', 2)) from mention m
+   where m.file_id = f.id and m.field_path = 'header.from' and m.surface_text like '%@%' limit 1)
+from extracted_text t
+join file f on f.text_id = t.id join dataset d on d.id = f.dataset_id
 where d.name = :dataset and length(t.content) between :min_chars and :max_chars
-order by f.sha256, t.file_id
+order by t.id, f.id
 """
 
 
@@ -65,22 +68,23 @@ class Clusters:
 
 
 async def export(*, dataset: str, out: Path, per_template: int, checklist: Path) -> None:
-    """Write `{doc_id, text}` rows for training."""
+    """Write `{doc_id, text, sender_domain}` rows for training (the domain feeds `synth.py public-orgs`)."""
     gold_ids = set(_FILE_ID.findall(checklist.read_text())) if checklist.exists() else set()
     async with get_session_context() as session:
         rows = (await session.execute(sql(_TEXTS_SQL), {"dataset": dataset, "min_chars": 40, "max_chars": 60000})).all()
     clusters = Clusters()
-    gold_clusters = {clusters.assign(simhash(content)) for file_id, content in rows if file_id in gold_ids}
+    gold_clusters = {clusters.assign(simhash(content)) for file_id, content, _ in rows if file_id in gold_ids}
     kept: Counter[int] = Counter()
     out.parent.mkdir(parents=True, exist_ok=True)
     written = 0
     with out.open("w") as f:
-        for file_id, content in rows:
+        for file_id, content, sender_domain in rows:
             cluster = clusters.assign(simhash(content))
             if file_id in gold_ids or cluster in gold_clusters or kept[cluster] >= per_template:
                 continue
             kept[cluster] += 1
-            f.write(json.dumps({"doc_id": file_id, "text": content}, ensure_ascii=False) + "\n")
+            row = {"doc_id": file_id, "text": content, "sender_domain": sender_domain}
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
             written += 1
     print(f"{len(rows)} texts, {len(clusters.hashes)} templates, {len(gold_ids)} gold left out -> {written} -> {out}")
 

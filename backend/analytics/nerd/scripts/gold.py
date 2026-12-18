@@ -39,14 +39,14 @@ _LINE = re.compile(r"^- \[([ xX])\] .*?files/([0-9a-f-]{36})\b.*?stratum=(\w+)")
 
 _SELECT_SQL = """
 with texts as (
-  select distinct on (f.sha256) t.file_id, t.content,
+  select distinct on (t.id) f.id as file_id, t.content,
     case when t.content ~* 'unsubscribe' then 'footer'
          when t.content ~ '(wrote:|\\nFrom: )' then 'conversation'
          when length(t.content) - length(replace(t.content, '|', '')) > 40 then 'table'
          else 'other' end as stratum
-  from extracted_text t join file f on f.id = t.file_id join dataset d on d.id = f.dataset_id
+  from extracted_text t join file f on f.text_id = t.id join dataset d on d.id = f.dataset_id
   where d.name = :dataset and f.filetype = any(:filetypes) and length(t.content) between :min_chars and :max_chars
-  order by f.sha256, t.file_id
+  order by t.id, f.id
 )
 select file_id, stratum from (
   select file_id, stratum, row_number() over (partition by stratum order by md5(file_id || :seed)) as rank from texts
@@ -54,13 +54,14 @@ select file_id, stratum from (
 """
 
 _TEXTS_SQL = """
-select t.file_id, t.content, d.name as dataset from extracted_text t
-join file f on f.id = t.file_id join dataset d on d.id = f.dataset_id where t.file_id = any(:file_ids)
+select f.id, t.content, d.name as dataset from extracted_text t
+join file f on f.text_id = t.id join dataset d on d.id = f.dataset_id where f.id = any(:file_ids)
 """
 
 _MENTIONS_SQL = """
-select m.file_id, m.start_offset, m.end_offset, m.entity_type, m.entity_attribute from mention m
-where m.file_id = any(:file_ids) and m.mentioned_type = 'EXTRACTED_TEXT' and m.start_offset is not null
+select f.id, m.start_offset, m.end_offset, m.entity_type, m.entity_attribute
+from file f join mention m on m.mentioned_id = f.text_id and (m.file_id is null or m.file_id = f.id)
+where f.id = any(:file_ids) and m.mentioned_type = 'EXTRACTED_TEXT' and m.start_offset is not null
   and m.entity_type in ('PERSON', 'ORGANIZATION', 'LOCATION') and m.entity_attribute in ('name', 'address')
 """
 

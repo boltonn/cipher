@@ -1,6 +1,8 @@
 """String folding."""
 
-from cipher.names.normalize import fold, tokens
+import pytest
+
+from cipher.names.normalize import fold, is_full_name, tokens
 
 
 def test_diacritics_stripped_latin():
@@ -33,3 +35,11 @@ def test_tokens_split_on_punctuation():
     """Tokenizer breaks on commas, dots, hyphens, apostrophes."""
     assert tokens("Wexley, Greg R.") == ["wexley", "greg", "r"]
     assert tokens("Anne-Marie O'Brien") == ["anne", "marie", "o", "brien"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("Greg Wexley", True), ("Wexley, Greg", True), ("G Wexley", False), ("G. Wexley", False), ("Greg", False)],
+)
+def test_is_full_name(name: str, expected: bool) -> None:
+    assert is_full_name(name) is expected

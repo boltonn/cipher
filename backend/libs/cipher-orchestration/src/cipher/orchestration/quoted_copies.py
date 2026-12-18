@@ -6,6 +6,11 @@ too, extracting from the quoted copies counts every name once per reply (the 13k
 offsets stay valid. A quoted message with no file of its own is the only copy and is
 always extracted.
 
+A text is shared by every file holding it, so the mask must not depend on which dataset
+reads it first: a block is masked when its message is an email of its own in *any* dataset
+holding the text (the text's `dataset_ids`). Copies of the same text (one email in two
+inboxes) are never each other's quoted copies.
+
 A block is a copy of a message in the same conversation whose own text (before its
 quotes) opens inside the block, compared on letters and digits only so quote markers
 and re-wrapping don't matter; when both name an author, it must be the same. A message
@@ -29,28 +34,35 @@ _OWN_TEXT_CHARS = 2000
 _NON_WORD = re.compile(r"\W+")
 _NOT_NEWLINE = re.compile(r"[^\n]")
 
+# The dataset's conversations, with their messages in every dataset (a text's other datasets count too).
 _THREAD_EMAILS = text(
     """
-    WITH thread_email AS (
-        SELECT t.file_id, t.content, t.metadata, t.metadata->>'conversation_id' AS conversation_id
-        FROM extracted_text t JOIN file f ON f.id = t.file_id
-        WHERE f.dataset_id = :dataset_id AND f.filetype_group = 'email' AND t.metadata ? 'conversation_id'
+    WITH conversation AS (
+        SELECT DISTINCT f.metadata->>'conversation_id' AS conversation_id FROM file f
+        WHERE f.dataset_id = :dataset_id AND f.filetype_group = 'email' AND f.metadata ? 'conversation_id'
+    ),
+    thread_email AS (
+        SELECT DISTINCT ON (f.dataset_id, f.text_id) f.dataset_id, f.text_id, f.metadata->>'conversation_id' AS conversation_id,
+               lower(f.metadata->'sent_from'->>'value') AS from_address, t.content, t.metadata AS text_metadata
+        FROM file f JOIN extracted_text t ON t.id = f.text_id
+        WHERE f.filetype_group = 'email' AND f.metadata ? 'conversation_id'
+          AND f.metadata->>'conversation_id' IN (SELECT conversation_id FROM conversation)
     )
-    SELECT file_id, conversation_id, lower(metadata->'sent_from'->>'value') AS from_address,
-           left(content, coalesce((metadata->'quoted_blocks'->0->>'start_offset')::int, :own_chars)) AS own_text
+    SELECT dataset_id, text_id, conversation_id, from_address,
+           left(content, coalesce((text_metadata->'quoted_blocks'->0->>'start_offset')::int, :own_chars)) AS own_text
     FROM thread_email
     WHERE conversation_id IN (
-        SELECT conversation_id FROM thread_email WHERE conversation_id IS NOT NULL
-        GROUP BY conversation_id HAVING count(*) > 1
+        SELECT conversation_id FROM thread_email GROUP BY conversation_id HAVING count(DISTINCT text_id) > 1
     )
     """
 )
 
 
 class _OwnMessage(NamedTuple):
-    file_id: str
+    text_id: str  # the file id when built by `quoting_email`
     from_address: str | None
     opening: str
+    dataset_id: str | None = None
 
 
 def _letters(value: str) -> str:
@@ -121,23 +133,26 @@ class QuotedCopies:
 
     @classmethod
     async def load(cls, session: "AsyncSession", dataset_id: str) -> "QuotedCopies":
-        """Index the dataset's conversations that have more than one email."""
+        """Index the dataset's conversations that have more than one email, with their messages in every dataset."""
         conversations: dict[str, list[_OwnMessage]] = {}
         rows = await session.execute(_THREAD_EMAILS, {"dataset_id": dataset_id, "own_chars": _OWN_TEXT_CHARS})
-        for file_id, conversation_id, from_address, own_text in rows:
+        for message_dataset_id, text_id, conversation_id, from_address, own_text in rows:
             if own_opening := opening(own_text):
-                conversations.setdefault(conversation_id, []).append(_OwnMessage(file_id, from_address, own_opening))
+                conversations.setdefault(conversation_id, []).append(
+                    _OwnMessage(text_id, from_address, own_opening, message_dataset_id)
+                )
         return cls(conversations)
 
     def covered(self, extracted: ExtractedText) -> list[tuple[int, int]]:
-        """Offsets of this text's quoted blocks whose message is in the dataset as its own email."""
+        """Offsets of this text's quoted blocks whose message is its own email in a dataset holding the text."""
         metadata = extracted.metadata
         if not isinstance(metadata, EmailMetadata) or not metadata.quoted_blocks:
             return []
+        datasets = set(extracted.dataset_ids)
         others = [
             message
             for message in self._conversations.get(metadata.conversation_id or "", [])
-            if message.file_id != extracted.file_id
+            if message.text_id != extracted.id and (not datasets or message.dataset_id in datasets)
         ]
         ranges = []
         for block in metadata.quoted_blocks:

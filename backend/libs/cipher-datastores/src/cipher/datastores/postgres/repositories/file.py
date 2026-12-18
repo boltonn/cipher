@@ -7,12 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from cipher.datastores.base.file import FileRepository, file_browser_item, folder_browser_item
+from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import contains_pattern
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas.content.search import SourceFacets, SourceValueCount
+from cipher.schemas.content.search import FiletypeFacet, SourceFacets, SourceValueCount
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserItem,
@@ -66,6 +67,13 @@ SELECT name FROM child
 """
 
 
+def _has_chunks():  # noqa: ANN202 -- SQL expression
+    """The file's text has searchable (non-summary) chunks."""
+    return (
+        select(ChunkTable.id).where(ChunkTable.text_id == FileTable.text_id, ChunkTable.is_summary.is_(False)).exists()
+    )
+
+
 def _is_file_at(dataset_id: str, path):  # noqa: ANN001, ANN202 -- SQL expressions
     """A file sits at exactly `path` (so a "folder" there is really an archive holding members)."""
     archive = aliased(FileTable)
@@ -95,6 +103,8 @@ class PostgresFileRepository(FileRepository):
 
         result = await self.session.execute(stmt)
         file_id = result.scalar_one_or_none()
+        if file_id:
+            await content_datasets(self.session, sha256s=[data["sha256"]])
         await self.session.commit()
 
         if file_id:
@@ -125,8 +135,15 @@ class PostgresFileRepository(FileRepository):
             return []
 
         rows = [_file_row(f) for f in files]
-        stmt = pg_insert(FileTable).values(rows).on_conflict_do_nothing(index_elements=["dataset_id", "path"])
-        await self.session.execute(stmt)
+        stmt = (
+            pg_insert(FileTable)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=["dataset_id", "path"])
+            .returning(FileTable.sha256)
+        )
+        added = (await self.session.scalars(stmt)).all()
+        # Bytes already stored (an image, its faces, an identity document) are now in this dataset too.
+        await content_datasets(self.session, sha256s=sorted({sha256 for sha256 in added if sha256}))
         await self.session.commit()
 
         keys = [(row["dataset_id"], row["path"]) for row in rows]
@@ -227,6 +244,18 @@ class PostgresFileRepository(FileRepository):
         )
         return list(result.scalars().all())
 
+    async def text_sources(self, *, sha256s: list[str]) -> dict[str, str]:
+        """`sha256 -> file_id` of one already-extracted copy of each of these bytes, where there is one."""
+        if not sha256s:
+            return {}
+        rows = await self.session.execute(
+            select(FileTable.sha256, FileTable.id)
+            .where(FileTable.sha256.in_(sha256s), FileTable.text_id.is_not(None))
+            .distinct(FileTable.sha256)
+            .order_by(FileTable.sha256, FileTable.date_created)
+        )
+        return dict(rows.tuples().all())
+
     async def find_duplicates(self, sha256: str, exclude_dataset_id: str | None = None) -> list[File]:
         """Find files with the same SHA256 hash (duplicates).
 
@@ -275,11 +304,7 @@ class PostgresFileRepository(FileRepository):
                 select(value.c.value, func.count(distinct(FileTable.id)).label("file_count"))
                 .select_from(FileTable)
                 .join(value, literal(True))
-                .where(
-                    select(ChunkTable.id)
-                    .where(ChunkTable.file_id == FileTable.id, ChunkTable.is_summary.is_(False))
-                    .exists()
-                )
+                .where(_has_chunks())
                 .group_by(value.c.value)
                 .order_by(desc("file_count"), value.c.value.collate("C"))
             )
@@ -288,6 +313,23 @@ class PostgresFileRepository(FileRepository):
             rows = await self.session.execute(stmt)
             facets[column] = [SourceValueCount(value=v, file_count=n) for v, n in rows.tuples().all()]
         return SourceFacets(**facets)
+
+    async def filetype_facets(self, *, dataset_ids: list[str] | None, attachments: bool = False) -> list[FiletypeFacet]:
+        """Files per filetype (with its group), most first: files with searchable text, or email attachments."""
+        file_count = func.count(FileTable.id).label("file_count")
+        stmt = (
+            select(FileTable.filetype_group, FileTable.filetype, file_count)
+            .where(FileTable.is_attachment if attachments else _has_chunks())
+            .group_by(FileTable.filetype_group, FileTable.filetype)
+            .order_by(desc("file_count"), FileTable.filetype)
+        )
+        if dataset_ids is not None:
+            stmt = stmt.where(FileTable.dataset_id.in_(dataset_ids))
+        rows = (await self.session.execute(stmt)).tuples().all()
+        return [
+            FiletypeFacet(filetype_group=group or "unknown", filetype=filetype or "unknown", file_count=count)
+            for group, filetype, count in rows
+        ]
 
     async def common_folder(self, *, dataset_ids: list[str] | None) -> str:
         """The deepest folder every file sits under -- where the collection was loaded from, not part of it."""
@@ -303,9 +345,7 @@ class PostgresFileRepository(FileRepository):
 
     async def searchable_coverage(self, *, dataset_ids: list[str] | None) -> list[FiletypeCoverage]:
         """Files per filetype group, and how many of them text search can reach (extracted and chunked)."""
-        has_text = (
-            select(ChunkTable.id).where(ChunkTable.file_id == FileTable.id, ChunkTable.is_summary.is_(False)).exists()
-        )
+        has_text = _has_chunks()
         stmt = select(FileTable.filetype_group, func.count(), func.count().filter(has_text)).group_by(
             FileTable.filetype_group
         )
@@ -424,7 +464,7 @@ class PostgresFileRepository(FileRepository):
         offset: int,
         limit: int,
         sort_by: FileInstanceSortField,
-        sort_order: SortOrder,
+        sort_order: SortOrder | None,
         filetype: str | None = None,
         filetype_group: str | None = None,
     ) -> list[File]:
@@ -510,7 +550,6 @@ class PostgresFileRepository(FileRepository):
                 page=req.page,
                 limit=req.limit,
                 total=total,
-                total_pages=(total + req.limit - 1) // req.limit,
             )
 
         # Directory listing (folders + files)
@@ -561,7 +600,6 @@ class PostgresFileRepository(FileRepository):
             page=req.page,
             limit=req.limit,
             total=total,
-            total_pages=(total + req.limit - 1) // req.limit,
         )
 
     async def get_dataset_inventory(self, dataset_id: str) -> dict:
@@ -578,16 +616,11 @@ class PostgresFileRepository(FileRepository):
         )
 
         result = await self.session.execute(stmt)
-        rows = result.all()
-
-        inventory = {}
-        for row in rows:
-            group = row.filetype_group or "other"
-            if group not in inventory:
-                inventory[group] = {"count": 0, "size_bytes": 0, "extensions": {}}
-
-            inventory[group]["count"] += row.count
-            inventory[group]["size_bytes"] += int(row.total_size or 0)
-            inventory[group]["extensions"][row.filetype or "none"] = row.count
+        inventory: dict[str, dict] = {}
+        for group, filetype, count, total_size in result.tuples().all():
+            entry = inventory.setdefault(group or "other", {"count": 0, "size_bytes": 0, "extensions": {}})
+            entry["count"] += count
+            entry["size_bytes"] += int(total_size or 0)
+            entry["extensions"][filetype or "none"] = count
 
         return inventory

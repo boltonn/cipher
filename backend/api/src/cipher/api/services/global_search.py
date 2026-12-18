@@ -7,9 +7,10 @@ import asyncio
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Literal
 
 import numpy as np
 from loguru import logger
@@ -180,7 +181,7 @@ class QueryFilters:
     filetype_groups: tuple[str, ...]
 
 
-def read_query_filters(query: str, *, today: date, names: list[str] = ()) -> QueryFilters:
+def read_query_filters(query: str, *, today: date, names: Sequence[str] = ()) -> QueryFilters:
     """Read a month / year and file-type words out of `query`; what's left (minus `names`) is the topic.
 
     A month without a year is its most recent occurrence on or before `today`.
@@ -315,7 +316,9 @@ async def run_text_search(
     """The text lane's search (hybrid, or a filtered browse with no query); None when it can't apply."""
     filters = request.filters
     query = " ".join(request.query.split())
-    text_groups = [group for group in filters.filetype_groups if group in ("document", "email")]
+    text_groups: list[Literal["document", "email"]] = [
+        group for group in filters.filetype_groups if group == "document" or group == "email"
+    ]
     if filters.filetype_groups and not text_groups:
         return None
     if not query and not (
@@ -339,7 +342,7 @@ async def run_text_search(
                 dataset_ids=dataset_ids,
                 entity_ids=filters.entity_ids or None,
                 entity_groups=filters.entity_groups or None,
-                filetype_group=text_groups[0] if len(text_groups) == 1 else None,
+                filetype_groups=text_groups or None,
                 date_from=filters.date_from,
                 date_to=filters.date_to,
             ),
@@ -452,7 +455,8 @@ async def images_matching_text(
             for caption in (text, *_IMAGE_BACKGROUND)
         )
     )
-    if image_vec is None or any(vector is None for vector in background):
+    background_vectors = [vector for vector in background if vector is not None]
+    if image_vec is None or len(background_vectors) != len(background):
         return None
     result = await images.search_similar_images(
         ImageSimilaritySearchRequest(
@@ -467,7 +471,7 @@ async def images_matching_text(
     ids = [image.id for image in result.data]
     visible = set(
         visible_image_ids(
-            query_vector=image_vec, background=background, embeddings=await images.get_embeddings(ids), ids=ids
+            query_vector=image_vec, background=background_vectors, embeddings=await images.get_embeddings(ids), ids=ids
         )
     )
     return [image for image in result.data if image.id in visible]

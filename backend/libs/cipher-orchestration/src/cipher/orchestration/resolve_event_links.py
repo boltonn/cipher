@@ -87,6 +87,8 @@ async def resolve_event_links_workflow(session: "AsyncSession", dataset_id: str)
     places = await event_repo.unresolved_places(dataset_id)
     places_matched = places_left = 0
     for place in places:
+        if place.raw_text is None:
+            continue
         location = await location_repo.find_by_name(place.raw_text, dataset_id=dataset_id)
         if location is None:
             places_left += 1

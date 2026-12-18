@@ -18,6 +18,8 @@ the plain sequential loop below. `email`/MIME parsing is pure Python and
 holds the GIL almost continuously, so threads add scheduling/GIL-contention
 overhead without buying real parallelism -- unlike hashing or ONNX
 inference, which release the GIL for large enough inputs. Kept sequential.
+Parsing is ~6.5 ms of an email; the rest was database round trips, so each batch's texts are written
+in one `upsert_many` and committed once.
 """
 
 from collections import Counter
@@ -25,6 +27,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import anyio
+import anyio.to_thread
 from loguru import logger
 from sqlalchemy import update
 from tqdm import tqdm
@@ -56,15 +59,24 @@ async def _persist_attachment(
     dataset_id: str,
     parent_id: str,
     eligible_attachment_groups: frozenset[str],
+    is_attachment: bool,
 ) -> None:
-    """Insert an email attachment as its own file row and queue it for extraction if eligible."""
+    """Insert an email's child file (an attachment, or an image the body shows) and queue it for extraction."""
     if attachment.path is None or attachment.uri is None:
         logger.warning(f"Attachment {attachment.filename!r} of file {parent_id} was not stored; no row made")
         return
 
     file_repo = PostgresFileRepository(session=session)
-    file_create = FileCreate(**attachment.model_dump(exclude={"parent_id"}), dataset_id=dataset_id, parent_id=parent_id)
+    file_create = FileCreate(
+        **attachment.model_dump(exclude={"parent_id", "is_attachment"}),
+        dataset_id=dataset_id,
+        parent_id=parent_id,
+        is_attachment=is_attachment,
+    )
     file = await file_repo.upsert_file(file_create)
+    if file.is_attachment != is_attachment:  # a row from before attachments were marked
+        await session.execute(update(FileTable).where(FileTable.id == file.id).values(is_attachment=is_attachment))
+        await session.commit()
 
     if file.filetype_group in eligible_attachment_groups:
         enrichment_repo = PostgresEnrichmentRepository(session=session)
@@ -136,13 +148,15 @@ async def _extract_email(
         )
 
     # every child the sink stored -- attachments, and (when saved) images the body shows
-    for attachment in sink.stored:
+    attachment_paths = {attachment.path for attachment in email.attachments}
+    for child in sink.stored:
         await _persist_attachment(
             session=session,
-            attachment=attachment,
+            attachment=child,
             dataset_id=file_resource["dataset_id"],
             parent_id=file_resource["id"],
             eligible_attachment_groups=eligible_attachment_groups,
+            is_attachment=child.path in attachment_paths,
         )
 
     # The HTML body, stripped to plain text, is the preferred content: it's
@@ -183,7 +197,9 @@ async def extract_emails_workflow(
 ) -> int:
     """Extract text for a dataset's emails, storing their attachments as files found in them. Returns emails processed.
 
-    With `save_inline_images`, images their bodies show are stored the same way (never as attachments).
+    Every copy is parsed, since its headers are its own (`file.metadata`); its body text is stored once
+    however many copies hold it. With `save_inline_images`, images their bodies show are stored the same
+    way (never as attachments).
     Attachment bytes go into `store` (default: the dataset's output store, `<OUTPUT_URI>/<dataset_id>/`).
     """
     store = store or output_store(dataset_id=dataset_id)
@@ -216,22 +232,31 @@ async def extract_emails_workflow(
             await session.commit()
 
             completed: list[str] = []
-            failed: dict[str, str | Exception] = {}
+            texts: list[ExtractedTextCreate] = []
+            failed: dict[str, str | BaseException] = {}
             for item in batch:
                 try:
-                    result = await _extract_email(
-                        session=session,
-                        file_resource=item.resource,
-                        eligible_attachment_groups=eligible_attachment_groups,
-                        store=store,
-                        save_inline_images=save_inline_images,
-                    )
-                    await extracted_text_repo.upsert(result)
+                    async with session.begin_nested():
+                        texts.append(
+                            await _extract_email(
+                                session=session,
+                                file_resource=item.resource,
+                                eligible_attachment_groups=eligible_attachment_groups,
+                                store=store,
+                                save_inline_images=save_inline_images,
+                            )
+                        )
                     completed.append(item.enrichment.id)
                 except Exception as e:
                     logger.error(f"Email extraction failed for file {item.resource['id']}: {e}")
-                    await session.rollback()
                     failed[item.enrichment.id] = e
+            try:
+                await extracted_text_repo.upsert_many(texts)
+            except Exception as e:
+                logger.error(f"Storing the texts of {len(texts)} emails failed: {e}")
+                await session.rollback()
+                failed |= dict.fromkeys(completed, e)
+                completed = []
 
             if completed:
                 await enrichment_repo.mark_completed_batch(completed)

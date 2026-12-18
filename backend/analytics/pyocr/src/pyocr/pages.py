@@ -27,8 +27,9 @@ MAX_REVERSED_RTL_SHARE = 0.2
 # non-space characters are letters or digits (real pages, tables included, measure 0.6 and up).
 MIN_ALNUM_SHARE = 0.5
 MIN_INK_CHARS = 100
-# pdfium is not thread-safe; page rendering runs in worker threads.
-_PDFIUM_LOCK = threading.Lock()
+# pdfium is not thread-safe; page rendering runs in worker threads. Kreuzberg loads the same libpdfium.so
+# (matched by name once pypdfium2 has loaded it), so its PDF calls in this process must hold the lock too.
+PDFIUM_LOCK = threading.Lock()
 
 Source = Path | bytes
 
@@ -63,7 +64,7 @@ def _image_frames(image: Image.Image) -> list[Image.Image]:
 def page_count(source: Source) -> int:
     """Number of pages (PDF) or frames (multi-page TIFF; 1 for other images)."""
     if is_pdf(source):
-        with _PDFIUM_LOCK:
+        with PDFIUM_LOCK:
             pdf = _open_pdf(source)
             try:
                 return len(pdf)
@@ -125,7 +126,7 @@ def unreadable_pages(source: Source, min_chars: int = DEFAULT_MIN_CHARS) -> list
     if not is_pdf(source):
         return list(range(1, page_count(source) + 1))
     pages = []
-    with _PDFIUM_LOCK:
+    with PDFIUM_LOCK:
         pdf = _open_pdf(source)
         try:
             for index, page in enumerate(pdf, start=1):
@@ -170,18 +171,18 @@ def render_pages(
         return
 
     # Lazily, one page at a time: a 300-page scan rendered up front is gigabytes.
-    with _PDFIUM_LOCK:
+    with PDFIUM_LOCK:
         pdf = _open_pdf(source)
         total = len(pdf)
     try:
         for number in sorted(wanted) if wanted else range(1, total + 1):
             if not 1 <= number <= total:
                 continue
-            with _PDFIUM_LOCK:
+            with PDFIUM_LOCK:
                 page = pdf[number - 1]
                 width, height = page.get_size()
                 image = page.render(scale=max_side / max(width, height)).to_pil().convert("RGB")
             yield number, image
     finally:
-        with _PDFIUM_LOCK:
+        with PDFIUM_LOCK:
             pdf.close()

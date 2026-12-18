@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from loguru import logger
 from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
@@ -13,6 +14,7 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.message import MessageTable
 from cipher.datastores.postgres.utils import affected_rows, engine_of
 from cipher.schemas.ingestion.enrichment import (
+    TEXT_NATIVE_GROUPS,
     EnrichableType,
     Enrichment,
     EnrichmentBatchItem,
@@ -118,7 +120,11 @@ class PostgresEnrichmentRepository:
         filetype_group_filter: str | None = None,
         filetype_filter: str | None = None,
     ) -> list[EnrichmentBatchItem]:
-        """Get a batch of enrichments using SELECT FOR UPDATE SKIP LOCKED."""
+        """Get a batch of enrichments using SELECT FOR UPDATE SKIP LOCKED.
+
+        A FAILED row is retried by a later run, not by the run that failed it (`claiming_run_id`), so one
+        run doesn't hit the same broken file `max_retries` times in a row.
+        """
         # Map enrichable type to the appropriate table
         resource_table_map = {
             EnrichableType.FILE: FileTable,
@@ -140,7 +146,13 @@ class PostgresEnrichmentRepository:
             .where(
                 or_(
                     EnrichmentTable.status == ProcessingStatus.PENDING,
-                    (EnrichmentTable.status == ProcessingStatus.FAILED) & (EnrichmentTable.retry_count < max_retries),
+                    (EnrichmentTable.status == ProcessingStatus.FAILED)
+                    & (EnrichmentTable.retry_count < max_retries)
+                    & (
+                        EnrichmentTable.run_id.is_distinct_from(run_id)
+                        if (run_id := claiming_run_id.get())
+                        else literal(True)
+                    ),
                 )
             )
             .order_by(EnrichmentTable.date_created)
@@ -599,19 +611,32 @@ class PostgresEnrichmentRepository:
         logger.info(f"Queued {count} {enrichment_type.value} enrichments")
         return count
 
-    async def queue_files_with_text(
-        self, *, dataset_id: str, enrichment_type: EnrichmentType, filetype_group: str
-    ) -> int:
-        """Queue `enrichment_type` for files of `filetype_group` that have extracted text and no row yet.
+    async def queue_text_readers(self, *, dataset_id: str, enrichment_type: EnrichmentType, filetype_group: str) -> int:
+        """Queue `enrichment_type`, a step that reads extracted text, for files of `filetype_group` with no row yet.
 
-        For groups where text is the exception (images only have it after OCR; tables only when
-        their text extraction was opted into), so text consumers don't queue files they'd skip.
+        Text-native groups (documents, emails) queue every file that can still get text, so a step run before
+        `extract-text` reports it; a file whose text extraction failed is left out, its failure is extract-text's.
+        Other groups queue only files that have text (images only after OCR, tables when their text was opted into).
+        Left-out files are queued by a later run once they have text.
         """
-        from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
-
+        extraction = aliased(EnrichmentTable)
+        extraction_failed = (
+            select(extraction.id)
+            .where(
+                extraction.enrichable_id == FileTable.id,
+                extraction.enrichable_type == EnrichableType.FILE,
+                extraction.enrichment_type == EnrichmentType.TEXT_EXTRACTION,
+                extraction.status == ProcessingStatus.FAILED,
+            )
+            .exists()
+        )
+        can_have_text = (
+            FileTable.text_id.is_not(None) | ~extraction_failed
+            if filetype_group in TEXT_NATIVE_GROUPS
+            else FileTable.text_id.is_not(None)
+        )
         query = (
             select(FileTable.id)
-            .join(ExtractedTextTable, ExtractedTextTable.file_id == FileTable.id)
             .outerjoin(
                 EnrichmentTable,
                 (EnrichmentTable.enrichable_id == FileTable.id)
@@ -622,6 +647,7 @@ class PostgresEnrichmentRepository:
                 EnrichmentTable.id.is_(None),
                 FileTable.dataset_id == dataset_id,
                 FileTable.filetype_group == filetype_group,
+                can_have_text,
             )
         )
         file_ids = [file_id for (file_id,) in (await self.session.execute(query)).all()]

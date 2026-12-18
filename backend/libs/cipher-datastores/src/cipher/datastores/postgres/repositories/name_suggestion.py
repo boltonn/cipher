@@ -43,7 +43,8 @@ from cipher.schemas.graph.organization import (
 # signature relations with at least one unsettled end, not yet reviewed
 _RELATIONS = text(
     """
-    SELECT mr.id, mr.dataset_id, mr.relationship_type, mr.extractor, mr.attributes->>'role' AS role,
+    -- signature and membership relations are per copy: one dataset each
+    SELECT mr.id, mr.dataset_ids[1] AS dataset_id, mr.relationship_type, mr.extractor, mr.attributes->>'role' AS role,
            -- header names (membership recipients) are untyped; the relationship fixes the ends' types
            COALESCE(s.entity_type, CASE mr.relationship_type WHEN 'SUB_ORG_OF' THEN 'ORGANIZATION' ELSE 'PERSON' END)
              AS s_type,
@@ -63,7 +64,7 @@ _RELATIONS = text(
     WHERE mr.extractor = ANY(CAST(:extractors AS text[])) AND mr.date_reviewed IS NULL
       AND mr.relationship_type IN ('EMPLOYED_BY', 'MEMBER_OF', 'SUB_ORG_OF')
       AND (s.entity_type = 'SELECTOR' OR s.entity_id IS NULL OR t.entity_id IS NULL)
-      AND (CAST(:dataset_ids AS text[]) IS NULL OR mr.dataset_id = ANY(CAST(:dataset_ids AS text[])))
+      AND (CAST(:dataset_ids AS text[]) IS NULL OR mr.dataset_ids && CAST(:dataset_ids AS text[]))
     """
 )
 # the resolver's top pending guess per name group

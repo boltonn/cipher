@@ -17,7 +17,7 @@ from cipher.datastores.postgres.repositories._merge import fold_entity
 _PHONES_SQL = """
 SELECT s.entity_id, s.normalized_value FROM selector s
 WHERE s.selector_type = 'PHONE' AND (s.dataset_id = :ds OR s.entity_id IN (
-    SELECT entity_id FROM mention WHERE dataset_id = :ds AND selector_type = 'PHONE' AND entity_id IS NOT NULL))
+    SELECT entity_id FROM mention WHERE dataset_ids @> ARRAY[CAST(:ds AS text)] AND selector_type = 'PHONE' AND entity_id IS NOT NULL))
 """
 
 

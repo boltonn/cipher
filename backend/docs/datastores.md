@@ -140,11 +140,16 @@ Every vector index is quantized and every similarity search is nearest-neighbour
 shortlist re-ranked on the floats, `postgres/vectors.py`). A search ranks the `window` nearest
 neighbours, then applies `min_similarity` and its sort; totals count matches within the window.
 
-| `DATASTORE__VECTORS__*` | Default | |
+The search functions' default parameters, in `cipher/datastores/vector_search.py` (code, not configuration:
+change them there, with a measurement):
+
+| Default | Value | |
 |---|---|---|
 | `WINDOW` | 1000 | neighbours a search ranks |
 | `IMAGE_OVERSAMPLE`, `FACE_OVERSAMPLE` | 20 | Postgres candidates per wanted hit |
 | `CHUNK_OVERSAMPLE` | 4 | 2,000 candidates for the 500-chunk pool: 0.98 of the top 10 in ~70 ms on 1.2M chunks (10 = 5,000, ~220 ms, same top 10) |
+| `EXACT_SCAN_LIMIT` | 20,000 | Postgres: at most this many rows in scope are ranked exactly, without an index |
+| `MAX_SCAN_TUPLES` | 100,000 | Postgres: rows an iterative HNSW scan visits before it gives up |
 | `RESCORE_OVERSAMPLE` | 3 | Elasticsearch |
 
 Recall: images recall@25 0.985 and faces 1.0 against exact search; chunks 0.98 of the top 10 and 0.983 of the 500-chunk pool against a 20,000-candidate re-rank.

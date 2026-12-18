@@ -92,6 +92,21 @@ def test_same_surname_different_given_is_vetoed():
     assert any(f.name == "name_structure" and f.level is FeatureLevel.CONFLICT for f in sc.features)
 
 
+def test_alias_with_another_given_name_does_not_veto_when_one_name_agrees():
+    """An alias by middle name (`Theodore Wexley` for Greg Theodore Wexley) must not veto `Greg Wexley`."""
+    m = _mention("Greg Wexley")
+    c = _candidate("Gregory T. Wexley", aliases=("Theodore Wexley",), trigram_score=0.6)
+    assert not score_candidate(m, c, CFG).vetoed
+    assert score_candidate(_mention("Priya Wexley"), c, CFG).vetoed
+
+
+def test_given_name_cut_short_is_review_not_veto():
+    """`Theo Wexley` / `Theodore Wexley`: one given name starts the other -- reviewable, not a different person."""
+    sc = score_candidate(_mention("Theo Wexley"), _candidate("Theodore Wexley", trigram_score=0.6), CFG)
+    assert not sc.vetoed
+    assert any(f.name == "name_structure" and f.level is FeatureLevel.MODERATE for f in sc.features)
+
+
 def test_cross_script_translit_reaches_review():
     """A Cyrillic mention resolving to its romanized entity is at least review-worthy."""
     m = _mention("Иван Петров", culture="east_slavic")
@@ -129,6 +144,62 @@ def test_shared_mailbox_bare_surname_is_review_not_auto():
     assert not sc.vetoed
     assert sc.score == CFG.no_name_evidence_cap  # a shared address with no name evidence is capped
     assert sc.band is ResolutionBand.REVIEW  # but no first name to agree on -> held
+
+
+def test_shared_identifier_names_the_files_it_came_from():
+    """The shared-identifier signal says how often the name sits next to the address, and in which emails."""
+    address = "wexley213@yahoo.com"
+    m = _mention(
+        "Marta Quillon",
+        provenance="email_header",
+        selector_values=frozenset({address}),
+        selector_files={address: frozenset({"file-b", "file-a"})},
+    )
+    c = _candidate("Theodore Wexley", selector_values=frozenset({address}), blocked_by=("selector",))
+    shared = next(f for f in score_candidate(m, c, CFG).features if f.name == "selector_overlap")
+    assert shared.file_ids == ["file-a", "file-b"]
+    assert shared.detail == f"shared {address} -- next to this name in 2 email headers"
+
+
+def _on_address(name, headers_with, headers_elsewhere=0, address="wexley213@yahoo.com"):
+    """A name seen next to `address` in `headers_with` email headers and next to other addresses in the rest."""
+    files = {address: frozenset(f"with-{i}" for i in range(headers_with))}
+    if headers_elsewhere:
+        files["marta.q@example.com"] = frozenset(f"elsewhere-{i}" for i in range(headers_elsewhere))
+    return _mention(name, provenance="email_header", selector_values=frozenset(files), selector_files=files)
+
+
+def _theodore():
+    return _candidate(
+        "Theodore Wexley",
+        aliases=("Theo",),
+        selector_values=frozenset({"wexley213@yahoo.com"}),
+        blocked_by=("selector",),
+    )
+
+
+def test_different_name_used_with_the_address_is_a_possible_alias():
+    """A burner name used again and again from someone's address comes up for review, never auto."""
+    sc = score_candidate(_on_address("Marta Quillon", headers_with=4, headers_elsewhere=1), _theodore(), CFG)
+    decide([sc], CFG)
+    structure = next(f for f in sc.features if f.name == "name_structure")
+    assert not sc.vetoed
+    assert structure.level is FeatureLevel.CONFLICT and structure.contribution == 0
+    assert "4 of 5 email headers" in (structure.detail or "")
+    assert len(structure.file_ids) == 4
+    assert sc.score == CFG.no_name_evidence_cap
+    assert sc.band is ResolutionBand.REVIEW
+
+
+def test_one_off_pairing_with_a_different_name_is_vetoed():
+    """Spam addressed to the wrong name: once next to the address, mostly elsewhere -- and `Theo` doesn't rescue it."""
+    sc = score_candidate(_on_address("Marta Quillon", headers_with=1, headers_elsewhere=9), _theodore(), CFG)
+    assert sc.vetoed
+
+
+def test_relative_on_a_family_mailbox_stays_vetoed_however_often():
+    sc = score_candidate(_on_address("Ruth Wexley", headers_with=6), _theodore(), CFG)
+    assert sc.vetoed
 
 
 def test_shared_mailbox_with_real_name_match_still_autos():

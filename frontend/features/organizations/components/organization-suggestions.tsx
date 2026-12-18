@@ -13,6 +13,7 @@ import type { NameSuggestion, NameSuggestionSide, OrganizationSuggestion } from 
 import { Building2, Check, HelpCircle, FileSearch, Sparkles, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /**
  * What extraction proposed for this unit or anything below it, awaiting review: sub-units
@@ -173,11 +174,11 @@ function SuggestionRow({
               onClick={() => onSelectUnit(s.entity.id)}
               className="font-medium text-foreground hover:text-primary"
             >
-              {s.entity.displayName}
+              {entityLabel(s.entity.displayName)}
             </button>
           ) : (
             <Link href={`/entities/${s.entity.id}`} className="font-medium text-foreground hover:text-primary">
-              {s.entity.displayName}
+              {entityLabel(s.entity.displayName)}
             </Link>
           )}
           {s.role && <span className="text-muted-foreground">{s.role}</span>}
@@ -187,7 +188,7 @@ function SuggestionRow({
             onClick={() => onSelectUnit(s.unit.id)}
             className="text-muted-foreground hover:text-primary hover:underline"
           >
-            {s.unit.displayName}
+            {entityLabel(s.unit.displayName)}
           </button>
           <span className="rounded-sm border border-annotation/30 bg-annotation/10 px-1 text-[11px] text-annotation">
             {METHOD_LABEL[s.method]} · {Math.round(s.confidence * 100)}%

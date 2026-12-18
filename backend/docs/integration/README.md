@@ -57,7 +57,9 @@ Things that will silently go wrong.
 | [file-range-serving.md](file-range-serving.md) | built |
 | [docs-page.md](docs-page.md) | built |
 | [entity-sources.md](entity-sources.md) | built |
+| [attachment-filters.md](attachment-filters.md) | built: filter pills (Search / Verify / Resolve), Type tree, `file.is_attachment`, Attachments / Found |
 | [events-in-graph.md](events-in-graph.md) | built |
+| [resolution-signal-chips.md](resolution-signal-chips.md) | built |
 | [group-kinds.md](group-kinds.md) | built |
 | [location-shapes.md](location-shapes.md) | built: GeoJSON shapes, location parts, location selector, `cell_tower`, map lines/areas + parts, dossier Locations |
 | [chat-attachments.md](chat-attachments.md) | built: scans by OCR, read in parts, upload as a dataset |
@@ -65,6 +67,7 @@ Things that will silently go wrong.
 | [ambiguous-names.md](ambiguous-names.md) | built: ambiguous name groups (Verify / Resolve), lists open on the most-mentioned |
 | [contact-details.md](contact-details.md) | built: phones from mail addressed to a person, phone kind, lived-at dates, header handles |
 | [organizations-scope.md](organizations-scope.md) | built: organizations list filters/table/top level, dataset scope on the org page |
+| [face-match-anchors.md](face-match-anchors.md) | built: face matching from the average + varied verified faces, suggested reference photos / primary, face status by who assigned it, face card links to the person |
 | [fixes.md](fixes.md) | small fixes worth porting |
 | [fastapi-lifespan-dependencies.md](fastapi-lifespan-dependencies.md) | built: FastAPI 0.168, connections + models as lifespan dependencies, per-repository `SessionDep`, `Annotated` route guards, `/api` router prefix |
 | [model-batching.md](model-batching.md) | built: typed `@batch` replaces the Ray Serve copy; clir + setfitcv as CPU-thread → batched-model pipelines (clir queries ~20× on GPU), nerd `/infer` batched (~7×), face 2× (contiguous image) + concurrent `detect-faces` (2.7× end to end), clir retrieval LoRA merged (1.4–1.7×), `embed-text` embedder stage (59 → 102 chunks/s) |

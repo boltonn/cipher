@@ -59,6 +59,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useMemo, useState } from "react";
 import { EntityTags } from "@/features/tags/components/entity-tags";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /** The table's per-column filters, in the backend's people-parameters shape. */
 function toPeopleFilters(filters: DataTableFilters): Partial<OrganizationPeopleParameters> {
@@ -254,7 +255,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
             ))}
           </div>
           <EntityMergePanel entity={entity} />
-          <EntitySelectorProposals entityId={id} entityName={entity.displayName} />
+          <EntitySelectorProposals entityId={id} entityName={entityLabel(entity.displayName)} />
         </div>
       )}
 
@@ -278,7 +279,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
                   onClick={() => select(node.entity.id)}
                   className={cn("hover:text-primary", node.entity.id === selectedId && "font-semibold text-foreground")}
                 >
-                  {node.entity.displayName}
+                  {entityLabel(node.entity.displayName)}
                 </button>
               </span>
             ))}

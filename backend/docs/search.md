@@ -26,17 +26,19 @@ flowchart LR
 
 | Step | What happens |
 |---|---|
-| `extract-text` | Full plain text written **once** per file content to `extracted_text.content`. Nothing re-parses the file after this. |
-| `embed-text` | Splits the text into chunks (fixed size, so boundaries are stable between runs), embeds each with `clir` (Jina, 1024-d), writes `chunk` rows. Finishes by anchoring any mention that has no `chunk_id` yet. |
-| `extract-selectors`, `extract-entities` | Write mentions with character offsets into the same text, then bisect each offset into its chunk (`spans_for_file`) and set `mention.chunk_id`. |
+| `extract-text` | Full plain text written **once per distinct text** to `extracted_text.content` (id = the **text id**, sha256 of the content). Every copy holding it points there through `file.text_id`; its own headers stay on `file.metadata`. Nothing re-parses the file after this. |
+| `embed-text` | Skips a text already embedded. Splits the text into chunks (fixed size, so boundaries are stable between runs), embeds each with `clir` (Jina, 1024-d), writes `chunk` rows. Finishes by anchoring any mention that has no `chunk_id` yet. |
+| `extract-selectors`, `extract-entities` | Run once per text, not per copy. Write mentions with character offsets into the same text (header mentions stay per copy), then bisect each offset into its chunk (`spans_for_file`) and set `mention.chunk_id`. |
 | `resolve-entities` | Links mentions to entities and builds the graph. Search doesn't need it (an unresolved mention still filters by type), but graph expansion does. |
 
 ### The `chunk` row
 
 | Column | Notes |
 |---|---|
-| `id` | `chunk_id_for(dataset_id, sha256, chunk_index, start_offset)`: a hash, not random. Re-embedding with the same chunking updates rows in place, so `mention.chunk_id` survives. |
-| `file_id`, `duplicate_file_ids` | Content-identical files in a dataset **share** rows: a new copy is appended to `duplicate_file_ids`, never re-chunked or re-embedded. |
+| `id` | `chunk_id_for(text_id, chunk_index, start_offset)`: a hash, not random. Re-embedding with the same chunking updates rows in place, so `mention.chunk_id` survives. |
+| `text_id` | the text the chunk is cut from. One set of chunks per text, however many copies or datasets hold it. |
+| `dataset_ids`, `filetype_groups` | every dataset / filetype group holding a copy; `dataset_ids` is what access (row-level security) and the dataset filter read |
+| copy fields | `sender_addresses`, `recipient_addresses`, `source_tags`, `message_states`, `date_content_min` / `date_content_max`: the union over the text's copies, so filters run on the chunk row without a join. `source_tags_all` / `message_states_all` hold what **every** copy has (for "exclude"). Kept current by `cipher_content_datasets()` when a copy arrives or goes. |
 | `text`, `start_offset`, `end_offset` | the slice and where it sits in `extracted_text.content` |
 | `embedding` | `vector(1024)`, HNSW over `binary_quantize(embedding)` (Hamming shortlist, re-ranked on the floats) |
 | `text_tsv` | only for the `core` keyword ranker |
@@ -52,14 +54,31 @@ per file, a match count, pagination by file.
 | Part of the query | Combined by |
 |---|---|
 | `mode`: `keyword`, `semantic` or `hybrid` (RRF of the two orderings) | scoring |
-| dataset, file, `filetype_group`, tags, source tags, message states, dates | AND |
+| dataset, file, `filetype_groups` / `filetypes` (any of: a group ticked whole, or single filetypes), tags, source tags, message states, dates | AND; dates and copy fields checked on one copy (below); single filetypes also resolve to a kept-text list, since chunk rows only carry groups |
 | `entity_ids` | AND: the chunk mentions **all** of them |
 | `entity_types`, `selector_types`, `selector_subtypes` | AND across groups, OR within each |
 | `graph_expand` (seed entity, depth ≤ 3, min weight, relationship types) | AND: the chunk mentions **some** entity in the expansion |
-| correspondence filters (`sent_from`, `sent_to`, `participants`) | AND, matched on email header mentions |
+| correspondence filters (`sent_from`, `sent_to`, `participants`) | AND, matched on the copies' header addresses |
 | `mention_values` | file-level: files with a mention of that value, resolved or not |
+| `has_attachments` (+ `attachment_filetype_groups` / `attachment_filetypes`, any of), `found_in` (any of `top_level`, `email_attachment`, `archive_member`) | AND, on one copy; resolved to a short list of texts first, kept (with attachments, nested files) or dropped (without, top level), so the candidates and totals are exact |
 
 An empty text query with filters is a **browse**: newest first, filtered by the graph.
+
+**Results are texts, shown through one copy.** A result is a text; `copyCount` / `datasetCount` say how
+many copies and datasets you can see hold it, and `fileId` is the copy shown (the one that matched the
+filters, else the earliest you can see).
+
+**Copy filters are exact.** The union fields on the chunk are a fast pre-filter only: "from Bob, to Alice"
+must hold on **one** copy, so a text whose copies are Bob→John and Mary→Alice passes the pre-filter and is
+then dropped. After ranking, the page's texts are checked against their real copies
+(`correspondence.copy_conditions`); if more than half are dropped the pool is widened 4× once.
+
+**Which vector path** (Postgres, `vector_search.py`): the filter's matching chunks are counted first.
+At most `EXACT_SCAN_LIMIT` (20,000) → ranked exactly (recall 1.0); one dataset with
+its own partial HNSW index (`cipher vector-indexes`) → that index; otherwise the shared index with
+iterative scan (`hnsw.iterative_scan`, `max_scan_tuples`). Elasticsearch filters during the graph walk
+and needs none of this. Measured before the change (worst query, recall@50 vs exact): partial index
+0.96, shared index on a broad filter 0.92, Elasticsearch at a 6% scope 0.98.
 
 **Postgres** answers in one SQL statement. Keyword and semantic each take a candidate pool from their
 index first (top 500), then the mention filters narrow that pool with `EXISTS` joins. When nothing
@@ -70,7 +89,7 @@ it is never used without a narrowed pool. `search()` forces custom query plans
 
 **Elasticsearch** answers the same `RetrievalQuery` from `cipher-chunks`, a projection of `chunk` built
 by `cipher sync-search`. The projection puts on each chunk what the filters read (its mentions' entity
-ids and types, its file's tags, its email's parties, `date_content`), so every filter is a term filter.
+ids and types, `dataset_ids`, the copy fields above), so every filter is a term filter.
 Graph expansion and `mention_values` are file-level and resolved from `cipher-mentions`. Chunks are
 written only to Postgres; there is one write path.
 
@@ -78,7 +97,8 @@ written only to Postgres; there is one write path.
 
 | Event | Effect |
 |---|---|
-| A content-identical file arrives | its id is added to the existing chunks' `duplicate_file_ids`; its mentions resolve to the shared rows |
+| A copy of a known text arrives (any dataset) | nothing is extracted, embedded or NER'd again: the copy points at the text, its dataset joins `dataset_ids` on the text, chunks and text mentions, and the chunks' copy fields are refreshed. Only its own header mentions are written. |
+| A dataset is deleted | rows only it held go; elsewhere its id is removed from `dataset_ids` (`cipher_dataset_detach`) |
 | A file is re-embedded, same chunking | same ids, rows updated |
 | Chunking changes | old rows deleted, new ones written, mentions re-pointed |
 | `reset-entities` | mentions (and their `chunk_id`s) go; chunks stay, so text search still works |
@@ -224,7 +244,6 @@ doesn't cover).
 | `DATASTORE__OVERRIDES='{"chunk_retrieval": "elasticsearch"}'` | postgres | which store answers chunk search |
 | `RETRIEVAL__TEXT_RANKER` | `pg_search` | keyword ranker (Postgres only) |
 | `RETRIEVAL__GRAPH_EXPAND_ENTITY_CAP` | 10,000 | maximum entities a graph expansion may reach |
-| `DATASTORE__VECTORS__WINDOW` / `__CHUNK_OVERSAMPLE` | 1000 / 4 | vector recall vs speed ([datastores.md](datastores.md) §3) |
 | `SEARCH__LANE_BUDGET_MS` | 1000 | per-lane time budget on the search page |
 | `SEARCH__HISTORY_RETENTION_DAYS` | 14 | unsaved search records kept this long |
 

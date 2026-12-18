@@ -61,7 +61,7 @@ async def _people(session: AsyncSession, dataset_id: str) -> list[tuple[str, str
     # mention (146k x 483k on rag, hours); EXISTS is one index lookup per person (under a second)
     mentioned = (
         select(MentionTable.id)
-        .where(MentionTable.dataset_id == dataset_id, MentionTable.entity_id == EntityTable.id)
+        .where(MentionTable.dataset_ids.contains([dataset_id]), MentionTable.entity_id == EntityTable.id)
         .exists()
     )
     rows = await session.execute(

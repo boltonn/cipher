@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.tables.columns import dataset_ids_column
 from cipher.datastores.postgres.vectors import quantized_index
 
 if TYPE_CHECKING:
@@ -58,6 +59,8 @@ class ImageTable(Base):
     embedding: Mapped[list[float] | None] = mapped_column(Vector(IMAGE_EMBEDDING_DIMENSION), nullable=True)
 
     embedding_model: Mapped[str | None] = mapped_column(String, nullable=True)
+    dataset_ids: Mapped[list[str]] = dataset_ids_column()
+    """Every dataset holding a file with these bytes (maintained from `file`)."""
 
     faces: Mapped[list["FaceTable"]] = relationship(back_populates="image", cascade="all, delete-orphan", lazy="select")
 
@@ -65,4 +68,5 @@ class ImageTable(Base):
         quantized_index("ix_image_embedding_bq", column="embedding", dims=IMAGE_EMBEDDING_DIMENSION),
         Index("ix_image_tags_gin", "tags", postgresql_using="gin"),
         Index("ix_image_negative_tags_gin", "negative_tags", postgresql_using="gin"),
+        Index("ix_image_dataset_ids", "dataset_ids", postgresql_using="gin"),
     )

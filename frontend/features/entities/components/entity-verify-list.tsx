@@ -1,6 +1,6 @@
 "use client";
 
-import { FilterGroup, type FilterOption, FilterOptions, FilterSelect } from "@/components/filter-group";
+import { FilterBar, FilterChoice, type FilterOption, FilterPill } from "@/components/filter-group";
 import { Pagination } from "@/components/pagination";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
+import { FeatureChip } from "@/features/entities/components/resolution-feature-chip";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
 import {
@@ -56,10 +57,11 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const PAGE_SIZE = 25;
-const TYPES: FilterOption<EntityType | undefined>[] = [
-  { value: undefined, label: "All" },
+const TYPES: FilterOption<EntityType | "all">[] = [
+  { value: "all", label: "All" },
   ...(["person", "organization", "location"] as const).map((type) => ({
     value: type,
     label: { person: "People", organization: "Organizations", location: "Locations" }[type],
@@ -167,6 +169,8 @@ export function EntityVerifyList({
       }
       return next;
     });
+  const sortOptions = query ? [BEST_MATCH, ...SORT_OPTIONS] : SORT_OPTIONS;
+  const sortBy = filters.sortBy === "relevance" && !query ? "fileCount" : filters.sortBy;
 
   return (
     <div className="space-y-3">
@@ -199,28 +203,42 @@ export function EntityVerifyList({
           />
         </SearchBarShell>
       </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
-        <FilterGroup label="Sort" icon={ArrowDownWideNarrow}>
-          <FilterSelect
-            label="Sort"
-            value={filters.sortBy === "relevance" && !query ? "fileCount" : filters.sortBy}
-            options={query ? [BEST_MATCH, ...SORT_OPTIONS] : SORT_OPTIONS}
-            onChange={(sortBy) => {
-              onFiltersChange({ ...filters, sortBy });
+      <FilterBar className="px-1">
+        <FilterPill
+          label="Sort"
+          icon={ArrowDownWideNarrow}
+          summary={sortOptions.find((option) => option.value === sortBy)?.label}
+          active={false}
+          menu
+        >
+          <FilterChoice
+            value={sortBy}
+            options={sortOptions}
+            onChange={(next) => {
+              onFiltersChange({ ...filters, sortBy: next });
               setPage(1);
             }}
           />
-        </FilterGroup>
-        <FilterGroup label="Type">
-          <FilterOptions
-            value={entityType}
+        </FilterPill>
+        <FilterPill
+          label="Type"
+          icon={entityType ? ENTITY_TYPE_META[entityType].Icon : undefined}
+          summary={entityType ? TYPES.find((option) => option.value === entityType)?.label : undefined}
+          onClear={() => {
+            setEntityType(undefined);
+            setPage(1);
+          }}
+          menu
+        >
+          <FilterChoice
+            value={entityType ?? "all"}
             options={TYPES}
             onChange={(value) => {
-              setEntityType(value);
+              setEntityType(value === "all" ? undefined : value);
               setPage(1);
             }}
           />
-        </FilterGroup>
+        </FilterPill>
         <MentionSourceFilter
           datasetIds={datasetIds}
           value={filters.source}
@@ -241,7 +259,7 @@ export function EntityVerifyList({
             setPage(1);
           }}
         />
-      </div>
+      </FilterBar>
 
       {selectedList.length > 0 && (
         <SelectionBar selected={selectedList} datasetIds={datasetIds} onDone={clearSelection} />
@@ -345,9 +363,9 @@ function SelectionBar({
                     <button
                       type="button"
                       className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-muted"
-                      onClick={() => mergeInto(e.id, e.displayName)}
+                      onClick={() => mergeInto(e.id, entityLabel(e.displayName))}
                     >
-                      <span className="flex-1 truncate font-medium">{e.displayName}</span>
+                      <span className="flex-1 truncate font-medium">{entityLabel(e.displayName)}</span>
                       <span className="shrink-0 text-[11px] text-muted-foreground">
                         {e.mentionCount.toLocaleString()} mentions
                       </span>
@@ -473,7 +491,7 @@ function VerifyRow({
       <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
         {meta?.Icon && <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} aria-hidden />}
         <Link href={`/entities/${entity.id}`} className="truncate font-medium text-foreground hover:underline">
-          {entity.displayName}
+          {entityLabel(entity.displayName)}
         </Link>
         <ChangeTypeMenu entities={[entity]}>
           <button
@@ -627,10 +645,8 @@ function MergeSuggestionRow({ suggestion }: { suggestion: MergeSuggestion }) {
       </Link>
       {suggestion.entityIsProvisional && <span className="text-muted-foreground/70">(auto-created)</span>}
       <span className="tabular-nums">{Math.round(suggestion.similarityScore * 100)}%</span>
-      {suggestion.reasons.map((reason) => (
-        <span key={reason} className="rounded-full border border-annotation/30 bg-annotation/10 px-1.5 text-annotation">
-          {reason}
-        </span>
+      {suggestion.features.map((feature) => (
+        <FeatureChip key={feature.name} feature={feature} />
       ))}
       <span className="ml-auto flex items-center gap-1">
         <Button

@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 from loguru import logger
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import PostgresEntityRepository, PostgresMentionRepository
 from cipher.datastores.postgres.tables.location import LocationTable
@@ -36,7 +37,7 @@ SELECT m.id, m.surface_text,
        substr(et.content, m.end_offset + 1, {_CONTEXT_CHARS}) AS after
 FROM mention m
 LEFT JOIN extracted_text et ON et.id = m.mentioned_id AND m.mentioned_type = 'EXTRACTED_TEXT'
-WHERE m.dataset_id = :ds AND m.entity_id IS NULL
+WHERE m.dataset_ids @> ARRAY[CAST(:ds AS text)] AND m.entity_id IS NULL
   AND m.entity_type = 'LOCATION' AND m.entity_attribute = 'name'
 """
 
@@ -66,7 +67,7 @@ async def place_entities(session: AsyncSession, places: list[Place]) -> dict[str
             LocationTable.file_id.is_(None),
         )
     )
-    entity_ids = dict(existing.tuples().all())
+    entity_ids: dict[str, str] = {source_id: entity_id for source_id, entity_id in existing.tuples() if source_id}
     entity_repo = PostgresEntityRepository(session=session)
     for place in places:
         if place.id not in entity_ids:
@@ -93,7 +94,7 @@ async def resolve_locations_workflow(
     mention_ids: dict[str, list[str]] = defaultdict(list)
     places: dict[str, Place] = {}
     kinds: Counter = Counter()
-    for row in rows:
+    for row in tqdm(rows, desc="Places: matching location names", unit=" mention"):
         place = gazetteer.resolve(row.surface_text, before=row.before or "", after=row.after or "")
         if place is not None:
             mention_ids[place.id].append(row.id)

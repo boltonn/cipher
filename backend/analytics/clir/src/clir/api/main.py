@@ -7,11 +7,9 @@ from cipher.utils.fastapi.middleware import (
     python_exception_handler,
     validation_exception_handler,
 )
-from cipher.utils.fastapi.settings import BaseServiceSettings
-from clir.api.deps import TextEmbeddingModelDep
+from clir.api.deps import TextEmbeddingModelDep, settings
 from clir.schemas import EmbeddingsRequest
 
-settings = BaseServiceSettings()
 service_info = get_package_info("clir")
 
 try:
@@ -33,7 +31,7 @@ app = FastAPI(
         Exception: python_exception_handler,
     },
 )
-app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
+app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware(settings.log))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

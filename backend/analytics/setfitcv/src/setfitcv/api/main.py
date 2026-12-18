@@ -11,12 +11,10 @@ from cipher.utils.fastapi.middleware import (
     python_exception_handler,
     validation_exception_handler,
 )
-from setfitcv.api.deps import ImageEmbeddingModelDep
+from setfitcv.api.deps import ImageEmbeddingModelDep, settings
 from setfitcv.schemas import ClipTextRequest, EmbeddingsClassifyRequest, ImageInference
-from setfitcv.settings import Settings
 from setfitcv.utils import ImageMetadataExtractor
 
-settings = Settings()
 service_info = get_package_info("setfitcv")
 
 try:
@@ -39,7 +37,7 @@ app = FastAPI(
         Exception: python_exception_handler,
     },
 )
-app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware)
+app.add_middleware(BaseHTTPMiddleware, dispatch=log_middleware(settings.log))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

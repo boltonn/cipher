@@ -55,6 +55,7 @@ from cipher.schemas.graph.entity import (
     PaginatedRelatedEntitiesResponse,
     RelatedEntitySearchParameters,
     RelatedEntitySort,
+    RestrictedEvidence,
     SelectorMention,
     UnresolveNameRequest,
 )
@@ -565,7 +566,28 @@ async def get_entity_profile(entity_id: str, access: DatasetAccessDep, datastore
     profile = await datastore.get_profile(entity_id)
     if profile is None:
         raise EntityNotFoundError("Entity", entity_id)
-    return profile.model_copy(update={"top_mentions": [m for m in profile.top_mentions if access.allows(m.dataset_id)]})
+    return profile.model_copy(
+        update={"top_mentions": [m for m in profile.top_mentions if access.accessible(m.dataset_ids)]}
+    )
+
+
+@router.get(
+    "/{entity_id}/restricted-evidence",
+    summary="Evidence you can't see",
+    response_model=list[RestrictedEvidence],
+)
+async def get_restricted_evidence(
+    entity_id: str, access: DatasetAccessDep, datastore: EntityDatastoreDep
+) -> list[RestrictedEvidence]:
+    """How many mentions, faces and identity documents about the entity sit only in datasets you can't see.
+
+    Counts and the discoverable datasets that would grant them, never the evidence. Admins see everything,
+    so they get none.
+    """
+    readable = access.scope(None)
+    if readable is None:
+        return []
+    return await datastore.restricted_evidence(entity_id, readable=readable)
 
 
 @router.post("/{entity_id}/promote", summary="Promote a provisional entity", response_model=Entity)
@@ -838,7 +860,7 @@ async def entity_names(
     entity = await datastore.get_entity(entity_id)
     if entity is None:
         raise EntityNotFoundError("Entity", entity_id)
-    aliases = {normalize_name(a) for a in (entity.aliases or [])} | {normalize_name(entity.display_name)}
+    aliases = {normalize_name(a) for a in [*(entity.aliases or []), entity.display_name] if a}
     rules: dict[str, ResolutionExplanation] = {}
     params = EntityMatchSearchParameters(entity_id=entity_id, status=ReviewStatus.CONFIRMED, limit=100)
     while True:

@@ -30,6 +30,7 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
     terms,
 )
+from cipher.datastores.elasticsearch.repositories.mention import COPIES_SQL, COPY_FACTS_SQL
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.utils import normalize_name
@@ -113,12 +114,15 @@ LEFT JOIN location l ON l.id = e.location_id
 LEFT JOIN person p ON p.id = e.person_id
 WHERE e.id = ANY(:ids)
 """
-_EVIDENCE = """
-SELECT m.entity_id, m.dataset_id, coalesce(f.source_tags, '[]'::jsonb) AS source_tags,
-       count(*) AS mention_count, count(DISTINCT m.file_id) AS file_count,
+# Per dataset the mention is in, and the source tags every copy holding it carries (`mention.py` `COPY_FACTS_SQL`);
+# files count sources: a text once however many copies hold it.
+_EVIDENCE = f"""
+SELECT m.entity_id, ds.dataset_id, tags.source_tags,
+       count(*) AS mention_count, count(DISTINCT coalesce(m.file_id, m.mentioned_id)) AS file_count,
        coalesce(bool_or(m.field_path LIKE 'header.%'), false) AS is_correspondent,
-       coalesce(array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL), '{}') AS extractors
-FROM mention m LEFT JOIN file f ON f.id = m.file_id
+       coalesce(array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL), '{{}}') AS extractors
+FROM mention m CROSS JOIN LATERAL unnest(m.dataset_ids) AS ds(dataset_id)
+{COPY_FACTS_SQL}
 WHERE m.entity_id = ANY(:ids)
 GROUP BY 1, 2, 3
 """
@@ -189,7 +193,7 @@ ENTITY_PROJECTION = Projection(
         "SELECT e.id FROM entity e JOIN location l ON l.id = e.location_id WHERE l.date_updated > :since",
         "SELECT e.id FROM entity e JOIN person p ON p.id = e.person_id WHERE p.date_updated > :since",
         "SELECT DISTINCT entity_id FROM mention WHERE date_updated > :since",
-        "SELECT DISTINCT m.entity_id FROM mention m JOIN file f ON f.id = m.file_id WHERE f.date_updated > :since",
+        f"SELECT DISTINCT m.entity_id FROM file f JOIN mention m ON {COPIES_SQL} WHERE f.date_updated > :since",
         "SELECT src_entity_id FROM entity_relationship WHERE date_updated > :since "
         "UNION SELECT dst_entity_id FROM entity_relationship WHERE date_updated > :since",
         "SELECT coalesce(provisional_entity_id, entity_id) FROM entity_match WHERE date_updated > :since "
@@ -467,7 +471,7 @@ class ElasticsearchEntityRepository(EntityRepository):
                 EntitySearchResult(
                     id=entity.id,
                     entity_type=entity.entity_type,
-                    display_name=entity.display_name,
+                    display_name=entity.display_name or "",
                     is_verified=entity.is_verified,
                     is_provisional=entity.is_provisional,
                     match_reason="name search",
@@ -552,10 +556,9 @@ class ElasticsearchEntityRepository(EntityRepository):
                 filters=[
                     mentions,
                     {"term": {"provenance": MentionProvenance.TEXT.value}},
-                    {"exists": {"field": "file_id"}},
                 ]
             ),
-            field_name="file_id",
+            field_name="search.source",
         )
         related = await self.list_related(
             entity_id, RelatedEntitySearchParameters(sort=RelatedEntitySort.WEIGHT, limit=8, page=1)
@@ -639,7 +642,7 @@ class ElasticsearchEntityRepository(EntityRepository):
                 for name, prefixes in (("sent_count", _SENT), ("received_count", _RECEIVED)):
                     role = bool_query(should=[{"prefix": {"field_path": p}} for p in prefixes], minimum_should_match=1)
                     counts[name] = await distinct_count(
-                        self.client, MENTIONS.alias, query=bool_query(filters=[same, role]), field_name="file_id"
+                        self.client, MENTIONS.alias, query=bool_query(filters=[same, role]), field_name="search.source"
                     )
             out.append(
                 SelectorMention(
@@ -673,7 +676,16 @@ class ElasticsearchEntityRepository(EntityRepository):
                 self.client,
                 RELATIONSHIPS.alias,
                 query=query,
-                includes=[neighbour, "relationship_type", "attributes", "weight", "date_created"],
+                includes=[
+                    "id",
+                    neighbour,
+                    "relationship_type",
+                    "attributes",
+                    "weight",
+                    "date_created",
+                    "date_observed_start",
+                    "date_observed_end",
+                ],
             ):
                 edges.append({**edge, "direction": direction, "neighbour_id": edge[neighbour]})
         neighbours = await mget_sources(self.client, self.index, [e["neighbour_id"] for e in edges])

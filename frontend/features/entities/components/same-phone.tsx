@@ -4,6 +4,7 @@ import { Section } from "@/features/entities/components/section";
 import { useSamePhone } from "@/features/entities/hooks/use-entities";
 import { Phone } from "lucide-react";
 import Link from "next/link";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /**
  * Other phone selectors that are this number written differently -- with or without its country
@@ -29,7 +30,7 @@ export function SamePhone({ entityId }: { entityId: string }) {
               href={`/entities/${selector.id}`}
               className="flex items-center justify-between px-3 py-2 text-sm hover:bg-muted/40"
             >
-              <span className="font-mono text-foreground">{selector.displayName}</span>
+              <span className="font-mono text-foreground">{entityLabel(selector.displayName)}</span>
               <span className="text-[11px] text-muted-foreground">Open</span>
             </Link>
           </li>

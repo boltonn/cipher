@@ -13,7 +13,7 @@ from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.postgres import FileDatastoreDep, TranslationDatastoreDep
 from cipher.api.routes.files import get_accessible_file
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.api.utils import download_uri
 from cipher.orchestration.translate import (
     TranslationUnavailableError,
@@ -38,7 +38,6 @@ from cipher.schemas.content.translation import (
 )
 
 router = APIRouter(tags=["translations"])
-settings = Settings()
 
 _translation_runner = None
 
@@ -90,6 +89,8 @@ async def _file_translation(
     from cipher.datastores.postgres.repositories import PostgresExtractedTextRepository
 
     extracted = await PostgresExtractedTextRepository(session=datastore.session).get_by_file_id(id)
+    if extracted is None:
+        raise HTTPException(status_code=422, detail="Nothing to translate yet: extract the file's text first")
     return FileTranslation(
         file_id=id,
         target_language=target_language,

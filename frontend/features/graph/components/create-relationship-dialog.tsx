@@ -25,6 +25,7 @@ import { isAxiosError } from "axios";
 import { ArrowDownUp, Loader2, Spline } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 export interface RelationshipEnds {
   srcId?: string;
@@ -158,13 +159,13 @@ function CreateRelationshipForm({
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
-        {end("From", srcId, src?.displayName, src?.entityType, setSrcId)}
+        {end("From", srcId, src && entityLabel(src.displayName), src?.entityType, setSrcId)}
         <div className="flex justify-center">
           <Button variant="ghost" size="sm" onClick={swap} className="h-7 gap-1.5 text-xs">
             <ArrowDownUp size={12} /> Swap
           </Button>
         </div>
-        {end("To", dstId, dst?.displayName, dst?.entityType, setDstId)}
+        {end("To", dstId, dst && entityLabel(dst.displayName), dst?.entityType, setDstId)}
 
         {src && dst && (
           <Field>

@@ -36,7 +36,7 @@ export function buildGraph(data: GraphResponse, focusEntityId: string): BuiltGra
       color: meta.color,
       icon: nodeIconIndex(
         node.entityType,
-        node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName)) : null
+        node.entityType === "selector" ? (node.selectorType ?? guessSelectorType(node.displayName ?? "")) : null
       ),
       x: Math.cos(angle),
       y: Math.sin(angle),

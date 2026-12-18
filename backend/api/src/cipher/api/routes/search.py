@@ -1,11 +1,7 @@
-"""Unified search API router — BM25/semantic/hybrid search across documents and emails together.
+"""Text search API: keyword, semantic or hybrid over every text you can see, one result per text.
 
-Both content types live in the same `text_chunks` Elasticsearch index, so
-this is a single query with a real server-side `total`/`has_more` over the
-combined result set -- unlike `/documents/search/*` and `/emails/search/*`,
-which force `filetype_group` and only ever see one type's slice, so paging
-either of them independently can't tell a caller when *all* matching content
-(documents and emails together) has been exhausted.
+The chunk retrieval repository (Postgres or Elasticsearch, per `DATASTORE__*`) ranks chunks, groups them
+by text and shows each through one visible copy (`copyCount` / `datasetCount`); see docs/search.md.
 """
 
 import time
@@ -36,12 +32,13 @@ from cipher.api.deps.postgres import (
 from cipher.api.services.global_search import run_overview, run_text_search
 from cipher.api.services.search import search_chunks
 from cipher.api.services.search_assist import PASSAGES, assist
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.datastores.postgres.repositories.chunk_retrieval import effective_text_ranker
 from cipher.datastores.registry import Backend
 from cipher.schemas.content.search import (
     ChunkSemanticSearchRequest,
     ChunkTextSearchRequest,
+    FiletypeFacet,
     RetrievalConfigInfo,
     SourceFacets,
     SourceValueCount,
@@ -60,7 +57,6 @@ router = APIRouter(
     responses={418: {"description": "I'm a teapot"}},
 )
 
-settings = Settings()
 
 # Full-text-relevant extensions the retrieval layer knows how to use.
 _FTS_EXTENSIONS = ("unaccent", "pg_trgm", "pg_bigm", "pgroonga", "pg_search")
@@ -107,6 +103,22 @@ async def source_facets(
 ) -> SourceFacets:
     """Values for the "from the data" search filters (e.g. Gmail's `promotions`, `spam`), over searchable files."""
     return await datastore.source_facets(dataset_ids=access.scope(dataset_ids))
+
+
+@router.get(
+    "/filetype-facets",
+    summary="Filetypes (with their groups) of searchable files or of email attachments, with file counts",
+    response_model=list[FiletypeFacet],
+    response_model_by_alias=True,
+)
+async def filetype_facets(
+    access: DatasetAccessDep,
+    datastore: FileRepositoryDep,
+    dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
+    attachments: bool = False,
+) -> list[FiletypeFacet]:
+    """Choices and counts for the search Type filter, or with `attachments` for the attachment-type filter."""
+    return await datastore.filetype_facets(dataset_ids=access.scope(dataset_ids), attachments=attachments)
 
 
 @router.get(

@@ -6,7 +6,7 @@ import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CorrespondentBadge } from "./correspondent-badge";
-import { FilterGroup, type FilterOption, FilterSelect } from "@/components/filter-group";
+import { FilterBar, FilterChoice, type FilterOption, FilterPill, FilterToggle } from "@/components/filter-group";
 import { AmbiguousHint } from "./ambiguous-hint";
 import { EntityPicker, type PinnedEntity } from "./entity-picker";
 import {
@@ -32,7 +32,7 @@ import {
   useResolveNameGroups,
   useUnresolvedNameGroups,
 } from "@/features/entities/hooks/use-mentions";
-import type { EntityMatch, EntityType, UnresolvedNameGroup } from "@/features/entities/types";
+import type { EntityMatch, EntityType, NameGroupFile, UnresolvedNameGroup } from "@/features/entities/types";
 import { mentionSearchHref } from "@/features/search/links";
 import { cn } from "@/lib/utils";
 import {
@@ -56,8 +56,11 @@ import {
   TriangleAlert,
   User,
   X,
+  Eye,
 } from "lucide-react";
 import { DatasetName } from "@/features/datasets/components/dataset-name";
+import { useFile } from "@/features/files/api";
+import { FileViewerDialog } from "@/features/files/components/file-viewer-dialog";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -265,15 +268,16 @@ export function NameResolutionQueue({
             />
           </SearchBarShell>
         </div>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
-          <FilterGroup label="Sort" icon={ArrowDownWideNarrow}>
-            <FilterSelect
-              label="Sort"
-              value={filters.sortBy}
-              options={SORT_OPTIONS}
-              onChange={(sortBy) => refilter({ sortBy })}
-            />
-          </FilterGroup>
+        <FilterBar className="px-1">
+          <FilterPill
+            label="Sort"
+            icon={ArrowDownWideNarrow}
+            summary={SORT_OPTIONS.find((option) => option.value === filters.sortBy)?.label}
+            active={false}
+            menu
+          >
+            <FilterChoice value={filters.sortBy} options={SORT_OPTIONS} onChange={(sortBy) => refilter({ sortBy })} />
+          </FilterPill>
           <MentionSourceFilter
             datasetIds={datasetIds}
             value={filters.source}
@@ -284,15 +288,14 @@ export function NameResolutionQueue({
           {thresholded && (
             <MentionThreshold value={minMentions} onChange={(value) => refilter({ minMentions: value })} />
           )}
-          <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Checkbox
-              checked={suggestedOnly}
-              onCheckedChange={(checked) => refilter({ suggestedOnly: checked === true })}
-              aria-label="Only names with a suggested entity"
-            />
-            <Sparkles size={12} className="text-annotation" />
-            Only names with a suggested entity
-          </label>
+          <FilterToggle
+            label="Suggested only"
+            icon={Sparkles}
+            tone="annotation"
+            title="Only names with a suggested entity"
+            pressed={suggestedOnly}
+            onPressedChange={(pressed) => refilter({ suggestedOnly: pressed })}
+          />
           <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Switch
               size="sm"
@@ -328,7 +331,7 @@ export function NameResolutionQueue({
               {clean.length === 1 ? "" : "es"}
             </Button>
           )}
-        </div>
+        </FilterBar>
 
         {isPending ? (
           <div className="flex items-center gap-2 py-10 text-xs text-muted-foreground">
@@ -514,6 +517,44 @@ function NameGroupCard({
         </>
       )}
 
+      {!!group.elsewhere?.length && !isAmbiguous && (
+        <>
+          <p className="mt-2 text-[11px] font-medium text-muted-foreground">Same name in other datasets</p>
+          <ul className="mt-1 space-y-1.5">
+            {group.elsewhere.map((other) => (
+              <li key={other.entityId} className="flex items-center gap-2 text-xs">
+                <Link
+                  href={`/entities/${other.entityId}`}
+                  className="truncate font-medium text-foreground hover:underline"
+                >
+                  {other.displayName}
+                </Link>
+                <span className="truncate text-[11px] text-muted-foreground">{other.datasetNames.join(", ")}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  className="ml-auto h-7 shrink-0 text-[11px]"
+                  onClick={() =>
+                    create.mutate(
+                      {
+                        datasetId,
+                        normalizedValue: group.normalizedValue,
+                        entityType: other.entityType,
+                        entityId: other.entityId,
+                      },
+                      done
+                    )
+                  }
+                >
+                  {other.entityType === "person" ? "Same person" : "Same one"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       {perFile && <NameGroupFiles group={group} onDecided={onDecided} />}
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
@@ -608,10 +649,20 @@ function NameGroupFiles({ group, onDecided }: { group: UnresolvedNameGroup; onDe
   const key = { datasetId: group.datasetId, normalizedValue: group.normalizedValue };
   const people = useNameGroupNamedPeople(key, true);
   const { data, isFetching, isLoading } = useNameGroupFiles({ ...key, unclaimed: true, page }, true);
-  const attach = useResolveNameGroup(onDecided);
-  const dismiss = useDismissNameGroup(onDecided);
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const files = data?.data ?? [];
+  const [shownPersonId, setShownPersonId] = useState<string | null>(null);
+  const attach = useResolveNameGroup();
+  const dismiss = useDismissNameGroup();
   const busy = attach.isPending || dismiss.isPending;
   const named = people.data ?? [];
+  // a per-file choice decides the whole name only when it covers every file still open
+  const remaining = (data?.total ?? 0) + named.reduce((n, person) => n + person.fileIds.length, 0);
+  const afterFiles = (fileIds: string[]) => ({
+    onSuccess: () => {
+      if (fileIds.length >= remaining) onDecided?.();
+    },
+  });
   const suggested = group.resolutions.map((r) => ({
     entityId: r.entityId,
     displayName: r.entityName ?? r.entityId.slice(0, 8),
@@ -619,7 +670,8 @@ function NameGroupFiles({ group, onDecided }: { group: UnresolvedNameGroup; onDe
   }));
 
   const resolveFiles = (fileIds: string[], entityId: string, entityType: EntityType) =>
-    attach.mutate({ ...key, entityType, entityId, fileIds });
+    attach.mutate({ ...key, entityType, entityId, fileIds }, afterFiles(fileIds));
+  const dismissFiles = (fileIds: string[]) => dismiss.mutate({ ...key, fileIds }, afterFiles(fileIds));
 
   if (isLoading || people.isPending) {
     return (
@@ -639,26 +691,47 @@ function NameGroupFiles({ group, onDecided }: { group: UnresolvedNameGroup; onDe
           </p>
           <ul className="mt-1.5 divide-y divide-border/50">
             {named.map((person) => (
-              <li key={person.entityId} className="flex items-center gap-2 py-1.5 text-[11px]">
-                <User size={12} className={cn("shrink-0", ENTITY_TYPE_META.person.textClass)} />
-                <Link
-                  href={`/entities/${person.entityId}`}
-                  className="truncate font-medium text-foreground hover:underline"
-                >
-                  {person.displayName}
-                </Link>
-                <span className="shrink-0 text-muted-foreground">
-                  {person.fileIds.length.toLocaleString()} file{person.fileIds.length === 1 ? "" : "s"}
-                </span>
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => resolveFiles(person.fileIds, person.entityId, "person")}
-                  className="ml-auto h-6 gap-1 px-2 text-[11px]"
-                >
-                  <Check size={11} /> Link in{" "}
-                  {person.fileIds.length === 1 ? "this file" : `these ${person.fileIds.length.toLocaleString()} files`}
-                </Button>
+              <li key={person.entityId} className="py-1.5 text-[11px]">
+                <div className="flex items-center gap-2">
+                  <User size={12} className={cn("shrink-0", ENTITY_TYPE_META.person.textClass)} />
+                  <Link
+                    href={`/entities/${person.entityId}`}
+                    className="truncate font-medium text-foreground hover:underline"
+                  >
+                    {person.displayName}
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setShownPersonId(shownPersonId === person.entityId ? null : person.entityId)}
+                    className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
+                    title="Check these files before linking them"
+                  >
+                    {person.fileIds.length.toLocaleString()} file{person.fileIds.length === 1 ? "" : "s"}
+                    <ChevronDown
+                      size={11}
+                      className={cn("transition-transform", shownPersonId === person.entityId && "rotate-180")}
+                    />
+                  </button>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => resolveFiles(person.fileIds, person.entityId, "person")}
+                    className="ml-auto h-6 gap-1 px-2 text-[11px]"
+                  >
+                    <Check size={11} /> Link in{" "}
+                    {person.fileIds.length === 1
+                      ? "this file"
+                      : `these ${person.fileIds.length.toLocaleString()} files`}
+                  </Button>
+                </div>
+                {shownPersonId === person.entityId && (
+                  <NamedPersonFiles
+                    group={group}
+                    entityId={person.entityId}
+                    busy={busy}
+                    onDismiss={(fileId) => dismissFiles([fileId])}
+                  />
+                )}
               </li>
             ))}
           </ul>
@@ -677,29 +750,7 @@ function NameGroupFiles({ group, onDecided }: { group: UnresolvedNameGroup; onDe
               const others = suggested.filter((s) => !inFile.has(s.entityId));
               return (
                 <li key={file.fileId} className="py-1.5">
-                  <p className="flex items-center gap-2 text-[11px]">
-                    <Link
-                      href={`/files/${file.fileId}`}
-                      className="truncate font-medium text-foreground hover:underline"
-                    >
-                      {file.filename ?? file.fileId.slice(0, 8)}
-                    </Link>
-                    {file.mentionCount > 1 && (
-                      <span className="shrink-0 text-muted-foreground">{file.mentionCount} mentions</span>
-                    )}
-                    {file.startOffset != null && (
-                      <Link
-                        href={`/files/${file.fileId}?focus=${file.startOffset}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
-                        title="Open the mention in its text (new tab) to move its span, e.g. a first name left out"
-                      >
-                        <TextCursorInput size={11} /> Fix span
-                      </Link>
-                    )}
-                  </p>
-                  {file.context && <SampleContext context={file.context} names={[file.surface, group.surface]} />}
+                  <FileRowSummary file={file} surface={group.surface} onPreview={() => setPreviewFileId(file.fileId)} />
                   <div className="mt-1 flex flex-wrap items-center gap-1">
                     {file.namedPeople.map((p) => (
                       <Button
@@ -737,7 +788,7 @@ function NameGroupFiles({ group, onDecided }: { group: UnresolvedNameGroup; onDe
                       size="sm"
                       variant="ghost"
                       disabled={busy}
-                      onClick={() => dismiss.mutate({ ...key, fileIds: [file.fileId] })}
+                      onClick={() => dismissFiles([file.fileId])}
                       className="ml-auto h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
                     >
                       <X size={11} /> Not an entity here
@@ -747,6 +798,7 @@ function NameGroupFiles({ group, onDecided }: { group: UnresolvedNameGroup; onDe
               );
             })}
           </ul>
+          <NameGroupFilePreview files={files} fileId={previewFileId} onChange={setPreviewFileId} />
           {total > FILES_PAGE_SIZE && (
             <Pagination
               currentPage={page}
@@ -884,6 +936,119 @@ function LinkToEntity({
         </Button>
       }
     />
+  );
+}
+
+/** One file of a name group: filename (file page), mention count, Preview (dialog), Fix span (text editor), and the context. */
+function FileRowSummary({ file, surface, onPreview }: { file: NameGroupFile; surface: string; onPreview: () => void }) {
+  return (
+    <>
+      <p className="flex items-center gap-2 text-[11px]">
+        <Link href={`/files/${file.fileId}`} className="truncate font-medium text-foreground hover:underline">
+          {file.filename ?? file.fileId.slice(0, 8)}
+        </Link>
+        {file.mentionCount > 1 && <span className="shrink-0 text-muted-foreground">{file.mentionCount} mentions</span>}
+        <button
+          type="button"
+          onClick={onPreview}
+          className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
+          title="Preview the file"
+        >
+          <Eye size={11} /> Preview
+        </button>
+        {file.startOffset != null && (
+          <Link
+            href={`/files/${file.fileId}?focus=${file.startOffset}`}
+            target="_blank"
+            rel="noreferrer"
+            className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
+            title="Open the mention in its text (new tab) to move its span, e.g. a first name left out"
+          >
+            <TextCursorInput size={11} /> Fix span
+          </Link>
+        )}
+      </p>
+      {file.context && <SampleContext context={file.context} names={[file.surface, surface]} />}
+    </>
+  );
+}
+
+/** The app's file viewer dialog over a list of name-group files, stepping through them. */
+function NameGroupFilePreview({
+  files,
+  fileId,
+  onChange,
+}: {
+  files: NameGroupFile[];
+  fileId: string | null;
+  onChange: (fileId: string | null) => void;
+}) {
+  const index = files.findIndex((f) => f.fileId === fileId);
+  const { data: file } = useFile(index >= 0 ? files[index].fileId : undefined);
+  return (
+    <FileViewerDialog
+      file={file && index >= 0 ? { ...file, type: "file" } : null}
+      isOpen={index >= 0}
+      onOpenChange={(open) => !open && onChange(null)}
+      hasPrev={index > 0}
+      hasNext={index >= 0 && index < files.length - 1}
+      onPrev={() => onChange(files[index - 1]?.fileId ?? null)}
+      onNext={() => onChange(files[index + 1]?.fileId ?? null)}
+    />
+  );
+}
+
+/** The files where one person is the only one named in full, to check before linking them all. */
+function NamedPersonFiles({
+  group,
+  entityId,
+  busy,
+  onDismiss,
+}: {
+  group: UnresolvedNameGroup;
+  entityId: string;
+  busy: boolean;
+  onDismiss: (fileId: string) => void;
+}) {
+  const [page, setPage] = useState(1);
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const { data, isFetching } = useNameGroupFiles(
+    { datasetId: group.datasetId, normalizedValue: group.normalizedValue, namedEntityId: entityId, page },
+    true
+  );
+  const files = data?.data ?? [];
+  return (
+    <div className={cn("mt-1.5 ml-5 rounded-md border border-border/50 bg-card/60 px-2", isFetching && "opacity-60")}>
+      {!data && <p className="py-2 text-muted-foreground">Loading files…</p>}
+      <ul className="divide-y divide-border/50">
+        {files.map((file) => (
+          <li key={file.fileId} className="py-1.5">
+            <FileRowSummary file={file} surface={group.surface} onPreview={() => setPreviewFileId(file.fileId)} />
+            <div className="mt-1 flex justify-end">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onDismiss(file.fileId)}
+                className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+              >
+                <X size={11} /> Not an entity here
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {(data?.total ?? 0) > FILES_PAGE_SIZE && (
+        <Pagination
+          currentPage={page}
+          totalItems={data?.total ?? 0}
+          itemsPerPage={FILES_PAGE_SIZE}
+          onPageChange={setPage}
+          isLoading={isFetching}
+        />
+      )}
+      <NameGroupFilePreview files={files} fileId={previewFileId} onChange={setPreviewFileId} />
+    </div>
   );
 }
 

@@ -4,9 +4,10 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import anyio
+import anyio.to_thread
 from loguru import logger
 from sqlalchemy import select
 
@@ -50,6 +51,7 @@ async def get_dataset(
 def _file_create(file_typer: "FileTyper", found: FoundFile, *, dataset_id: str) -> FileCreate:
     """Type and hash one found file: by path when local, from bytes (or a temp copy if huge) when remote."""
     name = PurePosixPath(found.relative_path).name
+    info: dict[str, Any]
     if is_local(found.uri):
         path = local_path(found.uri)
         info = file_typer.get_file_info(path)

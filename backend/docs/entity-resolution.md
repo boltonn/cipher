@@ -29,6 +29,24 @@ One call, `cipher resolve-entities` (`resolution.resolution_workflow` →
 `resolve_entities.resolve_entities_workflow`). It is a dataset-wide sweep, not a per-file enrichment,
 and is incremental unless `--full`.
 
+### What an incremental run rescores
+
+A name's decision depends on its own mentions, the names around it and the entities it could match. Unless
+`--full`, a run rescores only the names one of those changed for since the last completed run
+(`_names_to_rescore`); the rest keep their decisions and suggestions:
+
+- its mentions were added, removed or re-linked: `name_group.date_mentions_changed` after the last run finished
+- a name mention in one of its files changed (its co-mentioned entities)
+- an entity it could match changed: `entity.date_updated` after the last run finished, or the entity was created
+  or gained / lost mentions (`entity_evidence.date_mentions_changed`) after it *started* -- the last run's own
+  new entities, which names scored earlier in that run couldn't see. Those names are found by blocking backwards
+  with the forward limits: a shared name key (hot keys skipped), the same name, trigram or substring on
+  `name_group.normalized_value` (`ix_name_group_name_trgm`), or an address the entity owns that the name was
+  written next to.
+
+The scoring settings are stored with each run (`enrichment_run.params.config`); after a change, or with more than
+1,000 changed entities, every name is rescored. The log says `Rescoring N of M names (K unchanged since …)`.
+
 ### Match: one unit per name key
 
 - **Unit = name key.** `normalize_name` folds what never tells two things apart: case, accents, quotes,
@@ -288,12 +306,25 @@ odds. Name weights are term-frequency adjusted: a match on a rare surname counts
 "Ali".
 
 **Hard vetoes** (`conflict`, candidate dropped): person vs organization; different DOB; different middle
-name, patronymic, Jr/Sr or title; same surname with a different given name. A Jr on one side only caps
-the match at moderate. Organization names compare on distinctive words, so `…, Inc` never matches
+name, patronymic, Jr/Sr or title; same surname with a different given name on every one of the
+candidate's names (an alias by middle name, `Theodore Wexley` for Greg Theodore Wexley, doesn't veto
+`Greg Wexley`). A given name that starts the other (`Theo` / `Theodore`, `Nich` / `Nicholas`, 3+ letters)
+is not a different one: moderate, so reviewed, never merged by rule without the period. A Jr on one side
+only caps the match at moderate. Organization names compare on distinctive words, so `…, Inc` never matches
 every other `…, Inc`.
 
+A full name is compared against the candidate's multi-word names only; a one-word alias (`Theo`) has no
+surname to disagree with and would cancel the conflict. **Possible alias**: a completely different name
+(no shared surname) on a shared email address is not vetoed when it sits next to that address in 2+ email
+headers and in at least half of the headers it appears in -- a burner account. The `name_structure`
+conflict stays on the card (contribution 0), the score is held at the no-name cap, and the chip links the
+emails; it is reviewed, never resolved or merged automatically. A one-off pairing (spam addressed to the
+wrong name) and a relative on a family mailbox are still vetoed.
+
 **Name details** (`cipher.names`): culture-aware order (`Surname, Given`, family-first cultures, Russian
-document order); run-together initials (`TF Wexley` = `T. F. Wexley`); a nickname table (`Greg` /
+document order); a two-word name that conflicts is retried surname-first (`Wexley Greg`, as directories
+and mailing lists write it) and matches at strong, never exact; a bracketed note (`(Finance)`,
+`(customer no. 5550)`) or a trailing ` - team / school` is not part of the name; run-together initials (`TF Wexley` = `T. F. Wexley`); a nickname table (`Greg` /
 `Gregory`, `Sasha` / `Aleksandr`); double-barrelled and maiden surnames; a lone word the dataset uses as
 a surname (`Wexley`) compared as one. Rules per culture (East Slavic gendered surnames and patronymics,
 Hispanic paternal + maternal surnames, Arabic `bin` / `al-`, CJK family-first, Icelandic `-son` /
@@ -315,8 +346,9 @@ vetoes it.
 | `per_key_cap` / `candidate_limit` | 200 / 50 | blocking limits |
 | `weights`, `base_prior` | hand-set | Fellegi–Sunter `m`/`u` tables |
 
-`--concurrency` (default 8) scores units in parallel, each on its own session (~6× faster on a large
-mailbox). A failed unit is logged and retried on the next run.
+`--concurrency` (default 8) scores units in parallel, each on its own session. Name groups and auto-created
+entities go 100 at a time (`_resolve_groups`, `_score_entities`: one query per kind, one commit); a failed chunk
+is redone one unit at a time. A failed unit is logged and retried on the next run.
 
 ---
 
@@ -341,12 +373,17 @@ found the candidate, each feature's level, weight and detail, and the runner-up.
   built.
 - No semantic nickname matching beyond the table; name embeddings were removed (migration 0060) and should
   come back only if measured recall on real data needs them.
+- There is no product entity type. A product or campaign a company sends under (`Madden NFL 11` from a game
+  publisher's address) scores as a possible alias of the organization and lands in review, because the
+  shared-address alias rule (rightly) applies to organizations too.
 - `PyICU` is a native dependency; without it transliteration falls back to `unidecode` and recall drops.
 
 ## 7. Numbers (`rag`, ~30k files, one mailbox)
 
 | What | Result |
 |---|---|
-| Full run, `--concurrency 8` | ~150 s (900 s sequential) |
+| Full run, `--concurrency 8` (2026-12-17, ~24k name groups, ~24k auto-created entities) | 862 s: names ~290 s, new entities ~550 s |
+| Incremental, nothing edited since the last run (34.6k names) | 1,224 names rescored (the last run's own new entities); choosing them 4.3 s |
+| Skipped names rescored anyway (1,000 sampled) | same entity, status and score for all 1,000 |
 | Name keys | ~7 rows per person/org entity; 1M entities ≈ 8M rows (~500 MB) |
 | Name key computation | ~10 µs per entity, pure CPU |

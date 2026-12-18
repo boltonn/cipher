@@ -42,12 +42,31 @@ def build_text_chunk_mapping(
         "mappings": {
             "properties": {
                 # Shared (TextChunk)
+                # A chunk is a slice of a text shared by every copy (file) and dataset holding it:
+                # `file_id`/`filetype`/`filetype_group` are the earliest copy's (display), the plural
+                # fields hold every copy's (filters).
+                "text_id": {"type": "keyword"},
+                "dataset_ids": {"type": "keyword"},
+                "filetype_groups": {"type": "keyword"},
+                "filetypes": {"type": "keyword"},
                 "filetype_group": {"type": "keyword"},
                 "filetype": {"type": "keyword"},
-                "dataset_id": {"type": "keyword"},
                 "file_id": {"type": "keyword"},
-                "sha256": {"type": "keyword"},
-                "duplicate_file_ids": {"type": "keyword"},
+                # Copy-level filter fields, as Postgres keeps them on the chunk row (unions over the copies;
+                # `*_all`: on every copy, for excludes).
+                **{
+                    name: {"type": "keyword"}
+                    for name in (
+                        "sender_addresses",
+                        "recipient_addresses",
+                        "source_tags",
+                        "message_states",
+                        "source_tags_all",
+                        "message_states_all",
+                    )
+                },
+                "date_content_min": {"type": "date"},
+                "date_content_max": {"type": "date"},
                 "chunk_index": {"type": "integer"},
                 "start_offset": {"type": "integer"},
                 "end_offset": {"type": "integer"},

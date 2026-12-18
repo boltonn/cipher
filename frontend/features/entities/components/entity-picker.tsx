@@ -10,6 +10,7 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
 import { BadgeCheck, Check, ChevronsUpDown, Sparkles, TextQuote } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /** An entity offered above the search results (e.g. the resolver's suggestions for a name). */
 export interface PinnedEntity {
@@ -176,12 +177,12 @@ export function EntityPicker({
                   <CommandItem
                     key={e.id}
                     value={e.id}
-                    onSelect={() => pick(e.id, e.displayName, e.entityType)}
+                    onSelect={() => pick(e.id, entityLabel(e.displayName), e.entityType)}
                     className="gap-2 text-xs"
                   >
                     <Check className={cn("h-3 w-3 shrink-0", value === e.id ? "opacity-100" : "opacity-0")} />
                     <meta.Icon size={12} aria-label={meta.label} className={cn("shrink-0", meta.textClass)} />
-                    <span className="flex-1 truncate">{e.displayName}</span>
+                    <span className="flex-1 truncate">{entityLabel(e.displayName)}</span>
                     {e.isVerified && <BadgeCheck size={12} aria-label="Verified" className="shrink-0 text-primary" />}
                     {e.isProvisional && (
                       <Sparkles size={11} aria-label="Auto-created" className="shrink-0 text-annotation" />

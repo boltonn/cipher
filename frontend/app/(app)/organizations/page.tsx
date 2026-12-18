@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 import { ArrowDownWideNarrow, BadgeCheck, Building2, Check, LayoutGrid, ListTree, Search, Table2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const LIMIT = 48;
 
@@ -277,7 +278,7 @@ export default function OrganizationsPage() {
                       </button>
                       <span className="flex items-center gap-1.5 text-sm font-medium text-foreground group-hover:text-primary">
                         <Building2 size={14} className="shrink-0 text-muted-foreground" />
-                        <span className="truncate">{org.displayName}</span>
+                        <span className="truncate">{entityLabel(org.displayName)}</span>
                         {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                       </span>
                       <span className="mt-1 block text-xs tabular-nums text-muted-foreground">

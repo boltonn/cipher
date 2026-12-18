@@ -1,30 +1,58 @@
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, exists, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.extracted_text import ExtractedTextRepository
+from cipher.datastores.postgres.repositories.correspondence import content_date_sql
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import strip_null_bytes
-from cipher.schemas.content.email import ConversationEmail, ConversationEmailText
-from cipher.schemas.content.extraction import ExtractedText, ExtractedTextCreate
+from cipher.schemas.content.document import DocumentMetadata
+from cipher.schemas.content.email import ConversationEmail, ConversationEmailText, EmailMetadata
+from cipher.schemas.content.extraction import (
+    TEXT_COLUMNS,
+    ExtractedText,
+    ExtractedTextCreate,
+    TextExtractor,
+    split_metadata,
+    text_id_for,
+)
+from cipher.schemas.graph.mention import MAX_COPIES
+from cipher.schemas.ingestion.file import FileCopy
 
 _MAX_CONVERSATION_TEXT_CHARS: Final[int] = 20_000
 _MAX_CONVERSATION_EMAILS: Final[int] = 500
 
 
-def _to_schema(row: ExtractedTextTable) -> ExtractedText:
-    """Validate an ORM row into `ExtractedText`.
+def to_schema(text_row: ExtractedTextTable, file_row: FileTable) -> ExtractedText:
+    """A text as seen through one copy: the copy's metadata merged with what was derived from the text."""
+    text_columns = {key: getattr(text_row, column) for key, column in TEXT_COLUMNS.items()}
+    metadata = None
+    if text_row.metadata_ is not None or file_row.metadata_ is not None:
+        metadata = {
+            **(file_row.metadata_ or {}),
+            **(text_row.metadata_ or {}),
+            **{key: value for key, value in text_columns.items() if value is not None},
+        }
+    columns = {
+        column.key: getattr(text_row, column.key)
+        for column in ExtractedTextTable.__mapper__.column_attrs
+        if column.key not in TEXT_COLUMNS.values()
+    }
+    return ExtractedText.model_validate({**columns, "metadata": metadata, "file_id": file_row.id})
 
-    The `metadata` column is mapped to the Python attribute `metadata_`
-    (SQLAlchemy reserves `metadata` on declarative models for the table
-    registry), so it's remapped back to `metadata` here rather than via
-    `from_attributes` on the row directly.
-    """
-    return ExtractedText.model_validate({**row.__dict__, "metadata": row.metadata_})
+
+async def content_datasets(session: AsyncSession, *, text_ids: Sequence[str] = (), sha256s: Sequence[str] = ()) -> None:
+    """Recompute `dataset_ids` on these texts and bytes (and what is derived from them) from the files holding them."""
+    if text_ids or sha256s:
+        await session.execute(
+            text("SELECT cipher_content_datasets(cast(:text_ids AS text[]), cast(:sha256s AS text[]))"),
+            {"text_ids": list(text_ids), "sha256s": list(sha256s)},
+        )
 
 
 class PostgresExtractedTextRepository(ExtractedTextRepository):
@@ -34,31 +62,87 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         self.session = session
 
     async def get_by_file_id(self, file_id: str) -> ExtractedText | None:
-        """Retrieve the extracted text for a file, if it's been extracted."""
-        result = await self.session.execute(select(ExtractedTextTable).where(ExtractedTextTable.file_id == file_id))
-        row = result.scalar_one_or_none()
-        return _to_schema(row) if row else None
+        """The text of a file, seen through that file, if it has been extracted."""
+        return (await self.get_by_file_ids([file_id])).get(file_id)
 
     async def get_by_file_ids(self, file_ids: list[str]) -> dict[str, ExtractedText]:
-        """Extracted text keyed by file id, for the subset of `file_ids` that have been extracted."""
+        """Texts keyed by file id, each seen through that file, for the subset of `file_ids` extracted."""
         if not file_ids:
             return {}
-        result = await self.session.execute(select(ExtractedTextTable).where(ExtractedTextTable.file_id.in_(file_ids)))
-        return {row.file_id: _to_schema(row) for row in result.scalars().all()}
+        rows = await self.session.execute(
+            select(ExtractedTextTable, FileTable)
+            .join(FileTable, FileTable.text_id == ExtractedTextTable.id)
+            .where(FileTable.id.in_(file_ids))
+        )
+        return {file_row.id: to_schema(text_row, file_row) for text_row, file_row in rows.all()}
+
+    async def get_by_id(self, text_id: str) -> ExtractedText | None:
+        """A text seen through its earliest copy the session can see."""
+        row = (
+            await self.session.execute(
+                select(ExtractedTextTable, FileTable)
+                .join(FileTable, FileTable.text_id == ExtractedTextTable.id)
+                .where(ExtractedTextTable.id == text_id)
+                .order_by(FileTable.date_created, FileTable.id)
+                .limit(1)
+            )
+        ).first()
+        return to_schema(*row) if row else None
+
+    async def get_text_ids(self, file_ids: list[str]) -> dict[str, str]:
+        """`file_id -> text_id` for the subset of `file_ids` that have a text."""
+        if not file_ids:
+            return {}
+        rows = await self.session.execute(
+            select(FileTable.id, FileTable.text_id).where(FileTable.id.in_(file_ids), FileTable.text_id.is_not(None))
+        )
+        return {file_id: text_id for file_id, text_id in rows.all()}
+
+    async def get_copies(self, text_id: str, dataset_ids: frozenset[str] | None = None) -> list[str]:
+        """The files holding this text, oldest first, limited to `dataset_ids` (None: all)."""
+        query = select(FileTable.id).where(FileTable.text_id == text_id).order_by(FileTable.date_created, FileTable.id)
+        if dataset_ids is not None:
+            query = query.where(FileTable.dataset_id.in_(dataset_ids))
+        return list((await self.session.scalars(query)).all())
+
+    async def get_copy_cards(
+        self, *, text_ids: list[str], dataset_ids: frozenset[str] | None
+    ) -> dict[str, list[FileCopy]]:
+        """Per text, the files holding it in `dataset_ids` (None: all), earliest first, at most `MAX_COPIES` each."""
+        if not text_ids:
+            return {}
+        scope = "" if dataset_ids is None else "AND f.dataset_id = ANY(:dataset_ids)"
+        rows = await self.session.execute(
+            text(
+                f"""
+                SELECT text_id, file_id, dataset_id, display_name, date FROM (
+                    SELECT f.text_id, f.id AS file_id, f.dataset_id,
+                           coalesce(nullif(f.metadata->>'title', ''), f.filename) AS display_name,
+                           coalesce({content_date_sql()}, f.date_created) AS date,
+                           row_number() OVER (PARTITION BY f.text_id ORDER BY f.date_created, f.id) AS rank
+                    FROM file f WHERE f.text_id = ANY(:text_ids) {scope}
+                ) c WHERE rank <= :most ORDER BY text_id, rank
+                """
+            ),
+            {"text_ids": text_ids, "most": MAX_COPIES, "dataset_ids": sorted(dataset_ids or [])},
+        )
+        cards: dict[str, list[FileCopy]] = {}
+        for row in rows.mappings():
+            cards.setdefault(row["text_id"], []).append(FileCopy.model_validate(dict(row)))
+        return cards
 
     async def get_email_copies(
         self, meaningful_hash: str, exclude_file_id: str, dataset_ids: frozenset[str] | None
     ) -> list[str]:
         """Other email files with this meaningful hash (the same message), limited to `dataset_ids` (None: all)."""
         query = (
-            select(ExtractedTextTable.file_id)
-            .join(FileTable, FileTable.id == ExtractedTextTable.file_id)
+            select(FileTable.id)
             .where(
-                ExtractedTextTable.metadata_.has_key("meaningful_hash"),
-                ExtractedTextTable.metadata_["meaningful_hash"].astext == meaningful_hash,
-                ExtractedTextTable.file_id != exclude_file_id,
+                FileTable.metadata_.has_key("meaningful_hash"),
+                FileTable.metadata_["meaningful_hash"].astext == meaningful_hash,
+                FileTable.id != exclude_file_id,
             )
-            .order_by(ExtractedTextTable.file_id)
+            .order_by(FileTable.id)
         )
         if dataset_ids is not None:
             query = query.where(FileTable.dataset_id.in_(dataset_ids))
@@ -72,7 +156,7 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         One per message: copies (same meaningful hash or Message-ID) are listed once, preferring `file_id`.
         """
         return await self._conversation_rows(
-            condition="t.metadata ? 'conversation_id' AND t.metadata->>'conversation_id' = :conversation_id",
+            condition="f.metadata ? 'conversation_id' AND f.metadata->>'conversation_id' = :conversation_id",
             params={"conversation_id": conversation_id, "file_id": file_id},
             dataset_ids=dataset_ids,
         )
@@ -85,8 +169,8 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         A loose pre-filter: callers compare the full subject key and check the quotes.
         """
         return await self._conversation_rows(
-            condition="f.filetype_group = 'email' AND strpos(lower(t.metadata->>'title'), :subject_key) > 0 "
-            "AND (t.metadata->>'date_sent')::timestamptz BETWEEN :date_from AND :date_to",
+            condition="f.filetype_group = 'email' AND strpos(lower(f.metadata->>'title'), :subject_key) > 0 "
+            "AND (f.metadata->>'date_sent')::timestamptz BETWEEN :date_from AND :date_to",
             params={"subject_key": subject_key, "file_id": file_id, "date_from": date_from, "date_to": date_to},
             dataset_ids=frozenset({dataset_id}),
         )
@@ -95,16 +179,16 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         self, condition: str, params: dict, dataset_ids: frozenset[str] | None
     ) -> list[ConversationEmailText]:
         scope = "" if dataset_ids is None else "AND f.dataset_id = ANY(:dataset_ids)"
-        message_key = "coalesce(t.metadata->>'meaningful_hash', t.metadata->>'message_id', t.file_id)"
+        message_key = "coalesce(f.metadata->>'meaningful_hash', f.metadata->>'message_id', f.id)"
         query = text(
             f"""
             SELECT DISTINCT ON ({message_key} COLLATE "C")
-                t.file_id, t.metadata->>'title' AS title,
-                t.metadata->'sent_from'->>'name' AS from_name, t.metadata->'sent_from'->>'value' AS from_address,
-                (t.metadata->>'date_sent')::timestamptz AS date_sent, left(t.content, :max_chars) AS content
-            FROM extracted_text t JOIN file f ON f.id = t.file_id
+                f.id AS file_id, f.metadata->>'title' AS title,
+                f.metadata->'sent_from'->>'name' AS from_name, f.metadata->'sent_from'->>'value' AS from_address,
+                (f.metadata->>'date_sent')::timestamptz AS date_sent, left(t.content, :max_chars) AS content
+            FROM file f JOIN extracted_text t ON t.id = f.text_id
             WHERE {condition} {scope}
-            ORDER BY {message_key} COLLATE "C", t.file_id = :file_id DESC, t.file_id
+            ORDER BY {message_key} COLLATE "C", f.id = :file_id DESC, f.id
             LIMIT :limit
             """
         )
@@ -130,59 +214,134 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         )
 
     async def get_file_ids_with_text(self, file_ids: list[str]) -> set[str]:
-        """The subset of `file_ids` that already have an extraction row."""
-        if not file_ids:
+        """The subset of `file_ids` that already have a text."""
+        return set(await self.get_text_ids(file_ids))
+
+    async def get_existing_text_ids(self, text_ids: list[str]) -> set[str]:
+        """The subset of `text_ids` already stored."""
+        if not text_ids:
             return set()
-        result = await self.session.execute(
-            select(ExtractedTextTable.file_id).where(ExtractedTextTable.file_id.in_(file_ids))
+        return set(
+            (await self.session.scalars(select(ExtractedTextTable.id).where(ExtractedTextTable.id.in_(text_ids)))).all()
         )
-        return set(result.scalars().all())
 
     async def upsert(self, extracted: ExtractedTextCreate) -> ExtractedText:
-        """Upsert extracted text -- insert or overwrite if file_id already has a row.
-
-        A text an analyst corrected (`is_content_corrected`) is never overwritten; the stored row comes back.
-        Also refreshes the file's `source_tags` / `message_states`, the filterable copy of what the metadata says.
-        """
-        data = strip_null_bytes(extracted.model_dump(mode="json"))
-        data["metadata_"] = data.pop("metadata")  # ORM attribute name; see `_to_schema`
-
-        stmt = pg_insert(ExtractedTextTable).values(**data)
-        upsert_stmt = stmt.on_conflict_do_update(
-            index_elements=["file_id"],
-            set_={
-                "content": stmt.excluded.content,
-                "content_format": stmt.excluded.content_format,
-                "extractor": stmt.excluded.extractor,
-                "metadata": stmt.excluded.metadata,
-                "prechunked": stmt.excluded.prechunked,
-                "is_content_corrected": stmt.excluded.is_content_corrected,
-                "content_corrected_by": stmt.excluded.content_corrected_by,
-                "corrected_ranges": stmt.excluded.corrected_ranges,
-                "layout": stmt.excluded.layout,
-            },
-            where=ExtractedTextTable.is_content_corrected.is_(False),
-        ).returning(ExtractedTextTable)
-
-        row = (await self.session.execute(upsert_stmt)).scalar_one_or_none()
-        if row is None:
-            await self.session.commit()
-            return await self.get_by_file_id(extracted.file_id)
-        await self.session.execute(
-            update(FileTable)
-            .where(FileTable.id == extracted.file_id)
-            .values(source_tags=extracted.source_tags(), message_states=extracted.message_states())
-        )
+        """Point a file at its text, storing the text only if no copy has stored it yet (see `upsert_many`)."""
+        await self.upsert_many([extracted])
         await self.session.commit()
-        return _to_schema(row)
+        self.session.expire_all()
+        stored = await self.get_by_file_id(extracted.file_id)
+        assert stored is not None
+        return stored
+
+    async def upsert_many(self, extracted: Sequence[ExtractedTextCreate]) -> None:
+        """Point files at their texts in a few statements, storing each text only if no copy has stored it yet.
+
+        The text id is the sha256 of the content, so a copy whose text is already stored costs nothing extra.
+        A file whose current text an analyst corrected (`is_content_corrected`) keeps it. Each file gets its
+        own metadata (headers, document properties) and `source_tags` / `message_states`; a text no file
+        holds any more is deleted, and the texts' `dataset_ids` are recomputed. Doesn't commit.
+        """
+        if not extracted:
+            return
+        file_ids = [item.file_id for item in extracted]
+        files = {
+            row.id: row for row in (await self.session.scalars(select(FileTable).where(FileTable.id.in_(file_ids))))
+        }
+        if missing := set(file_ids) - set(files):
+            raise ValueError(f"files {sorted(missing)} do not exist")
+        previous = {row.id: row.text_id for row in files.values() if row.text_id is not None}
+        corrected = set(
+            await self.session.scalars(
+                select(ExtractedTextTable.id).where(
+                    ExtractedTextTable.id.in_(set(previous.values())), ExtractedTextTable.is_content_corrected
+                )
+            )
+        )
+
+        texts: dict[str, dict[str, Any]] = {}
+        copies: list[dict[str, Any]] = []
+        for item in extracted:
+            if previous.get(item.file_id) in corrected:
+                continue
+            data = strip_null_bytes(item.model_dump(mode="json"))
+            metadata = data.pop("metadata")
+            text_metadata, copy_metadata = split_metadata(metadata)
+            data.update({column: (metadata or {}).get(key) for key, column in TEXT_COLUMNS.items()})
+            data.pop("file_id")
+            text_id = text_id_for(data["content"])
+            texts.setdefault(
+                text_id,
+                {**data, "id": text_id, "metadata_": text_metadata, "dataset_ids": [files[item.file_id].dataset_id]},
+            )
+            copies.append(
+                {
+                    "id": item.file_id,
+                    "text_id": text_id,
+                    "metadata_": copy_metadata,
+                    "source_tags": item.source_tags(),
+                    "message_states": item.message_states(),
+                }
+            )
+        if not copies:
+            return
+        await self.session.execute(
+            pg_insert(ExtractedTextTable).values(list(texts.values())).on_conflict_do_nothing(index_elements=["id"])
+        )
+        await self.session.execute(update(FileTable), copies)
+        replaced = sorted(
+            {previous[copy["id"]] for copy in copies if previous.get(copy["id"]) not in (None, copy["text_id"])}
+        )
+        if replaced:
+            await self._delete_unheld(replaced)
+        await content_datasets(self.session, text_ids=sorted(texts))
+
+    async def attach(self, *, copies: list[tuple[str, str, DocumentMetadata | EmailMetadata | None]]) -> None:
+        """Point files at texts already stored, each with its own metadata: `(file_id, text_id, metadata)`.
+
+        For a copy whose bytes were already extracted (same sha256): no parser or OCR runs. Doesn't commit.
+        """
+        for file_id, text_id, metadata in copies:
+            view = ExtractedTextCreate(file_id=file_id, content="", extractor=TextExtractor.PYPARSE, metadata=metadata)
+            _, copy_metadata = split_metadata(view.model_dump(mode="json")["metadata"])
+            await self.session.execute(
+                update(FileTable)
+                .where(FileTable.id == file_id)
+                .values(
+                    text_id=text_id,
+                    metadata_=copy_metadata,
+                    source_tags=view.source_tags(),
+                    message_states=view.message_states(),
+                )
+            )
+        await content_datasets(self.session, text_ids=sorted({text_id for _, text_id, _ in copies}))
+
+    async def _delete_unheld(self, text_ids: list[str]) -> None:
+        held = exists().where(FileTable.text_id == ExtractedTextTable.id)
+        gone = list(
+            (
+                await self.session.scalars(
+                    delete(ExtractedTextTable)
+                    .where(ExtractedTextTable.id.in_(text_ids), ~held)
+                    .returning(ExtractedTextTable.id)
+                )
+            ).all()
+        )
+        if gone:  # text spans point at their text without a foreign key
+            await self.session.execute(
+                text("DELETE FROM mention WHERE mentioned_type = 'EXTRACTED_TEXT' AND mentioned_id = ANY(:gone)"),
+                {"gone": gone},
+            )
+        await content_datasets(self.session, text_ids=[text_id for text_id in text_ids if text_id not in gone])
 
     async def delete_by_file_id(self, file_id: str) -> bool:
-        """Delete the extracted text for a file, if present."""
-        result = await self.session.execute(select(ExtractedTextTable).where(ExtractedTextTable.file_id == file_id))
-        row = result.scalar_one_or_none()
-        if row is None:
+        """Detach a file from its text (deleting the text when no other file holds it)."""
+        text_id = await self.session.scalar(select(FileTable.text_id).where(FileTable.id == file_id))
+        if text_id is None:
             return False
-
-        await self.session.delete(row)
+        await self.session.execute(
+            update(FileTable).where(FileTable.id == file_id).values(text_id=None, metadata_=None)
+        )
+        await self._delete_unheld([text_id])
         await self.session.commit()
         return True

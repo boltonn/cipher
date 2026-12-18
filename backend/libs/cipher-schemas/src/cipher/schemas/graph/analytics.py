@@ -56,14 +56,14 @@ class NodeMetrics(BaseModel):
 
 
 class GraphMetricsKey(BaseModel):
-    """Where a run's results are filed on `entity.graph_metrics`."""
+    """Where a run's results are filed (`entity_graph_metric`: dataset + projection)."""
 
     projection: GraphProjection
     dataset_id: str = Field(description="Dataset this belongs to")
 
     @property
     def key(self) -> str:
-        """The `entity.graph_metrics` key."""
+        """The `"<projection>:<dataset id>"` label of these results (the Neo4j node property)."""
         return f"{self.projection}:{self.dataset_id}"
 
 
@@ -72,7 +72,7 @@ class OverviewNode(BaseModel):
 
     id: str = Field(description="Unique identifier")
     entity_type: GraphNodeType
-    display_name: str
+    display_name: str | None = Field(default=None, description="None for a person nobody has named yet")
     is_verified: bool = False
     selector_type: SelectorType | None = Field(default=None, description="Only for selector nodes")
     is_outside: bool = Field(

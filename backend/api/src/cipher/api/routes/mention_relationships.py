@@ -32,7 +32,7 @@ async def _view(
     view = await relations.get_view(relation_id)
     if view is None:
         raise EntityNotFoundError("MentionRelationship", relation_id)
-    access.require(view.dataset_id)
+    access.require_any(view.dataset_ids)
     return view
 
 
@@ -89,7 +89,7 @@ async def list_mention_relationships(
     relations: MentionRelationshipRepositoryDep,
 ) -> list[MentionRelationshipView]:
     """Every relationship proposed or drawn between two mentions of the file, with both mentions."""
-    return [view for view in await relations.list_for_file(file_id) if access.allows(view.dataset_id)]
+    return [view for view in await relations.list_for_file(file_id) if access.accessible(view.dataset_ids)]
 
 
 @router.post(
@@ -107,7 +107,7 @@ async def create_mention_relationship(
     src = await mentions.get_mention(draft.src_mention_id)
     if src is None:
         raise EntityNotFoundError("Mention", draft.src_mention_id)
-    access.require(src.dataset_id)
+    access.require_any(src.dataset_ids)
     try:
         return await relations.create_manual(draft)
     except ValueError as exc:

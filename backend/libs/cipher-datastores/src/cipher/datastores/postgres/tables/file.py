@@ -14,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
     select,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.orm import Mapped, QueryableAttribute, mapped_column, relationship
@@ -23,7 +24,6 @@ from cipher.datastores.postgres.tables.base import Base
 if TYPE_CHECKING:
     from cipher.datastores.postgres.tables.contact import ContactTable
     from cipher.datastores.postgres.tables.dataset import DatasetTable
-    from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 
 
 class FileTable(Base):
@@ -77,6 +77,14 @@ class FileTable(Base):
     # Found compressed (`CompressionInfo`): the encoding plus the as-found bytes' hashes and size.
     compression: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     is_encrypted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # A true email attachment (not an image the body shows inline); `parent_id` is the email.
+    is_attachment: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    text_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("extracted_text.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    """The file's extracted text, shared by every copy with the same text."""
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+    """This copy's own metadata (`EmailMetadata` headers / `DocumentMetadata` properties), from extraction."""
     # Tabular files: each sheet's layout (`TableSheetLayout`); null until `cipher map-tables` has profiled it.
     table_sheets: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
 
@@ -84,12 +92,6 @@ class FileTable(Base):
     dataset: Mapped["DatasetTable"] = relationship(back_populates="files")
     contacts: Mapped[list["ContactTable"]] = relationship(
         back_populates="file", cascade="all, delete-orphan", lazy="select"
-    )
-    extracted_text: Mapped["ExtractedTextTable | None"] = relationship(
-        back_populates="file",
-        uselist=False,
-        cascade="all, delete-orphan",
-        single_parent=True,
     )
 
     __table_args__ = (
@@ -108,7 +110,23 @@ class FileTable(Base):
             postgresql_using="gin",
             postgresql_ops={"table_sheets": "jsonb_path_ops"},
         ),
+        # an email's other copies (`EmailMetadata.meaningful_hash`) and its conversation
+        Index(
+            "ix_file_meaningful_hash",
+            text("(metadata->>'meaningful_hash')"),
+            postgresql_where=text("metadata ? 'meaningful_hash'"),
+        ),
+        Index(
+            "ix_file_conversation_id",
+            text("(metadata->>'conversation_id')"),
+            postgresql_where=text("metadata ? 'conversation_id'"),
+        ),
+        Index(
+            "ix_file_message_id", text("(metadata->>'message_id')"), postgresql_where=text("metadata ? 'message_id'")
+        ),
         Index("ix_file_filename_trgm", "filename", postgresql_using="gin", postgresql_ops={"filename": "gin_trgm_ops"}),
+        Index("ix_file_attachment_parent", "parent_id", postgresql_where=text("is_attachment")),
+        Index("ix_file_filetype", "filetype"),
     )
 
 

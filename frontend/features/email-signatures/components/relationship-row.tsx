@@ -14,6 +14,7 @@ import { useEntity } from "@/features/entities/hooks/use-entities";
 import type { Mention, OntologyRelationship, RelationshipType } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { ArrowLeftRight, ArrowRight, Check, HelpCircle, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /** Relationship types the ontology allows from `src`'s type to `dst`'s (untyped ends allow all). */
 export function allowedRelationships(
@@ -66,9 +67,12 @@ export function MentionEnd({ mention }: { mention: Mention }) {
     >
       <Icon size={11} className="shrink-0" />
       <span className="truncate">{surface}</span>
-      {resolved && entity && mention.entityType !== "selector" && !sameText(entity.displayName, surface) && (
-        <span className="truncate font-normal opacity-70">= {entity.displayName}</span>
-      )}
+      {resolved &&
+        entity &&
+        mention.entityType !== "selector" &&
+        !sameText(entityLabel(entity.displayName), surface) && (
+          <span className="truncate font-normal opacity-70">= {entityLabel(entity.displayName)}</span>
+        )}
     </span>
   );
 }

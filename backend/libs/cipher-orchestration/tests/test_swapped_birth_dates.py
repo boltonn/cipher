@@ -34,7 +34,7 @@ async def test_a_swapped_licence_date_takes_the_passports_checked_order_and_othe
             session.add(
                 IdentityDocumentTable(
                     id=documents[key],
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     sha256=uuid4().hex * 2,
                     document_type=kind,
                     date_of_birth=born,

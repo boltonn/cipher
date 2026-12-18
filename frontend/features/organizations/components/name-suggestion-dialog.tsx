@@ -17,6 +17,7 @@ import type { NameSuggestion, NameSuggestionChoice, NameSuggestionSide } from "@
 import { cn } from "@/lib/utils";
 import { Check, Info, X } from "lucide-react";
 import { useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /** What the reviewer picked for one name: an existing entity, or a new one. */
 type Pick = { entityId: string; label: string } | { entityId: null; label: string };
@@ -36,8 +37,8 @@ const OWNER_REASON = {
 
 /** The pick that needs no decision: already resolved, or the owner of the sending address. */
 function initialPick(side: NameSuggestionSide): Pick | null {
-  if (side.entity) return { entityId: side.entity.id, label: side.entity.displayName };
-  if (side.owner) return { entityId: side.owner.id, label: side.owner.displayName };
+  if (side.entity) return { entityId: side.entity.id, label: entityLabel(side.entity.displayName) };
+  if (side.owner) return { entityId: side.owner.id, label: entityLabel(side.owner.displayName) };
   return null;
 }
 
@@ -165,13 +166,13 @@ function SidePicker({
   const options: { pick: Pick; reason: string }[] = [];
   if (side.owner) {
     options.push({
-      pick: { entityId: side.owner.id, label: side.owner.displayName },
+      pick: { entityId: side.owner.id, label: entityLabel(side.owner.displayName) },
       reason: `owns ${side.ownerAddress ?? "the address"}, ${ownerReason}`,
     });
   }
   if (side.guess && side.guess.id !== side.owner?.id) {
     options.push({
-      pick: { entityId: side.guess.id, label: side.guess.displayName },
+      pick: { entityId: side.guess.id, label: entityLabel(side.guess.displayName) },
       reason: `the resolver's best guess${side.guessScore != null ? ` (${Math.round(side.guessScore * 100)}%)` : ""}`,
     });
   }
@@ -191,7 +192,8 @@ function SidePicker({
       </p>
       {side.entity ? (
         <p className="rounded-md bg-muted/40 px-2 py-1.5 text-[11px]">
-          Already resolved to <span className="font-medium text-foreground">{side.entity.displayName}</span>
+          Already resolved to{" "}
+          <span className="font-medium text-foreground">{entityLabel(side.entity.displayName)}</span>
           {side.entityIsProvisional && " (auto-created — accepting confirms it)"}
         </p>
       ) : (

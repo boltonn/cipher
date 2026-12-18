@@ -6,7 +6,7 @@ from typing import Annotated
 from elasticsearch import AsyncElasticsearch
 from fastapi import Depends, HTTPException
 
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.datastores.elasticsearch.client import get_async_client
 from cipher.datastores.elasticsearch.repositories.message import (
     ElasticsearchMessageRepository,
@@ -14,8 +14,6 @@ from cipher.datastores.elasticsearch.repositories.message import (
 from cipher.datastores.registry import REPOSITORIES, Backend
 from cipher.schemas._base.exceptions import ConfigurationError
 from cipher.schemas.content.message import Message
-
-settings = Settings()
 
 
 async def elasticsearch_client() -> AsyncGenerator[AsyncElasticsearch | None]:

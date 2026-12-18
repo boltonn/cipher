@@ -1,4 +1,4 @@
-import { FacePublic } from "@/features/faces/types";
+import { FacePublic, FaceRepresentativeSuggestions } from "@/features/faces/types";
 import type { MergeChoices } from "@/features/persons/components/merge-conflict-choices";
 import {
   PaginatedPersonsResponse,
@@ -80,4 +80,11 @@ export const personsService = {
 
   getRepresentativeFaces: (id: string) =>
     apiClient.get<FacePublic[]>(`${personsBaseURL}/${id}/representative-faces`).then((res) => res.data),
+
+  // GET /persons/{id}/suggested-representatives - varied verified faces to add as
+  // reference photos, plus a better primary photo when there is one.
+  getSuggestedRepresentatives: (id: string) =>
+    apiClient
+      .get<FaceRepresentativeSuggestions>(`${personsBaseURL}/${id}/suggested-representatives`)
+      .then((res) => res.data),
 };

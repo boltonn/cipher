@@ -1,10 +1,9 @@
 "use client";
 
 import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { FilterPill } from "@/components/filter-group";
 import { cn } from "@/lib/utils";
-import { Ban, Check, ChevronDown, Database, X } from "lucide-react";
-import { useState } from "react";
+import { Ban, Check, Database } from "lucide-react";
 import { useSourceFacets } from "../hooks/use-source-facets";
 import type { SearchFilters, SourceValueCount } from "../types";
 
@@ -56,52 +55,15 @@ function withState(
 
 const NEXT_STATE = { off: "include", include: "exclude", exclude: undefined } as const;
 
-function SourceChip({
-  value,
-  state,
-  onCycle,
-  onRemove,
-}: {
-  value: string;
-  state: SourceFilterState;
-  onCycle: () => void;
-  onRemove: () => void;
-}) {
-  const Icon = state === "include" ? Check : Ban;
-  return (
-    <span
-      className="flex h-7 items-center rounded-md border border-border bg-secondary text-xs font-medium text-secondary-foreground"
-      title={SOURCE_ORIGIN}
-    >
-      <button
-        type="button"
-        onClick={onCycle}
-        className="flex h-full items-center gap-1.5 rounded-l-md pl-2 pr-1 hover:bg-foreground/5"
-      >
-        <Icon className="h-3 w-3 shrink-0" />
-        {state === "exclude" ? `Not ${value}` : sourceLabel(value)}
-      </button>
-      <button
-        type="button"
-        aria-label="Remove filter"
-        onClick={onRemove}
-        className="flex h-full items-center rounded-r-md px-1.5 hover:bg-foreground/5"
-      >
-        <X className="h-3 w-3" />
-      </button>
-    </span>
-  );
-}
-
 interface SourceFilterProps {
   datasetIds: string[];
   filters: SearchFilters;
   onFiltersChange: (filters: SearchFilters) => void;
+  defaultOpen?: boolean;
 }
 
-/** Filters on what the data itself says (spam folder, Gmail's promotions tab...): each click cycles only -> hide -> off. */
-export function SourceFilter({ datasetIds, filters, onFiltersChange }: SourceFilterProps) {
-  const [open, setOpen] = useState(false);
+/** "From the data: spam, not promotions" -- what the data itself says (spam folder, Gmail's tabs); each click cycles only -> hide -> off. */
+export function SourceFilter({ datasetIds, filters, onFiltersChange, defaultOpen }: SourceFilterProps) {
   const { data: facets } = useSourceFacets(datasetIds);
   const cycle = (kind: SourceKind, value: string) =>
     onFiltersChange(withState(filters, kind, value, NEXT_STATE[stateOf(filters, kind, value) ?? "off"]));
@@ -114,78 +76,70 @@ export function SourceFilter({ datasetIds, filters, onFiltersChange }: SourceFil
   const hideJunk = () =>
     onFiltersChange(junk.reduce((next, { kind, value }) => withState(next, kind, value, "exclude"), filters));
 
-  if (!active.length && !SOURCE_KINDS.some(({ kind }) => available(kind).length)) return null;
+  const clearAll = () =>
+    onFiltersChange(active.reduce((next, { kind, value }) => withState(next, kind, value, undefined), filters));
+  const summary = active.length
+    ? active.map(({ value, state }) => (state === "exclude" ? `not ${value}` : sourceLabel(value))).join(", ")
+    : undefined;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5" title={SOURCE_ORIGIN}>
-      <span className="flex items-center gap-1 pr-0.5 text-[11px] font-medium text-muted-foreground/70">
-        <Database className="h-3 w-3" /> From the data
-      </span>
-      {active.map(({ kind, value, state }) => (
-        <SourceChip
-          key={`${kind}:${value}`}
-          value={value}
-          state={state}
-          onCycle={() => cycle(kind, value)}
-          onRemove={() => onFiltersChange(withState(filters, kind, value, undefined))}
-        />
-      ))}
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger className="flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-muted-foreground hover:text-foreground">
-          {active.length ? "More…" : "Any"}
-          <ChevronDown className="h-3 w-3 opacity-60" />
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-72 p-0">
-          <p className="border-b border-border px-3 py-2 text-[11px] text-muted-foreground">
-            {SOURCE_ORIGIN} Click to cycle: only → hide → off.
-          </p>
-          <Command>
-            <CommandList>
-              {junk.length > 0 && (
-                <CommandGroup>
-                  <CommandItem onSelect={hideJunk} className="gap-2 text-xs">
-                    <Ban className="h-3 w-3 shrink-0" />
-                    Hide {junk.map(({ value }) => value).join(" & ")}
-                  </CommandItem>
-                </CommandGroup>
-              )}
-              {SOURCE_KINDS.map(({ kind, heading }) =>
-                available(kind).length ? (
-                  <CommandGroup key={kind} heading={heading}>
-                    {available(kind).map(({ value, fileCount }) => {
-                      const state = stateOf(filters, kind, value);
-                      const Icon = state === "exclude" ? Ban : Check;
-                      return (
-                        <CommandItem
-                          key={value}
-                          value={`${kind}:${value}`}
-                          onSelect={() => cycle(kind, value)}
-                          className="gap-2 text-xs"
-                        >
-                          <span
-                            className={cn(
-                              "flex size-4 shrink-0 items-center justify-center rounded border",
-                              state
-                                ? "border-foreground/30 bg-secondary text-secondary-foreground"
-                                : "border-border text-transparent"
-                            )}
-                          >
-                            <Icon className="size-3" />
-                          </span>
-                          <span className="flex-1 truncate">{sourceLabel(value)}</span>
-                          <span className="text-[11px] tabular-nums text-muted-foreground">
-                            {fileCount.toLocaleString()}
-                          </span>
-                        </CommandItem>
-                      );
-                    })}
-                  </CommandGroup>
-                ) : null
-              )}
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
-    </div>
+    <FilterPill
+      label="From the data"
+      icon={Database}
+      title={SOURCE_ORIGIN}
+      summary={summary}
+      onClear={clearAll}
+      defaultOpen={defaultOpen}
+      contentClassName="w-72"
+    >
+      <p className="border-b border-border px-3 py-2 text-[11px] text-muted-foreground">
+        {SOURCE_ORIGIN} Click to cycle: only → hide → off.
+      </p>
+      <Command>
+        <CommandList>
+          {junk.length > 0 && (
+            <CommandGroup>
+              <CommandItem onSelect={hideJunk} className="gap-2 text-xs">
+                <Ban className="h-3 w-3 shrink-0" />
+                Hide {junk.map(({ value }) => value).join(" & ")}
+              </CommandItem>
+            </CommandGroup>
+          )}
+          {SOURCE_KINDS.map(({ kind, heading }) =>
+            available(kind).length ? (
+              <CommandGroup key={kind} heading={heading}>
+                {available(kind).map(({ value, fileCount }) => {
+                  const state = stateOf(filters, kind, value);
+                  const Icon = state === "exclude" ? Ban : Check;
+                  return (
+                    <CommandItem
+                      key={value}
+                      value={`${kind}:${value}`}
+                      onSelect={() => cycle(kind, value)}
+                      className="gap-2 text-xs"
+                    >
+                      <span
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded border",
+                          state
+                            ? "border-foreground/30 bg-secondary text-secondary-foreground"
+                            : "border-border text-transparent"
+                        )}
+                      >
+                        <Icon className="size-3" />
+                      </span>
+                      <span className="flex-1 truncate">{sourceLabel(value)}</span>
+                      <span className="text-[11px] tabular-nums text-muted-foreground">
+                        {fileCount.toLocaleString()}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            ) : null
+          )}
+        </CommandList>
+      </Command>
+    </FilterPill>
   );
 }

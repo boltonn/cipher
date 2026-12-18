@@ -40,7 +40,8 @@ import asyncio
 import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
@@ -146,7 +147,8 @@ def _aware(value: datetime | None) -> datetime | None:
 
 def _to_event_create(parsed: "ParsedCalendarEvent", *, dataset_id: str, file_id: str) -> EventCreate | None:
     """Map one parsed VEVENT to an `EventCreate`; None when it has no start."""
-    if parsed.date_start is None:
+    date_start = _aware(parsed.date_start)
+    if date_start is None:
         return None
     return EventCreate(
         dataset_id=dataset_id,
@@ -154,7 +156,7 @@ def _to_event_create(parsed: "ParsedCalendarEvent", *, dataset_id: str, file_id:
         event_type=_infer_type(parsed),
         title=(parsed.summary or "Untitled event")[:512],
         summary=parsed.description,
-        date_start=_aware(parsed.date_start),
+        date_start=date_start,
         date_end=_aware(parsed.date_end),
         timezone=parsed.timezone,
         is_all_day=parsed.is_all_day,
@@ -193,7 +195,7 @@ def _llm_participant_identity(name: str, author: NamedParticipant | None) -> tup
     key = name.strip().strip(".\"'").lower()
     if key in _NOBODY_STAND_INS or (key in _AUTHOR_STAND_INS and author is None):
         return None, None
-    if key in _AUTHOR_STAND_INS:
+    if key in _AUTHOR_STAND_INS and author is not None:
         return _participant_identity(author.name, author.value)
     return _participant_identity(name, None)
 
@@ -607,7 +609,7 @@ async def gate_text_events_workflow(
     gate. Pending files already scored (a copy of scored content, or a re-run with new
     settings) are re-decided from their stored score instead of being re-read.
     """
-    rule = {"threshold": threshold, "skip_categories": skip_categories, "skip_states": skip_states}
+    rule = partial(gate_skip_reason, threshold=threshold, skip_categories=skip_categories, skip_states=skip_states)
     await queue_text_event_extraction_enrichments(
         session=session, dataset_id=dataset_id, filetype_groups=filetype_groups
     )
@@ -618,10 +620,10 @@ async def gate_text_events_workflow(
             EnrichmentTable.id,
             FileTable.id,
             func.left(ExtractedTextTable.content, _GATE_MAX_CHARS),
-            ExtractedTextTable.metadata_,
+            FileTable.metadata_,
         )
         .join(FileTable, EnrichmentTable.enrichable_id == FileTable.id)
-        .join(ExtractedTextTable, ExtractedTextTable.file_id == FileTable.id)
+        .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
         .where(
             EnrichmentTable.enrichable_type == EnrichableType.FILE,
             EnrichmentTable.enrichment_type == EnrichmentType.EVENT_EXTRACTION,
@@ -638,10 +640,9 @@ async def gate_text_events_workflow(
                 EnrichmentTable.id,
                 FileTable.id,
                 FileTable.tag_scores[EVENT_FILE_TAG].astext.cast(Float),
-                ExtractedTextTable.metadata_,
+                FileTable.metadata_,
             )
             .join(FileTable, EnrichmentTable.enrichable_id == FileTable.id)
-            .outerjoin(ExtractedTextTable, ExtractedTextTable.file_id == FileTable.id)
             .where(
                 EnrichmentTable.enrichable_type == EnrichableType.FILE,
                 EnrichmentTable.enrichment_type == EnrichmentType.EVENT_EXTRACTION,
@@ -654,7 +655,7 @@ async def gate_text_events_workflow(
     copies = {
         e: reason
         for e, file_id, score, metadata in already_scored
-        if (reason := gate_skip_reason(score, metadata, **rule)) and not _in_gate_sample(file_id, sample_rate)
+        if (reason := rule(score, metadata)) and not _in_gate_sample(file_id, sample_rate)
     }
     await enrichment_repo.mark_skipped(copies)
     redecided = len(copies)
@@ -674,7 +675,7 @@ async def gate_text_events_workflow(
             rejected = {
                 enrichment_id: reason
                 for (enrichment_id, file_id, _, metadata), score in zip(rows, scores, strict=True)
-                if (reason := gate_skip_reason(score, metadata, **rule)) and not _in_gate_sample(file_id, sample_rate)
+                if (reason := rule(score, metadata)) and not _in_gate_sample(file_id, sample_rate)
             }
             await enrichment_repo.mark_skipped(rejected)
             await session.commit()
@@ -715,10 +716,9 @@ async def get_event_gate_report(
                 FileTable.tag_scores[EVENT_FILE_TAG].astext.cast(Float),
                 EnrichmentTable.status,
                 FileTable.tags.has_key(EVENT_FILE_TAG),
-                ExtractedTextTable.metadata_,
+                FileTable.metadata_,
             )
             .join(FileTable, EnrichmentTable.enrichable_id == FileTable.id)
-            .outerjoin(ExtractedTextTable, ExtractedTextTable.file_id == FileTable.id)
             .where(
                 EnrichmentTable.enrichment_type == EnrichmentType.EVENT_EXTRACTION,
                 EnrichmentTable.enrichable_type == EnrichableType.FILE,
@@ -727,7 +727,7 @@ async def get_event_gate_report(
             )
         )
     ).all()
-    report = dict.fromkeys(
+    report: dict[str, Any] = dict.fromkeys(
         ("gated", "passed", "skipped", "passed_read", "passed_with_events", "rejected_read", "rejected_with_events"), 0
     )
     for score, status, has_event, metadata in rows:

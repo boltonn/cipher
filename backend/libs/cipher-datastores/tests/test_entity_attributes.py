@@ -57,7 +57,7 @@ async def test_one_value_attribute_with_two_values_is_a_conflict():
             await session.flush()
             session.add(
                 MentionTable(
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     entity_id=person_id,
                     mentioned_type=MentionedType.STRUCTURED_FIELD,
                     mentioned_id=str(uuid4()),

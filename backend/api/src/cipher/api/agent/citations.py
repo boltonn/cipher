@@ -11,14 +11,14 @@ from cipher.datastores.elasticsearch.repositories.text_chunk import FileSearchRe
 from cipher.schemas.content.document import ScoredDocumentTextChunk
 from cipher.schemas.content.email import EmailAddress, EmailCountBucket
 from cipher.schemas.content.image import ImagePublic
-from cipher.schemas.graph.entity import Entity
+from cipher.schemas.graph.entity import Entity, entity_label
 from cipher.schemas.graph.entity_relationship import TopConnection
 from cipher.schemas.graph.event import Event
 from cipher.schemas.graph.mention import Mention
 from cipher.schemas.identity.face import FaceSimilarityResult
 from cipher.schemas.ingestion.dataset_profile import ProfileEntity
 from cipher.schemas.ingestion.file import File
-from cipher.schemas.interaction.chat import ChatCitation
+from cipher.schemas.interaction.chat import ChatCitation, CitationCopy
 
 _PASSAGE_CHARS = 700
 
@@ -37,8 +37,12 @@ def _participant(address: EmailAddress) -> str:
     return f"{address.name} <{address.value}>" if address.name else address.value
 
 
-def chunk_citation(chunk: ScoredTextChunk) -> dict:
-    """A retrieved passage -- opens the file viewer scrolled to the span."""
+def _several(copies: list[CitationCopy] | None) -> list[CitationCopy] | None:
+    return copies if copies and len(copies) > 1 else None
+
+
+def chunk_citation(chunk: ScoredTextChunk, *, copies: list[CitationCopy] | None = None) -> dict:
+    """A retrieved passage -- opens the file viewer scrolled to the span; `copies` lists every visible file holding it."""
     is_document = isinstance(chunk, ScoredDocumentTextChunk)
     sender = None if is_document else (chunk.sent_from or chunk.sender)
     return _dump(
@@ -58,28 +62,31 @@ def chunk_citation(chunk: ScoredTextChunk) -> dict:
             sent_from=_participant(sender) if sender else None,
             sent_to=None if is_document else [_participant(p) for p in (*chunk.sent_to, *chunk.cc)] or None,
             date_sent=None if is_document else chunk.date_sent,
+            copies=_several(copies),
         )
     )
 
 
-def mention_citation(mention: Mention) -> dict | None:
-    """An entity mention anchored in a file -- opens the viewer at the span.
+def mention_citation(mention: Mention, *, copies: list[CitationCopy] | None = None) -> dict | None:
+    """An entity mention -- opens the viewer at the span, in its own file or the first visible copy of its text.
 
-    Returns None for mentions with no owning file or text offsets (e.g. an
-    image-box or structured-field mention), which have nowhere to jump to.
+    `copies` lists every visible file holding a text span. Returns None for mentions with no file the
+    reader can see or no text offsets (e.g. an image-box mention), which have nowhere to jump to.
     """
-    if mention.file_id is None or mention.start_offset is None or mention.end_offset is None:
+    file_id = mention.file_id or (copies[0].file_id if copies else None) or next(iter(mention.copy_file_ids), None)
+    if file_id is None or mention.start_offset is None or mention.end_offset is None:
         return None
     return _dump(
         ChatCitation(
             kind="document",
             filetype_group="document",
-            file_id=mention.file_id,
+            file_id=file_id,
             display_name=mention.surface_text or "(mention)",
             start_offset=mention.start_offset,
             end_offset=mention.end_offset,
             snippet=mention.context or mention.surface_text,
             score=mention.extraction_confidence or 0.0,
+            copies=None if mention.file_id else _several(copies),
         )
     )
 
@@ -91,7 +98,7 @@ def entity_citation(entity: Entity) -> dict:
             kind="entity",
             target_id=entity.id,
             href=f"/entities/{entity.id}",
-            display_name=entity.display_name,
+            display_name=entity_label(entity.display_name),
             snippet=f"{entity.entity_type}" + (f" · {', '.join(entity.aliases)}" if entity.aliases else ""),
         )
     )
@@ -149,7 +156,7 @@ def connection_citation(connection: TopConnection) -> dict:
             kind="entity",
             target_id=entity.id,
             href=f"/entities/{entity.id}",
-            display_name=entity.display_name,
+            display_name=entity_label(entity.display_name),
             snippet=" · ".join(
                 filter(
                     None,
@@ -157,7 +164,7 @@ def connection_citation(connection: TopConnection) -> dict:
                         f"weight {connection.weight:g}",
                         ", ".join(connection.relationship_types),
                         span,
-                        ", ".join(v.display_name for v in connection.via),
+                        ", ".join(entity_label(v.display_name) for v in connection.via),
                     ],
                 )
             ),

@@ -63,6 +63,7 @@ import dynamic from "next/dynamic";
 import { Fragment, useRef, useState } from "react";
 import { SelectorTypeRows } from "@/features/graph/components/selector-type-rows";
 import { guessSelectorType } from "@/features/graph/lib/node-glyphs";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const NetworkCanvas = dynamic(() => import("@/features/graph/components/network-canvas").then((m) => m.NetworkCanvas), {
   ssr: false,
@@ -110,7 +111,7 @@ function CommunityExplain({
   const why = explainCommunity(overview, community);
   const name = (node: OverviewNode) => (
     <button type="button" onClick={() => onSelect(node.id)} className="truncate text-foreground hover:text-primary">
-      {node.displayName}
+      {entityLabel(node.displayName)}
     </button>
   );
   const chip = (c: number) => (
@@ -273,7 +274,7 @@ function OutlierList({ nodes, onSelect }: { nodes: OverviewNode[]; onSelect: (id
             className="flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left hover:bg-muted/50"
           >
             <span className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
-              <span className="truncate">{n.displayName}</span>
+              <span className="truncate">{entityLabel(n.displayName)}</span>
               <span className="shrink-0 tabular-nums text-annotation">{n.metrics.anomalyScore.toFixed(2)}</span>
             </span>
             <span className="truncate text-[11px] text-muted-foreground">{n.metrics.anomalyReasons.join(" · ")}</span>
@@ -299,7 +300,7 @@ function OverviewDisplay({
   const present = GRAPH_NODE_TYPES.filter((t) => counts.has(t));
   const selectorCounts = new Map<SelectorType, number>();
   for (const n of overview.nodes) {
-    const type = n.entityType === "selector" ? (n.selectorType ?? guessSelectorType(n.displayName)) : null;
+    const type = n.entityType === "selector" ? (n.selectorType ?? guessSelectorType(n.displayName ?? "")) : null;
     if (type) selectorCounts.set(type, (selectorCounts.get(type) ?? 0) + 1);
   }
   const shown = (t: GraphNodeType) => options.visibleTypes.includes(t);
@@ -783,7 +784,7 @@ export function GraphOverviewView({ datasetIds, onExplore, onExploreMany }: Grap
                               ? "this community"
                               : "this dataset"
                         }
-                        selected={selected ? { id: selected.id, name: selected.displayName } : null}
+                        selected={selected ? { id: selected.id, name: entityLabel(selected.displayName) } : null}
                         onSelect={select}
                       />
                     ) : loadedCommunity === null ? (

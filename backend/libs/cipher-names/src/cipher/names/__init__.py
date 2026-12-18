@@ -13,7 +13,7 @@ from cipher.names.function_words import FUNCTION_WORDS, is_function_words
 from cipher.names.keys import KEY_TYPES, KEYS_VERSION, blocking_keys, entity_keys
 from cipher.names.merge import handle_spells, merge_rule, mixes_scripts, same_person, short_name_refers_to
 from cipher.names.nicknames import canonical_forms, known_given_names, share_nickname_root
-from cipher.names.normalize import fold, strip_copy_marker, tokens
+from cipher.names.normalize import fold, is_full_name, strip_copy_marker, tokens
 from cipher.names.org import compare_org_names, has_legal_form, org_acronym, org_core, org_distinctive
 from cipher.names.parse import GENERATIONAL_SUFFIXES, ParsedName, parse_name
 from cipher.names.phonetic import phonetic_key
@@ -51,6 +51,7 @@ __all__ = [
     "dominant_script",
     "entity_keys",
     "fold",
+    "is_full_name",
     "NameKind",
     "has_legal_form",
     "pick_display_name",

@@ -310,7 +310,12 @@ def _paused_for_check_in(then: ToolPrepareFunc[ChatDeps] | None) -> ToolPrepareF
     async def prepare(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
         if tool_def.name not in ("ask_user", "plan") and awaiting_check_in(ctx):
             return None
-        return await then(ctx, tool_def) if then else tool_def
+        if then is None:
+            return tool_def
+        prepared = then(ctx, tool_def)
+        if isinstance(prepared, ToolDefinition) or prepared is None:
+            return prepared
+        return await prepared
 
     return prepare
 

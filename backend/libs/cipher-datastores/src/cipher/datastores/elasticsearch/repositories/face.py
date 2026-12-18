@@ -65,9 +65,8 @@ FACES = IndexSpec(
 _ROWS = """
 SELECT f.*, f.embedding::real[] AS embedding_values,
        least((f.bounding_box->>'width')::float * i.width, (f.bounding_box->>'height')::float * i.height) AS min_size,
-       first.uri, first.mime_type, p.is_verified, nullif(p.display_name, 'Unnamed Person') AS person_name,
-       top.person_id AS candidate_person_id, nullif(cp.display_name, 'Unnamed Person') AS candidate_person_name,
-       (SELECT coalesce(array_agg(DISTINCT dataset_id), '{}') FROM file WHERE sha256 = f.image_id) AS dataset_ids,
+       first.uri, first.mime_type, p.display_name AS person_name,
+       top.person_id AS candidate_person_id, cp.display_name AS candidate_person_name,
        (SELECT coalesce(array_agg(DISTINCT person_id), '{}') FROM face_match
         WHERE face_id = f.id AND status = 'PENDING') AS pending_person_ids
 FROM face f
@@ -91,7 +90,6 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
             face_public(
                 face,
                 uri=row["uri"],
-                is_verified=row["is_verified"],
                 person_name=row["person_name"],
                 candidate_person_id=row["candidate_person_id"],
                 candidate_person_name=row["candidate_person_name"],
@@ -122,11 +120,10 @@ FACE_PROJECTION = Projection(
     repository="face",
     build=_build,
     all_ids_sql="SELECT id FROM face",
-    dataset_ids_sql="SELECT f.id FROM face f JOIN file fi ON fi.sha256 = f.image_id WHERE fi.dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM face WHERE dataset_ids @> ARRAY[cast(:dataset_id AS text)]",
     changed_sql=(
         "SELECT id FROM face WHERE date_updated > :since",
         "SELECT f.id FROM face f JOIN image i ON i.id = f.image_id WHERE i.date_updated > :since",
-        "SELECT f.id FROM face f JOIN file fi ON fi.sha256 = f.image_id WHERE fi.date_updated > :since",
         "SELECT face_id FROM face_match WHERE date_updated > :since",
         "SELECT f.id FROM face f JOIN entity e ON e.id = f.person_id WHERE e.date_updated > :since "
         "UNION SELECT m.face_id FROM face_match m JOIN entity e ON e.id = m.person_id WHERE e.date_updated > :since",
@@ -253,7 +250,7 @@ class ElasticsearchFaceRepository(FaceRepository):
         filters = _filters(request)
         if isinstance(request, FaceIdKnnSearchRequest):
             source = await self._get(request.face_id, includes=["search.embedding"])
-            embedding = source and source.get("search", {}).get("embedding")
+            embedding: list[float] | None = (source or {}).get("search", {}).get("embedding")
             if embedding is None:
                 return PaginatedFaceSimilarityResponse(total=0, page=1, limit=request.limit, data=[])
             filters.append(bool_query(must_not=[{"term": {"id": request.face_id}}]))

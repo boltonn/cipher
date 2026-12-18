@@ -51,7 +51,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `detect-faces` | Face detection, embedding and quality score. | `--min-image-side`, `--device` |
 | `detect-plates` | License plates on vehicles in photos (pyalpr): confident reads become `license_plate` selectors, the rest stay as suggestions. Check a `--limit` sample first. | `--device`, `--min-image-side`, `--limit` |
 | `read-identity-documents` | Passports, ID cards, permits, visas and licences in images and PDFs: candidates by MRZ, document words or CLIP score; Indra OCR + pyiddoc MRZ checks + the local LLM read the fields (checked MRZ values win). Stores `identity_document` rows; each document (not a specimen) becomes a structured record (holder name, date of birth / nationality / sex / place of birth, and the number as a `passport` / `national_id` / `driving_licence` selector) that `resolve-entities` matches to a person, then links the document, its other name forms and the portrait. Document photos where `detect-faces` found no face are searched again, turned and at a larger detector size. Run after `ocr`, `embed-images` and `detect-faces`, and before `resolve-entities`. | `--face-model-dir`, `--face-model-device`, `--clip-threshold`, `--max-pages`, `--concurrency`, `--workers`, `--model`, `--limit`, `--rescan`, `--rebuild` |
-| `match-faces` | Propose face → person matches from each person's best faces. | `--similarity`, `--verified-only`, `--reset` |
+| `match-faces` | Propose face → person matches from each person's reference faces and the average and a few varied ones of their verified faces. | `--similarity`, `--verified-only`, `--reset` |
 | `reject-similar-faces` | Auto-reject faces that look like ones an analyst marked "not a face". Re-run after review. | `--similarity` |
 | `cluster-faces` | Group unassigned faces into unnamed persons. | `--similarity`, `--min-faces`, `--reset`, `--reset-verified` |
 | `link-face-cooccurrence` | Rebuild `appears_in_photo_with` edges from current face state (prunes stale ones). Run after face review. | `--min-verified-photos` |
@@ -67,7 +67,7 @@ What turns a directory of files into an enriched dataset, roughly in runbook ord
 | `extract-contact-entities` | vCards → contacts → resolver-ready mentions. | |
 | `extract-signatures` | Each sender's **email signature**: person, organization → unit chain, role, address (with its city from the gazetteer), phones / emails / website, plus the relationships between them. Reviewed on the Entities page's *Email signatures* tab. | `--rebuild`, `--include-bulk`, `--limit`, `--concurrency` |
 | `extract-relationships` | Directed `emailed` edges between email address selectors, then mailing-list `group` entities (`has_selector` to the list address, `member_of` from posters; re-run after `resolve-entities` to add members), and distribution-list groups for `dl-…` addresses (members unknown). | `--rebuild` |
-| `graph-analytics` | Communities, PageRank, betweenness, layout and outlier scores for a dataset's graph, filed on `entity.graph_metrics`, plus owner suggestions for unowned addresses from shared contacts; shown on `/graph` → Communities (each run also stores the community summary and top outliers that page opens on). Run after `extract-relationships` and `resolve-entities`. | `--projection`, `--resolution`, `--no-exclude-role-addresses`, `--copied-together-weight` (0 = direct email only), `--max-recipients` |
+| `graph-analytics` | Communities, PageRank, betweenness, layout and outlier scores for a dataset's graph, filed in `entity_graph_metric`, plus owner suggestions for unowned addresses from shared contacts; shown on `/graph` → Communities (each run also stores the community summary and top outliers that page opens on). Run after `extract-relationships` and `resolve-entities`. | `--projection`, `--resolution`, `--no-exclude-role-addresses`, `--copied-together-weight` (0 = direct email only), `--max-recipients` |
 | `sync-graph` | Copy entities and relationships into the optional Neo4j read model (needs `NEO4J__*`). | `--rebuild` |
 
 ### Tables
@@ -110,6 +110,16 @@ It runs the first four parts unless you narrow it (`--filetypes` only when asked
 
 Always look first: `cipher rekey --dataset-name rag --dry-run` counts what would change
 and writes nothing.
+
+### Vector indexes: `vector-indexes`
+
+A kNN search inside a filter (one dataset, a sender, a date range) ranks every matching row exactly when
+there are at most `EXACT_SCAN_LIMIT` (20,000, `vector_search.py`) of them. Above that, a dataset with its
+own partial HNSW index is searched through it; otherwise the shared index is walked until enough rows pass
+the filter. `cipher vector-indexes` builds that per-dataset index (chunks and images) for every dataset over
+the limit and drops the ones under it; run it after loading or deleting a large dataset. It builds
+concurrently, so searches keep running, and skips a repository served by Elasticsearch. `--dry-run` lists
+what it would do.
 
 ### Undo and retry
 

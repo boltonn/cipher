@@ -45,6 +45,7 @@ import { format } from "date-fns";
 import { ArrowRight, Combine, Loader2, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const PAGE_SIZES = [25, 50, 100, 200];
 const TYPES = RELATIONSHIP_LAYERS.flatMap((layer) => layer.types);
@@ -365,7 +366,7 @@ function End({ entity, onSelect }: { entity: EntitySummary; onSelect: (id: strin
       className="flex max-w-full items-center gap-1.5 text-left font-medium text-foreground hover:text-primary"
     >
       <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
-      <span className="truncate">{entity.displayName}</span>
+      <span className="truncate">{entityLabel(entity.displayName)}</span>
     </button>
   );
 }

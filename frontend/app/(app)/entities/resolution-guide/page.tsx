@@ -10,6 +10,8 @@ import {
   CarouselNext,
   CarouselPrevious,
 } from "@/components/ui/carousel";
+import { featureChipClass } from "@/features/entities/components/resolution-feature-chip";
+import { SignalGlossaryList } from "@/features/entities/components/resolution-signal-glossary";
 import { RESOLUTION_FEATURE_META } from "@/features/entities/lib/resolution-features";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, ArrowRight, Check, FileText, Sparkles, User, X } from "lucide-react";
@@ -23,18 +25,7 @@ function NameChip({ children }: { children: ReactNode }) {
 }
 
 function Chip({ children, conflict }: { children: ReactNode; conflict?: boolean }) {
-  return (
-    <span
-      className={cn(
-        "rounded-full border px-1.5 py-0.5 text-[11px]",
-        conflict
-          ? "border-destructive/40 bg-destructive/10 text-destructive"
-          : "border-annotation/30 bg-annotation/10 text-annotation"
-      )}
-    >
-      {children}
-    </span>
-  );
+  return <span className={featureChipClass(conflict)}>{children}</span>;
 }
 
 function MiniCandidate({
@@ -256,7 +247,7 @@ const SLIDES: { title: string; body: ReactNode }[] = [
               Icon={User}
               chips={[
                 { label: "shared identifier +6.0" },
-                { label: "name structure +1.2" },
+                { label: "name parts +1.2" },
                 { label: "co-mentioned +1.2" },
               ]}
             />
@@ -265,7 +256,7 @@ const SLIDES: { title: string; body: ReactNode }[] = [
               score="—"
               Icon={User}
               dim
-              chips={[{ label: "shared identifier" }, { label: "name structure", conflict: true }]}
+              chips={[{ label: "shared identifier" }, { label: "name parts", conflict: true }]}
             />
           </div>
         </div>
@@ -408,19 +399,7 @@ export default function ResolutionGuidePage() {
       <p className="mt-1 text-xs text-muted-foreground">
         The chips on every candidate row. Hover one in the queue to see the same text.
       </p>
-      <dl className="mt-3 divide-y divide-border/60 rounded-xl border border-border">
-        {Object.values(RESOLUTION_FEATURE_META).map((m) => (
-          <div key={m.label} className="flex flex-col gap-1 p-3 sm:flex-row sm:gap-4">
-            <dt className="sm:w-40 sm:shrink-0">
-              <span className="rounded-full border border-annotation/30 bg-annotation/10 px-1.5 py-0.5 text-[11px] text-annotation">
-                {m.label}
-              </span>
-              {m.veto && <span className="ml-1 text-[11px] uppercase tracking-wide text-destructive">can veto</span>}
-            </dt>
-            <dd className="text-xs leading-relaxed text-muted-foreground">{m.blurb}</dd>
-          </div>
-        ))}
-      </dl>
+      <SignalGlossaryList className="mt-3 rounded-xl border border-border" />
 
       <div className="mt-8 flex flex-wrap gap-2">
         <Button asChild size="sm" variant="outline" className="h-8 text-xs">

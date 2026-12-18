@@ -49,18 +49,18 @@ _COMPANY_FIELD = "signature.unit.0"
 # (domain, organization) -> signatures, signing senders, colleague names
 _SIGNATURES_BY_DOMAIN = text(
     """
-    SELECT lower(split_part(et.metadata->'sent_from'->>'value', '@', 2)) AS domain,
+    SELECT lower(split_part(f.metadata->'sent_from'->>'value', '@', 2)) AS domain,
            org.entity_id AS organization_id, e.display_name AS organization,
            count(DISTINCT org.file_id) AS signatures,
            array_agg(DISTINCT person.entity_id) FILTER (WHERE person.entity_id IS NOT NULL) AS signer_ids,
            array_agg(DISTINCT pe.display_name) FILTER (WHERE pe.display_name IS NOT NULL) AS signer_names
     FROM mention org
-    JOIN extracted_text et ON et.id = org.mentioned_id
+    JOIN file f ON f.id = org.file_id
     JOIN entity e ON e.id = org.entity_id
     LEFT JOIN mention person ON person.file_id = org.file_id AND person.extractor = :extractor
          AND person.field_path = :person_field
     LEFT JOIN entity pe ON pe.id = person.entity_id
-    WHERE org.dataset_id = :dataset_id AND org.extractor = :extractor AND org.field_path = :company_field
+    WHERE org.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND org.extractor = :extractor AND org.field_path = :company_field
       AND org.entity_id IS NOT NULL
     GROUP BY 1, 2, 3
     """
@@ -69,16 +69,15 @@ _SIGNATURES_BY_DOMAIN = text(
 # sending address (`has_selector`). `person_id` is NULL while neither is resolved yet.
 _SENDERS = text(
     """
-    SELECT coalesce(p.id, owner.src_entity_id) AS person_id, lower(et.metadata->'sent_from'->>'value') AS address,
-           count(DISTINCT et.file_id) AS emails
-    FROM extracted_text et
-    JOIN file f ON f.id = et.file_id AND f.dataset_id = :dataset_id
-    LEFT JOIN mention n ON n.file_id = et.file_id AND n.field_path = 'header.from' AND n.selector_type IS NULL
+    SELECT coalesce(p.id, owner.src_entity_id) AS person_id, lower(f.metadata->'sent_from'->>'value') AS address,
+           count(DISTINCT f.id) AS emails
+    FROM file f
+    LEFT JOIN mention n ON n.file_id = f.id AND n.field_path = 'header.from' AND n.selector_type IS NULL
     LEFT JOIN entity p ON p.id = n.entity_id AND p.entity_type = 'PERSON'
-    LEFT JOIN mention addr ON addr.file_id = et.file_id AND addr.field_path = 'header.from' AND addr.selector_type = 'EMAIL'
+    LEFT JOIN mention addr ON addr.file_id = f.id AND addr.field_path = 'header.from' AND addr.selector_type = 'EMAIL'
     LEFT JOIN entity_relationship owner ON owner.dst_entity_id = addr.entity_id AND owner.relationship_type = 'HAS_SELECTOR'
     LEFT JOIN entity oe ON oe.id = owner.src_entity_id AND oe.entity_type = 'PERSON'
-    WHERE et.metadata->'sent_from'->>'value' IS NOT NULL AND (owner.src_entity_id IS NULL OR oe.id IS NOT NULL)
+    WHERE f.dataset_id = :dataset_id AND f.metadata->'sent_from'->>'value' IS NOT NULL AND (owner.src_entity_id IS NULL OR oe.id IS NOT NULL)
     GROUP BY 1, 2
     """
 )

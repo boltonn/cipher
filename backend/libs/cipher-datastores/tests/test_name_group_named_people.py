@@ -32,7 +32,7 @@ async def test_files_naming_one_full_name_group_by_person_and_the_rest_are_uncla
             session.add(
                 MentionTable(
                     id=str(uuid4()),
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     mentioned_type="STRUCTURED_FIELD",
                     mentioned_id=file_id,
                     file_id=file_id,
@@ -79,3 +79,5 @@ async def test_files_naming_one_full_name_group_by_person_and_the_rest_are_uncla
         assert {f.file_id for f in unclaimed.data} == {files[2], files[3]}
         everything = await repo.name_group_files(dataset_id=dataset_id, normalized_value="wexley")
         assert everything.total == 4
+        gregs = await repo.name_group_files(dataset_id=dataset_id, normalized_value="wexley", named_entity_id=greg)
+        assert {f.file_id for f in gregs.data} == set(files[:2])  # file 3 also names Zoe: not his alone

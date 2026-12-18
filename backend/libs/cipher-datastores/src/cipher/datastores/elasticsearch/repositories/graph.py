@@ -111,7 +111,8 @@ class ElasticsearchGraphRepository(GraphRepository):
         relationship_types: list[RelationshipType] | None = None,
         direction: TraversalDirection = TraversalDirection.BOTH,
         limit: int = 50,
-    ) -> GraphResponse: ...
+    ) -> GraphResponse:
+        raise NotImplementedError
 
     @override
     @unsupported(reason=_TRAVERSAL)
@@ -127,8 +128,10 @@ class ElasticsearchGraphRepository(GraphRepository):
         roll_up: bool = False,
         unrolled_ids: list[str] | None = None,
         hide_role_addresses: bool = False,
-    ) -> GraphResponse: ...
+    ) -> GraphResponse:
+        raise NotImplementedError
 
     @override
     @unsupported(reason=_TRAVERSAL)
-    async def top_connections(self, request: TopConnectionsRequest) -> TopConnectionsResponse: ...
+    async def top_connections(self, request: TopConnectionsRequest) -> TopConnectionsResponse:
+        raise NotImplementedError

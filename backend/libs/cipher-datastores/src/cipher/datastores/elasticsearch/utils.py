@@ -1,8 +1,9 @@
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from cipher.schemas._base.base import BaseModel
-from cipher.schemas._base.common import PaginatedResponse
+from cipher.schemas._base.common import PaginatedResponse as BasePaginatedResponse
 
 
 def load_mappings(path: Path) -> dict:
@@ -11,24 +12,22 @@ def load_mappings(path: Path) -> dict:
         return json.load(f)
 
 
-class PaginatedResponse[T: BaseModel](PaginatedResponse):
+class PaginatedResponse[T: BaseModel](BasePaginatedResponse):
     data: list[T]
 
 
 def paginate[T: BaseModel](
-    data: list[T | dict],
+    data: Sequence[T | dict],
     total: int,
     page: int,
     limit: int,
     model: type[T] | None = None,
 ) -> PaginatedResponse[T]:
     """Helper function to create a paginated response with optional model validation."""
-    if model is not None:
-        data = [model.model_validate(item) if isinstance(item, dict) else item for item in data]
-    return PaginatedResponse(
+    items = [model.model_validate(item) if model is not None and isinstance(item, dict) else item for item in data]
+    return PaginatedResponse[T](
         total=total,
         page=page,
         limit=limit,
-        total_pages=(total + limit - 1) // limit,
-        data=data,
+        data=items,
     )

@@ -15,9 +15,7 @@ from cipher.schemas.graph.spans import EntitySpan, RelationSpan
 
 def test_to_mention_maps_org_span():
     span = EntitySpan(surface_text="Acme Corp", label="organization", start_offset=10, end_offset=19, score=0.9)
-    m = _to_mention(
-        span, dataset_id="d", file_id="f", extracted_id="x", content="x" * 100, extractor="gliner", model="g"
-    )
+    m = _to_mention(span, dataset_ids=["d"], extracted_id="x", content="x" * 100, extractor="gliner", model="g")
     assert m is not None
     assert m.entity_type == EntityType.ORGANIZATION
     assert m.entity_attribute == "name"
@@ -30,18 +28,34 @@ def test_to_mention_maps_org_span():
 def test_to_mention_trims_quotes_and_possessive_into_one_name_group(written):
     content = f"met {written} today"
     span = EntitySpan(surface_text=written, label="person", start_offset=4, end_offset=4 + len(written), score=0.9)
-    m = _to_mention(span, dataset_id="d", file_id="f", extracted_id="x", content=content, extractor="g", model="g")
+    m = _to_mention(span, dataset_ids=["d"], extracted_id="x", content=content, extractor="g", model="g")
     assert m is not None
     assert m.surface_text == "Greg Wexley" == content[m.start_offset : m.end_offset]
     assert m.normalized_value == "greg wexley"
+
+
+def test_to_mention_widens_a_name_cut_at_the_comma_of_a_quoted_display_name():
+    """`> To: "Wexley, Greg"<gwexley04@gmail.com>`: the model tags `Wexley` only; the name is the quoted text."""
+    content = '> From: "Seaview Admissions"<admit@example.edu>\n> To: "Wexley, Greg"<gwexley04@gmail.com>\n'
+    start = content.index("Wexley,")
+    span = EntitySpan(surface_text="Wexley", label="person", start_offset=start, end_offset=start + 6, score=0.9)
+    m = _to_mention(span, dataset_ids=["d"], extracted_id="x", content=content, extractor="g", model="g")
+    assert m is not None
+    assert m.surface_text == "Wexley, Greg" == content[m.start_offset : m.end_offset]
+
+
+def test_to_mention_keeps_an_unquoted_comma_name_as_tagged():
+    content = "Dear Wexley, thanks for the note"
+    span = EntitySpan(surface_text="Wexley", label="person", start_offset=5, end_offset=11, score=0.9)
+    m = _to_mention(span, dataset_ids=["d"], extracted_id="x", content=content, extractor="g", model="g")
+    assert m is not None and m.surface_text == "Wexley"
 
 
 def test_to_mention_skips_selector_and_unknown_labels():
     assert (
         _to_mention(
             EntitySpan(surface_text="+1 555 0100", label="phone number", start_offset=0, end_offset=11),
-            dataset_id="d",
-            file_id="f",
+            dataset_ids=["d"],
             extracted_id="x",
             content="+1 555 0100",
             extractor="llm",
@@ -52,8 +66,7 @@ def test_to_mention_skips_selector_and_unknown_labels():
     assert (
         _to_mention(
             EntitySpan(surface_text="widget", label="product", start_offset=0, end_offset=6),
-            dataset_id="d",
-            file_id="f",
+            dataset_ids=["d"],
             extracted_id="x",
             content="widget",
             extractor="llm",
@@ -68,7 +81,9 @@ def test_relations_map_to_mention_rows_by_offset():
     rels = [
         RelationSpan(label="employed by", head_text="John", tail_text="Acme", head_start=10, tail_start=40, score=0.7)
     ]
-    rows = _relations_for_file(rels, refs, dataset_id="d", file_id="f", content="y" * 100, extractor="llm", model="m")
+    rows = _relations_for_file(
+        rels, refs, dataset_ids=["d"], text_id="x", content="y" * 100, extractor="llm", model="m"
+    )
     assert len(rows) == 1
     assert (rows[0].src_mention_id, rows[0].dst_mention_id) == ("head", "tail")
     assert rows[0].relationship_type == RelationshipType.EMPLOYED_BY
@@ -81,8 +96,8 @@ def test_relations_dropped_when_endpoint_missing_or_label_unknown():
         _relations_for_file(
             [RelationSpan(label="employed by", head_text="a", tail_text="b", head_start=10, tail_start=99, score=0.5)],
             refs,
-            dataset_id="d",
-            file_id="f",
+            dataset_ids=["d"],
+            text_id="x",
             content="z" * 100,
             extractor="llm",
             model="m",
@@ -94,8 +109,8 @@ def test_relations_dropped_when_endpoint_missing_or_label_unknown():
         _relations_for_file(
             [RelationSpan(label="frobnicates", head_text="a", tail_text="b", head_start=10, tail_start=40, score=0.5)],
             refs2,
-            dataset_id="d",
-            file_id="f",
+            dataset_ids=["d"],
+            text_id="x",
             content="z" * 100,
             extractor="llm",
             model="m",
@@ -139,7 +154,7 @@ def _new(start, end, value, entity_type="person"):
     from cipher.schemas.graph.mention import MentionCreate
 
     return MentionCreate(
-        dataset_id="d",
+        dataset_ids=["d"],
         mentioned_type="EXTRACTED_TEXT",
         mentioned_id="x",
         surface_text=value,

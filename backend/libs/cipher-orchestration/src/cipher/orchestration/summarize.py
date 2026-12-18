@@ -15,10 +15,9 @@ table its stored sample rows plus the column mapping -- tables need no text extr
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
-from sqlalchemy import select
 from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import (
@@ -31,7 +30,6 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.schemas.content.search import TextChunk
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
-    TEXT_NATIVE_GROUPS,
     EnrichableType,
     EnrichmentType,
 )
@@ -95,41 +93,21 @@ Embed = Callable[[str], Awaitable[list[float]]]
 
 
 async def existing_summary(session: "AsyncSession", file: FileTable) -> TextChunk | None:
-    """The dataset's summary chunk for this file's content, if any."""
-    return await PostgresChunkRetrievalRepository(session=session).summary_for(
-        dataset_id=file.dataset_id, sha256=file.sha256
-    )
+    """The summary chunk of this file's text (shared by every copy, in every dataset), if any."""
+    if file.text_id is None:
+        return None
+    return await PostgresChunkRetrievalRepository(session=session).summary_for(text_id=file.text_id)
 
 
 async def _store(
     session: "AsyncSession", file: FileTable, *, text: str, model: str | None, embedding: list[float] | None
 ) -> None:
-    """Write the summary chunk shared by every file in the dataset with this content."""
-    duplicates = (
-        await session.execute(
-            select(FileTable.id).where(FileTable.dataset_id == file.dataset_id, FileTable.sha256 == file.sha256)
-        )
-    ).scalars()
+    """Write the summary chunk of the file's text, shared by every copy of it."""
+    if file.text_id is None:
+        raise ValueError(f"file {file.id} has no text to hang a summary on")
     await PostgresChunkRetrievalRepository(session=session).upsert_summary(
-        dataset_id=file.dataset_id,
-        file_id=file.id,
-        sha256=file.sha256,
-        filetype_group=file.filetype_group,
-        duplicate_file_ids=sorted({file.id, *duplicates}),
-        text=text.strip(),
-        generated_by=model,
-        embedding=embedding,
+        text_id=file.text_id, text=text.strip(), generated_by=model, embedding=embedding
     )
-
-
-async def _reuse(session: "AsyncSession", file: FileTable) -> bool:
-    """Copy this content's summary from another dataset (with its embedding) instead of calling the model."""
-    found = await PostgresChunkRetrievalRepository(session=session).any_summary(file.sha256)
-    if found is None:
-        return False
-    text, model, embedding = found
-    await _store(session, file, text=text, model=model, embedding=embedding or None)
-    return True
 
 
 async def summarize_file(
@@ -144,17 +122,13 @@ async def summarize_file(
 ) -> TextChunk | None:
     """Summarize one file now (the Summarize button) and return its summary chunk; None when there's nothing to read.
 
-    Cached: the dataset's summary for this content is returned unless `force`; another dataset's is reused.
+    Cached: the text's summary (written for any copy, in any dataset) is returned unless `force`.
     """
     file = await session.get(FileTable, file_id)
-    if file is None:
+    if file is None or file.text_id is None:
         return None
-    if not force:
-        if (cached := await existing_summary(session, file)) is not None:
-            return cached
-        if await _reuse(session, file):
-            await session.commit()
-            return await existing_summary(session, file)
+    if not force and (cached := await existing_summary(session, file)) is not None:
+        return cached
     source = await summary_input(session, file)
     if source is None:
         return None
@@ -168,15 +142,11 @@ async def summarize_file(
 
 
 async def _queue(session: "AsyncSession", dataset_id: str, filetype_groups: Sequence[str]) -> int:
-    """Documents, emails and tables by group (tables read their mapping); other groups only when they have text."""
+    """Tables by group (they read their mapping); other groups as text readers (`queue_text_readers`)."""
     enrichments = PostgresEnrichmentRepository(session=session)
     count = 0
     for group in filetype_groups:
-        queue = (
-            enrichments.queue_enrichments_by_filter
-            if group in TEXT_NATIVE_GROUPS or group == TABLE_GROUP
-            else enrichments.queue_files_with_text
-        )
+        queue = enrichments.queue_enrichments_by_filter if group == TABLE_GROUP else enrichments.queue_text_readers
         count += await queue(
             dataset_id=dataset_id, enrichment_type=EnrichmentType.TEXT_SUMMARIZATION, filetype_group=group
         )
@@ -201,11 +171,11 @@ async def summarize_workflow(
     runner = PromptRunner(Settings())
     enrichments = PostgresEnrichmentRepository(session=session)
     await _queue(session, dataset_id, filetype_groups)
-    pending = dict(
+    pending: dict[str, Any] = dict(
         enrichment_type=EnrichmentType.TEXT_SUMMARIZATION, enrichable_type=EnrichableType.FILE, dataset_id=dataset_id
     )
     total = await enrichments.count_pending(**pending)
-    counts = {"files": 0, "llm_calls": 0, "reused": 0, "cached": 0, "skipped": 0, "failed": 0}
+    counts = {"files": 0, "llm_calls": 0, "cached": 0, "skipped": 0, "failed": 0}
     semaphore = asyncio.Semaphore(concurrency)
 
     async def call(source: SummaryInput):
@@ -227,31 +197,37 @@ async def summarize_workflow(
             await session.commit()
 
             # The session isn't safe across concurrent tasks: read everything, call the model in parallel, then write.
+            # One model call per text: a copy whose text is summarized, or queued in this batch, waits on it.
             completed, skipped, failed, todo = [], {}, {}, []
             files: dict[str, FileTable] = {}
+            same_text: dict[str, list[str]] = {}
             for item in batch:
                 file = await session.get(FileTable, item.resource["id"])
                 if file is not None:
                     files[item.enrichment.id] = file
                 if file is None:
                     skipped[item.enrichment.id] = "file gone"
+                elif file.text_id is None:
+                    skipped[item.enrichment.id] = "no text to summarize"
                 elif await existing_summary(session, file) is not None:
                     counts["cached"] += 1
                     completed.append(item.enrichment.id)
-                elif await _reuse(session, file):
-                    counts["reused"] += 1
-                    completed.append(item.enrichment.id)
+                elif file.text_id in same_text:
+                    same_text[file.text_id].append(item.enrichment.id)
                 elif (source := await summary_input(session, file)) is None:
                     skipped[item.enrichment.id] = "no text to summarize"
                 else:
+                    same_text[file.text_id] = []
                     todo.append((item, source))
 
             results = await asyncio.gather(*(call(source) for _, source in todo))
             for (item, _), result in zip(todo, results, strict=True):
+                waiting = same_text[files[item.enrichment.id].text_id or ""]
                 if isinstance(result, Exception):
                     logger.warning(f"Summary failed for {item.resource['filename']}: {result}")
-                    failed[item.enrichment.id] = result
+                    failed |= {enrichment_id: result for enrichment_id in [item.enrichment.id, *waiting]}
                     continue
+                completed.extend(waiting)
                 await _store(
                     session,
                     files[item.enrichment.id],

@@ -2,8 +2,11 @@
 
 One `chunk` table (text + embedding + optional `text_tsv`) joined to `mention`
 for entity/graph filtering, so keyword + semantic + entity + multi-hop graph is a
-single SQL query grouped by file. See docs/search.md /
-docs/search.md.
+single SQL query. A chunk is a slice of a **text**, shared by every file (copy) and
+dataset holding it (`text_id`, `dataset_ids`), so results are one per text; each shows
+the earliest copy the reader can see that passes the copy-level filters. Copy-level
+filters (senders and recipients, source tags, message states, file type, content tags)
+must all hold on that same copy. See docs/search.md and docs/proposals/shared-content.md.
 
 Keyword ranking is `RETRIEVAL__TEXT_RANKER`:
   - `pg_search`  -> ParadeDB BM25 (`|||`) with an ICU tokenizer  [default]
@@ -13,9 +16,9 @@ index paths are added. A ranker whose extension isn't installed downgrades a run
 (`effective_text_ranker`), so search works on plain Postgres.
 """
 
-import json
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from loguru import logger
@@ -23,21 +26,22 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository, ChunkSpan
-from cipher.datastores.postgres.repositories.mention import (
-    PostgresMentionRepository,
-    correspondence_predicates,
-)
+from cipher.datastores.postgres.repositories.correspondence import copy_conditions
+from cipher.datastores.postgres.repositories.extracted_text import content_datasets
+from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
 from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
 from cipher.datastores.postgres.utils import affected_rows, normalize_name
+from cipher.datastores.postgres.vector_indexes import VectorPath, text_array_literal, vector_path
 from cipher.datastores.postgres.vectors import candidates_sql, quantized_index_sql
-from cipher.datastores.vector_search import vector_search
-from cipher.schemas._base.common import PaginatedResponse
+from cipher.datastores.vector_search import CHUNK_OVERSAMPLE, MAX_SCAN_TUPLES
 from cipher.schemas.content.document import ScoredDocumentTextChunk
 from cipher.schemas.content.email import ScoredEmailTextChunk
 from cipher.schemas.content.results import FileSearchResult, MonthCount, PaginatedFileSearchResponse, ResultShape
 from cipher.schemas.content.search import (
     SUMMARY_CHUNK_INDEX,
+    ChunkFilters,
     ChunkSortField,
+    FoundIn,
     MentionSpan,
     RetrievalMode,
     RetrievalQuery,
@@ -54,11 +58,11 @@ _TSV_INDEX = "ix_chunk_text_tsv"
 # mid-load, and per-batch maintenance is slow. The plain btree/PK indexes stay.
 _SEARCH_INDEXES = (_BM25_INDEX, _HNSW_INDEX, _TSV_INDEX)
 _RRF_K = 60
-_MAX_CHUNKS_PER_FILE = 50
-# Candidate pool for semantic / hybrid ranking before grouping by file -- mirrors
+_MAX_CHUNKS_PER_TEXT = 50
+# Candidate pool for semantic / hybrid ranking before grouping by text -- mirrors
 # ES kNN `num_candidates`. `total` for those modes is a floor over this pool.
 _MIN_POOL = 500
-# Keyword `total` counts files over at most this many matching chunks: exact below it, a floor
+# Keyword `total` counts texts over at most this many matching chunks: exact below it, a floor
 # above it. An uncapped count grows with how common the term is (813 ms p50 at 875k chunks).
 _KEYWORD_COUNT_CAP = 5_000
 # Keyword ranker -> (Postgres extension it needs, ranker it downgrades to without it).
@@ -69,6 +73,16 @@ _RANKER_LADDER: dict[str, tuple[str, str]] = {
 }
 # Configured ranker -> the one this database supports; resolved once per process.
 _effective_rankers: dict[str, str] = {}
+# A mention filter resolved to at most this many texts goes into the candidate stage as a list;
+# a longer one is checked per candidate after it, over a wider pool.
+STAGE_A_TEXT_LIMIT = 5_000
+_WIDE_POOL_FACTOR = 4
+# The same-copy check dropping more than this share of a full pool widens the pool once.
+_EXACT_DROP_SHARE = 0.5
+_CHUNK_COLUMNS = (
+    "c.id, c.text_id, c.dataset_ids, c.filetype_groups, c.chunk_index, c.start_offset, c.end_offset, c.text, "
+    "c.text_translated, c.is_summary, c.generated_by, c.language, c.date_created, c.date_content"
+)
 
 
 def effective_text_ranker(configured: str, *, installed: set[str]) -> str:
@@ -84,17 +98,290 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
 
+# ---- copies: the files holding a text, and the filters that apply to one copy ----
+
+
+def has_party_filter(filters: ChunkFilters) -> bool:
+    """Whether a sender / recipient / participant filter is set (dates then apply per copy too)."""
+    return bool(filters.sent_from or filters.sent_to or filters.participants)
+
+
+def copy_scope(filters: ChunkFilters, params: dict, *, alias: str = "f") -> list[str]:
+    """The request's dataset scope on a copy (row-level security limits it further under a scoped session)."""
+    conditions = []
+    if filters.dataset_id:
+        params["copy_dataset_id"] = filters.dataset_id
+        conditions.append(f"{alias}.dataset_id = :copy_dataset_id")
+    if filters.dataset_ids is not None:
+        params["copy_dataset_ids"] = list(filters.dataset_ids)
+        conditions.append(f"{alias}.dataset_id = ANY(cast(:copy_dataset_ids AS text[]))")
+    return conditions
+
+
+def filetype_condition(
+    groups: list[str] | None, filetypes: list[str] | None, params: dict, *, alias: str, key: str
+) -> str | None:
+    """The file is of any of these filetype groups or filetypes (a group ticked whole, or single filetypes)."""
+    either = []
+    if groups:
+        params[f"{key}_groups"] = list(groups)
+        either.append(f"{alias}.filetype_group = ANY(cast(:{key}_groups AS text[]))")
+    if filetypes:
+        params[f"{key}_types"] = list(filetypes)
+        either.append(f"{alias}.filetype = ANY(cast(:{key}_types AS text[]))")
+    return "(" + " OR ".join(either) + ")" if either else None
+
+
+def structure_conditions(filters: ChunkFilters, params: dict, *, alias: str = "f") -> list[str]:
+    """Attachments (with / without, of which types) and where the copy was found (any of)."""
+    conditions = []
+    if filters.has_attachments is not None:
+        attachment = f"a.parent_id = {alias}.id AND a.is_attachment"
+        of_type = filetype_condition(
+            filters.attachment_filetype_groups, filters.attachment_filetypes, params, alias="a", key="attachment"
+        )
+        if filters.has_attachments and of_type:
+            attachment += f" AND {of_type}"
+        exists = f"EXISTS (SELECT 1 FROM file a WHERE {attachment})"
+        conditions.append(exists if filters.has_attachments else f"NOT {exists}")
+    found = {
+        FoundIn.TOP_LEVEL: f"{alias}.parent_id IS NULL",
+        FoundIn.EMAIL_ATTACHMENT: f"{alias}.is_attachment",
+        FoundIn.ARCHIVE_MEMBER: (
+            f"EXISTS (SELECT 1 FROM file pa WHERE pa.id = {alias}.parent_id AND pa.filetype_group = 'archive')"
+        ),
+    }
+    if filters.found_in and set(filters.found_in) != set(found):
+        conditions.append("(" + " OR ".join(found[way] for way in filters.found_in) + ")")
+    return conditions
+
+
+def structure_narrows(filters: ChunkFilters) -> bool:
+    """Whether the filters keep few files (single filetypes, with attachments, nested only) rather than most."""
+    return (
+        bool(filters.filetypes)
+        or bool(filters.has_attachments)
+        or bool(filters.found_in and FoundIn.TOP_LEVEL not in filters.found_in)
+    )
+
+
+async def structure_texts(session: AsyncSession, filters: ChunkFilters) -> tuple[list[str], bool] | None:
+    """Texts to keep (`False`) or drop (`True`) for the structure filters, whichever list is short; None if unset.
+
+    Kept: a visible copy meets them. Dropped: no visible copy does (the filters keep most files). Single
+    filetypes count here too: chunk rows only know filetype groups.
+    """
+    params: dict = {}
+    conditions = structure_conditions(filters, params)
+    if filters.filetypes and (
+        of_type := filetype_condition(filters.filetype_groups, filters.filetypes, params, alias="f", key="kept")
+    ):
+        conditions.append(of_type)
+    if not conditions:
+        return None
+    meets = " AND ".join(conditions)
+    scope = " AND ".join(["f.text_id IS NOT NULL", *copy_scope(filters, params)])
+    if structure_narrows(filters):
+        sql = f"SELECT DISTINCT f.text_id FROM file f WHERE {scope} AND {meets}"
+    else:
+        sql = f"SELECT f.text_id FROM file f WHERE {scope} GROUP BY f.text_id HAVING NOT bool_or({meets})"
+    rows = await session.execute(sa_text(sql), params)
+    return list(rows.scalars().all()), not structure_narrows(filters)
+
+
+async def scope_filetype_groups(session: AsyncSession, filters: ChunkFilters) -> list[str]:
+    """The groups a type filter reaches: its groups plus the groups of its single filetypes (chunk rows know groups)."""
+    if not filters.filetypes:
+        return list(filters.filetype_groups or [])
+    rows = await session.execute(
+        sa_text("SELECT DISTINCT filetype_group FROM file WHERE filetype = ANY(cast(:types AS text[]))"),
+        {"types": list(filters.filetypes)},
+    )
+    return sorted({*(filters.filetype_groups or []), *(group for group in rows.scalars().all() if group)})
+
+
+def copy_label_conditions(filters: ChunkFilters, params: dict, *, alias: str = "f") -> list[str]:
+    """File type, content tags, source tags and message states one copy must match (excludes: must not)."""
+    conditions = []
+    if of_type := filetype_condition(filters.filetype_groups, filters.filetypes, params, alias=alias, key="copy"):
+        conditions.append(of_type)
+    conditions += structure_conditions(filters, params, alias=alias)
+    if filters.tags:
+        params["copy_tags"] = list(filters.tags)
+        conditions.append(f"{alias}.tags ?| cast(:copy_tags AS text[])")
+    for column, include, exclude in (
+        ("source_tags", filters.source_tags, filters.exclude_source_tags),
+        ("message_states", filters.message_states, filters.exclude_message_states),
+    ):
+        if include:
+            params[f"copy_{column}"] = list(include)
+            conditions.append(f"{alias}.{column} ?| cast(:copy_{column} AS text[])")
+        if exclude:
+            params[f"copy_exclude_{column}"] = list(exclude)
+            conditions.append(f"NOT ({alias}.{column} ?| cast(:copy_exclude_{column} AS text[]))")
+    return conditions
+
+
+def has_copy_filter(filters: ChunkFilters) -> bool:
+    """Whether any filter must hold on one copy: parties, dates, file type, content or source tags, states."""
+    return bool(
+        has_party_filter(filters)
+        or filters.date_from
+        or filters.date_to
+        or filters.filetypes
+        or filters.tags
+        or filters.source_tags
+        or filters.exclude_source_tags
+        or filters.message_states
+        or filters.exclude_message_states
+        or filters.has_attachments is not None
+        or filters.found_in
+    )
+
+
+def copy_conditions_sql(filters: ChunkFilters, params: dict, *, alias: str) -> str | None:
+    """Every copy-level condition on `alias` (no scope), or None when nothing is filtered per copy."""
+    conditions = [
+        *copy_label_conditions(filters, params, alias=alias),
+        *copy_conditions(filters, params, file_alias=alias),
+    ]
+    return " AND ".join(conditions) or None
+
+
+async def party_addresses(session: AsyncSession, entity_ids: list[str]) -> list[str]:
+    """The header addresses of these entities: their own and their `has_selector` selectors' normalized values."""
+    rows = await session.execute(
+        sa_text(
+            "WITH identity AS (SELECT unnest(cast(:ids AS text[])) AS id UNION SELECT r.dst_entity_id "
+            "FROM entity_relationship r WHERE r.src_entity_id = ANY(cast(:ids AS text[])) "
+            "AND r.relationship_type = 'HAS_SELECTOR') "
+            "SELECT DISTINCT lower(m.normalized_value) FROM mention m JOIN identity i ON i.id = m.entity_id "
+            "WHERE m.field_path LIKE 'header.%' AND m.normalized_value IS NOT NULL "
+            "UNION SELECT lower(e.display_name) FROM entity e JOIN identity i ON i.id = e.id "
+            "WHERE e.entity_type = 'SELECTOR'"
+        ),
+        {"ids": entity_ids},
+    )
+    return sorted(rows.scalars().all())
+
+
+async def exact_copy_texts(session: AsyncSession, filters: ChunkFilters, *, text_ids: list[str]) -> set[str]:
+    """The subset of `text_ids` with one visible copy meeting every copy-level filter at once."""
+    if not text_ids:
+        return set()
+    params: dict = {"texts": text_ids}
+    conditions = " AND ".join(
+        [
+            "f.text_id = ANY(cast(:texts AS text[]))",
+            *copy_scope(filters, params),
+            copy_conditions_sql(filters, params, alias="f") or "true",
+        ]
+    )
+    rows = await session.execute(sa_text(f"SELECT DISTINCT f.text_id FROM file f WHERE {conditions}"), params)
+    return set(rows.scalars().all())
+
+
+@dataclass
+class ShownCopy:
+    """The copy a text's search hit shows, and how many copies / datasets the reader can see."""
+
+    file_id: str
+    filename: str
+    filetype: str
+    filetype_group: str
+    metadata: dict
+    tags: list[str] = field(default_factory=list)
+    source_tags: list[str] = field(default_factory=list)
+    message_states: list[str] = field(default_factory=list)
+    copy_count: int = 1
+    dataset_count: int = 1
+
+
+async def shown_copies(session: AsyncSession, *, text_ids: list[str], filters: ChunkFilters) -> dict[str, ShownCopy]:
+    """Per text: the earliest visible copy passing the copy-level filters (else the earliest visible), with counts."""
+    if not text_ids:
+        return {}
+    params: dict = {"texts": text_ids}
+    scope = " AND ".join(["fl.text_id = ANY(cast(:texts AS text[]))", *copy_scope(filters, params, alias="fl")])
+    passes = copy_conditions_sql(filters, params, alias="fl") or "true"
+    rows = await session.execute(
+        sa_text(
+            f"""
+            WITH picked AS (
+                SELECT fl.text_id, count(*) AS copy_count, count(DISTINCT fl.dataset_id) AS dataset_count,
+                       (array_agg(fl.id ORDER BY ({passes}) DESC, fl.date_created, fl.id))[1] AS file_id
+                FROM file fl WHERE {scope} GROUP BY fl.text_id
+            )
+            SELECT p.text_id, p.copy_count, p.dataset_count, f.id, f.filename, f.filetype, f.filetype_group,
+                   f.tags, f.source_tags, f.message_states,
+                   coalesce(f.metadata, '{{}}') || coalesce(t.metadata - 'tables' - 'document_structure', '{{}}') AS meta
+            FROM picked p JOIN file f ON f.id = p.file_id JOIN extracted_text t ON t.id = p.text_id
+            """
+        ),
+        params,
+    )
+    return {
+        row.text_id: ShownCopy(
+            file_id=row.id,
+            filename=row.filename,
+            filetype=row.filetype,
+            filetype_group=row.filetype_group,
+            metadata={"filename": row.filename, "filetype": row.filetype, **(row.meta or {})},
+            tags=list(row.tags or []),
+            source_tags=list(row.source_tags or []),
+            message_states=list(row.message_states or []),
+            copy_count=row.copy_count,
+            dataset_count=row.dataset_count,
+        )
+        for row in rows.all()
+    }
+
+
+async def to_text_ids(session: AsyncSession, ids: list[str]) -> list[str]:
+    """File ids and text ids (a mention's source is either) as the text ids they stand for."""
+    if not ids:
+        return []
+    rows = await session.execute(
+        sa_text(
+            "SELECT text_id FROM file WHERE id = ANY(cast(:ids AS text[])) AND text_id IS NOT NULL "
+            "UNION SELECT id FROM extracted_text WHERE id = ANY(cast(:ids AS text[]))"
+        ),
+        {"ids": ids},
+    )
+    return list(rows.scalars().all())
+
+
+async def texts_mentioning(session: AsyncSession, *, entity_ids: list[str], dataset_id: str | None) -> list[str]:
+    """Texts mentioning any of the entities: in a span, or in a copy's email headers / metadata."""
+    scope = "AND m.dataset_ids @> ARRAY[cast(:dataset_id AS text)]" if dataset_id else ""
+    rows = await session.execute(
+        sa_text(
+            "SELECT m.mentioned_id FROM mention m WHERE m.file_id IS NULL AND m.mentioned_type = 'EXTRACTED_TEXT' "
+            f"AND m.entity_id = ANY(cast(:ids AS text[])) {scope} "
+            "UNION SELECT f.text_id FROM mention m JOIN file f ON f.id = m.file_id "
+            f"WHERE f.text_id IS NOT NULL AND m.entity_id = ANY(cast(:ids AS text[])) {scope}"
+        ),
+        {"ids": entity_ids, "dataset_id": dataset_id},
+    )
+    return list(rows.scalars().all())
+
+
 def scored_chunk(
-    row: Mapping[str, Any], meta: Mapping[str, Any], score: float, mention_spans: list[MentionSpan]
+    row: Mapping[str, Any], score: float, mention_spans: list[MentionSpan], *, copy: ShownCopy | None
 ) -> ScoredDocumentTextChunk | ScoredEmailTextChunk:
-    """Rebuild a Scored{Document,Email}TextChunk from a `chunk` row + `extracted_text.metadata`."""
+    """Rebuild a Scored{Document,Email}TextChunk from a `chunk` row, shown through `copy` (None: no copy's fields)."""
+    groups = list(row["filetype_groups"] or [])
+    group = copy.filetype_group if copy else (groups[0] if groups else "document")
+    meta = copy.metadata if copy else {}
     common: dict[str, Any] = dict(
         id=row["id"],
-        dataset_id=row["dataset_id"],
-        file_id=row["file_id"],
-        sha256=row["sha256"],
-        duplicate_file_ids=row["duplicate_file_ids"] or [],
-        filetype=meta.get("filetype") or row["filetype_group"],
+        text_id=row["text_id"],
+        dataset_ids=list(row["dataset_ids"] or []),
+        filetype_groups=groups,
+        file_id=copy.file_id if copy else None,
+        filetype=copy.filetype if copy else None,
+        copy_count=copy.copy_count if copy else 1,
+        dataset_count=copy.dataset_count if copy else 1,
         chunk_index=row["chunk_index"],
         start_offset=row["start_offset"],
         end_offset=row["end_offset"],
@@ -107,25 +394,45 @@ def scored_chunk(
         score=score,
         mention_spans=mention_spans,
     )
-    if row["filetype_group"] == "email":
+    if group == "email":
         return ScoredEmailTextChunk(**common, **{k: v for k, v in meta.items() if k not in common})
     doc_meta = {k: v for k, v in meta.items() if k not in common and k not in {"tables", "document_structure"}}
-    doc_meta.setdefault("filename", meta.get("title") or row["file_id"])  # extracted_text may be absent
-    return ScoredDocumentTextChunk(**common, **doc_meta)
+    doc_meta.setdefault("filename", meta.get("title") or row["text_id"])
+    return ScoredDocumentTextChunk(**common, **doc_meta, filetype_group="image" if group == "image" else "document")
 
 
 def _result_shape(rows) -> ResultShape:
-    """Content-date histogram and `filetype_group` mix of the candidate pool, counted per file."""
+    """Content-date histogram and `filetype_group` mix of the candidate pool, counted per text."""
     months: dict[str, set[str]] = {}
     groups: dict[str, set[str]] = {}
     for row in rows:
-        groups.setdefault(row["filetype_group"], set()).add(row["file_id"])
+        for group in row["filetype_groups"] or ["document"]:
+            groups.setdefault(group, set()).add(row["text_id"])
         if row["date_content"] is not None:
-            months.setdefault(row["date_content"].strftime("%Y-%m"), set()).add(row["file_id"])
+            months.setdefault(row["date_content"].strftime("%Y-%m"), set()).add(row["text_id"])
     return ResultShape(
-        date_histogram=[MonthCount(month=month, files=len(files)) for month, files in sorted(months.items())],
-        filetype_groups={group: len(files) for group, files in groups.items()},
+        date_histogram=[MonthCount(month=month, files=len(texts)) for month, texts in sorted(months.items())],
+        filetype_groups={group: len(texts) for group, texts in groups.items()},
         sample_size=len(rows),
+    )
+
+
+def _chunk(row: Mapping[Any, Any]) -> TextChunk:
+    embedding = row.get("embedding")
+    return TextChunk(
+        id=row["id"],
+        text_id=row["text_id"],
+        dataset_ids=list(row["dataset_ids"] or []),
+        filetype_groups=list(row["filetype_groups"] or []),
+        chunk_index=row["chunk_index"],
+        start_offset=row["start_offset"],
+        end_offset=row["end_offset"],
+        text=row["text"],
+        is_summary=bool(row.get("is_summary")),
+        generated_by=row.get("generated_by"),
+        language=row.get("language"),
+        embedding=[float(x) for x in embedding.strip("[]").split(",")] if embedding else [],
+        date_created=row["date_created"],
     )
 
 
@@ -143,8 +450,15 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         self.graph_repo = graph_repo
         self.graph_expand_entity_cap = graph_expand_entity_cap
         self.mentions = PostgresMentionRepository(session=session)
-        self._value_files: list[str] | None = None
-        self._group_files: list[list[str]] = []
+        self._value_texts: list[str] | None = None
+        self._group_texts: list[list[str]] = []
+        self._expand_texts: list[str] | None = None
+        self._structure_texts: list[str] | None = None
+        self._dropped_texts: list[str] = []
+        self._scope_groups: list[str] = []
+        self._addresses: dict[str, list[str]] = {}
+        self._scope_ids: list[str] = []
+        self._wide_pool = False
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -208,9 +522,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 await self.session.execute(
                     sa_text(
                         f"CREATE INDEX {_BM25_INDEX} ON chunk USING bm25 "
-                        "(id, text, text_translated, dataset_id, filetype_group, file_id, language) "
+                        "(id, text, text_translated, text_id, dataset_ids, filetype_groups, language) "
                         "WITH (key_field='id', text_fields='"
-                        '{"text": {"tokenizer": {"type": "icu"}}, "text_translated": {"tokenizer": {"type": "icu"}}}\')'
+                        '{"text": {"tokenizer": {"type": "icu"}}, "text_translated": {"tokenizer": {"type": "icu"}}, '
+                        '"dataset_ids": {"tokenizer": {"type": "keyword"}, "fast": true}}\')'
                     )
                 )
                 await self.session.commit()
@@ -225,13 +540,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
     # ---- writes --------------------------------------------------------
 
     async def upsert_chunks(self, chunks: list[TextChunk], *, include_embedding: bool = True) -> tuple[int, int]:
-        """Insert/replace `chunk` rows keyed by `TextChunk.id`.
+        """Insert/replace `chunk` rows keyed by `TextChunk.id`, with their text's `dataset_ids` from the start.
 
-        `include_embedding=False` writes identity + span + text only, leaving
-        `embedding` untouched -- for `upsert_chunk_spans` (the elasticsearch
-        backend's use of this table as the mention join anchor only; the
-        embedding already lives in ES and doesn't need a second, expensive copy
-        here).
+        `include_embedding=False` writes identity + span + text only, leaving `embedding` untouched.
         """
         if not chunks:
             return 0, 0
@@ -239,11 +550,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         rows = [
             {
                 "id": c.id,
-                "dataset_id": c.dataset_id,
-                "file_id": c.file_id,
-                "sha256": c.sha256,
-                "filetype_group": getattr(c, "filetype_group", "document"),
-                "duplicate_file_ids": json.dumps(c.duplicate_file_ids or [c.file_id]),
+                "text_id": c.text_id,
+                "dataset_ids": list(c.dataset_ids),
+                "filetype_groups": list(c.filetype_groups),
                 "chunk_index": c.chunk_index,
                 "start_offset": c.start_offset,
                 "end_offset": c.end_offset,
@@ -252,7 +561,6 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 "generated_by": c.generated_by,
                 "language": c.language,
                 "embedding": (str(list(c.embedding)) if c.embedding else None) if include_embedding else None,
-                "title": getattr(c, "title", None) or getattr(c, "subject", None),
                 "date_content": _as_utc(getattr(c, "date_sent", None) or getattr(c, "date_content_created", None)),
             }
             for c in chunks
@@ -260,11 +568,11 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         embedding_set_clause = "embedding=EXCLUDED.embedding, " if include_embedding else ""
         await self.session.execute(
             sa_text(
-                "INSERT INTO chunk (id,dataset_id,file_id,sha256,filetype_group,duplicate_file_ids,"
-                "chunk_index,start_offset,end_offset,text,is_summary,generated_by,language,embedding,date_content,text_tsv) VALUES "
-                "(:id,:dataset_id,:file_id,:sha256,:filetype_group,CAST(:duplicate_file_ids AS jsonb),"
-                ":chunk_index,:start_offset,:end_offset,:text,:is_summary,:generated_by,:language,:embedding,"
-                f":date_content,{self._tsv_sql(text_param='text')}) "
+                "INSERT INTO chunk (id,text_id,dataset_ids,filetype_groups,chunk_index,start_offset,end_offset,text,"
+                "is_summary,generated_by,language,embedding,date_content,text_tsv) "
+                "VALUES (:id,:text_id,cast(:dataset_ids AS text[]),cast(:filetype_groups AS varchar[]),:chunk_index,"
+                ":start_offset,:end_offset,:text,:is_summary,:generated_by,:language,:embedding,:date_content,"
+                f"{self._tsv_sql(text_param='text')}) "
                 "ON CONFLICT (id) DO UPDATE SET "
                 f"text=EXCLUDED.text, text_tsv=EXCLUDED.text_tsv, {embedding_set_clause}"
                 # a re-embed keeps the detected language unless the text itself changed
@@ -274,151 +582,119 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 "text_translated=CASE WHEN chunk.text = EXCLUDED.text THEN chunk.text_translated END, "
                 "translation_ids=CASE WHEN chunk.text = EXCLUDED.text THEN chunk.translation_ids ELSE '{}' END, "
                 "generated_by=EXCLUDED.generated_by, "
-                "date_content=EXCLUDED.date_content, "
-                "end_offset=EXCLUDED.end_offset, "
-                # union, not replace: content-identical files in a dataset upsert the
-                # same chunk id (deterministic), each contributing its own file_id
-                "duplicate_file_ids=(SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb) "
-                "FROM jsonb_array_elements_text(chunk.duplicate_file_ids || EXCLUDED.duplicate_file_ids) v)"
+                "end_offset=EXCLUDED.end_offset, dataset_ids=EXCLUDED.dataset_ids, "
+                "filetype_groups=EXCLUDED.filetype_groups"
             ),
-            [{k: v for k, v in r.items() if k != "title"} for r in rows],
+            rows,
         )
+        await self.refresh_copy_fields(sorted({c.text_id for c in chunks}))
         return len(rows), 0
 
     async def upsert_chunk_spans(self, chunks: list[TextChunk]) -> tuple[int, int]:
         """Write identity + span + text only (no embedding) -- see `upsert_chunks`."""
         return await self.upsert_chunks(chunks, include_embedding=False)
 
-    # Alias so this repo is a drop-in for `ElasticsearchTextChunkRepository` in the embed pipeline.
     async def bulk_index(self, chunks: list[TextChunk], show_progress: bool = False) -> tuple[int, int]:
         """Alias for `upsert_chunks` (embed-pipeline drop-in)."""
         return await self.upsert_chunks(chunks)
 
-    async def list_by_file_id(self, file_id: str, limit: int = 500) -> list[TextChunk]:
-        """Alias for `chunks_for_file` (embed-pipeline drop-in for cross-dataset clone)."""
-        return await self.chunks_for_file(file_id)
-
-    async def delete_by_file_id(self, file_id: str) -> int:
-        """Delete the text chunks a file owns as representative (its summary is kept). Caller commits."""
+    async def delete_by_text_ids(self, text_ids: list[str]) -> int:
+        """Delete these texts' chunks (their summaries are kept). Caller commits."""
         res = await self.session.execute(
-            sa_text("DELETE FROM chunk WHERE file_id = :f AND NOT is_summary"), {"f": file_id}
+            sa_text("DELETE FROM chunk WHERE text_id = ANY(cast(:t AS text[])) AND NOT is_summary"), {"t": text_ids}
         )
         return affected_rows(res)
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete every text chunk in a dataset; summaries (an LLM call each) survive (standalone -- commits)."""
+        """Delete the text chunks of every text the dataset holds, shared ones too; summaries survive (commits)."""
         res = await self.session.execute(
-            sa_text("DELETE FROM chunk WHERE dataset_id = :d AND NOT is_summary"), {"d": dataset_id}
+            sa_text("DELETE FROM chunk WHERE dataset_ids @> ARRAY[cast(:d AS text)] AND NOT is_summary"),
+            {"d": dataset_id},
         )
         await self.session.commit()
         return affected_rows(res)
 
-    async def attach_duplicate(self, *, dataset_id: str, sha256: str, file_id: str) -> bool:
-        """Add `file_id` to the `duplicate_file_ids` of this content's chunks. Caller commits."""
-        res = await self.session.execute(
-            sa_text(
-                "UPDATE chunk SET duplicate_file_ids = "
-                "  CASE WHEN duplicate_file_ids @> to_jsonb(cast(:f as text)) THEN duplicate_file_ids "
-                "       ELSE duplicate_file_ids || to_jsonb(cast(:f as text)) END "
-                "WHERE dataset_id = :d AND sha256 = :s"
-            ),
-            {"f": file_id, "d": dataset_id, "s": sha256},
+    async def text_ids_with_chunks(self, text_ids: list[str]) -> set[str]:
+        """The subset of `text_ids` already chunked (embedded once for every copy)."""
+        if not text_ids:
+            return set()
+        rows = await self.session.execute(
+            sa_text("SELECT DISTINCT text_id FROM chunk WHERE text_id = ANY(cast(:t AS text[])) AND NOT is_summary"),
+            {"t": text_ids},
         )
-        return affected_rows(res) > 0
+        return set(rows.scalars().all())
 
-    async def summary_for(self, *, dataset_id: str, sha256: str) -> TextChunk | None:
-        """The dataset's summary chunk for this content, if one was written."""
+    async def refresh_copy_fields(self, text_ids: list[str]) -> None:
+        """Re-read the copy-level filter fields (dates, addresses, source tags, states) and datasets of these texts.
+
+        One set-wise pass (`cipher_content_datasets`); rewrites only rows that changed. Caller commits.
+        """
+        await content_datasets(self.session, text_ids=text_ids)
+
+    async def add_filetype_group(self, text_ids: list[str], *, filetype_group: str) -> None:
+        """Note that a copy of another `filetype_group` holds these texts (rare: rewrites only rows missing it)."""
+        if text_ids:
+            await self.session.execute(
+                sa_text(
+                    "UPDATE chunk SET filetype_groups = array_append(filetype_groups, cast(:g AS varchar)) "
+                    "WHERE text_id = ANY(cast(:t AS text[])) AND NOT cast(:g AS varchar) = ANY(filetype_groups)"
+                ),
+                {"t": text_ids, "g": filetype_group},
+            )
+
+    async def summary_for(self, *, text_id: str) -> TextChunk | None:
+        """The text's summary chunk, if one was written."""
         row = (
             (
                 await self.session.execute(
                     sa_text(
-                        "SELECT id, dataset_id, file_id, sha256, filetype_group, duplicate_file_ids, text, "
-                        "generated_by, date_created FROM chunk "
-                        "WHERE dataset_id = :d AND sha256 = :s AND is_summary LIMIT 1"
+                        "SELECT id, text_id, dataset_ids, filetype_groups, chunk_index, start_offset, end_offset, "
+                        "text, is_summary, generated_by, language, date_created FROM chunk "
+                        "WHERE text_id = :t AND is_summary LIMIT 1"
                     ),
-                    {"d": dataset_id, "s": sha256},
+                    {"t": text_id},
                 )
             )
             .mappings()
             .one_or_none()
         )
-        if row is None:
-            return None
-        return TextChunk(
-            id=row["id"],
-            dataset_id=row["dataset_id"],
-            file_id=row["file_id"],
-            sha256=row["sha256"],
-            duplicate_file_ids=row["duplicate_file_ids"] or [],
-            filetype=row["filetype_group"],
-            chunk_index=SUMMARY_CHUNK_INDEX,
-            start_offset=0,
-            end_offset=0,
-            text=row["text"],
-            is_summary=True,
-            generated_by=row["generated_by"],
-            date_created=row["date_created"],
-        )
+        return _chunk(row) if row else None
 
     async def upsert_summary(
-        self,
-        *,
-        dataset_id: str,
-        file_id: str,
-        sha256: str,
-        filetype_group: str,
-        duplicate_file_ids: list[str],
-        text: str,
-        generated_by: str | None,
-        embedding: list[float] | None = None,
+        self, *, text_id: str, text: str, generated_by: str | None, embedding: list[float] | None = None
     ) -> str:
-        """Write (or replace) the dataset's summary chunk for this content. Returns its id. Caller commits."""
-        chunk_id = chunk_id_for(dataset_id=dataset_id, sha256=sha256, chunk_index=SUMMARY_CHUNK_INDEX, start_offset=0)
+        """Write (or replace) the text's summary chunk, in its text's datasets. Returns its id. Caller commits."""
+        chunk_id = chunk_id_for(text_id=text_id, chunk_index=SUMMARY_CHUNK_INDEX, start_offset=0)
         await self._resolve_ranker()
         await self.session.execute(
             sa_text(
-                "INSERT INTO chunk (id,dataset_id,file_id,sha256,filetype_group,duplicate_file_ids,chunk_index,"
-                "start_offset,end_offset,text,is_summary,generated_by,embedding,text_tsv) VALUES (:id,:d,:f,:s,:g,"
-                f"CAST(:dups AS jsonb),:i,0,0,:t,true,:m,CAST(:e AS vector),{self._tsv_sql(text_param='t')}) "
+                "INSERT INTO chunk (id,text_id,dataset_ids,filetype_groups,chunk_index,start_offset,end_offset,"
+                "text,is_summary,generated_by,embedding,text_tsv) "
+                "SELECT :id, t.id, t.dataset_ids, "
+                "array(SELECT DISTINCT f.filetype_group FROM file f WHERE f.text_id = t.id ORDER BY 1), "
+                f":i, 0, 0, :body, true, :m, CAST(:e AS vector), {self._tsv_sql(text_param='body')} "
+                "FROM extracted_text t WHERE t.id = :t "
                 "ON CONFLICT (id) DO UPDATE SET text=EXCLUDED.text, text_tsv=EXCLUDED.text_tsv, "
-                "generated_by=EXCLUDED.generated_by, "
-                "embedding=EXCLUDED.embedding, duplicate_file_ids=EXCLUDED.duplicate_file_ids, date_created=now()"
+                "generated_by=EXCLUDED.generated_by, embedding=EXCLUDED.embedding, date_created=now()"
             ),
             {
                 "id": chunk_id,
-                "d": dataset_id,
-                "f": file_id,
-                "s": sha256,
-                "g": filetype_group,
-                "dups": json.dumps(duplicate_file_ids),
+                "t": text_id,
                 "i": SUMMARY_CHUNK_INDEX,
-                "t": text,
+                "body": text,
                 "m": generated_by,
                 "e": str(list(embedding)) if embedding else None,
             },
         )
         return chunk_id
 
-    async def any_summary(self, sha256: str) -> tuple[str, str | None, list[float]] | None:
-        """(text, model, embedding) of this content's summary in any dataset -- reused instead of a new LLM call."""
-        row = (
-            await self.session.execute(
-                sa_text(
-                    "SELECT text, generated_by, embedding::text AS embedding FROM chunk "
-                    "WHERE sha256 = :s AND is_summary ORDER BY embedding IS NULL LIMIT 1"
-                ),
-                {"s": sha256},
-            )
-        ).one_or_none()
-        if row is None:
-            return None
-        embedding = [float(x) for x in row.embedding.strip("[]").split(",")] if row.embedding else []
-        return row.text, row.generated_by, embedding
-
     async def summaries_missing_embedding(self, dataset_id: str, limit: int = 500) -> list[tuple[str, str]]:
         """(chunk id, text) of a dataset's summary chunks not embedded yet."""
         rows = await self.session.execute(
-            sa_text("SELECT id, text FROM chunk WHERE dataset_id = :d AND is_summary AND embedding IS NULL LIMIT :n"),
+            sa_text(
+                "SELECT id, text FROM chunk WHERE dataset_ids @> ARRAY[cast(:d AS text)] AND is_summary "
+                "AND embedding IS NULL LIMIT :n"
+            ),
             {"d": dataset_id, "n": limit},
         )
         return [(r.id, r.text) for r in rows]
@@ -430,19 +706,17 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             {"e": str(list(embedding)), "i": chunk_id},
         )
 
-    async def texts_for_files(
-        self, file_ids: list[str], *, missing_language: bool = True
-    ) -> list[tuple[str, str, str]]:
-        """(file id, chunk id, text) of these files' chunks, summaries excluded; only undetected ones by default."""
+    async def texts_for(self, text_ids: list[str], *, missing_language: bool = True) -> list[tuple[str, str, str]]:
+        """(text id, chunk id, chunk text) of these texts' chunks, summaries excluded; only undetected by default."""
         rows = await self.session.execute(
             sa_text(
-                "SELECT file_id, id, text FROM chunk WHERE file_id = ANY(:f) AND NOT is_summary"
+                "SELECT text_id, id, text FROM chunk WHERE text_id = ANY(cast(:t AS text[])) AND NOT is_summary"
                 + (" AND language IS NULL" if missing_language else "")
-                + " ORDER BY file_id, chunk_index"
+                + " ORDER BY text_id, chunk_index"
             ),
-            {"f": file_ids},
+            {"t": text_ids},
         )
-        return [(r.file_id, r.id, r.text) for r in rows]
+        return [(r.text_id, r.id, r.text) for r in rows]
 
     async def set_languages(self, languages: dict[str, str | None]) -> None:
         """Set `chunk.language` (ISO 639-1, `None` = unknown) by chunk id. Caller commits."""
@@ -457,12 +731,12 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             )
 
     async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:
-        """Each detected passage language with the number of files that have text in it, most first."""
+        """Each detected passage language with the number of texts in it, most first."""
         rows = await self.session.execute(
             sa_text(
-                "SELECT language, count(DISTINCT file_id) AS file_count FROM chunk "
+                "SELECT language, count(DISTINCT text_id) AS file_count FROM chunk "
                 "WHERE language IS NOT NULL AND NOT is_summary"
-                + (" AND dataset_id = ANY(cast(:d AS text[]))" if dataset_ids is not None else "")
+                + (" AND dataset_ids && cast(:d AS text[])" if dataset_ids is not None else "")
                 + " GROUP BY language ORDER BY file_count DESC, language"
             ),
             {"d": dataset_ids} if dataset_ids is not None else {},
@@ -473,133 +747,130 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         """A file's languages (ISO 639-1) by characters of text in each, largest first; unknown text is left out."""
         rows = await self.session.execute(
             sa_text(
-                "SELECT language, sum(length(text)) AS chars FROM chunk "
-                "WHERE NOT is_summary AND language IS NOT NULL "
-                "AND (file_id = :f OR duplicate_file_ids @> to_jsonb(cast(:f as text))) "
-                "GROUP BY language ORDER BY chars DESC"
+                "SELECT c.language, sum(length(c.text)) AS chars FROM file f JOIN chunk c ON c.text_id = f.text_id "
+                "WHERE f.id = :f AND NOT c.is_summary AND c.language IS NOT NULL "
+                "GROUP BY c.language ORDER BY chars DESC"
             ),
             {"f": file_id},
         )
         return {r.language: r.chars for r in rows}
 
-    async def spans_for_file(self, file_id: str) -> list[ChunkSpan]:
-        """Every chunk id + span for a file (through `duplicate_file_ids`), by offset."""
+    async def spans_for_text(self, text_id: str) -> list[ChunkSpan]:
+        """Every chunk id + span of a text, by offset."""
         rows = (
             await self.session.execute(
                 sa_text(
-                    "SELECT id, start_offset, end_offset FROM chunk "
-                    "WHERE NOT is_summary AND (file_id = :f OR duplicate_file_ids @> to_jsonb(cast(:f as text))) "
+                    "SELECT id, start_offset, end_offset FROM chunk WHERE text_id = :t AND NOT is_summary "
                     "ORDER BY start_offset"
                 ),
-                {"f": file_id},
+                {"t": text_id},
             )
         ).all()
         return [ChunkSpan(chunk_id=r.id, start_offset=r.start_offset, end_offset=r.end_offset) for r in rows]
 
-    async def chunks_for_file(self, file_id: str) -> list[TextChunk]:
-        """A file's chunks with text + embedding, in reading order.
+    async def spans_for_file(self, file_id: str) -> list[ChunkSpan]:
+        """Every chunk id + span of a file's text, by offset."""
+        text_id = await self.session.scalar(sa_text("SELECT text_id FROM file WHERE id = :f"), {"f": file_id})
+        return await self.spans_for_text(text_id) if text_id else []
 
-        For the embed pipeline's cross-dataset content dedup (clone another
-        dataset's already-computed embeddings). Not part of the search path.
-        """
+    async def chunks_for_text(self, text_id: str) -> list[TextChunk]:
+        """A text's chunks with text + embedding, in reading order (not part of the search path)."""
         rows = (
             (
                 await self.session.execute(
                     sa_text(
-                        "SELECT id, dataset_id, file_id, sha256, filetype_group, duplicate_file_ids, "
-                        "chunk_index, start_offset, end_offset, text, language, embedding::text AS embedding "
-                        "FROM chunk WHERE file_id = :f AND NOT is_summary ORDER BY chunk_index"
+                        "SELECT id, text_id, dataset_ids, filetype_groups, chunk_index, start_offset, end_offset, "
+                        "text, is_summary, generated_by, language, date_created, embedding::text AS embedding "
+                        "FROM chunk WHERE text_id = :t AND NOT is_summary ORDER BY chunk_index"
                     ),
-                    {"f": file_id},
+                    {"t": text_id},
                 )
             )
             .mappings()
             .all()
         )
-        out: list[TextChunk] = []
-        for r in rows:
-            emb = r["embedding"]
-            out.append(
-                TextChunk(
-                    id=r["id"],
-                    dataset_id=r["dataset_id"],
-                    file_id=r["file_id"],
-                    sha256=r["sha256"],
-                    duplicate_file_ids=r["duplicate_file_ids"] or [r["file_id"]],
-                    filetype=r["filetype_group"],
-                    chunk_index=r["chunk_index"],
-                    start_offset=r["start_offset"],
-                    end_offset=r["end_offset"],
-                    text=r["text"],
-                    embedding=[float(x) for x in emb.strip("[]").split(",")] if emb else [],
-                )
-            )
-        return out
+        return [_chunk(row) for row in rows]
 
     # ---- search -------------------------------------------------------
 
     def _index_scope(self, q: RetrievalQuery, p: dict) -> str:
-        """Cheap equality filters safe to run alongside the primary index (incl. pg_search)."""
+        """Filters on the chunk row itself, safe alongside the primary index (incl. pg_search) and GIN-indexed.
+
+        Copy-level filters read the union over the text's copies here (`sender_addresses`, `source_tags`,
+        date range, ...); `exact_copy_texts` then checks one copy meets them all, on the shortlist.
+        """
         f = q.filters
         parts = ["true"]
+        self._scope_ids = []
         if f.dataset_id:
-            parts.append("c.dataset_id = :dataset_id")
-            p["dataset_id"] = f.dataset_id
+            # A literal so a per-dataset partial vector index can be picked.
+            parts.append(f"c.dataset_ids @> {text_array_literal([f.dataset_id])}")
+            self._scope_ids = [f.dataset_id]
         if f.dataset_ids is not None:
-            parts.append("c.dataset_id = ANY(cast(:dataset_ids AS text[]))")
-            p["dataset_ids"] = f.dataset_ids
-        if f.filetype_group:
-            parts.append("c.filetype_group = :ftg")
-            p["ftg"] = f.filetype_group
+            parts.append("c.dataset_ids && cast(:dataset_ids AS text[])")
+            p["dataset_ids"] = list(f.dataset_ids)
+            self._scope_ids = [d for d in f.dataset_ids if not f.dataset_id or d == f.dataset_id]
+        if self._scope_groups:
+            parts.append("c.filetype_groups && cast(:ftgs AS varchar[])")
+            p["ftgs"] = self._scope_groups
         if f.languages:
             parts.append("c.language = ANY(cast(:languages AS text[]))")
             p["languages"] = list(f.languages)
         if f.file_id:
-            parts.append("(c.file_id = :fid OR c.duplicate_file_ids @> to_jsonb(cast(:fid as text)))")
+            parts.append("c.text_id = (SELECT fl.text_id FROM file fl WHERE fl.id = :fid)")
             p["fid"] = f.file_id
-        parts.extend(correspondence_predicates(f, p, file_column="c.file_id", date_column="c.date_content"))
-        if f.mention_values:
-            # Pre-resolved like `_expand_files`; file-level so header/metadata mentions (no chunk) count.
-            p["value_files"] = self._value_files or []
-            parts.append("c.file_id = ANY(cast(:value_files AS text[]))")
-        for index, files in enumerate(self._group_files):
-            # File-level like `mention_values`: most of a person's mentions are email headers (no chunk).
-            p[f"group_files_{index}"] = files
-            parts.append(f"c.file_id = ANY(cast(:group_files_{index} AS text[]))")
-        if q.graph_expand and self._expand_files is not None:
-            # Pre-resolved file ids (see `_resolve_expand`): pg_search rejects the
-            # equivalent `IN (SELECT ... FROM mention)` once the expansion grows.
-            p["expand_files"] = self._expand_files
-            parts.append("c.file_id = ANY(cast(:expand_files AS text[]))")
-        return " AND ".join(parts)
-
-    def _file_sql(self, q: RetrievalQuery, p: dict) -> list[str]:
-        """Filters on the chunk's file -- `filetype` and the content's tags live on `file`, not `chunk`."""
-        f = q.filters
-        out: list[str] = []
-        if f.filetype:
-            p["ftype"] = f.filetype
-            out.append("EXISTS (SELECT 1 FROM file fl WHERE fl.id = c.file_id AND fl.filetype = :ftype)")
-        if f.tags:
-            # GIN-indexed `file.tags`: tags are on the content, so every copy of a file carries them.
-            p["tags"] = list(f.tags)
-            out.append("EXISTS (SELECT 1 FROM file fl WHERE fl.id = c.file_id AND fl.tags ?| cast(:tags as text[]))")
-        # What the data itself says (GIN-indexed copies of the extracted-text metadata).
+        if f.date_from:
+            p["range_from"] = datetime.combine(f.date_from, time(), tzinfo=UTC)
+            parts.append("c.date_content_max >= :range_from")
+        if f.date_to:
+            p["range_before"] = datetime.combine(f.date_to + timedelta(days=1), time(), tzinfo=UTC)
+            parts.append("c.date_content_min < :range_before")
+        for key, addresses in self._addresses.items():
+            p[key] = addresses
+            if key.startswith("participant"):
+                parts.append(
+                    f"(c.sender_addresses && cast(:{key} AS text[]) OR c.recipient_addresses && cast(:{key} AS text[]))"
+                )
+            else:
+                column = "sender_addresses" if key == "from_addresses" else "recipient_addresses"
+                parts.append(f"c.{column} && cast(:{key} AS text[])")
         for column, include, exclude in (
             ("source_tags", f.source_tags, f.exclude_source_tags),
             ("message_states", f.message_states, f.exclude_message_states),
         ):
             if include:
-                p[column] = list(include)
-                out.append(
-                    f"EXISTS (SELECT 1 FROM file fl WHERE fl.id = c.file_id AND fl.{column} ?| cast(:{column} as text[]))"
-                )
+                p[f"row_{column}"] = list(include)
+                parts.append(f"c.{column} && cast(:row_{column} AS text[])")
             if exclude:
-                p[f"exclude_{column}"] = list(exclude)
-                out.append(
-                    f"NOT EXISTS (SELECT 1 FROM file fl WHERE fl.id = c.file_id "
-                    f"AND fl.{column} ?| cast(:exclude_{column} as text[]))"
-                )
+                p[f"row_exclude_{column}"] = list(exclude)
+                parts.append(f"NOT (c.{column}_all && cast(:row_exclude_{column} AS text[]))")
+        if self._dropped_texts:
+            p["dropped_texts"] = self._dropped_texts
+            parts.append("NOT (c.text_id = ANY(cast(:dropped_texts AS text[])))")
+        # Pre-resolved mention lists: short ones narrow the candidates here, long ones are checked in Stage B
+        # (pg_search rejects an equivalent `IN (SELECT ... FROM mention)` once lists grow).
+        for key, texts in self._text_lists(q):
+            if texts is not None and len(texts) <= STAGE_A_TEXT_LIMIT:
+                p[key] = texts
+                parts.append(f"c.text_id = ANY(cast(:{key} AS text[]))")
+        return " AND ".join(parts)
+
+    def _text_lists(self, q: RetrievalQuery) -> list[tuple[str, list[str] | None]]:
+        f = q.filters
+        return [
+            ("value_texts", self._value_texts if f.mention_values else None),
+            *((f"group_texts_{i}", texts) for i, texts in enumerate(self._group_texts)),
+            ("expand_texts", self._expand_texts if q.graph_expand else None),
+            ("structure_texts", self._structure_texts),
+        ]
+
+    def _long_lists_sql(self, q: RetrievalQuery, p: dict) -> list[str]:
+        """The pre-resolved text lists too long for Stage A, checked on the candidate pool."""
+        out = []
+        for key, texts in self._text_lists(q):
+            if texts is not None and len(texts) > STAGE_A_TEXT_LIMIT:
+                p[key] = texts
+                out.append(f"c.text_id = ANY(cast(:{key} AS text[]))")
         return out
 
     @staticmethod
@@ -624,13 +895,16 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 "count(DISTINCT m.entity_id) FILTER (WHERE m.entity_id = ANY(cast(:browse_entity_ids as text[]))) "
                 "= :browse_entity_n"
             )
-        for field, values in lists:
+        for field_name, values in lists:
             if values:
-                key = f"browse_{field}"
+                key = f"browse_{field_name}"
                 p[key] = [v.upper() for v in values]  # mention enum cols store member NAMES
-                wanted.append(f"m.{field} = ANY(cast(:{key} as text[]))")
-                having.append(f"bool_or(m.{field} = ANY(cast(:{key} as text[])))")
-        scope = " AND m.dataset_id = :dataset_id" if f.dataset_id else ""
+                wanted.append(f"m.{field_name} = ANY(cast(:{key} as text[]))")
+                having.append(f"bool_or(m.{field_name} = ANY(cast(:{key} as text[])))")
+        scope = ""
+        if f.dataset_id:
+            p["dataset_id"] = f.dataset_id
+            scope = " AND m.dataset_ids @> ARRAY[cast(:dataset_id AS text)]"
         return (
             f"SELECT m.chunk_id FROM mention m WHERE m.chunk_id IS NOT NULL{scope} AND ({' OR '.join(wanted)}) "
             f"GROUP BY m.chunk_id HAVING {' AND '.join(having)}"
@@ -638,34 +912,41 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
 
     def _mention_sql(self, q: RetrievalQuery, p: dict) -> list[str]:
         f = q.filters
-        out: list[str] = self._file_sql(q, p)
+        out: list[str] = self._long_lists_sql(q, p)
         if f.entity_ids:
             p["entity_ids"] = list(f.entity_ids)
             out.append(
                 "NOT EXISTS (SELECT unnest(cast(:entity_ids as text[])) EXCEPT "
                 "SELECT m.entity_id FROM mention m WHERE m.chunk_id = c.id AND m.entity_id IS NOT NULL)"
             )
-        for field, vals in (
+        for field_name, vals in (
             ("entity_type", f.entity_types),
             ("selector_type", f.selector_types),
             ("selector_subtype", f.selector_subtypes),
         ):
             if vals:
-                key = f"m_{field}"
+                key = f"m_{field_name}"
                 p[key] = [v.upper() for v in vals]  # mention enum cols store member NAMES
-                out.append(f"EXISTS (SELECT 1 FROM mention m WHERE m.chunk_id = c.id AND m.{field} = ANY(:{key}))")
+                out.append(f"EXISTS (SELECT 1 FROM mention m WHERE m.chunk_id = c.id AND m.{field_name} = ANY(:{key}))")
         return out
 
     def _keyword_predicate(self, p: dict, *, exact: bool) -> str:
         """Words matched as typed: any of them (BM25-ranked), or all of them in order when `exact`.
 
         A chunk's English (`text_translated`) counts too, so an English query finds translated files;
-        under the core ranker it is part of `text_tsv`.
+        under the core ranker it is part of `text_tsv`. Under pg_search the dataset scope is also a
+        term inside the BM25 index (a top-N scan instead of checking each match's row).
         """
         if self.text_ranker == "pg_search":
-            if exact:
-                return "(c.text ### :kw OR c.text_translated ### :kw)"
-            return "(c.text ||| :kw OR c.text_translated ||| :kw)"
+            ops = "###" if exact else "|||"
+            words = f"(c.text {ops} :kw OR c.text_translated {ops} :kw)"
+            if not self._scope_ids:
+                return words
+            p["scope_terms"] = self._scope_ids
+            return (
+                f"{words} AND c.id @@@ paradedb.term_set(terms => ARRAY("
+                "SELECT paradedb.term('dataset_ids', d) FROM unnest(cast(:scope_terms AS text[])) d))"
+            )
         p["kw_tsq"] = p["kw"]
         return f"c.text_tsv @@ {self._tsquery(exact=exact)}"
 
@@ -681,15 +962,17 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             f"{'phraseto' if exact else 'plainto'}_tsquery(coalesce(:kw_lang,'simple')::regconfig, unaccent(:kw_tsq))"
         )
 
-    async def _resolve_expand(self, q: RetrievalQuery) -> None:
-        """Walk the graph from the seeds, then resolve to the files that involve the expansion.
+    async def _texts_mentioning(self, *, entity_ids: list[str], dataset_id: str | None) -> list[str]:
+        """Texts mentioning any of the entities: in a span, or in a copy's email headers / metadata."""
+        return await texts_mentioning(self.session, entity_ids=entity_ids, dataset_id=dataset_id)
 
-        A file involves an entity when it mentions it in the text or has it as an email's
-        sender/recipient (header mentions carry no chunk_id, so matching is at file level).
-        `seed_names` add the files that mention those names, resolved or not.
+    async def _resolve_expand(self, q: RetrievalQuery) -> None:
+        """Walk the graph from the seeds, then resolve to the texts that involve the expansion.
+
+        A text involves an entity when it mentions it, or one of its copies has it as an email's
+        sender/recipient (header mentions are per copy). `seed_names` add the texts mentioning those names.
         """
-        self._expand_ids = None
-        self._expand_files = None
+        self._expand_texts = None
         if not q.graph_expand or self.graph_repo is None:
             return
         g = q.graph_expand
@@ -703,20 +986,12 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 limit=self.graph_expand_entity_cap,
             )
             ids |= {n.id for n in graph.nodes}
-        self._expand_ids = list(ids)[: self.graph_expand_entity_cap]
-        params = {"ids": self._expand_ids, "dataset_id": q.filters.dataset_id}
-        dataset_filter = "AND dataset_id = :dataset_id" if q.filters.dataset_id else ""
-        rows = await self.session.execute(
-            sa_text(
-                "SELECT DISTINCT file_id FROM mention WHERE file_id IS NOT NULL "
-                f"AND entity_id = ANY(cast(:ids AS text[])) {dataset_filter}"
-            ),
-            params,
-        )
-        files = set(rows.scalars().all())
+        expanded = list(ids)[: self.graph_expand_entity_cap]
+        texts = set(await self._texts_mentioning(entity_ids=expanded, dataset_id=q.filters.dataset_id))
         for name in g.seed_names:
-            files |= set(await self.mentions.file_ids_for_values(dataset_id=q.filters.dataset_id, values=[name]))
-        self._expand_files = list(files)
+            sources = await self.mentions.file_ids_for_values(dataset_id=q.filters.dataset_id, values=[name])
+            texts |= set(await to_text_ids(self.session, sources))
+        self._expand_texts = list(texts)
 
     async def _mention_spans(
         self, *, chunk_ids: list[str], entity_ids: list[str] | None, mention_values: list[str] | None
@@ -730,7 +1005,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         rows = await self.session.execute(
             sa_text(
                 "SELECT DISTINCT c.id, m.entity_id, m.normalized_value, m.start_offset, m.end_offset "
-                "FROM chunk c JOIN mention m ON m.file_id = c.file_id AND m.mentioned_type = 'EXTRACTED_TEXT' "
+                "FROM chunk c JOIN mention m ON m.mentioned_id = c.text_id AND m.mentioned_type = 'EXTRACTED_TEXT' "
                 "AND m.start_offset >= c.start_offset AND m.start_offset < c.end_offset "
                 "WHERE c.id = ANY(cast(:chunk_ids as text[])) AND m.end_offset IS NOT NULL "
                 "AND (m.entity_id = ANY(cast(:entity_ids as text[])) "
@@ -755,21 +1030,128 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             )
         return spans
 
-    async def search(self, query: RetrievalQuery) -> PaginatedResponse:
-        """Rank chunks (keyword / semantic / hybrid / browse), filter, group by file."""
+    async def _resolve_mention_filters(self, query: RetrievalQuery) -> None:
+        """Resolve the mention and copy filters to text lists, and widen the pool when one is checked late."""
+        f = query.filters
+        self._value_texts = None
+        if f.mention_values:
+            sources = await self.mentions.file_ids_for_values(
+                dataset_id=f.dataset_id, values=f.mention_values, provenance=f.mention_provenance
+            )
+            self._value_texts = await to_text_ids(self.session, sources)
+        self._group_texts = [
+            await self._texts_mentioning(entity_ids=group, dataset_id=f.dataset_id) for group in f.entity_groups or []
+        ]
+        self._scope_groups = await scope_filetype_groups(self.session, f)
+        structured = await structure_texts(self.session, f)
+        self._structure_texts = structured[0] if structured and not structured[1] else None
+        self._dropped_texts = structured[0] if structured and structured[1] else []
+        self._addresses = {}
+        for key, entity_ids in (("from_addresses", f.sent_from), ("to_addresses", f.sent_to)):
+            if entity_ids:
+                self._addresses[key] = await party_addresses(self.session, list(entity_ids))
+        for index, participant in enumerate(f.participants or []):
+            self._addresses[f"participant_addresses_{index}"] = await party_addresses(self.session, [participant])
+        self._wide_pool = any(
+            texts is not None and len(texts) > STAGE_A_TEXT_LIMIT for _, texts in self._text_lists(query)
+        )
+
+    async def _candidates_sql(
+        self,
+        q: RetrievalQuery,
+        p: dict,
+        *,
+        scope: str,
+        mode: RetrievalMode,
+        has_text: bool,
+        has_vec: bool,
+        pool: int,
+    ) -> tuple[str, str]:
+        """Stage A -- candidates (id, score), and the browse filter (for its count; "" otherwise).
+
+        Only index-safe scope filters here: pg_search rejects a custom-scan query with correlated mention
+        subqueries. Browse is the one exception: there's no @@@/kNN predicate to protect, so the mention
+        filters apply directly, resolved to a chunk-id list first (one index-driven scan of `mention`).
+        """
+        if not has_text and not has_vec:
+            browse_where = " AND ".join([scope, *self._long_lists_sql(q, p)])
+            if mentioned := self._mentioned_chunks_sql(q.filters, p):
+                browse_where += f" AND c.id IN ({mentioned})"
+            # Newest content first (email date_sent / document authored date), not ingest time.
+            return (
+                f"SELECT c.id, (:pool - row_number() OVER (ORDER BY c.date_content DESC NULLS LAST, "
+                f"c.date_created DESC))::float AS score FROM chunk c WHERE {browse_where} "
+                f"ORDER BY c.date_content DESC NULLS LAST, c.date_created DESC LIMIT :pool"
+            ), browse_where
+        keyword = (
+            (
+                f"SELECT c.id, {self._keyword_score(exact=q.exact_match)} AS score FROM chunk c "
+                f"WHERE {scope} AND {self._keyword_predicate(p, exact=q.exact_match)} ORDER BY score DESC LIMIT :pool"
+            )
+            if has_text
+            else ""
+        )
+        if mode == RetrievalMode.KEYWORD:
+            return keyword, ""
+        nearest = await self._nearest_sql(p, scope=scope, pool=pool)
+        if mode == RetrievalMode.HYBRID and has_text:  # RRF of the two candidate orderings
+            return (
+                f"SELECT COALESCE(kw.id, sem.id) AS id, "
+                f"COALESCE(1.0/({_RRF_K}+kw.r),0) + COALESCE(1.0/({_RRF_K}+sem.r),0) AS score "
+                f"FROM (SELECT id, row_number() OVER (ORDER BY score DESC) AS r FROM ({keyword}) k) kw "
+                f"FULL OUTER JOIN (SELECT id, row_number() OVER (ORDER BY distance) AS r FROM ({nearest}) n) sem "
+                "ON kw.id = sem.id"
+            ), ""
+        return f"SELECT id, 1 - distance AS score FROM ({nearest}) n", ""
+
+    async def _nearest_sql(
+        self,
+        p: dict,
+        *,
+        scope: str,
+        pool: int,
+        oversample: int = CHUNK_OVERSAMPLE,
+        max_scan_tuples: int = MAX_SCAN_TUPLES,
+    ) -> str:
+        """The `pool` chunks in scope nearest the query (id, distance), by the path the scope's size calls for.
+
+        A small scope is ranked exactly; datasets with their own partial HNSW index walk those; otherwise the
+        shared index, with iterative scan walking on until enough rows pass the filters. The graph is over
+        binary codes; its shortlist is re-ranked exactly (`postgres/vectors.py`).
+        """
+        path = await vector_path(self.session, table="chunk", scope_sql=scope, params=p, dataset_ids=self._scope_ids)
+        distance = "c.embedding <=> CAST(:qvec AS vector)"
+        ranked = f"SELECT c.id, {distance} AS distance FROM chunk c WHERE {scope} AND c.embedding IS NOT NULL"
+        if path == VectorPath.EXACT:
+            return f"{ranked} ORDER BY distance LIMIT :pool"
+        p["candidates"] = pool * oversample
+        await self.session.execute(sa_text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        await self.session.execute(sa_text(f"SET LOCAL hnsw.ef_search = {min(1000, max(40, p['candidates']))}"))
+        await self.session.execute(sa_text(f"SET LOCAL hnsw.max_scan_tuples = {max_scan_tuples}"))
+        scopes = [scope]
+        if path == VectorPath.PARTIAL:
+            # One walk per dataset's own index: each scope repeats that index's predicate as a literal.
+            scopes = [f"{scope} AND c.dataset_ids @> {text_array_literal([d])}" for d in self._scope_ids]
+        shortlist = " UNION ALL ".join(
+            "("
+            + candidates_sql(
+                table="chunk",
+                alias="c",
+                column="embedding",
+                dims=CHUNK_EMBEDDING_DIMENSION,
+                scope=one,
+                query_param="qvec",
+            )
+            + ")"
+            for one in scopes
+        )
+        return f"{ranked} AND c.id IN ({shortlist}) ORDER BY distance LIMIT :pool"
+
+    async def search(self, query: RetrievalQuery) -> PaginatedFileSearchResponse:
+        """Rank chunks (keyword / semantic / hybrid / browse), filter, group by text."""
         await self._resolve_ranker()
         await self._resolve_expand(query)
-        self._value_files = None
-        if query.filters.mention_values:
-            self._value_files = await self.mentions.file_ids_for_values(
-                dataset_id=query.filters.dataset_id,
-                values=query.filters.mention_values,
-                provenance=query.filters.mention_provenance,
-            )
-        self._group_files = [
-            await self.mentions.file_ids_for_entities(dataset_id=query.filters.dataset_id, entity_ids=group)
-            for group in query.filters.entity_groups or []
-        ]
+        await self._resolve_mention_filters(query)
         # asyncpg reuses prepared statements; after 5 runs Postgres switches to a generic plan,
         # which keeps the dataset filter out of the pg_search scan (~8x slower, 37 -> 293 ms).
         await self.session.execute(sa_text("SET LOCAL plan_cache_mode = force_custom_plan"))
@@ -780,134 +1162,68 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         if mode == RetrievalMode.KEYWORD and not has_text:
             mode = RetrievalMode.SEMANTIC if has_vec else RetrievalMode.HYBRID  # browse
         if mode in (RetrievalMode.SEMANTIC, RetrievalMode.HYBRID) and not has_vec:
-            mode = RetrievalMode.KEYWORD if has_text else RetrievalMode.KEYWORD
+            mode = RetrievalMode.KEYWORD
 
         if has_text:
-            p["kw"] = query.text.strip()
+            p["kw"] = (query.text or "").strip()
             p["kw_lang"] = query.query_language
         if has_vec:
-            p["qvec"] = str(list(query.embedding))  # pgvector accepts '[...]'::vector via asyncpg
-        pool = max(_MIN_POOL, (query.offset + query.limit) * 10)
-        p["pool"] = pool
-        scope = self._index_scope(query, p)
-        shortlist = ""
-        if has_vec:
-            # HNSW otherwise stops at `hnsw.ef_search` (40) rows, starving the pool
-            # and any filter applied alongside it; iterative scan (pgvector 0.8+)
-            # keeps walking the graph until LIMIT is met. The graph is over binary
-            # codes; the pool is re-ranked exactly from that shortlist (`postgres/vectors.py`).
-            await self.session.execute(sa_text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
-            p["candidates"] = pool * vector_search().chunk_oversample
-            shortlist = candidates_sql(
-                table="chunk",
-                alias="c",
-                column="embedding",
-                dims=CHUNK_EMBEDDING_DIMENSION,
-                scope=scope,
-                query_param="qvec",
-            )
-
-        # Stage A -- candidates (id, score). Only index-safe scope filters here:
-        # pg_search rejects a custom-scan query with correlated mention subqueries.
-        # Browse is the one exception: there's no @@@/kNN predicate to protect, so
-        # the mention/graph filters would apply directly rather than after a
-        # date-limited pool (picking the pool by recency *before* filtering by
-        # entity would almost never intersect with that entity's, usually older,
-        # mentions) -- BUT applying them as a correlated EXISTS/EXCEPT clause
-        # against the *whole* dataset-scoped table doesn't scale (it's fine once
-        # Stage A has already narrowed to `pool` rows, which is why the same
-        # clause is cheap in Stage B below). So for browse, resolve the filter to
-        # a concrete chunk-id list first -- one index-driven scan of `mention`,
-        # bounded by the entity's/expansion's mention count, not the corpus size
-        # -- the same approach the elasticsearch adapter uses.
+            p["qvec"] = str(list(query.embedding or []))  # pgvector accepts '[...]'::vector via asyncpg
         browse = not has_text and not has_vec
-        if browse:
-            f = query.filters
-            browse_where = " AND ".join([scope, *self._file_sql(query, p)])
-            if mentioned := self._mentioned_chunks_sql(f, p):
-                browse_where += f" AND c.id IN ({mentioned})"
-            # Newest content first (email date_sent / document authored date), not ingest time.
-            cand = (
-                f"SELECT c.id, (:pool - row_number() OVER (ORDER BY c.date_content DESC NULLS LAST, "
-                f"c.date_created DESC))::float AS score FROM chunk c WHERE {browse_where} "
-                f"ORDER BY c.date_content DESC NULLS LAST, c.date_created DESC LIMIT :pool"
+        pool = max(_MIN_POOL, (query.offset + query.limit) * 10) * (_WIDE_POOL_FACTOR if self._wide_pool else 1)
+        copy_filtered = has_copy_filter(query.filters)
+        dropped = 0
+        for widened in (False, True):
+            p["pool"] = pool
+            scope = self._index_scope(query, p)
+            cand, browse_where = await self._candidates_sql(
+                query, p, scope=scope, mode=mode, has_text=has_text, has_vec=has_vec, pool=pool
             )
-        elif mode == RetrievalMode.KEYWORD:
-            cand = (
-                f"SELECT c.id, {self._keyword_score(exact=query.exact_match)} AS score FROM chunk c "
-                f"WHERE {scope} AND {self._keyword_predicate(p, exact=query.exact_match)} ORDER BY score DESC LIMIT :pool"
+            # Stage B -- refine candidates by the mention filters (plain joins on the pool, no pg_search).
+            # Already applied directly for browse.
+            mention_parts = [] if browse else self._mention_sql(query, p)
+            refine_where = (" WHERE " + " AND ".join(mention_parts)) if mention_parts else ""
+            sql = (
+                f"WITH cand AS ({cand}), "
+                f"refined AS (SELECT cand.id, cand.score FROM cand JOIN chunk c ON c.id = cand.id{refine_where}) "
+                f"SELECT {_CHUNK_COLUMNS}, refined.score AS score "
+                "FROM refined JOIN chunk c ON c.id = refined.id ORDER BY refined.score DESC"
             )
-        elif mode == RetrievalMode.SEMANTIC:
-            cand = (
-                f"SELECT c.id, 1 - (c.embedding <=> CAST(:qvec AS vector)) AS score FROM chunk c "
-                f"WHERE {scope} AND c.embedding IS NOT NULL AND c.id IN ({shortlist}) "
-                f"ORDER BY c.embedding <=> CAST(:qvec AS vector) LIMIT :pool"
-            )
-        else:  # hybrid RRF of the two candidate orderings
-            sem = (
-                f"SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> CAST(:qvec AS vector)) AS r FROM chunk c "
-                f"WHERE {scope} AND c.embedding IS NOT NULL AND c.id IN ({shortlist}) "
-                f"ORDER BY c.embedding <=> CAST(:qvec AS vector) LIMIT :pool"
-            )
-            if has_text:
-                kw = (
-                    f"SELECT id, row_number() OVER (ORDER BY s DESC) AS r FROM ("
-                    f"  SELECT c.id, {self._keyword_score(exact=query.exact_match)} AS s FROM chunk c "
-                    f"  WHERE {scope} AND {self._keyword_predicate(p, exact=query.exact_match)} ORDER BY s DESC LIMIT :pool) k"
-                )
-                cand = (
-                    f"SELECT COALESCE(kw.id, sem.id) AS id, "
-                    f"COALESCE(1.0/({_RRF_K}+kw.r),0) + COALESCE(1.0/({_RRF_K}+sem.r),0) AS score "
-                    f"FROM ({kw}) kw FULL OUTER JOIN ({sem}) sem ON kw.id = sem.id"
-                )
-            else:
-                cand = (
-                    f"SELECT c.id, 1 - (c.embedding <=> CAST(:qvec AS vector)) AS score FROM chunk c "
-                    f"WHERE {scope} AND c.embedding IS NOT NULL AND c.id IN ({shortlist}) "
-                    f"ORDER BY c.embedding <=> CAST(:qvec AS vector) LIMIT :pool"
-                )
+            rows = (await self.session.execute(sa_text(sql), p)).mappings().all()
+            by_text: dict[str, list[dict]] = {}
+            for r in rows:
+                by_text.setdefault(r["text_id"], []).append(dict(r))
+            if not copy_filtered:
+                break
+            # The on-row fields are unions over the copies: keep the texts where one copy meets every
+            # copy-level filter at once (from Bob to Alice must not match Bob->John + Mary->Alice).
+            passing = await exact_copy_texts(self.session, query.filters, text_ids=list(by_text))
+            dropped = len(by_text) - len(passing)
+            by_text = {text_id: chunks for text_id, chunks in by_text.items() if text_id in passing}
+            if widened or len(rows) < pool or dropped <= _EXACT_DROP_SHARE * (len(passing) + dropped):
+                break
+            pool *= _WIDE_POOL_FACTOR
 
-        # Stage B -- refine candidates by the mention/graph filters (plain joins, no
-        # pg_search). Already applied directly for browse -- don't re-filter (and
-        # don't re-add duplicate bind params).
-        mention_parts = [] if browse else self._mention_sql(query, p)
-        refine_where = (" WHERE " + " AND ".join(mention_parts)) if mention_parts else ""
-
-        sql = (
-            f"WITH cand AS ({cand}), "
-            f"refined AS (SELECT cand.id, cand.score FROM cand JOIN chunk c ON c.id = cand.id{refine_where}) "
-            "SELECT c.id, c.dataset_id, c.file_id, c.sha256, c.duplicate_file_ids, c.filetype_group, "
-            "c.chunk_index, c.start_offset, c.end_offset, c.text, c.text_translated, c.is_summary, c.generated_by, c.language, "
-            "c.date_created, c.date_content, refined.score AS score "
-            "FROM refined JOIN chunk c ON c.id = refined.id "
-            "ORDER BY refined.score DESC"
-        )
-        rows = (await self.session.execute(sa_text(sql), p)).mappings().all()
-
-        # group by file, rank files by best chunk score
-        by_file: dict[str, list[dict]] = {}
-        for r in rows:
-            by_file.setdefault(r["file_id"], []).append(dict(r))
-        ordered_files = sorted(by_file.items(), key=lambda kv: max(c["score"] for c in kv[1]), reverse=True)
+        ordered = sorted(by_text.items(), key=lambda kv: max(c["score"] for c in kv[1]), reverse=True)
         if query.sort_by == ChunkSortField.DATE and not browse:
             # The best `pool` matches, newest content first; undated last (browse is already in date order).
             def newest(kv):
                 dates = [c["date_content"] for c in kv[1] if c["date_content"] is not None]
                 return (bool(dates), max(dates, default=None) or datetime.min.replace(tzinfo=UTC))
 
-            ordered_files.sort(key=newest, reverse=True)
-        total = len(ordered_files)
+            ordered.sort(key=newest, reverse=True)
+        total = len(ordered)
         total_is_exact = browse or (mode == RetrievalMode.KEYWORD and has_text)
         if mode == RetrievalMode.KEYWORD and has_text and (refine_where or len(rows) >= pool):
-            # The pool didn't hold every match: count files with a keyword match that pass the
+            # The pool didn't hold every match: count texts with a keyword match that pass the
             # filters, over the first `_KEYWORD_COUNT_CAP` matches. Otherwise `total` is already exact.
             p["count_cap"] = _KEYWORD_COUNT_CAP
             matched_chunks, total = (
                 await self.session.execute(
                     sa_text(
-                        f"WITH matched AS (SELECT c.id, c.file_id FROM chunk c WHERE {scope} "
+                        f"WITH matched AS (SELECT c.id FROM chunk c WHERE {scope} "
                         f"AND {self._keyword_predicate(p, exact=query.exact_match)} LIMIT :count_cap) "
-                        f"SELECT (SELECT count(*) FROM matched), count(DISTINCT matched.file_id) FROM matched "
+                        f"SELECT (SELECT count(*) FROM matched), count(DISTINCT c.text_id) FROM matched "
                         f"JOIN chunk c ON c.id = matched.id{refine_where}"
                     ),
                     p,
@@ -915,72 +1231,49 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             ).one()
             total_is_exact = matched_chunks < _KEYWORD_COUNT_CAP
         elif browse:
-            # The pool is the newest `pool` *chunks*, so counting its files undercounts;
-            # count every file the filters admit instead.
+            # The pool is the newest `pool` *chunks*, so counting its texts undercounts; count every one admitted.
             total = (
                 await self.session.execute(
-                    sa_text(
-                        f"SELECT count(*) FROM (SELECT DISTINCT c.file_id FROM chunk c WHERE {browse_where}) files"
-                    ),
-                    p,
+                    sa_text(f"SELECT count(DISTINCT c.text_id) FROM chunk c WHERE {browse_where}"), p
                 )
             ).scalar_one()
-        page_files = ordered_files[query.offset : query.offset + query.limit]
+        if dropped and total > len(ordered):
+            # Counted on the chunk row's copy unions: a ceiling, since some texts have no single copy matching.
+            total_is_exact = False
+        page = ordered[query.offset : query.offset + query.limit]
         mention_spans = await self._mention_spans(
-            chunk_ids=[cr["id"] for _, chunk_rows in page_files for cr in chunk_rows],
+            chunk_ids=[cr["id"] for _, chunk_rows in page for cr in chunk_rows],
             entity_ids=query.filters.entity_ids,
             mention_values=query.filters.mention_values,
         )
-        # Display metadata for the page's files only -- the JSONB is large (tables, document structure),
-        # so detoasting it for the whole candidate pool cost more than the search itself.
-        meta_rows = await self.session.execute(
-            sa_text(
-                "SELECT file_id, metadata - 'tables' - 'document_structure' AS meta FROM extracted_text "
-                "WHERE file_id = ANY(cast(:file_ids AS text[]))"
-            ),
-            {"file_ids": [file_id for file_id, _ in page_files]},
-        )
-        meta_by_file = {file_id: meta or {} for file_id, meta in meta_rows.all()}
-        # Files with no extracted text (tables, found through their summary chunk) still need a name.
-        names = await self.session.execute(
-            sa_text("SELECT id, filename, filetype FROM file WHERE id = ANY(cast(:file_ids AS text[]))"),
-            {"file_ids": [file_id for file_id, _ in page_files]},
-        )
-        for file_id, filename, filetype in names.all():
-            meta_by_file[file_id] = {"filename": filename, "filetype": filetype, **meta_by_file.get(file_id, {})}
+        copies = await shown_copies(self.session, text_ids=[text_id for text_id, _ in page], filters=query.filters)
 
         results: list[FileSearchResult] = []
-        for file_id, chunk_rows in page_files:
+        for text_id, chunk_rows in page:
+            copy = copies.get(text_id)
+            if copy is None:  # no copy the reader can see (row-level security on `file`)
+                continue
             if browse and query.filters.mention_values:
-                # A value filter matches whole files: show the passages holding the value, or the
+                # A value filter matches whole texts: show the passages holding the value, or the
                 # opening chunk when it's only in a header / metadata field.
                 chunk_rows = [cr for cr in chunk_rows if cr["id"] in mention_spans] or [
                     min(chunk_rows, key=lambda c: c["chunk_index"])
                 ]
             chunk_rows.sort(key=lambda c: -c["score"])
             top = chunk_rows[0]
-            capped = sorted(chunk_rows[:_MAX_CHUNKS_PER_FILE], key=lambda c: c["chunk_index"])
-            scored = [
-                scored_chunk(cr, meta_by_file.get(file_id, {}), cr["score"], mention_spans.get(cr["id"], []))
-                for cr in capped
-            ]
+            capped = sorted(chunk_rows[:_MAX_CHUNKS_PER_TEXT], key=lambda c: c["chunk_index"])
             results.append(
                 FileSearchResult(
-                    file_id=file_id,
+                    file_id=copy.file_id,
                     top_score=float(top["score"]),
                     top_chunk_id=top["id"],
                     match_count=len(chunk_rows),
-                    chunks=scored,
+                    chunks=[scored_chunk(cr, cr["score"], mention_spans.get(cr["id"], []), copy=copy) for cr in capped],
+                    tags=copy.tags,
+                    source_tags=copy.source_tags,
+                    message_states=copy.message_states,
                 )
             )
-        file_rows = await self.session.execute(
-            sa_text("SELECT id, tags, source_tags, message_states FROM file WHERE id = ANY(cast(:file_ids AS text[]))"),
-            {"file_ids": [r.file_id for r in results]},
-        )
-        file_states = {row.id: row for row in file_rows.all()}
-        for result in results:
-            if row := file_states.get(result.file_id):
-                result.tags, result.source_tags, result.message_states = row.tags, row.source_tags, row.message_states
         return PaginatedFileSearchResponse(
             total=total,
             total_is_exact=total_is_exact,
@@ -988,52 +1281,4 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             limit=query.limit,
             data=results,
             shape=_result_shape(rows) if query.include_shape else None,
-        )
-
-    # ---- legacy request-model shims (so existing /search routes are untouched) ----
-
-    async def search_text(self, request) -> PaginatedResponse:
-        """`ChunkTextSearchRequest` -> `search(mode=keyword)`."""
-        return await self.search(
-            RetrievalQuery(
-                mode=RetrievalMode.KEYWORD,
-                text=request.query,
-                exact_match=request.exact_match,
-                filters=request.filters,
-                graph_expand=request.graph_expand,
-                page=request.page,
-                limit=request.limit,
-                sort_order=request.sort_order,
-            )
-        )
-
-    async def search_semantic(self, request) -> PaginatedResponse:
-        """`ChunkSemanticSearchRequest` -> `search(mode=semantic)`."""
-        return await self.search(
-            RetrievalQuery(
-                mode=RetrievalMode.SEMANTIC,
-                embedding=list(request.embedding),
-                filters=request.filters,
-                graph_expand=request.graph_expand,
-                min_similarity=request.min_similarity,
-                page=request.page,
-                limit=request.limit,
-                sort_order=request.sort_order,
-            )
-        )
-
-    async def search_hybrid(self, request) -> PaginatedResponse:
-        """`ChunkHybridSearchRequest` -> `search(mode=hybrid)`."""
-        return await self.search(
-            RetrievalQuery(
-                mode=RetrievalMode.HYBRID,
-                text=request.query,
-                embedding=list(request.embedding),
-                filters=request.filters,
-                graph_expand=request.graph_expand,
-                min_similarity=request.min_similarity,
-                page=request.page,
-                limit=request.limit,
-                sort_order=request.sort_order,
-            )
         )

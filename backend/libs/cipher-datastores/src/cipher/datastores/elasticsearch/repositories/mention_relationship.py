@@ -26,12 +26,15 @@ from cipher.datastores.base.mention_relationship import (
     with_twin,
 )
 from cipher.datastores.elasticsearch.read_model import (
+    DATA_DATE,
     KEYWORD,
     NOT_INDEXED,
     IndexSpec,
     bool_query,
     document,
     from_source,
+    get_source,
+    mget_sources,
     search_page,
     terms,
 )
@@ -67,10 +70,25 @@ MENTION_RELATIONSHIPS = IndexSpec(
                 "dst_entity_id": KEYWORD,
                 "src_file_id": KEYWORD,
                 "src_entity_type": KEYWORD,
+                "copy_file_id": KEYWORD,
+                "copy_dataset_id": KEYWORD,
             }
         },
+        "dataset_ids": KEYWORD,
+        "text_id": KEYWORD,
     },
 )
+
+# The copy a relation is shown through: its own file, or its text's earliest copy.
+_COPIES = """
+SELECT r.id, c.id AS file_id, c.dataset_id FROM mention_relationship r
+CROSS JOIN LATERAL (
+    SELECT f.id, f.dataset_id FROM file f
+    WHERE f.id = r.file_id OR (r.file_id IS NULL AND f.text_id = r.text_id)
+    ORDER BY f.date_created, f.id LIMIT 1
+) c
+WHERE r.id = ANY(:ids)
+"""
 
 
 async def _build_relationships(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]]:
@@ -87,9 +105,11 @@ async def _build_relationships(session: AsyncSession, ids: list[str]) -> list[tu
             await session.execute(text("SELECT * FROM mention WHERE id = ANY(:ids)"), {"ids": list(ends)})
         ).mappings()
     }
+    copies = {row.id: row for row in (await session.execute(text(_COPIES), {"ids": ids})).all()}
     docs = []
     for relation in relations:
         src, dst = mentions.get(relation.src_mention_id), mentions.get(relation.dst_mention_id)
+        copy = copies.get(relation.id)
         if src is None or dst is None:
             continue
         docs.append(
@@ -103,6 +123,8 @@ async def _build_relationships(session: AsyncSession, ids: list[str]) -> list[tu
                     dst_entity_id=dst.entity_id,
                     src_file_id=src.file_id,
                     src_entity_type=src.entity_type,
+                    copy_file_id=copy.file_id if copy else None,
+                    copy_dataset_id=copy.dataset_id if copy else None,
                 ),
             )
         )
@@ -114,7 +136,7 @@ MENTION_RELATIONSHIP_PROJECTION = Projection(
     repository="mention_relationship",
     build=_build_relationships,
     all_ids_sql="SELECT id FROM mention_relationship",
-    dataset_ids_sql="SELECT id FROM mention_relationship WHERE dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM mention_relationship WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)]",
     changed_sql=(
         "SELECT id FROM mention_relationship WHERE date_updated > :since",
         "SELECT r.id FROM mention_relationship r JOIN mention m ON m.id = r.src_mention_id WHERE m.date_updated > :since "
@@ -130,7 +152,7 @@ EMAIL_SIGNATURES = IndexSpec(
         "search": {
             "properties": {
                 "text": {"type": "keyword", "ignore_above": 8000},
-                "date_sent": {"type": "date_nanos"},
+                "date_sent": DATA_DATE,
                 "summary": NOT_INDEXED,
             }
         }
@@ -138,19 +160,17 @@ EMAIL_SIGNATURES = IndexSpec(
 )
 
 _SIGNATURE_ROWS = """
-SELECT mr.file_id, min(mr.dataset_id) AS dataset_id, count(*) AS relationship_count,
+SELECT mr.file_id, f.dataset_id, count(*) AS relationship_count,
        count(*) FILTER (WHERE mr.date_reviewed IS NULL) AS pending_count,
-       (SELECT et.metadata FROM extracted_text et WHERE et.file_id = mr.file_id LIMIT 1) AS metadata,
-       (SELECT (et.metadata->>'date_sent')::timestamptz FROM extracted_text et WHERE et.file_id = mr.file_id LIMIT 1)
-         AS date_sent,
+       f.metadata, (f.metadata->>'date_sent')::timestamptz AS date_sent,
        (SELECT m.surface_text FROM mention m WHERE m.file_id = mr.file_id AND m.extractor = :signature
           AND m.field_path = 'signature.person' AND m.entity_type = 'PERSON' ORDER BY m.id LIMIT 1) AS person_name,
        (SELECT array_agg(m.surface_text ORDER BY m.field_path COLLATE "C", m.id) FROM mention m
          WHERE m.file_id = mr.file_id AND m.extractor = :signature AND m.field_path LIKE 'signature.unit.%'
            AND m.entity_type = 'ORGANIZATION') AS organizations
-FROM mention_relationship mr
+FROM mention_relationship mr JOIN file f ON f.id = mr.file_id
 WHERE mr.file_id = ANY(:ids) AND mr.extractor = ANY(CAST(:extractors AS text[]))
-GROUP BY mr.file_id
+GROUP BY mr.file_id, f.dataset_id, f.metadata
 HAVING bool_or(mr.extractor = :signature)
 """
 
@@ -195,13 +215,14 @@ EMAIL_SIGNATURE_PROJECTION = Projection(
     repository="mention_relationship",
     build=_build_signatures,
     all_ids_sql=f"SELECT DISTINCT file_id FROM mention_relationship WHERE extractor = '{SIGNATURE_EXTRACTOR}'",
-    dataset_ids_sql="SELECT DISTINCT file_id FROM mention_relationship WHERE dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT DISTINCT r.file_id FROM mention_relationship r JOIN file f ON f.id = r.file_id "
+    "WHERE f.dataset_id = :dataset_id",
     changed_sql=(
         "SELECT DISTINCT file_id FROM mention_relationship WHERE date_updated > :since",
         f"SELECT DISTINCT file_id FROM mention WHERE extractor = '{SIGNATURE_EXTRACTOR}' AND date_updated > :since",
-        "SELECT file_id FROM extracted_text WHERE date_last_updated > :since",
+        "SELECT id FROM file WHERE date_updated > :since AND id IN (SELECT file_id FROM mention_relationship)",
     ),
-    tables=frozenset({"mention_relationship", "mention", "extracted_text"}),
+    tables=frozenset({"mention_relationship", "mention", "file"}),
 )
 
 
@@ -240,7 +261,7 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
             query=bool_query(
                 filters=[
                     *terms("mentioned_id", sorted({m.mentioned_id for m in pending})),
-                    *terms("normalized_value", sorted({m.normalized_value for m in pending})),
+                    *terms("normalized_value", sorted({m.normalized_value for m in pending if m.normalized_value})),
                     {"exists": {"field": "entity_id"}},
                 ]
             ),
@@ -270,9 +291,17 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
 
     @override
     async def list_for_file(self, file_id: str) -> list[MentionRelationshipView]:
+        from cipher.datastores.elasticsearch.repositories.file import FILES
+
+        file = await get_source(self.client, FILES.alias, file_id)
+        text_id = file.get("text_id") if file else None
         return await self._views(
             bool_query(
-                should=[{"term": {"file_id": file_id}}, {"term": {"search.src_file_id": file_id}}],
+                should=[
+                    {"term": {"file_id": file_id}},
+                    {"term": {"search.src_file_id": file_id}},
+                    *([{"term": {"text_id": text_id}}] if text_id else []),
+                ],
                 minimum_should_match=1,
             )
         )
@@ -316,27 +345,49 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
                 ),
             ]
         sources = await self._relations(
-            query=bool_query(filters=[*filters, *terms("dataset_id", dataset_ids)]),
+            query=bool_query(filters=[*filters, *terms("dataset_ids", dataset_ids)]),
             sort=[{"confidence": "desc"}, {"date_created": "asc"}, {"id": "asc"}],
             limit=limit,
         )
-        rows = [
-            (
-                from_source(source, MentionRelationship),
-                Mention.model_validate(source["search"]["src"]),
-                Mention.model_validate(source["search"]["dst"]),
-            )
-            for source in sources
-        ]
-        texts = await self._texts_by_id(
-            sorted({src.mentioned_id for _, src, _ in rows if src.mentioned_type == MentionedType.EXTRACTED_TEXT})
+        # shown through a copy in scope: the earliest one (in the index) when it is, else any in `dataset_ids`
+        copies = await mget_sources(
+            self.client, TEXTS.alias, sorted({c for s in sources if (c := s["search"].get("copy_file_id"))})
         )
         evidence = []
-        for relation, src, dst in rows:
-            found = texts.get(src.mentioned_id) if src.mentioned_type == MentionedType.EXTRACTED_TEXT else None
-            content, metadata = (found["content"], found["metadata"]) if found else (None, None)
-            evidence.append(relationship_evidence(relation, src, dst, content, metadata))
+        for source in sources:
+            relation = from_source(source, MentionRelationship)
+            src, dst = Mention.model_validate(source["search"]["src"]), Mention.model_validate(source["search"]["dst"])
+            copy_id = source["search"].get("copy_file_id")
+            copy = copies.get(copy_id or "")
+            if copy and dataset_ids is not None and source["search"].get("copy_dataset_id") not in dataset_ids:
+                copy_id, copy = await self._copy_in(text_id=relation.text_id, dataset_ids=dataset_ids)
+            content = copy["content"] if copy and src.mentioned_type == MentionedType.EXTRACTED_TEXT else None
+            evidence.append(
+                relationship_evidence(
+                    relation,
+                    src,
+                    dst,
+                    content,
+                    copy["metadata"] if copy else None,
+                    file_id=copy_id,
+                    dataset_id=source["search"].get("copy_dataset_id") or relation.dataset_ids[0],
+                )
+            )
         return evidence
+
+    async def _copy_in(self, *, text_id: str | None, dataset_ids: list[str]) -> tuple[str | None, dict | None]:
+        """A copy of the text in one of these datasets (`TEXTS` is one document per copy)."""
+        if text_id is None:
+            return None, None
+        response = await self.client.search(
+            index=TEXTS.alias,
+            query=bool_query(filters=[{"term": {"id": text_id}}, *terms("search.dataset_id", dataset_ids)]),
+            sort=[{"file_id": "asc"}],
+            size=1,
+            source_includes=["file_id", "content", "metadata"],
+        )
+        hits = response["hits"]["hits"]
+        return (hits[0]["_source"]["file_id"], hits[0]["_source"]) if hits else (None, None)
 
     @override
     async def emails_from(
@@ -406,7 +457,7 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
             aggs={
                 "texts": {
                     "multi_terms": {
-                        "terms": [{"field": "mentioned_id"}, {"field": "dataset_id"}],
+                        "terms": [{"field": "mentioned_id"}, {"field": "file_id"}],
                         "size": 1,
                         "order": {"_key": "asc"},
                     },
@@ -418,8 +469,14 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
         if not buckets:
             return None
         bucket = buckets[0]
-        text_id, dataset_id = bucket["key"]
-        extracted = (await self._texts_by_id([text_id])).get(text_id)
+        text_id, _ = bucket["key"]
+        from cipher.datastores.elasticsearch.repositories.file import FILES
+
+        file = await get_source(self.client, FILES.alias, file_id)
+        if file is None:
+            return None
+        dataset_id = file["dataset_id"]
+        extracted = await get_source(self.client, TEXTS.alias, file_id)  # the copy: its own headers
         start, end = signature_bounds(
             extracted["content"] if extracted else "",
             start=int(bucket["start"]["value"]),

@@ -51,8 +51,8 @@ PERSONS = IndexSpec(
 )
 
 _ROWS = """
-SELECT e.id, nullif(e.display_name, 'Unnamed Person') AS name, e.aliases, e.notes, e.tags,
-       p.date_of_birth, p.sex, e.is_verified, e.is_provisional,
+SELECT e.id, e.display_name AS name, e.aliases, e.notes, e.tags,
+       p.date_of_birth, p.sex, p.place_of_birth, p.nationalities, e.is_verified, e.is_provisional,
        CASE WHEN e.source = 'FACE_CLUSTERING' THEN 'face_clustering' ELSE 'manual' END AS source,
        e.date_created, greatest(e.date_updated, p.date_updated) AS date_updated,
        (SELECT count(*) FROM face f WHERE f.person_id = p.id AND f.date_rejected IS NULL) AS face_count

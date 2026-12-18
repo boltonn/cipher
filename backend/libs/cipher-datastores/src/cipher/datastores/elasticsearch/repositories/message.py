@@ -1,13 +1,16 @@
 """Conversation chunk repository — Elasticsearch operations for message chunks."""
 
+import asyncio
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 from elastic_transport import ObjectApiResponse
 from loguru import logger
 from tqdm import tqdm
 
 from cipher.datastores.elasticsearch.mappings import AnalyzerName, build_messages_mapping
-from cipher.datastores.elasticsearch.utils import PaginatedResponse, paginate
+from cipher.datastores.elasticsearch.repositories.text_chunk import RRF_K
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.message import (
     TEXT_EMBEDDING_DIMENSION,
@@ -129,12 +132,11 @@ def _inner_hits_clause() -> dict:
     }
 
 
-def _chunk_from_hit(hit: dict) -> ScoredConversationChunk:
+def _chunk_from_hit(hit: Mapping[str, Any]) -> ScoredConversationChunk:
     source = hit["_source"]
     return ScoredConversationChunk(
         id=hit["_id"],
         messages=source["messages"],
-        embedding=source.get("embedding", []),
         score=hit.get("_score") or hit.get("_knn_score", 1.0),
     )
 
@@ -152,24 +154,15 @@ def _messages_from_hit(hit: dict) -> list[ScoredMessage]:
     ]
 
 
-def _extract(
-    resp: ObjectApiResponse,
-    total: int,
-    page: int,
-    limit: int,
-    return_messages: bool,
-) -> PaginatedResponse[ScoredConversationChunk] | PaginatedResponse[ScoredMessage]:
-    if return_messages:
-        messages = []
-        for hit in resp["hits"]["hits"]:
-            messages.extend(_messages_from_hit(hit))
-        return paginate(data=messages, total=total, page=page, limit=limit)
-    return paginate(
-        data=[_chunk_from_hit(hit) for hit in resp["hits"]["hits"]],
-        total=total,
-        page=page,
-        limit=limit,
+def _chunks(resp: ObjectApiResponse, *, total: int, page: int, limit: int) -> PaginatedConversationChunksResponse:
+    return PaginatedConversationChunksResponse(
+        data=[_chunk_from_hit(hit) for hit in resp["hits"]["hits"]], total=total, page=page, limit=limit
     )
+
+
+def _messages(resp: ObjectApiResponse, *, total: int, page: int, limit: int) -> PaginatedMessagesResponse:
+    messages = [message for hit in resp["hits"]["hits"] for message in _messages_from_hit(hit)]
+    return PaginatedMessagesResponse(data=messages, total=total, page=page, limit=limit)
 
 
 class ElasticsearchMessageRepository:
@@ -189,7 +182,7 @@ class ElasticsearchMessageRepository:
             text_analyzer: Analyzer to use for the source text field.
         """
         if await self.client.indices.exists(index=self.index):
-            return
+            return True
 
         resp = await self.client.indices.create(
             index=self.index,
@@ -214,7 +207,7 @@ class ElasticsearchMessageRepository:
             resp: ObjectApiResponse = await self.client.get(index=self.index, id=chunk_id)
         except NotFoundError:
             return None
-        return _chunk_from_hit(resp)
+        return _chunk_from_hit(resp.body)
 
     async def get_message_by_id(self, message_id: str) -> Message | None:
         """Get a single message by its source message_id (e.g. 'sms_42') using inner_hits."""
@@ -241,8 +234,11 @@ class ElasticsearchMessageRepository:
 
     async def get_chunk_embedding_by_id(self, chunk_id: str) -> TextEmbedding | None:
         """Retrieve the chunk embedding given the chunk id."""
-        chunk = await self.get_chunk_by_id(chunk_id)
-        return chunk.embedding if chunk else None
+        try:
+            resp = await self.client.get(index=self.index, id=chunk_id, source_includes=["embedding"])
+        except NotFoundError:
+            return None
+        return resp["_source"].get("embedding")
 
     async def translate_message(self, message_id: str, translation: str) -> bool:
         """Update the translation field of a message identified by its id.
@@ -315,12 +311,11 @@ class ElasticsearchMessageRepository:
                 "size": request.limit,
             },
         )
-        return _extract(
+        return _chunks(
             resp,
             total=resp["hits"]["total"]["value"],
             page=request.page,
             limit=request.limit,
-            return_messages=False,
         )
 
     async def get_chunk_context(
@@ -336,6 +331,8 @@ class ElasticsearchMessageRepository:
             raise ValueError(f"Chunk not found: {chunk_id}")
 
         pivot = cursor or chunk.date
+        if pivot is None:
+            raise ValueError(f"Chunk has no message dates: {chunk_id}")
         range_clause = {"gt": pivot.isoformat()} if is_after else {"lt": pivot.isoformat()}
         sort_order = "asc" if is_after else "desc"
 
@@ -444,13 +441,8 @@ class ElasticsearchMessageRepository:
             body["sort"] = sort
 
         resp = await self.client.search(index=self.index, body=body)
-        return _extract(
-            resp,
-            total=resp["hits"]["total"]["value"],
-            page=request.page,
-            limit=request.limit,
-            return_messages=request.return_messages,
-        )
+        build = _messages if request.return_messages else _chunks
+        return build(resp, total=resp["hits"]["total"]["value"], page=request.page, limit=request.limit)
 
     async def search_semantic(
         self, request: ConversationChunkSemanticSearchRequest
@@ -466,19 +458,18 @@ class ElasticsearchMessageRepository:
         )
         resp = await self.client.search(index=self.index, body={"knn": knn, "size": request.limit})
         total = resp["hits"]["total"]["value"]
-        return _extract(
+        return _chunks(
             resp,
             total=total,
             page=request.page,
             limit=request.limit,
-            return_messages=False,
         )
 
     async def search_by_chunk_id(
         self, request: ConversationChunkByChunkIdRequest
     ) -> PaginatedConversationChunksResponse:
         """KNN search using an existing message's stored chunk embedding as the query vector."""
-        embedding = await self.get_chunk_by_id(request.chunk_id)
+        embedding = await self.get_chunk_embedding_by_id(request.chunk_id)
         if embedding is None:
             raise ValueError(f"Chunk not found for ID: {request.chunk_id}")
 
@@ -496,7 +487,10 @@ class ElasticsearchMessageRepository:
         )
 
     async def search_hybrid(self, request: ConversationChunkHybridSearchRequest) -> PaginatedConversationChunksResponse:
-        """Hybrid RRF search combining BM25 text and kNN chunk embedding similarity."""
+        """Hybrid search: BM25 and kNN run as two searches, fused here by reciprocal rank (`RRF_K`).
+
+        Elasticsearch's own `rrf` ranking needs a paid license, so the fusion is client-side, as in `text_chunk`.
+        """
         clauses = _build_nested_filters(request.filters)
         knn = _knn_clause(
             embedding=request.embedding,
@@ -529,17 +523,25 @@ class ElasticsearchMessageRepository:
                     "filter": clauses,
                 }
             },
-            "knn": knn,
-            "rank": {"rrf": {"window_size": request.num_candidates, "rank_constant": 60}},
         }
-        count_resp = await self.client.count(index=self.index, body={"query": body["query"]})
-        resp = await self.client.search(index=self.index, body=body)
-        return _extract(
-            resp,
-            total=count_resp["count"],
+        window = request.num_candidates
+        text_leg, knn_leg = await asyncio.gather(
+            self.client.search(index=self.index, body={**body, "size": window}),
+            self.client.search(index=self.index, body={"knn": {**knn, "k": window}, "size": window}),
+        )
+        scores: dict[str, float] = {}
+        hits: dict[str, dict] = {}
+        for leg in (text_leg, knn_leg):
+            for rank, hit in enumerate(leg["hits"]["hits"], start=1):
+                scores[hit["_id"]] = scores.get(hit["_id"], 0.0) + 1.0 / (RRF_K + rank)
+                hits.setdefault(hit["_id"], hit)
+        ranked = sorted(scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id))
+        page = ranked[request.offset : request.offset + request.limit]
+        return PaginatedConversationChunksResponse(
+            data=[_chunk_from_hit({**hits[chunk_id], "_score": scores[chunk_id]}) for chunk_id in page],
+            total=len(ranked),
             page=request.page,
             limit=request.limit,
-            return_messages=False,
         )
 
     async def _send_batch(self, batch: list[ConversationChunk]) -> tuple[int, int]:

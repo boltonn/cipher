@@ -6,6 +6,7 @@ import type { SelectorEvidence } from "@/features/entities/types";
 import { AtSign, Check, Sparkles, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /**
  * "Suggested from chat" -- addresses the assistant proposed as belonging to this
@@ -108,7 +109,7 @@ function ProposalRow({
                 <span key={owner.entityId}>
                   {index > 0 && ", "}
                   <Link href={`/entities/${owner.entityId}`} className="underline hover:no-underline">
-                    {owner.displayName}
+                    {entityLabel(owner.displayName)}
                   </Link>
                   <span className="text-muted-foreground"> ({owner.source.replace("_", " ")})</span>
                 </span>

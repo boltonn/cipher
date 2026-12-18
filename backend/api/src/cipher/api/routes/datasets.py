@@ -31,7 +31,7 @@ from cipher.api.deps.postgres import (
 from cipher.api.routes.runs import plan_step_rows
 from cipher.api.services.enrichment_estimator import build_dataset_estimates
 from cipher.api.services.search_assist import brief as write_brief
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.ingestion.dataset import (
     Dataset,
@@ -104,9 +104,6 @@ async def create_deck(
     await users.grant_dataset_access(user_id=user.id, dataset_ids=[created.id])
     invalidate_access(user_id=user.id)
     return created
-
-
-settings = Settings()
 
 
 @router.post("/uploads", summary="Create a dataset from uploaded files", response_model=DatasetUploadResult)

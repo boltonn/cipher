@@ -21,6 +21,10 @@ class LogConfig(BaseModel):
     file: Path | None = Field(None, description="File to write logs to if desired")
     level: LogLevel = Field(LogLevel.info, description="Log level")
     to_json: bool = Field(False, description="Log in JSON format")
+    show_errors: bool = Field(
+        default=False,
+        description="Send a failed request's exception and traceback to the caller (local debugging only)",
+    )
 
     @field_validator("level", mode="before")
     @classmethod

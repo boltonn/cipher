@@ -44,6 +44,7 @@ import { notFound, redirect, RedirectType, useRouter, useSearchParams } from "ne
 import { use, useState } from "react";
 import { useCountryName } from "@/features/locations/components/country-select";
 import { EntityTags } from "@/features/tags/components/entity-tags";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 export default function EntityDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -133,7 +134,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
               </span>
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h1 className="text-xl font-bold text-foreground">{entity.displayName}</h1>
+                  <h1 className="text-xl font-bold text-foreground">{entityLabel(entity.displayName)}</h1>
                   {entity.isVerified && (
                     <Badge className="h-6 gap-1.5 border-none bg-primary/10 px-2.5 text-xs text-primary">
                       <BadgeCheck size={14} /> Verified
@@ -210,7 +211,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
 
         <div className="mt-8 flex flex-col gap-10">
           <EntityMergePanel entity={entity} />
-          {!isSelector && <EntitySelectorProposals entityId={id} entityName={entity.displayName} />}
+          {!isSelector && <EntitySelectorProposals entityId={id} entityName={entityLabel(entity.displayName)} />}
 
           {isSelector && entity.selectorType === "phone" && <SamePhone entityId={id} />}
 

@@ -29,7 +29,6 @@ from cipher.datastores.postgres.utils import affected_rows, normalize_name
 from cipher.schemas._base.exceptions import MergeConflictError
 from cipher.schemas.graph.entity_match import EntityMatchStatus
 from cipher.schemas.graph.ontology import EntityType
-from cipher.schemas.identity.person import UNNAMED_PERSON
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.tag import TagTargetType
 
@@ -265,7 +264,7 @@ async def fold_entity(
         if target.entity_type == EntityType.PERSON
         else None
     )
-    source_names = [n for n in [source.display_name, *(source.aliases or [])] if n != UNNAMED_PERSON]
+    source_names = [n for n in [source.display_name, *(source.aliases or [])] if n]
     moved = await repoint_entity_references(session, source_id=source_id, target_id=target_id)
     if person_values is not None:
         moved |= await _move_faces(session, source_id=source_id, target_id=target_id)
@@ -279,14 +278,14 @@ async def fold_entity(
         counts, own = (await name_spellings(session, [target_id])).get(target_id, (Counter(), set()))
         display_name = best_name(target, counts, own, extra_names=tuple(source_names), same_key_only=False)
     aliases = _merged_aliases(
-        display_name, [n for n in [target.display_name, *(target.aliases or []), *source_names] if n != UNNAMED_PERSON]
+        display_name, [n for n in [target.display_name, *(target.aliases or []), *source_names] if n]
     )
     await session.execute(
         update(EntityTable)
         .where(EntityTable.id == target_id)
         .values(
             display_name=display_name,
-            display_name_normalized=normalize_name(display_name),
+            display_name_normalized=normalize_name(display_name) if display_name else "",
             aliases=aliases,
             dataset_ids=list(dict.fromkeys([*target.dataset_ids, *source.dataset_ids])),
             notes="\n\n".join(n for n in [target.notes, source.notes] if n) or None,
@@ -372,9 +371,9 @@ async def _move_faces(session: AsyncSession, *, source_id: str, target_id: str) 
     return {"faces": faces, "face_matches": matches}
 
 
-def _merged_aliases(display_name: str, names: list[str]) -> list[str]:
+def _merged_aliases(display_name: str | None, names: list[str]) -> list[str]:
     """Order-preserving, case-insensitive union of ``names`` minus the display name itself."""
-    seen = {display_name.casefold()}
+    seen = {(display_name or "").casefold()}
     out = []
     for name in names:
         if name and name.casefold() not in seen:

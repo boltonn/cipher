@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from tqdm import tqdm
 
 from cipher.datastores.elasticsearch.read_model import (
     IndexSpec,
@@ -76,13 +77,15 @@ async def _write(
     refresh: bool | str,
 ) -> SyncResult:
     result = SyncResult(index=projection.spec.alias)
-    for start in range(0, len(ids), BATCH):
-        batch = ids[start : start + BATCH]
-        docs = await projection.build(session, batch)
-        result.written += await bulk_upsert(client, index, docs, refresh=refresh)
-        gone = set(batch) - {doc_id for doc_id, _ in docs}
-        if gone:
-            result.deleted += await bulk_delete(client, index, gone, refresh=refresh)
+    with tqdm(total=len(ids), desc=projection.spec.alias, unit=" doc", disable=len(ids) < BATCH) as bar:
+        for start in range(0, len(ids), BATCH):
+            batch = ids[start : start + BATCH]
+            docs = await projection.build(session, batch)
+            result.written += await bulk_upsert(client, index, docs, refresh=refresh)
+            gone = set(batch) - {doc_id for doc_id, _ in docs}
+            if gone:
+                result.deleted += await bulk_delete(client, index, gone, refresh=refresh)
+            bar.update(len(batch))
     return result
 
 

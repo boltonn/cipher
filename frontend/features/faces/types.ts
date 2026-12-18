@@ -147,3 +147,10 @@ export interface FaceMatchSearchParameters {
 }
 
 export type PaginatedFaceMatchesResponse = PaginatedResponse<FaceMatch>;
+
+/** Verified faces worth adding as a person's reference photos, most typical first (`FaceRepresentativeSuggestions`). */
+export interface FaceRepresentativeSuggestions {
+  faces: FacePublic[];
+  /** Suggested primary photo, set only when it clearly beats the current one. */
+  primaryFaceId?: string | null;
+}

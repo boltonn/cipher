@@ -26,6 +26,14 @@ each `file.uri` says where the file already is. Re-running it skips files alread
 Resolution is not an enrichment: it is a sweep over every file's mentions at once, so it has no
 per-file queue or estimate. It reports its own steps instead.
 
+**Each input is processed once, wherever it turns up.** Steps are keyed on what they read: the bytes
+(`sha256`: images, faces, identity documents) or the text (`text_id`: chunks, embeddings, language, NER,
+selectors, email signatures). A copy of something already processed, in the same or another dataset, only
+links to the stored result and adds its dataset to the result's `dataset_ids`; a step's progress counts it
+as done. What is really per copy is still done per copy: parsing an email's headers, where a file was
+found, header mentions (sender, recipients). See [access-control.md](access-control.md) §2 and
+[search.md](search.md).
+
 **Every command is re-runnable.** Work is tracked per file in `enrichment` (or deduped on a natural key),
 so a re-run picks up what is still pending. A crashed run's claims go back to the queue once its
 heartbeat is stale (2 min). Undo a step with its `reset-*` command or `retry-failed`.
@@ -50,7 +58,10 @@ archive_extraction ─┬─▶ text_extraction ─┬─▶ ocr (PDF pages)
   another zip).
 - Text analytics take `filetype_groups` (defaults in `DEFAULT_FILETYPE_GROUPS`; `table` is off
   everywhere because the column mapping covers it). `image` and `table` files are only queued once they
-  have text (images get text from OCR, which a CLIP "has text" gate decides).
+  have text (images get text from OCR, which a CLIP "has text" gate decides). A document or email whose
+  text extraction failed (e.g. a truncated PDF) is not queued for the text analytics: the failure is
+  counted once, under `text_extraction`, and a later run queues the file if it gets text after all
+  (`queue_text_readers`).
 - `text_summarization` is opt-in (one LLM call per file); `table_extraction` only emits files whose
   table mapping is verified.
 
@@ -167,7 +178,7 @@ read and the encrypted body becomes a flagged `smime.p7m` child. Microsoft IRM m
 
 | Situation | What to do |
 |---|---|
-| OCR got the text wrong | **Correct the text** (admin, from the file's text view; `PUT /files/{id}/text`). The correction applies to every file with the same content. Nothing re-runs by default: mentions on untouched text keep their place at new offsets, a mention whose words changed takes the new spelling (losing its entity link if its name key changes), one whose words are gone is deleted, and search chunks keep their ids and embeddings with the new text. A dry run lists all of that and the steps that read the old text; pick any to redo. The text is flagged `is_content_corrected`, so no pipeline re-run overwrites it. Refused while a step that reads the text is running on those files. |
+| OCR got the text wrong | **Correct the text** (admin, from the file's text view; `PUT /files/{id}/text`). The correction applies to the shared text, so to every copy holding it, in every dataset. Nothing re-runs by default: mentions on untouched text keep their place at new offsets, a mention whose words changed takes the new spelling (losing its entity link if its name key changes), one whose words are gone is deleted, and search chunks keep their ids and embeddings with the new text. A dry run lists all of that and the steps that read the old text; pick any to redo. The text is flagged `is_content_corrected`, so no pipeline re-run overwrites it. Refused while a step that reads the text is running on those files. |
 | A file was typed wrong | admin `PATCH /files/{id}/filetype` with the right registry name; every copy is corrected and the next run of each step re-queues the file if it now fits. |
 | Normalization code changed | `cipher rekey` ([cli.md](cli.md#after-changing-normalization-code-rekey)) |
 | Anything else | the "Redo" table in [running-analytics.md](running-analytics.md#redo-and-maintenance) |

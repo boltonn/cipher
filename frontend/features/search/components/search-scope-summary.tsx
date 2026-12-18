@@ -2,103 +2,135 @@
 
 import { languageName } from "@/lib/languages";
 import { format } from "date-fns";
-import { Fragment, type ReactNode } from "react";
-import type { SearchFilters, SearchMode } from "../types";
+import { Fragment } from "react";
+import { filetypeGroupLabel, filetypeLabel } from "@/features/files/lib/filetype-tree";
+import { isSearchFiletypeGroup } from "../types";
+import type { FoundIn, SearchFilters, SearchMode } from "../types";
 import { EntityName, mentionWhere } from "./search-filters-bar";
 
-interface SearchScopeSummaryProps {
+/** A piece of the summary sentence: plain words, the query, an annotation value, or an entity shown by name. */
+type Part =
+  | string
+  | { kind: "query"; text: string }
+  | { kind: "annotation"; text: string }
+  | { kind: "entity"; id: string };
+
+/** One clause of the sentence ("sent by Ann or Bob"); clauses are joined with commas. */
+type Clause = Part[];
+
+const FOUND_IN_PHRASES: Record<FoundIn, string> = {
+  topLevel: "found loose in the dataset",
+  emailAttachment: "attached to an email",
+  archiveMember: "unpacked from an archive",
+};
+
+const day = (iso: string) => format(new Date(iso), "MMM d, yyyy");
+const entity = (id: string): Part => ({ kind: "entity", id });
+const annotation = (text: string): Part => ({ kind: "annotation", text });
+
+/** `items` as parts separated by " and " / " or ". */
+function listOf<T>(items: T[], joiner: "and" | "or", toPart: (item: T) => Part): Part[] {
+  return items.flatMap((item, index) => (index === 0 ? [toPart(item)] : [` ${joiner} `, toPart(item)]));
+}
+
+function dateClause(dateFrom?: string, dateTo?: string): Clause | null {
+  if (dateFrom && dateTo) return [`dated ${day(dateFrom)} – ${day(dateTo)}`];
+  if (dateFrom) return [`dated on or after ${day(dateFrom)}`];
+  if (dateTo) return [`dated on or before ${day(dateTo)}`];
+  return null;
+}
+
+/** "documents or PDF" -- whole groups by name, single filetypes by theirs. */
+function kindsOf(groups: string[] = [], filetypes: string[] = []): string {
+  return [...groups.map((group) => filetypeGroupLabel(group).toLowerCase()), ...filetypes.map(filetypeLabel)].join(
+    " or "
+  );
+}
+
+function typeClause(filters: SearchFilters, noun: string): Clause | null {
+  if (noun !== "file" || !(filters.filetypeGroups?.length || filters.filetypes?.length)) return null;
+  return [`of type ${kindsOf(filters.filetypeGroups, filters.filetypes)}`];
+}
+
+function attachmentClause(filters: SearchFilters): Clause | null {
+  if (filters.hasAttachments === false) return ["without attachments"];
+  if (!filters.hasAttachments) return null;
+  const kinds = kindsOf(filters.attachmentFiletypeGroups, filters.attachmentFiletypes);
+  return [kinds ? `with an attachment of type ${kinds}` : "with attachments"];
+}
+
+/** The result noun: one text-bearing filetype group picked whole ("emails"), otherwise "files". */
+export function resultNoun(filters: SearchFilters): string {
+  const only =
+    !filters.filetypes?.length && filters.filetypeGroups?.length === 1 ? filters.filetypeGroups[0] : undefined;
+  return isSearchFiletypeGroup(only) ? only : "file";
+}
+
+interface SearchScope {
   query: string;
   searchMode: SearchMode;
   filters: SearchFilters;
   /** Who a person filter (from the chat assistant) keeps the results to. */
   about?: string;
+}
+
+/** What the result list holds: one clause per active filter, in reading order. */
+export function describeSearchScope({ query, searchMode, filters, about }: SearchScope): Clause[] {
+  const { entityIds = [], mentionValues = [], sentFrom = [], sentTo = [] } = filters;
+  const marked = [...(filters.messageStates ?? []), ...(filters.sourceTags ?? [])];
+  const notMarked = [...(filters.excludeMessageStates ?? []), ...(filters.excludeSourceTags ?? [])];
+  const mentionPlace = filters.mentionProvenance && mentionWhere(filters.mentionProvenance).label.toLowerCase();
+
+  const clauses: (Clause | null)[] = [
+    query ? ["matching ", { kind: "query", text: `“${query}”` }, ` (${searchMode})`] : null,
+    about ? ["about ", annotation(about)] : null,
+    entityIds.length ? ["with a passage that mentions ", ...listOf(entityIds, "and", entity)] : null,
+    mentionValues.length
+      ? [
+          "with a mention of ",
+          ...listOf(mentionValues, "and", (value) => annotation(`“${value}”`)),
+          ...(mentionPlace ? [` ${mentionPlace}`] : []),
+        ]
+      : null,
+    sentFrom.length ? ["sent by ", ...listOf(sentFrom, "or", entity)] : null,
+    sentTo.length ? ["sent to ", ...listOf(sentTo, "or", entity)] : null,
+    typeClause(filters, resultNoun(filters)),
+    dateClause(filters.dateFrom, filters.dateTo),
+    filters.languages?.length ? [`in ${filters.languages.map(languageName).join(" or ")}`] : null,
+    attachmentClause(filters),
+    filters.foundIn?.length ? [filters.foundIn.map((way) => FOUND_IN_PHRASES[way]).join(" or ")] : null,
+    marked.length ? [`marked ${marked.join(" or ")} in the data`] : null,
+    notMarked.length ? [`not marked ${notMarked.join(" or ")} in the data`] : null,
+  ];
+  return clauses.filter((clause): clause is Clause => clause !== null);
+}
+
+function PartView({ part }: { part: Part }) {
+  if (typeof part === "string") return part;
+  if (part.kind === "query") return <span className="font-medium text-foreground">{part.text}</span>;
+  return (
+    <span className="font-medium text-annotation">
+      {part.kind === "entity" ? <EntityName entityId={part.id} /> : part.text}
+    </span>
+  );
+}
+
+interface SearchScopeSummaryProps extends SearchScope {
   /** Exact matching-file count; null when the mode has none (semantic / hybrid rank without a cut-off). */
   total: number | null;
 }
 
-function EntityList({ ids, joiner }: { ids: string[]; joiner: string }) {
-  return ids.map((id, index) => (
-    <Fragment key={id}>
-      {index > 0 && ` ${joiner} `}
-      <span className="font-medium text-annotation">
-        <EntityName entityId={id} />
-      </span>
-    </Fragment>
-  ));
-}
-
-const day = (iso: string) => format(new Date(iso), "MMM d, yyyy");
-
 /** One plain-language sentence saying exactly what the result list is. */
 export function SearchScopeSummary({ query, searchMode, filters, about, total }: SearchScopeSummaryProps) {
-  const { entityIds = [], mentionValues = [], sentFrom = [], sentTo = [], dateFrom, dateTo } = filters;
-  const noun = filters.filetypeGroup === "email" ? "email" : filters.filetypeGroup === "document" ? "document" : "file";
   const trimmed = query.trim();
-
-  const clauses: ReactNode[] = [];
-  if (trimmed) {
-    clauses.push(
-      <>
-        matching <span className="font-medium text-foreground">“{trimmed}”</span> ({searchMode})
-      </>
-    );
-  }
-  if (about)
-    clauses.push(
-      <>
-        about <span className="font-medium text-annotation">{about}</span>
-      </>
-    );
-  if (entityIds.length)
-    clauses.push(
-      <>
-        with a passage that mentions <EntityList ids={entityIds} joiner="and" />
-      </>
-    );
-  if (mentionValues.length) {
-    clauses.push(
-      <>
-        with a mention of{" "}
-        {mentionValues.map((value, index) => (
-          <Fragment key={value}>
-            {index > 0 && " and "}
-            <span className="font-medium text-annotation">“{value}”</span>
-          </Fragment>
-        ))}
-        {filters.mentionProvenance && ` ${mentionWhere(filters.mentionProvenance).label.toLowerCase()}`}
-      </>
-    );
-  }
-  if (sentFrom.length)
-    clauses.push(
-      <>
-        sent by <EntityList ids={sentFrom} joiner="or" />
-      </>
-    );
-  if (sentTo.length)
-    clauses.push(
-      <>
-        sent to <EntityList ids={sentTo} joiner="or" />
-      </>
-    );
-  if (dateFrom && dateTo)
-    clauses.push(
-      <>
-        dated {day(dateFrom)} – {day(dateTo)}
-      </>
-    );
-  else if (dateFrom) clauses.push(<>dated on or after {day(dateFrom)}</>);
-  else if (dateTo) clauses.push(<>dated on or before {day(dateTo)}</>);
-  if (filters.languages?.length) clauses.push(<>in {filters.languages.map(languageName).join(" or ")}</>);
-  const only = [...(filters.messageStates ?? []), ...(filters.sourceTags ?? [])];
-  const hidden = [...(filters.excludeMessageStates ?? []), ...(filters.excludeSourceTags ?? [])];
-  if (only.length) clauses.push(<>marked {only.join(" or ")} in the data</>);
-  if (hidden.length) clauses.push(<>not marked {hidden.join(" or ")} in the data</>);
+  const noun = resultNoun(filters);
+  const clauses = describeSearchScope({ query: trimmed, searchMode, filters, about });
+  const narrowedWithoutQuery = !trimmed && (!!filters.entityIds?.length || !!filters.mentionValues?.length || !!about);
 
   return (
     <p className="px-1 text-xs text-muted-foreground">
       {total === null ? (
-        <>Closest {noun}s</>
+        `Closest ${noun}s`
       ) : (
         <>
           <span className="font-semibold text-foreground">{total.toLocaleString()}</span> {noun}
@@ -108,14 +140,14 @@ export function SearchScopeSummary({ query, searchMode, filters, about, total }:
       {clauses.map((clause, index) => (
         <Fragment key={index}>
           {" "}
-          {clause}
+          {clause.map((part, partIndex) => (
+            <PartView key={partIndex} part={part} />
+          ))}
           {index < clauses.length - 1 && ","}
         </Fragment>
       ))}
       {trimmed ? " — best match first." : " — newest first."}
-      {!trimmed &&
-        (entityIds.length > 0 || mentionValues.length > 0 || !!about) &&
-        " Type a query to search within them."}
+      {narrowedWithoutQuery && " Type a query to search within them."}
     </p>
   );
 }

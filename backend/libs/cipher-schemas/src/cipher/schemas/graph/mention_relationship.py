@@ -26,13 +26,14 @@ from cipher.schemas.graph.ontology import RelationshipType
 class MentionRelationshipBase(BaseModel):
     """Base mention-relationship schema."""
 
-    dataset_id: str = Field(description="Dataset this belongs to")
+    dataset_ids: list[str] = Field(default_factory=list, description="Its mentions' datasets")
     src_mention_id: str = Field(description="Head span's mention row")
     dst_mention_id: str = Field(description="Tail span's mention row")
     relationship_type: RelationshipType
     directed: bool = Field(default=True)
     confidence: float = Field(default=1.0, ge=0, le=1)
-    file_id: str | None = Field(default=None, description="Denormalized owning file")
+    text_id: str | None = Field(default=None, description="The text both spans are in")
+    file_id: str | None = Field(default=None, description="The copy, for a relation between copy-level mentions")
     context: str | None = Field(default=None, description="Windowed snippet spanning both endpoint spans")
     attributes: dict = Field(
         default_factory=dict, description="Edge attributes to carry onto the entity edge, e.g. role"

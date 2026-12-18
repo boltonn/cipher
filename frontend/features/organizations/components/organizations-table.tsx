@@ -10,6 +10,7 @@ import { formatDistanceToNow } from "date-fns";
 import { BadgeCheck, Building2, Network } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface OrganizationsTableProps {
   organizations: EntityListItem[];
@@ -87,7 +88,7 @@ export function OrganizationsTable({
                     className="flex items-center gap-2 font-medium text-foreground group-hover:text-primary"
                   >
                     <Building2 size={13} className="shrink-0 text-muted-foreground" />
-                    <span className="truncate">{org.displayName}</span>
+                    <span className="truncate">{entityLabel(org.displayName)}</span>
                     {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                   </Link>
                 </TableCell>

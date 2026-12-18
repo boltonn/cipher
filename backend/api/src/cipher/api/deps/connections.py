@@ -19,14 +19,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from cipher.api.deps.elasticsearch import ElasticsearchClientDep
-from cipher.api.settings import Settings, TextRanker
+from cipher.api.settings import TextRanker, settings
 from cipher.datastores import registry
 from cipher.datastores.postgres.scope import scoped
 from cipher.datastores.postgres.tables.base import Base
 from cipher.datastores.registry import Backend
 from cipher.schemas._base.exceptions import ConfigurationError
-
-settings = Settings()
 
 # The Postgres extension each keyword ranker needs; `core` needs none.
 _RANKER_EXTENSION: dict[TextRanker, str] = {

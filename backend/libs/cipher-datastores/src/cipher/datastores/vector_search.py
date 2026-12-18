@@ -1,4 +1,4 @@
-"""How nearest-neighbour searches trade speed for recall, on every backend (`DATASTORE__VECTORS__*`).
+"""Default speed-vs-recall parameters of the nearest-neighbour search functions, on every backend.
 
 Every vector index is quantized: Elasticsearch BBQ, Postgres `binary_quantize` HNSW. A search ranks the
 `window` nearest neighbours: it pulls `wanted x oversample` candidates from the small quantized index,
@@ -11,32 +11,18 @@ neighbours (recall) and takes longer. Measured on the dev data (recall@25 vs exa
 - Elasticsearch BBQ codes are finer, so its rescore oversample is smaller.
 """
 
-from functools import cache
-
-from pydantic import BaseModel, Field
-
-
-class VectorSearchConfig(BaseModel):
-    """Nearest-neighbour search settings: a `vectors` field on `DatastoreConfig`."""
-
-    window: int = Field(default=1000, ge=10, le=10_000, description="Neighbours a similarity search ranks")
-    image_oversample: int = Field(default=20, ge=1, description="Postgres: candidates per wanted image")
-    face_oversample: int = Field(default=20, ge=1, description="Postgres: candidates per wanted face")
-    chunk_oversample: int = Field(default=4, ge=1, description="Postgres: candidates per wanted text chunk")
-    rescore_oversample: float = Field(
-        default=3.0, ge=1, description="Elasticsearch: BBQ candidates per wanted hit, rescored on float vectors"
-    )
-
-
-@cache
-def vector_search() -> VectorSearchConfig:
-    """The configured settings, read once from `DATASTORE__VECTORS__*` (environment or `.env`)."""
-    from pydantic_settings import BaseSettings, SettingsConfigDict
-
-    from cipher.datastores.registry import DatastoreConfig
-
-    class _Settings(BaseSettings):
-        model_config = SettingsConfigDict(env_file=".env", env_nested_delimiter="__", extra="ignore")
-        datastore: DatastoreConfig = Field(default_factory=DatastoreConfig)
-
-    return _Settings().datastore.vectors
+WINDOW = 1000
+"""Neighbours a similarity search ranks."""
+IMAGE_OVERSAMPLE = 20
+"""Postgres: candidates per wanted image."""
+FACE_OVERSAMPLE = 20
+"""Postgres: candidates per wanted face."""
+CHUNK_OVERSAMPLE = 4
+"""Postgres: candidates per wanted text chunk."""
+EXACT_SCAN_LIMIT = 20_000
+"""Postgres: a filter leaving at most this many rows ranks them exactly (no index); datasets above it get
+their own partial index from `cipher vector-indexes`."""
+MAX_SCAN_TUPLES = 100_000
+"""Postgres: rows an iterative HNSW scan visits before it gives up."""
+RESCORE_OVERSAMPLE = 3.0
+"""Elasticsearch: BBQ candidates per wanted hit, rescored on float vectors."""

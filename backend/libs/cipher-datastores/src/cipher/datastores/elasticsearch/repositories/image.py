@@ -1,10 +1,11 @@
 """Images on Elasticsearch: one document per distinct image (sha256), with its files folded in.
 
 Each document is the `Image` the Postgres repository returns for its first file, plus `search`: the
-files holding it (nested, so a dataset and a file type must match the same file), unlabelled model
+files holding it (nested, so a dataset and a file type must match the same file), the datasets holding
+it (`image.dataset_ids`, flat for the dataset filter inside kNN), unlabelled model
 scores per tag (nested, from `tag`), the stored score copy used for sorting, and the first file's uri.
 A similarity search is `knn` on the BBQ-quantized vectors, rescored on the float vectors: it ranks the
-`DATASTORE__VECTORS__WINDOW` nearest images, then sorts them by similarity or date.
+`WINDOW` (`vector_search.py`) nearest images, then sorts them by similarity or date.
 """
 
 from typing import override
@@ -53,6 +54,7 @@ IMAGES = IndexSpec(
             "properties": {
                 "embedding": vector(IMAGE_EMBEDDING_DIMENSION, similarity="max_inner_product"),
                 "file_ids": KEYWORD,
+                "dataset_ids": KEYWORD,
                 "files": {"type": "nested", "properties": {"dataset_id": KEYWORD, "filetype": KEYWORD}},
                 "predictions": _TAG_SCORES,
                 "scores": _TAG_SCORES,
@@ -95,6 +97,7 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
                     image,
                     embedding=row["embedding_values"],
                     file_ids=[f["id"] for f in held_by],
+                    dataset_ids=row["dataset_ids"],
                     files=[{"dataset_id": f["dataset_id"], "filetype": f["filetype"]} for f in held_by],
                     predictions=predictions.get(image.id, []),
                     scores=[{"tag": tag, "score": score} for tag, score in image.tag_scores.items()],
@@ -111,7 +114,7 @@ IMAGE_PROJECTION = Projection(
     repository="image",
     build=_build,
     all_ids_sql="SELECT id FROM image",
-    dataset_ids_sql="SELECT DISTINCT sha256 FROM file f JOIN image i ON i.id = f.sha256 WHERE f.dataset_id = :dataset_id",
+    dataset_ids_sql="SELECT id FROM image WHERE dataset_ids @> ARRAY[cast(:dataset_id AS text)]",
     changed_sql=(
         "SELECT id FROM image WHERE date_updated > :since",
         "SELECT DISTINCT i.id FROM file f JOIN image i ON i.id = f.sha256 WHERE f.date_updated > :since",
@@ -152,9 +155,10 @@ def _predicted(tags: list[str], *, min_tag_score: float, is_positive: bool) -> d
 def _filters(request: BaseImageSearchParameters) -> list[dict]:
     """The Postgres filters: file-level ones must hold for one file; a prediction counts only while unlabelled."""
     filters = []
-    if request.datasets or request.filetypes:
+    filters += terms("search.dataset_ids", request.datasets or None)
+    if request.filetypes:
         same_file = [*terms("search.files.dataset_id", request.datasets or None)]
-        same_file += terms("search.files.filetype", request.filetypes or None)
+        same_file += terms("search.files.filetype", request.filetypes)
         filters.append(_nested("search.files", bool_query(filters=same_file)))
     if request.date_from or request.date_to:
         bounds = {"gte": request.date_from, "lte": request.date_to}
@@ -280,7 +284,7 @@ class ElasticsearchImageRepository(ImageRepository):
 
     @override
     async def get_tags(self, datasets: list[str] | None = None) -> list[str]:
-        scope = [_nested("search.files", bool_query(filters=terms("search.files.dataset_id", datasets or None)))]
+        scope = terms("search.dataset_ids", datasets or None)
         by_name = {"size": 10_000, "order": {"_key": "asc"}}
         response = await self.client.search(
             index=self.index,
@@ -305,7 +309,7 @@ class ElasticsearchImageRepository(ImageRepository):
 
     @override
     async def capture_months(self, *, datasets: list[str] | None) -> CaptureMonths:
-        scope = [_nested("search.files", bool_query(filters=terms("search.files.dataset_id", datasets or None)))]
+        scope = terms("search.dataset_ids", datasets or None)
         response = await self.client.search(
             index=self.index,
             query=bool_query(filters=scope),

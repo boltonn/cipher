@@ -28,6 +28,7 @@ import { AttributeField } from "@/features/entities/components/entity-attribute-
 import { entityAttributesKey, useEntityAttributes } from "@/features/entities/hooks/use-entity-attributes";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BirthDateMatchNotice } from "@/features/persons/components/birth-date-match-notice";
+import { RestrictedEvidenceNote } from "@/features/entities/components/restricted-evidence";
 import { Section } from "@/features/entities/components/section";
 import { EntitySourcesSection, useEntitySourceTotal } from "@/features/entities/components/entity-sources";
 import { useEntityProfile, useEntityRelatedPage, useEntitySelectorsPage } from "@/features/entities/hooks/use-entities";
@@ -50,6 +51,7 @@ import {
   useDeletePerson,
   usePerson,
   usePersonRepresentativeFaces,
+  usePersonSuggestedRepresentatives,
   useUpdatePerson,
 } from "@/features/persons/hooks/use-persons";
 import { useQueryClient } from "@tanstack/react-query";
@@ -74,6 +76,7 @@ import { useRouter } from "next/navigation";
 import { use, useMemo, useState } from "react";
 import { humanize } from "@/lib/utils";
 import { EntityTags } from "@/features/tags/components/entity-tags";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const SOURCE_LABELS: Record<PersonSourceType, string> = {
   manual: "Added manually",
@@ -138,6 +141,7 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
 
   const { data: person, isPending } = usePerson(id);
   const { data: representativeFaces, isPending: repPending } = usePersonRepresentativeFaces(id);
+  const { data: suggestedRepresentatives } = usePersonSuggestedRepresentatives(id);
   const { data: profile } = useEntityProfile(id);
   const { data: attributes } = useEntityAttributes(id);
   const sourceTotal = useEntitySourceTotal(id);
@@ -187,7 +191,7 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
     return <PageLoading icon={ScanFace} label="Loading person…" />;
   }
 
-  const displayName = person.name || "Unnamed person";
+  const displayName = entityLabel(person.name);
   const textSearchHref =
     (profile?.mentionCounts.text ?? 0) + (profile?.mentionCounts.pattern ?? 0) > 0
       ? `/search/text?entityId=${id}`
@@ -271,7 +275,12 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
         {/* Identity header */}
         <div className="flex flex-col gap-4 rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl">
           <div className="flex items-start gap-6">
-            <PersonExamplesGallery personId={id} faces={representativeFaces ?? []} isPending={repPending} />
+            <PersonExamplesGallery
+              personId={id}
+              faces={representativeFaces ?? []}
+              suggestions={suggestedRepresentatives}
+              isPending={repPending}
+            />
 
             <div className="flex min-w-0 flex-1 flex-col gap-3">
               <div>
@@ -444,6 +453,7 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
             ) : (
               <p className="text-[11px] italic text-muted-foreground">No faces assigned to this person yet.</p>
             )}
+            <RestrictedEvidenceNote entityId={id} kind="face" className="mt-3" />
           </Section>
 
           <PersonEventsSection entityId={id} />
@@ -505,7 +515,7 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
                           className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs hover:border-primary/40"
                         >
                           <m.Icon size={12} className={m.textClass} />
-                          <span className="font-medium text-foreground">{r.entity.displayName}</span>
+                          <span className="font-medium text-foreground">{entityLabel(r.entity.displayName)}</span>
                           <span className="text-[11px] uppercase text-muted-foreground">
                             {role ?? humanize(r.relationshipType)}
                           </span>

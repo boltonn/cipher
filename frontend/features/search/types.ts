@@ -2,9 +2,17 @@
 import type { MentionProvenance } from "@/features/entities/types";
 import { PaginatedResponse } from "@/types/common";
 
-export type SearchFiletypeGroup = "document" | "email";
+export type SearchFiletypeGroup = "document" | "email" | "image";
+
+export const SEARCH_FILETYPE_GROUPS: SearchFiletypeGroup[] = ["document", "email", "image"];
+
+export const isSearchFiletypeGroup = (group: string | null | undefined): group is SearchFiletypeGroup =>
+  SEARCH_FILETYPE_GROUPS.includes(group as SearchFiletypeGroup);
 
 export type SearchMode = "text" | "semantic" | "hybrid";
+
+/** Where a file was found: loose in the dataset, attached to an email, or inside an archive. */
+export type FoundIn = "topLevel" | "emailAttachment" | "archiveMember";
 
 export type ChunkSortField = "dateCreated" | "score";
 
@@ -21,8 +29,16 @@ export interface SearchFilters {
   excludeSourceTags?: string[];
   messageStates?: string[];
   excludeMessageStates?: string[];
-  filetypeGroup?: SearchFiletypeGroup;
-  filetype?: string;
+  /** Files of any of these filetype groups, or of any of `filetypes` (a Type tree: whole groups + single types). */
+  filetypeGroups?: string[];
+  filetypes?: string[];
+  /** Emails with (true) or files without (false) true attachments -- images the body shows don't count. */
+  hasAttachments?: boolean;
+  /** With `hasAttachments`: an attachment of any of these filetype groups or filetypes. */
+  attachmentFiletypeGroups?: string[];
+  attachmentFiletypes?: string[];
+  /** Files found any of these ways. */
+  foundIn?: FoundIn[];
   /** Only passages detected as any of these ISO 639-1 languages (`cipher detect-language`). */
   languages?: string[];
   /** Passages that mention every one of these entities -- composes with any search mode. */
@@ -81,7 +97,13 @@ export interface MentionSpan {
 
 interface TextChunkRawBase {
   id: string;
+  /** The shared extracted text this slice comes from (every copy of the text shares its chunks). */
+  textId: string;
+  /** The copy shown: the earliest file holding the text that you can see. */
   fileId: string;
+  /** Files / datasets holding the text that you can see. */
+  copyCount?: number;
+  datasetCount?: number;
   /** A generated description of the whole file (AI summary; offsets 0), not a slice of its text. */
   isSummary?: boolean;
   language?: string | null;
@@ -99,8 +121,9 @@ interface TextChunkRawBase {
   mentionSpans?: MentionSpan[];
 }
 
+/** A document's text, or an image's (OCR) -- same shape. */
 export interface DocumentTextChunkRaw extends TextChunkRawBase {
-  filetypeGroup: "document";
+  filetypeGroup: "document" | "image";
   filename: string;
   pageNumber?: number;
   headingPath?: string[];
@@ -141,6 +164,7 @@ export type PaginatedFileSearchResponse = PaginatedResponse<FileSearchResultRaw>
 /** Common row shape the search UI works with, merging document + email chunks. */
 export interface SearchChunk {
   id: string;
+  textId: string;
   fileId: string;
   filetypeGroup: SearchFiletypeGroup;
   /** Filename for documents; subject line for emails -- the real filename is
@@ -179,10 +203,20 @@ export interface GroupedFileResult {
   topChunkId: string;
   /** Total matching chunks in this file; may exceed `chunks.length` if capped server-side. */
   matchCount: number;
+  /** Files / datasets you can see holding the same text (one hit per text). */
+  copyCount: number;
+  datasetCount: number;
   /** The file content's current tags. */
   tags: string[];
   sourceTags: string[];
   messageStates: string[];
+}
+
+/** One filetype within its group and how many files of it there are (`GET /search/filetype-facets`). */
+export interface FiletypeFacet {
+  filetypeGroup: string;
+  filetype: string;
+  fileCount: number;
 }
 
 /** One value the data itself carries and how many searchable files carry it. */

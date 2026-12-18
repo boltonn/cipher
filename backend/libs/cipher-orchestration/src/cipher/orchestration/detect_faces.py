@@ -29,6 +29,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresFaceRepository,
     PostgresImageRepository,
 )
+from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas.content.image import ImageCreate
@@ -159,15 +160,16 @@ async def _consumer(
         images, items, failed, skipped = batch_data
         progress.update(len(failed) + skipped)
 
-        completed, new_faces, todo = [], [], []
+        completed, new_faces, todo, shared = [], [], [], []
         for item, img in zip(items, images, strict=True):
             file_id = item.resource["id"]
             try:
                 image = await _get_or_create_image(image_repo, file_id, item.resource["sha256"], img)
                 if image.id in seen_image_ids or await face_repo.image_has_faces(image.id):
                     # Content already detected (this run or a prior one) -- the
-                    # faces are shared, so this file is done with nothing to write.
+                    # faces are shared, so this file only adds its dataset to them.
                     completed.append(item.enrichment.id)
+                    shared.append(image.id)
                     progress.update(1)
                     continue
                 seen_image_ids.add(image.id)
@@ -200,6 +202,7 @@ async def _consumer(
             await face_repo.add_faces_batch(new_faces)
             # Faces resembling one an analyst marked "not a face" (the same cat) are rejected on arrival.
             await face_repo.auto_reject_similar(image_ids=list({face.image_id for face in new_faces}))
+        await content_datasets(session, sha256s=shared)
         await enrichment_repo.mark_completed_batch(completed)
         await enrichment_repo.mark_failed(failed)
         await session.commit()
@@ -254,8 +257,8 @@ async def dedupe_pending_face_detections(
 
     Cheap pre-pass: `Image`/`Face` are keyed off content hash (`image_id` is
     the sha256), so a pending file whose content already has faces detected
-    already shares them -- there's nothing to write, just mark the enrichment
-    complete. Content without a match (or not yet embedded/detected at all)
+    already shares them -- only the new file's dataset is added (`dataset_ids`)
+    and the enrichment marked complete. Content without a match (or not yet embedded/detected at all)
     is left pending for `detect_faces`.
     """
     enrichment_repo = PostgresEnrichmentRepository(session=session)
@@ -274,7 +277,7 @@ async def dedupe_pending_face_detections(
         if not batch:
             break
 
-        resolved = []
+        resolved, sha256s = [], []
         for item in batch:
             image = await image_repo.get_image_by_id(item.resource["sha256"])
             if image is None:
@@ -282,8 +285,10 @@ async def dedupe_pending_face_detections(
             faces = await face_repo.get_faces_with_embeddings_by_image(image.id)
             if faces:
                 resolved.append(item.enrichment.id)
+                sha256s.append(image.id)
 
         if resolved:
+            await content_datasets(session, sha256s=sha256s)
             await enrichment_repo.mark_completed_batch(resolved)
             total += len(resolved)
             logger.info(f"Deduped face detection for {len(resolved)} files from existing content")

@@ -21,9 +21,8 @@ interface FileViewerProps {
  * xlsx, email, image, code/text — via `FileViewerContent`, with all the data
  * fetching (`useFile` + `useFileViewerData`) and width measurement wired up.
  * Drop this in anywhere a file needs to be shown (event source, chat citation,
- * inspector pane) so every surface uses the identical viewer. `FileViewerDialog`
- * / the search preview pane predate it and add their own chrome around the same
- * `FileViewerContent`.
+ * inspector pane) so every surface uses the identical viewer. Where the whole file page is wanted (View / Text
+ * and the Details panel), use `FileWorkspace` -- the file page and `FileViewerDialog` both render it.
  */
 export function FileViewer({ fileId, locationTarget, searchQuery, className }: FileViewerProps) {
   const { data: file, isPending } = useFile(fileId ?? undefined);

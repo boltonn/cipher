@@ -167,7 +167,7 @@ async def _one(session, sql: str):
 async def _same(pair, method: str, **kwargs) -> None:
     postgres, elasticsearch = pair
     expected = to_jsonable_python(await getattr(postgres, method)(**kwargs))
-    assert to_jsonable_python(await getattr(elasticsearch, method)(**kwargs)) == expected, method
+    assert to_jsonable_python(await getattr(elasticsearch, method)(**kwargs)) == expected, f"{method}({kwargs})"
 
 
 def _rounded(value):
@@ -183,7 +183,7 @@ async def _close(pair, method: str, **kwargs) -> None:
     postgres, elasticsearch = pair
     expected = _rounded(to_jsonable_python(await getattr(postgres, method)(**kwargs), by_alias=True))
     assert _rounded(to_jsonable_python(await getattr(elasticsearch, method)(**kwargs), by_alias=True)) == expected, (
-        method
+        f"{method}({kwargs})"
     )
 
 
@@ -199,7 +199,9 @@ async def _neighbours(pair, method: str, *, recall: float = 0.9, **kwargs) -> No
 
 async def test_entities(backends):
     session, pair = backends["session"], backends["entity"]
-    (dataset_id,) = await _one(session, "SELECT dataset_id FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
+    (dataset_id,) = await _one(
+        session, "SELECT unnest(dataset_ids) FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
+    )
     (top,) = await _one(
         session, "SELECT entity_id FROM mention WHERE entity_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
     )
@@ -249,7 +251,9 @@ async def test_entities(backends):
 
 async def test_mentions(backends):
     session, pair = backends["session"], backends["mention"]
-    (dataset_id,) = await _one(session, "SELECT dataset_id FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
+    (dataset_id,) = await _one(
+        session, "SELECT unnest(dataset_ids) FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
+    )
     (top,) = await _one(
         session, "SELECT entity_id FROM mention WHERE entity_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
     )
@@ -287,7 +291,9 @@ async def test_mentions(backends):
 
 async def test_entity_matches(backends):
     session, pair = backends["session"], backends["entity_match"]
-    (dataset_id,) = await _one(session, "SELECT dataset_id FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
+    (dataset_id,) = await _one(
+        session, "SELECT unnest(dataset_ids) FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
+    )
     (provisional,) = await _one(
         session, "SELECT provisional_entity_id FROM entity_match WHERE provisional_entity_id IS NOT NULL LIMIT 1"
     )
@@ -320,7 +326,9 @@ async def test_entity_matches(backends):
 
 async def test_relationships(backends):
     session, pair = backends["session"], backends["graph"]
-    (dataset_id,) = await _one(session, "SELECT dataset_id FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
+    (dataset_id,) = await _one(
+        session, "SELECT unnest(dataset_ids) FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
+    )
     (top,) = await _one(
         session, "SELECT src_entity_id FROM entity_relationship GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
     )
@@ -367,13 +375,16 @@ async def test_extracted_text(backends):
     session, pair = backends["session"], backends["extracted_text"]
     email = await _one(
         session,
-        "WITH biggest AS (SELECT metadata->>'conversation_id' AS conversation FROM extracted_text "
+        "WITH biggest AS (SELECT metadata->>'conversation_id' AS conversation FROM file "
         "WHERE metadata ? 'conversation_id' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1) "
-        "SELECT t.file_id, t.metadata->>'meaningful_hash' AS hash, b.conversation, f.dataset_id "
-        "FROM extracted_text t JOIN file f ON f.id = t.file_id JOIN biggest b ON t.metadata->>'conversation_id' = b.conversation "
-        "ORDER BY t.file_id LIMIT 1",
+        "SELECT f.id AS file_id, f.metadata->>'meaningful_hash' AS hash, b.conversation, f.dataset_id "
+        "FROM file f JOIN biggest b ON f.metadata->>'conversation_id' = b.conversation "
+        "WHERE f.text_id IS NOT NULL ORDER BY f.id LIMIT 1",
     )
-    (ocr,) = await _one(session, "SELECT file_id FROM extracted_text WHERE extractor = 'pyocr' LIMIT 1")
+    (ocr,) = await _one(
+        session,
+        "SELECT f.id FROM extracted_text t JOIN file f ON f.text_id = t.id WHERE t.extractor = 'pyocr' LIMIT 1",
+    )
     await _same(pair, "get_by_file_id", file_id=email.file_id)
     await _same(pair, "get_by_file_id", file_id=ocr)
     for scope in (None, frozenset({email.dataset_id})):
@@ -393,7 +404,7 @@ async def test_extracted_text(backends):
         )
     sent = await _one(
         session,
-        f"SELECT (metadata->>'date_sent')::timestamptz AS date_sent FROM extracted_text WHERE file_id = '{email.file_id}'",
+        f"SELECT (metadata->>'date_sent')::timestamptz AS date_sent FROM file WHERE id = '{email.file_id}'",
     )
     if sent.date_sent:
         await _same(
@@ -560,7 +571,7 @@ async def test_relationship_review(backends):
     await _same(relations, "evidence_for", mention_relationship_ids=ids)
     (sender,) = await _one(
         session,
-        "SELECT metadata->'sent_from'->>'value' FROM extracted_text WHERE metadata ? 'sent_from' "
+        "SELECT metadata->'sent_from'->>'value' FROM file WHERE metadata ? 'sent_from' "
         "GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
     )
     await _same(relations, "emails_from", addresses=[sender.upper()], limit=30)
@@ -744,7 +755,9 @@ async def test_global_search(backends):
 
 async def _busiest_dataset(session) -> str:
     """The dataset with the most mentions -- the one every comparison runs on."""
-    (dataset_id,) = await _one(session, "SELECT dataset_id FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")
+    (dataset_id,) = await _one(
+        session, "SELECT unnest(dataset_ids) FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
+    )
     return dataset_id
 
 
@@ -752,7 +765,7 @@ async def _top_person_name(session, dataset_id: str) -> str:
     """The dataset's most-mentioned two-word person name -- tests never hardcode names from real data."""
     (name,) = await _one(
         session,
-        f"SELECT normalized_value FROM mention WHERE dataset_id = '{dataset_id}' AND entity_type = 'PERSON' "
+        f"SELECT normalized_value FROM mention WHERE dataset_ids @> ARRAY['{dataset_id}'] AND entity_type = 'PERSON' "
         "AND normalized_value LIKE '% %' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
     )
     return name
@@ -769,7 +782,7 @@ async def test_entity_dossier_and_organizations(backends):
         (
             await session.execute(
                 text(
-                    "(SELECT entity_id FROM mention WHERE dataset_id = :d AND entity_id IS NOT NULL "
+                    "(SELECT entity_id FROM mention WHERE dataset_ids @> ARRAY[CAST(:d AS text)] AND entity_id IS NOT NULL "
                     "GROUP BY 1 ORDER BY count(*) DESC LIMIT 3) "
                     "UNION ALL (SELECT entity_id FROM selector WHERE dataset_id = :d ORDER BY entity_id LIMIT 1)"
                 ),
@@ -825,7 +838,7 @@ async def test_mention_evidence_and_email_counts(backends):
         (
             await session.execute(
                 text(
-                    "SELECT entity_id FROM mention WHERE dataset_id = :d AND selector_type = 'EMAIL' "
+                    "SELECT entity_id FROM mention WHERE dataset_ids @> ARRAY[CAST(:d AS text)] AND selector_type = 'EMAIL' "
                     "AND field_path LIKE 'header.%' AND entity_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 6"
                 ),
                 {"d": dataset_id},
@@ -839,7 +852,7 @@ async def test_mention_evidence_and_email_counts(backends):
         await _same(pair, "header_addresses_for_name", name=name, dataset_id=dataset_id)
     (sender,) = await _one(
         session,
-        f"SELECT m.entity_id FROM mention m JOIN entity e ON e.id = m.entity_id WHERE m.dataset_id = '{dataset_id}' "
+        f"SELECT m.entity_id FROM mention m JOIN entity e ON e.id = m.entity_id WHERE m.dataset_ids @> ARRAY['{dataset_id}'] "
         "AND m.field_path LIKE 'header.from%' AND e.entity_type = 'PERSON' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
     )
     for extra in _cases({}, {"sent_from": [sender]}, {"sent_to": [sender], "date_from": date(2015, 1, 1)}):
@@ -855,11 +868,11 @@ async def test_chunk_filters(backends):
 
     session = backends["session"]
     postgres = PostgresChunkRetrievalRepository(session=session)
-    elasticsearch = ElasticsearchChunkRetrievalRepository(client=backends["client"])
+    elasticsearch = ElasticsearchChunkRetrievalRepository(client=backends["client"], session=session)
     dataset_id = await _busiest_dataset(session)
     (entity_id,) = await _one(
         session,
-        f"SELECT entity_id FROM mention WHERE dataset_id = '{dataset_id}' AND chunk_id IS NOT NULL "
+        f"SELECT entity_id FROM mention WHERE dataset_ids @> ARRAY['{dataset_id}'] AND chunk_id IS NOT NULL "
         "AND entity_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
     )
     for filters in _cases(
@@ -868,6 +881,7 @@ async def test_chunk_filters(backends):
         {"entity_types": ["person"]},
         {"entity_groups": [[entity_id]]},
         {"sent_from": [entity_id]},
+        {"sent_from": [entity_id], "sent_to": [entity_id]},
         {"exclude_source_tags": ["promotions"]},
         {"mention_values": [(await _top_person_name(session, dataset_id)).split()[-1]]},
         {"filetype_group": "email", "message_states": ["sent"]},

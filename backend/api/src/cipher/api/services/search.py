@@ -2,20 +2,17 @@
 
 from clir.api.deps import AsyncTextEmbeddingModel
 
-from cipher.datastores.elasticsearch.repositories.text_chunk import (
-    ElasticsearchTextChunkRepository,
-    FileSearchResult,
-)
-from cipher.datastores.elasticsearch.utils import PaginatedResponse
+from cipher.datastores.base.retrieval import ChunkRetrievalRepository
+from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.content.search import ChunkHybridSearchRequest, ChunkTextSearchRequest
 
 
 async def search_chunks(
     *,
     params: ChunkTextSearchRequest,
-    datastore: ElasticsearchTextChunkRepository,
+    datastore: ChunkRetrievalRepository,
     embedding_model: AsyncTextEmbeddingModel,
-) -> PaginatedResponse[FileSearchResult]:
+) -> PaginatedResponse:
     """Embed `params.query` and run hybrid RRF search across documents and emails.
 
     Raises `RuntimeError` if the embedding model is unavailable.

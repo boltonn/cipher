@@ -54,14 +54,17 @@ EMAILS = IndexSpec(
     },
 )
 
-_MESSAGE_KEY = "coalesce(et.metadata->>'meaningful_hash', et.metadata->>'message_id', f.sha256)"
+_MESSAGE_KEY = "coalesce(f.metadata->>'meaningful_hash', f.metadata->>'message_id', f.sha256)"
 _EMAILS = f"""
 SELECT f.id AS file_id, f.dataset_id, {_MESSAGE_KEY} AS message_key,
-       coalesce(et.metadata->>'date_sent', et.metadata->>'date_content_created') AS date_sent
-FROM file f JOIN extracted_text et ON et.file_id = f.id
+       to_char(
+           coalesce(f.metadata->>'date_sent', f.metadata->>'date_content_created')::timestamptz AT TIME ZONE 'UTC',
+           'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+       ) AS date_sent
+FROM file f
 WHERE f.filetype_group = 'email' AND {_MESSAGE_KEY} = ANY(:keys) AND (
-    (et.metadata ? 'meaningful_hash' AND et.metadata->>'meaningful_hash' = ANY(:keys))
-    OR (et.metadata ? 'message_id' AND et.metadata->>'message_id' = ANY(:keys))
+    (f.metadata ? 'meaningful_hash' AND f.metadata->>'meaningful_hash' = ANY(:keys))
+    OR (f.metadata ? 'message_id' AND f.metadata->>'message_id' = ANY(:keys))
     OR f.sha256 = ANY(:keys))
 """
 _SLOTS = """
@@ -126,7 +129,7 @@ async def _build(session: AsyncSession, keys: list[str]) -> list[tuple[str, dict
 
 
 _NAMED_PERIODS = {"year": 4, "month": 7, "day": 10}
-_KEYS_OF = f"SELECT DISTINCT {_MESSAGE_KEY} FROM file f JOIN extracted_text et ON et.file_id = f.id WHERE f.filetype_group = 'email'"
+_KEYS_OF = f"SELECT DISTINCT {_MESSAGE_KEY} FROM file f WHERE f.filetype_group = 'email'"
 
 EMAIL_PROJECTION = Projection(
     spec=EMAILS,
@@ -135,7 +138,7 @@ EMAIL_PROJECTION = Projection(
     all_ids_sql=_KEYS_OF,
     dataset_ids_sql=_KEYS_OF + " AND f.dataset_id = :dataset_id",
     changed_sql=(
-        _KEYS_OF + " AND (f.date_updated > :since OR et.date_last_updated > :since)",
+        _KEYS_OF + " AND f.date_updated > :since",
         _KEYS_OF
         + " AND f.id IN (SELECT file_id FROM mention WHERE field_path LIKE 'header.%' AND date_updated > :since)",
         _KEYS_OF + " AND f.id IN (SELECT m.file_id FROM mention m JOIN entity e ON e.id = m.entity_id "
@@ -144,7 +147,7 @@ EMAIL_PROJECTION = Projection(
         + " AND f.id IN (SELECT m.file_id FROM mention m JOIN entity_relationship r ON r.dst_entity_id = m.entity_id "
         "WHERE m.field_path LIKE 'header.%' AND r.relationship_type = 'HAS_SELECTOR' AND r.date_updated > :since)",
     ),
-    tables=frozenset({"file", "extracted_text", "mention", "entity", "entity_relationship"}),
+    tables=frozenset({"file", "mention", "entity", "entity_relationship"}),
 )
 
 

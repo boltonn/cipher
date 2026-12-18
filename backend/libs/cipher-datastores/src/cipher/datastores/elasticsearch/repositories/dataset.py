@@ -179,7 +179,6 @@ class ElasticsearchDatasetRepository(DatasetRepository):
             total=total,
             page=request.page,
             limit=request.limit,
-            total_pages=(total + request.limit - 1) // request.limit,
             data=data,
         )
 

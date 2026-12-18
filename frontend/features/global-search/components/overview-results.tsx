@@ -26,6 +26,7 @@ import type { LaneName, OverviewFilters, OverviewResponse } from "../types";
 import { LaneSection } from "./lane-section";
 import { ImageThumb } from "./image-thumb";
 import { TimeHistogram } from "./time-histogram";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface OverviewResultsProps {
   overview: OverviewResponse;
@@ -53,7 +54,7 @@ function EntityRow({ entity, hero, onFilter }: { entity: EntitySearchResult; her
       </span>
       <div className="min-w-0 flex-1">
         <Link href={`/entities/${entity.id}`} className={cn("truncate hover:underline", hero && "text-lg font-medium")}>
-          {entity.displayName}
+          {entityLabel(entity.displayName)}
         </Link>
         <p className="text-xs text-muted-foreground">
           {meta.label}

@@ -25,6 +25,7 @@ Re-runnable: a file with a completed ENTITY_EXTRACTION row is skipped until
 """
 
 import asyncio
+import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Protocol
@@ -45,6 +46,7 @@ from cipher.datastores.postgres.repositories import (
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import normalize_name, trim_name_span
+from cipher.orchestration.content_keys import texts_done
 from cipher.orchestration.quoted_copies import QuotedCopies, blank_spans
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.content.extraction import ExtractedText
@@ -61,7 +63,6 @@ from cipher.schemas.graph.ontology import (
 from cipher.schemas.graph.spans import EntitySpan, RelationSpan
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
-    TEXT_NATIVE_GROUPS,
     EnrichableType,
     EnrichmentType,
 )
@@ -86,8 +87,11 @@ _DEFAULT_THRESHOLD = {"gliner": 0.65, "nerd": 0.5}
 # Extractor abstraction -- one async `extract(content)` per engine            #
 # --------------------------------------------------------------------------- #
 class _Extractor(Protocol):
-    name: str
-    model_label: str | None
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model_label(self) -> str | None: ...
 
     async def extract(self, content: str) -> tuple[list[EntitySpan], list[RelationSpan]]: ...
 
@@ -203,11 +207,22 @@ MASKED_SELECTORS = (
 )
 
 
-def _masked(
-    extracted: ExtractedText, *, quoted_copies: QuotedCopies, selector_spans: dict[str, list[tuple[int, int]]]
-) -> str:
-    """The text an extractor reads: quoted copies and `MASKED_SELECTORS` blanked, offsets unchanged."""
-    return blank_spans(quoted_copies.mask(extracted), spans=selector_spans.get(extracted.id, []))
+def _masked(extracted: ExtractedText, *, selector_spans: dict[str, list[tuple[int, int]]]) -> str:
+    """The text an extractor reads: `MASKED_SELECTORS` blanked, offsets unchanged."""
+    return blank_spans(extracted.content, spans=selector_spans.get(extracted.id, []))
+
+
+def outside_spans(spans: list[tuple[int, int]]) -> Callable[[int, int], bool]:
+    """Keep a span unless it overlaps one of these `(start, end)` ranges (quoted copies)."""
+    return lambda start, end: not any(start < hi and end > lo for lo, hi in spans)
+
+
+def both(*keeps: Callable[[int, int], bool] | None) -> Callable[[int, int], bool] | None:
+    """A span filter keeping what every given filter keeps."""
+    present = [keep for keep in keeps if keep is not None]
+    if not present:
+        return None
+    return lambda start, end: all(keep(start, end) for keep in present)
 
 
 def _context(content: str, start: int, end: int) -> str:
@@ -227,11 +242,26 @@ def address_length(surface: str) -> int:
     return len(surface)
 
 
+_QUOTED_DISPLAY_NAME = re.compile(r'"([^"\n]{1,100})"\s*<[^<>\s@]+@[^<>\s]+>')
+
+
+def _quoted_display_name(content: str, start: int, end: int) -> tuple[int, int] | None:
+    """Offsets of the quoted display name (`"Bolton, Nicholas"<n@x.com>`) holding `content[start:end]`, if any."""
+    line_start = content.rfind("\n", 0, start) + 1
+    line_end = content.find("\n", end)
+    line = content[line_start : len(content) if line_end == -1 else line_end]
+    for match in _QUOTED_DISPLAY_NAME.finditer(line):
+        lo, hi = line_start + match.start(1), line_start + match.end(1)
+        if lo <= start and end <= hi:
+            lead, trail = trim_name_span(content[lo:hi])
+            return lo + lead, lo + trail
+    return None
+
+
 def _to_mention(
     span: EntitySpan,
     *,
-    dataset_id: str,
-    file_id: str,
+    dataset_ids: list[str],
     extracted_id: str,
     content: str,
     extractor: str,
@@ -251,6 +281,11 @@ def _to_mention(
     if target.attribute == "name" and end_offset - start_offset == len(span.surface_text):
         lead, trail = trim_name_span(span.surface_text)
         surface, start_offset, end_offset = span.surface_text[lead:trail], start_offset + lead, start_offset + trail
+    # `"Bolton, Nicholas"<n@x.com>` in a quoted reply header: the model stops at the comma, but the
+    # quoted display name before an address is the whole name as the sender wrote it
+    if target.attribute == "name" and (quoted := _quoted_display_name(content, start_offset, end_offset)):
+        start_offset, end_offset = quoted
+        surface = content[start_offset:end_offset]
     # an address runs to its postal lines, not on into the phone / email lines under it
     if target.attribute == "address" and end_offset - start_offset == len(surface):
         surface = surface[: address_length(surface)]
@@ -265,10 +300,9 @@ def _to_mention(
         return None
 
     return MentionCreate(
-        dataset_id=dataset_id,
+        dataset_ids=dataset_ids,
         mentioned_type=MentionedType.EXTRACTED_TEXT,
         mentioned_id=extracted_id,
-        file_id=file_id,
         surface_text=surface,
         entity_type=target.entity_type,
         entity_attribute=target.attribute,
@@ -297,7 +331,7 @@ def entity_inheritance(
             by_name[(str(m.entity_type), m.normalized_value)][m.entity_id] += 1
 
     def entity_for(mention: MentionCreate) -> str | None:
-        name = (str(mention.entity_type), mention.normalized_value)
+        name = (str(mention.entity_type), mention.normalized_value or "")
         if hit := by_span.get((mention.start_offset, mention.end_offset, str(mention.entity_type))):
             return hit
         if name in by_name:
@@ -322,8 +356,8 @@ def _relations_for_file(
     relations: list[RelationSpan],
     mentions_by_start: dict[int, MentionRowRef],
     *,
-    dataset_id: str,
-    file_id: str,
+    dataset_ids: list[str],
+    text_id: str,
     content: str,
     extractor: str,
     model: str | None,
@@ -347,12 +381,12 @@ def _relations_for_file(
         hi = max(head.end, tail.end)
         out.append(
             MentionRelationshipCreate(
-                dataset_id=dataset_id,
+                dataset_ids=dataset_ids,
                 src_mention_id=head.id,
                 dst_mention_id=tail.id,
                 relationship_type=rel_type,
                 confidence=rel.score,
-                file_id=file_id,
+                text_id=text_id,
                 context=_context(content, lo, hi),
                 extractor=extractor,
                 extraction_model=model,
@@ -365,8 +399,7 @@ async def persist_file_entities(
     *,
     spans: list[EntitySpan],
     relations: list[RelationSpan],
-    dataset_id: str,
-    file_id: str,
+    dataset_ids: list[str],
     extracted_id: str,
     content: str,
     extractor: str,
@@ -377,7 +410,7 @@ async def persist_file_entities(
     entity_for: Callable[[MentionCreate], str | None] | None = None,
     keep: Callable[[int, int], bool] | None = None,
 ) -> tuple[int, int]:
-    """Write one file's entity spans + relations as `mention` / `mention_relationship` rows.
+    """Write one text's entity spans + relations as `mention` / `mention_relationship` rows (one per span per text).
 
     Returns `(mentions_written, relations_written)`. Shared by
     `extract_entities_workflow` and the combined `extract_llm_workflow`. ``entity_for``
@@ -392,8 +425,7 @@ async def persist_file_entities(
         if (
             m := _to_mention(
                 span,
-                dataset_id=dataset_id,
-                file_id=file_id,
+                dataset_ids=dataset_ids,
                 extracted_id=extracted_id,
                 content=content,
                 extractor=extractor,
@@ -402,6 +434,8 @@ async def persist_file_entities(
         )
         is not None
     ]
+    # two spans widened to one quoted display name are one mention
+    mentions = list({(m.start_offset, m.end_offset, m.entity_attribute): m for m in mentions}.values())
     if entity_for is not None:
         for mention in mentions:
             mention.entity_id = entity_for(mention)
@@ -417,8 +451,8 @@ async def persist_file_entities(
         rel_rows = _relations_for_file(
             relations,
             by_start,
-            dataset_id=dataset_id,
-            file_id=file_id,
+            dataset_ids=dataset_ids,
+            text_id=extracted_id,
             content=content,
             extractor=extractor,
             model=model,
@@ -436,11 +470,7 @@ async def queue_entity_extraction_enrichments(
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     count = 0
     for group in filetype_groups:
-        queue = (
-            enrichment_repo.queue_enrichments_by_filter
-            if group in TEXT_NATIVE_GROUPS
-            else enrichment_repo.queue_files_with_text
-        )
+        queue = enrichment_repo.queue_text_readers
         count += await queue(
             dataset_id=dataset_id, enrichment_type=EnrichmentType.ENTITY_EXTRACTION, filetype_group=group
         )
@@ -466,8 +496,9 @@ async def extract_entities_workflow(
 ) -> int:
     """Run NER + relation extraction over a dataset's text. Returns files processed.
 
-    Quoted copies of emails the dataset holds as files of their own are skipped
-    (`QuotedCopies`), so a thread's names count once, not once per reply.
+    NER runs once per text, however many copies hold it: a file whose text some copy already
+    processed is marked done (`texts_done`). Spans in quoted copies of emails the dataset holds as
+    files of their own are dropped when writing (`QuotedCopies`), so a thread's names count once.
 
     ``rescan`` re-extracts already-processed files: each text's mentions from this
     extractor are replaced (atomically, per file) by fresh ones that inherit their
@@ -498,7 +529,7 @@ async def extract_entities_workflow(
         if matching:
             files = files.where(
                 select(ExtractedTextTable.id)
-                .where(ExtractedTextTable.file_id == FileTable.id, ExtractedTextTable.content.regexp_match(matching))
+                .where(ExtractedTextTable.id == FileTable.text_id, ExtractedTextTable.content.regexp_match(matching))
                 .exists()
             )
         file_ids = list((await session.execute(files)).scalars())
@@ -515,6 +546,7 @@ async def extract_entities_workflow(
         dataset_id=dataset_id,
     )
     count = failed_count = mention_count = relation_count = 0
+    processed: set[str] = set()  # texts done in this run
 
     with tqdm(total=total, desc=f"Extracting entities ({engine.name})", unit=" file") as pbar:
         while True:
@@ -531,6 +563,12 @@ async def extract_entities_workflow(
             await session.commit()
 
             texts = await extracted_text_repo.get_by_file_ids([item.resource["id"] for item in batch])
+            if not rescan:
+                processed |= await texts_done(
+                    session,
+                    text_ids={t.id for t in texts.values()} - processed,
+                    enrichment_type=EnrichmentType.ENTITY_EXTRACTION,
+                )
             selector_spans = await mention_repo.selector_spans(
                 [t.id for t in texts.values()], selector_types=MASKED_SELECTORS
             )
@@ -538,9 +576,9 @@ async def extract_entities_workflow(
             precomputed: dict[str, tuple[list[EntitySpan], list[RelationSpan]]] = {}
             if isinstance(engine, _NerdExtractor):
                 todo = {
-                    fid: _masked(t, quoted_copies=quoted_copies, selector_spans=selector_spans)
-                    for fid, t in texts.items()
-                    if t.content and t.content.strip()
+                    t.id: _masked(t, selector_spans=selector_spans)
+                    for t in texts.values()
+                    if t.content and t.content.strip() and t.id not in processed
                 }
                 try:
                     precomputed = dict(zip(todo, await engine.extract_batch(list(todo.values())), strict=True))
@@ -553,7 +591,12 @@ async def extract_entities_workflow(
                 try:
                     extracted = texts.get(file_id)
                     content = (extracted.content or "") if extracted is not None else ""
-                    if not content.strip() or (rescan and extracted.is_mentions_corrected):
+                    if (
+                        extracted is None
+                        or not content.strip()
+                        or extracted.id in processed
+                        or (rescan and extracted.is_mentions_corrected)
+                    ):
                         completed.append(item.enrichment.id)
                         continue
 
@@ -568,14 +611,13 @@ async def extract_entities_workflow(
                         await mention_repo.delete_extractor_mentions(mentioned_id=extracted.id, extractor=engine.name)
                         entity_for = entity_inheritance(old, dataset_names)
 
-                    spans, relations = precomputed.get(file_id) or await engine.extract(
-                        _masked(extracted, quoted_copies=quoted_copies, selector_spans=selector_spans)
+                    spans, relations = precomputed.get(extracted.id) or await engine.extract(
+                        _masked(extracted, selector_spans=selector_spans)
                     )
                     written_mentions, written_relations = await persist_file_entities(
                         spans=spans,
                         relations=relations,
-                        dataset_id=dataset_id,
-                        file_id=file_id,
+                        dataset_ids=extracted.dataset_ids,
                         extracted_id=extracted.id,
                         content=content,
                         extractor=engine.name,
@@ -584,8 +626,9 @@ async def extract_entities_workflow(
                         relation_repo=relation_repo,
                         persist_relations=persist_relations,
                         entity_for=entity_for,
-                        keep=keep,
+                        keep=both(keep, outside_spans(quoted_copies.covered(extracted))),
                     )
+                    processed.add(extracted.id)
                     mention_count += written_mentions
                     relation_count += written_relations
 

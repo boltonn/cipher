@@ -32,7 +32,19 @@ async def test_a_licence_address_and_a_letters_address_block_meet_at_one_place()
         session.add(EntityTable(id=holder, entity_type=EntityType.PERSON, display_name="THOMAS QUINCY WEXLEY"))
         session.add(EntityTable(id=writer, entity_type=EntityType.PERSON, display_name="Thomas Q Wexley"))
         sha256 = uuid4().hex * 2
-        file_id, text_id = str(uuid4()), str(uuid4())
+        file_id, text_id = str(uuid4()), uuid4().hex * 2
+        session.add(
+            ExtractedTextTable(
+                id=text_id,
+                dataset_ids=[dataset_id],
+                content=LETTER,
+                content_format="text",
+                extractor="test",
+                date_created=now,
+                date_last_updated=now,
+            )
+        )
+        await session.flush()
         session.add(
             FileTable(
                 id=file_id,
@@ -47,18 +59,7 @@ async def test_a_licence_address_and_a_letters_address_block_meet_at_one_place()
                 sha256=sha256,
                 size=len(LETTER),
                 uri="file:///letter.txt",
-            )
-        )
-        await session.flush()
-        session.add(
-            ExtractedTextTable(
-                id=text_id,
-                file_id=file_id,
-                content=LETTER,
-                content_format="text",
-                extractor="test",
-                date_created=now,
-                date_last_updated=now,
+                text_id=text_id,
             )
         )
         await session.flush()
@@ -69,10 +70,9 @@ async def test_a_licence_address_and_a_letters_address_block_meet_at_one_place()
             session.add(
                 MentionTable(
                     id=mention_id,
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     mentioned_type="EXTRACTED_TEXT",
                     mentioned_id=text_id,
-                    file_id=file_id,
                     surface_text=surface,
                     entity_type=entity_type,
                     entity_attribute=attribute,
@@ -91,7 +91,7 @@ async def test_a_licence_address_and_a_letters_address_block_meet_at_one_place()
         )
         session.add(
             IdentityDocumentTable(
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 sha256=uuid4().hex * 2,
                 document_type="DRIVING_LICENCE",
                 person_id=holder,

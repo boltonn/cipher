@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { BadgeCheck, ChevronDown, ChevronRight, Users } from "lucide-react";
 import { useState } from "react";
 import { TagChips } from "@/features/tags/components/tag-chips";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /** Above this many units, start with everything below the second level folded. */
 const FOLD_ABOVE = 30;
@@ -170,9 +171,9 @@ function UnitCard({
         <span className="flex items-center gap-1">
           <span
             className={cn("truncate text-xs font-semibold", isSelected ? "text-primary" : "text-foreground")}
-            title={node.entity.displayName}
+            title={entityLabel(node.entity.displayName)}
           >
-            {node.entity.displayName}
+            {entityLabel(node.entity.displayName)}
           </span>
           {node.entity.isVerified && <BadgeCheck size={12} className="shrink-0 text-primary" />}
         </span>

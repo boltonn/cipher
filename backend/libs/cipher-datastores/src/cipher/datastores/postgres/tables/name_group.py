@@ -43,12 +43,22 @@ class NameGroupTable(Base):
     extractors: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default=text("'{}'"))
     """The extractors that found its mentions (`mention.extractor`: email_headers, signature, nerd...)."""
     is_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
-    date_computed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    date_marked: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    date_updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    """When this row was last rewritten: recounted, or its flags set (search sync reads this)."""
+    date_mentions_changed: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    """When a mention it counts was last added, removed or re-linked (set by the `mention` trigger)."""
 
     __table_args__ = (
         PrimaryKeyConstraint("dataset_id", "normalized_value", name="pk_name_group"),
         Index("ix_name_group_stale", "dataset_id", postgresql_where="is_stale"),
+        Index(
+            "ix_name_group_name_trgm",
+            "normalized_value",
+            postgresql_using="gin",
+            postgresql_ops={"normalized_value": "gin_trgm_ops"},
+        ),
         Index("ix_name_group_extractors", "extractors", postgresql_using="gin"),
         Index(
             "ix_name_group_rank",

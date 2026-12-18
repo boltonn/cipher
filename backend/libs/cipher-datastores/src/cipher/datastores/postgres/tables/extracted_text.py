@@ -1,56 +1,42 @@
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
-from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, text
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
-
-if TYPE_CHECKING:
-    from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.postgres.tables.columns import dataset_ids_column
 
 
 class ExtractedTextTable(Base):
-    """Canonical extracted text + structure for a file -- one row per file.
+    """One distinct text, however many files hold it: `id` is the sha256 of `content` when first stored.
 
-    This is the Stage-1 output of the text-extraction pipeline: the
-    expensive-to-produce result of parsing/OCR, persisted once so chunking,
-    embedding, or future entity extraction never need to re-run extraction.
+    Files point here through `file.text_id`; each copy's own metadata (email headers, document
+    properties) lives on `file.metadata`; what is derived from the text is stored here, as columns
+    (`TEXT_COLUMNS`) or in `metadata` (quoted blocks, tables, document structure). Everything derived from the text alone -- chunks,
+    embeddings, entity spans, language, translation -- is computed once per row.
+    `dataset_ids` lists every dataset holding a copy (maintained from `file`, see `cipher_content_datasets`).
     """
 
     __tablename__ = "extracted_text"
-    # an email's other copies (`EmailMetadata.meaningful_hash`), for "same message as N other copies"
-    __table_args__ = (
-        Index(
-            "ix_extracted_text_meaningful_hash",
-            text("(metadata->>'meaningful_hash')"),
-            postgresql_where=text("metadata ? 'meaningful_hash'"),
-        ),
-        # an email's conversation (`EmailMetadata.conversation_id`), for the email viewer's conversation list
-        Index(
-            "ix_extracted_text_conversation_id",
-            text("(metadata->>'conversation_id')"),
-            postgresql_where=text("metadata ? 'conversation_id'"),
-        ),
-    )
+    __table_args__ = (Index("ix_extracted_text_dataset_ids", "dataset_ids", postgresql_using="gin"),)
 
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
-
-    file_id: Mapped[str] = mapped_column(
-        String,
-        ForeignKey("file.id", ondelete="CASCADE"),
-        unique=True,
-        index=True,
-        nullable=False,
-    )
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    dataset_ids: Mapped[list[str]] = dataset_ids_column()
 
     content: Mapped[str] = mapped_column(Text, nullable=False)
     content_format: Mapped[str] = mapped_column(String, nullable=False, default="plain")
     extractor: Mapped[str] = mapped_column(String, nullable=False)
 
     metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+    language: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    """ISO 639-1 language of the text, when known."""
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_pages: Mapped[list[int] | None] = mapped_column(ARRAY(Integer), nullable=True)
+    """PDF pages with no real text layer (scans), whatever OCR ran."""
+    ocr_pages: Mapped[list[int] | None] = mapped_column(ARRAY(Integer), nullable=True)
+    ocr_model: Mapped[str | None] = mapped_column(String, nullable=True)
+    """The OCR model that read `ocr_pages`."""
     prechunked: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
     date_created: Mapped[datetime] = mapped_column(
@@ -73,5 +59,3 @@ class ExtractedTextTable(Base):
     corrected_ranges: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     # OCR'd pages' text blocks with their boxes (`PageBlock`s); an analyst can fix a block's text or box.
     layout: Mapped[list | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
-
-    file: Mapped["FileTable"] = relationship(back_populates="extracted_text")

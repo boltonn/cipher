@@ -18,6 +18,7 @@ from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.event import EventTable
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.graph.event import EVENT_FILE_TAG
 from cipher.schemas.ingestion.enrichment import (
@@ -51,8 +52,9 @@ async def _clear_events(session: "AsyncSession", file_ids: list[str], sha256s: l
 
 
 async def _clear_summaries(session: "AsyncSession", file_ids: list[str], sha256s: list[str]) -> None:
-    """Drop the content's summaries in every dataset; the file page writes a fresh one on request."""
-    await session.execute(delete(ChunkTable).where(ChunkTable.sha256.in_(sha256s), ChunkTable.is_summary))
+    """Drop the summaries of these files' texts (shared by every copy); the file page writes a fresh one on request."""
+    texts = select(FileTable.text_id).where(FileTable.id.in_(file_ids), FileTable.text_id.is_not(None))
+    await session.execute(delete(ChunkTable).where(ChunkTable.text_id.in_(texts), ChunkTable.is_summary))
 
 
 RESTAGERS: dict[EnrichmentType, Restager] = {

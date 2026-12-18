@@ -17,7 +17,6 @@ from cipher.datastores.postgres.utils import normalize_name
 from cipher.names import NameKind, pick_display_name, strip_copy_marker
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntityType
-from cipher.schemas.identity.person import UNNAMED_PERSON
 
 _KINDS: dict[EntityType, NameKind] = {EntityType.PERSON: "person", EntityType.ORGANIZATION: "organization"}
 
@@ -55,11 +54,10 @@ def best_name(
     *,
     extra_names: tuple[str, ...] = (),
     same_key_only: bool,
-) -> str:
+) -> str | None:
     """The display name `entity` should have; `same_key_only` keeps it on its current name key."""
-    names = Counter({name: 0 for name in [entity.display_name, *(entity.aliases or []), *extra_names]})
+    names = Counter({name: 0 for name in [entity.display_name, *(entity.aliases or []), *extra_names] if name})
     names.update(counts)
-    names.pop(UNNAMED_PERSON, None)
     if same_key_only:
         names = Counter({n: c for n, c in names.items() if normalize_name(n) == entity.display_name_normalized})
     try:
@@ -73,7 +71,7 @@ async def set_display_name(session: AsyncSession, entity: EntityTable, name: str
     seen, kept = {name.casefold()}, []
     for alias in [*aliases, entity.display_name]:
         alias = strip_copy_marker(alias or "")  # `Greg Wexley(2` is not another name
-        if alias and alias != UNNAMED_PERSON and alias.casefold() not in seen:
+        if alias and alias.casefold() not in seen:
             seen.add(alias.casefold())
             kept.append(alias)
     await session.execute(
@@ -111,7 +109,7 @@ async def refresh_display_names(session: AsyncSession, *, dataset_id: str) -> in
     for entity in entities:
         counts, own = spellings.get(entity.id, (Counter(), set()))
         name = best_name(entity, counts, own, same_key_only=True)
-        if name != entity.display_name:
+        if name and name != entity.display_name:
             await set_display_name(session, entity, name, aliases=list(entity.aliases or []))
             changed += 1
     return changed

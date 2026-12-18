@@ -395,20 +395,28 @@ def _build_extracted_text(
     )
 
 
-async def _find_extracted_duplicate(
-    file_repo: PostgresFileRepository,
+async def _copy_metadata(
+    *,
+    source: ExtractedText,
+    resource: dict,
     extracted_text_repo: PostgresExtractedTextRepository,
-    file_id: str,
-    sha256: str,
-) -> ExtractedText | None:
-    """Find another file's already-extracted text sharing this content hash."""
-    for duplicate_file in await file_repo.find_duplicates(sha256=sha256):
-        if duplicate_file.id == file_id:
-            continue
-        extracted = await extracted_text_repo.get_by_file_id(duplicate_file.id)
-        if extracted is not None:
-            return extracted
-    return None
+) -> DocumentMetadata | EmailMetadata | None:
+    """An already-extracted copy's metadata for this file: its own name and parent email's participants."""
+    metadata = source.metadata
+    if not isinstance(metadata, DocumentMetadata):
+        return metadata
+    parent_email_metadata = None
+    if parent_id := resource.get("parent_id"):
+        parent_extracted = await extracted_text_repo.get_by_file_id(parent_id)
+        if parent_extracted and isinstance(parent_extracted.metadata, EmailMetadata):
+            parent_email_metadata = parent_extracted.metadata
+    return metadata.model_copy(
+        update={
+            "filename": resource["filename"],
+            "sent_from": parent_email_metadata.sent_from if parent_email_metadata else None,
+            "sent_to": parent_email_metadata.sent_to if parent_email_metadata else [],
+        }
+    )
 
 
 async def dedupe_pending_extractions(
@@ -417,16 +425,11 @@ async def dedupe_pending_extractions(
     batch_size: int = 100,
     group: str = "document",
 ) -> int:
-    """Resolve pending document extractions whose content has already been extracted elsewhere.
+    """Point pending files at the text of an already-extracted copy of the same bytes (any dataset).
 
-    Cheap pre-pass mirroring embed_images.py's image dedupe: for each pending
-    document, look for another file (any dataset) with the same sha256 that's
-    already been through xberg, and copy its extracted content/structure
-    instead of re-running OCR/parsing -- the expensive step in this pipeline.
-    `filename` and email-attachment context (`sent_from`/`sent_to`) are
-    re-derived for this file rather than copied, since a byte-identical
-    attachment can arrive under a different name or from a different parent
-    email.
+    The text is stored once (docs/proposals/shared-content.md): a copy costs one lookup, not a parse or
+    OCR. `filename` and email-attachment context (`sent_from`/`sent_to`) are this file's own, since a
+    byte-identical attachment can arrive under another name or from another email.
     """
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     file_repo = PostgresFileRepository(session=session)
@@ -444,58 +447,31 @@ async def dedupe_pending_extractions(
         if not batch:
             break
 
-        resolved = []
+        sources = await file_repo.text_sources(sha256s=[item.resource["sha256"] for item in batch])
+        source_texts = await extracted_text_repo.get_by_file_ids(list(set(sources.values())))
+        copies, resolved = [], []
         for item in batch:
-            file_id, sha256 = item.resource["id"], item.resource["sha256"]
-            duplicate = await _find_extracted_duplicate(
-                file_repo=file_repo, extracted_text_repo=extracted_text_repo, file_id=file_id, sha256=sha256
-            )
-            if duplicate is None:
+            source = source_texts.get(sources.get(item.resource["sha256"], ""))
+            if source is None or source.file_id == item.resource["id"]:
                 continue
-
-            metadata = duplicate.metadata
-            if isinstance(metadata, DocumentMetadata):
-                parent_email_metadata = None
-                if parent_id := item.resource.get("parent_id"):
-                    parent_extracted = await extracted_text_repo.get_by_file_id(parent_id)
-                    if parent_extracted and isinstance(parent_extracted.metadata, EmailMetadata):
-                        parent_email_metadata = parent_extracted.metadata
-                metadata = metadata.model_copy(
-                    update={
-                        "filename": item.resource["filename"],
-                        "sent_from": parent_email_metadata.sent_from if parent_email_metadata else None,
-                        "sent_to": parent_email_metadata.sent_to if parent_email_metadata else [],
-                    }
-                )
-
-            await extracted_text_repo.upsert(
-                ExtractedTextCreate(
-                    file_id=file_id,
-                    content=duplicate.content,
-                    content_format=duplicate.content_format,
-                    extractor=duplicate.extractor,
-                    metadata=metadata,
-                    prechunked=duplicate.prechunked,
-                    is_content_corrected=duplicate.is_content_corrected,
-                    content_corrected_by=duplicate.content_corrected_by,
-                    corrected_ranges=duplicate.corrected_ranges,
-                )
+            metadata = await _copy_metadata(
+                source=source, resource=item.resource, extracted_text_repo=extracted_text_repo
             )
+            copies.append((item.resource["id"], source.id, metadata))
             resolved.append(item.enrichment.id)
 
-        if resolved:
+        if copies:
+            await extracted_text_repo.attach(copies=copies)
             await enrichment_repo.mark_completed_batch(resolved)
             total += len(resolved)
-            logger.info(f"Deduped {len(resolved)} document extractions from existing content")
+            logger.info(f"Pointed {len(resolved)} document copies at texts already extracted")
 
         # Always commit, even with nothing resolved -- get_pending_batch's FOR
-        # UPDATE SKIP LOCKED holds a lock on the whole batch until commit/
-        # rollback (see embed_images.py's dedupe_pending_embeddings).
+        # UPDATE SKIP LOCKED holds a lock on the whole batch until commit/rollback.
         await session.commit()
 
         if len(resolved) < len(batch):
-            # Remaining pending items are genuinely new content; stop here
-            # rather than re-fetching the same unresolved rows forever.
+            # The rest is new content; stop rather than re-fetching the same rows forever.
             break
 
     return total

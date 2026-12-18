@@ -6,13 +6,11 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from cipher.api.deps.connections import Datastores, DatastoresDep, get_session
 from cipher.api.deps.datastores import UserRepositoryDep
-from cipher.api.settings import DevelopmentMode, Settings
+from cipher.api.settings import DevelopmentMode, settings
 from cipher.datastores.postgres.repositories.user import PostgresUserRepository
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.ingestion.user import User, UserCreate, UserUpdate
 from cipher.utils.cache import TTLCache
-
-settings = Settings()
 
 DEV_ADMIN = UserCreate(name="Dev Admin", email="dev-admin@cipher.local", is_admin=True)
 

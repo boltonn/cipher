@@ -2,12 +2,15 @@
 
 import { EntityMentionText } from "@/features/entities/components/entity-mention-text";
 import type { Mention } from "@/features/entities/types";
-import { useFile } from "@/features/files/api";
+import { useFile, useTextCopies } from "@/features/files/api";
 import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 
 interface FileGroup {
-  fileId: string;
+  /** The copy (copy-level mentions), or the text id for text spans -- shown through the oldest visible copy. */
+  key: string;
+  fileId?: string;
+  textId?: string;
   datasetId?: string;
   count: number;
   firstOffset?: number;
@@ -15,10 +18,12 @@ interface FileGroup {
 
 function FileRow({ group }: { group: FileGroup }) {
   const [open, setOpen] = useState(false);
-  const isUnknown = group.fileId === "unknown";
-  const { data: file } = useFile(isUnknown ? undefined : group.fileId);
-  const label = file?.filename ?? `file ${group.fileId.slice(0, 8)}`;
-  const datasetId = group.datasetId ?? file?.datasetId ?? "";
+  const { data: copies } = useTextCopies(group.textId);
+  const fileId = group.fileId ?? copies?.fileIds[0];
+  const isUnknown = !fileId;
+  const { data: file } = useFile(fileId);
+  const label = file?.filename ?? (fileId ? `file ${fileId.slice(0, 8)}` : "unknown file");
+  const datasetId = file?.datasetId ?? group.datasetId ?? "";
 
   return (
     <li className="overflow-hidden rounded-lg border border-border">
@@ -39,7 +44,7 @@ function FileRow({ group }: { group: FileGroup }) {
       </button>
       {open && !isUnknown && (
         <div className="max-h-96 overflow-auto border-t border-border bg-background">
-          <EntityMentionText fileId={group.fileId} datasetId={datasetId} focusOffset={group.firstOffset} />
+          <EntityMentionText fileId={fileId} datasetId={datasetId} focusOffset={group.firstOffset} />
         </div>
       )}
     </li>
@@ -55,12 +60,15 @@ export function MentionsByFile({ mentions, emptyLabel }: { mentions: Mention[]; 
   const byFile = useMemo(() => {
     const groups = new Map<string, FileGroup>();
     for (const m of mentions) {
-      const key = m.fileId ?? "unknown";
+      const textId = m.fileId ? undefined : m.mentionedType === "extractedText" ? m.mentionedId : undefined;
+      const key = m.fileId ?? textId ?? "unknown";
       const g =
         groups.get(key) ??
         ({
-          fileId: key,
-          datasetId: m.datasetId ?? undefined,
+          key,
+          fileId: m.fileId ?? undefined,
+          textId,
+          datasetId: m.datasetIds[0],
           count: 0,
           firstOffset: m.startOffset ?? undefined,
         } as FileGroup);
@@ -78,7 +86,7 @@ export function MentionsByFile({ mentions, emptyLabel }: { mentions: Mention[]; 
   return (
     <ul className="space-y-2">
       {byFile.map((g) => (
-        <FileRow key={g.fileId} group={g} />
+        <FileRow key={g.key} group={g} />
       ))}
     </ul>
   );

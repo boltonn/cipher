@@ -36,7 +36,6 @@ from cipher.datastores.postgres.repositories import (
     PostgresFileRepository,
     PostgresImageRepository,
 )
-from cipher.orchestration.extract_documents import _find_extracted_duplicate
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas.content.document import DocumentMetadata, DocumentStructureNode
 from cipher.schemas.content.extraction import (
@@ -209,11 +208,13 @@ def _locate_blocks(blocks: list[PageBlock], text: str, offset: int) -> list[Page
 def _native_page_texts(path: Path) -> dict[int, str]:
     """Per-page text from xberg itself, for the pages of a mixed PDF that weren't OCR'd."""
     from kreuzberg import PageConfig, extract_file_sync
+    from pyocr.pages import PDFIUM_LOCK
     from pyxberg.config import extraction_config
 
-    result = extract_file_sync(
-        str(path), config=extraction_config(disable_ocr=True, pages=PageConfig(extract_pages=True))
-    )
+    with PDFIUM_LOCK:  # the same pdfium pyocr renders with: unlocked, the two corrupted the heap
+        result = extract_file_sync(
+            str(path), config=extraction_config(disable_ocr=True, pages=PageConfig(extract_pages=True))
+        )
     return {page["page_number"]: page["content"] or "" for page in result.pages or []}
 
 
@@ -330,19 +331,29 @@ def _copy_for(
     )
 
 
-async def _write(session: "AsyncSession", extracted: ExtractedTextCreate, existing: ExtractedText | None) -> bool:
-    """Persist OCR text and requeue what reads it. True when older mentions may now be stale.
+async def _write(
+    session: "AsyncSession",
+    extracted: ExtractedTextCreate,
+    existing: ExtractedText | None,
+    *,
+    text_id: str | None = None,
+) -> bool:
+    """Persist OCR text (or, with `text_id`, point the file at that stored text) and requeue what reads it.
 
-    A text an analyst corrected is left as it is. Otherwise text always gets re-embedded, and its
-    language detection and translation re-run.
-    Mention-producing consumers are only re-run when the
-    file had no text before -- they append rows, so re-running over replaced text
-    would duplicate mentions; those files are reported instead.
+    True when older mentions may now be stale. A text an analyst corrected is left as it is. Otherwise
+    text always gets re-embedded, and its language detection and translation re-run (each skips a text
+    it has already processed). Mention-producing consumers are only re-run when the file had no text
+    before -- they append rows, so re-running over replaced text would duplicate mentions; those files
+    are reported instead.
     """
     if existing is not None and existing.is_content_corrected:
         return False
     enrichment_repo = PostgresEnrichmentRepository(session=session)
-    await PostgresExtractedTextRepository(session=session).upsert(extracted)
+    extracted_text_repo = PostgresExtractedTextRepository(session=session)
+    if text_id is None:
+        await extracted_text_repo.upsert(extracted)
+    else:
+        await extracted_text_repo.attach(copies=[(extracted.file_id, text_id, extracted.metadata)])
     file_ids = [extracted.file_id]
     await enrichment_repo.requeue(file_ids=file_ids, enrichment_type=EnrichmentType.TEXT_EMBEDDING, create_missing=True)
     for enrichment_type in _RERUNNABLE_TEXT_CONSUMERS:
@@ -357,10 +368,25 @@ async def _write(session: "AsyncSession", extracted: ExtractedTextCreate, existi
     return False
 
 
-async def dedupe_pending_ocr(session: "AsyncSession", dataset_id: str, ocr_model: str) -> tuple[int, int]:
-    """Copy OCR text from a content-identical file (any dataset) instead of re-running `ocr_model`.
+async def _ocr_source(
+    *,
+    file_repo: PostgresFileRepository,
+    extracted_text_repo: PostgresExtractedTextRepository,
+    resource: dict,
+    ocr_model: str,
+) -> ExtractedText | None:
+    """Another copy of these bytes whose text `ocr_model` read -- an xberg-inline (EasyOCR) text doesn't count."""
+    copies = [
+        file.id for file in await file_repo.find_duplicates(sha256=resource["sha256"]) if file.id != resource["id"]
+    ]
+    for text in (await extracted_text_repo.get_by_file_ids(copies)).values():
+        if text.extractor == TextExtractor.PYOCR and getattr(text.metadata, "ocr_model", None) == ocr_model:
+            return text
+    return None
 
-    Only text that same model wrote is reused, so a run with the other engine really reads the pages.
+
+async def dedupe_pending_ocr(session: "AsyncSession", dataset_id: str, ocr_model: str) -> tuple[int, int]:
+    """Point files at the text `ocr_model` already read from another copy of their bytes (any dataset).
 
     Returns `(files deduped, files whose older mentions may now be stale)`.
     """
@@ -376,25 +402,17 @@ async def dedupe_pending_ocr(session: "AsyncSession", dataset_id: str, ocr_model
     )
     resolved, stale = [], 0
     for item in batch:
-        duplicate = await _find_extracted_duplicate(
-            file_repo=file_repo,
-            extracted_text_repo=extracted_text_repo,
-            file_id=item.resource["id"],
-            sha256=item.resource["sha256"],
+        source = await _ocr_source(
+            file_repo=file_repo, extracted_text_repo=extracted_text_repo, resource=item.resource, ocr_model=ocr_model
         )
-        # only reuse this model's OCR result -- an xberg-inline (EasyOCR) one is what this pass replaces
-        if (
-            duplicate is None
-            or duplicate.extractor != TextExtractor.PYOCR
-            or getattr(duplicate.metadata, "ocr_model", None) != ocr_model
-        ):
+        if source is None:
             continue
         existing = await extracted_text_repo.get_by_file_id(item.resource["id"])
-        stale += await _write(session, _copy_for(duplicate, item.resource, existing), existing)
+        stale += await _write(session, _copy_for(source, item.resource, existing), existing, text_id=source.id)
         resolved.append(item.enrichment.id)
     if resolved:
         await enrichment_repo.mark_completed_batch(resolved)
-        logger.info(f"Deduped {len(resolved)} OCR files from existing content")
+        logger.info(f"Pointed {len(resolved)} OCR copies at texts already read")
     await session.commit()
     return len(resolved), stale
 
@@ -414,7 +432,7 @@ async def ocr_workflow(
     """Queue, dedupe, then OCR a dataset's eligible files. Returns files whose text was written.
 
     Files sharing a sha256 within the run are sent to the model once: later twins wait
-    for the first and copy its result.
+    for the first and share its text.
     """
     if not await client.health():
         raise RuntimeError(

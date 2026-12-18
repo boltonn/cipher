@@ -38,6 +38,11 @@ from nerd.windows import break_strengths, plan_windows
 
 # An unclosed `(2` glued to the end of a span: the counter of a list or footnote, never part of a name.
 _COUNTER_RE = re.compile(r"\s*\(\d+$")
+# An attachment named after someone (`<Interview Itinerary - Greg Wexley.doc>`): the extension is not part of the name.
+_FILE_EXTENSION_RE = re.compile(
+    r"\.(?:docx?|pdf|xlsx?|pptx?|txt|rtf|odt|ods|csv|msg|eml|vcf|ics|html?|jpe?g|png|gif|tiff?|heic|zip|wpd)$",
+    re.IGNORECASE,
+)
 
 _MAX_TOKENS = 512
 _STRIDE = 64
@@ -202,6 +207,8 @@ class NerdModel:
                 e -= 1
             if counter := _COUNTER_RE.search(text, s, e):  # "Jerry Strange(2)": a list or footnote counter
                 e = counter.start()
+            if "address" not in cur_label and (extension := _FILE_EXTENSION_RE.search(text, s, e)):
+                e = extension.start()
             last_line = text[s:e].rsplit("\n", 1)
             if len(last_line) == 2 and len(last_line[1].strip()) == 1:  # "m" / "o" / "e" phone cues under an address
                 e = s + len(last_line[0])

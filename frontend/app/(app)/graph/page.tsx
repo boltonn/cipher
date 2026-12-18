@@ -47,6 +47,7 @@ import { useQueries } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-search-params";
 import { useEffect, useRef, useState } from "react";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 // sigma is browser-only (reads WebGL globals at module scope).
 const NetworkCanvas = dynamic(() => import("@/features/graph/components/network-canvas").then((m) => m.NetworkCanvas), {
@@ -114,7 +115,7 @@ function StartingPoints({
         <div className="flex max-w-xl flex-wrap justify-center gap-1.5">
           {top.map((n) => (
             <Button key={n.id} variant="outline" size="sm" className="h-7 text-xs" onClick={() => onPick(n.id)}>
-              {n.displayName}
+              {entityLabel(n.displayName)}
             </Button>
           ))}
         </div>

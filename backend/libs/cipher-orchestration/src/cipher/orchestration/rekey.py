@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from loguru import logger
-from sqlalchemy import and_, bindparam, delete, func, or_, select, text, update
+from sqlalchemy import and_, bindparam, delete, func, or_, select, text, true, update
 from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories._merge import fold_entity
@@ -156,7 +156,7 @@ async def rekey_names(
         session,
         statement="UPDATE mention m SET normalized_value = r.value FROM unnest(CAST(:keys AS text[]), CAST(:values AS text[])) AS r(key, value) "
         "WHERE m.normalized_value = r.key AND m.entity_attribute = 'name' "
-        "AND (CAST(:dataset_id AS varchar) IS NULL OR m.dataset_id = :dataset_id)",
+        "AND (CAST(:dataset_id AS varchar) IS NULL OR m.dataset_ids @> ARRAY[CAST(:dataset_id AS text)])",
         pairs=renamed,
         scope=scope,
     )
@@ -232,7 +232,7 @@ async def rekey_name_keys(
         query = select(func.count()).select_from(EntityTable).where(EntityTable.entity_type.in_(_KEYED_TYPES))
         if dataset_id is not None:
             query = query.where(EntityTable.dataset_id == dataset_id)
-        return {"entities_to_key": await session.scalar(query)}
+        return {"entities_to_key": await session.scalar(query) or 0}
 
     if purge and dataset_id is None:
         removed = await repo.delete_all()
@@ -417,7 +417,7 @@ def _stale_enrichments(file_id: str, *, encryption_changed: bool):  # noqa: ANN2
     return delete(EnrichmentTable).where(
         EnrichmentTable.enrichable_type == EnrichableType.FILE,
         EnrichmentTable.enrichable_id == file_id,
-        EnrichmentTable.enrichment_type.not_in(READS_ENCRYPTED) if encryption_changed else True,
+        EnrichmentTable.enrichment_type.not_in(READS_ENCRYPTED) if encryption_changed else true(),
         stale,
     )
 
@@ -447,14 +447,16 @@ async def rekey_name_groups(
     session: "AsyncSession", *, dataset_id: str | None = None, dry_run: bool = False
 ) -> dict[str, int]:
     """Recount every name group (the Resolve queue's precounted rows) and every entity's mention counts."""
+    in_dataset = func.unnest(MentionTable.dataset_ids).table_valued("dataset_id").render_derived(name="ds")
     keys = (
-        select(MentionTable.dataset_id, MentionTable.normalized_value)
+        select(in_dataset.c.dataset_id, MentionTable.normalized_value)
+        .select_from(MentionTable)
+        .join(in_dataset, true())
         .where(
             MentionTable.entity_id.is_(None),
             MentionTable.entity_attribute == "name",
             MentionTable.normalized_value.is_not(None),
-            MentionTable.dataset_id.is_not(None),
-            *([MentionTable.dataset_id == dataset_id] if dataset_id else []),
+            *([in_dataset.c.dataset_id == dataset_id] if dataset_id else []),
         )
         .distinct()
     )
@@ -462,9 +464,10 @@ async def rekey_name_groups(
         return {"name_groups": (await session.execute(select(func.count()).select_from(keys.subquery()))).scalar_one()}
     await session.execute(
         text(
-            "INSERT INTO name_group (dataset_id, normalized_value) SELECT DISTINCT dataset_id, normalized_value "
-            "FROM mention WHERE entity_id IS NULL AND entity_attribute = 'name' AND normalized_value IS NOT NULL "
-            "AND dataset_id IS NOT NULL AND (CAST(:dataset_id AS text) IS NULL OR dataset_id = :dataset_id) "
+            "INSERT INTO name_group (dataset_id, normalized_value) SELECT DISTINCT ds.dataset_id, m.normalized_value "
+            "FROM mention m, unnest(m.dataset_ids) AS ds(dataset_id) "
+            "WHERE m.entity_id IS NULL AND m.entity_attribute = 'name' AND m.normalized_value IS NOT NULL "
+            "AND (CAST(:dataset_id AS text) IS NULL OR ds.dataset_id = :dataset_id) "
             "ON CONFLICT (dataset_id, normalized_value) DO NOTHING"
         ),
         {"dataset_id": dataset_id},
@@ -472,7 +475,7 @@ async def rekey_name_groups(
     await session.execute(
         update(NameGroupTable)
         .where(*([NameGroupTable.dataset_id == dataset_id] if dataset_id else []))
-        .values(is_stale=True, date_marked=func.clock_timestamp())
+        .values(is_stale=True, date_mentions_changed=func.clock_timestamp())
     )
     await session.commit()
     dataset_ids = list(
@@ -480,7 +483,7 @@ async def rekey_name_groups(
     )
     await session.execute(
         text(
-            "UPDATE entity_evidence SET is_stale = true, date_marked = clock_timestamp() "
+            "UPDATE entity_evidence SET is_stale = true, date_mentions_changed = clock_timestamp() "
             "WHERE CAST(:dataset_id AS text) IS NULL OR dataset_id = :dataset_id"
         ),
         {"dataset_id": dataset_id},

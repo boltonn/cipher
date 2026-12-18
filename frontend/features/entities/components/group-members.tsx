@@ -7,6 +7,7 @@ import { useEntityRelatedInfinite } from "@/features/entities/hooks/use-entities
 import { cn, humanize } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 const EVIDENCE_LABELS: Record<string, string> = {
   postedToList: "Posted to the list",
@@ -61,7 +62,7 @@ export function GroupMembers({ entityId }: { entityId: string }) {
                       className="flex items-center gap-2 text-xs font-medium text-foreground hover:text-primary"
                     >
                       <meta.Icon size={13} className={cn("shrink-0", meta.textClass)} />
-                      {r.entity.displayName}
+                      {entityLabel(r.entity.displayName)}
                     </Link>
                   </TableCell>
                   <TableCell className="text-right text-xs tabular-nums">

@@ -1,6 +1,8 @@
 """Text embedding workflow (Stage 2) -- chunk + embed extracted text into the chunk store.
 
-Reads persisted `ExtractedText` rows (written by extract_emails.py /
+Each text is embedded once, however many files and datasets hold it: chunks are keyed on the text
+(`chunk.text_id`), so a file whose text already has chunks is completed with one lookup. The queue
+stays per file (status per dataset in the UI). Reads persisted `ExtractedText` rows (written by extract_emails.py /
 extract_documents.py) rather than re-parsing files. When prechunked spans
 already exist (chunker=kreuzberg was used at extraction time), those are
 embedded directly -- no second split. Otherwise CLIR's `PlainTextChunker`
@@ -32,7 +34,6 @@ from tqdm import tqdm
 from cipher.datastores.postgres.repositories import (
     PostgresEnrichmentRepository,
     PostgresExtractedTextRepository,
-    PostgresFileRepository,
 )
 from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.extract_documents import DEFAULT_CHUNK_SIZE
@@ -43,7 +44,6 @@ from cipher.schemas.content.extraction import ExtractedText
 from cipher.schemas.content.search import TextChunk
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
-    TEXT_NATIVE_GROUPS,
     EnrichableType,
     EnrichmentBatchItem,
     EnrichmentType,
@@ -92,6 +92,10 @@ def _truncate_to_pages(extracted: ExtractedText, max_pages: int | None) -> str:
     if max_pages is None or not page_count or page_count <= max_pages:
         return extracted.content
     return extracted.content[: (len(extracted.content) * max_pages) // page_count]
+
+
+# Spans sorted by length together before batching: wider cuts more padding but delays a text's write.
+_SORT_WINDOW_BATCHES = 8
 
 
 class _Span(TypedDict):
@@ -185,19 +189,17 @@ def _spans_for(extracted: ExtractedText, chunker: "PlainTextChunker", max_pages:
 
 def _build_chunk(
     extracted: ExtractedText,
-    dataset_id: str,
-    filetype: str,
-    sha256: str,
+    *,
+    filetype_group: str,
     span: _Span,
     chunk_index: int,
     embedding: list[float],
 ) -> TextChunk:
+    """One chunk of `extracted`'s text, with the text's datasets and its copy's display metadata."""
     base: dict[str, Any] = dict(
-        dataset_id=dataset_id,
-        file_id=extracted.file_id,
-        sha256=sha256,
-        duplicate_file_ids=[extracted.file_id],
-        filetype=filetype,
+        text_id=extracted.id,
+        dataset_ids=list(extracted.dataset_ids),
+        filetype_groups=[filetype_group],
         chunk_index=chunk_index,
         start_offset=span["start_offset"],
         end_offset=span["end_offset"],
@@ -220,7 +222,7 @@ def _build_chunk(
         )
     if isinstance(extracted.metadata, EmailMetadata):
         return EmailTextChunk(**base, **extracted.metadata.model_dump())
-    raise ValueError(f"No document/email metadata to embed for file_id={extracted.file_id!r}")
+    raise ValueError(f"No document/email metadata to embed for text {extracted.id!r}")
 
 
 def _chunk_store(session: "AsyncSession", *, ranker: str):
@@ -235,28 +237,28 @@ def _chunk_store(session: "AsyncSession", *, ranker: str):
     return PostgresChunkRetrievalRepository(session=session, text_ranker=ranker)
 
 
-async def _find_embedded_duplicate(
-    file_repo: PostgresFileRepository,
-    es_repo: "PostgresChunkRetrievalRepository",
-    extracted_text_repo: PostgresExtractedTextRepository,
-    extracted: ExtractedText,
-    sha256: str,
-) -> tuple[str, list[TextChunk]] | None:
-    """Another file with this content hash, the same extracted text, and chunks: (its dataset, its chunks).
+async def _complete_held_copies(
+    chunk_store: "PostgresChunkRetrievalRepository",
+    enrichment_repo: PostgresEnrichmentRepository,
+    *,
+    items: list[EnrichmentBatchItem],
+    text_ids: dict[str, str],
+    filetype_group: str,
+) -> list[EnrichmentBatchItem]:
+    """Complete the files whose text is already chunked (another copy embedded it); the rest come back.
 
-    Same bytes are not enough: OCR or an analyst's correction can change one copy's text, and a file being
-    re-embedded must not find its own old chunks.
+    The text's datasets and copy-level filter fields were refreshed when the copy was extracted; its
+    file type group is brought up to date here (and the copy fields again, cheaply, if a copy raced). Caller commits.
     """
-    for duplicate_file in await file_repo.find_duplicates(sha256=sha256):
-        if duplicate_file.id == extracted.file_id:
-            continue
-        other = await extracted_text_repo.get_by_file_id(duplicate_file.id)
-        if other is None or other.content != extracted.content:
-            continue
-        chunks = await es_repo.list_by_file_id(duplicate_file.id)
-        if chunks:
-            return duplicate_file.dataset_id, chunks
-    return None
+    held = await chunk_store.text_ids_with_chunks(
+        sorted({text_ids[i.resource["id"]] for i in items if i.resource["id"] in text_ids})
+    )
+    done = [item for item in items if text_ids.get(item.resource["id"]) in held]
+    if done:
+        await chunk_store.add_filetype_group(sorted(held), filetype_group=filetype_group)
+        await chunk_store.refresh_copy_fields(sorted(held))
+        await enrichment_repo.mark_completed_batch([item.enrichment.id for item in done])
+    return [item for item in items if item not in done]
 
 
 async def dedupe_pending_text_embeddings(
@@ -264,27 +266,11 @@ async def dedupe_pending_text_embeddings(
     es_repo: "PostgresChunkRetrievalRepository",
     dataset_id: str | None = None,
     batch_size: int = 100,
-    skip_email_states: frozenset[MessageState] = DEFAULT_SKIP_EMAIL_STATES,
     filetype_groups: Sequence[str] = _DEFAULT_GROUPS,
 ) -> int:
-    """Resolve pending text embeddings whose content has already been embedded elsewhere.
-
-    Two tiers, cheapest first:
-    1. Same-dataset sibling: another file in this dataset with the same sha256
-       already has indexed chunks -- attach this file to them (`duplicate_file_ids`)
-       instead of storing/embedding a second copy. A dataset's file listing can
-       legitimately contain the same content at multiple paths, so this is a real
-       storage dedup, not just a compute shortcut.
-    2. Cross-dataset: mirrors embed_images.py's image dedupe -- clone another
-       dataset's already-embedded chunks (offsets/text/embeddings) onto this file's
-       own chunks instead of re-running the GPU model. Storage isn't shared across
-       datasets (a chunk's denormalized dataset_id/file_id/tags would otherwise leak
-       one dataset's file identity into another's search results), only compute is.
-    """
+    """Complete pending text embeddings whose text another copy already embedded (one lookup each)."""
     enrichment_repo = PostgresEnrichmentRepository(session=session)
-    file_repo = PostgresFileRepository(session=session)
     extracted_text_repo = PostgresExtractedTextRepository(session=session)
-
     total = 0
     for group in filetype_groups:
         while True:
@@ -297,70 +283,20 @@ async def dedupe_pending_text_embeddings(
             )
             if not batch:
                 break
-
-            resolved = []
-            for item in batch:
-                file_id, sha256 = item.resource["id"], item.resource["sha256"]
-                extracted = await extracted_text_repo.get_by_file_id(file_id)
-                if extracted is None:
-                    continue
-                duplicate = await _find_embedded_duplicate(
-                    file_repo=file_repo,
-                    es_repo=es_repo,
-                    extracted_text_repo=extracted_text_repo,
-                    extracted=extracted,
-                    sha256=sha256,
-                )
-                if duplicate is None:
-                    continue
-                duplicate_dataset_id, duplicate_chunks = duplicate
-
-                if duplicate_dataset_id == item.resource["dataset_id"]:
-                    await es_repo.delete_by_file_id(file_id)
-                    await es_repo.attach_duplicate(dataset_id=duplicate_dataset_id, sha256=sha256, file_id=file_id)
-                    resolved.append(item.enrichment.id)
-                    continue
-
-                if _skip_email_state(extracted, skip_email_states):
-                    # Skipped states are left pending for the producer, which
-                    # marks them completed without indexing any chunks.
-                    continue
-
-                new_chunks = [
-                    _build_chunk(
-                        extracted=extracted,
-                        dataset_id=item.resource["dataset_id"],
-                        filetype=item.resource["filetype"],
-                        sha256=sha256,
-                        span={
-                            "content": chunk.text,
-                            "start_offset": chunk.start_offset,
-                            "end_offset": chunk.end_offset,
-                        },
-                        chunk_index=chunk.chunk_index,
-                        embedding=chunk.embedding,
-                    )
-                    for chunk in sorted(duplicate_chunks, key=lambda c: c.chunk_index)
-                ]
-                await es_repo.delete_by_file_id(file_id)
-                await es_repo.bulk_index(new_chunks, show_progress=False)
-                resolved.append(item.enrichment.id)
-
-            if resolved:
-                await enrichment_repo.mark_completed_batch(resolved)
-                total += len(resolved)
-                logger.info(f"Deduped {len(resolved)} text embeddings from existing content ({group})")
-
+            text_ids = await extracted_text_repo.get_text_ids([item.resource["id"] for item in batch])
+            left = await _complete_held_copies(
+                es_repo, enrichment_repo, items=batch, text_ids=text_ids, filetype_group=group
+            )
             # Always commit, even with nothing resolved -- get_pending_batch's
-            # FOR UPDATE SKIP LOCKED holds a lock on the whole batch until
-            # commit/rollback (see embed_images.py's dedupe_pending_embeddings).
+            # FOR UPDATE SKIP LOCKED holds a lock on the whole batch until commit/rollback.
             await session.commit()
-
-            if len(resolved) < len(batch):
-                # Remaining pending items are genuinely new content; stop here
-                # rather than re-fetching the same unresolved rows forever.
+            resolved = len(batch) - len(left)
+            total += resolved
+            if resolved:
+                logger.info(f"Completed {resolved} text embeddings already embedded through another copy ({group})")
+            if left:
+                # The rest are texts no copy has embedded yet; the producer takes them.
                 break
-
     return total
 
 
@@ -371,24 +307,22 @@ async def queue_text_embedding_enrichments(
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     total = 0
     for group in filetype_groups:
-        queue = (
-            enrichment_repo.queue_enrichments_by_filter
-            if group in TEXT_NATIVE_GROUPS
-            else enrichment_repo.queue_files_with_text
-        )
+        queue = enrichment_repo.queue_text_readers
         total += await queue(dataset_id=dataset_id, enrichment_type=EnrichmentType.TEXT_EMBEDDING, filetype_group=group)
     await session.commit()
     return total
 
 
 @dataclass
-class _PendingFile:
-    """Tracks one file's spans as they trickle back embedded, possibly out of batch order."""
+class _PendingText:
+    """One text's spans as they trickle back embedded, possibly out of batch order, and every file waiting on it."""
 
-    item: EnrichmentBatchItem
+    items: list[EnrichmentBatchItem]
     extracted: ExtractedText
+    filetype_group: str
     total: int
     seen: int = 0
+    flushed: bool = False
     error: Exception | None = None
     chunks: list[TextChunk] = field(default_factory=list)
 
@@ -405,18 +339,33 @@ async def _producer(
     skip_email_states: frozenset[MessageState],
     stats: dict,
     pbar: tqdm,
+    ranker: str,
 ) -> None:
-    """Producer: pull pending files, tokenize/chunk them (CPU), and feed batches.
+    """Producer: pull pending files, tokenize/chunk each new text once (CPU), and feed batches.
+
+    A file whose text is already chunked (or being chunked in this run by another copy) is not re-chunked.
 
     Feeds the consumer fixed-size span batches regardless of which file each
     span came from, so the GPU always gets a full batch even when file chunk
-    counts vary wildly (a one-chunk email next to a thousand-chunk document).
+    counts vary wildly (a one-chunk email next to a thousand-chunk document),
+    sorted by length within a window of `_SORT_WINDOW_BATCHES` batches (`_feed`).
     """
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     extracted_text_repo = PostgresExtractedTextRepository(session=session)
+    chunk_store = _chunk_store(session, ranker=ranker)
     loop = asyncio.get_event_loop()
+    in_flight: dict[str, _PendingText] = {}
 
-    pending_spans: list[tuple[_PendingFile, _Span, int]] = []
+    pending_spans: list[tuple[_PendingText, _Span, int]] = []
+
+    async def finish(items: list[EnrichmentBatchItem], *, key: str, error: str | BaseException | None = None) -> None:
+        if error is not None:
+            await enrichment_repo.mark_failed({item.enrichment.id: error for item in items})
+        else:
+            await enrichment_repo.mark_completed_batch([item.enrichment.id for item in items])
+        await session.commit()
+        stats[key] += len(items)
+        pbar.update(len(items))
 
     while True:
         batch = await enrichment_repo.get_pending_batch(
@@ -431,53 +380,73 @@ async def _producer(
 
         await enrichment_repo.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
         await session.commit()
+        texts = await extracted_text_repo.get_by_file_ids([item.resource["id"] for item in batch])
+        left = await _complete_held_copies(
+            chunk_store,
+            enrichment_repo,
+            items=batch,
+            text_ids={file_id: text.id for file_id, text in texts.items()},
+            filetype_group=group,
+        )
+        await session.commit()
+        stats["files"] += len(batch) - len(left)
+        pbar.update(len(batch) - len(left))
 
-        for item in batch:
-            extracted = await extracted_text_repo.get_by_file_id(item.resource["id"])
+        for item in left:
+            extracted = texts.get(item.resource["id"])
             if extracted is None:
                 logger.error(f"No extracted text yet for file {item.resource['id']}")
-                await enrichment_repo.mark_failed(
-                    {item.enrichment.id: "No extracted text yet -- run extract-text first"}
-                )
-                await session.commit()
-                stats["failed"] += 1
-                pbar.update(1)
+                await finish([item], key="failed", error="No extracted text yet -- run extract-text first")
                 continue
-
             if _skip_email_state(extracted, skip_email_states):
-                await enrichment_repo.mark_completed_batch([item.enrichment.id])
-                await session.commit()
-                stats["skipped"] += 1
-                pbar.update(1)
+                await finish([item], key="skipped")
+                continue
+            if (waiting := in_flight.get(extracted.id)) is not None:
+                # Another copy of this text is being embedded in this run: wait on it, or done if it's written.
+                if waiting.flushed:
+                    await finish([item], key="files")
+                else:
+                    waiting.items.append(item)
                 continue
 
             try:
                 spans = await loop.run_in_executor(_EXECUTOR, _spans_for, extracted, chunker, max_pages)
             except Exception as e:
                 logger.error(f"Chunking failed for file {item.resource['id']}: {e}")
-                await enrichment_repo.mark_failed({item.enrichment.id: e})
-                await session.commit()
-                stats["failed"] += 1
-                pbar.update(1)
+                await finish([item], key="failed", error=e)
                 continue
 
             if not spans:
-                await enrichment_repo.mark_completed_batch([item.enrichment.id])
-                await session.commit()
-                stats["files"] += 1
-                pbar.update(1)
+                await finish([item], key="files")
                 continue
 
-            file_ctx = _PendingFile(item=item, extracted=extracted, total=len(spans))
-            for i, span in enumerate(spans):
-                pending_spans.append((file_ctx, span, i))
-                if len(pending_spans) >= embed_batch_size:
-                    await queue.put(pending_spans)
-                    pending_spans = []
+            text_ctx = _PendingText(items=[item], extracted=extracted, filetype_group=group, total=len(spans))
+            in_flight[extracted.id] = text_ctx
+            pending_spans.extend((text_ctx, span, i) for i, span in enumerate(spans))
+            if len(pending_spans) >= embed_batch_size * _SORT_WINDOW_BATCHES:
+                pending_spans = await _feed(queue, pending_spans, embed_batch_size=embed_batch_size, keep_partial=True)
 
-    if pending_spans:
-        await queue.put(pending_spans)
+    await _feed(queue, pending_spans, embed_batch_size=embed_batch_size, keep_partial=False)
     await queue.put(None)
+
+
+async def _feed(
+    queue: "asyncio.Queue",
+    spans: list[tuple[_PendingText, _Span, int]],
+    *,
+    embed_batch_size: int,
+    keep_partial: bool,
+) -> list[tuple[_PendingText, _Span, int]]:
+    """Queue batches of similar-length spans, so short ones aren't padded to a long neighbour; return what's left.
+
+    Measured on a 3090 (jina-v5-small, 256-token chunks): 131 -> 166 chunks/s. With `keep_partial` the last
+    incomplete batch is returned to wait for more spans; otherwise it is queued too.
+    """
+    spans = sorted(spans, key=lambda work: len(work[1]["content"]))
+    end = len(spans) - len(spans) % embed_batch_size if keep_partial else len(spans)
+    for start in range(0, end, embed_batch_size):
+        await queue.put(spans[start : start + embed_batch_size])
+    return spans[end:]
 
 
 async def _embedder(queue: "asyncio.Queue", embedded: "asyncio.Queue", *, model: "TextEmbeddingPytorchModel") -> None:
@@ -499,15 +468,21 @@ async def _consumer(
 ) -> None:
     """Consumer: turn embedded span batches into chunks and persist completed files."""
     enrichment_repo = PostgresEnrichmentRepository(session=session)
-    ready: list[_PendingFile] = []
-    failed: list[_PendingFile] = []
+    ready: list[_PendingText] = []
+    failed: list[_PendingText] = []
 
     async def _flush() -> None:
         if not ready and not failed:
             return
-        chunks = [c for f in ready for c in f.chunks]
-        for f in ready:
-            await es_repo.delete_by_file_id(f.item.resource["id"])
+        # Before any await: from here a copy arriving at the producer is completed by it, not appended.
+        for text_ctx in ready:
+            text_ctx.flushed = True
+        done = [item.enrichment.id for text_ctx in ready for item in text_ctx.items]
+        errors: dict[str, str | BaseException] = {
+            item.enrichment.id: t.error for t in failed if t.error is not None for item in t.items
+        }
+        chunks = [c for t in ready for c in t.chunks]
+        await es_repo.delete_by_text_ids([t.extracted.id for t in ready])
         if chunks:
             _, failed_chunks = await es_repo.bulk_index(chunks, show_progress=False)
             if failed_chunks:
@@ -515,44 +490,43 @@ async def _consumer(
                 # isn't worth the machinery here), but the gap must not be
                 # silent -- reset-text + re-run is the recovery path.
                 logger.error(f"{failed_chunks} of {len(chunks)} chunks failed to index this flush")
-        if ready:
-            await enrichment_repo.mark_completed_batch([f.item.enrichment.id for f in ready])
-        await enrichment_repo.mark_failed({f.item.enrichment.id: f.error for f in failed if f.error is not None})
+        if done:
+            await enrichment_repo.mark_completed_batch(done)
+        await enrichment_repo.mark_failed(errors)
         await session.commit()
 
-        stats["files"] += len(ready)
-        stats["failed"] += len(failed)
+        stats["files"] += len(done)
+        stats["failed"] += len(errors)
         stats["chunks"] += len(chunks)
         pbar.set_postfix(chunks=stats["chunks"], failed=stats["failed"])
-        pbar.update(len(ready) + len(failed))
+        pbar.update(len(done) + len(errors))
         ready.clear()
         failed.clear()
 
     while (item := await embedded.get()) is not None:
         work, embeddings = item
-        for (file_ctx, span, idx), emb in zip(work, embeddings, strict=True):
-            # A failed file's remaining spans still count toward `seen` --
-            # skipping them would leave `seen < total` forever, so the file
-            # would never flush and its enrichment would stay PROCESSING.
-            if file_ctx.error is None:
+        for (text_ctx, span, idx), emb in zip(work, embeddings, strict=True):
+            # A failed text's remaining spans still count toward `seen` --
+            # skipping them would leave `seen < total` forever, so the text
+            # would never flush and its files' enrichments would stay PROCESSING.
+            if text_ctx.error is None:
                 try:
-                    chunk = _build_chunk(
-                        extracted=file_ctx.extracted,
-                        dataset_id=file_ctx.item.resource["dataset_id"],
-                        filetype=file_ctx.item.resource["filetype"],
-                        sha256=file_ctx.item.resource["sha256"],
-                        span=span,
-                        chunk_index=idx,
-                        embedding=emb.tolist(),
+                    text_ctx.chunks.append(
+                        _build_chunk(
+                            extracted=text_ctx.extracted,
+                            filetype_group=text_ctx.filetype_group,
+                            span=span,
+                            chunk_index=idx,
+                            embedding=emb.tolist(),
+                        )
                     )
-                    file_ctx.chunks.append(chunk)
                 except Exception as e:
-                    logger.error(f"Embedding failed for file {file_ctx.item.resource['id']}: {e}")
-                    file_ctx.error = e
+                    logger.error(f"Embedding failed for text {text_ctx.extracted.id}: {e}")
+                    text_ctx.error = e
 
-            file_ctx.seen += 1
-            if file_ctx.seen == file_ctx.total:
-                (failed if file_ctx.error else ready).append(file_ctx)
+            text_ctx.seen += 1
+            if text_ctx.seen == text_ctx.total:
+                (failed if text_ctx.error else ready).append(text_ctx)
 
         if len(ready) + len(failed) >= commit_batch_size:
             await _flush()
@@ -624,7 +598,7 @@ async def embed_text_workflow(
     `_spans_for`); `skip_email_states` drops whole emails (spam by default)
     from the index. Both exist to keep chunk counts sane on large corpora.
 
-    Returns the number of files embedded (not the number of chunks).
+    Returns the number of files completed (not the number of chunks; a text held by several files is embedded once).
     """
     from clir.utils.text_chunk import PlainTextChunker
 
@@ -652,11 +626,7 @@ async def embed_text_workflow(
 
     await queue_text_embedding_enrichments(session=session, dataset_id=dataset_id, filetype_groups=filetype_groups)
     await dedupe_pending_text_embeddings(
-        session=session,
-        es_repo=chunk_store,
-        dataset_id=dataset_id,
-        skip_email_states=skip_email_states,
-        filetype_groups=filetype_groups,
+        session=session, es_repo=chunk_store, dataset_id=dataset_id, filetype_groups=filetype_groups
     )
 
     pending_total = 0
@@ -720,6 +690,7 @@ async def embed_text_workflow(
                         skip_email_states=skip_email_states,
                         stats=stats,
                         pbar=pbar,
+                        ranker=_ranker,
                     ),
                     _embedder(queue, embedded, model=model),
                     _consumer(

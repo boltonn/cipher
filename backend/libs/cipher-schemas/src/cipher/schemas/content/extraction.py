@@ -1,4 +1,6 @@
+import hashlib
 from datetime import datetime
+from typing import Any, Final
 
 from pydantic import Field
 
@@ -57,18 +59,56 @@ class PrechunkedSpan(BaseModel):
     last_page: int | None = Field(default=None, description="Last page this chunk spans")
 
 
-class ExtractedTextBase(BaseModel):
-    """Canonical extracted representation of a file's text.
+TEXT_METADATA_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "quoted_blocks",
+        "ocr_pages",
+        "ocr_model",
+        "image_pages",
+        "page_count",
+        "tables",
+        "document_structure",
+        "detected_language",
+    }
+)
+"""Metadata derived from the text itself, stored once on `extracted_text`; the rest is the copy's (`file.metadata`)."""
 
-    This is the expensive-to-produce output of text extraction (parsing,
-    OCR) persisted once, so downstream consumers -- chunking/embedding,
-    future entity extraction, or re-embedding with a new model -- never need
-    to re-run extraction to get at the text. `metadata` is the one place
-    content-type-specific fields live -- a `DocumentMetadata` or
-    `EmailMetadata` instance, never a loose untyped dict.
+TEXT_COLUMNS: Final[dict[str, str]] = {
+    "detected_language": "language",
+    "ocr_pages": "ocr_pages",
+    "ocr_model": "ocr_model",
+    "page_count": "page_count",
+    "image_pages": "image_pages",
+}
+"""Text metadata kept as `extracted_text` columns (metadata key -> column); the other text fields stay JSON."""
+
+
+def text_id_for(content: str) -> str:
+    """A new text's id: the sha256 of its content when first stored (kept when the text is later corrected)."""
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def split_metadata(metadata: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """`(text_metadata, copy_metadata)`: the text's JSON fields and the copy's (`TEXT_COLUMNS` are in neither)."""
+    if metadata is None:
+        return None, None
+    text_metadata = {
+        key: value for key, value in metadata.items() if key in TEXT_METADATA_FIELDS and key not in TEXT_COLUMNS
+    }
+    copy_metadata = {key: value for key, value in metadata.items() if key not in TEXT_METADATA_FIELDS}
+    return text_metadata or None, copy_metadata
+
+
+class ExtractedTextBase(BaseModel):
+    """A file's extracted text, as seen through that file (the copy).
+
+    The text itself is stored once however many files hold it (`ExtractedText.id`, the text id); every
+    analytic reading only the text runs once per text. `metadata` merges the copy's own fields (email
+    headers, document properties, on `file.metadata`) with those derived from the text
+    (`TEXT_METADATA_FIELDS`) -- a `DocumentMetadata` or `EmailMetadata` instance, never a loose dict.
     """
 
-    file_id: str
+    file_id: str = Field(description="The copy: the file this text is read through (or was extracted from)")
     content: str
     content_format: ExtractionContentFormat = ExtractionContentFormat.PLAIN
     extractor: TextExtractor
@@ -111,7 +151,8 @@ class ExtractedTextCreate(ExtractedTextBase):
 class ExtractedText(ExtractedTextBase):
     """ExtractedText model for API responses."""
 
-    id: str = Field(description="Unique identifier")
+    id: str = Field(description="The text id: sha256 of the content when first stored, shared by every copy")
+    dataset_ids: list[str] = Field(default_factory=list, description="Every dataset holding a copy of the text")
     date_created: datetime = Field(description="When the record was created")
     date_last_updated: datetime = Field(description="When the record was last changed")
     is_mentions_corrected: bool = Field(
@@ -123,7 +164,8 @@ class ExtractedText(ExtractedTextBase):
         "from_attributes": True,
         "json_schema_extra": {
             "example": {
-                "id": "123e4567-e89b-12d3-a456-426614174000",
+                "id": "9f2c4e1ab7d35e08c6f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7",
+                "dataset_ids": ["123e4567-e89b-12d3-a456-426614174002"],
                 "file_id": "123e4567-e89b-12d3-a456-426614174001",
                 "content": "# Report\n\nQuarterly summary...",
                 "content_format": "markdown",

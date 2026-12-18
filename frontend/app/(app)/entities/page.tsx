@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
+import { SignalGlossaryButton } from "@/features/entities/components/resolution-signal-glossary";
 import { EntityBrowser } from "@/features/entities/components/entity-browser";
 import type { EntityFilters } from "@/features/entities/components/entity-search-filters";
 import {
@@ -42,6 +43,7 @@ import { readHandoff } from "@/features/global-search/handoff";
 import { use, useState } from "react";
 import { IdentityDocumentsQueue } from "@/features/identity-documents/components/identity-documents-queue";
 import { EmailSignaturesQueue } from "@/features/email-signatures/components/email-signatures-queue";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 type EntitiesSearchParams = Partial<Record<"datasetId" | "entityType" | "selectorType" | "selectorSubtype", string>>;
 
@@ -152,6 +154,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
               </TabsList>
               <div className="flex items-center gap-3">
                 <TabExplainer tab={tab} />
+                {(tab === "verify" || tab === "resolve") && <SignalGlossaryButton />}
                 <Link
                   href="/entities/resolution-guide"
                   className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
@@ -172,7 +175,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
                 selectedIds={picked}
                 onSelectionChange={setPicked}
                 onOpenResolve={(e) => {
-                  setResolveFocus({ id: e.id, name: e.displayName });
+                  setResolveFocus({ id: e.id, name: entityLabel(e.displayName) });
                   setTab("resolve");
                 }}
               />

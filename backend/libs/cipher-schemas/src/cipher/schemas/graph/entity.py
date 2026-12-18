@@ -14,6 +14,7 @@ from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum, camelize_keys
 from cipher.schemas._base.common import PageParams, PaginatedResponse, SortOrder
 from cipher.schemas.graph.mention import Mention
 from cipher.schemas.graph.ontology import EntitySource, EntityType, RelationshipType, SelectorSubtype, SelectorType
+from cipher.schemas.graph.resolution_feature import ResolutionFeature
 
 # Types the resolver can mint a provisional entity for (and `dedupe-entities` merges).
 NAME_ENTITY_TYPES = frozenset({EntityType.PERSON, EntityType.ORGANIZATION, EntityType.LOCATION})
@@ -37,7 +38,9 @@ class EntityBase(BaseModel):
         description="Dataset it was found in (None for analyst-made, reference and face-cluster entities)",
     )
     entity_type: EntityType
-    display_name: str = Field(max_length=512, description="Primary human-readable label")
+    display_name: str | None = Field(
+        default=None, max_length=512, description="Primary human-readable label; None for a person nobody has named yet"
+    )
     aliases: list[str] = Field(default_factory=list, description="Known alternate surface forms")
     tags: list[str] = Field(default_factory=list, description="Free-form analyst tags")
     notes: str | None = Field(default=None, description="Analyst notes")
@@ -50,9 +53,9 @@ class EntityCreate(EntityBase):
 
     @field_validator("display_name")
     @classmethod
-    def _collapse_whitespace(cls, value: str) -> str:
+    def _collapse_whitespace(cls, value: str | None) -> str | None:
         """A name taken from a span that wraps a line ("Dinner Theater", newline, "Restaurant") is one line."""
-        return " ".join(value.split())
+        return " ".join(value.split()) or None if value is not None else None
 
     @field_validator("aliases")
     @classmethod
@@ -136,12 +139,17 @@ class Entity(EntityBase):
     model_config = {"from_attributes": True}
 
 
+def entity_label(display_name: str | None) -> str:
+    """An entity's name for text (agent answers, citations); an unnamed person reads "Unnamed person"."""
+    return display_name or "Unnamed person"
+
+
 class EntitySummary(BaseModel):
     """Lightweight entity reference for graph nodes and related-entity lists."""
 
     id: str = Field(description="Unique identifier")
     entity_type: EntityType
-    display_name: str
+    display_name: str | None = None
     is_verified: bool = False
 
     model_config = {"from_attributes": True}
@@ -189,6 +197,7 @@ class EntitySearchParameters(PageParams):
 class EntitySearchResult(EntitySummary):
     """An entity returned from a resolution/fuzzy search, with why it matched."""
 
+    display_name: str = Field(description="The name it was found by (a name search never finds an unnamed entity)")
     is_provisional: bool = Field(default=False, description="Auto-created by the resolver, not yet verified or merged")
     match_reason: str = Field(description="e.g. 'exact selector', 'name trigram', 'name embedding'")
     score: float = Field(ge=0, le=1, description="Blended match confidence")
@@ -203,7 +212,7 @@ class MergeSuggestion(BaseModel):
     entity_type: EntityType
     entity_is_provisional: bool
     similarity_score: float
-    reasons: list[str] = Field(default_factory=list, description="What agrees, strongest first ('same name', ...)")
+    features: list[ResolutionFeature] = Field(default=[], description="The signals that agree, strongest first")
 
 
 class EntityListItem(Entity):
@@ -317,6 +326,32 @@ class PaginatedLinkedSelectorsResponse(PaginatedResponse):
 
     data: list[EntitySummary] = Field(description="The selector entities")
     selector_mentions: list[SelectorMention] = Field(default_factory=list, description="Usage counts per selector")
+
+
+class RestrictedEvidenceKind(StrEnum):
+    """Evidence about an entity that can sit in content a reader can't see."""
+
+    MENTION = "mention"
+    FACE = "face"
+    IDENTITY_DOCUMENT = "identity_document"
+
+
+class GrantingDataset(BaseModel):
+    """A discoverable dataset whose membership would show restricted evidence."""
+
+    id: str
+    name: str
+
+
+class RestrictedEvidence(BaseModel):
+    """How much evidence of one kind the reader can't see, and which datasets would grant it -- never the evidence."""
+
+    kind: RestrictedEvidenceKind
+    count: int = Field(description="Evidence rows held only by datasets the reader can't see")
+    datasets: list[GrantingDataset] = Field(
+        default_factory=list, description="Discoverable datasets holding it (request access to one)"
+    )
+    hidden_dataset_count: int = Field(default=0, description="Datasets holding it that aren't discoverable")
 
 
 class EntityProfile(BaseModel):

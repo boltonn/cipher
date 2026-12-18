@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, and_, delete, func, or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import DateTime, Text, and_, cast, delete, func, or_, select, text, true, update
+from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -55,15 +55,15 @@ from cipher.schemas.graph.ontology import (
 _EMAIL_SIGNATURES = text(
     """
     WITH relations AS (
-        SELECT mr.file_id, mr.dataset_id, count(*) AS relationship_count,
+        SELECT mr.file_id, count(*) AS relationship_count,
                count(*) FILTER (WHERE mr.date_reviewed IS NULL) AS pending_count
         FROM mention_relationship mr
         WHERE mr.file_id IS NOT NULL AND mr.extractor = ANY(CAST(:extractors AS text[]))
-          AND (CAST(:dataset_ids AS text[]) IS NULL OR mr.dataset_id = ANY(CAST(:dataset_ids AS text[])))
-        GROUP BY mr.file_id, mr.dataset_id
+          AND (CAST(:dataset_ids AS text[]) IS NULL OR mr.dataset_ids && CAST(:dataset_ids AS text[]))
+        GROUP BY mr.file_id
         HAVING bool_or(mr.extractor = :signature)
     ), rows AS (
-        SELECT r.*, et.metadata AS metadata,
+        SELECT r.*, f.dataset_id, f.metadata AS metadata,
                (SELECT m.surface_text FROM mention m WHERE m.file_id = r.file_id AND m.extractor = :signature
                   AND m.field_path = 'signature.person' AND m.entity_type = 'PERSON' ORDER BY m.id LIMIT 1)
                  AS person_name,
@@ -71,10 +71,7 @@ _EMAIL_SIGNATURES = text(
                  WHERE m.file_id = r.file_id AND m.extractor = :signature AND m.field_path LIKE 'signature.unit.%'
                    AND m.entity_type = 'ORGANIZATION'
                ) AS organizations
-        FROM relations r
-        LEFT JOIN LATERAL (
-            SELECT et.metadata FROM extracted_text et WHERE et.file_id = r.file_id LIMIT 1
-        ) et ON true
+        FROM relations r JOIN file f ON f.id = r.file_id
     )
     SELECT *, count(*) OVER () AS total FROM rows
     WHERE (CAST(:is_pending AS boolean) IS NULL OR (pending_count > 0) = CAST(:is_pending AS boolean))
@@ -117,7 +114,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             (
                 await self.session.execute(
                     select(MentionRelationshipTable)
-                    .where(MentionRelationshipTable.dataset_id == dataset_id)
+                    .where(MentionRelationshipTable.dataset_ids.contains([dataset_id]))
                     .limit(limit)
                 )
             )
@@ -159,7 +156,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 .join(src_entity, src_entity.id == src.entity_id)
                 .join(dst_entity, dst_entity.id == dst.entity_id)
                 .where(
-                    MentionRelationshipTable.dataset_id == dataset_id,
+                    MentionRelationshipTable.dataset_ids.contains([dataset_id]),
                     MentionRelationshipTable.date_reviewed.is_(None),
                 )
             )
@@ -232,14 +229,38 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
         src = aliased(MentionTable)
         dst = aliased(MentionTable)
         relation = MentionRelationshipTable
+        # the copy it is shown through: its own file, or the text's earliest copy (in scope)
+        copy_query = (
+            select(FileTable.id, FileTable.dataset_id, FileTable.metadata_.label("metadata"))
+            .where(
+                or_(
+                    FileTable.id == relation.file_id,
+                    and_(relation.file_id.is_(None), FileTable.text_id == relation.text_id),
+                )
+            )
+            .order_by(FileTable.date_created, FileTable.id)
+            .limit(1)
+        )
+        if dataset_ids is not None:
+            copy_query = copy_query.where(FileTable.dataset_id.in_(dataset_ids))
+        copy = copy_query.lateral("copy")
         stmt = (
-            select(relation, src, dst, ExtractedTextTable.content, ExtractedTextTable.metadata_)
+            select(
+                relation,
+                src,
+                dst,
+                ExtractedTextTable.content,
+                copy.c.metadata,
+                copy.c.id,
+                copy.c.dataset_id,
+            )
             .join(src, src.id == relation.src_mention_id)
             .join(dst, dst.id == relation.dst_mention_id)
             .outerjoin(
                 ExtractedTextTable,
                 and_(src.mentioned_type == MentionedType.EXTRACTED_TEXT, ExtractedTextTable.id == src.mentioned_id),
             )
+            .join(copy, true())
             .where(
                 relation.id.in_(mention_relationship_ids)
                 if mention_relationship_ids is not None
@@ -255,37 +276,48 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             .limit(limit)
         )
         if dataset_ids is not None:
-            stmt = stmt.where(relation.dataset_id.in_(dataset_ids))
+            stmt = stmt.where(relation.dataset_ids.overlap(dataset_ids))
         return [
-            relationship_evidence(relation_row, src_row, dst_row, content, metadata)
-            for relation_row, src_row, dst_row, content, metadata in (await self.session.execute(stmt)).all()
+            relationship_evidence(
+                relation_row, src_row, dst_row, content, metadata, file_id=file_id, dataset_id=dataset_id
+            )
+            for relation_row, src_row, dst_row, content, metadata, file_id, dataset_id in (
+                await self.session.execute(stmt)
+            ).all()
         ]
 
     async def emails_from(
         self, addresses: list[str], *, dataset_ids: list[str] | None = None, limit: int = 25
     ) -> list[RelationshipEvidence]:
         """Emails sent from `addresses`, newest first, as whole-email evidence (the opening of each body)."""
-        sender = func.lower(ExtractedTextTable.metadata_["sent_from"]["value"].astext)
+        sender = func.lower(FileTable.metadata_["sent_from"]["value"].astext)
         stmt = (
-            select(ExtractedTextTable, FileTable.dataset_id)
-            .join(FileTable, FileTable.id == ExtractedTextTable.file_id)
+            select(FileTable.id, FileTable.dataset_id, FileTable.metadata_, ExtractedTextTable.content)
+            .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
             .where(sender.in_([a.lower() for a in addresses]))
             .order_by(
-                ExtractedTextTable.metadata_["date_sent"].astext.cast(DateTime(timezone=True)).desc().nulls_last(),
-                ExtractedTextTable.file_id,
+                FileTable.metadata_["date_sent"].astext.cast(DateTime(timezone=True)).desc().nulls_last(),
+                FileTable.id,
             )
             .limit(limit)
         )
         if dataset_ids is not None:
             stmt = stmt.where(FileTable.dataset_id.in_(dataset_ids))
         return [
-            email_evidence(dataset_id=dataset_id, file_id=row.file_id, content=row.content, metadata=row.metadata_)
-            for row, dataset_id in (await self.session.execute(stmt)).all()
+            email_evidence(dataset_id=dataset_id, file_id=file_id, content=content, metadata=metadata)
+            for file_id, dataset_id, metadata, content in (await self.session.execute(stmt)).all()
         ]
 
     async def list_for_file(self, file_id: str) -> list[MentionRelationshipView]:
-        """Every relationship drawn between two mentions of a file, with both mentions."""
-        return await self._views(or_(MentionRelationshipTable.file_id == file_id, _SRC.file_id == file_id))
+        """Every relationship drawn between two mentions of a file (its own, or its text's), with both mentions."""
+        text_id = select(FileTable.text_id).where(FileTable.id == file_id).scalar_subquery()
+        return await self._views(
+            or_(
+                MentionRelationshipTable.file_id == file_id,
+                MentionRelationshipTable.text_id == text_id,
+                _SRC.file_id == file_id,
+            )
+        )
 
     async def get_view(self, relation_id: str) -> MentionRelationshipView | None:
         """One relationship with both of its mentions, or None."""
@@ -350,13 +382,15 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
         )
         if exists:
             raise ValueError("That relationship is already there")
+        is_text_span = src.file_id is None and src.mentioned_type == MentionedType.EXTRACTED_TEXT
         row = MentionRelationshipTable(
-            dataset_id=src.dataset_id,
+            dataset_ids=list(src.dataset_ids),
             src_mention_id=src.id,
             dst_mention_id=dst.id,
             relationship_type=draft.relationship_type,
             directed=True,
             confidence=1.0,
+            text_id=src.mentioned_id if is_text_span else None,
             file_id=src.file_id,
             attributes=draft.attributes,
             extractor=MANUAL_EXTRACTOR,
@@ -436,7 +470,8 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             )
         else:
             insert = pg_insert(EntityRelationshipTable).values(
-                dataset_id=view.dataset_id,
+                dataset_id=view.dataset_ids[0] if len(view.dataset_ids) == 1 else None,
+                dataset_ids=view.dataset_ids,
                 src_entity_id=src_id,
                 dst_entity_id=dst_id,
                 relationship_type=view.relationship_type,
@@ -578,7 +613,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             await self.session.execute(
                 select(
                     MentionTable.mentioned_id,
-                    MentionTable.dataset_id,
                     func.min(MentionTable.start_offset),
                     func.max(MentionTable.end_offset),
                 )
@@ -588,29 +622,32 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                     MentionTable.mentioned_type == MentionedType.EXTRACTED_TEXT,
                     MentionTable.start_offset.is_not(None),
                 )
-                .group_by(MentionTable.mentioned_id, MentionTable.dataset_id)
+                .group_by(MentionTable.mentioned_id)
                 .order_by(MentionTable.mentioned_id)
                 .limit(1)
             )
         ).first()
-        if row is None:
+        copy = await self.session.get(FileTable, file_id)
+        if row is None or copy is None:
             return None
-        text_id, dataset_id, start, end = row
+        text_id, start, end = row
         extracted = await self.session.get(ExtractedTextTable, text_id)
         start, end = signature_bounds(extracted.content if extracted else "", start=start, end=end)
         return EmailSignature(
             file_id=file_id,
-            dataset_id=dataset_id,
+            dataset_id=copy.dataset_id,
             extracted_text_id=text_id,
             start_offset=start,
             end_offset=end,
-            **email_fields(extracted.metadata_ if extracted else None),
+            **email_fields(copy.metadata_),
         )
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete all mention relations for a dataset (used by reset-entities)."""
+        """Delete the mention relations found only in this dataset (used by reset-entities)."""
         result = await self.session.execute(
-            delete(MentionRelationshipTable).where(MentionRelationshipTable.dataset_id == dataset_id)
+            delete(MentionRelationshipTable).where(
+                MentionRelationshipTable.dataset_ids == cast([dataset_id], ARRAY(Text))
+            )
         )
         await self.session.commit()
         return affected_rows(result)

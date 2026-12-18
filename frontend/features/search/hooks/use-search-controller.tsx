@@ -1,6 +1,7 @@
 "use client";
 import { readHandoff, type SearchHandoff } from "@/features/global-search/handoff";
 import { searchService, toGroupedFileResult } from "@/features/search/api";
+import { isSearchFiletypeGroup } from "@/features/search/types";
 import type { ChunkTextSearchRequest, GraphExpand, SearchFilters, SearchMode } from "@/features/search/types";
 import type { PaginationModeType } from "@/types/common";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -10,21 +11,24 @@ import { useCallback, useMemo, useState } from "react";
 
 const DEFAULT_LIMIT = 20;
 
-/** Global-search filters in this page's shape (dates as local midnight, one `filetypeGroup` at most). */
+/** Global-search filters in this page's shape (dates as local midnight, the text-bearing filetype groups). */
 function handoffFilters(handoff: SearchHandoff): SearchFilters {
   const next: SearchFilters = {};
-  const groups = (handoff.filters?.filetypeGroups ?? []).filter((group) => group === "email" || group === "document");
+  const groups = (handoff.filters?.filetypeGroups ?? []).filter(isSearchFiletypeGroup);
   if (handoff.filters?.entityIds.length) next.entityIds = handoff.filters.entityIds;
-  if (groups.length === 1) next.filetypeGroup = groups[0] as "email" | "document";
+  if (groups.length) next.filetypeGroups = groups;
   if (handoff.filters?.dateFrom) next.dateFrom = `${handoff.filters.dateFrom}T00:00:00`;
   if (handoff.filters?.dateTo) next.dateTo = `${handoff.filters.dateTo}T00:00:00`;
   return next;
 }
 
 /** The chat assistant's exact search, with its YYYY-MM-DD dates as this page's local midnights. */
-function chunkSearchFilters(filters: SearchFilters): SearchFilters {
+function chunkSearchFilters(saved: SearchFilters & { filetypeGroup?: string; filetype?: string }): SearchFilters {
+  const { filetypeGroup, filetype, ...filters } = saved; // saved before Type took lists
   return {
     ...filters,
+    filetypeGroups: filters.filetypeGroups ?? (filetypeGroup ? [filetypeGroup] : undefined),
+    filetypes: filters.filetypes ?? (filetype ? [filetype] : undefined),
     dateFrom: filters.dateFrom ? `${filters.dateFrom.slice(0, 10)}T00:00:00` : undefined,
     dateTo: filters.dateTo ? `${filters.dateTo.slice(0, 10)}T00:00:00` : undefined,
   };
@@ -67,7 +71,7 @@ export const useSearchController = (
     // empty-query browse: /search?entityId=<id>&datasetId=<id> (repeat entityId to require all; also &mentionValue=, &selectorType=).
     const next: SearchFilters = {};
     const scope = params.get("scope");
-    if (scope === "email" || scope === "document") next.filetypeGroup = scope;
+    if (isSearchFiletypeGroup(scope)) next.filetypeGroups = [scope];
     if (params.getAll("entityId").length) next.entityIds = params.getAll("entityId");
     if (params.getAll("mentionValue").length) next.mentionValues = params.getAll("mentionValue");
     if (params.get("selectorType")) next.selectorTypes = [params.get("selectorType") as string];

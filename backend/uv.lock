@@ -785,6 +785,7 @@ dependencies = [
     { name = "cipher-names" },
     { name = "cipher-schemas" },
     { name = "pydantic-settings" },
+    { name = "tqdm" },
 ]
 
 [package.optional-dependencies]
@@ -818,6 +819,7 @@ requires-dist = [
     { name = "shapely", marker = "extra == 'postgres'" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'postgres'" },
     { name = "sqlmodel", marker = "extra == 'postgres'" },
+    { name = "tqdm" },
 ]
 provides-extras = ["elasticsearch", "neo4j", "postgres"]
 

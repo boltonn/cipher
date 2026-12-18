@@ -15,6 +15,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresImageRepository,
     PostgresLocationRepository,
 )
+from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.exif_location import exif_location_create
 from cipher.orchestration.image_heads import DEFAULT_MIN_STORED_SCORE, write_head_scores
@@ -285,7 +286,7 @@ async def dedupe_pending_embeddings(
 
     Cheap pre-pass: `Image` is keyed by sha256, so a pending file whose content
     was already embedded (by any file, any dataset) already shares that row --
-    there's nothing to write, just mark the enrichment complete. Content
+    there's nothing to write but the new file's dataset (`dataset_ids`), and the enrichment is complete. Content
     without a match is left pending for `embed_images` to process normally.
     """
     enrichment_repo = PostgresEnrichmentRepository(session=session)
@@ -303,13 +304,15 @@ async def dedupe_pending_embeddings(
         if not batch:
             break
 
-        resolved = []
+        resolved, sha256s = [], []
         for item in batch:
             existing = await image_repo.get_image_by_id(item.resource["sha256"])
             if existing is not None and existing.embedding is not None:
                 resolved.append(item.enrichment.id)
+                sha256s.append(item.resource["sha256"])
 
         if resolved:
+            await content_datasets(session, sha256s=sha256s)
             await enrichment_repo.mark_completed_batch(resolved)
             total += len(resolved)
             logger.info(f"Deduped {len(resolved)} image embeddings from existing content")

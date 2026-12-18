@@ -12,12 +12,15 @@ import { Database } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 const SCOPE_LABEL: Record<TableScope, string> = {
+  datasets: "Shared by datasets",
   dataset: "Dataset",
   file: "Via file",
   shared: "Shared",
 };
 
 const SCOPE_HINT: Record<TableScope, string> = {
+  datasets:
+    "Stored once; a row counts toward every dataset holding it, so per-dataset sizes can add up to more than the table.",
   dataset: "Rows carry their own dataset.",
   file: "Rows belong to a file, and the file to a dataset.",
   shared: "Content-addressed or global; not attributed to one dataset.",

@@ -80,7 +80,7 @@ PROJECTION_UPDATES: dict[TagTargetType, list[str]] = {
 # Per step a tag can queue: an `EXISTS` body (over `file f`) true when the step already found something there.
 _ALREADY_FOUND: dict[EnrichmentType, str] = {
     EnrichmentType.IDENTITY_DOCUMENT: "SELECT 1 FROM identity_document d "
-    "WHERE d.sha256 = f.sha256 AND d.dataset_id = f.dataset_id",
+    "WHERE d.sha256 = f.sha256 AND f.dataset_id = ANY(d.dataset_ids)",
 }
 
 _INSERT_CHUNK = 4000  # rows x 7 columns per INSERT

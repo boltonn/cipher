@@ -38,7 +38,7 @@ _NAMES = (
     "sv Swedish|sw Swahili|ta Tamil|te Telugu|th Thai|tl Tagalog|tn Tswana|tr Turkish|ts Tsonga|"
     "uk Ukrainian|ur Urdu|vi Vietnamese|xh Xhosa|yo Yoruba|zh Chinese|zu Zulu"
 )
-LANGUAGE_NAMES = dict(entry.split(" ", 1) for entry in _NAMES.split("|"))
+LANGUAGE_NAMES = {code: name for code, name in (entry.split(" ", 1) for entry in _NAMES.split("|"))}
 # lid.176 labels for the same language under another code.
 _FASTTEXT_ALIASES = {"no": "nb", "sh": "sr", "iw": "he"}
 
@@ -127,7 +127,7 @@ def _fasttext(model_path: Path) -> "_FastText":
             f"No fastText language model at {path}: download "
             "https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin there, or set LANGUAGE_MODEL_PATH"
         )
-    fasttext.FastText.eprint = lambda *_: None
+    vars(fasttext.FastText)["eprint"] = lambda *_: None
     return fasttext.load_model(str(path))
 
 

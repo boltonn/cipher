@@ -21,8 +21,8 @@ file ──▶ extracted text ──▶ mention ──(resolve)──▶ entity 
 Every entity is a row in **`entity`**: the one id that mentions, relationships, matches, event
 participants, comments and tags point at, plus what every type shares: `display_name`, `aliases`,
 `tags`, `notes`, `source`, `is_verified`, `is_provisional`, `dataset_ids` (who may see it,
-[access-control.md](access-control.md)), `dataset_id` (where it was found) and `graph_metrics`
-(written by `graph-analytics`). A column goes on `entity` only when every type can have it and it is
+[access-control.md](access-control.md)), and `dataset_id` (where it was found). Graph-analytics results live in their own table,
+`entity_graph_metric`, so a graph run doesn't mark every entity changed. A column goes on `entity` only when every type can have it and it is
 searched across types; everything else is on the type's own table.
 
 **Detail tables** hold one entity's own fields. Every person, organization, selector, group and
@@ -176,7 +176,7 @@ as the group at read time. One message to a 200-person list is one edge, not 200
 `cipher graph-analytics --dataset-name <name>` exports a projection of the graph from Postgres, runs
 [`analytics/pygraph`](../analytics/pygraph/README.md) on it in memory (communities, PageRank,
 betweenness, coreness, layout, outliers; the projection and metrics are described there), and writes
-per-node results to `entity.graph_metrics["<projection>:<dataset_id>"]`, where the graph page, filters
+per-node results to `entity_graph_metric` (one row per entity, dataset and projection), where the graph page, filters
 and the agent read them. It reads the whole projection at once, so it is one `enrichment_run` per
 dataset on the `cpu` pool, not a per-file queue. Results are model output: shown in the annotation
 colour, each number explainable from its features.
@@ -294,13 +294,32 @@ a geocoder, so most places from free text stay unresolved.
 | Step | What it does |
 |---|---|
 | `detect-faces` | InsightFace detection + embedding + `quality_score`, one face set per image content (sha256). |
-| `match-faces` | For each person's representative faces, KNN over still-unassigned faces above `--similarity` (default `DEFAULT_FACE_SIMILARITY` 0.61) → **pending** `face_match` rows. Nothing is auto-assigned. Run before clustering. |
+| `match-faces` | From each person's match anchors, KNN over still-unassigned faces above `--similarity` (default `DEFAULT_FACE_SIMILARITY` 0.61) → **pending** `face_match` rows. Nothing is auto-assigned. Run before clustering. |
 | `cluster-faces` | kNN graph over unassigned faces + union-find; each cluster spanning ≥ `--min-images` images becomes an unnamed, unverified person (`source = face_clustering`). Incremental; near an existing clustering person it merges in. |
 | `reject-similar-faces` | Faces an analyst marked **not a face** are negative examples; look-alikes ≥ the threshold are auto-rejected (`rejection_method = automatic`). Rejected faces are excluded everywhere and reversible. |
 | `link-face-cooccurrence` | Rebuilds `appears_in_photo_with` person ↔ person edges from current faces and matches. Also kept up to date inline whenever a face is assigned, matched, rejected or deleted. Two already-identified people need ≥ `--min-verified-photos` (2) shared photos; a pending match links from the first photo. |
 
-Adding a reference face to a person runs the same match primitive reactively
-(`get_potential_person_matches`). Faces sort by quality, persons by relevance.
+**Match anchors** (`cipher.datastores.face_anchors`, `PostgresFaceRepository.match_anchors`): a person's
+representative faces plus, once an analyst has verified faces of them, the average of those faces and up
+to five varied ones among them (the most typical first, then each next the least like those picked,
+quality ≥ 0.5). A face matches when it is close to any anchor. One reference photo misses other angles,
+light and ages: on one person with 147 verified faces, the old single representative found 4% of them,
+the average plus five varied faces 99%, with no matches on 252 faces of other people. The anchors move as
+faces are verified, so nobody has to re-pick reference photos. Adding a reference face runs the same
+search reactively (`potential_matches_for_person`).
+
+**Suggested reference photos** (`GET /persons/{id}/suggested-representatives`): the varied verified faces
+not yet reference photos, and `primaryFaceId` when the most typical one sits at least 0.05 closer to the
+average than the current primary. The person page shows them after the reference photos, in amber, to
+add or set as primary.
+
+**Face status** says who put the face on a person: **Verified** = an analyst assigned it or confirmed a
+match (`assignment_method = manual`); **Matched** (amber) = the machine assigned it (clustering, an
+identity document) or proposed a person in a pending match; **Unmatched**; **Rejected**. Whether the
+person is verified doesn't change it. The name under a face card links to the person (the suggested one
+for a pending match).
+
+Faces sort by quality, persons by relevance.
 
 **Merging persons** (`POST /persons/{id}/merge`) and **merging entities** share one repointer
 (`repositories/_merge.repoint_entity_references`): faces, matches, event participation, comments,

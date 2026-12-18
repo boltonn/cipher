@@ -10,7 +10,10 @@ Weights come from `INDRA_OCR_MODEL_DIR`, else the Hugging Face cache (`make down
 """
 
 import asyncio
+import ctypes
 import multiprocessing
+import signal
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -26,10 +29,18 @@ INDRA_MODEL = "datalab-to/indra-ocr"
 INDRA_MAX_SIDE = 2200
 
 _converter = None
+_PR_SET_PDEATHSIG = 1
+
+
+def _die_with_parent() -> None:
+    """Ask Linux to end this worker when the process that started it dies, so a crash leaves no orphans."""
+    if sys.platform == "linux":
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(_PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
 def _start_worker(model_dir: str | None) -> None:
     global _converter
+    _die_with_parent()
     import cv2
     import indra_ocr
 
@@ -58,6 +69,7 @@ def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[di
     Blocks are left out when the page was turned to be read: their boxes are on the turned page.
     """
     _, image = next(render_pages(Path(path), pages=[page_number], max_side=max_side))
+    assert _converter is not None, "worker not started (_start_worker)"
     page = _converter.ocr(np.asarray(image.convert("L")))
     markdown = page.markdown if page.markdown is not None else page.text
     width, height = image.size

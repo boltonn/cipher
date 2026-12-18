@@ -1,17 +1,20 @@
 """Identity documents found in datasets (one row per document image). See docs/proposals/identity-documents.md.
 
-Pipeline writes go through `save`, which never overwrites a row an analyst corrected or rejected.
+A document is content: one row per (image, page) however many datasets hold the image, listing them in
+`dataset_ids`. Pipeline writes go through `save`, which never overwrites a row an analyst corrected or rejected.
 """
 
 from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import func, select, text, true, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import ColumnElement, Text, cast, func, select, text, true, update
+from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.identity_document import IdentityDocumentTable
+from cipher.datastores.postgres.utils import required
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.identity.identity_document import (
     CONFLICT_FIELDS,
@@ -26,6 +29,12 @@ from cipher.schemas.identity.identity_document import (
     IdentityDocumentPublic,
     MrzCheckResult,
 )
+
+
+def _union(stored: Any, added: Any) -> ColumnElement[list[str]]:
+    """Two dataset lists as one, without repeats."""
+    combined = func.array_cat(stored, cast(added, ARRAY(Text)))
+    return func.array(select(func.unnest(combined)).distinct().scalar_subquery())
 
 
 def _record(row: IdentityDocumentTable) -> IdentityDocument:
@@ -45,27 +54,51 @@ class PostgresIdentityDocumentRepository:
         """A dataset's documents, rejected ones included, oldest first."""
         rows = await self.session.scalars(
             select(IdentityDocumentTable)
-            .where(IdentityDocumentTable.dataset_id == dataset_id)
+            .where(IdentityDocumentTable.dataset_ids.contains([dataset_id]))
             .order_by(IdentityDocumentTable.date_created)
         )
         return [_record(row) for row in rows]
 
+    async def list_for_image(self, sha256: str) -> list[IdentityDocument]:
+        """The documents read from one image (one per page)."""
+        rows = await self.session.scalars(
+            select(IdentityDocumentTable)
+            .where(IdentityDocumentTable.sha256 == sha256)
+            .order_by(IdentityDocumentTable.page_number)
+        )
+        return [_record(row) for row in rows]
+
     async def save(self, document: IdentityDocumentCreate) -> IdentityDocument | None:
-        """Insert or re-read a document image; None when an analyst corrected or rejected the stored row."""
+        """Insert or re-read a document image; None when an analyst corrected or rejected the stored row.
+
+        Its `dataset_ids` join the stored row's either way.
+        """
         values = document.model_dump(mode="json")
         values["date_of_birth"], values["date_of_issue"], values["date_of_expiry"] = (
             document.date_of_birth,
             document.date_of_issue,
             document.date_of_expiry,
         )
-        key = ("dataset_id", "sha256", "page_number", "person_id", "face_id")  # links are set by `link`
+        key = ("dataset_ids", "sha256", "page_number", "person_id", "face_id")  # links are set by `link`
         statement = pg_insert(IdentityDocumentTable).values(**values)
         statement = statement.on_conflict_do_update(
-            constraint="uq_identity_document_dataset_image",
-            set_={name: statement.excluded[name] for name in values if name not in key},
+            constraint="uq_identity_document_image",
+            set_={
+                **{name: statement.excluded[name] for name in values if name not in key},
+                "dataset_ids": _union(IdentityDocumentTable.dataset_ids, statement.excluded.dataset_ids),
+            },
             where=(IdentityDocumentTable.is_corrected.is_(False)) & (IdentityDocumentTable.date_rejected.is_(None)),
         ).returning(IdentityDocumentTable)
         row = (await self.session.execute(statement)).scalar_one_or_none()
+        if row is None:
+            await self.session.execute(
+                update(IdentityDocumentTable)
+                .where(
+                    IdentityDocumentTable.sha256 == document.sha256,
+                    IdentityDocumentTable.page_number == document.page_number,
+                )
+                .values(dataset_ids=_union(IdentityDocumentTable.dataset_ids, document.dataset_ids))
+            )
         return _record(row) if row else None
 
     async def link(self, document_id: str, *, person_id: str | None, face_id: str | None) -> None:
@@ -81,7 +114,7 @@ class PostgresIdentityDocumentRepository:
         t = IdentityDocumentTable
         where = [t.date_rejected.is_not(None) if params.is_rejected else t.date_rejected.is_(None)]
         if params.dataset_ids is not None:
-            where.append(t.dataset_id.in_(params.dataset_ids))
+            where.append(t.dataset_ids.overlap(params.dataset_ids))
         if params.person_id:
             where.append(t.person_id == params.person_id)
         if params.sha256:
@@ -101,7 +134,7 @@ class PostgresIdentityDocumentRepository:
         t = IdentityDocumentTable
         a_file = (
             select(FileTable.id, FileTable.path)
-            .where(FileTable.sha256 == t.sha256, FileTable.dataset_id == t.dataset_id)
+            .where(FileTable.sha256 == t.sha256)
             .order_by(FileTable.path)
             .limit(1)
             .lateral()
@@ -131,7 +164,7 @@ class PostgresIdentityDocumentRepository:
         """
         unsettled = [f"(count(DISTINCT d.{field}) > 1 AND bool_and(p.{field} IS NULL))" for field in CONFLICT_FIELDS]
         disagreeing = " OR ".join(unsettled)
-        scope = "AND d.dataset_id = ANY(:dataset_ids)" if dataset_ids is not None else ""
+        scope = "AND d.dataset_ids && CAST(:dataset_ids AS text[])" if dataset_ids is not None else ""
         person = "AND d.person_id = :person_id" if person_id else ""
         rows = await self.session.execute(
             text(
@@ -159,10 +192,11 @@ class PostgresIdentityDocumentRepository:
         t = IdentityDocumentTable
         where = [t.person_id.in_(found), t.date_rejected.is_(None), t.is_specimen.is_(False)]
         if dataset_ids is not None:
-            where.append(t.dataset_id.in_(dataset_ids))
+            where.append(t.dataset_ids.overlap(dataset_ids))
         documents: dict[str, list[IdentityDocumentPublic]] = {}
         for document in await self._public(where, order_by=(t.document_type, t.date_created)):
-            documents.setdefault(document.person_id, []).append(document)
+            if document.person_id:
+                documents.setdefault(document.person_id, []).append(document)
         conflicts = [
             DocumentConflict(
                 person_id=person_id,
@@ -186,7 +220,7 @@ class PostgresIdentityDocumentRepository:
         file = (
             await self.session.execute(
                 select(FileTable.id, FileTable.path)
-                .where(FileTable.sha256 == row.sha256, FileTable.dataset_id == row.dataset_id)
+                .where(FileTable.sha256 == row.sha256)
                 .order_by(FileTable.path)
                 .limit(1)
             )
@@ -201,7 +235,11 @@ class PostgresIdentityDocumentRepository:
 
     async def correct(self, document_id: str, correction: IdentityDocumentCorrection, *, user_id: str) -> None:
         """Apply an analyst's edits; each edited field becomes `source: user` and the row is never re-read."""
-        row = await self.session.get(IdentityDocumentTable, document_id)
+        row = required(
+            await self.session.get(IdentityDocumentTable, document_id),
+            entity_name="IdentityDocument",
+            identifier=document_id,
+        )
         fields = dict(row.fields or {})
         for name in correction.changed:
             value = getattr(correction.fields, name)
@@ -215,7 +253,11 @@ class PostgresIdentityDocumentRepository:
 
     async def apply_mrz_check(self, document_id: str, checked: MrzCheckResult, *, replace_mrz: bool) -> None:
         """Store a re-checked MRZ (`replace_mrz`) and each field's result against its check digit."""
-        row = await self.session.get(IdentityDocumentTable, document_id)
+        row = required(
+            await self.session.get(IdentityDocumentTable, document_id),
+            entity_name="IdentityDocument",
+            identifier=document_id,
+        )
         if replace_mrz:
             row.mrz, row.is_mrz_valid, row.is_name_truncated = (
                 checked.mrz,

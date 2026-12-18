@@ -11,7 +11,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.api.deps.connections import Datastores, DatastoresDep, SessionDep, backend_for
-from cipher.api.settings import Settings
+from cipher.api.settings import settings
 from cipher.datastores import registry
 from cipher.datastores.base.comment import CommentRepository
 from cipher.datastores.base.dataset import DatasetRepository
@@ -40,8 +40,6 @@ from cipher.datastores.base.user import UserRepository
 from cipher.datastores.registry import Backend
 from cipher.schemas._base.exceptions import BackendNotImplementedError, ConfigurationError
 
-settings = Settings()
-
 
 def graph_repository(session: AsyncSession, *, stores: Datastores) -> GraphRepository:
     """The configured graph repository on this session (Neo4j traversal also reads node details from Postgres)."""
@@ -67,11 +65,7 @@ def chunk_retrieval_repository(session: AsyncSession, *, stores: Datastores) -> 
         "graph_expand_entity_cap": cfg.graph_expand_entity_cap,
     }
     if backend == Backend.ELASTICSEARCH:
-        return cls(
-            client=stores.es_client,
-            graph_repo=common["graph_repo"],
-            graph_expand_entity_cap=common["graph_expand_entity_cap"],
-        )
+        return cls(client=stores.es_client, **common)
     return cls(text_ranker=cfg.text_ranker.value, **common)
 
 

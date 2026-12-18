@@ -7,6 +7,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     String,
     UniqueConstraint,
     func,
@@ -16,6 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.tables.columns import dataset_ids_column
 from cipher.schemas.graph.ontology import RelationshipType
 
 
@@ -36,9 +38,8 @@ class MentionRelationshipTable(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
 
-    dataset_id: Mapped[str] = mapped_column(
-        String, ForeignKey("dataset.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    dataset_ids: Mapped[list[str]] = dataset_ids_column()
+    """Its mentions' datasets (the text's, or the file's)."""
     src_mention_id: Mapped[str] = mapped_column(
         String, ForeignKey("mention.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -51,6 +52,10 @@ class MentionRelationshipTable(Base):
     directed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
 
+    text_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("extracted_text.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    """The text both spans are in; NULL for a relation between copy-level mentions (`file_id`)."""
     file_id: Mapped[str | None] = mapped_column(String, ForeignKey("file.id", ondelete="SET NULL"), nullable=True)
     context: Mapped[str | None] = mapped_column(String, nullable=True)
     date_reviewed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -71,4 +76,5 @@ class MentionRelationshipTable(Base):
             "relationship_type",
             name="uq_mention_relationship_triple",
         ),
+        Index("ix_mention_relationship_dataset_ids", "dataset_ids", postgresql_using="gin"),
     )

@@ -48,7 +48,7 @@ def _relation_row(source: dict) -> dict:
     default_src = "ORGANIZATION" if relationship == "SUB_ORG_OF" else "PERSON"
     return {
         "id": source["id"],
-        "dataset_id": source["dataset_id"],
+        "dataset_id": source["dataset_ids"][0],  # as Postgres: one dataset each
         "relationship_type": relationship,
         "extractor": source["extractor"],
         "role": (source.get("attributes") or {}).get("role"),
@@ -131,7 +131,7 @@ class ElasticsearchNameSuggestionRepository(NameSuggestionRepository):
                         ],
                         minimum_should_match=1,
                     ),
-                    *terms("dataset_id", dataset_ids),
+                    *terms("dataset_ids", dataset_ids),
                 ]
             ),
         )
@@ -185,7 +185,7 @@ class ElasticsearchNameSuggestionRepository(NameSuggestionRepository):
             aggs={
                 "groups": {
                     "multi_terms": {
-                        "terms": [{"field": "dataset_id"}, {"field": "normalized_value"}],
+                        "terms": [{"field": "dataset_ids"}, {"field": "normalized_value"}],
                         "size": 65_536,
                     }
                 }

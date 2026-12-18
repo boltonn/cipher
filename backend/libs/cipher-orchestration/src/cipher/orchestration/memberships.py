@@ -53,7 +53,7 @@ def _mention(
 ) -> MentionCreate:
     surface = extracted.content[span[0] : span[1]]
     return MentionCreate(
-        dataset_id=dataset_id,
+        dataset_ids=[dataset_id],
         mentioned_type=MentionedType.EXTRACTED_TEXT,
         mentioned_id=extracted.id,
         file_id=file_id,
@@ -78,7 +78,10 @@ async def persist_memberships(
     dataset_id: str,
     file_id: str,
 ) -> int:
-    """Write one email's memberships as mentions + `member_of` / `located_in` mention relations. Returns count."""
+    """Write one email's memberships as mentions + `member_of` / `located_in` mention relations. Returns count.
+
+    Copy-level: they relate this copy's recipient, so they carry `file_id` and the copy's dataset.
+    """
     if not memberships:
         return 0
     to_addresses = (
@@ -108,31 +111,41 @@ async def persist_memberships(
         address_span = _span(content, membership.address)
         context = content[max(0, org_span[0] - _CONTEXT_PAD) : org_span[1] + _CONTEXT_PAD]
 
-        common_mention = dict(dataset_id=dataset_id, extracted=extracted, file_id=file_id, context=context)
-        rows = [_mention(org_span, EntityType.ORGANIZATION, "name", "membership.organization", **common_mention)]
-        if address_span:
-            rows.append(_mention(address_span, EntityType.LOCATION, "address", "membership.address", **common_mention))
+        rows = [
+            _mention(
+                span,
+                entity_type,
+                attribute,
+                field_path,
+                dataset_id=dataset_id,
+                extracted=extracted,
+                file_id=file_id,
+                context=context,
+            )
+            for span, entity_type, attribute, field_path in [
+                (org_span, EntityType.ORGANIZATION, "name", "membership.organization"),
+                *([(address_span, EntityType.LOCATION, "address", "membership.address")] if address_span else []),
+            ]
+        ]
         organization, *address = await mentions.add_mentions_returning(rows)
-        common = dict(dataset_id=dataset_id, confidence=0.8, file_id=file_id, context=context, extractor=EXTRACTOR)
-        edges = []
+        ends = []
         if recipient:
-            edges.append(
-                MentionRelationshipCreate(
-                    src_mention_id=recipient,
-                    dst_mention_id=organization.id,
-                    relationship_type=RelationshipType.MEMBER_OF,
-                    **common,
-                )
-            )
+            ends.append((recipient, organization.id, RelationshipType.MEMBER_OF))
         if address:
-            edges.append(
-                MentionRelationshipCreate(
-                    src_mention_id=organization.id,
-                    dst_mention_id=address[0].id,
-                    relationship_type=RelationshipType.LOCATED_IN,
-                    **common,
-                )
+            ends.append((organization.id, address[0].id, RelationshipType.LOCATED_IN))
+        edges = [
+            MentionRelationshipCreate(
+                src_mention_id=src,
+                dst_mention_id=dst,
+                relationship_type=relationship_type,
+                dataset_ids=[dataset_id],
+                confidence=0.8,
+                file_id=file_id,
+                context=context,
+                extractor=EXTRACTOR,
             )
+            for src, dst, relationship_type in ends
+        ]
         await relations.add_batch(edges)
         written += 1
     return written

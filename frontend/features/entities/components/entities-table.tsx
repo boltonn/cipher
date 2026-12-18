@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
 import { TagChips } from "@/features/tags/components/tag-chips";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 
 export type EntitySortOrder = "asc" | "desc";
 
@@ -160,7 +161,7 @@ export function EntitiesTable({
                       onClick={(ev) => ev.stopPropagation()}
                       className="flex items-center gap-2 font-medium text-foreground group-hover:text-primary"
                     >
-                      <span className="truncate">{e.displayName}</span>
+                      <span className="truncate">{entityLabel(e.displayName)}</span>
                       {e.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                     </Link>
                     <TagChips tags={e.tags} targetType="entity" max={3} className="mt-1" />

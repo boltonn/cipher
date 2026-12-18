@@ -62,7 +62,7 @@ async def test_documents_that_disagree_are_listed_same_face_first_and_agreeing_o
                 await session.flush()
             session.add(
                 IdentityDocumentTable(
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     sha256=sha256,
                     document_type=kind,
                     date_of_birth=born,

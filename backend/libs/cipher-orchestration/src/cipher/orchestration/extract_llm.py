@@ -37,6 +37,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresMentionRelationshipRepository,
     PostgresMentionRepository,
 )
+from cipher.orchestration.content_keys import texts_done
 from cipher.orchestration.extract_entities import persist_file_entities
 from cipher.orchestration.extract_events import (
     _CALENDAR_MIME,
@@ -154,6 +155,7 @@ async def extract_llm_workflow(
 
     count = failed_count = mention_count = relation_count = event_count = 0
     attempted: set[str] = set()  # enrichment ids tried this run -- don't re-loop our own FAILEDs
+    entities_done: set[str] = set()  # texts whose entities some copy already has (NER runs once per text)
 
     with tqdm(total=target, desc=f"Extracting (llm: {','.join(sorted(tasks))})", unit=" file") as pbar:
         for group in filetype_groups:
@@ -187,11 +189,22 @@ async def extract_llm_workflow(
                         continue
                     extracted = await extracted_text_repo.get_by_file_id(file_id)
                     content = (extracted.content or "") if extracted is not None else ""
-                    if not content.strip():
+                    if extracted is None or not content.strip():
                         completed.append(item.enrichment.id)
                         files_done.append(file_id)
                         continue
                     work.append((item, extracted, content))
+                if do_entities:
+                    entities_done |= await texts_done(
+                        session,
+                        text_ids={extracted.id for _, extracted, _ in work} - entities_done,
+                        enrichment_type=EnrichmentType.ENTITY_EXTRACTION,
+                    )
+                    if not do_events:
+                        for item, _, _ in [w for w in work if w[1].id in entities_done]:
+                            completed.append(item.enrichment.id)
+                            files_done.append(item.resource["id"])
+                        work = [w for w in work if w[1].id not in entities_done]
 
                 # 2. fire the LLM calls concurrently so the server can batch them.
                 async def _call(item, extracted, content):
@@ -217,7 +230,7 @@ async def extract_llm_workflow(
                         failed[item.enrichment.id] = err
                         continue
                     try:
-                        if do_entities:
+                        if do_entities and extracted.id not in entities_done:
                             keep = (
                                 correction_filter(
                                     corrected_ranges=extracted.corrected_ranges or [],
@@ -229,8 +242,7 @@ async def extract_llm_workflow(
                             written_mentions, written_relations = await persist_file_entities(
                                 spans=list(res.entities.entities),
                                 relations=list(res.entities.relations),
-                                dataset_id=dataset_id,
-                                file_id=file_id,
+                                dataset_ids=extracted.dataset_ids,
                                 extracted_id=extracted.id,
                                 content=content,
                                 extractor=_LLM_EXTRACTOR,
@@ -239,6 +251,7 @@ async def extract_llm_workflow(
                                 relation_repo=relation_repo,
                                 keep=keep,
                             )
+                            entities_done.add(extracted.id)
                             mention_count += written_mentions
                             relation_count += written_relations
                         if do_events:

@@ -6,9 +6,7 @@ from urllib.parse import quote_plus
 import httpx
 from fastapi import Depends, HTTPException
 
-from cipher.api.settings import GithubConfig, Settings
-
-settings = Settings()
+from cipher.api.settings import GithubConfig, settings
 
 
 class GithubIssueClient:

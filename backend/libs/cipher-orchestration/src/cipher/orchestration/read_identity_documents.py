@@ -50,11 +50,14 @@ from cipher.datastores.postgres.repositories import (
 from cipher.datastores.postgres.repositories.face import PostgresFaceRepository
 from cipher.datastores.postgres.repositories.identity_document import PostgresIdentityDocumentRepository
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
+from cipher.datastores.postgres.tables.file import FileTable
+from cipher.orchestration.content_keys import images_done
 from cipher.orchestration.identity_document_checks import CHECKED_BY, mrz_values
 from cipher.orchestration.identity_document_records import EXTRACTOR, DocumentRecorder
 from cipher.schemas.identity.face import face_annotation_to_face_create
 from cipher.schemas.identity.identity_document import (
     DocumentField,
+    DocumentFieldName,
     DocumentSex,
     FieldSource,
     IdentityDocumentCreate,
@@ -181,7 +184,7 @@ async def find_candidates(
     reasons: dict[str, list[str]] = {}
     rows = await session.execute(
         text(
-            """SELECT f.id, f.filetype, t.content FROM file f JOIN extracted_text t ON t.file_id = f.id
+            """SELECT f.id, f.filetype, t.content FROM file f JOIN extracted_text t ON t.id = f.text_id
                WHERE f.dataset_id = :dataset_id AND f.filetype = ANY(:filetypes)"""
         ),
         {"dataset_id": dataset_id, "filetypes": sorted(IMAGE_FILETYPES | PDF_FILETYPES)},
@@ -230,25 +233,27 @@ _REBUILD_STATEMENTS = (
     """UPDATE face f SET person_id = NULL, assignment_method = NULL, assignment_confidence = NULL,
            is_representative = false, is_primary = false
        FROM identity_document d
-       WHERE d.dataset_id = :dataset_id AND f.id = d.face_id AND f.person_id = d.person_id
+       WHERE d.dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND f.id = d.face_id AND f.person_id = d.person_id
          AND f.assignment_method = 'AUTOMATIC'""",
     """CREATE TEMP TABLE iddoc_entities ON COMMIT DROP AS
        SELECT DISTINCT entity_id AS id FROM mention
-       WHERE dataset_id = :dataset_id AND extractor = :extractor AND entity_id IS NOT NULL
-       UNION SELECT person_id FROM identity_document WHERE dataset_id = :dataset_id AND person_id IS NOT NULL""",
+       WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND extractor = :extractor AND entity_id IS NOT NULL
+       UNION SELECT person_id FROM identity_document
+       WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND person_id IS NOT NULL""",
     # inferred number links touching them; resolution re-derives any other evidence supports
     """DELETE FROM entity_relationship r USING iddoc_entities t
        WHERE r.dataset_id = :dataset_id AND r.relationship_type = 'HAS_SELECTOR'
          AND r.source = 'SELECTOR_INFERENCE' AND t.id IN (r.src_entity_id, r.dst_entity_id)""",
-    "DELETE FROM mention WHERE dataset_id = :dataset_id AND extractor = :extractor",
+    "DELETE FROM mention WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND extractor = :extractor",
     # people and selectors left with no evidence and no edges (verified or analyst-named ones stay)
     """DELETE FROM entity e USING iddoc_entities t
        WHERE e.id = t.id AND NOT e.is_verified AND NOT e.is_display_name_set
          AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.entity_id = e.id)
          AND NOT EXISTS (SELECT 1 FROM entity_relationship r WHERE e.id IN (r.src_entity_id, r.dst_entity_id))
          AND NOT EXISTS (SELECT 1 FROM face f WHERE f.person_id = e.id)""",
+    # documents only this dataset holds (another dataset's copy keeps a shared one)
     """DELETE FROM identity_document
-       WHERE dataset_id = :dataset_id AND NOT is_corrected AND date_rejected IS NULL""",
+       WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND NOT is_corrected AND date_rejected IS NULL""",
 )
 
 
@@ -330,7 +335,9 @@ def _printed_values(printed: PrintedFields, *, month_first: bool) -> dict[str, s
 
 def _is_month_first(page: PageReading, *, zone_country: str | None) -> bool:
     country = (
-        zone_country or (page.reading and page.reading.issuing_country) or page.printed.values.get("issuing_country")
+        zone_country
+        or (page.reading.issuing_country if page.reading else None)
+        or page.printed.values.get("issuing_country")
     )
     return (country_code(country) or country) in MONTH_FIRST_COUNTRIES
 
@@ -338,7 +345,7 @@ def _is_month_first(page: PageReading, *, zone_country: str | None) -> bool:
 def _is_repaired(zone: MrzResult, check_name: str | None) -> bool:
     """Whether a repair changed a character the check covers (its digits or its check digit)."""
     for check in zone.checks:
-        if check.check != check_name or check.start is None:
+        if check.check != check_name or check.start is None or check.end is None:
             continue
         for repair in zone.repairs:
             if repair.line == check.line and (
@@ -348,7 +355,7 @@ def _is_repaired(zone: MrzResult, check_name: str | None) -> bool:
     return False
 
 
-def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[str, DocumentField]]:
+def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[DocumentFieldName, DocumentField]]:
     """Each field's value and provenance: checked MRZ, then the model, then failed MRZ, then printed captions."""
     zone = page.zone
     mrz = mrz_values(zone) if zone else {}
@@ -364,7 +371,7 @@ def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[str, DocumentF
             model[name] = printed_order(model[name], text=page.ocr_text, month_first=month_first)
     printed = _printed_values(page.printed, month_first=month_first)
     values: dict[str, str] = {}
-    fields: dict[str, DocumentField] = {}
+    fields: dict[DocumentFieldName, DocumentField] = {}
     for name in _LLM_FIELDS:
         covering = [check for check in (CHECKED_BY.get(name), "composite") if check and check in checks]
         if name not in CHECKED_BY:
@@ -373,7 +380,8 @@ def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[str, DocumentF
         mrz_value, model_value = mrz.get(name), model.get(name)
         trusted = mrz_value and (is_valid or (name in _MRZ_ONLY_WHEN_VALID and zone and zone.is_valid))
         # A repair can land on another number that passes its checks too: the model's reading decides then.
-        if trusted and model_value and not _same(model_value, mrz_value) and _is_repaired(zone, CHECKED_BY.get(name)):
+        repaired = zone is not None and _is_repaired(zone, CHECKED_BY.get(name))
+        if trusted and model_value and not _same(model_value, mrz_value) and repaired:
             trusted, is_valid = False, None
         if trusted:
             value, source = mrz_value, FieldSource.MRZ
@@ -387,10 +395,14 @@ def merge_fields(page: PageReading) -> tuple[dict[str, str], dict[str, DocumentF
             value, source, other, covering, is_valid = printed[name], FieldSource.OCR, None, [], None
         else:
             continue
+        if not value:
+            continue
         if source != FieldSource.MRZ:
             covering, is_valid = ([], None) if other is None else (covering, is_valid if is_valid is False else None)
         values[name] = value
-        fields[name] = DocumentField(value=value, source=source, checks=covering, is_valid=is_valid, other_value=other)
+        fields[DocumentFieldName(name)] = DocumentField(
+            value=value, source=source, checks=covering, is_valid=is_valid, other_value=other
+        )
     return values, fields
 
 
@@ -413,7 +425,7 @@ def build_document(page: PageReading, *, dataset_id: str, sha256: str, model: st
             details[f"{name}_partial"] = values[name]
     sex = values.get("sex")
     return IdentityDocumentCreate(
-        dataset_id=dataset_id,
+        dataset_ids=[dataset_id],
         sha256=sha256,
         page_number=page.page_number,
         document_type=document_type,
@@ -556,15 +568,14 @@ async def read_identity_documents(
                 break
             await enrichments.mark_processing([item.enrichment.id for item in batch])
             await session.commit()
-            stored_texts = dict(
-                (
-                    await session.execute(
-                        select(ExtractedTextTable.file_id, ExtractedTextTable.content).where(
-                            ExtractedTextTable.file_id.in_([item.resource["id"] for item in batch])
-                        )
-                    )
-                ).all()
-            )
+            stored_texts = {
+                file_id: content
+                for file_id, content in await session.execute(
+                    select(FileTable.id, ExtractedTextTable.content)
+                    .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
+                    .where(FileTable.id.in_([item.resource["id"] for item in batch]))
+                )
+            }
             labelled = set(
                 (
                     await session.execute(
@@ -576,9 +587,15 @@ async def read_identity_documents(
                     )
                 ).scalars()
             )
+            # an image another copy already read is not read again: its stored documents stand
+            already_read = await images_done(
+                session,
+                sha256s={item.resource["sha256"] for item in batch},
+                enrichment_type=EnrichmentType.IDENTITY_DOCUMENT,
+            )
             for item in batch:
                 sha = item.resource["sha256"]
-                if sha not in cache:
+                if sha not in cache and sha not in already_read:
                     cache[sha] = asyncio.create_task(
                         read_file(
                             item.resource,
@@ -595,6 +612,11 @@ async def read_identity_documents(
             for item in batch:
                 resource = item.resource
                 try:
+                    if resource["sha256"] in already_read and resource["sha256"] not in cache:
+                        counts.documents += len(await documents.list_for_image(resource["sha256"]))
+                        completed.append(item.enrichment.id)
+                        counts.read += 1
+                        continue
                     reading = await cache[resource["sha256"]]
                     if not reading.documents and reading.errors:
                         raise RuntimeError(f"model reading failed: {'; '.join(reading.errors)}")
@@ -607,7 +629,7 @@ async def read_identity_documents(
                             logger.info(f"Document on {resource['id']} was corrected or rejected by an analyst; kept")
                             continue
                         counts.documents += 1
-                        counts.selectors += await recorder.record(stored, file_id=resource["id"])
+                        counts.selectors += await recorder.record(stored)
                         counts.specimens += stored.is_specimen
                     completed.append(item.enrichment.id)
                     counts.read += 1
@@ -637,9 +659,9 @@ async def find_missing_portraits(session: "AsyncSession", *, model: "AsyncInsigh
     rows = await session.execute(
         text(
             """SELECT DISTINCT ON (d.sha256) d.sha256, f.uri FROM identity_document d
-               JOIN file f ON f.sha256 = d.sha256 AND f.dataset_id = d.dataset_id
+               JOIN file f ON f.sha256 = d.sha256 AND f.dataset_id = :dataset_id
                JOIN image i ON i.id = d.sha256
-               WHERE d.dataset_id = :dataset_id AND d.page_number = 1 AND d.date_rejected IS NULL
+               WHERE d.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND d.page_number = 1 AND d.date_rejected IS NULL
                  AND f.filetype IN :images
                  AND NOT EXISTS (SELECT 1 FROM face x WHERE x.image_id = d.sha256 AND x.date_rejected IS NULL)"""
         ).bindparams(bindparam("images", expanding=True)),

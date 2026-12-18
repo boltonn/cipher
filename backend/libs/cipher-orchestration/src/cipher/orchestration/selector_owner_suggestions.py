@@ -49,7 +49,7 @@ _SAME_EMAIL_SQL = text(
     """
     SELECT DISTINCT a.entity_id, b.entity_id
     FROM mention a JOIN mention b ON b.mentioned_id = a.mentioned_id AND b.entity_id <> a.entity_id
-    WHERE a.dataset_id = :dataset_id AND a.entity_id = ANY(:candidates)
+    WHERE a.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND a.entity_id = ANY(:candidates)
       AND a.field_path LIKE 'header.%' AND b.field_path LIKE 'header.%'
       AND a.selector_type = :email AND b.selector_type = :email
     """
@@ -59,7 +59,7 @@ _SAME_EMAIL_SQL = text(
 _HEADER_NAMES_SQL = text(
     """
     SELECT DISTINCT entity_id, context FROM mention
-    WHERE dataset_id = :dataset_id AND entity_id = ANY(:candidates)
+    WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND entity_id = ANY(:candidates)
       AND selector_type = :email AND field_path LIKE 'header.%' AND context IS NOT NULL
     """
 )
@@ -145,13 +145,10 @@ async def propose_selector_owners(
         for contact in known:
             who_knows[contact].add(person_id)
 
-    names = dict(
-        (
-            await session.execute(
-                select(EntityTable.id, EntityTable.display_name).where(any_of(EntityTable.id, contacts))
-            )
-        ).all()
+    rows = await session.execute(
+        select(EntityTable.id, EntityTable.display_name).where(any_of(EntityTable.id, contacts))
     )
+    names = {entity_id: display_name for entity_id, display_name in rows.all()}
     unowned = [s for s in contacts if s not in owners_of and "@" in names.get(s, "") and not is_role_address(names[s])]
 
     unowned = [s for s in unowned if len({as_actor(c) for c in contacts[s]}) >= MIN_CONTACTS]
@@ -191,14 +188,14 @@ async def propose_selector_owners(
     for selector_id in unowned:
         mine = {as_actor(c) for c in contacts[selector_id]}
         excluded = mine | same_email[selector_id]
-        weights: Counter[str] = Counter()
+        weights: defaultdict[str, float] = defaultdict(float)
         counts: Counter[str] = Counter()
         for contact in mine:
             for p in who_knows.get(contact, ()):
                 if p not in excluded:
                     weights[p] += rarity(contact)
                     counts[p] += 1
-        ranked = weights.most_common(2)
+        ranked = sorted(weights.items(), key=lambda item: item[1], reverse=True)[:2]
         if not ranked:
             continue
         person_id, score = ranked[0]

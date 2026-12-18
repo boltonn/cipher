@@ -10,6 +10,7 @@ from its `source`, so an edge two producers found shows both.
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.postgres.repositories.mention import first_copy_sql, source_sql
 from cipher.schemas.graph.entity_relationship import (
     PaginatedRelationshipEvidence,
     RelationshipCandidateMethod,
@@ -30,8 +31,10 @@ _STORED_EDGE = (
     " AND r.relationship_type = :type"
 )
 
-_EXTRACTED = """
-SELECT 'EXTRACTED' AS kind, mr.file_id, NULL::timestamptz AS date_observed, mr.context AS snippet,
+# A text span is shown through its text's earliest copy the reader can see (row-level security filters `file`).
+_EXTRACTED = f"""
+SELECT 'EXTRACTED' AS kind, coalesce(mr.file_id, {first_copy_sql("mr.text_id")}) AS file_id,
+       NULL::timestamptz AS date_observed, mr.context AS snippet,
        mr.extractor AS detail, least(s.start_offset, d.start_offset) AS focus_offset, mr.reviewed_by AS reviewer_id
 FROM mention_relationship mr
 JOIN mention s ON s.id = mr.src_mention_id
@@ -56,13 +59,17 @@ FROM sent JOIN received USING (file_id)
 GROUP BY sent.file_id)
 """
 
-_SAME_FIELD = """
-SELECT 'SAME_FIELD' AS kind, n.file_id, NULL::timestamptz AS date_observed, NULL AS snippet,
-       min(n.field_path) AS detail, min(n.start_offset) AS focus_offset, NULL AS reviewer_id
-FROM mention n
-JOIN mention a ON a.file_id = n.file_id AND a.field_path = n.field_path
-WHERE n.entity_id = ANY(:src) AND n.entity_attribute = 'name' AND a.entity_id = ANY(:dst)
-GROUP BY n.file_id
+_SAME_FIELD = f"""
+SELECT 'SAME_FIELD' AS kind, {first_copy_sql("source")} AS file_id, NULL::timestamptz AS date_observed,
+       NULL AS snippet, detail, focus_offset, NULL AS reviewer_id
+FROM (
+    SELECT {source_sql("n")} AS source, min(n.field_path) AS detail, min(n.start_offset) AS focus_offset
+    FROM mention n
+    JOIN mention a ON a.mentioned_id = n.mentioned_id AND a.file_id IS NOT DISTINCT FROM n.file_id
+        AND a.field_path = n.field_path
+    WHERE n.entity_id = ANY(:src) AND n.entity_attribute = 'name' AND a.entity_id = ANY(:dst)
+    GROUP BY 1
+) same_field
 """
 
 _TABLE = f"""
@@ -85,8 +92,8 @@ LEFT JOIN image i ON i.id = photo->>'image_id'
 WHERE {_STORED_EDGE}
 """
 
-_SUGGESTION = """
-SELECT 'SUGGESTION' AS kind, m.file_id, c.reviewed_at AS date_observed, c.explanation->>'reason' AS snippet,
+_SUGGESTION = f"""
+SELECT 'SUGGESTION' AS kind, {first_copy_sql(source_sql())} AS file_id, c.reviewed_at AS date_observed, c.explanation->>'reason' AS snippet,
        c.method AS detail, m.start_offset AS focus_offset, c.reviewed_by AS reviewer_id
 FROM entity_relationship_candidate c
 LEFT JOIN mention m ON m.id = c.evidence_mention_id
@@ -103,15 +110,11 @@ WHERE {_STORED_EDGE} AND (r.reviewed_by IS NOT NULL OR r.source = 'MANUAL')
 """
 
 _PAGE = """
-SELECT ev.kind, ev.file_id, coalesce(t.title, f.filename) AS title,
-       coalesce(ev.date_observed, t.date_sent) AS date_observed, ev.snippet, ev.detail, ev.focus_offset,
-       u.name AS reviewer_name
+SELECT ev.kind, ev.file_id, coalesce(f.metadata->>'title', f.filename) AS title,
+       coalesce(ev.date_observed, (f.metadata->>'date_sent')::timestamptz) AS date_observed, ev.snippet, ev.detail,
+       ev.focus_offset, u.name AS reviewer_name
 FROM evidence ev
 LEFT JOIN file f ON f.id = ev.file_id
-LEFT JOIN LATERAL (
-    SELECT x.metadata->>'title' AS title, (x.metadata->>'date_sent')::timestamptz AS date_sent
-    FROM extracted_text x WHERE x.file_id = ev.file_id LIMIT 1
-) t ON true
 LEFT JOIN "user" u ON u.id = ev.reviewer_id
 ORDER BY 4 DESC NULLS LAST, ev.kind, ev.file_id
 OFFSET :offset LIMIT :limit

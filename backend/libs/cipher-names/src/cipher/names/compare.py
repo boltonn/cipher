@@ -12,7 +12,7 @@ from enum import IntEnum
 from cipher.names.culture import Culture
 from cipher.names.nicknames import share_nickname_root
 from cipher.names.normalize import fold
-from cipher.names.parse import GENERATIONAL_SUFFIXES, ParsedName, parse_name
+from cipher.names.parse import GENERATIONAL_SUFFIXES, ParsedName, parse_name, strip_qualifiers
 from cipher.names.phonetic import phonetic_token
 from cipher.names.translit import to_latin
 
@@ -56,6 +56,9 @@ def _given_agreement(a: ParsedName, b: ParsedName) -> str:
         return "nickname"
     if phonetic_token(la) and phonetic_token(la) == phonetic_token(lb):
         return "phonetic"
+    short, whole = sorted((la, lb), key=len)
+    if len(short) >= 3 and whole.startswith(short):
+        return "prefix"
     return "differ"
 
 
@@ -88,7 +91,7 @@ def _patronymic_agreement(a: ParsedName, b: ParsedName) -> str:
     return "exact" if _lat(a.patronymic) == _lat(b.patronymic) else "differ"
 
 
-_GIVEN_RANK = {"exact": 4, "nickname": 3, "initial": 3, "phonetic": 2, "differ": 0, "unknown": 1}
+_GIVEN_RANK = {"exact": 4, "nickname": 3, "initial": 3, "phonetic": 2, "prefix": 2, "differ": 0, "unknown": 1}
 _MALE_TITLES = frozenset({"mr", "herr", "sir"})
 _FEMALE_TITLES = frozenset({"mrs", "ms", "miss", "mme", "mlle", "madam", "madame", "frau", "sra", "srta"})
 _PERSON_TITLES = _MALE_TITLES | _FEMALE_TITLES | frozenset({"dr", "prof", "professor"})
@@ -162,14 +165,45 @@ def compare_names(
     if fold(a) == fold(b) and fold(a):
         return NameComparison(Level.EXACT, {"whole": "folded-exact"}, "identical after folding")
 
+    result = _compare(a, b, culture=culture, region_hint=region_hint, language=language, surname_words=surname_words)
+    if result.level != Level.CONFLICT:
+        return result
+    for x, y in ((a, b), (b, a)):
+        if swapped := _surname_first(x):
+            other = _compare(
+                swapped, y, culture=culture, region_hint=region_hint, language=language, surname_words=surname_words
+            )
+            if other.level >= Level.STRONG:
+                return NameComparison(
+                    Level.STRONG, {**other.components, "order": "swapped"}, "same name, surname written first"
+                )
+    return result
+
+
+def _surname_first(raw: str) -> str | None:
+    """`Taylor James` read as directories list it, `Taylor, James`; None unless it is two words without a comma."""
+    words = strip_qualifiers(raw).split()
+    if "," in raw or len(words) != 2:
+        return None
+    return f"{words[0]}, {words[1]}"
+
+
+def _compare(
+    a: str,
+    b: str,
+    *,
+    culture: Culture | None,
+    region_hint: str | None,
+    language: str | None,
+    surname_words: frozenset[str],
+) -> NameComparison:
     pa = _lone_word_as_surname(
         parse_name(a, culture=culture, region_hint=region_hint, language=language), surname_words
     )
     pb = _lone_word_as_surname(
         parse_name(b, culture=culture, region_hint=region_hint, language=language), surname_words
     )
-    base = _compare_parsed(a, b, pa, pb)
-    return _apply_details(base, pa, pb)
+    return _apply_details(_compare_parsed(a, b, pa, pb), pa, pb)
 
 
 def _apply_details(base: NameComparison, pa: ParsedName, pb: ParsedName) -> NameComparison:
@@ -241,6 +275,8 @@ def _compare_parsed(a: str, b: str, pa: ParsedName, pb: ParsedName) -> NameCompa
             return NameComparison(Level.STRONG, components, f"surname {surname}, given {given}")
         if given == "phonetic":
             return NameComparison(Level.MODERATE, components, f"surname {surname}, given phonetic")
+        if given == "prefix":
+            return NameComparison(Level.MODERATE, components, f"surname {surname}, one given name starts the other")
         if given == "unknown":
             return NameComparison(Level.MODERATE, components, f"surname {surname}, given not comparable")
         return NameComparison(Level.MODERATE, components, f"surname {surname}, given differs (same family?)")

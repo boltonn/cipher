@@ -76,8 +76,8 @@ async def _content(session, *, copies: int, read: int) -> tuple[str, str, list[s
         if number < read:
             await session.execute(
                 text(
-                    """INSERT INTO identity_document (id, dataset_id, sha256, document_type)
-                       VALUES (:id, :dataset_id, :sha256, 'passport')"""
+                    """INSERT INTO identity_document (id, dataset_ids, sha256, document_type)
+                       VALUES (:id, ARRAY[cast(:dataset_id AS text)], :sha256, 'passport')"""
                 ),
                 {"id": str(uuid4()), "dataset_id": dataset_id, "sha256": sha256},
             )

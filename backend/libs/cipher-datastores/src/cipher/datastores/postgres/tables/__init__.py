@@ -28,6 +28,7 @@ from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
 from cipher.datastores.postgres.tables.entity_evidence import EntityEvidenceTable
+from cipher.datastores.postgres.tables.entity_graph_metric import EntityGraphMetricTable
 from cipher.datastores.postgres.tables.name_group import NameGroupTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import (
@@ -69,6 +70,7 @@ __all__ = [
     "SelectorTable",
     "MentionTable",
     "EntityEvidenceTable",
+    "EntityGraphMetricTable",
     "NameGroupTable",
     "MentionRelationshipTable",
     "EntityRelationshipTable",

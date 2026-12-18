@@ -17,9 +17,8 @@ from datetime import datetime
 from typing import Any
 
 from pydantic import Field, computed_field, model_validator
-from pydantic.alias_generators import to_snake
 
-from cipher.schemas._base.base import BaseModel, StrEnum
+from cipher.schemas._base.base import BaseModel, StrEnum, to_snake
 from cipher.schemas._base.common import PageParams, PaginatedResponse
 from cipher.schemas.graph.ontology import EntityType, SelectorSubtype, SelectorType
 
@@ -31,6 +30,9 @@ class MentionedType(StrEnum):
     IMAGE = "image"
     STRUCTURED_FIELD = "structured_field"
 
+
+MAX_COPIES = 20
+"""Most copies of a text a mention or citation lists (a trivial body can be held by thousands of files)."""
 
 MANUAL_EXTRACTOR = "manual"
 """`extractor` of a mention an analyst drew or relabelled -- the gold labels."""
@@ -83,11 +85,16 @@ class MentionSortField(StrEnum):
 class MentionBase(BaseModel):
     """Base mention schema."""
 
-    dataset_id: str = Field(description="Dataset this belongs to")
+    dataset_ids: list[str] = Field(
+        default_factory=list,
+        description="Datasets holding the record it was found in: the text's (a text span) or its file's",
+    )
     entity_id: str | None = Field(default=None, description="Resolved entity; null while unresolved")
     mentioned_type: MentionedType
-    mentioned_id: str = Field(description="id of the extracted_text / image / contact / device row")
-    file_id: str | None = Field(default=None, description="Denormalized owning file, when applicable")
+    mentioned_id: str = Field(description="The text id of a text span; else the image / contact / file record")
+    file_id: str | None = Field(
+        default=None, description="The copy, for a copy-level mention (email header, contact); None for a text span"
+    )
 
     surface_text: str = Field(description="The literal text of the mention span")
     entity_type: EntityType | None = Field(default=None, description="Predicted entity type")
@@ -185,6 +192,11 @@ class Mention(MentionBase):
     """Mention model for API responses."""
 
     id: str = Field(description="Unique identifier")
+    copy_file_ids: list[str] = Field(
+        default_factory=list,
+        description="Files to show it in, earliest first: `file_id`, or for a text span the copies of its text "
+        f"the reader can see (at most {MAX_COPIES})",
+    )
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 

@@ -24,9 +24,11 @@ duplicating (or discarding Review decisions).
 """
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from sqlalchemy.exc import SQLAlchemyError
 from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import (
@@ -37,6 +39,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresMentionRepository,
 )
 from cipher.datastores.postgres.utils import normalize_name
+from cipher.orchestration.content_keys import texts_done
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import (
     RELAYED_SUFFIX,
@@ -45,14 +48,15 @@ from cipher.schemas.content.email import (
     display_name_without_address,
     split_relayed_name,
 )
+from cipher.schemas.content.extraction import ExtractedText
 from cipher.schemas.content.text_correction import correction_filter
 from cipher.schemas.graph.location import LocationCreate
 from cipher.schemas.graph.mention import MentionCreate, MentionedType
 from cipher.schemas.graph.ontology import EntityType, LocationSource, SelectorType
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
-    TEXT_NATIVE_GROUPS,
     EnrichableType,
+    EnrichmentBatchItem,
     EnrichmentType,
 )
 
@@ -95,7 +99,7 @@ async def _resolve_selector(
     """Resolve a selector via a per-run cache.
 
     A value recurring across thousands of files (quoted reply chains) is looked
-    up once, not once per file.
+    up once, not once per file. A new selector joins the batch's one commit instead of committing on its own.
     """
     key = (dataset_id, selector_type, normalized_value)
     hit = cache.get(key)
@@ -110,70 +114,176 @@ async def _resolve_selector(
         region_hint=region_hint,
         display_name=normalized_value,
         attributes=attributes,
+        commit=False,
     )
     cache[key] = entity.id
     return entity.id
 
 
-async def _extract_file_selectors(
-    session: "AsyncSession",
+@dataclass
+class _Repos:
+    """The repositories one run uses, all on its session."""
+
+    session: "AsyncSession"
+    texts: PostgresExtractedTextRepository
+    entities: PostgresEntityRepository
+    mentions: PostgresMentionRepository
+    locations: PostgresLocationRepository
+    enrichments: PostgresEnrichmentRepository
+
+    @classmethod
+    def on(cls, session: "AsyncSession") -> "_Repos":
+        return cls(
+            session=session,
+            texts=PostgresExtractedTextRepository(session=session),
+            entities=PostgresEntityRepository(session=session),
+            mentions=PostgresMentionRepository(session=session),
+            locations=PostgresLocationRepository(session=session),
+            enrichments=PostgresEnrichmentRepository(session=session),
+        )
+
+
+async def _file_mentions(
     file_resource: dict,
-    extracted_text_repo: PostgresExtractedTextRepository,
-    entity_repo: PostgresEntityRepository,
+    *,
+    extracted: ExtractedText,
+    repos: _Repos,
+    has_header_mentions: bool,
+    existing_offsets: set[tuple[str | None, int]],
     selector_cache: dict[tuple, str],
-) -> int:
-    """Run both selector passes over one file. Returns the number of mentions written."""
+    processed: set[str],
+) -> list[MentionCreate]:
+    """Both selector passes over one file: the mentions to write (the copy's map points are written here).
+
+    The header pass is per copy (its own headers); the body pass runs once per text (`processed`: texts a copy
+    already did), apart from the copy's map points, which belong to the copy's dataset.
+    """
     file_id = file_resource["id"]
     dataset_id = file_resource["dataset_id"]
-
-    extracted = await extracted_text_repo.get_by_file_id(file_id)
-    if extracted is None:
-        return 0
-
-    mention_repo = PostgresMentionRepository(session=session)
-    location_repo = PostgresLocationRepository(session=session)
-    written = 0
-    has_header_mentions = await mention_repo.has_extractor_mentions(
-        mentioned_id=extracted.id, extractor=_HEADER_EXTRACTOR
-    )
+    mentions: list[MentionCreate] = []
     if isinstance(extracted.metadata, EmailMetadata) and not has_header_mentions:
-        written += await _extract_email_selectors(
+        mentions += await _extract_email_selectors(
             dataset_id=dataset_id,
             file_id=file_id,
             extracted=extracted,
-            entity_repo=entity_repo,
-            mention_repo=mention_repo,
+            entity_repo=repos.entities,
             selector_cache=selector_cache,
         )
-    existing_offsets = await mention_repo.extractor_offsets(mentioned_id=extracted.id, extractor=_TEXT_EXTRACTOR)
+    if extracted.id in processed:
+        await _extract_text_coordinates(
+            dataset_id=dataset_id,
+            file_id=file_id,
+            extracted=extracted,
+            location_repo=repos.locations,
+            write_mentions=False,
+        )
+        return mentions
+    processed.add(extracted.id)
     keep = (
         correction_filter(
             corrected_ranges=extracted.corrected_ranges or [],
-            taken=await mention_repo.text_spans(mentioned_id=extracted.id),
+            taken=await repos.mentions.text_spans(mentioned_id=extracted.id),
         )
         if extracted.is_content_corrected
         else None
     )
-    written += await _extract_text_selectors(
+    mentions += await _extract_text_selectors(
         dataset_id=dataset_id,
-        file_id=file_id,
         extracted=extracted,
-        entity_repo=entity_repo,
-        mention_repo=mention_repo,
+        entity_repo=repos.entities,
         selector_cache=selector_cache,
         skip_offsets=existing_offsets,
         keep=keep,
     )
-    if not existing_offsets or keep is not None:
-        written += await _extract_text_coordinates(
-            dataset_id=dataset_id,
-            file_id=file_id,
-            extracted=extracted,
-            mention_repo=mention_repo,
-            location_repo=location_repo,
-            keep=keep,
-        )
-    return written
+    mentions += await _extract_text_coordinates(
+        dataset_id=dataset_id,
+        file_id=file_id,
+        extracted=extracted,
+        location_repo=repos.locations,
+        keep=keep,
+        write_mentions=not existing_offsets or keep is not None,
+    )
+    return mentions
+
+
+async def _extract_batch(
+    items: list[EnrichmentBatchItem],
+    *,
+    repos: _Repos,
+    selector_cache: dict[tuple, str],
+    processed: set[str],
+) -> tuple[int, int, int]:
+    """Extract and record one batch in one commit: one read of each kind, one mention insert.
+
+    Returns `(completed, failed, mentions written)`. A file whose passes raise fails alone; a database
+    error propagates, for the caller to roll the batch back.
+    """
+    texts = await repos.texts.get_by_file_ids([item.resource["id"] for item in items])
+    has_header_mentions = await repos.mentions.with_extractor_mentions(
+        mentioned_type=MentionedType.STRUCTURED_FIELD,
+        mentioned_ids=[file_id for file_id, text in texts.items() if isinstance(text.metadata, EmailMetadata)],
+        extractor=_HEADER_EXTRACTOR,
+    )
+    existing_offsets = await repos.mentions.extractor_offsets(
+        mentioned_type=MentionedType.EXTRACTED_TEXT,
+        mentioned_ids=sorted({text.id for text in texts.values()} - processed),
+        extractor=_TEXT_EXTRACTOR,
+    )
+    mentions: list[MentionCreate] = []
+    completed: list[str] = []
+    failed: dict[str, str | BaseException] = {}
+    for item in items:
+        file_id = item.resource["id"]
+        try:
+            if (extracted := texts.get(file_id)) is not None:
+                mentions += await _file_mentions(
+                    item.resource,
+                    extracted=extracted,
+                    repos=repos,
+                    has_header_mentions=file_id in has_header_mentions,
+                    existing_offsets=existing_offsets.get(extracted.id, set()),
+                    selector_cache=selector_cache,
+                    processed=processed,
+                )
+            completed.append(item.enrichment.id)
+        except SQLAlchemyError:
+            raise
+        except Exception as e:
+            logger.error(f"Selector extraction failed for file {file_id}: {e}")
+            failed[item.enrichment.id] = e
+    written = await repos.mentions.add_mentions_batch(mentions, commit=False)
+    if completed:
+        await repos.enrichments.mark_completed_batch(completed)
+    await repos.enrichments.mark_failed(failed)
+    await repos.session.commit()
+    return len(completed), len(failed), written
+
+
+async def _extract_or_split(
+    items: list[EnrichmentBatchItem],
+    *,
+    repos: _Repos,
+    selector_cache: dict[tuple, str],
+    processed: set[str],
+) -> tuple[int, int, int]:
+    """`_extract_batch`, redone file by file after a database error so one bad file fails alone."""
+    before = set(processed)
+    try:
+        return await _extract_batch(items, repos=repos, selector_cache=selector_cache, processed=processed)
+    except SQLAlchemyError as e:
+        await repos.session.rollback()
+        selector_cache.clear()  # the rollback dropped uncommitted selectors the cache points at
+        processed.intersection_update(before)
+        if len(items) == 1:
+            logger.error(f"Selector extraction failed for file {items[0].resource['id']}: {e}")
+            await repos.enrichments.mark_failed({items[0].enrichment.id: e})
+            await repos.session.commit()
+            return 0, 1, 0
+        totals = [
+            await _extract_or_split([item], repos=repos, selector_cache=selector_cache, processed=processed)
+            for item in items
+        ]
+        return sum(t[0] for t in totals), sum(t[1] for t in totals), sum(t[2] for t in totals)
 
 
 async def _extract_email_selectors(
@@ -182,10 +292,9 @@ async def _extract_email_selectors(
     file_id: str,
     extracted,
     entity_repo: PostgresEntityRepository,
-    mention_repo: PostgresMentionRepository,
     selector_cache: dict[tuple, str],
-) -> int:
-    """Turn one email's header participants into selector entities + mentions."""
+) -> list[MentionCreate]:
+    """Turn one email's header participants into selector entities + copy-level mentions (`mentioned_id` = the file)."""
     from pyselectors.normalize import normalize_email
 
     mentions: list[MentionCreate] = []
@@ -210,10 +319,10 @@ async def _extract_email_selectors(
 
         mentions.append(
             MentionCreate(
-                dataset_id=dataset_id,
+                dataset_ids=[dataset_id],
                 entity_id=selector_entity_id,
                 mentioned_type=MentionedType.STRUCTURED_FIELD,
-                mentioned_id=extracted.id,
+                mentioned_id=file_id,
                 file_id=file_id,
                 surface_text=f"{participant.name.strip()} <{participant.value}>"
                 if participant.name and participant.name.strip()
@@ -248,10 +357,10 @@ async def _extract_email_selectors(
                 continue
             mentions.append(
                 MentionCreate(
-                    dataset_id=dataset_id,
+                    dataset_ids=[dataset_id],
                     entity_id=None,
                     mentioned_type=MentionedType.STRUCTURED_FIELD,
-                    mentioned_id=extracted.id,
+                    mentioned_id=file_id,
                     file_id=file_id,
                     surface_text=name,
                     entity_type=None,
@@ -264,7 +373,7 @@ async def _extract_email_selectors(
                 )
             )
 
-    return await mention_repo.add_mentions_batch(mentions)
+    return mentions
 
 
 def _context_snippet(content: str, start: int, end: int) -> str:
@@ -275,15 +384,14 @@ def _context_snippet(content: str, start: int, end: int) -> str:
 
 
 def _span_to_mention(
-    span, *, dataset_id: str, file_id: str, extracted_id: str, content: str, entity_id: str | None = None
+    span, *, dataset_ids: list[str], extracted_id: str, content: str, entity_id: str | None = None
 ) -> MentionCreate:
-    """Map one `SelectorSpan` to a resolved selector mention (pure; no DB)."""
+    """Map one `SelectorSpan` to a resolved selector mention in a text (pure; no DB)."""
     return MentionCreate(
-        dataset_id=dataset_id,
+        dataset_ids=dataset_ids,
         entity_id=entity_id,
         mentioned_type=MentionedType.EXTRACTED_TEXT,
         mentioned_id=extracted_id,
-        file_id=file_id,
         surface_text=span.raw_value,
         entity_type=EntityType.SELECTOR,
         entity_attribute="value",
@@ -301,15 +409,13 @@ def _span_to_mention(
 async def _extract_text_selectors(
     *,
     dataset_id: str,
-    file_id: str,
     extracted,
     entity_repo: PostgresEntityRepository,
-    mention_repo: PostgresMentionRepository,
     selector_cache: dict[tuple, str],
     types: set[SelectorType] | None = None,
     skip_offsets: set[tuple[str | None, int]] | None = None,
     keep: Callable[[int, int], bool] | None = None,
-) -> int:
+) -> list[MentionCreate]:
     """Run `pyselectors.extract_selectors` over `ExtractedText.content` (only ``types``, when given).
 
     Spans whose ``(selector_type, start_offset)`` is in ``skip_offsets`` (already written
@@ -327,12 +433,12 @@ async def _extract_text_selectors(
 
     content = extracted.content or ""
     if not content.strip():
-        return 0
+        return []
 
     language = extracted.metadata.detected_language if isinstance(extracted.metadata, DocumentMetadata) else None
     spans = await asyncio.to_thread(extract_selectors, content, language=language, types=types)
     if not spans:
-        return 0
+        return []
 
     mentions: list[MentionCreate] = []
     seen = set(skip_offsets or ())
@@ -355,15 +461,14 @@ async def _extract_text_selectors(
         mentions.append(
             _span_to_mention(
                 span,
-                dataset_id=dataset_id,
-                file_id=file_id,
+                dataset_ids=extracted.dataset_ids,
                 extracted_id=extracted.id,
                 content=content,
                 entity_id=selector_entity_id,
             )
         )
 
-    return await mention_repo.add_mentions_batch(mentions)
+    return mentions
 
 
 async def _extract_text_coordinates(
@@ -371,16 +476,17 @@ async def _extract_text_coordinates(
     dataset_id: str,
     file_id: str,
     extracted,
-    mention_repo: PostgresMentionRepository,
     location_repo: PostgresLocationRepository,
     keep: Callable[[int, int], bool] | None = None,
-) -> int:
+    write_mentions: bool = True,
+) -> list[MentionCreate]:
     """Pull lat/long out of `ExtractedText.content` -> `location` points + LOCATION mentions.
 
     Coordinates are an NER-style output: each one becomes an *unresolved*
     `LOCATION` mention (`entity_attribute="coordinate"`, shows on the file text
     view, searchable) plus a `location` row (`source="coordinate_mention"`) so the
-    point lands on the map. Re-run safe: the file's `coordinate_mention` points are
+    point lands on the map. Points are per copy (the copy's dataset); the mentions are the text's, written
+    only when ``write_mentions`` (the text's first pass). Re-run safe: the file's `coordinate_mention` points are
     replaced wholesale. On a corrected text (``keep``) the points are replaced even when
     none are left, and mentions are only added where ``keep`` allows.
     """
@@ -390,12 +496,12 @@ async def _extract_text_coordinates(
 
     content = extracted.content or ""
     if not content.strip():
-        return 0
+        return []
 
     language = extracted.metadata.detected_language if isinstance(extracted.metadata, DocumentMetadata) else None
     coords = await asyncio.to_thread(extract_coordinates, content, language=language)
     if not coords and keep is None:
-        return 0  # skip the per-file DELETE when there is nothing to write
+        return []  # skip the per-file DELETE when there is nothing to write
 
     await location_repo.replace_file_locations(
         file_id=file_id,
@@ -414,13 +520,14 @@ async def _extract_text_coordinates(
         ],
     )
 
-    mentions = [
+    if not write_mentions:
+        return []
+    return [
         MentionCreate(
-            dataset_id=dataset_id,
+            dataset_ids=extracted.dataset_ids,
             entity_id=None,
             mentioned_type=MentionedType.EXTRACTED_TEXT,
             mentioned_id=extracted.id,
-            file_id=file_id,
             surface_text=c.raw_value,
             entity_type=EntityType.LOCATION,
             entity_attribute="coordinate",
@@ -434,7 +541,6 @@ async def _extract_text_coordinates(
         for c in coords
         if keep is None or keep(c.start_offset, c.end_offset)
     ]
-    return await mention_repo.add_mentions_batch(mentions)
 
 
 async def queue_selector_extraction_enrichments(
@@ -446,11 +552,7 @@ async def queue_selector_extraction_enrichments(
     enrichment_repo = PostgresEnrichmentRepository(session=session)
     count = 0
     for group in filetype_groups:
-        queue = (
-            enrichment_repo.queue_enrichments_by_filter
-            if group in TEXT_NATIVE_GROUPS
-            else enrichment_repo.queue_files_with_text
-        )
+        queue = enrichment_repo.queue_text_readers
         count += await queue(
             dataset_id=dataset_id, enrichment_type=EnrichmentType.SELECTOR_EXTRACTION, filetype_group=group
         )
@@ -487,59 +589,41 @@ async def extract_selectors_workflow(
         await session.commit()
         logger.info(f"Requeued {requeued} files for a selector rescan")
 
-    enrichment_repo = PostgresEnrichmentRepository(session=session)
-    extracted_text_repo = PostgresExtractedTextRepository(session=session)
-    entity_repo = PostgresEntityRepository(session=session)
-
-    total = await enrichment_repo.count_pending(
+    repos = _Repos.on(session)
+    total = await repos.enrichments.count_pending(
         enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
         enrichable_type=EnrichableType.FILE,
         dataset_id=dataset_id,
     )
     count = failed_count = mention_count = 0
     selector_cache: dict[tuple, str] = {}
+    processed: set[str] = set()  # texts whose body a copy already scanned
 
     with tqdm(total=total, desc="Extracting selectors", unit=" file") as pbar:
-        while True:
-            batch = await enrichment_repo.get_pending_batch(
-                enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
-                enrichable_type=EnrichableType.FILE,
-                batch_size=batch_size,
-                dataset_id=dataset_id,
+        while batch := await repos.enrichments.get_pending_batch(
+            enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
+            enrichable_type=EnrichableType.FILE,
+            batch_size=batch_size,
+            dataset_id=dataset_id,
+        ):
+            await repos.enrichments.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
+            await session.commit()
+            if not rescan:
+                text_ids = await repos.texts.get_text_ids([item.resource["id"] for item in batch])
+                processed |= await texts_done(
+                    session,
+                    text_ids=set(text_ids.values()) - processed,
+                    enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
+                )
+
+            completed, failed, written = await _extract_or_split(
+                batch, repos=repos, selector_cache=selector_cache, processed=processed
             )
-            if not batch:
-                break
-
-            await enrichment_repo.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
-            await session.commit()
-
-            completed, failed = [], {}
-            for item in batch:
-                try:
-                    mention_count += await _extract_file_selectors(
-                        session=session,
-                        file_resource=item.resource,
-                        extracted_text_repo=extracted_text_repo,
-                        entity_repo=entity_repo,
-                        selector_cache=selector_cache,
-                    )
-                    completed.append(item.enrichment.id)
-                except Exception as e:
-                    logger.error(f"Selector extraction failed for file {item.resource['id']}: {e}")
-                    await session.rollback()
-                    # a rollback drops uncommitted entities the cache now points at
-                    selector_cache.clear()
-                    failed[item.enrichment.id] = e
-
-            if completed:
-                await enrichment_repo.mark_completed_batch(completed)
-            await enrichment_repo.mark_failed(failed)
-            await session.commit()
-
-            count += len(completed)
-            failed_count += len(failed)
+            count += completed
+            failed_count += failed
+            mention_count += written
             pbar.set_postfix(failed=failed_count, mentions=mention_count)
-            pbar.update(len(completed) + len(failed))
+            pbar.update(completed + failed)
 
     from cipher.orchestration.domain_links import link_domain_selectors
 

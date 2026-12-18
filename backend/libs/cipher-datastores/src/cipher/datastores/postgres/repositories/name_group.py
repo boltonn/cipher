@@ -2,11 +2,12 @@
 
 A trigger on `mention` marks touched names stale (`tables/changes.py`);
 `refresh_name_groups` recounts them. A recount races a concurrent mention write only through
-`date_marked`: a name marked after the recount started stays stale.
+`date_mentions_changed`: a name marked after the recount started stays stale.
 """
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from tqdm import tqdm
 
 from cipher.datastores.postgres.tables.name_group import NameGroupTable
 from cipher.schemas.graph.mention import HIDEABLE_SOURCE_TAGS
@@ -16,11 +17,16 @@ WITH k AS (
     SELECT * FROM unnest(CAST(:dataset_ids AS text[]), CAST(:names AS text[])) AS k(dataset_id, normalized_value)
 ),
 m AS (
-    SELECT m.id, m.dataset_id, m.normalized_value, m.surface_text, m.file_id, m.field_path, m.context, m.extractor,
-           NOT coalesce(f.source_tags ?| CAST(:hideable AS text[]), false) AS v
+    SELECT m.id, k.dataset_id, m.normalized_value, m.surface_text, coalesce(m.file_id, m.mentioned_id) AS file_id,
+           m.field_path, m.context, m.extractor,
+           -- visible: a copy in this dataset that carries no hideable source tag
+           EXISTS (
+               SELECT 1 FROM file f
+               WHERE (f.id = m.file_id OR (m.file_id IS NULL AND f.text_id = m.mentioned_id))
+                 AND f.dataset_id = k.dataset_id AND NOT coalesce(f.source_tags ?| CAST(:hideable AS text[]), false)
+           ) AS v
     FROM k
-    JOIN mention m ON m.dataset_id = k.dataset_id AND m.normalized_value = k.normalized_value
-    LEFT JOIN file f ON f.id = m.file_id
+    JOIN mention m ON m.normalized_value = k.normalized_value AND m.dataset_ids @> ARRAY[k.dataset_id]
     WHERE m.entity_id IS NULL AND m.entity_attribute = 'name'
 ),
 agg AS (
@@ -43,13 +49,13 @@ agg AS (
 gone AS (
     DELETE FROM name_group g USING k
     WHERE g.dataset_id = k.dataset_id AND g.normalized_value = k.normalized_value
-      AND g.date_marked < statement_timestamp()
+      AND g.date_mentions_changed < statement_timestamp()
       AND NOT EXISTS (SELECT 1 FROM agg a WHERE a.dataset_id = k.dataset_id AND a.normalized_value = k.normalized_value)
 )
 INSERT INTO name_group AS g (
     dataset_id, normalized_value, surface, mention_count, file_count, is_correspondent, sample_context, sample_surface,
     visible_surface, visible_mention_count, visible_file_count, visible_is_correspondent, visible_sample_context,
-    visible_sample_surface, extractors, is_stale, date_computed, date_marked
+    visible_sample_surface, extractors, is_stale, date_updated, date_mentions_changed
 )
 SELECT agg.*, false, now(), statement_timestamp() FROM agg
 ON CONFLICT (dataset_id, normalized_value) DO UPDATE SET
@@ -59,7 +65,7 @@ ON CONFLICT (dataset_id, normalized_value) DO UPDATE SET
     visible_mention_count = EXCLUDED.visible_mention_count, visible_file_count = EXCLUDED.visible_file_count,
     visible_is_correspondent = EXCLUDED.visible_is_correspondent,
     visible_sample_context = EXCLUDED.visible_sample_context, visible_sample_surface = EXCLUDED.visible_sample_surface,
-    extractors = EXCLUDED.extractors, is_stale = g.date_marked >= statement_timestamp(), date_computed = now()
+    extractors = EXCLUDED.extractors, is_stale = g.date_mentions_changed >= statement_timestamp(), date_updated = now()
 """
 
 
@@ -75,6 +81,7 @@ async def stale_name_count(session: AsyncSession, *, dataset_ids: list[str]) -> 
 async def refresh_name_groups(session: AsyncSession, *, dataset_ids: list[str], batch_size: int = 2000) -> int:
     """Recount every stale name in these datasets, committing per batch. Returns how many were recounted."""
     done = 0
+    bar = tqdm(total=await stale_name_count(session, dataset_ids=dataset_ids), desc="Recounting names", unit=" name")
     while True:
         keys = (
             await session.execute(
@@ -84,6 +91,7 @@ async def refresh_name_groups(session: AsyncSession, *, dataset_ids: list[str], 
             )
         ).all()
         if not keys:
+            bar.close()
             return done
         await session.execute(
             text(_RECOUNT_SQL),
@@ -95,5 +103,7 @@ async def refresh_name_groups(session: AsyncSession, *, dataset_ids: list[str], 
         )
         await session.commit()
         done += len(keys)
+        bar.update(len(keys))
         if len(keys) < batch_size:
+            bar.close()
             return done

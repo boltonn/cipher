@@ -8,6 +8,7 @@ from loguru import logger
 from sqlalchemy import any_, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.utils import affected_rows
 from cipher.schemas.ingestion.enrichment import EnrichmentType
@@ -194,7 +195,11 @@ class PostgresEnrichmentRunRepository:
         status: str = "completed",
         error_message: str | None = None,
     ) -> None:
-        """Stamp a run terminal: unit count, end time, and derived duration."""
+        """Stamp a run terminal: unit count, end time, and derived duration.
+
+        A completed run that processed anything also marks its dataset updated, so "recently updated"
+        lists follow processing, not only uploads.
+        """
         row = await self.session.get(EnrichmentRunTable, run_id)
         if row is None:
             logger.warning(f"finish_run: no enrichment_run {run_id}")
@@ -210,6 +215,10 @@ class PostgresEnrichmentRunRepository:
         row.error_message = error_message
         row.date_completed = now
         row.duration_seconds = (now - started).total_seconds() if started else None
+        if status == RunStatus.COMPLETED.value and row.unit_count and row.dataset_id:
+            await self.session.execute(
+                update(DatasetTable).where(DatasetTable.id == row.dataset_id).values(date_last_updated=now)
+            )
         await self.session.commit()
 
     async def get_rates(self, *, min_samples: int = 1) -> dict[tuple[EnrichmentType, RunDevice], RateStat]:

@@ -51,7 +51,7 @@ _ATTACH_RECORD_ATTRIBUTES = """
 UPDATE mention am SET entity_id = nm.entity_id
 FROM mention nm
 JOIN entity e ON e.id = nm.entity_id AND e.entity_type = 'PERSON'
-WHERE nm.dataset_id = :dataset_id AND am.dataset_id = :dataset_id
+WHERE nm.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND am.dataset_ids @> ARRAY[CAST(:dataset_id AS text)]
   AND nm.mentioned_type = 'STRUCTURED_FIELD' AND am.mentioned_type = 'STRUCTURED_FIELD'
   AND nm.entity_attribute = 'name' AND nm.entity_id IS NOT NULL
   AND am.mentioned_id = nm.mentioned_id AND am.field_path = nm.field_path
@@ -63,7 +63,7 @@ WHERE nm.dataset_id = :dataset_id AND am.dataset_id = :dataset_id
 _PERSON_CLAIMS = """
 SELECT m.entity_id, m.entity_attribute, array_agg(DISTINCT m.normalized_value) AS claimed
 FROM mention m JOIN entity e ON e.id = m.entity_id AND e.entity_type = 'PERSON'
-WHERE m.dataset_id = :dataset_id
+WHERE m.dataset_ids @> ARRAY[CAST(:dataset_id AS text)]
   AND m.entity_attribute IN ('date_of_birth', 'sex', 'place_of_birth', 'nationality')
   AND m.normalized_value IS NOT NULL
 GROUP BY m.entity_id, m.entity_attribute
@@ -231,7 +231,7 @@ async def merge_birth_date_twins(session: AsyncSession, dataset_id: str) -> int:
 
 async def _add_aliases(session: AsyncSession, person_id: str, forms: list[str]) -> None:
     person = await session.get_one(EntityTable, person_id)
-    known = {normalize_name(n) for n in [person.display_name, *(person.aliases or [])]}
+    known = {normalize_name(n) for n in [person.display_name, *(person.aliases or [])] if n}
     new = [form for form in forms if normalize_name(form) not in known]
     if new:
         aliases = [*(person.aliases or []), *new]
@@ -281,7 +281,7 @@ async def link_identity_documents(session: AsyncSession, dataset_id: str) -> int
             """SELECT d.id, m.entity_id FROM identity_document d
                JOIN mention m ON m.mentioned_id = d.id AND m.extractor = :extractor AND m.entity_attribute = 'name'
                JOIN entity e ON e.id = m.entity_id AND e.entity_type = 'PERSON'
-               WHERE d.dataset_id = :dataset_id AND d.date_rejected IS NULL"""
+               WHERE d.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND d.date_rejected IS NULL"""
         ),
         {"dataset_id": dataset_id, "extractor": EXTRACTOR},
     )
@@ -304,7 +304,7 @@ JOIN identity_document c ON c.person_id = d.person_id AND c.id <> d.id AND c.dat
   AND c.fields->'date_of_birth'->>'source' = 'mrz' AND (c.fields->'date_of_birth'->>'is_valid')::boolean
 LEFT JOIN face fd ON fd.id = d.face_id
 LEFT JOIN face fc ON fc.id = c.face_id
-WHERE d.dataset_id = :dataset_id AND d.date_rejected IS NULL AND d.person_id IS NOT NULL
+WHERE d.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND d.date_rejected IS NULL AND d.person_id IS NOT NULL
   AND d.fields->'date_of_birth'->>'source' = 'llm'
   AND extract(day FROM d.date_of_birth) <= 12 AND d.date_of_birth <> c.date_of_birth
   AND extract(year FROM d.date_of_birth) = extract(year FROM c.date_of_birth)

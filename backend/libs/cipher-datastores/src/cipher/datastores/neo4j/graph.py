@@ -2,7 +2,9 @@
 
 Neo4j is a read model rebuilt from Postgres by `cipher sync-graph`: nodes are
 `(:Entity {id})` (plus a label per entity type), relationships use the stored
-`relationship_type` name (`EMAILED`, `HAS_SELECTOR`, ...). Writes, node details,
+`relationship_type` name (`EMAILED`, `HAS_SELECTOR`, ...). Nodes and edges carry `dataset_ids`; a scoped
+request (`current_scope()`) only walks edges whose relationship and both ends are in a readable dataset,
+as Postgres row-level security would. Writes, node details,
 event participation and `top_connections` keep using Postgres, so results match the
 Postgres adapter edge for edge.
 """
@@ -13,6 +15,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories.graph import PostgresGraphRepository
+from cipher.datastores.postgres.scope import current_scope
 from cipher.schemas.graph.entity_relationship import EntityRelationship, TraversalDirection
 from cipher.schemas.graph.ontology import RelationshipSource, RelationshipType
 
@@ -73,8 +76,11 @@ class Neo4jGraphRepository(PostgresGraphRepository):
         excluded: frozenset[RelationshipType],
         min_weight: float,
     ) -> list[EntityRelationship]:
+        scope = current_scope()
         query = f"""
             {_MATCH[direction]}
+              AND ($scope IS NULL OR (any(d IN r.dataset_ids WHERE d IN $scope)
+                   AND any(d IN a.dataset_ids WHERE d IN $scope) AND any(d IN b.dataset_ids WHERE d IN $scope)))
               AND ($types IS NULL OR type(r) IN $types)
               AND NOT type(r) IN $excluded
               AND ($min_weight <= 0 OR r.weight IS NULL OR r.weight >= $min_weight)
@@ -85,6 +91,7 @@ class Neo4jGraphRepository(PostgresGraphRepository):
         records, _, _ = await self.driver.execute_query(
             query,
             ids=list(frontier),
+            scope=sorted(scope.readable) if scope is not None else None,
             types=[t.name for t in relationship_types] if relationship_types else None,
             excluded=[t.name for t in excluded],
             min_weight=min_weight,

@@ -16,7 +16,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 interface MakeSubUnitsDialogProps {
-  units: { id: string; displayName: string }[];
+  units: { id: string; displayName: string | null }[];
   datasetIds: string[];
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -56,7 +56,7 @@ function MakeSubUnitsForm({
   datasetIds,
   onDone,
 }: {
-  units: { id: string; displayName: string }[];
+  units: { id: string; displayName: string | null }[];
   datasetIds: string[];
   onDone: () => void;
 }) {

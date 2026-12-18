@@ -1,29 +1,54 @@
 import bisect
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import String, any_, asc, case, cast, delete, desc, func, or_, select, text, tuple_, update
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    and_,
+    any_,
+    asc,
+    case,
+    cast,
+    delete,
+    desc,
+    func,
+    insert,
+    or_,
+    select,
+    text,
+    true,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import QueryableAttribute
 
 from cipher.datastores.base.mention import MentionRepository
+from cipher.datastores.postgres.repositories.correspondence import (
+    PARTY_ROLE,
+    ROLE_PATHS,
+    content_date_sql,
+    copy_conditions,
+    identity_sql,
+)
 from cipher.datastores.postgres.repositories.name_group import refresh_name_groups, stale_name_count
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
-from cipher.datastores.postgres.tables.file import outside_source_tags
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.name_group import NameGroupTable
-from cipher.datastores.postgres.utils import affected_rows, any_of, normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import affected_rows, normalize_name, strip_null_bytes
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, EmailCountRequest, EmailCounts
-from cipher.schemas.content.search import CorrespondenceFilters
 from cipher.schemas.graph.entity import EntitySortField
 from cipher.schemas.graph.entity_match import EntityMatchStatus
 from cipher.schemas.graph.mention import (
     HIDEABLE_SOURCE_TAGS,
     MANUAL_EXTRACTOR,
+    MAX_COPIES,
     EntitySourceFile,
     Mention,
     MentionCreate,
@@ -72,136 +97,140 @@ _PROVENANCE_SQL = (
 )
 
 
-# ---- correspondence: email header mentions (`field_path` = header.from / header.to[i] / ...) ----
-
-CONTENT_DATE_SQL = "coalesce(et.metadata->>'date_sent', et.metadata->>'date_content_created')"
-
-_ROLE_PATHS = {
-    "sender": r"m.field_path ~ '^header\.(from|sender)'",
-    "recipient": r"m.field_path ~ '^header\.(to|cc|bcc)\['",
-    "participant": "m.field_path LIKE 'header.%'",
-}
-_PARTY_ROLE = {
-    EmailCountGroupBy.SENDER: "sender",
-    EmailCountGroupBy.RECIPIENT: "recipient",
-    EmailCountGroupBy.CORRESPONDENT: "participant",
-}
-_PERIOD_LENGTH = {EmailCountGroupBy.YEAR: 4, EmailCountGroupBy.MONTH: 7, EmailCountGroupBy.DAY: 10}
-_MAX_PERIODS = 1000
+def source_sql(alias: str = "m") -> str:
+    """Where a mention was found: its copy (copy-level) or its text (a text span, `file_id` NULL)."""
+    return f"coalesce({alias}.file_id, {alias}.mentioned_id)"
 
 
-def _identity_sql(key: str) -> str:
-    """An entity plus the email/phone/... selectors it `has_selector`."""
+def copy_of_mention_sql(*, mention: str = "m", file: str = "f") -> str:
+    """Join condition: `file` holds `mention` -- its own copy, or any copy of its text."""
+    return f"({file}.id = {mention}.file_id OR ({mention}.file_id IS NULL AND {file}.text_id = {mention}.mentioned_id))"
+
+
+def first_copy_sql(source: str, *, dataset: str | None = None) -> str:
+    """The earliest file holding a mention source (a file id, or a text id), optionally in one dataset."""
+    scope = f" AND f1.dataset_id = {dataset}" if dataset else ""
     return (
-        f"SELECT cast(:{key} AS text) UNION SELECT r.dst_entity_id FROM entity_relationship r "
-        f"WHERE r.src_entity_id = :{key} AND r.relationship_type = 'HAS_SELECTOR'"
+        f"(SELECT f1.id FROM file f1 WHERE (f1.id = {source} OR f1.text_id = {source}){scope} "
+        "ORDER BY f1.date_created, f1.id LIMIT 1)"
     )
 
 
-def correspondence_predicates(
-    filters: CorrespondenceFilters, params: dict, *, file_column: str, date_column: str | None = None
-) -> list[str]:
-    """SQL predicates restricting `file_column` to files matching the correspondence filters.
+def in_files(file_ids: list[str]) -> ColumnElement[bool]:
+    """Mentions found in any of these files: their own (copy-level) or in their texts (text spans)."""
+    return or_(
+        MentionTable.file_id.in_(file_ids),
+        and_(
+            MentionTable.file_id.is_(None),
+            MentionTable.mentioned_id.in_(select(FileTable.text_id).where(FileTable.id.in_(file_ids))),
+        ),
+    )
 
-    Uncorrelated `IN (subquery)` so they sit alongside a pg_search `@@@` or HNSW
-    scan in the candidate stage. `date_column` (e.g. `chunk.date_content`) compares
-    dates directly instead of through the extracted-text metadata.
-    """
-    predicates: list[str] = []
-    for role, entity_ids in (
-        ("sender", filters.sent_from),
-        ("recipient", filters.sent_to),
-        ("participant", filters.participants),
-    ):
-        keys = [f"{role}_{index}" for index in range(len(entity_ids or []))]
-        params.update(zip(keys, entity_ids or [], strict=True))
-        # sender / recipient: any of the ids (one person + their extra addresses);
-        # participants: every id must be on the email ("between a and b").
-        groups = [keys] if role != "participant" else [[key] for key in keys]
-        for group in groups:
-            if not group:
-                continue
-            identity = " UNION ".join(f"({_identity_sql(key)})" for key in group)
-            predicates.append(
-                f"{file_column} IN (SELECT m.file_id FROM mention m WHERE {_ROLE_PATHS[role]} "
-                f"AND m.entity_id IN ({identity}))"
-            )
 
-    # The metadata path compares ISO strings (they sort like dates); a timestamptz column takes datetimes.
-    def bound(day: date):
-        return day.isoformat() if date_column is None else datetime.combine(day, time(), tzinfo=UTC)
+def in_dataset(dataset_id: str) -> ColumnElement[bool]:
+    """Mentions visible in one dataset."""
+    return MentionTable.dataset_ids.contains([dataset_id])
 
-    date_value = date_column or CONTENT_DATE_SQL
-    date_conditions: list[str] = []
-    if filters.date_from:
-        params["date_from"] = bound(filters.date_from)
-        date_conditions.append(f"{date_value} >= :date_from")
-    if filters.date_to:
-        params["date_before"] = bound(filters.date_to + timedelta(days=1))
-        date_conditions.append(f"{date_value} < :date_before")
-    if date_conditions and date_column:
-        predicates.extend(date_conditions)
-    elif date_conditions:
-        predicates.append(
-            f"{file_column} IN (SELECT et.file_id FROM extracted_text et WHERE {' AND '.join(date_conditions)})"
+
+def in_datasets(dataset_ids: Sequence[str]) -> ColumnElement[bool]:
+    """Mentions visible in any of these datasets."""
+    return MentionTable.dataset_ids.overlap(list(dataset_ids))
+
+
+def mention_source() -> ColumnElement[str]:
+    """Where a mention was found, for counting "files": its copy, or its text (one however many copies)."""
+    return func.coalesce(MentionTable.file_id, MentionTable.mentioned_id)
+
+
+def outside_source_tags_any(tags: list[str]) -> ColumnElement[bool]:
+    """A copy holding the mention's record carries none of these source tags."""
+    return _outside_source_tags(None, tags)
+
+
+def _outside_source_tags(dataset_id: ColumnElement[str] | None, tags: list[str]) -> ColumnElement[bool]:
+    """A copy of the mention's record (in `dataset_id`, when given) carries none of these source tags."""
+    return (
+        select(FileTable.id)
+        .where(
+            or_(
+                FileTable.id == MentionTable.file_id,
+                and_(MentionTable.file_id.is_(None), FileTable.text_id == MentionTable.mentioned_id),
+            ),
+            true() if dataset_id is None else FileTable.dataset_id == dataset_id,
+            ~func.coalesce(FileTable.source_tags.has_any(cast(tags, ARRAY(String))), False),
         )
-    return predicates
+        .exists()
+    )
+
+
+# ---- correspondence filters: see `correspondence.py` ----
+
+_PERIOD_LENGTH = {EmailCountGroupBy.YEAR: 4, EmailCountGroupBy.MONTH: 7, EmailCountGroupBy.DAY: 10}
+_MAX_PERIODS = 1000
 
 
 def _name_group_filter(dataset_id: str, normalized_value: str, file_ids: list[str] | None) -> list:
     """Unresolved `name` mentions of one value, optionally only in some files."""
     clauses = [
-        MentionTable.dataset_id == dataset_id,
+        in_dataset(dataset_id),
         MentionTable.entity_id.is_(None),
         MentionTable.entity_attribute == "name",
         MentionTable.normalized_value == normalized_value,
     ]
     if file_ids is not None:
-        clauses.append(any_of(MentionTable.file_id, file_ids))
+        clauses.append(in_files(file_ids))
     return clauses
 
 
 _NAME_FILES_BASE = """
     FROM mention
-    WHERE dataset_id = :ds AND entity_id IS NULL AND entity_attribute = 'name'
-      AND normalized_value = :nv AND file_id IS NOT NULL
+    WHERE dataset_ids @> ARRAY[cast(:ds AS text)] AND entity_id IS NULL AND entity_attribute = 'name'
+      AND normalized_value = :nv
 """
-# Files of a one-word name, and each resolved person in them whose full name it could be short for
-# (`Wexley` -> Greg Wexley). Candidates first (few), then only their mentions in those files.
+# Sources (a text, or a copy for header mentions) of a one-word name, and each resolved person in them whose
+# full name it could be short for (`Wexley` -> Greg Wexley). Candidates first (few), then only their mentions there.
 _NAMED_IN_FILES = f"""
-m AS (SELECT file_id, count(*) AS n, min(id) AS first_id {_NAME_FILES_BASE} GROUP BY file_id),
+m AS (SELECT {source_sql("mention")} AS source, count(*) AS n, min(id) AS first_id {_NAME_FILES_BASE} GROUP BY 1),
 cand AS (
     SELECT id, display_name FROM entity
     WHERE entity_type = 'PERSON'
       AND (display_name_normalized LIKE :nv || ' %' OR display_name_normalized LIKE '% ' || :nv)
 ),
-pairs AS (
-    SELECT DISTINCT om.file_id, c.id AS entity_id, c.display_name
-    FROM cand c JOIN mention om ON om.dataset_id = :ds AND om.entity_id = c.id AND om.entity_attribute = 'name'
-    WHERE om.file_id IN (SELECT file_id FROM m)
+pairs AS MATERIALIZED (
+    SELECT DISTINCT {source_sql("om")} AS source, c.id AS entity_id, c.display_name
+    FROM cand c JOIN mention om
+      ON om.dataset_ids @> ARRAY[cast(:ds AS text)] AND om.entity_id = c.id AND om.entity_attribute = 'name'
+    WHERE {source_sql("om")} IN (SELECT source FROM m)
 )"""
 _NAME_FILES_SQL = f"""
 WITH {_NAMED_IN_FILES},
 named AS (
     SELECT m.*, coalesce(
         (SELECT jsonb_agg(jsonb_build_object('entity_id', p.entity_id, 'display_name', p.display_name))
-         FROM pairs p WHERE p.file_id = m.file_id),
+         FROM pairs p WHERE p.source = m.source),
         '[]'::jsonb
     ) AS named
     FROM m
 ),
-listed AS (SELECT * FROM named WHERE NOT :unclaimed OR jsonb_array_length(named) <> 1)
-SELECT l.file_id, f.filename, l.n, fm.context, fm.surface_text, fm.start_offset, l.named,
+listed AS (
+    SELECT * FROM named
+    WHERE (NOT :unclaimed OR jsonb_array_length(named) <> 1)
+      AND (cast(:named_entity_id AS text) IS NULL
+           OR (jsonb_array_length(named) = 1 AND named->0->>'entity_id' = cast(:named_entity_id AS text)))
+)
+SELECT f.id AS file_id, f.filename, l.n, fm.context, fm.surface_text, fm.start_offset, l.named,
        count(*) OVER () AS total
-FROM listed l JOIN file f ON f.id = l.file_id JOIN mention fm ON fm.id = l.first_id
-ORDER BY l.n DESC, f.filename, l.file_id
+FROM listed l JOIN file f ON f.id = {first_copy_sql("l.source", dataset="cast(:ds AS text)")}
+JOIN mention fm ON fm.id = l.first_id
+ORDER BY l.n DESC, f.filename, f.id
 LIMIT :limit OFFSET :offset
 """
 _NAME_PEOPLE_SQL = f"""
 WITH {_NAMED_IN_FILES},
-alone AS (SELECT file_id FROM pairs GROUP BY file_id HAVING count(*) = 1)
-SELECT p.entity_id, p.display_name, array_agg(p.file_id ORDER BY p.file_id) AS file_ids
-FROM pairs p JOIN alone USING (file_id)
+alone AS (SELECT source FROM pairs GROUP BY source HAVING count(*) = 1)
+SELECT p.entity_id, p.display_name,
+       array_agg({first_copy_sql("p.source", dataset="cast(:ds AS text)")} ORDER BY p.source) AS file_ids
+FROM pairs p JOIN alone USING (source)
 GROUP BY 1, 2
 ORDER BY count(*) DESC, 2
 """
@@ -211,12 +240,18 @@ _INLINE_RECOUNT_LIMIT = 2000
 """A queue page recounts up to this many stale names itself (well under a second)."""
 
 
-def _resolution_filters(table, *, has_resolution: bool | None, entity_id: str | None) -> list:  # noqa: ANN001
-    """Pending name-group resolutions for `table`'s (dataset_id, normalized_value): any / none / to one entity."""
+def _resolution_filters(
+    dataset_id: ColumnElement | QueryableAttribute,
+    normalized_value: ColumnElement | QueryableAttribute,
+    *,
+    has_resolution: bool | None,
+    entity_id: str | None,
+) -> list:
+    """Pending name-group resolutions for a (dataset_id, normalized_value): any / none / to one entity."""
     pending = [
-        EntityMatchTable.dataset_id == table.dataset_id,
+        EntityMatchTable.dataset_id == dataset_id,
         EntityMatchTable.mention_id.is_(None),
-        EntityMatchTable.normalized_value == table.normalized_value,
+        EntityMatchTable.normalized_value == normalized_value,
         EntityMatchTable.status == EntityMatchStatus.PENDING,
     ]
     out = []
@@ -236,7 +271,21 @@ class PostgresMentionRepository(MentionRepository):
         self.session = session
 
     async def add_mention(self, mention: MentionCreate, *, reviewed_by: str | None = None) -> Mention:
-        """Insert a single analyst-drawn mention, replacing any mentions its span overlaps."""
+        """Insert a single analyst-drawn mention, replacing any mentions its span overlaps.
+
+        A text span (`file_id` None) takes its text's datasets when none are given.
+        """
+        if (
+            mention.file_id is None
+            and mention.mentioned_type == MentionedType.EXTRACTED_TEXT
+            and not mention.dataset_ids
+        ):
+            mention.dataset_ids = list(
+                await self.session.scalar(
+                    select(ExtractedTextTable.dataset_ids).where(ExtractedTextTable.id == mention.mentioned_id)
+                )
+                or []
+            )
         await self._assign_chunk_ids([mention])
         row = MentionTable(**strip_null_bytes(mention.model_dump(by_alias=False)))
         self.session.add(row)
@@ -251,7 +300,7 @@ class PostgresMentionRepository(MentionRepository):
         await self._mark_corrected(
             mentioned_type=mention.mentioned_type, mentioned_id=mention.mentioned_id, reviewed_by=reviewed_by
         )
-        result = Mention.model_validate(row)
+        [result] = await self._with_copies([Mention.model_validate(row)])
         await self.session.commit()
         return result
 
@@ -296,30 +345,30 @@ class PostgresMentionRepository(MentionRepository):
     async def _assign_chunk_ids(self, mentions: list[MentionCreate]) -> None:
         """Materialize the chunk<->mention join: set `chunk_id` on text-anchored mentions.
 
-        For each distinct `file_id`, one query for the file's chunk spans (through
-        `duplicate_file_ids`), then bisect each mention's `start_offset` into a
-        chunk. `chunk` rows exist regardless of retrieval backend -- the postgres
+        One query for the chunk spans of every text, then bisect each mention's
+        `start_offset` into its text's chunks. `chunk` rows exist regardless of retrieval backend -- the postgres
         backend's rows carry the searchable text/embedding, the elasticsearch
         backend's are identity+span only (`upsert_chunk_spans`) -- so this is
         backend-agnostic. No-op (chunk_id stays null, backfillable) only for a
-        file that hasn't been embedded yet.
+        text that hasn't been embedded yet.
         """
         pending: dict[str, list[MentionCreate]] = {}
         for m in mentions:
-            if m.chunk_id is None and m.file_id and m.start_offset is not None:
-                pending.setdefault(m.file_id, []).append(m)
-        for file_id, group in pending.items():
-            rows = (
-                await self.session.execute(
-                    text(
-                        "SELECT id, start_offset, end_offset FROM chunk "
-                        "WHERE NOT is_summary AND (file_id = :f OR duplicate_file_ids @> to_jsonb(cast(:f as text))) "
-                        "ORDER BY start_offset"
-                    ),
-                    {"f": file_id},
-                )
-            ).all()
-            if not rows:
+            if m.chunk_id is None and m.mentioned_type == MentionedType.EXTRACTED_TEXT and m.start_offset is not None:
+                pending.setdefault(m.mentioned_id, []).append(m)
+        if not pending:
+            return
+        chunks: dict[str, list] = defaultdict(list)
+        for row in await self.session.execute(
+            text(
+                "SELECT text_id, id, start_offset, end_offset FROM chunk "
+                "WHERE NOT is_summary AND text_id = ANY(:texts) ORDER BY text_id, start_offset"
+            ),
+            {"texts": list(pending)},
+        ):
+            chunks[row.text_id].append(row)
+        for text_id, group in pending.items():
+            if not (rows := chunks.get(text_id)):
                 continue
             starts = [r.start_offset for r in rows]
             ends = [r.end_offset for r in rows]
@@ -331,72 +380,82 @@ class PostgresMentionRepository(MentionRepository):
                     m.chunk_id = rows[i].id
 
     async def backfill_chunk_ids(self, *, dataset_id: str) -> int:
-        """Set `chunk_id` on a dataset's text-anchored mentions that don't have one (end of `embed-text`).
+        """Set `chunk_id` on a dataset's text spans that don't have one (end of `embed-text`).
 
-        Set-based: one UPDATE joining `mention` to `chunk` on file + offset
-        containment (through `duplicate_file_ids`). For datasets extracted before
-        the extract-time assignment, or re-run after a re-embed. Returns rows set.
+        Set-based: one UPDATE joining `mention` to `chunk` on text + offset containment. For texts
+        extracted before they were embedded, or re-run after a re-embed. Returns rows set.
         """
-        # Two equality joins, not one `file_id = ... OR duplicate_file_ids @> ...`: the OR
-        # defeats the index and turned a seconds-long update into a many-minute one.
-        span = "AND NOT c.is_summary AND m.start_offset >= c.start_offset AND m.start_offset < c.end_offset"
-        unlinked = "m.dataset_id = :ds AND m.chunk_id IS NULL AND m.start_offset IS NOT NULL"
-        own = await self.session.execute(
+        result = await self.session.execute(
             text(
-                f"UPDATE mention m SET chunk_id = c.id FROM chunk c WHERE {unlinked} AND c.file_id = m.file_id {span}"
-            ),
-            {"ds": dataset_id},
-        )
-        shared = await self.session.execute(
-            text(
-                "UPDATE mention m SET chunk_id = c.id "
-                "FROM chunk c CROSS JOIN LATERAL jsonb_array_elements_text(c.duplicate_file_ids) AS d(file_id) "
-                f"WHERE {unlinked} AND c.dataset_id = :ds AND d.file_id = m.file_id {span}"
+                "UPDATE mention m SET chunk_id = c.id FROM chunk c "
+                "WHERE m.dataset_ids @> ARRAY[cast(:ds AS text)] AND m.chunk_id IS NULL AND m.start_offset IS NOT NULL "
+                "AND m.mentioned_type = 'EXTRACTED_TEXT' AND c.text_id = m.mentioned_id "
+                "AND NOT c.is_summary AND m.start_offset >= c.start_offset AND m.start_offset < c.end_offset"
             ),
             {"ds": dataset_id},
         )
         await self.session.commit()
-        return affected_rows(own) + affected_rows(shared)
+        return affected_rows(result)
 
     async def file_ids_for_values(
         self, *, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None = None
     ) -> list[str]:
         """Files with a mention of every one of `values` (by `normalized_value`, resolved or not).
 
-        Each value also matches its folded-name form, so a typed "Greg W" finds the "greg w" name group.
-        `provenance` limits which evidence counts -- body text vs email header vs metadata fields.
+        A file holds its own copy-level mentions and its text's spans. Each value also matches its folded-name
+        form, so a typed "Greg W" finds the "greg w" name group. `provenance` limits which evidence counts --
+        body text vs email header vs metadata fields.
         """
+        return [file_id for file_id, _ in await self._files_with_values(dataset_id, values, provenance)]
+
+    async def text_ids_for_values(
+        self, *, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None = None
+    ) -> list[str]:
+        """Texts with a copy holding a mention of every one of `values` (see `file_ids_for_values`)."""
+        rows = await self._files_with_values(dataset_id, values, provenance)
+        return sorted({text_id for _, text_id in rows if text_id is not None})
+
+    async def _files_with_values(
+        self, dataset_id: str | None, values: list[str], provenance: list[MentionProvenance] | None
+    ) -> list[tuple[str, str | None]]:
         params: dict = {
             "raw": values,
             "folded": [normalize_name(value) for value in values],
             "n": len(set(values)),
         }
-        dataset_filter = ""
+        filters = ""
         if dataset_id:
-            dataset_filter = "AND m.dataset_id = :ds"
+            filters = "AND m.dataset_ids @> ARRAY[cast(:ds AS text)] AND f.dataset_id = :ds"
             params["ds"] = dataset_id
         if provenance:
             params["provenance"] = [p.value for p in provenance]
-            dataset_filter += f" AND ({_PROVENANCE_SQL}) = ANY(cast(:provenance AS text[]))"
+            filters += f" AND ({_PROVENANCE_SQL}) = ANY(cast(:provenance AS text[]))"
         rows = await self.session.execute(
             text(
-                "SELECT m.file_id FROM mention m "
+                "SELECT f.id, f.text_id FROM mention m "
                 "JOIN unnest(cast(:raw AS text[]), cast(:folded AS text[])) WITH ORDINALITY AS v(raw, folded, i) "
                 "ON m.normalized_value IN (v.raw, v.folded) "
-                f"WHERE m.file_id IS NOT NULL {dataset_filter} "
-                "GROUP BY m.file_id HAVING count(DISTINCT v.raw) = :n"
+                f"JOIN file f ON {copy_of_mention_sql()} "
+                f"WHERE true {filters} "
+                "GROUP BY f.id, f.text_id HAVING count(DISTINCT v.raw) = :n"
             ),
             params,
         )
-        return list(rows.scalars().all())
+        return [(file_id, text_id) for file_id, text_id in rows.tuples()]
 
-    async def add_mentions_batch(self, mentions: list[MentionCreate]) -> int:
-        """Bulk-insert mentions, returning the number written."""
+    async def add_mentions_batch(self, mentions: list[MentionCreate], *, commit: bool = True) -> int:
+        """Bulk-insert mentions, returning the number written; ``commit=False`` leaves the commit to the caller."""
         if not mentions:
             return 0
         await self._assign_chunk_ids(mentions)
-        self.session.add_all([MentionTable(**strip_null_bytes(m.model_dump(by_alias=False))) for m in mentions])
-        await self.session.commit()
+        # render_nulls: every row has the same keys, so it's one executemany; otherwise each run of rows with
+        # different null columns is its own INSERT, and `mention`'s statement triggers fire for each (5x slower).
+        await self.session.execute(
+            insert(MentionTable).execution_options(render_nulls=True),
+            [strip_null_bytes(m.model_dump(by_alias=False)) for m in mentions],
+        )
+        if commit:
+            await self.session.commit()
         return len(mentions)
 
     async def add_mentions_returning(self, mentions: list[MentionCreate]) -> list[Mention]:
@@ -419,7 +478,28 @@ class PostgresMentionRepository(MentionRepository):
         """Retrieve a mention by ID."""
         result = await self.session.execute(select(MentionTable).where(MentionTable.id == mention_id))
         row = result.scalar_one_or_none()
-        return Mention.model_validate(row) if row else None
+        return (await self._with_copies([Mention.model_validate(row)]))[0] if row else None
+
+    async def _with_copies(self, mentions: list[Mention]) -> list[Mention]:
+        """Fill `copy_file_ids`: the mention's own file, or the copies of its text the session can see."""
+        texts = {
+            m.mentioned_id for m in mentions if m.file_id is None and m.mentioned_type == MentionedType.EXTRACTED_TEXT
+        }
+        copies: dict[str, list[str]] = {}
+        if texts:
+            rows = await self.session.execute(
+                text(
+                    "SELECT text_id, array_agg(id ORDER BY date_created, id) FILTER (WHERE rank <= :most) "
+                    "FROM (SELECT f.text_id, f.id, f.date_created, "
+                    "      row_number() OVER (PARTITION BY f.text_id ORDER BY f.date_created, f.id) AS rank "
+                    "      FROM file f WHERE f.text_id = ANY(:texts)) c GROUP BY text_id"
+                ),
+                {"texts": list(texts), "most": MAX_COPIES},
+            )
+            copies = {text_id: list(file_ids) for text_id, file_ids in rows.tuples()}
+        for m in mentions:
+            m.copy_file_ids = [m.file_id] if m.file_id else copies.get(m.mentioned_id, [])
+        return mentions
 
     async def list_mentions(self, request: MentionSearchParameters) -> PaginatedMentionsResponse:
         """Query mentions with filtering, pagination, and sorting."""
@@ -427,11 +507,11 @@ class PostgresMentionRepository(MentionRepository):
         if request.entity_id:
             where.append(MentionTable.entity_id == request.entity_id)
         if request.file_id:
-            where.append(MentionTable.file_id == request.file_id)
+            where.append(in_files([request.file_id]))
         if request.dataset_id:
-            where.append(MentionTable.dataset_id == request.dataset_id)
+            where.append(in_dataset(request.dataset_id))
         if request.dataset_ids is not None:
-            where.append(MentionTable.dataset_id.in_(request.dataset_ids))
+            where.append(in_datasets(request.dataset_ids))
         if request.mentioned_type:
             where.append(MentionTable.mentioned_type == request.mentioned_type)
         if request.provenance:
@@ -464,7 +544,7 @@ class PostgresMentionRepository(MentionRepository):
             .limit(request.limit)
         )
         result = await self.session.execute(stmt)
-        data = [Mention.model_validate(m) for m in result.scalars().all()]
+        data = await self._with_copies([Mention.model_validate(m) for m in result.scalars().all()])
         return PaginatedMentionsResponse(total=total, page=request.page, limit=request.limit, data=data)
 
     async def entity_sources(
@@ -472,23 +552,37 @@ class PostgresMentionRepository(MentionRepository):
     ) -> PaginatedEntitySourceFilesResponse:
         """Every file holding evidence for an entity, whatever found it, newest content first."""
         params: dict = {"entity_id": entity_id, "limit": limit, "offset": (page - 1) * limit}
-        dataset_filter = ""
+        mention_scope = copy_scope = ""
         if dataset_ids is not None:
             params["dataset_ids"] = list(dataset_ids)
-            dataset_filter = "AND m.dataset_id = ANY(cast(:dataset_ids AS text[]))"
+            mention_scope = "AND m.dataset_ids && cast(:dataset_ids AS text[])"
+            copy_scope = "AND f1.dataset_id = ANY(cast(:dataset_ids AS text[]))"
+        # Each source (a text, or a copy for header/document evidence) is shown through its earliest copy;
+        # a file's text and its own header evidence land on the same copy, so rows merge per file.
         sql = f"""
-            WITH s AS (
-                SELECT m.file_id, array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL) AS extractors,
-                       count(*) AS mention_count,
-                       min(m.start_offset) FILTER (WHERE m.mentioned_type = 'EXTRACTED_TEXT') AS focus_offset
+            WITH ms AS (
+                SELECT {source_sql()} AS source, m.extractor, m.start_offset, m.mentioned_type
                 FROM mention m
-                WHERE m.entity_id = :entity_id AND m.file_id IS NOT NULL {dataset_filter}
-                GROUP BY m.file_id
+                WHERE m.entity_id = :entity_id {mention_scope}
+            ), sf AS (
+                SELECT s.source, f.id AS file_id
+                FROM (SELECT DISTINCT source FROM ms) s JOIN LATERAL (
+                    SELECT f1.id FROM file f1 WHERE (f1.id = s.source OR f1.text_id = s.source) {copy_scope}
+                    ORDER BY f1.date_created, f1.id LIMIT 1
+                ) f ON true
+            ), per_file AS (
+                SELECT sf.file_id,
+                       array_agg(DISTINCT ms.extractor) FILTER (WHERE ms.extractor IS NOT NULL) AS extractors,
+                       count(*) AS mention_count,
+                       min(ms.start_offset) FILTER (WHERE ms.mentioned_type = 'EXTRACTED_TEXT') AS focus_offset
+                FROM ms JOIN sf USING (source)
+                GROUP BY sf.file_id
             )
-            SELECT s.*, f.dataset_id, f.filename, f.filetype_group, et.metadata->>'title' AS title,
-                   {CONTENT_DATE_SQL} AS date_content, count(*) OVER () AS total
-            FROM s JOIN file f ON f.id = s.file_id LEFT JOIN extracted_text et ON et.file_id = f.id
-            ORDER BY {CONTENT_DATE_SQL} DESC NULLS LAST, f.id
+            SELECT p.extractors, p.mention_count, p.focus_offset, f.id AS file_id, f.dataset_id, f.filename,
+                   f.filetype_group, f.metadata->>'title' AS title, {content_date_sql("f")} AS date_content,
+                   count(*) OVER () AS total
+            FROM per_file p JOIN file f ON f.id = p.file_id
+            ORDER BY date_content DESC NULLS LAST, f.id
             LIMIT :limit OFFSET :offset
         """
         rows = (await self.session.execute(text(sql), params)).mappings().all()
@@ -506,7 +600,7 @@ class PostgresMentionRepository(MentionRepository):
         )
         await self.session.commit()
 
-    async def attach_many(self, mention_ids: list[str], entity_id: str) -> int:
+    async def attach_many(self, mention_ids: list[str], entity_id: str, *, commit: bool = True) -> int:
         """Resolve a batch of mentions to one entity (any size: the ids go as one array). Returns rows updated."""
         if not mention_ids:
             return 0
@@ -516,7 +610,8 @@ class PostgresMentionRepository(MentionRepository):
             .values(entity_id=entity_id)
             .execution_options(synchronize_session=False)
         )
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
         return affected_rows(result)
 
     async def unresolved_name_groups(self, *, dataset_id: str, entity_types: list[EntityType]) -> list[dict]:
@@ -544,7 +639,7 @@ class PostgresMentionRepository(MentionRepository):
                 .label("own_surface_texts"),
             )
             .where(
-                MentionTable.dataset_id == dataset_id,
+                in_dataset(dataset_id),
                 MentionTable.entity_id.is_(None),
                 or_(MentionTable.entity_type.in_(entity_types), MentionTable.entity_type.is_(None)),
                 MentionTable.entity_attribute == "name",
@@ -606,8 +701,12 @@ class PostgresMentionRepository(MentionRepository):
                 limit=limit,
                 page=page,
             )
+        dataset = (
+            func.unnest(MentionTable.dataset_ids).table_valued("dataset_id").render_derived(name="ds").c.dataset_id
+        )
         where = [
-            MentionTable.dataset_id.in_(dataset_ids),
+            in_datasets(dataset_ids),
+            dataset.in_(dataset_ids),
             MentionTable.entity_id.is_(None),
             MentionTable.entity_attribute == "name",
             MentionTable.normalized_value.is_not(None),
@@ -615,14 +714,16 @@ class PostgresMentionRepository(MentionRepository):
         if query and query.strip():
             where.append(MentionTable.normalized_value.ilike(f"%{query.strip().lower()}%"))
         if exclude_source_tags:
-            where.append(outside_source_tags(MentionTable.file_id, exclude_source_tags))
+            where.append(_outside_source_tags(dataset, exclude_source_tags))
         if extractors:
             where.append(MentionTable.extractor.in_(extractors))
-        where += _resolution_filters(MentionTable, has_resolution=has_resolution, entity_id=entity_id)
+        where += _resolution_filters(
+            dataset, MentionTable.normalized_value, has_resolution=has_resolution, entity_id=entity_id
+        )
         marked = (
             select(NameGroupTable.normalized_value)
             .where(
-                NameGroupTable.dataset_id == MentionTable.dataset_id,
+                NameGroupTable.dataset_id == dataset,
                 NameGroupTable.normalized_value == MentionTable.normalized_value,
                 NameGroupTable.is_ambiguous,
             )
@@ -630,22 +731,29 @@ class PostgresMentionRepository(MentionRepository):
         )
         where.append(marked if ambiguous else ~marked)
 
+        def grouped(*columns: ColumnElement):  # noqa: ANN202
+            return (
+                select(dataset.label("dataset_id"), MentionTable.normalized_value, *columns)
+                .select_from(MentionTable)
+                .join(dataset.table, true())
+                .where(*where)
+                .group_by(dataset, MentionTable.normalized_value)
+            )
+
         # One pass ranks every name and counts them (the total rides along as a window count); the
         # costly display details (most common spelling, a snippet) are only computed for the page.
         ranked = (
             await self.session.execute(
-                select(
-                    MentionTable.dataset_id,
-                    MentionTable.normalized_value,
+                grouped(
                     func.count(MentionTable.id).label("mention_count"),
-                    func.count(func.distinct(MentionTable.file_id)).label("file_count"),
+                    func.count(func.distinct(func.coalesce(MentionTable.file_id, MentionTable.mentioned_id))).label(
+                        "file_count"
+                    ),
                     func.coalesce(func.bool_or(MentionTable.field_path.like("header.%")), False).label(
                         "is_correspondent"
                     ),
                     func.count().over().label("total"),
                 )
-                .where(*where)
-                .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
                 .having(func.count(MentionTable.id) >= min_mentions)
                 .order_by(
                     desc("is_correspondent"),
@@ -658,14 +766,15 @@ class PostgresMentionRepository(MentionRepository):
             )
         ).all()
         if not ranked:
-            total = 0 if page == 1 else await self._name_group_count(where)
+            total = 0
+            if page > 1:
+                counted = select(func.count()).select_from(grouped().subquery())
+                total = (await self.session.execute(counted)).scalar_one()
             return PaginatedUnresolvedNamesResponse(total=total, page=page, limit=limit, data=[])
         details = {
             (r.dataset_id, r.normalized_value): r
             for r in await self.session.execute(
-                select(
-                    MentionTable.dataset_id,
-                    MentionTable.normalized_value,
+                grouped(
                     func.mode().within_group(MentionTable.surface_text).label("surface"),
                     func.min(MentionTable.context.collate("C")).label("sample_context"),
                     # the surface of that same snippet's mention, so it can be highlighted in it
@@ -674,14 +783,11 @@ class PostgresMentionRepository(MentionRepository):
                             MentionTable.surface_text, MentionTable.context.collate("C"), MentionTable.id
                         )
                     )[1].label("sample_surface"),
-                )
-                .where(
-                    *where,
-                    tuple_(MentionTable.dataset_id, MentionTable.normalized_value).in_(
+                ).where(
+                    tuple_(dataset, MentionTable.normalized_value).in_(
                         [(r.dataset_id, r.normalized_value) for r in ranked]
                     ),
                 )
-                .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
             )
         }
         data = []
@@ -712,7 +818,7 @@ class PostgresMentionRepository(MentionRepository):
         result = await self.session.execute(
             update(NameGroupTable)
             .where(NameGroupTable.dataset_id == dataset_id, NameGroupTable.normalized_value == normalized_value)
-            .values(is_ambiguous=is_ambiguous, ambiguity_reviewed_by=reviewed_by, date_computed=func.now())
+            .values(is_ambiguous=is_ambiguous, ambiguity_reviewed_by=reviewed_by, date_updated=func.now())
         )
         await self.session.commit()
         return affected_rows(result) > 0
@@ -751,7 +857,9 @@ class PostgresMentionRepository(MentionRepository):
             where.append(g.extractors.overlap(extractors))
         if query and query.strip():
             where.append(g.normalized_value.ilike(f"%{query.strip().lower()}%"))
-        where += _resolution_filters(g, has_resolution=has_resolution, entity_id=entity_id)
+        where += _resolution_filters(
+            g.dataset_id, g.normalized_value, has_resolution=has_resolution, entity_id=entity_id
+        )
         rows = (
             await self.session.execute(
                 select(
@@ -792,15 +900,6 @@ class PostgresMentionRepository(MentionRepository):
             ],
         )
 
-    async def _name_group_count(self, where: list) -> int:
-        """How many name groups match `where` (for a page past the end)."""
-        grouped = (
-            select(MentionTable.dataset_id)
-            .where(*where)
-            .group_by(MentionTable.dataset_id, MentionTable.normalized_value)
-        )
-        return (await self.session.execute(select(func.count()).select_from(grouped.subquery()))).scalar_one()
-
     async def attach_names(
         self, *, dataset_id: str, normalized_value: str, entity_id: str, file_ids: list[str] | None = None
     ) -> int:
@@ -827,6 +926,7 @@ class PostgresMentionRepository(MentionRepository):
         dataset_id: str,
         normalized_value: str,
         unclaimed: bool = False,
+        named_entity_id: str | None = None,
         limit: int = 10,
         page: int = 1,
     ) -> PaginatedNameGroupFilesResponse:
@@ -834,12 +934,14 @@ class PostgresMentionRepository(MentionRepository):
 
         Each carries the full person names in it that the name could stand for (`Daniel` -> Daniel
         Park named in that file). `unclaimed` leaves out the files where exactly one is named -- those
-        are decided together per person (`name_group_named_people`).
+        are decided together per person (`name_group_named_people`); `named_entity_id` lists just one
+        person's such files, to check them before deciding.
         """
         params = {
             "ds": dataset_id,
             "nv": normalized_value,
             "unclaimed": unclaimed,
+            "named_entity_id": named_entity_id,
             "limit": limit,
             "offset": (page - 1) * limit,
         }
@@ -877,14 +979,22 @@ class PostgresMentionRepository(MentionRepository):
         await self.session.commit()
         return affected_rows(result)
 
-    async def has_extractor_mentions(self, *, mentioned_id: str, extractor: str) -> bool:
-        """Whether one extractor already wrote mentions for this evidence row (re-run guard)."""
-        stmt = select(
-            select(MentionTable.id)
-            .where(MentionTable.mentioned_id == mentioned_id, MentionTable.extractor == extractor)
-            .exists()
+    async def with_extractor_mentions(
+        self, *, mentioned_type: MentionedType, mentioned_ids: list[str], extractor: str
+    ) -> set[str]:
+        """Which of these evidence rows one extractor already wrote mentions for (re-run guard)."""
+        if not mentioned_ids:
+            return set()
+        rows = await self.session.execute(
+            select(MentionTable.mentioned_id)
+            .where(
+                MentionTable.mentioned_type == mentioned_type,
+                MentionTable.mentioned_id.in_(mentioned_ids),
+                MentionTable.extractor == extractor,
+            )
+            .distinct()
         )
-        return bool((await self.session.execute(stmt)).scalar())
+        return set(rows.scalars())
 
     async def extractor_mentions(self, *, mentioned_id: str, extractor: str) -> list[Mention]:
         """Every mention one extractor wrote for this evidence row."""
@@ -905,7 +1015,7 @@ class PostgresMentionRepository(MentionRepository):
         rows = await self.session.execute(
             select(MentionTable.entity_type, MentionTable.normalized_value, func.min(MentionTable.entity_id))
             .where(
-                MentionTable.dataset_id == dataset_id,
+                in_dataset(dataset_id),
                 MentionTable.extractor == extractor,
                 MentionTable.entity_id.is_not(None),
                 MentionTable.normalized_value.is_not(None),
@@ -945,16 +1055,25 @@ class PostgresMentionRepository(MentionRepository):
                 spans[mentioned_id].append((start, end))
         return spans
 
-    async def extractor_offsets(self, *, mentioned_id: str, extractor: str) -> set[tuple[str | None, int]]:
-        """`(selector_type, start_offset)` of every span one extractor already wrote for this evidence row."""
+    async def extractor_offsets(
+        self, *, mentioned_type: MentionedType, mentioned_ids: list[str], extractor: str
+    ) -> dict[str, set[tuple[str | None, int]]]:
+        """`(selector_type, start_offset)` of every span one extractor already wrote, per evidence row."""
+        offsets: dict[str, set[tuple[str | None, int]]] = defaultdict(set)
+        if not mentioned_ids:
+            return offsets
         rows = await self.session.execute(
-            select(MentionTable.selector_type, MentionTable.start_offset).where(
-                MentionTable.mentioned_id == mentioned_id,
+            select(MentionTable.mentioned_id, MentionTable.selector_type, MentionTable.start_offset).where(
+                MentionTable.mentioned_type == mentioned_type,
+                MentionTable.mentioned_id.in_(mentioned_ids),
                 MentionTable.extractor == extractor,
                 MentionTable.start_offset.is_not(None),
             )
         )
-        return {(selector_type, start) for selector_type, start in rows.tuples() if start is not None}
+        for mentioned_id, selector_type, start in rows.tuples():
+            if start is not None:
+                offsets[mentioned_id].add((selector_type, start))
+        return offsets
 
     async def update_mention(
         self, mention_id: str, data: MentionUpdate, *, reviewed_by: str | None = None
@@ -1004,8 +1123,10 @@ class PostgresMentionRepository(MentionRepository):
         return True
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete all mentions for a dataset (used by reset-entities)."""
-        result = await self.session.execute(delete(MentionTable).where(MentionTable.dataset_id == dataset_id))
+        """Delete the mentions found only in this dataset (used by reset-entities); shared ones stay for the others."""
+        result = await self.session.execute(
+            delete(MentionTable).where(MentionTable.dataset_ids == cast([dataset_id], ARRAY(String)))
+        )
         await self.session.commit()
         return affected_rows(result)
 
@@ -1017,7 +1138,7 @@ class PostgresMentionRepository(MentionRepository):
         links to a person/org), so a person or an address can be the filter or bucket.
         """
         params: dict = {"limit": request.limit}
-        where = ["f.filetype_group = 'email'", *correspondence_predicates(request, params, file_column="f.id")]
+        where = ["f.filetype_group = 'email'", "f.metadata IS NOT NULL", *copy_conditions(request, params)]
         if request.dataset_id:
             params["dataset_id"] = request.dataset_id
             where.append("f.dataset_id = :dataset_id")
@@ -1025,9 +1146,9 @@ class PostgresMentionRepository(MentionRepository):
             params["dataset_ids"] = list(request.dataset_ids)
             where.append("f.dataset_id = ANY(cast(:dataset_ids AS text[]))")
         emails_cte = (
-            "emails AS (SELECT f.id AS file_id, coalesce(et.metadata->>'meaningful_hash', et.metadata->>'message_id', f.sha256) AS message_key, "
-            f"{CONTENT_DATE_SQL} AS date_sent FROM file f JOIN extracted_text et ON et.file_id = f.id "
-            f"WHERE {' AND '.join(where)})"
+            "emails AS (SELECT f.id AS file_id, "
+            "coalesce(f.metadata->>'meaningful_hash', f.metadata->>'message_id', f.sha256) AS message_key, "
+            f"{content_date_sql('f')} AS date_sent FROM file f WHERE {' AND '.join(where)})"
         )
         total = (
             await self.session.execute(
@@ -1038,7 +1159,7 @@ class PostgresMentionRepository(MentionRepository):
         if request.group_by in _PERIOD_LENGTH:
             params["period_length"] = _PERIOD_LENGTH[request.group_by]
             sql = (
-                f"WITH {emails_cte} SELECT substr(date_sent, 1, :period_length) AS key, "
+                f"WITH {emails_cte} SELECT substr(to_char(date_sent AT TIME ZONE 'UTC', 'YYYY-MM-DD'), 1, :period_length) AS key, "
                 "count(DISTINCT message_key) AS email_count, min(date_sent) AS date_first, max(date_sent) AS date_last "
                 f"FROM emails WHERE date_sent IS NOT NULL GROUP BY 1 ORDER BY 1 LIMIT {_MAX_PERIODS}"
             )
@@ -1059,7 +1180,7 @@ class PostgresMentionRepository(MentionRepository):
         # address, so "who does <address> email" doesn't list the address's own person.
         seeds = (
             " UNION ".join(
-                f"({_identity_sql(k)}) UNION (SELECT r.src_entity_id FROM entity_relationship r "
+                f"({identity_sql(k)}) UNION (SELECT r.src_entity_id FROM entity_relationship r "
                 f"WHERE r.dst_entity_id = :{k} AND r.relationship_type = 'HAS_SELECTOR')"
                 for k in seed_keys
             )
@@ -1071,7 +1192,7 @@ class PostgresMentionRepository(MentionRepository):
             "  max(m.entity_id) FILTER (WHERE m.selector_type IS NULL) AS named_id, "
             "  max(m.entity_id) FILTER (WHERE m.selector_type IS NOT NULL) AS address_id "
             "  FROM mention m JOIN emails e ON e.file_id = m.file_id "
-            f"  WHERE {_ROLE_PATHS[_PARTY_ROLE[request.group_by]]} AND m.entity_id IS NOT NULL "
+            f"  WHERE {ROLE_PATHS[PARTY_ROLE[request.group_by]]} AND m.entity_id IS NOT NULL "
             "  GROUP BY m.file_id, m.field_path), "
             "keyed AS (SELECT s.file_id, s.address_id, coalesce(s.named_id, owner.src_entity_id, s.address_id) AS key "
             "  FROM slots s LEFT JOIN LATERAL (SELECT r.src_entity_id FROM entity_relationship r "
@@ -1124,7 +1245,7 @@ class PostgresMentionRepository(MentionRepository):
                 SelectorOwner(entity_id=owner_id, display_name=owner_name, source=source)
             )
         for linked in by_selector.values():
-            linked.sort(key=lambda owner: (owner.display_name.encode(), owner.entity_id, owner.source))
+            linked.sort(key=lambda owner: ((owner.display_name or "").encode(), owner.entity_id, owner.source))
         order = {selector_id: index for index, selector_id in enumerate(selector_ids)}
         return sorted(
             (
@@ -1142,15 +1263,28 @@ class PostgresMentionRepository(MentionRepository):
         )
 
     async def file_ids_for_entities(self, *, dataset_id: str | None, entity_ids: list[str]) -> list[str]:
-        """Files with a mention resolved to any of `entity_ids`, headers and metadata included."""
-        stmt = (
-            select(MentionTable.file_id)
-            .where(MentionTable.entity_id.in_(entity_ids), MentionTable.file_id.is_not(None))
-            .distinct()
-        )
+        """Files holding a mention resolved to any of `entity_ids` (their own, or in their text), headers included."""
+        return [file_id for file_id, _ in await self._files_with_entities(dataset_id, entity_ids)]
+
+    async def text_ids_for_entities(self, *, dataset_id: str | None, entity_ids: list[str]) -> list[str]:
+        """Texts with a copy holding a mention resolved to any of `entity_ids` (see `file_ids_for_entities`)."""
+        rows = await self._files_with_entities(dataset_id, entity_ids)
+        return sorted({text_id for _, text_id in rows if text_id is not None})
+
+    async def _files_with_entities(self, dataset_id: str | None, entity_ids: list[str]) -> list[tuple[str, str | None]]:
+        params: dict = {"ids": entity_ids}
+        scope = ""
         if dataset_id:
-            stmt = stmt.where(MentionTable.dataset_id == dataset_id)
-        return [file_id for file_id in (await self.session.execute(stmt)).scalars() if file_id is not None]
+            params["ds"] = dataset_id
+            scope = "AND m.dataset_ids @> ARRAY[cast(:ds AS text)] AND f.dataset_id = :ds"
+        rows = await self.session.execute(
+            text(
+                f"SELECT DISTINCT f.id, f.text_id FROM mention m JOIN file f ON {copy_of_mention_sql()} "
+                f"WHERE m.entity_id = ANY(cast(:ids AS text[])) {scope}"
+            ),
+            params,
+        )
+        return [(file_id, text_id) for file_id, text_id in rows.tuples()]
 
     async def header_addresses_for_name(
         self, *, name: str, dataset_id: str | None, exclude_owner: str | None = None, limit: int = 6
@@ -1165,7 +1299,7 @@ class PostgresMentionRepository(MentionRepository):
         dataset_filter = ""
         if dataset_id:
             params["dataset_id"] = dataset_id
-            dataset_filter = "AND n.dataset_id = :dataset_id"
+            dataset_filter = "AND n.dataset_ids @> ARRAY[cast(:dataset_id AS text)]"
         sql = f"""
             SELECT a.id AS entity_id, a.display_name AS address,
                    (array_agg(DISTINCT n.surface_text COLLATE "C"))[1:3] AS names,
@@ -1197,14 +1331,15 @@ class PostgresMentionRepository(MentionRepository):
         None when the name is not in the data.
         """
         params: dict = {"raw": name.strip().lower(), "folded": normalize_name(name), "limit": candidate_limit}
-        dataset_filter = ""
+        dataset_filter = match_filter = ""
         if dataset_id:
             params["dataset_id"] = dataset_id
-            dataset_filter = "AND dataset_id = :dataset_id"
+            dataset_filter = "AND dataset_ids @> ARRAY[cast(:dataset_id AS text)]"
+            match_filter = "AND em.dataset_id = :dataset_id"
         counts = (
             await self.session.execute(
                 text(
-                    "SELECT count(*) AS mentions, count(DISTINCT file_id) AS files, "
+                    "SELECT count(*) AS mentions, count(DISTINCT coalesce(file_id, mentioned_id)) AS files, "
                     "count(*) FILTER (WHERE entity_id IS NULL) AS unresolved FROM mention "
                     f"WHERE normalized_value IN (:raw, :folded) {dataset_filter}"
                 ),
@@ -1218,7 +1353,7 @@ class PostgresMentionRepository(MentionRepository):
                 "SELECT e.display_name AS name, round(max(em.similarity_score)::numeric, 2)::float AS score "
                 "FROM entity_match em JOIN entity e ON e.id = em.entity_id "
                 "WHERE em.normalized_value IN (:raw, :folded) AND em.mention_id IS NULL AND em.status = 'PENDING' "
-                f"{dataset_filter.replace('dataset_id', 'em.dataset_id', 1)} "
+                f"{match_filter} "
                 'GROUP BY e.display_name ORDER BY score DESC, e.display_name COLLATE "C" LIMIT :limit'
             ),
             params,

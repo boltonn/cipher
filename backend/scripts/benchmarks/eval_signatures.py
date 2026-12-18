@@ -56,12 +56,14 @@ def _truth() -> dict[str, tuple[str, str, set[str], str]]:
 async def main(concurrency: int) -> None:
     """Score every email in the synthetic dataset and print the per-language table."""
     pg = Settings().postgres
+    if pg is None:
+        raise SystemExit("Postgres is not configured (POSTGRES__* settings)")
     engine = create_async_engine(f"postgresql+asyncpg://{pg.username}:{pg.password}@{pg.host}:{pg.port}/{pg.database}")
     async with AsyncSession(engine) as session:
         rows = (
             await session.execute(
-                select(FileTable.uri, ExtractedTextTable.content, ExtractedTextTable.metadata_)
-                .join(ExtractedTextTable, ExtractedTextTable.file_id == FileTable.id)
+                select(FileTable.uri, ExtractedTextTable.content, FileTable.metadata_)
+                .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
                 .join(DatasetTable, DatasetTable.id == FileTable.dataset_id)
                 .where(DatasetTable.name == DATASET)
             )
@@ -78,6 +80,8 @@ async def main(concurrency: int) -> None:
     async def score(uri: str, content: str, metadata: dict) -> None:
         lang = Path(uri).name.split("-")[0]
         sender = EmailMetadata.model_validate(metadata).sent_from
+        if sender is None:
+            return
         expected = truth.get(sender.name)
         stat = stats[lang]
         stat["signed" if expected else "quiet"] += 1

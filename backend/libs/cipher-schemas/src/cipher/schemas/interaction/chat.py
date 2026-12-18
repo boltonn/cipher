@@ -9,6 +9,15 @@ from cipher.schemas._base.base import BaseModel, StrEnum
 CitationKind = Literal["document", "email", "file", "image", "event", "person", "dataset", "entity", "action"]
 
 
+class CitationCopy(BaseModel):
+    """One file holding a cited passage: the same text can be in several emails or documents."""
+
+    file_id: str
+    display_name: str = Field(description="Email subject or document title, else the filename")
+    dataset_name: str | None = Field(default=None)
+    date: datetime | None = Field(default=None, description="When sent / authored, else when ingested")
+
+
 class ChatCitation(BaseModel):
     """A source the chat agent grounded its answer in.
 
@@ -47,6 +56,11 @@ class ChatCitation(BaseModel):
     date_sent: datetime | None = Field(default=None, description="Email-only: when it was sent")
     count: int | None = Field(
         default=None, description="For a counted party (search_graph over a period): its email count"
+    )
+    copies: list[CitationCopy] | None = Field(
+        default=None,
+        description="Passage citations: every file holding the passage's text that the reader can see, earliest "
+        "first (the first is `file_id`); set only when there are several",
     )
 
     # Record citations (kind in {person, dataset, entity}).

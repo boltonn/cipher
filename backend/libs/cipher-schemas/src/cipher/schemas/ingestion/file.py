@@ -68,6 +68,10 @@ class FileBase(BaseModel):
     is_encrypted: bool = Field(
         default=False, description="Encrypted as found (an archive with encrypted members, a password-protected file)"
     )
+    is_attachment: bool = Field(
+        default=False,
+        description="A true attachment of its parent email, not an image the email body shows inline",
+    )
 
     date_created: datetime | None = Field(default=None, description="Date the file was created")
     date_last_updated: datetime | None = Field(default=None, description="Date the file was last updated")
@@ -77,6 +81,16 @@ class FileBase(BaseModel):
     def validate_path(cls, path: str | None) -> str | None:
         """Ensure path is stored as a resolved string (unset until the file is stored)."""
         return None if path is None else f"/{path.lstrip('/')}"
+
+
+class FileCopy(BaseModel):
+    """One file holding a text, as a source card shows it."""
+
+    file_id: str
+    dataset_id: str
+    dataset_name: str | None = Field(default=None, description="Filled by the API from the dataset")
+    display_name: str = Field(description="Email subject or document title, else the filename")
+    date: datetime | None = Field(default=None, description="When sent / authored, else when ingested")
 
 
 class File(FileBase):
@@ -97,6 +111,7 @@ class File(FileBase):
     message_states: list[str] = Field(
         default_factory=list, description="A message's states as its source recorded them (spam, sent, ...)"
     )
+    text_id: str | None = Field(default=None, description="Its extracted text, shared by every copy holding it")
 
     model_config = {
         "from_attributes": True,

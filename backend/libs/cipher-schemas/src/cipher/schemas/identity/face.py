@@ -39,13 +39,12 @@ class FaceSortField(StrEnum):
 class FaceStatus(StrEnum):
     """At-a-glance triage status for a face.
 
-    Combines assignment, pending candidate matches, and the assigned
-    person's verification state.
+    Says who put the face on a person, not whether that person is verified.
 
     UNMATCHED: no person assigned, no pending candidates either.
-    MATCHED: either assigned to a person who isn't yet verified, or not
-        assigned but has one or more pending `FaceMatch` candidates.
-    VERIFIED: assigned to a person who has been verified.
+    MATCHED: the machine assigned it to a person (clustering, matching, an
+        identity document) or proposed one in a pending `FaceMatch`.
+    VERIFIED: an analyst assigned it or confirmed a match.
     REJECTED: not a face (detector false positive, e.g. a pet), marked by an
         analyst or auto-rejected by similarity to one an analyst marked.
     """
@@ -157,9 +156,9 @@ class FaceRejectionResult(BaseModel):
 class FaceRepresentativeUpdate(BaseModel):
     """Schema for curating a person's representative (reference) faces.
 
-    A person has no single centroid embedding; instead, one or more of
-    their assigned faces are marked representative and matched against
-    directly. `is_primary` marks the one used for display (e.g. thumbnail)
+    Matching searches from a person's representative faces and, once they
+    have analyst-verified faces, from the average of those and a few varied
+    ones among them (`cipher.datastores.face_anchors`). `is_primary` marks the one used for display (e.g. thumbnail)
     and implies `is_representative`; only one face per person may be
     primary at a time.
     """
@@ -297,6 +296,15 @@ class FaceIdKnnSearchRequest(FaceSimilaritySearchParameters):
     """Search request for faces similar to an existing face (e.g. for clustering)."""
 
     face_id: str = Field(description="ID of face to find similar faces for")
+
+
+class FaceRepresentativeSuggestions(BaseModel):
+    """Verified faces worth adding as a person's reference photos, most typical first."""
+
+    faces: list[FacePublic] = Field(default=[], description="Suggested faces not yet representative")
+    primary_face_id: str | None = Field(
+        default=None, description="Suggested primary photo, set only when it clearly beats the current one"
+    )
 
 
 class PaginatedFacesResponse(PaginatedResponse):
