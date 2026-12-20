@@ -12,7 +12,7 @@ from loguru import logger
 
 from cipher.datastores.postgres.repositories.image import PostgresImageRepository
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
-from cipher.schemas.interaction.tag import TagTargetType
+from cipher.schemas.interaction.tag import BLANK_TAG, TagTargetType
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,7 +39,11 @@ async def train_image_heads_workflow(
 
     image_repo = PostgresImageRepository(session=session)
     labelled = await image_repo.labelled_embeddings(tags=tags, embedding_model=embedding_model)
-    examples = {tag: TagExamples(positives=pos, negatives=neg) for tag, (pos, neg) in labelled.items()}
+    examples = {
+        tag: TagExamples(positives=pos, negatives=neg)
+        for tag, (pos, neg) in labelled.items()
+        if tag != BLANK_TAG  # an exact pixel check, nothing to learn
+    }
     most_positives = max((len(ex.positives) for ex in examples.values()), default=0)
     unlabeled = await image_repo.sample_unlabeled_embeddings(
         tags=list(examples), embedding_model=embedding_model, limit=most_positives * unlabeled_per_positive

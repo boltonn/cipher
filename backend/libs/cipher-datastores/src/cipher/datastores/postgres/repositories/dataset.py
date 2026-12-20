@@ -13,7 +13,7 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.tag import TagTable
 from cipher.datastores.postgres.tables.user import UserDatasetAccessTable, UserTable
-from cipher.datastores.postgres.utils import affected_rows, contains_pattern, engine_of
+from cipher.datastores.postgres.utils import affected_rows, any_of, contains_pattern, engine_of
 from cipher.schemas.ingestion.dataset import (
     Dataset,
     DatasetCreate,
@@ -88,7 +88,7 @@ class PostgresDatasetRepository(DatasetRepository):
         result = await self.session.execute(delete(DatasetTable).where(DatasetTable.id == dataset_id))
         if image_ids:
             still_held = select(FileTable.sha256).where(FileTable.sha256 == ImageTable.id).exists()
-            images = await self.session.execute(delete(ImageTable).where(ImageTable.id.in_(image_ids), ~still_held))
+            images = await self.session.execute(delete(ImageTable).where(any_of(ImageTable.id, image_ids), ~still_held))
             logger.info(f"Deleted {affected_rows(images)} images no other dataset holds")
         await self._delete_orphan_tags(tag_targets)
         await self.session.commit()
@@ -107,7 +107,7 @@ class PostgresDatasetRepository(DatasetRepository):
             tags = await self.session.execute(
                 delete(TagTable).where(
                     TagTable.target_type == target_type,
-                    TagTable.target_id.in_(target_ids),
+                    any_of(TagTable.target_id, target_ids),
                     ~still_there[target_type],
                 )
             )

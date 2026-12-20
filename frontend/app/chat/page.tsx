@@ -1,8 +1,8 @@
 "use client";
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import { PageLoading } from "@/components/page-loading";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { useAgentConfig } from "@/features/chat/api";
 import { ApiKeyDialog } from "@/features/chat/components/api-key-dialog";
 import AIStackTrace from "@/components/kokonutui/ai-stack-trace";
 import { ChatInput } from "@/features/chat/components/chat-input";
@@ -14,10 +14,12 @@ import { RelevantSourcesBar } from "@/features/chat/components/relevant-sources-
 import { sessionChat, useRelevanceJudgments } from "@/features/chat/hooks/use-session-chat";
 import { citationKey, type ChatCitation, type Relevance } from "@/features/chat/types";
 // Import both hooks from your store file
-import { useChatStore, useChatStoreHydrated } from "@/features/chat/hooks/use-chat-store";
+import { useChatStoreHydrated } from "@/features/chat/hooks/use-chat-store";
+import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { useFile } from "@/features/files/api";
 import { FileViewerDialog } from "@/features/files/components/file-viewer-dialog";
 import type { FileBrowserItem, FileLocationTarget } from "@/features/files/types";
+import { useChatRequest } from "@/features/chat/hooks/use-chat-request";
 import { useModelOptions } from "@/features/chat/hooks/use-model-options";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useChat } from "@ai-sdk/react";
@@ -52,7 +54,10 @@ function searchConversation(handoff: SearchHandoff): UIMessage[] {
 }
 
 export default function ChatPage() {
-  const { keys, model: storedModel, datasetIds, setDatasetIds, autonomy } = useChatStore();
+  // The shared selection, or the datasets of the search this chat was opened from.
+  const [handoff] = useState(() => readHandoff("chat"));
+  const scope = useDatasetScope(handoff?.datasetIds, { startWithAll: handoff?.datasetIds?.length === 0 });
+  const { datasetIds, setDatasetIds } = scope;
   // The analyst's judgments on sources this conversation, by `citationKey`; sent with every message.
   const { judgments, setJudgments } = useRelevanceJudgments();
   const judge = (citation: ChatCitation, relevance: Relevance | null) =>
@@ -67,8 +72,7 @@ export default function ChatPage() {
     });
   const judged = Object.values(judgments);
   const relevantSources = judged.filter((source) => source.relevance === "relevant");
-  const { labelFor, effectiveModel } = useModelOptions();
-  const model = effectiveModel(storedModel);
+  const { labelFor } = useModelOptions();
   const isStoreHydrated = useChatStoreHydrated(); // Reusable hydration state
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   const [openCitation, setOpenCitation] = useState<ChatCitation | null>(null);
@@ -88,30 +92,17 @@ export default function ChatPage() {
       }
     : undefined;
 
-  // The server runs the agent with its own configured key (LLM__* env vars).
-  // A locally-stored key is only an optional per-request override, needed only
-  // when the server has no key for the selected model.
-  const { data: agentConfig } = useAgentConfig();
-  const currentProvider = model.split(":")[0];
-  const serverHasKeyForModel = agentConfig?.models.find((m) => m.id === model)?.hasKey ?? false;
-  // The local provider talks to an unauthenticated on-machine server -- no key needed.
-  const clientKey = currentProvider === "local" ? "local" : keys[currentProvider];
-  // Block sending only when nobody has a key for this model.
-  const needsClientKey = currentProvider !== "local" && !serverHasKeyForModel && !clientKey;
-  // Send the local key only as a fallback -- when the server has no key for
-  // this model. Sending it while the server *does* have one lets a stale
-  // browser key silently shadow the working server key (confusing
-  // API_KEY_INVALID). Clearing the local key in model settings is the only
-  // way back once that happens, so don't send it unless it's actually needed.
-  const outgoingApiKey =
-    currentProvider === "local" || serverHasKeyForModel ? undefined : keys[currentProvider] || undefined;
+  // The server runs the agent with its own configured key (LLM__* env vars); a key kept in the browser is
+  // needed only when the server has none for the selected model.
+  const { model, provider: currentProvider, needsClientKey, requestOptions } = useChatRequest();
 
   // This tab's conversation (kept when the page is left); "Continue in chat" from search starts a new
   // one from the question and its AI answer.
-  const [chat] = useState(() => {
-    const handoff = readHandoff("chat");
-    return sessionChat(handoff ? searchConversation(handoff) : undefined);
-  });
+  const [chat] = useState(() => sessionChat(handoff?.answer !== undefined ? searchConversation(handoff) : undefined));
+  const initialDraft =
+    handoff && handoff.answer === undefined && !handoff.isSent
+      ? { text: handoff.query, files: handoff.files ?? [] }
+      : null;
 
   const { messages, sendMessage, setMessages, stop, status, error, clearError, addToolOutput } = useChat({ chat });
 
@@ -119,35 +110,18 @@ export default function ChatPage() {
   const lastMessage = messages[messages.length - 1];
   const showLoadingIndicator = isLoading && lastMessage?.role !== "assistant";
 
-  const requestOptions = () => ({
-    headers: outgoingApiKey ? { "x-api-key": outgoingApiKey } : undefined,
-    body: {
-      model: model,
-      datasetIds,
-      autonomy,
-      relevance: judged.length
-        ? {
-            relevant: relevantSources.map(({ displayName, fileId }) => ({ displayName, fileId })),
-            notRelevant: judged
-              .filter((source) => source.relevance === "notRelevant")
-              .map(({ displayName, fileId }) => ({ displayName, fileId })),
-          }
-        : undefined,
-    },
-  });
-
   // An answered `ask_user` completes the turn's tool calls: send it back (with this page's
   // settings) so the agent resumes.
   const answerTool = async (tool: "ask_user" | "plan", toolCallId: string, answer: AskUserAnswer | PlanAnswer) => {
     await addToolOutput({ tool, toolCallId, output: answer });
-    sendMessage(undefined, requestOptions());
+    sendMessage(undefined, requestOptions(datasetIds, judged));
   };
 
   const handleSubmit = (message: PromptInputMessage) => {
     if (needsClientKey) return;
     clearError();
 
-    sendMessage({ text: message.text, files: message.files }, requestOptions());
+    sendMessage({ text: message.text, files: message.files }, requestOptions(datasetIds, judged));
   };
 
   const handleRegenerate = () => {
@@ -168,7 +142,7 @@ export default function ChatPage() {
     clearError();
     // Drop the last user message too -- sendMessage re-appends it.
     setMessages(messages.slice(0, messages.length - lastUserIndex - 1));
-    sendMessage({ text, files }, requestOptions());
+    sendMessage({ text, files }, requestOptions(datasetIds, judged));
   };
 
   const handleClear = () => {
@@ -178,6 +152,8 @@ export default function ChatPage() {
     clearError();
   };
 
+  // Asking before the selection is known would search every dataset.
+  if (scope.isPending) return <PageLoading />;
   return (
     <div className="flex h-full w-full flex-col">
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-sidebar/85 px-4 backdrop-blur-xl">
@@ -272,6 +248,7 @@ export default function ChatPage() {
         <ChatInput
           status={status}
           preview={messages.length === 0 ? previewPrompt : null}
+          initialDraft={initialDraft}
           onSubmit={handleSubmit}
           onStop={stop}
           onClear={handleClear}

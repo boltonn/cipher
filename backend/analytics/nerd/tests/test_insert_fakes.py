@@ -48,3 +48,32 @@ def test_unclosed_tags_are_dropped_and_the_name_still_found():
         ("Greg Wexley", "person.name"),
         ("FedEx", "organization.name"),
     ]
+
+
+PRODUCT_CAST = f.Cast(
+    people=[f.Person(given="Greg", surname="Wexley")],
+    orgs=["Razer", "Quillbay Ltd"],
+    places=["Denver"],
+    address="12 Elm St\nDenver, CO 80202",
+    products=["Razer Blade 16"],
+)
+
+
+def product_spans(text: str) -> list[tuple[str, str]] | None:
+    result = f.labelled(text, PRODUCT_CAST)
+    return result and [(result[0][s["start"] : s["end"]], s["label"]) for s in result[1]]
+
+
+def test_untagged_product_is_labelled_before_its_maker():
+    assert product_spans("Your Razer Blade 16 from Razer shipped.") == [
+        ("Razer Blade 16", "product.name"),
+        ("Razer", "organization.name"),
+    ]
+
+
+def test_product_in_an_organization_tag_becomes_a_product():
+    assert product_spans("Order: <org>Razer Blade 16</org>") == [("Razer Blade 16", "product.name")]
+
+
+def test_product_cut_by_a_maker_tag_drops_the_row():
+    assert product_spans("Order: <org>Razer</org> Blade 16") is None

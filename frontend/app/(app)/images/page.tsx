@@ -53,6 +53,7 @@ export default function ImageSearchPage({ searchParams }: { searchParams: PageSe
     paginatedData,
     filters,
     setFilters,
+    setDatasetIds,
     actions,
     isPending,
     isFetching,
@@ -112,7 +113,9 @@ export default function ImageSearchPage({ searchParams }: { searchParams: PageSe
           eyebrow="Images"
           value={
             isSimilarityMode || queryLabel
-              ? `${totalAssets.toLocaleString()} results`
+              ? isPending
+                ? "Searching…"
+                : `Closest first, of ${totalAssets.toLocaleString()} images`
               : `${totalAssets.toLocaleString()} images`
           }
           extra={
@@ -134,9 +137,7 @@ export default function ImageSearchPage({ searchParams }: { searchParams: PageSe
                 datasetIds={filters.datasets ?? []}
                 placeholder="All datasets"
                 discoverableCheck={discoverable.discoverableCheck}
-                onChange={(datasetIds) =>
-                  setFilters((prev) => ({ ...prev, datasets: datasetIds.length ? datasetIds : undefined }))
-                }
+                onChange={setDatasetIds}
               />
               <Button
                 size="sm"

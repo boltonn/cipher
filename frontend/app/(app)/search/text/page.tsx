@@ -4,6 +4,7 @@ import { FilterChip } from "@/components/active-filters";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { PageHeader } from "@/components/page-header";
 import { PaginationModeToggle } from "@/components/pagination-mode-toggle";
+import { EntityGroupChip } from "@/features/global-search/components/filter-chips";
 import { PreviewPane } from "@/features/search/components/preview-pane";
 import { ResultsList } from "@/features/search/components/results-list";
 import { DiscoverableMatchesNote } from "@/features/datasets/components/discoverable-matches-note";
@@ -130,6 +131,22 @@ export default function SearchPage({ searchParams }: { searchParams: PageSearchP
           onSearchModeChange={handleSearchModeChange}
         />
         <SearchFiltersBar datasetIds={datasetIds} filters={filters} onFiltersChange={handleFiltersChange} />
+        {!!filters.entityGroups?.length && (
+          <div className="flex flex-wrap gap-1.5">
+            {filters.entityGroups.map((group) => (
+              <EntityGroupChip
+                key={group.join()}
+                entityIds={group}
+                onRemove={() =>
+                  handleFiltersChange({
+                    ...filters,
+                    entityGroups: filters.entityGroups?.filter((other) => other !== group),
+                  })
+                }
+              />
+            ))}
+          </div>
+        )}
         {graphExpandLabel && (
           <FilterChip
             icon={<Waypoints />}

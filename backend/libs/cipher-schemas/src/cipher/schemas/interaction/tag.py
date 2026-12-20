@@ -107,6 +107,7 @@ class TagTrainingReadiness(BaseModel):
     is_ready: bool
 
 
+BLANK_TAG = "blank"
 HAS_TEXT_TAG = "has_text"
 IDENTITY_DOCUMENT_TAG = "identity_document"
 
@@ -197,6 +198,14 @@ BUILT_IN_TAGS: tuple[TagDefinition, ...] = (
         "labelling it not has_text keeps OCR off it.",
         icon="scan-text",
         step=EnrichmentType.OCR,
+        is_built_in=True,
+    ),
+    TagDefinition(
+        name=BLANK_TAG,
+        target_type=TagTargetType.CONTENT,
+        description="An image that is one flat colour or fully transparent. Left out of image search unless "
+        "filtered for, and skipped by image embedding, face detection and OCR. Set by a pixel check.",
+        icon="square-dashed",
         is_built_in=True,
     ),
     TagDefinition(

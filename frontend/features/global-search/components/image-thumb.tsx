@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { ImageOff } from "lucide-react";
 import { useState } from "react";
 
-/** A square image tile that opens similar images; an image that won't load shows a quiet placeholder. */
+/** A square image tile that opens the image; an image that won't load shows a quiet placeholder. */
 export function ImageThumb({ imageId, onOpen }: { imageId: string; onOpen: () => void }) {
   const [failed, setFailed] = useState(false);
   const src = imagesService.getImageUrl(imageId, IMAGE_SIZE.thumbnail);
@@ -16,7 +16,7 @@ export function ImageThumb({ imageId, onOpen }: { imageId: string; onOpen: () =>
     <button
       type="button"
       onClick={onOpen}
-      aria-label="Find similar images"
+      aria-label="Open image"
       className="grid aspect-square place-items-center overflow-hidden rounded-md border border-border bg-muted"
     >
       {failed ? (

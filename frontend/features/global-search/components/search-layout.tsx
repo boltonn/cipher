@@ -3,17 +3,7 @@
 import { PageHeader } from "@/components/page-header";
 import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { Search } from "lucide-react";
-import type { LaneName } from "../types";
 import { GlobalSearchBar } from "./global-search-bar";
-
-const LANE_CHIPS: { lane: LaneName; label: string }[] = [
-  { lane: "text", label: "Text" },
-  { lane: "entities", label: "People & organizations" },
-  { lane: "images", label: "Images" },
-  { lane: "faces", label: "Faces" },
-  { lane: "events", label: "Events" },
-  { lane: "places", label: "Places" },
-];
 
 interface SearchLayoutProps {
   query: string;
@@ -24,16 +14,16 @@ interface SearchLayoutProps {
   exactMatch: boolean;
   onExactMatchChange: (exactMatch: boolean) => void;
   /** Header readout, e.g. the result timing. */
-  value?: React.ReactNode;
-  /** When set, shows "All · …" chips that open each lane's own page with this query. */
-  onOpenLane?: (lane: LaneName) => void;
+  value: React.ReactNode;
   filterChips?: React.ReactNode;
+  /** Under the box: the kinds of search, e.g. `SearchTypeTabs`. */
+  tabs?: React.ReactNode;
   /** Extra header actions next to the dataset picker, e.g. saving the search. */
   headerActions?: React.ReactNode;
   children: React.ReactNode;
 }
 
-/** Shared frame of the search pages: header + dataset, the one search box, lane chips, then the body. */
+/** Frame of the results page: header + dataset, the one search box, filters, then the body. */
 export function SearchLayout({
   query,
   datasetIds,
@@ -43,8 +33,8 @@ export function SearchLayout({
   exactMatch,
   onExactMatchChange,
   value,
-  onOpenLane,
   filterChips,
+  tabs,
   headerActions,
   children,
 }: SearchLayoutProps) {
@@ -53,7 +43,7 @@ export function SearchLayout({
       <PageHeader
         eyebrow="Search"
         icon={<Search size={10} className="text-primary/50" />}
-        value={value ?? "Everything in your datasets"}
+        value={value}
         actions={
           <div className="flex items-center gap-2">
             {headerActions}
@@ -64,31 +54,16 @@ export function SearchLayout({
       <div className="mt-4 space-y-2">
         <GlobalSearchBar
           query={query}
+          datasetIds={datasetIds}
           onSearch={onSearch}
           isSearching={isSearching}
           exactMatch={exactMatch}
           onExactMatchChange={onExactMatchChange}
         />
-        {onOpenLane && (
-          <nav aria-label="Search one kind of result" className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="inline-flex h-7 items-center rounded-full bg-primary/15 px-2.5 font-medium text-primary">
-              All
-            </span>
-            {LANE_CHIPS.map(({ lane, label }) => (
-              <button
-                key={lane}
-                type="button"
-                onClick={() => onOpenLane(lane)}
-                className="inline-flex h-7 items-center rounded-full border border-border px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
-        )}
+        {tabs}
         {filterChips}
       </div>
-      <div className="mt-5">{children}</div>
+      <div className="mt-4">{children}</div>
     </div>
   );
 }

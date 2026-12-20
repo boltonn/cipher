@@ -21,7 +21,7 @@ from cipher.schemas.ingestion.user import (
     UsersRequest,
     UserUpdate,
 )
-from cipher.schemas.interaction.tag import TagTargetType, TagTrainingReadiness
+from cipher.schemas.interaction.tag import BLANK_TAG, TagTargetType, TagTrainingReadiness
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[AdminUserDep])
 
@@ -136,6 +136,6 @@ async def tag_training_readiness(admin: AdminUserDep, datastore: TagRepositoryDe
             is_ready=row.labelled >= min_positives,
         )
         for row in await datastore.stats(user_id=admin.id)
-        if row.target_type == TagTargetType.CONTENT and (row.labelled or row.rejected)
+        if row.target_type == TagTargetType.CONTENT and row.tag != BLANK_TAG and (row.labelled or row.rejected)
     ]
     return sorted(rows, key=lambda row: (-row.positives, row.tag))

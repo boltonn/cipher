@@ -101,7 +101,7 @@ doesn't embed it: `extract-text --filetype markdown` alone leaves markdown out o
 | `resolve-entities` | The whole resolution stage: same names, match names, match new entities, places (gazetteer), links and suggestions. Incremental unless `--full`. | `--full`, `--concurrency`, `--skip-locations`, `--auto-threshold`, `--review-low` |
 | `resolve-locations` | Just the places step: location mentions → global place entities. Re-run alone after adding a custom place (`custom_places.jsonl`). | |
 | `resolve-event-links` | Just the event step: participant and place links → entities / locations. Re-run after `extract-events`. | |
-| `profile-dataset` | Recompute the dataset profile behind the empty-query search briefing. | `--all` |
+| `profile-dataset` | Recompute the dataset profile behind the dataset page's overview. | `--all` |
 
 ---
 

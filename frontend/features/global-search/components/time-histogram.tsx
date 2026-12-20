@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 import { useState } from "react";
 import type { MonthCount } from "../types";
 
-const MAX_BARS = 48;
+const MAX_BARS = 120;
+const MAX_X_LABELS = 10;
 
 export interface TimeBin {
   label: string;
@@ -60,6 +61,28 @@ export function binMonths(months: MonthCount[]): TimeBin[] {
   return bins;
 }
 
+/** The smallest round number at or above `value` (4,000 for 3,988), whole files only. */
+function roundUp(value: number) {
+  const power = 10 ** Math.floor(Math.log10(Math.max(value, 1)));
+  const factor = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((step) => step * power >= value) ?? 10;
+  return Math.ceil(factor * power);
+}
+
+/** X-axis labels at even steps: one per year where the span covers several, else the bins' own names. */
+function axisLabels(bins: TimeBin[]) {
+  const all = bins.map((bin, index) => ({ index, text: bin.label, isYearStart: bin.dateFrom.slice(5, 7) === "01" }));
+  const years = all
+    .filter((item) => item.isYearStart)
+    .map((item) => ({ ...item, text: String(yearOf(bins[item.index])) }));
+  const labels = years.length >= 3 ? years : all;
+  const step = Math.ceil(labels.length / MAX_X_LABELS);
+  return labels.filter((_, position) => position % step === 0);
+}
+
+function yearOf(bin: TimeBin) {
+  return Number(bin.dateFrom.slice(0, 4));
+}
+
 interface TimeHistogramProps {
   months: MonthCount[];
   /** Click a bar to filter to its date range. */
@@ -69,54 +92,88 @@ interface TimeHistogramProps {
   height?: number;
 }
 
-/** Files over time by content date: one hue, thin bars, value-first hover readout. */
-export function TimeHistogram({ months, onSelect, className, height = 64 }: TimeHistogramProps) {
+/** Files over time by content date: thin bars on a light grid, with a tooltip on hover or focus. */
+export function TimeHistogram({ months, onSelect, className, height = 96 }: TimeHistogramProps) {
   const bins = binMonths(months);
-  const [active, setActive] = useState<TimeBin | null>(null);
+  const [active, setActive] = useState<number | null>(null);
   if (bins.length === 0) return null;
-  const peak = Math.max(...bins.map((bin) => bin.files), 1);
+  const step = roundUp(Math.max(...bins.map((bin) => bin.files), 1) / 2);
+  const top = step * 2;
+  const center = (index: number) => ((index + 0.5) / bins.length) * 100;
 
   return (
-    <div className={cn("w-full", className)}>
-      <div className="mb-1 flex h-4 items-baseline justify-between text-xs text-muted-foreground">
-        {active ? (
-          <span>
-            <span className="font-medium text-foreground">{active.files.toLocaleString()}</span> files · {active.label}
-          </span>
-        ) : (
-          <span>Peak {peak.toLocaleString()} files</span>
-        )}
-      </div>
-      <div className="flex items-end gap-0.5" style={{ height }} onPointerLeave={() => setActive(null)}>
-        {bins.map((bin) => (
-          <button
-            key={bin.dateFrom}
-            type="button"
-            aria-disabled={!onSelect || bin.files === 0}
-            aria-label={`${bin.files.toLocaleString()} files, ${bin.label}`}
-            onPointerEnter={() => setActive(bin)}
-            onFocus={() => setActive(bin)}
-            onBlur={() => setActive(null)}
-            onClick={() => bin.files > 0 && onSelect?.(bin)}
-            className={cn(
-              "group flex h-full min-w-0 max-w-6 flex-1 items-end outline-none",
-              (!onSelect || bin.files === 0) && "cursor-default"
-            )}
+    <div className={cn("flex w-full gap-2 pt-2 text-[11px] text-muted-foreground", className)}>
+      <div aria-hidden className="relative w-10 shrink-0 tabular-nums" style={{ height }}>
+        {[0, step, top].map((tick) => (
+          <span
+            key={tick}
+            className="absolute right-0 translate-y-1/2 leading-none"
+            style={{ bottom: `${(tick / top) * 100}%` }}
           >
-            <span
-              className={cn(
-                "w-full rounded-t-[4px] bg-primary/85 transition-colors dark:bg-primary/70",
-                "group-hover:bg-primary group-focus-visible:bg-primary",
-                bin.files === 0 && "bg-transparent"
-              )}
-              style={{ height: bin.files ? `${Math.max(2, (bin.files / peak) * 100)}%` : 0 }}
-            />
-          </button>
+            {tick.toLocaleString()}
+          </span>
         ))}
       </div>
-      <div className="mt-1 flex justify-between text-xs text-muted-foreground">
-        <span>{bins[0].label}</span>
-        <span>{bins[bins.length - 1].label}</span>
+      <div className="min-w-0 flex-1">
+        <div className="relative" style={{ height }} onPointerLeave={() => setActive(null)}>
+          {[0, step, top].map((tick) => (
+            <div
+              key={tick}
+              aria-hidden
+              className={cn("absolute inset-x-0 border-t", tick === 0 ? "border-border" : "border-border/50")}
+              style={{ bottom: `${(tick / top) * 100}%` }}
+            />
+          ))}
+          <div className="absolute inset-0 flex">
+            {bins.map((bin, index) => (
+              <button
+                key={bin.dateFrom}
+                type="button"
+                disabled={!onSelect || bin.files === 0}
+                aria-label={`${bin.files.toLocaleString()} files, ${bin.label}`}
+                onPointerEnter={() => setActive(bin.files > 0 ? index : null)}
+                onFocus={() => setActive(index)}
+                onBlur={() => setActive(null)}
+                onClick={() => onSelect?.(bin)}
+                className="flex h-full min-w-0 flex-1 items-end justify-center px-px outline-none"
+              >
+                {bin.files > 0 && (
+                  <span
+                    className={cn(
+                      "w-full max-w-6 rounded-t-[3px] transition-colors",
+                      active === index ? "bg-primary" : "bg-primary/60"
+                    )}
+                    style={{ height: `max(2px, ${(bin.files / top) * 100}%)` }}
+                  />
+                )}
+              </button>
+            ))}
+          </div>
+          {active !== null && (
+            <div
+              className="pointer-events-none absolute z-10 mb-1.5 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-xs shadow-md"
+              style={{
+                bottom: `${(bins[active].files / top) * 100}%`,
+                left: `${center(active)}%`,
+                transform: `translateX(-${center(active)}%)`,
+              }}
+            >
+              <span className="font-medium text-foreground">{bins[active].files.toLocaleString()}</span>{" "}
+              {bins[active].files === 1 ? "file" : "files"} · {bins[active].label}
+            </div>
+          )}
+        </div>
+        <div aria-hidden className="relative mt-1.5 h-4 tabular-nums">
+          {axisLabels(bins).map(({ index, text }) => (
+            <span
+              key={index}
+              className="absolute -translate-x-1/2 whitespace-nowrap"
+              style={{ left: `${center(index)}%` }}
+            >
+              {text}
+            </span>
+          ))}
+        </div>
       </div>
     </div>
   );

@@ -86,13 +86,14 @@ export function LocationsControls({
   const { data: categories = [] } = useLocationCategories();
   const { data: entity } = useEntity(filters.entityId);
 
-  const activeFilters =
+  const resettable =
     (filters.entityId ? 1 : 0) +
-    filters.datasetIds.length +
     filters.sources.length +
     filters.categories.length +
     (filters.dateFrom ? 1 : 0) +
     (filters.dateTo ? 1 : 0);
+
+  const activeFilters = resettable + filters.datasetIds.length;
 
   // Collapsed: a single chip that stays out of the map's way but keeps the
   // point count and a way back to the filters visible.
@@ -117,10 +118,10 @@ export function LocationsControls({
       <div className="mb-2.5 flex items-center justify-between">
         <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Filters</span>
         <div className="flex items-center gap-1">
-          {activeFilters > 0 && (
+          {resettable > 0 && (
             <button
               type="button"
-              onClick={() => onChange(EMPTY_LOCATION_FILTERS)}
+              onClick={() => onChange({ ...EMPTY_LOCATION_FILTERS, datasetIds: filters.datasetIds })}
               className="px-1 text-xs text-muted-foreground hover:text-foreground"
             >
               Reset

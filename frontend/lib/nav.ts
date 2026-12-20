@@ -59,7 +59,7 @@ export const NAV = {
       title: "Search",
       url: "/search",
       icon: Search,
-      blurb: "One box for everything — or start from an overview of what's in a dataset.",
+      blurb: "One box for everything: people, emails, documents, images, events and places.",
       children: [
         {
           title: "Text",

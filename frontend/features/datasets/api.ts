@@ -274,7 +274,7 @@ export function useDeleteDataset(onSuccess?: () => void) {
   });
 }
 
-/** Merged profile of `datasetIds` (empty = every accessible dataset): the search briefing. */
+/** Merged profile of `datasetIds` (empty = every accessible dataset): the dataset page's overview. */
 export function useDatasetProfile(datasetIds: string[]) {
   return useQuery({
     queryKey: ["datasets", "profile", datasetIds],

@@ -29,6 +29,25 @@ MBOX_FROM_LINE = re.compile(
 )
 
 
+# How much of a file the email check reads: transport headers can push `Message-ID` some way down.
+HEADER_PEEK_BYTES = 8192
+_HEADER_BLOCK = re.compile(rb"(?:[A-Za-z][A-Za-z0-9-]*:[^\n]*\n(?:[ \t]+\S[^\n]*\n)*)+")
+_MESSAGE_ID = re.compile(rb"^message-id:\s*<[^>\s]+>", re.IGNORECASE | re.MULTILINE)
+_DATE_OR_FROM = re.compile(rb"^(?:date|from):", re.IGNORECASE | re.MULTILINE)
+_WEB_ARCHIVE_SUFFIXES = frozenset({".mht", ".mhtml"})
+
+
+def opens_with_email_headers(data: bytes, *, name: str | None = None) -> bool:
+    """Whether the bytes open with email headers: `Message-ID` and a `Date` or `From`, whatever the file is called.
+
+    A saved web page (`.mht`) is written with the same headers, so its extension wins.
+    """
+    if name and Path(name).suffix.lower() in _WEB_ARCHIVE_SUFFIXES:
+        return False
+    headers = _HEADER_BLOCK.match(data[:HEADER_PEEK_BYTES])
+    return bool(headers and _MESSAGE_ID.search(headers[0]) and _DATE_OR_FROM.search(headers[0]))
+
+
 class MagicRule(NamedTuple):
     magic: bytes
     offset: int
@@ -88,7 +107,7 @@ class MagicNumberFilterTyper:
     def infer_bytes(self, data: bytes, name: str | None = None) -> FileTypeInfo | None:
         """Infer file type from raw bytes using magic numbers (no bytes at all: `empty`).
 
-        `name` tells a zip-based format (`ZIP_BASED_FILETYPES`) apart from a plain zip.
+        `name` tells a zip-based format (`ZIP_BASED_FILETYPES`) apart from a plain zip, and a saved web page from an email.
         """
         if not data:
             return self._name_map.get("empty")
@@ -99,6 +118,8 @@ class MagicNumberFilterTyper:
                 return rule.info
         if MBOX_FROM_LINE.match(data):
             return self._name_map.get("mbox")
+        if opens_with_email_headers(data, name=name):
+            return self._name_map.get("eml")
         return None
 
     def infer_path(self, path: Path, n: int | None = None, name: str | None = None) -> FileTypeInfo | None:
@@ -106,15 +127,16 @@ class MagicNumberFilterTyper:
 
         Pass `name` when the bytes live somewhere their name doesn't (a blob named by its hash).
         """
-        n = n or self.max_magic_length
+        n = n or max(self.max_magic_length, HEADER_PEEK_BYTES)
+        name = name or path.name
         try:
             if path.stat().st_size == 0:
                 return self._name_map.get("empty")
             with path.open("rb") as f:
                 header = f.read(n)
-                if info := self.infer_bytes(header):
-                    if info["filetype"] == "zip":
-                        return self._refine_zip(path, name=name or path.name) or info
+                if info := self.infer_bytes(header, name=name):
+                    if info["filetype"] == "zip" or info["filetype"] in ZIP_BASED_FILETYPES:
+                        return self._refine_zip(path, name=name) or info
                     return info
         except (OSError, PermissionError) as e:
             logger.warning(f"Could not read file at {path} for byte inference: {e}")
@@ -122,7 +144,7 @@ class MagicNumberFilterTyper:
         # 2. Try Extension Matching (Fallback)
         # O(1) lookup in our pre-compiled map
         # logger.debug(f"Falling back to extension matching for {path.name}")
-        return self.match_extension(Path(name or path.name).suffix)
+        return self.match_extension(Path(name).suffix)
 
     def _refine_zip(self, file: Path | BinaryIO, *, name: str | None) -> FileTypeInfo | None:
         """The specific format of a zip: OOXML by its contents, else a zip-based format its extension names."""
@@ -149,10 +171,8 @@ class MagicNumberFilterTyper:
 
     def infer_stream(self, stream: BinaryIO) -> FileTypeInfo | None:
         """Infer type from a seekable binary stream without reading everything."""
-        # 1. Peek only what we need for the longest magic number
-        n = self.max_magic_length
-        if n == 0:
-            return None
+        # 1. Peek only what the magic numbers and the email check need
+        n = max(self.max_magic_length, HEADER_PEEK_BYTES)
 
         current_pos = stream.tell()
         header = stream.read(n)

@@ -55,8 +55,8 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
   const initialParams = use(searchParams);
   // "See all" from global search: its query and dataset, not URL-synced.
   const [handoff] = useState(() => readHandoff("entities"));
-  const linkedDatasetId = initialParams.datasetId ?? handoff?.datasetId;
-  const { datasetIds, setDatasetIds } = useDatasetScope(linkedDatasetId ? [linkedDatasetId] : undefined);
+  const linkedDatasetId = initialParams.datasetId;
+  const { datasetIds, setDatasetIds } = useDatasetScope(linkedDatasetId ? [linkedDatasetId] : handoff?.datasetIds);
   const [initialFilters] = useState<EntityFilters>(() => {
     const f: EntityFilters = {};
     const { entityType: et, selectorType: st, selectorSubtype: ss } = initialParams;

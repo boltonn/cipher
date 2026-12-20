@@ -10,10 +10,10 @@ from pydantic import Field
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas.content.image import ImageSimilarityResult
 from cipher.schemas.content.results import FileSearchResult, ResultShape
-from cipher.schemas.graph.entity import EntitySearchResult
+from cipher.schemas.graph.entity import EntityListItem
 from cipher.schemas.graph.event import Event
 from cipher.schemas.graph.location import Location
-from cipher.schemas.graph.ontology import EntityType
+from cipher.schemas.graph.ontology import EntityType, SelectorType
 from cipher.schemas.identity.face import FacePublic
 from cipher.schemas.ingestion.file import File
 from cipher.schemas.interaction.search_record import SearchRecord, SearchRequest
@@ -79,7 +79,7 @@ class OverviewResponse(BaseModel):
     )
     layout: OverviewLayout
     text: Lane[FileSearchResult]
-    entities: Lane[EntitySearchResult]
+    entities: Lane[EntityListItem]
     images: Lane[ImageSimilarityResult]
     files: Lane[File]
     events: Lane[Event]
@@ -105,11 +105,12 @@ class SearchSuggestion(BaseModel):
 
 
 class NameOption(BaseModel):
-    """One thing a typed name might mean: a person, an auto-created spelling, or an email address."""
+    """One thing a typed name might mean: a person, an auto-created spelling, or an identifier such as an email address."""
 
     entity_ids: list[str] = Field(description="Every entity under this spelling (stubs that differ only in case)")
     display_name: str
     entity_type: EntityType
+    selector_type: SelectorType | None = Field(default=None, description="Set for an identifier")
     is_provisional: bool = False
     detail: str | None = Field(default=None, description="e.g. `986 emails · linked to Greg Wexley`")
     is_suggested: bool = Field(default=False, description="Ticked by default: very likely the same person")
@@ -123,7 +124,7 @@ class NameChoice(BaseModel):
 
 
 class SearchAssist(BaseModel):
-    """The AI part of a results page, from the backend's default LLM; cached on the search record."""
+    """The AI part of a results page, from the backend's default LLM, plus who its names could mean."""
 
     answer: str | None = Field(default=None, description="Short answer from the top passages; only for questions")
     citations: list[AssistCitation] = Field(default_factory=list)

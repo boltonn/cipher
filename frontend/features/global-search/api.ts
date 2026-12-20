@@ -1,10 +1,20 @@
 import { apiClient } from "@/lib/api-client";
 import type { PaginatedResponse } from "@/types/common";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import type { DatasetBrief, OverviewRequest, OverviewResponse, SearchAssist, SearchRecord } from "./types";
+import type {
+  DatasetBrief,
+  ExpandableLanes,
+  Lane,
+  OverviewRequest,
+  OverviewResponse,
+  SearchAssist,
+  SearchRecord,
+} from "./types";
 
 const overviewKey = (searchId: string) => ["search-overview", searchId] as const;
+
+const LANE_PAGE_SIZE = 50;
 
 const globalSearchService = {
   /** Runs every lane and records the search; the response carries its `searchId`. */
@@ -15,6 +25,16 @@ const globalSearchService = {
   /** Re-runs a stored search (Back, reload) without recording it again. */
   rerun: async (searchId: string): Promise<OverviewResponse> => {
     const { data } = await apiClient.post<OverviewResponse>(`/search/history/${searchId}/overview`);
+    return data;
+  },
+  lane: async <K extends keyof ExpandableLanes>(
+    searchId: string,
+    lane: K,
+    offset: number
+  ): Promise<Lane<ExpandableLanes[K]>> => {
+    const { data } = await apiClient.get<Lane<ExpandableLanes[K]>>(`/search/history/${searchId}/${lane}`, {
+      params: { limit: LANE_PAGE_SIZE, offset },
+    });
     return data;
   },
   assist: async (searchId: string): Promise<SearchAssist> => {
@@ -76,6 +96,19 @@ export function useSearchOverview(searchId: string) {
     queryFn: () => globalSearchService.rerun(searchId),
     staleTime: 10 * 60_000,
     gcTime: 30 * 60_000,
+  });
+}
+
+/** Everything in a lane that has no page of its own, a page at a time, once it is expanded. */
+export function useFullLane<K extends keyof ExpandableLanes>(searchId: string, lane: K, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: [...overviewKey(searchId), lane],
+    queryFn: ({ pageParam }) => globalSearchService.lane(searchId, lane, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, pages) =>
+      lastPage.items.length === LANE_PAGE_SIZE ? pages.length * LANE_PAGE_SIZE : undefined,
+    enabled,
+    staleTime: 10 * 60_000,
   });
 }
 

@@ -6,6 +6,7 @@ from pydantic import BeforeValidator, Field, StringConstraints, field_serializer
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import ModelTagType, PageParams, PaginatedResponse
+from cipher.schemas.interaction.tag import BLANK_TAG
 
 IMAGE_EMBEDDING_DIMENSION = 512
 
@@ -179,6 +180,11 @@ class BaseImageSearchParameters(PageParams):
     min_tag_score: float = Field(default=0.5, ge=0, le=1, description="Score a predicted tag must reach")
     limit: int = Field(10, description="Number of results to return", ge=1, le=100)
     sort_by: ImageSortField = Field(ImageSortField.DATE_TAKEN, description="Sort field")
+
+    @property
+    def hides_blank(self) -> bool:
+        """Images tagged `blank` are left out unless `tags` asks for them."""
+        return BLANK_TAG not in (self.tags or [])
 
     model_config = {
         "json_schema_extra": {

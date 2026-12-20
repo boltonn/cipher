@@ -18,6 +18,7 @@ function handoffFilters(handoff: SearchHandoff): SearchFilters {
   const next: SearchFilters = {};
   const groups = (handoff.filters?.filetypeGroups ?? []).filter(isSearchFiletypeGroup);
   if (handoff.filters?.entityIds.length) next.entityIds = handoff.filters.entityIds;
+  if (handoff.filters?.entityGroups?.length) next.entityGroups = handoff.filters.entityGroups;
   if (groups.length) next.filetypeGroups = groups;
   if (handoff.filters?.dateFrom) next.dateFrom = `${handoff.filters.dateFrom}T00:00:00`;
   if (handoff.filters?.dateTo) next.dateTo = `${handoff.filters.dateTo}T00:00:00`;
@@ -90,8 +91,10 @@ export const useSearchController = (
       : undefined
   );
   // A deep link / handoff naming datasets scopes this view; otherwise the saved selection.
-  const linkedDatasetId = handoff?.datasetId ?? params.get("datasetId");
-  const scope = useDatasetScope(handoff?.chunkSearch?.datasetIds ?? (linkedDatasetId ? [linkedDatasetId] : undefined));
+  const linkedDatasetId = params.get("datasetId");
+  const scope = useDatasetScope(
+    handoff?.chunkSearch?.datasetIds ?? handoff?.datasetIds ?? (linkedDatasetId ? [linkedDatasetId] : undefined)
+  );
   const [minSimilarity, setMinSimilarity] = useState<number | undefined>(undefined);
   const [exactMatch, setExactMatch] = useState(() => !!handoff?.filters?.exactMatch);
   const [page, setPage] = useState(1);

@@ -23,6 +23,7 @@ from tqdm import tqdm
 from cipher.datastores.postgres.repositories import PostgresEntityRepository, PostgresMentionRepository
 from cipher.datastores.postgres.repositories.location import IS_GAZETTEER_PLACE
 from cipher.datastores.postgres.tables.location import LocationTable
+from cipher.datastores.postgres.utils import any_of
 from cipher.places import Gazetteer, Place, PlaceKind
 from cipher.schemas.graph.entity import EntityCreate
 from cipher.schemas.graph.location import LocationCreate
@@ -64,7 +65,7 @@ async def place_entities(session: AsyncSession, places: list[Place], *, dataset_
         return {}
     existing = await session.execute(
         select(LocationTable.source_id, LocationTable.id).where(
-            LocationTable.source_id.in_([p.id for p in places]),
+            any_of(LocationTable.source_id, [p.id for p in places]),
             IS_GAZETTEER_PLACE,
         )
     )

@@ -1,6 +1,7 @@
 import type {
   BBox,
   Country,
+  Location,
   LocationFeatureCollection,
   LocationFilters,
   PaginatedLocations,
@@ -40,6 +41,10 @@ export const locationsService = {
       .get<PaginatedLocations>(`/entities/${entityId}/locations`, { params: { page, limit } })
       .then((res) => res.data),
 
+  // GET /locations/{id}
+  getById: (id: string): Promise<Location> =>
+    apiClient.get<Location>(`${locationsBaseURL}/${id}`).then((res) => res.data),
+
   countries: (): Promise<Country[]> =>
     apiClient.get<Country[]>(`${locationsBaseURL}/countries`).then((res) => res.data),
 
@@ -65,6 +70,16 @@ export function useLocationParts(parentId: string | undefined) {
     queryKey: ["locations", "parts", parentId],
     queryFn: () => locationsService.parts(parentId!),
     enabled: !!parentId,
+    staleTime: 30_000,
+  });
+}
+
+/** One location by id (a deep link to it). */
+export function useLocation(id: string | undefined) {
+  return useQuery({
+    queryKey: ["locations", "one", id],
+    queryFn: () => locationsService.getById(id!),
+    enabled: !!id,
     staleTime: 30_000,
   });
 }

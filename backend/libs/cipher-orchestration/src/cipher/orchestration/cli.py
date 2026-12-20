@@ -23,6 +23,7 @@ import typer
 from loguru import logger
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import text
+from tqdm import tqdm
 
 from cipher.datastores.elasticsearch.projections import PROJECTIONS
 from cipher.datastores.elasticsearch.sync import sync
@@ -2486,7 +2487,7 @@ def profile_dataset_cmd(
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID")] = None,
     all_datasets: Annotated[bool, typer.Option("--all", help="Profile every dataset")] = False,
 ):
-    """Recompute the dataset profile behind the empty-query search briefing (docs/search.md §7).
+    """Recompute the dataset profile behind the dataset page's overview (docs/search.md §7).
 
     Composition, content-date histogram, the people/orgs, selectors and places mentioned in
     the most non-bulk files, top email correspondents, and a spread sample of images. A full
@@ -2500,7 +2501,7 @@ def profile_dataset_cmd(
             else:
                 dataset_ids = [await _resolve_dataset_id(session, dataset_id, dataset_name)]
             repo = PostgresDatasetProfileRepository(session=session)
-            for resolved_id in dataset_ids:
+            for resolved_id in tqdm(dataset_ids, desc="Profiling datasets", unit=" dataset"):
                 profile = await repo.compute(dataset_id=resolved_id)
                 logger.success(
                     f"Profiled {resolved_id}: {profile.file_count} files, "

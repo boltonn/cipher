@@ -7,14 +7,14 @@ import { formatDistanceToNow, parseISO } from "date-fns";
 import { History, Star } from "lucide-react";
 import Link from "next/link";
 
-function SearchRow({ record }: { record: SearchRecord }) {
+export function SearchRow({ record }: { record: SearchRecord }) {
   const setSaved = useSetSearchSaved();
   const isSaved = !!record.dateSaved;
   const label = record.name || record.query || "Filtered browse";
   const Icon = isSaved ? Star : History;
 
   return (
-    <li className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
+    <li className="group relative flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
       <Icon className={isSaved ? "size-3.5 fill-primary text-primary" : "size-3.5 text-muted-foreground"} />
       <Link href={`/search/${record.id}`} className="min-w-0 flex-1">
         <span className="block truncate text-sm text-foreground">{label}</span>
@@ -22,13 +22,13 @@ function SearchRow({ record }: { record: SearchRecord }) {
           <span className="block truncate text-xs text-muted-foreground">{record.query}</span>
         )}
       </Link>
-      <span className="shrink-0 text-xs text-muted-foreground">
+      <span className="shrink-0 text-xs text-muted-foreground group-focus-within:opacity-0 group-hover:opacity-0">
         {formatDistanceToNow(parseISO(record.dateLastRun), { addSuffix: true })}
       </span>
       <Button
         variant="ghost"
         size="sm"
-        className="h-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute right-1 h-7 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
         disabled={setSaved.isPending}
         onClick={() => setSaved.mutate({ searchId: record.id, saved: !isSaved })}
       >

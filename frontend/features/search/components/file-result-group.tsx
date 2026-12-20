@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { Database, Languages, Target, Sparkles } from "lucide-react";
 import { FiletypeGroupIcon } from "@/features/files/components/filetype-group-icon";
-import { matchTerms, snippetRange } from "../highlight";
+import { matchTerms, snippetRange, withoutTableMarkup } from "../highlight";
 import type { GroupedFileResult, SearchMode } from "../types";
 import { MentionMarkedText } from "./mention-marked-text";
 import { SOURCE_ORIGIN, sourceLabel } from "./source-filter";
@@ -42,20 +42,21 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
   const showMatchSignals = searchMode === "semantic" || searchMode === "hybrid";
 
   const dateLabel = (() => {
-    const raw = topChunk.dateCreated;
+    const raw = topChunk.dateContent;
     if (!raw) return null;
     const d = new Date(raw);
-    return Number.isNaN(d.getTime()) ? null : format(d, "MMM d, yyyy");
+    return Number.isNaN(d.getTime()) ? null : format(d, "d MMM yyyy");
   })();
   const meta = [
     FILETYPE_GROUP_LABELS[group.filetypeGroup],
+    topChunk.sender,
     topChunk.pageNumber ? `p. ${topChunk.pageNumber}` : null,
     dateLabel,
     copiesLabel(group.copyCount, group.datasetCount),
   ].filter(Boolean);
   const terms = matchTerms(topChunk, query, searchMode);
   // Translated text has no mention offsets; query terms are still marked (an English query finds English words).
-  const text = translation?.textTranslated ?? topChunk.text;
+  const text = withoutTableMarkup(translation?.textTranslated ?? topChunk.text);
   const spans = translation ? [] : topChunk.mentionSpans;
   const snippet = snippetRange(
     text,
@@ -75,23 +76,19 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
           : "border-l-4 border-l-transparent hover:bg-muted/30"
       )}
     >
-      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground">
-        <FiletypeGroupIcon filetypeGroup={group.filetypeGroup} className="h-3 w-3 shrink-0" />
-        <span className="flex-1 truncate">{group.displayName}</span>
+      <div className="flex items-center gap-2">
+        <FiletypeGroupIcon filetypeGroup={group.filetypeGroup} className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="flex-1 truncate text-sm font-medium text-foreground">{group.displayName}</span>
         {showMatchSignals && group.matchCount > 1 && (
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold text-muted-foreground">
-            {group.matchCount} matches
-          </span>
+          <span className="shrink-0 text-xs text-muted-foreground">{group.matchCount} matches</span>
         )}
       </div>
-      <div className="mb-2 truncate font-mono text-[11px] text-muted-foreground/70">{meta.join("  ·  ")}</div>
+      <div className="mb-1.5 mt-0.5 truncate text-xs text-muted-foreground">{meta.join(" · ")}</div>
       <p
         className={cn(
           "mb-2 line-clamp-3 text-sm",
-          // Semantic/hybrid: the whole snippet is the matched chunk -- a left
-          // rule in the app's indigo mirrors the preview pane's chunk wash.
-          // Text mode leans on the cyan word marks instead.
-          showMatchSignals && "border-l-2 border-primary/30 pl-2.5",
+          // Semantic: no words to mark, so a left rule in the app's indigo mirrors the preview pane's chunk wash.
+          searchMode === "semantic" && "border-l-2 border-primary/30 pl-2.5",
           isSelected ? "text-foreground" : "text-muted-foreground"
         )}
       >
@@ -125,7 +122,8 @@ export function FileResultGroup({ group, isSelected, onSelect, searchMode, query
             <Sparkles className="h-2.5 w-2.5" /> AI summary
           </span>
         )}
-        {showMatchSignals && (
+        {/* a hybrid score is a rank blend, not a likeness, so a percentage of it means nothing */}
+        {searchMode === "semantic" && (
           <div className="flex items-center gap-1 rounded border border-annotation/20 bg-annotation/10 px-1.5 py-0.5 text-[11px] font-bold text-annotation">
             <Target className="h-2.5 w-2.5" />
             {(topChunk.score * 100).toFixed(1)}%

@@ -164,3 +164,17 @@ adding an enrichment ([pipeline.md](backend/docs/pipeline.md) §7), extending th
 ([entities.md](backend/docs/entities.md) §9), adding a `cipher` command ([cli.md](backend/docs/cli.md)).
 
 </details>
+
+#### Future Ideas
+
+* organization hierarchy automatically
+* communities including term analysis
+* search can tell when its more of a chat question
+* ip addresses of emails
+* organization logos / images?
+* chat with an individual file
+* integration of external services / APIs (different knowledge bases of people, documents, travel, etc. sometimes with their own data models and that i have written python api client wrappers for with pydantic models)
+
+
+
+

@@ -50,7 +50,7 @@ from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
-from cipher.datastores.postgres.utils import affected_rows, engine_of, normalize_name
+from cipher.datastores.postgres.utils import affected_rows, any_of, engine_of, normalize_name
 from cipher.names import (
     entity_keys,
     fold,
@@ -428,7 +428,7 @@ async def _candidate_details(session: AsyncSession, entity_ids: list[str]) -> di
     if not entity_ids:
         return {}
     alias_rows = (
-        await session.execute(select(EntityTable.id, EntityTable.aliases).where(EntityTable.id.in_(entity_ids)))
+        await session.execute(select(EntityTable.id, EntityTable.aliases).where(any_of(EntityTable.id, entity_ids)))
     ).all()
     aliases = {eid: tuple(a or ()) for eid, a in alias_rows}
 
@@ -437,7 +437,7 @@ async def _candidate_details(session: AsyncSession, entity_ids: list[str]) -> di
             select(EntityRelationshipTable.src_entity_id, SelectorTable.normalized_value)
             .join(SelectorTable, SelectorTable.entity_id == EntityRelationshipTable.dst_entity_id)
             .where(
-                EntityRelationshipTable.src_entity_id.in_(entity_ids),
+                any_of(EntityRelationshipTable.src_entity_id, entity_ids),
                 EntityRelationshipTable.relationship_type == RelationshipType.HAS_SELECTOR,
             )
         )
@@ -454,8 +454,8 @@ async def _candidate_details(session: AsyncSession, entity_ids: list[str]) -> di
                 EntityRelationshipTable.dst_entity_id,
                 EntityRelationshipTable.relationship_type,
             ).where(
-                EntityRelationshipTable.src_entity_id.in_(entity_ids)
-                | EntityRelationshipTable.dst_entity_id.in_(entity_ids)
+                any_of(EntityRelationshipTable.src_entity_id, entity_ids)
+                | any_of(EntityRelationshipTable.dst_entity_id, entity_ids)
             )
         )
     ).all()
@@ -473,12 +473,12 @@ async def _candidate_details(session: AsyncSession, entity_ids: list[str]) -> di
             neighbours.setdefault(dst, set()).add(src)
 
     # DOB / nationality: the person record, then what records already attached to the entity assert.
-    record_attrs = await _record_attributes(session, lambda nm: nm.c.entity_id.in_(entity_ids))
+    record_attrs = await _record_attributes(session, lambda nm: any_of(nm.c.entity_id, entity_ids))
     dob_rows = (
         await session.execute(
             select(EntityTable.id, PersonTable.date_of_birth)
             .join(PersonTable, PersonTable.id == EntityTable.person_id)
-            .where(EntityTable.id.in_(entity_ids), PersonTable.date_of_birth.is_not(None))
+            .where(any_of(EntityTable.id, entity_ids), PersonTable.date_of_birth.is_not(None))
         )
     ).all()
     dob = {eid: value.isoformat() for eid, value in dob_rows}
@@ -1205,7 +1205,7 @@ async def _dissolve_wrong_type_entities(session: AsyncSession, dataset_id: str, 
 
 async def _delete_entities(session: AsyncSession, ids: list[str]) -> int:
     if ids:
-        await session.execute(delete(EntityTable).where(EntityTable.id.in_(ids)))
+        await session.execute(delete(EntityTable).where(any_of(EntityTable.id, ids)))
         await PostgresTagRepository(session).delete_for_targets(target_type=TagTargetType.ENTITY, target_ids=ids)
     await session.commit()
     return len(ids)
@@ -1407,7 +1407,9 @@ async def _entity_weights(session: AsyncSession, entity_ids: list[str]) -> dict[
     """`entity_id -> (verified, mention count)`: which side of a merge survives."""
     mentions = select(func.count()).select_from(MentionTable).where(MentionTable.entity_id == EntityTable.id)
     rows = await session.execute(
-        select(EntityTable.id, is_canonical_entity(), mentions.scalar_subquery()).where(EntityTable.id.in_(entity_ids))
+        select(EntityTable.id, is_canonical_entity(), mentions.scalar_subquery()).where(
+            any_of(EntityTable.id, entity_ids)
+        )
     )
     return {eid: (bool(canonical), n) for eid, canonical, n in rows}
 
@@ -1452,7 +1454,8 @@ async def _apply_sure_merges(session: AsyncSession, dataset_id: str, merges: lis
     for links in groups.values():
         members = {e for m in links for e in (m.survivor_id, m.absorbed_id)}
         rows = {
-            r.id: r for r in (await session.execute(select(EntityTable).where(EntityTable.id.in_(members)))).scalars()
+            r.id: r
+            for r in (await session.execute(select(EntityTable).where(any_of(EntityTable.id, members)))).scalars()
         }
         if len(rows) < len(members) or len({r.entity_type for r in rows.values()}) > 1:
             continue

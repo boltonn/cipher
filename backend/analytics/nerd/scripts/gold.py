@@ -126,7 +126,9 @@ def _read_spans(path: Path) -> dict[str, set[tuple[int, int, str]]]:
     return {r["doc_id"]: {(s["start"], s["end"], s["label"]) for s in r["spans"]} for r in rows}
 
 
-def _predict(*, gold: Path, model_dir: str, device: str) -> dict[str, set[tuple[int, int, str]]]:
+def _predict(
+    *, gold: Path, model_dir: str, device: str, product_as_organization: bool = False
+) -> dict[str, set[tuple[int, int, str]]]:
     from nerd.model import NerdModel
 
     from cipher.schemas._base.common import ModelDevice
@@ -134,8 +136,13 @@ def _predict(*, gold: Path, model_dir: str, device: str) -> dict[str, set[tuple[
     rows = [json.loads(line) for line in gold.read_text().split("\n") if line.strip()]
     model = NerdModel(str(Path(model_dir).expanduser()), device=ModelDevice(device))
     predicted = model.infer_batch([r["text"] for r in rows])
+    fold = {"product.name": "organization.name"} if product_as_organization else {}
     return {
-        r["doc_id"]: {(s.start_offset, s.end_offset, s.label) for s in spans if s.label in LABELS.values()}
+        r["doc_id"]: {
+            (s.start_offset, s.end_offset, fold.get(s.label, s.label))
+            for s in spans
+            if fold.get(s.label, s.label) in LABELS.values()
+        }
         for r, spans in zip(rows, predicted, strict=True)
     }
 
@@ -184,6 +191,9 @@ def main() -> None:
     rate.add_argument("--model-dir", default=str(Path.home() / "models" / "nerd" / "nerd-canon-v3"))
     rate.add_argument("--device", default="cuda", choices=["cpu", "cuda"])
     rate.add_argument("--predictions", type=Path, default=None, help="score this JSONL instead of running nerd")
+    rate.add_argument(
+        "--product-as-organization", action="store_true", help="count product predictions as organizations"
+    )
     args = parser.parse_args()
 
     if args.command == "select":
@@ -203,7 +213,12 @@ def main() -> None:
         predicted = (
             _read_spans(args.predictions)
             if args.predictions
-            else _predict(gold=args.gold, model_dir=args.model_dir, device=args.device)
+            else _predict(
+                gold=args.gold,
+                model_dir=args.model_dir,
+                device=args.device,
+                product_as_organization=args.product_as_organization,
+            )
         )
         score(gold_path=args.gold, predicted=predicted)
 

@@ -52,6 +52,9 @@ export default function FacesPage({ searchParams }: { searchParams: PageSearchPa
     paginatedData,
     filters,
     setFilters,
+    setDatasetIds,
+    elsewhereCount,
+    queryFace,
     actions,
     fetchAllIds,
     similarId,
@@ -78,7 +81,7 @@ export default function FacesPage({ searchParams }: { searchParams: PageSearchPa
   const selection = useGridSelection();
   const isRejectedView = !!filters.rejectedOnly;
   // A new query or filter changes the result set, so an old selection would act on faces no longer shown.
-  const resultSetKey = JSON.stringify({ similarId, queryLabel, filters });
+  const resultSetKey = JSON.stringify({ similarId, queryFace, filters });
   const [prevResultSetKey, setPrevResultSetKey] = useState(resultSetKey);
   if (resultSetKey !== prevResultSetKey) {
     setPrevResultSetKey(resultSetKey);
@@ -137,12 +140,7 @@ export default function FacesPage({ searchParams }: { searchParams: PageSearchPa
                 datasetIds={filters.datasets ?? []}
                 placeholder="All datasets"
                 discoverableCheck={discoverable.discoverableCheck}
-                onChange={(datasetIds) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    datasets: datasetIds.length ? datasetIds : undefined,
-                  }))
-                }
+                onChange={setDatasetIds}
               />
               <PaginationModeToggle
                 mode={paginationMode}
@@ -184,6 +182,15 @@ export default function FacesPage({ searchParams }: { searchParams: PageSearchPa
 
         {/* Results */}
         <main className={cn("mt-6", isPaged && "flex min-h-0 flex-1 flex-col")}>
+          {elsewhereCount > 0 && (
+            <p className="mb-4 text-sm text-muted-foreground">
+              {elsewhereCount.toLocaleString()} more {elsewhereCount === 1 ? "match" : "matches"} in your other
+              datasets.{" "}
+              <button type="button" onClick={() => setDatasetIds([])} className="text-primary hover:underline">
+                Search all datasets
+              </button>
+            </p>
+          )}
           <DiscoverableMatchTiles
             discoverableMatches={discoverable.discoverableMatches}
             isChecking={discoverable.isChecking}

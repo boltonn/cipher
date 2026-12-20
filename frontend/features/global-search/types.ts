@@ -1,4 +1,4 @@
-import type { EntitySearchResult } from "@/features/entities/types";
+import type { EntityListItem, SelectorType } from "@/features/entities/types";
 import type { CipherEvent } from "@/features/events/types";
 import type { FacePublic } from "@/features/faces/types";
 import type { FileRecord } from "@/features/files/types";
@@ -65,6 +65,12 @@ export interface PlaceHit {
   longitude: number;
 }
 
+/** The lanes with no page of their own; they expand in place. */
+export interface ExpandableLanes {
+  files: FileRecord;
+  places: PlaceHit;
+}
+
 export interface OverviewLayout {
   queryKind: QueryKind;
   hero: LaneName | null;
@@ -81,7 +87,7 @@ export interface OverviewResponse {
   trail: SearchRecord[];
   layout: OverviewLayout;
   text: Lane<FileSearchResultRaw>;
-  entities: Lane<EntitySearchResult>;
+  entities: Lane<EntityListItem>;
   images: Lane<ImageSimilarityResult>;
   files: Lane<FileRecord>;
   events: Lane<CipherEvent>;
@@ -127,7 +133,9 @@ export interface SearchAssist {
 export interface NameOption {
   entityIds: string[];
   displayName: string;
-  entityType: EntitySearchResult["entityType"];
+  entityType: EntityListItem["entityType"];
+  /** Set for an identifier. */
+  selectorType: SelectorType | null;
   isProvisional: boolean;
   detail: string | null;
   /** Ticked by default: very likely the same person. */

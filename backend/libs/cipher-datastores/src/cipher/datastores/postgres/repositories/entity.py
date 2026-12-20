@@ -640,6 +640,8 @@ class PostgresEntityRepository(EntityRepository):
 
     async def list_entities(self, request: EntitySearchParameters) -> PaginatedEntitiesResponse:
         """List/filter entity nodes with pagination and sorting."""
+        # A plan cached from earlier searches ignores the words: 9 s instead of 56 ms for a common one on rag.
+        await self.session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
         where = []
         if request.dataset_ids:
             where.append(_in_datasets(request.dataset_ids))

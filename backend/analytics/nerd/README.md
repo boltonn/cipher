@@ -72,17 +72,26 @@ Everything runs on local models only, and the real and swapped text stays under 
 1. `scripts/corpus.py --dataset rag` exports distinct texts, dropping repeated templates after 3
    (SimHash) and the gold texts.
 2. `scripts/llm_label.py` labels them with the local LLM (resumable).
+   `scripts/classify_orgs.py` then has it sort every organization-labelled name into organization,
+   product (`product.name`: a named offering beyond the company's own name, e.g. `Amazon Alexa`; the
+   company's name stays an organization even when it means its service), person, place or not a name.
 3. `scripts/synth.py swap` replaces every person, organization and address with a fake of the same shape
    (`nerd.data.pii_swap`). Faker supplies the parts, drawn from about 30 locales. The real span sets the
    form: casing, initials, digit counts, `St`/`Street`, units, separators and line breaks. Real name words
    left outside spans are swapped too, emails and URLs are blanked as nerd does at inference, and digit
-   runs of 6 or more are randomized.
+   runs of 6 or more are randomized. With `--org-kinds` the organization spans are first relabelled by
+   `classify_orgs.py`; products keep their real names, and a name labelled once (or often enough across
+   the corpus, `--orgs-out`/`--products-out`) is labelled wherever it stands alone.
 4. `scripts/translate_marked.py` translates a sample into each target language. Spans are wrapped in
    `<per>`/`<org>`/`<loc>`/`<adr>` tags after person names become that language's names and addresses
    become that country's addresses. A translation is kept only if every tag comes back, with person and
    address contents unchanged.
 5. `scripts/synth.py bio` writes training-repo rows: whitespace words (Chinese per character),
    ≤250 words cut at paragraph breaks, never inside a span.
+6. `scripts/insert_fakes.py` adds exact-label rows from public Enron emails: the local LLM rewrites each
+   with a cast of fakes (people, a public brand and often one of its products, a fake company, places, an
+   address) and one hard addition (an email signature, a "Surname, Given" header, a form, an order line);
+   rows go through `synth.py bio --corpus enronfake`.
 
 Run it with `uv run --no-sync --offline --with faker ...`, since Faker is not a dependency.
 

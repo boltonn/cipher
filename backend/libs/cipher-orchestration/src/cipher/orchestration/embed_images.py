@@ -5,7 +5,7 @@ import gc
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from time import perf_counter
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,39 +16,74 @@ from cipher.datastores.postgres.repositories import (
     PostgresLocationRepository,
 )
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
+from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.utils import engine_of
+from cipher.orchestration.blank_images import BLANK_SKIP, is_flat, tag_blank_images
 from cipher.orchestration.exif_location import exif_location_create
 from cipher.orchestration.image_heads import DEFAULT_MIN_STORED_SCORE, write_head_scores
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas.content.image import ImageCreate
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
+from cipher.schemas.interaction.tag import TagTargetType
 from cipher.utils.uri import read_bytes
 
 if TYPE_CHECKING:
     from setfitcv.heads import TagHeads
     from setfitcv.model import CLIP
+    from torch import Tensor
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=10)
 
 
-def _sync_prepare_image(uri: str, preprocessor, min_image_side: int):
-    """CPU worker: fetch and preprocess image; None when it's under `min_image_side`."""
+class _PreparedImage(NamedTuple):
+    pixel_values: "Tensor | None"
+    """None when the image is under the minimum side."""
+    metadata: dict[str, Any]
+    is_flat: bool
+
+
+def _sync_prepare_image(uri: str, preprocessor, min_image_side: int) -> _PreparedImage | Exception:
+    """CPU worker: fetch and preprocess an image, and check whether it is flat."""
     from PIL import Image
     from setfitcv.utils import ImageMetadataExtractor
 
     try:
         img_bytes = read_bytes(uri)
-        img = Image.open(BytesIO(img_bytes)).convert("RGB")
-        if is_below_min_side(img, min_image_side):
-            return None
+        opened = Image.open(BytesIO(img_bytes))
+        flat = is_flat(opened)
+        img = opened.convert("RGB")
         meta: dict[str, Any] = {"width": img.width, "height": img.height}
         exif_meta = ImageMetadataExtractor.extract_metadata(img)
         if exif_meta:
             meta |= exif_meta
+        if is_below_min_side(img, min_image_side):
+            return _PreparedImage(pixel_values=None, metadata=meta, is_flat=flat)
         pixel_values = preprocessor(images=img, return_tensors="pt")["pixel_values"]
-        return pixel_values, meta
+        return _PreparedImage(pixel_values=pixel_values, metadata=meta, is_flat=flat)
     except Exception as e:
         return e
+
+
+async def _store_blank_images(session: "AsyncSession", *, blank: list[tuple[dict, dict[str, Any]]]) -> None:
+    """Keep blank images' size and EXIF (`image` row, location) without an embedding; `blank` is (file, metadata)."""
+    if not blank:
+        return
+    image_repo = PostgresImageRepository(session=session)
+    metadata = {file["sha256"]: meta for file, meta in blank}
+    embedded = await image_repo.get_embeddings(list(metadata))
+    await image_repo.upsert_image_batch(
+        [ImageCreate(id=sha256, **meta) for sha256, meta in metadata.items() if sha256 not in embedded]
+    )
+    if embedded:
+        await content_datasets(session, sha256s=list(embedded))
+    locations = [
+        location
+        for file, meta in blank
+        if (location := exif_location_create(meta, file_id=file["id"], dataset_id=file["dataset_id"]))
+    ]
+    if locations:
+        await PostgresLocationRepository(session=session).upsert_file_locations(rows=locations)
+    await PostgresTagRepository(session).refresh(target_type=TagTargetType.CONTENT, target_ids=list(metadata))
 
 
 async def _producer(
@@ -92,20 +127,33 @@ async def _producer(
         ]
         results = await asyncio.gather(*tasks)
 
+        blank = await tag_blank_images(
+            session,
+            flat={
+                item.resource["sha256"]: res.is_flat
+                for item, res in zip(batch, results, strict=True)
+                if isinstance(res, _PreparedImage)
+            },
+        )
         tensor_list, metadata_list, items = [], [], []
+        blank_files: list[tuple[dict, dict[str, Any]]] = []
         failed: dict[str, str | BaseException] = {}
-        skipped: list[str] = []
+        skipped: dict[str, str] = {}
         for item, res in zip(batch, results, strict=True):
-            if res is None:
-                skipped.append(item.enrichment.id)
-            elif isinstance(res, Exception):
+            if isinstance(res, Exception):
                 failed[item.enrichment.id] = res
+            elif item.resource["sha256"] in blank:
+                skipped[item.enrichment.id] = BLANK_SKIP
+                blank_files.append((item.resource, res.metadata))
+            elif res.pixel_values is None:
+                skipped[item.enrichment.id] = f"image under {min_image_side}px"
             else:
-                tensor_list.append(res[0])
-                metadata_list.append(res[1])
+                tensor_list.append(res.pixel_values)
+                metadata_list.append(res.metadata)
                 items.append(item)
 
-        await enrichment_repo.mark_skipped(dict.fromkeys(skipped, f"image under {min_image_side}px"))
+        await _store_blank_images(session, blank=blank_files)
+        await enrichment_repo.mark_skipped(skipped)
         await enrichment_repo.mark_failed(failed)
         await session.commit()
 

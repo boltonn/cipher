@@ -19,25 +19,32 @@ import { EventsTable } from "@/features/events/components/events-table";
 import { EMPTY_EVENT_FILTERS, type EventFilters, type EventSortField, type SortOrder } from "@/features/events/types";
 import { startOfMonth } from "date-fns";
 import { CalendarDays, CalendarRange, Search, Table2, Trash2, X } from "lucide-react";
-import { readHandoff } from "@/features/global-search/handoff";
+import { handoffDates, readHandoff } from "@/features/global-search/handoff";
 import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
+import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-search-params";
 import { useState } from "react";
 
-export default function EventsPage() {
-  const { datasetIds, setDatasetIds } = useDatasetScope();
+export default function EventsPage({ searchParams }: { searchParams: PageSearchParams }) {
+  // ?eventId= opens that event; "See all" from global search hands over its query, datasets and dates.
+  const linkedEventId = usePageSearchParams(searchParams).get("eventId");
+  const [handoff] = useState(() => readHandoff("events"));
+  const { datasetIds, setDatasetIds } = useDatasetScope(handoff?.datasetIds);
   const [view, setView] = useState<"calendar" | "table">("table");
   // 41px rows under a 40px header
   const [fitRef, fit] = useFitPage({ itemHeight: 41, reserved: 42 });
   const [page, setPage] = usePageNumber(fit.pageSize);
-  const [query, setQuery] = useState(() => readHandoff("events")?.query ?? "");
-  const [filters, setFilters] = useState<EventFilters>(EMPTY_EVENT_FILTERS);
+  const [query, setQuery] = useState(handoff?.query ?? "");
+  const [filters, setFilters] = useState<EventFilters>(() => ({
+    ...EMPTY_EVENT_FILTERS,
+    ...handoffDates(handoff?.filters),
+  }));
   const [sort, setSort] = useState<{ by: EventSortField; order: SortOrder }>({
     by: "dateStart",
     order: "asc",
   });
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
   const [monthSeeded, setMonthSeeded] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(linkedEventId);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const markInvalid = useMarkEventsInvalid(() => setCheckedIds(new Set()));
 

@@ -22,7 +22,7 @@ function EntityChip({ entityId, onRemove }: { entityId: string; onRemove: () => 
   );
 }
 
-function EntityGroupChip({ entityIds, onRemove }: { entityIds: string[]; onRemove: () => void }) {
+export function EntityGroupChip({ entityIds, onRemove }: { entityIds: string[]; onRemove: () => void }) {
   const { data: entity } = useEntity(entityIds[0]);
   const more = entityIds.length - 1;
   return (

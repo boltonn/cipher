@@ -38,6 +38,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresImageRepository,
 )
 from cipher.datastores.postgres.tables.tag import TagTable
+from cipher.orchestration.blank_images import blank_labels
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.document import DocumentMetadata, DocumentStructureNode
@@ -147,7 +148,7 @@ async def queue_ocr_enrichments(
     """Queue OCR for eligible files; filetypes default to every PDF + supported image type.
 
     An analyst's `has_text` label decides before any model: labelled not `has_text`, a file is never
-    queued; labelled `has_text`, an image skips the text gate. PDFs wait for `extract-text` (their OCR
+    queued; labelled `has_text`, an image skips the text gate. Images tagged `blank` are left out. PDFs wait for `extract-text` (their OCR
     merges into that row, and a later extract-text would otherwise overwrite it). With `clip_filter`,
     every candidate image's score is stored as its `has_text` tag score and only those at or above the
     threshold are queued -- the rest stay unqueued, so a later unfiltered run still reaches them.
@@ -169,6 +170,12 @@ async def queue_ocr_enrichments(
         logger.warning(f"{waiting} PDFs have no extracted text yet -- run `extract-text` first; skipping them")
 
     images = [c for c in candidates if c["filetype"] in IMAGE_FILETYPES]
+    blank = await blank_labels(session, sha256s=[c["sha256"] for c in images])
+    images = [
+        c
+        for c in images
+        if blank.get(c["sha256"]) != ModelTagType.POSITIVE or labels.get(c["sha256"]) == ModelTagType.POSITIVE
+    ]
     if clip_filter and images:
         embeddings = await PostgresImageRepository(session=session).get_embeddings(list({c["sha256"] for c in images}))
         if unembedded := sum(c["sha256"] not in embeddings for c in images):

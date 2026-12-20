@@ -11,28 +11,29 @@ export const EMPTY_FILTERS: OverviewFilters = {
   dateTo: null,
 };
 
-const SEE_ALL: Record<LaneName, { href: string; target?: HandoffTarget }> = {
+/** The lanes with a page of their own; file names and places have none that takes a query. */
+export type LanePage = Exclude<LaneName, "files" | "places">;
+
+const SEE_ALL: Record<LanePage, { href: string; target: HandoffTarget }> = {
   text: { href: "/search/text", target: "text" },
   entities: { href: "/entities", target: "entities" },
   images: { href: "/images", target: "images" },
   events: { href: "/events", target: "events" },
-  faces: { href: "/faces" },
-  places: { href: "/locations" },
-  files: { href: "/search/text", target: "text" },
+  faces: { href: "/faces", target: "faces" },
 };
 
 /**
- * What the search page can do from `current` (the search on screen, or the briefing's empty one):
+ * What the search page can do from `current` (the search on screen, or the empty one before it):
  * run a new query, narrow with filters (a new search whose parent is this one, so Back undoes it),
  * or hand the query to a lane's own page.
  */
 export function useSearchActions(current: OverviewRequest & { searchId?: string; imageQuery?: string | null }) {
   const router = useRouter();
   const runSearch = useRunSearch();
-  const datasetId = current.datasetIds[0];
 
+  // No parent: typing a new query starts a new trail, only narrowing continues one.
   const search = (query: string) =>
-    runSearch.mutate({ query, datasetIds: current.datasetIds, filters: current.filters, parentId: current.searchId });
+    runSearch.mutate({ query, datasetIds: current.datasetIds, filters: current.filters });
 
   const narrow = (filters: Partial<OverviewFilters>) =>
     runSearch.mutate({
@@ -51,14 +52,20 @@ export function useSearchActions(current: OverviewRequest & { searchId?: string;
   const replaceFilters = (filters: OverviewFilters) =>
     runSearch.mutate({ ...current, filters, parentId: current.searchId });
 
-  const seeAll = (lane: LaneName, options?: { imageId?: string }) => {
+  const seeAll = (lane: LanePage, options?: { personIds?: string[] }) => {
     const { href, target } = SEE_ALL[lane];
-    if (target) {
-      const query = target === "images" ? (current.imageQuery ?? current.query) : current.query;
-      handOff({ target, query, datasetId, filters: current.filters, imageId: options?.imageId });
-    }
+    const query = target === "images" ? (current.imageQuery ?? current.query) : current.query;
+    handOff({ target, query, datasetIds: current.datasetIds, filters: current.filters, ...options });
     router.push(href);
   };
 
-  return { search, narrow, replaceFilters, seeAll, isSearching: runSearch.isPending };
+  /** Open a type's own page with whatever is typed; faces have no text search, so theirs opens unfiltered. */
+  const openType = (lane: LanePage, draft: string) => {
+    const { href, target } = SEE_ALL[lane];
+    const query = lane === "faces" ? "" : draft.trim();
+    handOff({ target, query, datasetIds: current.datasetIds, filters: current.filters });
+    router.push(href);
+  };
+
+  return { search, openType, narrow, replaceFilters, seeAll, isSearching: runSearch.isPending };
 }

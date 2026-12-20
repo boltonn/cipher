@@ -38,6 +38,7 @@ from cipher.schemas.content.image import (
 )
 from cipher.schemas.content.results import CaptureMonths, MonthCount
 from cipher.schemas.ingestion.file import File
+from cipher.schemas.interaction.tag import BLANK_TAG
 from elasticsearch import AsyncElasticsearch, NotFoundError
 
 _ROWS = """
@@ -138,6 +139,8 @@ def _filters(request: BaseImageSearchParameters) -> list[dict]:
     if request.date_from or request.date_to:
         bounds = {"gte": request.date_from, "lte": request.date_to}
         filters.append({"range": {"date_taken": {k: v.isoformat() for k, v in bounds.items() if v}}})
+    if request.hides_blank:
+        filters.append(bool_query(must_not=[{"term": {"tags": BLANK_TAG}}]))
     for tags, labels, is_positive in ((request.tags, "tags", True), (request.negative_tags, "negative_tags", False)):
         if not tags:
             continue

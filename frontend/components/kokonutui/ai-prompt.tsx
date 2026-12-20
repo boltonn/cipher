@@ -107,6 +107,8 @@ interface AIPromptProps {
   attachmentDetail?: (file: File) => ReactNode;
   /** CIPHER: a suggestion to preview in the empty box, written on like Kokonut's AI Suggestions. */
   preview?: string | null;
+  /** CIPHER: what the box starts with, e.g. handed over from another page. */
+  initialDraft?: { text: string; files: File[] } | null;
   /** CIPHER: extra controls in the bottom row, after the model menu. */
   tools?: ReactNode;
   className?: string;
@@ -727,18 +729,21 @@ export default function AI_Prompt({
   busy,
   attachments: allowAttachments = true,
   preview = null,
+  initialDraft = null,
   accept,
   attachmentIcon,
   attachmentDetail,
   tools,
   className,
 }: AIPromptProps) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initialDraft?.text ?? "");
   const [command, setCommand] = useState<PromptCommand | null>(null);
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
   const menuId = useId();
-  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const [attachments, setAttachments] = useState<PromptAttachment[]>(() =>
+    (initialDraft?.files ?? []).map((file, index) => ({ id: `initial-${index}`, file }))
+  );
   const [replying, setResponding] = useState(false);
   const responding = busy ?? replying;
   const [isDragging, setIsDragging] = useState(false);
@@ -1047,6 +1052,7 @@ export default function AI_Prompt({
                 addFiles(e.clipboardData.files);
               }
             }}
+            autoFocus={!!initialDraft}
             placeholder={responding ? "Replying… Esc to stop, or keep typing" : preview ? "" : placeholder}
             ref={textareaRef}
             value={value}

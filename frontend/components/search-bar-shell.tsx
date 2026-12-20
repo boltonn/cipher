@@ -26,6 +26,8 @@ interface SearchBarShellProps {
   onDragOver?: React.DragEventHandler<HTMLDivElement>;
   onDragLeave?: React.DragEventHandler<HTMLDivElement>;
   onDrop?: React.DragEventHandler<HTMLDivElement>;
+  /** `lg` for a page that is only a search box. */
+  size?: "default" | "lg";
   className?: string;
 }
 
@@ -43,6 +45,7 @@ export function SearchBarShell({
   onDragOver,
   onDragLeave,
   onDrop,
+  size = "default",
   className,
 }: SearchBarShellProps) {
   return (
@@ -55,7 +58,8 @@ export function SearchBarShell({
       <div
         data-slot="search-bar"
         className={cn(
-          "relative flex h-10 items-center gap-1 w-full rounded-lg border px-3 transition-colors duration-300",
+          "relative flex items-center gap-1 w-full rounded-lg border px-3 transition-colors duration-300",
+          size === "lg" ? "h-13" : "h-10",
           isActive ? ACTIVE_CLASSES[accent] : "bg-muted/40 border-border group-hover:border-foreground/20"
         )}
       >

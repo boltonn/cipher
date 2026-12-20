@@ -118,7 +118,8 @@ of probability on text-bearing tags (screenshot, scanned document, receipt, …)
 turns the gate off. Filtered-out images stay unqueued, so a later run can still reach them. An analyst's
 `has_text` label overrides the model: tagging an image `has_text` queues OCR for it at once (read on the
 next run, whatever its score), and labelling any file not `has_text` (or removing its last OCR block as
-"Not text") keeps OCR off it, `--all-images` included. The gate
+"Not text") keeps OCR off it, `--all-images` included. Images tagged `blank` (one flat colour or fully
+transparent, found by `embed-images` and `detect-faces`) are left out unless labelled `has_text`. The gate
 matters: jina-ocr-v1 *describes* a photo with no text instead of returning nothing.
 
 **Output.** One extracted text per file: PDF pages merged into the existing row, images get a new row.
@@ -183,7 +184,7 @@ email. It is slow (a mailbox is an overnight job) and refuses more than 15,000 f
 | 5a | `cipher extract-relationships --dataset-name rag` | directed `emailed` edges between addresses, plus mailing-list and distribution-list groups. Needs no resolution. |
 | 5b | `cipher resolve-entities --dataset-name rag` | the whole resolution stage, incl. places and event links ([entity-resolution.md](entity-resolution.md)) |
 | 5c | `cipher graph-analytics --dataset-name rag` | communities, centrality, layout for the graph page ([entities.md](entities.md) §4) |
-| 5d | `cipher profile-dataset --dataset-name rag` | the search page's briefing |
+| 5d | `cipher profile-dataset --dataset-name rag` | the dataset page's overview |
 
 `resolve-locations` and `resolve-event-links` run inside 5b; run them alone after adding a custom place
 or after `extract-events`.

@@ -6,12 +6,13 @@ from loguru import logger
 from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from tqdm import tqdm
 
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.file import FileTable
-from cipher.datastores.postgres.utils import affected_rows, engine_of
+from cipher.datastores.postgres.utils import affected_rows, any_of, engine_of
 from cipher.schemas.ingestion.enrichment import (
     TEXT_NATIVE_GROUPS,
     EnrichableType,
@@ -22,6 +23,8 @@ from cipher.schemas.ingestion.enrichment import (
     ProcessingStatus,
 )
 from cipher.schemas.ingestion.run_plan import HEARTBEAT_TIMEOUT_SECONDS, LIVE
+
+_QUEUE_BATCH = 5000
 
 claiming_run_id: ContextVar[str | None] = ContextVar("claiming_run_id", default=None)
 """The `enrichment_run` this process is recording; `mark_processing` stamps it on each claim."""
@@ -199,7 +202,7 @@ class PostgresEnrichmentRepository:
         """Mark enrichments as PROCESSING."""
         statement = (
             update(EnrichmentTable)
-            .where(EnrichmentTable.id.in_(enrichment_ids))
+            .where(any_of(EnrichmentTable.id, enrichment_ids))
             .values(
                 status=ProcessingStatus.PROCESSING,
                 run_id=claiming_run_id.get(),
@@ -227,7 +230,7 @@ class PostgresEnrichmentRepository:
                 select(EnrichmentTable.enrichable_id, EnrichmentTable.id).where(
                     EnrichmentTable.enrichable_type == enrichable_type,
                     EnrichmentTable.enrichment_type == enrichment_type,
-                    EnrichmentTable.enrichable_id.in_(enrichable_ids),
+                    any_of(EnrichmentTable.enrichable_id, enrichable_ids),
                 )
             )
         ).all()
@@ -237,7 +240,7 @@ class PostgresEnrichmentRepository:
         """Mark enrichment as COMPLETED."""
         statement = (
             update(EnrichmentTable)
-            .where(EnrichmentTable.id.in_(enrichment_ids))
+            .where(any_of(EnrichmentTable.id, enrichment_ids))
             .values(
                 status=ProcessingStatus.COMPLETED,
                 date_completed=datetime.now(UTC),
@@ -254,7 +257,7 @@ class PostgresEnrichmentRepository:
         for reason, enrichment_ids in by_reason.items():
             await self.session.execute(
                 update(EnrichmentTable)
-                .where(EnrichmentTable.id.in_(enrichment_ids))
+                .where(any_of(EnrichmentTable.id, enrichment_ids))
                 .values(status=ProcessingStatus.SKIPPED, error_message=reason, date_updated=datetime.now(UTC))
             )
 
@@ -270,14 +273,14 @@ class PostgresEnrichmentRepository:
             if increment_retry:
                 values["retry_count"] = EnrichmentTable.retry_count + 1
             await self.session.execute(
-                update(EnrichmentTable).where(EnrichmentTable.id.in_(enrichment_ids)).values(**values)
+                update(EnrichmentTable).where(any_of(EnrichmentTable.id, enrichment_ids)).values(**values)
             )
 
     async def release_claims(self, enrichment_ids: list[str]) -> None:
         """Return this run's claims to PENDING untouched (no error, no retry spent): the run stopped, the files didn't fail."""
         await self.session.execute(
             update(EnrichmentTable)
-            .where(EnrichmentTable.id.in_(enrichment_ids))
+            .where(any_of(EnrichmentTable.id, enrichment_ids))
             .values(status=ProcessingStatus.PENDING, date_started=None, date_updated=datetime.now(UTC))
         )
 
@@ -470,7 +473,7 @@ class PostgresEnrichmentRepository:
         statement = update(EnrichmentTable).where(EnrichmentTable.status == ProcessingStatus.FAILED)
 
         if enrichment_ids:
-            statement = statement.where(EnrichmentTable.id.in_(enrichment_ids))
+            statement = statement.where(any_of(EnrichmentTable.id, enrichment_ids))
 
         if enrichment_type:
             statement = statement.where(EnrichmentTable.enrichment_type == enrichment_type)
@@ -499,7 +502,7 @@ class PostgresEnrichmentRepository:
 
     async def delete_enrichments(self, enrichment_ids: list[str]) -> int:
         """Delete enrichments."""
-        statement = delete(EnrichmentTable).where(EnrichmentTable.id.in_(enrichment_ids))
+        statement = delete(EnrichmentTable).where(any_of(EnrichmentTable.id, enrichment_ids))
         result = await self.session.execute(statement)
         await self.session.commit()
         return affected_rows(result)
@@ -509,7 +512,7 @@ class PostgresEnrichmentRepository:
         result = await self.session.execute(
             delete(EnrichmentTable).where(
                 EnrichmentTable.enrichable_type == EnrichableType.FILE,
-                EnrichmentTable.enrichable_id.in_(file_ids),
+                any_of(EnrichmentTable.enrichable_id, file_ids),
                 EnrichmentTable.status != ProcessingStatus.COMPLETED,
             )
         )
@@ -594,7 +597,7 @@ class PostgresEnrichmentRepository:
         """Queue enrichments for files matching criteria."""
         # Find files without this enrichment
         query = (
-            select(FileTable)
+            select(FileTable.id)
             .outerjoin(
                 EnrichmentTable,
                 (EnrichmentTable.enrichable_id == FileTable.id)
@@ -611,19 +614,8 @@ class PostgresEnrichmentRepository:
         if filetype_group:
             query = query.where(FileTable.filetype_group == filetype_group)
 
-        result = await self.session.execute(query)
-        files = list(result.scalars().all())
-
-        count = 0
-        for file in files:
-            self.session.add(
-                _file_enrichment(
-                    file.id, enrichment_type, is_encrypted=file.is_encrypted, filetype_group=file.filetype_group
-                )
-            )
-            count += 1
-
-        await self.session.flush()
+        file_ids = list((await self.session.scalars(query)).all())
+        count = await self.queue_enrichments_for_files(file_ids=file_ids, enrichment_type=enrichment_type)
         logger.info(f"Queued {count} {enrichment_type.value} enrichments")
         return count
 
@@ -696,22 +688,28 @@ class PostgresEnrichmentRepository:
         An encrypted file (`is_encrypted`: reading it needs a password) is recorded SKIPPED with
         `ENCRYPTED_SKIP` instead, so no analytic tries to read it; archive extraction is exempt.
         """
-        encrypted: dict[str, str] = {}
-        if file_ids and enrichment_type not in READS_ENCRYPTED:
-            rows = await self.session.execute(
-                select(FileTable.id, FileTable.filetype_group).where(FileTable.id.in_(file_ids), FileTable.is_encrypted)
-            )
-            encrypted = dict(rows.tuples().all())
-        self.session.add_all(
-            _file_enrichment(
-                file_id,
-                enrichment_type,
-                is_encrypted=file_id in encrypted,
-                filetype_group=encrypted.get(file_id, ""),
-            )
-            for file_id in file_ids
-        )
-        await self.session.flush()
+        with tqdm(total=len(file_ids), desc="Queueing files", unit=" file", disable=not file_ids) as pbar:
+            for start in range(0, len(file_ids), _QUEUE_BATCH):
+                batch = file_ids[start : start + _QUEUE_BATCH]
+                encrypted: dict[str, str] = {}
+                if enrichment_type not in READS_ENCRYPTED:
+                    rows = await self.session.execute(
+                        select(FileTable.id, FileTable.filetype_group).where(
+                            any_of(FileTable.id, batch), FileTable.is_encrypted
+                        )
+                    )
+                    encrypted = dict(rows.tuples().all())
+                self.session.add_all(
+                    _file_enrichment(
+                        file_id,
+                        enrichment_type,
+                        is_encrypted=file_id in encrypted,
+                        filetype_group=encrypted.get(file_id, ""),
+                    )
+                    for file_id in batch
+                )
+                await self.session.flush()
+                pbar.update(len(batch))
         return len(file_ids)
 
     async def requeue_dataset(self, dataset_id: str, enrichment_type: EnrichmentType) -> int:
@@ -740,7 +738,7 @@ class PostgresEnrichmentRepository:
             .where(
                 EnrichmentTable.enrichable_type == EnrichableType.FILE,
                 EnrichmentTable.enrichment_type == enrichment_type,
-                EnrichmentTable.enrichable_id.in_(file_ids),
+                any_of(EnrichmentTable.enrichable_id, file_ids),
             )
             .values(status=ProcessingStatus.PENDING, retry_count=0, error_message=None, date_updated=datetime.now(UTC))
             .returning(EnrichmentTable.enrichable_id)

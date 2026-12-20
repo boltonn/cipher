@@ -1,4 +1,4 @@
-"""Compute and read `dataset_profile` rows -- the empty-query search briefing (docs/search.md §7)."""
+"""Compute and read `dataset_profile` rows -- the dataset page's overview (docs/search.md §7)."""
 
 from datetime import UTC, datetime
 

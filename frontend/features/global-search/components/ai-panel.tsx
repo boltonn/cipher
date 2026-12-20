@@ -2,7 +2,6 @@
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useChatStore } from "@/features/chat/hooks/use-chat-store";
 import { MessageSquare, Sparkles, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -41,7 +40,6 @@ export function AiPanel({ overview, onApply }: AiPanelProps) {
   const router = useRouter();
   const { layout, request, searchId } = overview;
   const { data: assist, isPending, isError } = useSearchAssist(searchId, !!request.query);
-  const setChatDatasets = useChatStore((state) => state.setDatasetIds);
 
   if (!request.query) return null;
   if (isPending) {
@@ -69,8 +67,13 @@ export function AiPanel({ overview, onApply }: AiPanelProps) {
   const fileIds = new Map(assist.citations.map((citation) => [citation.number, citation.fileId]));
 
   const continueInChat = () => {
-    setChatDatasets(request.datasetIds);
-    handOff({ target: "chat", query: request.query, answer: assist.answer ?? "", citations: assist.citations });
+    handOff({
+      target: "chat",
+      query: request.query,
+      datasetIds: request.datasetIds,
+      answer: assist.answer ?? "",
+      citations: assist.citations,
+    });
     router.push("/chat");
   };
 

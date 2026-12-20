@@ -1,4 +1,5 @@
 "use client";
+import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { useDiscoverableMatches } from "@/features/datasets/hooks/use-discoverable-matches";
 import { imagesService } from "@/features/images/api";
 import type {
@@ -10,7 +11,7 @@ import { PaginationModeType } from "@/types/common";
 import { usePageNumber } from "@/hooks/use-fit-page";
 import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { readHandoff } from "@/features/global-search/handoff";
+import { handoffDates, readHandoff } from "@/features/global-search/handoff";
 
 export type ImageFilters = Omit<ImageSimilaritySearchParameters, "page">;
 
@@ -53,20 +54,28 @@ export const useSearchController = (
     pageSize?: number;
   } = {}
 ) => {
-  // "See all" / an image clicked on global search: similar-to-that-image, or the text query.
+  // "See all" from global search: its text query, datasets and dates.
   // A deep link (?id=) wins over a handoff.
   const [handoff] = useState(() => (initialImageId ? null : readHandoff("images")));
-  const [file, setFile] = useState<File | null>(null);
-  const [id, setId] = useState<string | null>(() => initialImageId ?? handoff?.imageId ?? null);
-  const [text, setText] = useState<string | null>(() => (handoff && !handoff.imageId && handoff.query) || null);
+  const [file, setFile] = useState<File | null>(() => handoff?.photo ?? null);
+  const [id, setId] = useState<string | null>(() => initialImageId);
+  const [text, setText] = useState<string | null>(() => handoff?.query || null);
   const [page, setPage] = usePageNumber(pageSize);
 
-  const [filters, setFilters] = useState<ImageFilters>(() => ({
+  const scope = useDatasetScope(handoff?.datasetIds, { startWithAll: !!initialImageId });
+  const datasetIds = scope.datasetIds;
+  const [ownFilters, setFilters] = useState<ImageFilters>(() => ({
     sortOrder: "desc",
     minSimilarity: 0,
     limit: 20,
-    ...(handoff?.datasetId ? { datasets: [handoff.datasetId] } : {}),
+    ...handoffDates(handoff?.filters),
   }));
+  const filters = useMemo<ImageFilters>(
+    () => ({ ...ownFilters, datasets: datasetIds.length ? datasetIds : undefined }),
+    [ownFilters, datasetIds]
+  );
+  // Different photos can share a filename, so results are cached by the file itself.
+  const fileKey = file ? `${file.name}:${file.size}:${file.lastModified}` : undefined;
 
   // Infinite query for infinite scroll mode
   const {
@@ -82,7 +91,7 @@ export const useSearchController = (
     isFetchingPreviousPage,
     error: infiniteError,
   } = useInfiniteQuery<ImageQueryResponse, Error, InfiniteData<ImageQueryResponse>, ImageSearchKey, number>({
-    queryKey: ["images", "search", { file: file?.name, id, text, ...filters }],
+    queryKey: ["images", "search", { file: fileKey, id, text, ...filters }],
     queryFn: ({ pageParam = 1 }) => {
       const currentParams: ImageSimilaritySearchParameters = {
         ...withSort(filters),
@@ -104,7 +113,7 @@ export const useSearchController = (
     getPreviousPageParam: (firstPage: ImageQueryResponse) => {
       return firstPage.page > 1 ? firstPage.page - 1 : undefined;
     },
-    enabled: mode === "infinite",
+    enabled: mode === "infinite" && !scope.isPending,
   });
 
   // Regular query for paginated mode
@@ -120,7 +129,7 @@ export const useSearchController = (
       "search",
       "paginated",
       page,
-      { file: file?.name, id, text, ...filters, limit: pageSize },
+      { file: fileKey, id, text, ...filters, limit: pageSize },
     ] as ImageSearchKeyPaginated,
     queryFn: () => {
       const currentParams: ImageSimilaritySearchParameters = {
@@ -134,7 +143,7 @@ export const useSearchController = (
       if (text) return imagesService.searchByText({ query: text, ...currentParams });
       return imagesService.searchGeneral(currentParams);
     },
-    enabled: mode === "normal" && pageSize !== undefined,
+    enabled: mode === "normal" && pageSize !== undefined && !scope.isPending,
   });
 
   const isSimilarityMode = !!(file || id || text);
@@ -182,7 +191,7 @@ export const useSearchController = (
   // Discoverable datasets the reader can't open holding the query photo or a near-identical one.
   // Search by text isn't checked: its scores can't tell a real match from none.
   const discoverable = useDiscoverableMatches({
-    queryKey: ["images", { file: file?.name, id, ...filters }],
+    queryKey: ["images", { file: fileKey, id, ...filters }],
     queryFn: () => {
       const params = { ...filters, page: 1 };
       return file
@@ -220,6 +229,10 @@ export const useSearchController = (
     currentPage,
     filters,
     setFilters,
+    setDatasetIds: (ids: string[]) => {
+      scope.setDatasetIds(ids);
+      setPage(1);
+    },
     mode,
     isSimilarityMode,
     queryLabel,

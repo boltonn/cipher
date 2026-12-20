@@ -94,7 +94,7 @@ The graph renders on the viewer's GPU (WebGL), never the server's; JSON tops out
 
 ## 6. Search and chat
 
-`/search` (briefing and lanes), `/search/text` (emails and documents), the Ctrl/⌘+K palette and `/chat`:
+`/search` (one box, then lanes), `/search/text` (emails and documents), the Ctrl/⌘+K palette and `/chat`:
 [search.md](search.md) and [chat-agent.md](chat-agent.md).
 
 ## 7. Adding a viewer

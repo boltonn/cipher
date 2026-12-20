@@ -1,7 +1,9 @@
 """AI on the search page, from the backend's default LLM (`LLM__*`): never in front of the results.
 
-- `assist`: a short answer grounded in the search's top passages (questions only), and a narrower
-  search read out of the wording (dates, file types, names) -- offered, never applied.
+- `read_search`: a short answer grounded in the search's top passages (questions only) and the names in
+  the wording; saved on the search, so the model is asked once.
+- `assist`: that reading plus a narrower search (dates, file types, names) -- offered, never applied.
+  Rebuilt on every view, so newly merged or verified people show.
 - `brief`: a few sentences on a dataset profile plus starting searches.
 
 See docs/search.md §6 and §8.
@@ -30,7 +32,7 @@ from cipher.names import (
 )
 from cipher.schemas.content.results import FileSearchResult, ScoredTextChunk
 from cipher.schemas.graph.entity import EntitySearchResult
-from cipher.schemas.graph.ontology import EntityType
+from cipher.schemas.graph.ontology import EntityType, SelectorType
 from cipher.schemas.ingestion.dataset_profile import DatasetProfile
 from cipher.schemas.interaction.global_search import (
     AssistCitation,
@@ -72,6 +74,16 @@ class _Reading(BaseModel):
         "(an animal, object, scene, event like a wedding, a place's appearance); false for names, topics, "
         "questions about what was written, dates or identifiers",
     )
+
+
+class SearchReading(BaseModel):
+    """The model's part of `SearchAssist`, saved on the search record."""
+
+    answer: str | None = None
+    citations: list[AssistCitation] = Field(default_factory=list)
+    names: list[str] = Field(description="Names the search text contains, as typed")
+    is_visual: bool = False
+    model: str
 
 
 _MARKUP = re.compile(r"</?[a-z_]+[^>]*>", re.I)
@@ -148,14 +160,8 @@ def _title(chunk) -> str:
     return f"Email{who}, {_content_date(chunk):%-d %b %Y}"
 
 
-async def assist(
-    *,
-    record: SearchRecord,
-    results: list[FileSearchResult],
-    entities: EntityRepository,
-    mentions: MentionRepository,
-) -> SearchAssist:
-    """Answer (if a question) and suggest a narrower search, from the search's own top passages."""
+async def read_search(*, record: SearchRecord, results: list[FileSearchResult]) -> SearchReading:
+    """Answer (if a question) from the search's own top passages, and pick out the names typed."""
     passages = _passages(results)
     plan = plan_query(record.query)
     numbered = "\n\n".join(
@@ -176,20 +182,33 @@ async def assist(
         if 1 <= number <= len(passages)
         for result, chunk in [passages[number - 1]]
     ]
-    typed = [name for name in dict.fromkeys(reading.names) if name.lower() in record.query.lower()]
+    has_answer = plan.is_question and bool(reading.answer)
+    return SearchReading(
+        answer=reading.answer if has_answer else None,
+        citations=citations if has_answer else [],
+        names=[name for name in dict.fromkeys(reading.names) if name.lower() in record.query.lower()],
+        is_visual=reading.is_visual and plan.kind != QueryKind.SELECTOR,
+        model=model_name,
+    )
+
+
+async def assist(
+    *, record: SearchRecord, reading: SearchReading, entities: EntityRepository, mentions: MentionRepository
+) -> SearchAssist:
+    """The saved reading plus who its names could mean now and the narrower search they imply."""
     dataset_id = record.dataset_ids[0] if len(record.dataset_ids) == 1 else None
     choices = [
         choice
-        for name in typed
+        for name in reading.names
         if (choice := await name_choice(name=name, dataset_id=dataset_id, entities=entities, mentions=mentions))
     ]
     return SearchAssist(
-        answer=reading.answer if plan.is_question and reading.answer else None,
-        citations=citations if plan.is_question and reading.answer else [],
-        suggestion=_suggestion(record, typed, choices),
-        is_visual=reading.is_visual and plan.kind != QueryKind.SELECTOR,
+        answer=reading.answer,
+        citations=reading.citations,
+        suggestion=_suggestion(record, reading.names, choices),
+        is_visual=reading.is_visual,
         name_choices=[choice for choice in choices if len(choice.options) > 1],
-        model=model_name,
+        model=reading.model,
     )
 
 
@@ -257,18 +276,19 @@ async def name_choice(
         entity_id: option.display_name for option in options if option.is_suggested for entity_id in option.entity_ids
     }
     owned = {
-        selector.selector_id: (selector.display_name, ticked[selector.owner_id])
+        selector.selector_id: (selector, ticked[selector.owner_id])
         for selector in await entities.owned_selectors(list(ticked))
     }
     options += [
         NameOption(
             entity_ids=[selector_id],
-            display_name=address,
+            display_name=selector.display_name,
             entity_type=EntityType.SELECTOR,
-            detail=f"{owner}'s address",
+            selector_type=selector.selector_type,
+            detail=f"linked to {owner}",
             is_suggested=True,
         )
-        for selector_id, (address, owner) in owned.items()
+        for selector_id, (selector, owner) in owned.items()
     ]
     owner_names = [name, *([anchor.display_name] if anchor else [])]
     for row in await mentions.header_addresses_for_name(
@@ -282,6 +302,7 @@ async def name_choice(
                 entity_ids=[row.entity_id],
                 display_name=row.address,
                 entity_type=EntityType.SELECTOR,
+                selector_type=SelectorType.EMAIL,
                 detail=f"{row.email_count} emails · "
                 + (f"linked to {row.linked_to}" if row.linked_to else "not linked to anyone"),
                 is_suggested=not row.linked_to and agreement == AddressAgreement.MATCH,

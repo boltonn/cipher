@@ -8,9 +8,9 @@ from cipher.datastores.postgres.tables.base import Base
 
 
 class DatasetProfileTable(Base):
-    """Precomputed summary of a dataset -- what the empty-query search briefing shows.
+    """Precomputed summary of a dataset -- what the dataset page's overview shows.
 
-    Full recompute by `cipher profile-dataset` after enrichment, so the briefing
+    Full recompute by `cipher profile-dataset` after enrichment, so the overview
     costs one row read at any corpus size. Dataset content: access-gated like
     chunks. See docs/search.md §7.
     """

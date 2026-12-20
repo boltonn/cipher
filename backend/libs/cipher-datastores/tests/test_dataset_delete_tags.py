@@ -6,6 +6,7 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
+from cipher.datastores.postgres.repositories.display_name import name_spellings
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
@@ -89,3 +90,23 @@ async def test_dataset_delete_keeps_tags_on_content_other_datasets_hold(session)
     assert await _tagged(session, target_type=TagTargetType.CONTENT, target_id=shared)
     assert not await _tagged(session, target_type=TagTargetType.CONTENT, target_id=only_here)
     assert not await _tagged(session, target_type=TagTargetType.ENTITY, target_id=entity_id)
+
+
+async def test_dataset_delete_handles_more_files_than_a_query_has_parameters(session):
+    dataset_id = await _dataset(session)
+    await session.execute(
+        text(
+            """INSERT INTO file (id, dataset_id, filename, filetype_group, filetype, md5, mime_type, path,
+                                 sha256, size, uri, date_loaded)
+               SELECT gen_random_uuid()::text, :dataset_id, 'mail.eml', 'email', 'eml', md5(n::text), 'message/rfc822',
+                      '/' || n, 'many-files-test-' || n, 1, 'file:///mail.eml', now()
+               FROM generate_series(1, 33000) n"""
+        ),
+        {"dataset_id": dataset_id},
+    )
+
+    assert await PostgresDatasetRepository(session=session).delete_dataset(dataset_id=dataset_id)
+
+
+async def test_name_spellings_takes_more_entities_than_a_query_has_parameters(session):
+    assert await name_spellings(session, [str(uuid4()) for _ in range(33_000)]) == {}

@@ -43,6 +43,7 @@ import {
   ShoppingCart,
   Signature,
   Smartphone,
+  SquareDashed,
   Star,
   Stethoscope,
   Tag,
@@ -62,6 +63,7 @@ import type { TagDefinition } from "./types";
 export const TAG_ICONS: Record<string, LucideIcon> = {
   "id-card": IdCard,
   "scan-text": ScanText,
+  "square-dashed": SquareDashed,
   "calendar-days": CalendarDays,
   receipt: Receipt,
   "file-text": FileText,

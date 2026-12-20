@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import case, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,9 +21,9 @@ class PostgresSearchRecordRepository(SearchRecordRepository):
     async def record(self, *, user_id: str, request: SearchRequest) -> SearchRecord:
         """Store `request` for `user_id`, or bump the existing record of the same question."""
         now = datetime.now(UTC)
+        insert = pg_insert(SearchTable)
         statement = (
-            pg_insert(SearchTable)
-            .values(
+            insert.values(
                 id=new_search_id(),
                 user_id=user_id,
                 query=request.query.strip(),
@@ -37,7 +37,12 @@ class PostgresSearchRecordRepository(SearchRecordRepository):
             )
             .on_conflict_do_update(
                 index_elements=[SearchTable.fingerprint],
-                set_={"run_count": SearchTable.run_count + 1, "date_last_run": now},
+                set_={
+                    "run_count": SearchTable.run_count + 1,
+                    "date_last_run": now,
+                    # asked afresh, it starts its own trail; otherwise keep the first parent (a new one could loop)
+                    "parent_id": case((insert.excluded.parent_id.is_(None), None), else_=SearchTable.parent_id),
+                },
             )
             .returning(SearchTable)
         )

@@ -133,15 +133,21 @@ and the installed extensions; `cipher datastores` prints the backend matrix.
 
 ## 4. The search page
 
-| With no query: **briefing** | With a query: **results** |
-|---|---|
-| What the selected datasets contain: composition, content-date timeline, key people and organizations, correspondents, places, an image sample, an AI summary with suggested starting searches. Click anything to add it as a filter. | One call runs every lane in parallel under a time budget; a rules router orders them per query (§6), so the page differs by query type without an LLM in the way. |
+**With no query** the page is one centred box, with your saved and recent searches under it. What a dataset *contains* is on its own page
+(`/datasets/[id]`), not here. **With a query**, one call runs every lane in parallel under a time budget;
+a rules router orders them per query (§6), so the page differs by query type without an LLM in the way.
 
-The type pages (`/images`, `/entities`, `/events`, `/search/text`, …) stay; lanes link to them with
-**See all →**. Every query and every filter added from the page is a **search record** (§8) with an opaque
-id (`/search/[searchId]`), which gives Back/forward and a breadcrumb trail without query text in the URL.
+The type pages (`/images`, `/entities`, `/events`, `/search/text`, …) stay. **See all →** opens one with
+the same query, filters and every selected dataset (`handoff.ts`, so the query stays out of the URL).
+File names and Places have no page that takes a query, so **Show all** lists the rest in place.
+Clicking a result opens that exact thing: a file, entity, image, event (`/events?eventId=`) or place
+(`/locations?locationId=`). Every query and every filter added from the page is a **search record** (§8)
+with an opaque id (`/search/[searchId]`), which gives Back/forward and a breadcrumb trail.
 
-**Briefing** reads only the precomputed **dataset profile** (§7), so it loads in milliseconds at any size.
+**Dataset overview** (`features/datasets/components/dataset-overview.tsx`, on the dataset page) reads only
+the precomputed **dataset profile** (§7): content-date timeline, key people and organizations,
+identifiers, places, who emails whom, an image sample. A bar, a file count or a sender → recipient pair
+opens text search with exactly that filter.
 
 **Results**, default lane order (strongest promoted, empty lanes hidden):
 
@@ -157,8 +163,10 @@ Each lane also reports its **shape** over its candidate pool (≤ 500, labelled 
 content-date histogram and a `filetype_group` mix. Totals are capped ("500+"); nothing runs an exact
 `count(*)`.
 
-Clicking something on the page (an entity, a date bar, a file type) adds a filter chip; chips AND
-together across every lane. Each added filter is a new search record, so Back removes the last filter.
+**Files mentioning** on an entity, or a date bar, adds a filter chip; chips AND together. A lane that can't
+apply an active filter is left out instead of showing unfiltered results (`lanes_applying`): entity filters
+keep Text; dates keep Text, Images and Events; file types keep Text and File names (plus Images and Faces
+for `image`). Each added filter is a new search record, so Back removes the last filter.
 
 **Ctrl/⌘+K** opens a quick-search palette: "Search everything for …", recent searches and pages. It
 filters locally while typing and only searches on Enter.
@@ -168,9 +176,10 @@ filters locally while typing and only searches on Enter.
 ```
 POST /search/overview                     { query, datasetIds, filters, parentId } → records it; { searchId, layout, lanes…, trail }
 POST /search/history/{searchId}/overview  re-run a stored search (Back, reload) without recording it again
+GET  /search/history/{searchId}/files|places  more of those two sections (limit, offset)
 POST /search/history/{searchId}/assist    AI answer / suggested narrower search for a question
 GET  /search/history[/{searchId}]         your recent searches / one stored request (owner or admin, else 404)
-GET  /datasets/profile?datasetIds=…       merged dataset profile (briefing)
+GET  /datasets/profile?datasetIds=…       merged dataset profile (dataset overview)
 GET  /datasets/profile/brief              AI summary + starting searches
 ```
 
@@ -197,6 +206,18 @@ from the top 8 passages with `[n]` citations and may suggest a narrower search, 
 record. Dates, file types and the topic are read by rules (`read_query_filters`), not the model; a name
 the model suggests must appear in the typed query. Suggestions are shown as chips and never applied by
 themselves. **Continue in chat** seeds a conversation with the question, answer and sources.
+
+**The box also takes files and questions.** "+" finds similar images or a person by their face, or opens Chat with a
+file attached; a dropped or pasted file does the same (a photo asks which). "Ask AI" starts a new chat with what is
+typed, in the selected datasets.
+
+**The entity and event lanes are their pages' searches** (`list_entities` by mentions, `list_events` by date, in
+the selected datasets), so a preview is the top of what "See all" opens. A lane never ranks on its own: to change
+what comes first, change the page's search.
+
+**A query that names a person gets no Images lane.** CLIP can't know who "greg" is, so it returns photos
+that merely look like the word; the Faces lane answers instead, with that person's recognized faces. A full
+name counts for anyone; a first name alone only for a verified person (`names_person`).
 
 CLIP similarity isn't relevance ("invoice" 0.29 vs "photos of the beach" 0.277 on `rag`), so images
 lead only for an image query and otherwise sit last as a "visually related" strip.
@@ -225,6 +246,7 @@ dates, and `date_saved` / `name` for a saved search.
 
 - **Results are never stored.** Opening a search re-runs it with the viewer's current access. That keeps
   the table small and avoids a second, unprotected copy of dataset content.
+- Typing a new query starts a new trail; only narrowing (a filter, a suggestion) sets `parent_id`.
 - Re-running the same question upserts on `fingerprint`, so the table grows with distinct questions,
   not page loads.
 - Private to its owner (admins can read it); an id is not a sharing mechanism.

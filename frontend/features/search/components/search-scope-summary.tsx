@@ -135,6 +135,7 @@ export function describeSearchScope({ query, searchMode, filters, about }: Searc
     query ? ["matching ", { kind: "query", text: `“${query}”` }, ` (${searchMode})`] : null,
     about ? ["about ", annotation(about)] : null,
     ...mentionClauses(filters, mentionPlace),
+    ...(filters.entityGroups ?? []).map((group): Clause => ["mentioning ", ...listOf(group, "or", entity)]),
     entityTypeClause(filters),
     sentFrom.length ? ["sent by ", ...listOf(sentFrom, "or", entity)] : null,
     sentTo.length ? ["sent to ", ...listOf(sentTo, "or", entity)] : null,

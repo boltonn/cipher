@@ -14,7 +14,7 @@ from cipher.schemas._base.common import PaginatedResponse
 
 
 class SearchFilters(BaseModel):
-    """Filter chips added on the search page; they AND together across every lane."""
+    """Filter chips added on the search page; they AND together, and a lane that can't apply one is left out."""
 
     entity_ids: list[str] = Field(default_factory=list, description="Entities the results must mention")
     entity_groups: list[list[str]] = Field(

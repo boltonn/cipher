@@ -36,3 +36,15 @@ export function snippetRange(
   if (matchIndex <= radius) return { start: 0, end: text.length };
   return { start: matchIndex - radius, end: Math.min(text.length, matchIndex + radius) };
 }
+
+/**
+ * Table markup in extracted text (`| Total |---|`) as a plain separator, for excerpts. Same length, so
+ * offsets into the text still hold.
+ */
+export function withoutTableMarkup(text: string): string {
+  return text
+    .replace(/\uFFFC/g, " ")
+    .replace(/\s*\|(?:[\s|]|:?-{3,}:?)*/g, (run) =>
+      run.length < 3 ? " ".repeat(run.length) : " ·".padEnd(run.length)
+    );
+}

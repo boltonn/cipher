@@ -29,7 +29,7 @@ export interface BaseImageSearchParameters {
   dateTo?: string;
   datasets?: string[];
   filetypes?: string[];
-  /** Is any of these (by `isVerified`). */
+  /** Is any of these (by `isVerified`). Images tagged `blank` are left out unless it is one of them. */
   tags?: string[];
   /** Is not any of these (by `isVerified`). */
   negativeTags?: string[];

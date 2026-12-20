@@ -9,9 +9,11 @@ interface LaneSectionProps {
   title: string;
   icon: React.ReactNode;
   lane: Lane<unknown>;
-  /** Shown instead of a count when the lane's total isn't a match count (e.g. image similarity). */
+  /** Shown instead of the count; empty for none. */
   countLabel?: string;
   onSeeAll?: () => void;
+  /** Replaces "See all" for a lane that expands in place. */
+  action?: React.ReactNode;
   className?: string;
   children: React.ReactNode;
 }
@@ -21,7 +23,16 @@ function countText(lane: Lane<unknown>) {
 }
 
 /** One lane's preview block: title, count, "See all", and a message instead of items when it timed out. */
-export function LaneSection({ title, icon, lane, countLabel, onSeeAll, className, children }: LaneSectionProps) {
+export function LaneSection({
+  title,
+  icon,
+  lane,
+  countLabel,
+  onSeeAll,
+  action,
+  className,
+  children,
+}: LaneSectionProps) {
   const failed = lane.status === "timeout" || lane.status === "error";
   return (
     <section className={cn("rounded-xl border border-border bg-muted/30 p-4", className)}>
@@ -29,6 +40,7 @@ export function LaneSection({ title, icon, lane, countLabel, onSeeAll, className
         <span className="text-muted-foreground">{icon}</span>
         <h2 className="text-sm font-medium text-foreground">{title}</h2>
         {!failed && <span className="text-xs text-muted-foreground">{countLabel ?? countText(lane)}</span>}
+        {action}
         {onSeeAll && (
           <Button variant="ghost" size="sm" className="ml-auto h-7 gap-1 text-xs" onClick={onSeeAll}>
             See all <ArrowRight className="size-3.5" />

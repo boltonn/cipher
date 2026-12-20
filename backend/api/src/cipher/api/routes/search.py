@@ -17,6 +17,7 @@ from cipher.api.deps.connections import Datastores, DatastoresDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     EntityRepositoryDep,
+    EventRepositoryDep,
     FaceRepositoryDep,
     FileRepositoryDep,
     GlobalSearchRepositoryDep,
@@ -30,9 +31,9 @@ from cipher.api.deps.postgres import (
     SearchRecordDatastoreDep,
     end_transactions,
 )
-from cipher.api.services.global_search import run_overview, run_text_search
+from cipher.api.services.global_search import lanes_applying, run_overview, run_text_search
 from cipher.api.services.search import search_chunks
-from cipher.api.services.search_assist import PASSAGES, assist
+from cipher.api.services.search_assist import PASSAGES, SearchReading, assist, read_search
 from cipher.api.settings import settings
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository
 from cipher.datastores.postgres.repositories.chunk_retrieval import effective_text_ranker
@@ -46,8 +47,10 @@ from cipher.schemas.content.search import (
     SourceFacets,
     SourceValueCount,
 )
+from cipher.schemas.graph.location import Location
 from cipher.schemas.ingestion.dataset import DiscoverableMatches
-from cipher.schemas.interaction.global_search import OverviewResponse, SearchAssist
+from cipher.schemas.ingestion.file import File
+from cipher.schemas.interaction.global_search import Lane, LaneName, LaneStatus, OverviewResponse, SearchAssist
 from cipher.schemas.interaction.search_record import (
     PaginatedSearchHistory,
     SaveSearchRequest,
@@ -277,6 +280,7 @@ async def search_overview(
     images: ImageRepositoryDep,
     lookups: GlobalSearchRepositoryDep,
     entities: EntityRepositoryDep,
+    events: EventRepositoryDep,
     faces: FaceRepositoryDep,
     records: SearchRecordDatastoreDep,
     text_model: TextEmbeddingModelDep,
@@ -296,7 +300,7 @@ async def search_overview(
         started,
         access,
         chunks,
-        (images, lookups, entities, faces),
+        (images, lookups, entities, events, faces),
         text_model,
         image_model,
         records,
@@ -316,6 +320,7 @@ async def rerun_search(
     images: ImageRepositoryDep,
     lookups: GlobalSearchRepositoryDep,
     entities: EntityRepositoryDep,
+    events: EventRepositoryDep,
     faces: FaceRepositoryDep,
     records: SearchRecordDatastoreDep,
     text_model: TextEmbeddingModelDep,
@@ -325,8 +330,64 @@ async def rerun_search(
     started = time.perf_counter()
     record = await _readable(search_id, access, records)
     return await _overview(
-        record.id, record, started, access, chunks, (images, lookups, entities, faces), text_model, image_model, records
+        record.id,
+        record,
+        started,
+        access,
+        chunks,
+        (images, lookups, entities, events, faces),
+        text_model,
+        image_model,
+        records,
     )
+
+
+@router.get(
+    "/history/{search_id}/files",
+    summary="More of a search's File names section",
+    response_model=Lane[File],
+    response_model_by_alias=True,
+)
+async def search_files_by_name(
+    search_id: str,
+    access: DatasetAccessDep,
+    lookups: GlobalSearchRepositoryDep,
+    records: SearchRecordRepositoryDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Lane[File]:
+    """Files whose name contains the stored search's text, in its datasets and file types."""
+    record = await _readable(search_id, access, records)
+    if LaneName.FILES not in lanes_applying(record.filters):
+        return Lane(status=LaneStatus.EMPTY)
+    return await lookups.files_by_name(
+        query=" ".join(record.query.split()),
+        dataset_ids=access.scope(record.dataset_ids),
+        filetype_groups=record.filters.filetype_groups,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/history/{search_id}/places",
+    summary="More of a search's Places section",
+    response_model=Lane[Location],
+    response_model_by_alias=True,
+)
+async def search_places_by_name(
+    search_id: str,
+    access: DatasetAccessDep,
+    lookups: GlobalSearchRepositoryDep,
+    records: SearchRecordRepositoryDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Lane[Location]:
+    """Places whose name contains the stored search's text."""
+    record = await _readable(search_id, access, records)
+    if LaneName.PLACES not in lanes_applying(record.filters):
+        return Lane(status=LaneStatus.EMPTY)
+    return await lookups.places_by_name(query=" ".join(record.query.split()), limit=limit, offset=offset)
 
 
 async def _readable(search_id: str, access, records) -> SearchRecord:
@@ -348,7 +409,7 @@ async def _overview(
     image_model,
     records,
 ) -> OverviewResponse:
-    images, lookups, entities, faces = repositories
+    images, lookups, entities, events, faces = repositories
     trail = await records.trail(search_id)
     layout, lanes = await run_overview(
         request=request,
@@ -357,6 +418,7 @@ async def _overview(
         images=images,
         lookups=lookups,
         entities=entities,
+        events=events,
         faces=faces,
         text_model=text_model,
         image_model=image_model,
@@ -448,27 +510,27 @@ async def search_assist(
     mentions: MentionRepositoryDep,
     text_model: TextEmbeddingModelDep,
 ) -> SearchAssist:
-    """Grounded only in this search's own top passages; cached on the record, so Back never re-asks.
+    """Grounded only in this search's own top passages; the model's part is cached on the record, so Back never re-asks.
 
     Called by the page *after* it renders the results -- the model is never in front of them.
     """
     record = await _readable(search_id, access, records)
-    if cached := await records.get_ai(search_id):
-        return SearchAssist.model_validate(cached)
-    results = await run_text_search(
-        request=record,
-        dataset_ids=access.scope(record.dataset_ids),
-        chunks=chunks,
-        text_model=text_model,
-        limit=PASSAGES,
-    )
-    await end_transactions(records, chunks, entities, mentions)
-    try:
-        reading = await assist(
-            record=record, results=results.data if results else [], entities=entities, mentions=mentions
+    cached = await records.get_ai(search_id)
+    if cached and "names" in cached:
+        reading = SearchReading.model_validate(cached)
+    else:
+        results = await run_text_search(
+            request=record,
+            dataset_ids=access.scope(record.dataset_ids),
+            chunks=chunks,
+            text_model=text_model,
+            limit=PASSAGES,
         )
-    except Exception as exc:  # noqa: BLE001 -- any model/provider failure is the same "AI unavailable" to the page
-        logger.exception(exc)
-        raise HTTPException(status_code=503, detail="The AI model is unavailable right now.") from exc
-    await records.save_ai(search_id, reading.model_dump(mode="json"))
-    return reading
+        await end_transactions(records, chunks, entities, mentions)
+        try:
+            reading = await read_search(record=record, results=results.data if results else [])
+        except Exception as exc:  # noqa: BLE001 -- any model/provider failure is the same "AI unavailable" to the page
+            logger.exception(exc)
+            raise HTTPException(status_code=503, detail="The AI model is unavailable right now.") from exc
+        await records.save_ai(search_id, reading.model_dump(mode="json", by_alias=False))
+    return await assist(record=record, reading=reading, entities=entities, mentions=mentions)

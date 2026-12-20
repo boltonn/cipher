@@ -1,45 +1,58 @@
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import text
 
 from cipher.api.routes.search import _readable
 from cipher.api.services.global_search import (
     IMAGE_HERO_MIN,
+    _entities,
     arrange,
+    lanes_applying,
+    names_person,
     plan_query,
     read_query_filters,
     visible_image_ids,
 )
-from cipher.schemas.graph.entity import EntitySearchResult
+from cipher.api.services.search_assist import SearchReading, assist
+from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.mention import MentionRepository
+from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
+from cipher.datastores.postgres.repositories.search_record import PostgresSearchRecordRepository
+from cipher.datastores.postgres.testing import rolled_back_session
+from cipher.schemas.graph.entity import EntityListItem, EntitySearchParameters, EntitySearchResult
+from cipher.schemas.graph.ontology import SelectorType
+from cipher.schemas.graph.selector import OwnedSelector
 from cipher.schemas.interaction.global_search import Lane, LaneName, LaneStatus, QueryKind
-from cipher.schemas.interaction.search_record import SearchFilters, SearchRequest
+from cipher.schemas.interaction.search_record import SearchFilters, SearchRecord, SearchRequest
+
+
+def _entity(display_name: str, *, is_provisional: bool = False) -> EntityListItem:
+    now = datetime.now(UTC)
+    return EntityListItem(
+        id="e1",
+        entity_type="person",
+        display_name=display_name,
+        display_name_normalized=display_name.lower(),
+        is_provisional=is_provisional,
+        date_created=now,
+        date_updated=now,
+    )
 
 
 def _lanes(
-    entity_score: float | None = None,
+    entity_name: str | None = None,
     empty: tuple[LaneName, ...] = (),
-    display_name: str = "Greg Wexley",
     visible_images: int = 1,
 ) -> dict[LaneName, Lane]:
     lanes = {name: Lane(items=[object()]) for name in LaneName}
     lanes[LaneName.FACES] = Lane(status=LaneStatus.EMPTY)
     lanes[LaneName.IMAGES] = Lane(items=[object()], total=visible_images)
-    lanes[LaneName.ENTITIES] = Lane(
-        items=[]
-        if entity_score is None
-        else [
-            EntitySearchResult(
-                id="e1",
-                entity_type="person",
-                display_name=display_name,
-                match_reason="name trigram",
-                score=entity_score,
-            )
-        ]
-    )
-    for name in (*empty, *([LaneName.ENTITIES] if entity_score is None else [])):
+    lanes[LaneName.ENTITIES] = Lane(items=[_entity(entity_name)] if entity_name else [])
+    for name in (*empty, *([LaneName.ENTITIES] if entity_name is None else [])):
         lanes[name] = Lane(status=LaneStatus.EMPTY)
     return lanes
 
@@ -72,7 +85,7 @@ def test_plan_question():
 
 def test_arrange_strong_name_match_becomes_hero():
     """A strong entity-name match upgrades a topic to a name query with the entity card on top."""
-    layout = arrange(plan_query("greg wexley"), _lanes(entity_score=0.9))
+    layout = arrange(plan_query("greg wexley"), _lanes("Greg Wexley"))
     assert layout.query_kind == QueryKind.NAME
     assert layout.hero == LaneName.ENTITIES
     assert layout.lane_order[0] == LaneName.ENTITIES
@@ -80,7 +93,7 @@ def test_arrange_strong_name_match_becomes_hero():
 
 def test_arrange_weak_name_match_stays_topic():
     """A weak name match stays a topic with text first."""
-    layout = arrange(plan_query("greg wexley"), _lanes(entity_score=0.4, display_name="Theodore Wexley"))
+    layout = arrange(plan_query("greg wexley"), _lanes("Theodore Wexley"))
     assert layout.query_kind == QueryKind.TOPIC
     assert layout.hero is None
     assert layout.lane_order[0] == LaneName.TEXT
@@ -88,7 +101,7 @@ def test_arrange_weak_name_match_stays_topic():
 
 def test_arrange_person_name_match_by_nickname_becomes_name():
     """A low trigram score still counts when the person's name matches structurally (Greg ~ Gregory)."""
-    lanes = _lanes(entity_score=0.5, display_name="Gregory C. Wexley")
+    lanes = _lanes("Gregory C. Wexley")
     lanes[LaneName.FACES] = Lane(items=[object()], total=1)
     layout = arrange(plan_query("greg wexley"), lanes)
     assert layout.query_kind == QueryKind.NAME
@@ -97,7 +110,7 @@ def test_arrange_person_name_match_by_nickname_becomes_name():
 
 def test_arrange_many_visible_images_make_an_image_query():
     """A topic whose images pass the zero-shot test leads with images, no `photos of` needed."""
-    layout = arrange(plan_query("cats"), _lanes(entity_score=None, visible_images=IMAGE_HERO_MIN))
+    layout = arrange(plan_query("cats"), _lanes(visible_images=IMAGE_HERO_MIN))
     assert layout.query_kind == QueryKind.IMAGE
     assert layout.hero == LaneName.IMAGES
 
@@ -114,7 +127,7 @@ def test_visible_image_ids_keeps_images_closer_to_the_query_than_generic_caption
 
 def test_arrange_hides_empty_lanes_and_keeps_timeouts():
     """Empty lanes drop out; a timed-out lane stays so the page can link to it."""
-    lanes = _lanes(entity_score=None, empty=(LaneName.EVENTS,))
+    lanes = _lanes(empty=(LaneName.EVENTS,))
     lanes[LaneName.FILES] = Lane(status=LaneStatus.TIMEOUT)
     layout = arrange(plan_query("photos of the beach"), lanes)
     assert LaneName.EVENTS not in layout.lane_order
@@ -200,5 +213,101 @@ def test_suggestion_searches_ticked_name_options_as_one_group():
         ],
     )
     suggestion = _suggestion(record, ["greg"], [choice])
+    assert suggestion is not None
     assert suggestion.request.filters.entity_groups == [["p1", "s1", "s2"]]
     assert "Gregory C. Wexley" in suggestion.label
+
+
+def test_lanes_that_cannot_apply_a_filter_are_left_out():
+    """A filter never leaves a lane showing unfiltered results; an exact phrase only concerns text."""
+    assert lanes_applying(SearchFilters(exact_match=True)) == set(LaneName)
+    assert lanes_applying(SearchFilters(entity_ids=["e1"])) == {LaneName.TEXT}
+    assert lanes_applying(SearchFilters(entity_groups=[["e1", "e2"]])) == {LaneName.TEXT}
+    assert lanes_applying(SearchFilters(date_from=date(2024, 3, 1))) == {
+        LaneName.TEXT,
+        LaneName.IMAGES,
+        LaneName.EVENTS,
+    }
+    assert lanes_applying(SearchFilters(filetype_groups=["email"])) == {LaneName.TEXT, LaneName.FILES}
+    assert LaneName.FACES in lanes_applying(SearchFilters(filetype_groups=["image"]))
+    assert lanes_applying(SearchFilters(filetype_groups=["email"], date_to=date(2024, 3, 1))) == {LaneName.TEXT}
+
+
+def test_first_name_alone_names_a_verified_person_only():
+    """`greg` means verified Greg Wexley, but not an auto-created one, nor someone sharing only a surname."""
+    assert names_person("greg", _entity("Greg Wexley", is_provisional=False))
+    assert not names_person("greg", _entity("Greg Wexley", is_provisional=True))
+    assert names_person("greg wexley", _entity("Greg Wexley", is_provisional=True))
+    assert not names_person("greg wexley", _entity("Theodore Wexley", is_provisional=False))
+
+
+def test_arrange_photos_of_a_person_lead_with_their_faces():
+    """`photos of greg` with no image lane (the query names a person) reads as a name."""
+    lanes = _lanes("Greg Wexley", empty=(LaneName.IMAGES,))
+    lanes[LaneName.FACES] = Lane(items=[object()], total=1)
+    assert arrange(plan_query("photos of greg"), lanes).query_kind == QueryKind.NAME
+
+
+async def test_asking_a_search_afresh_starts_a_new_trail():
+    """A narrowed search keeps its parent when re-run as a step, and drops it when typed on its own."""
+    async with rolled_back_session() as session:
+        session.sync_session.expire_on_commit = False  # like the API's sessions
+        records = PostgresSearchRecordRepository(session=session)
+        user_id = (await session.execute(text('SELECT id FROM "user" LIMIT 1'))).scalar_one()
+        first = await records.record(user_id=user_id, request=SearchRequest(query="trail test one"))
+        step = SearchRequest(query="trail test two", parent_id=first.id)
+        second = await records.record(user_id=user_id, request=step)
+        assert [item.id for item in await records.trail(second.id)] == [first.id, second.id]
+        await records.record(user_id=user_id, request=SearchRequest(query="trail test two"))
+        assert [item.id for item in await records.trail(second.id)] == [second.id]
+
+
+async def test_assist_labels_a_persons_identifiers_by_type():
+    """A linked phone is offered as a phone, ticked, under its owner -- rebuilt from the saved reading."""
+    greg = EntitySearchResult(
+        id="p1", entity_type="person", display_name="Greg Wexley", match_reason="name trigram", score=1.0
+    )
+    phone = OwnedSelector(
+        owner_id="p1",
+        selector_id="s1",
+        display_name="555-0142",
+        selector_type=SelectorType.PHONE,
+        normalized_value="5550142",
+    )
+    entities = AsyncMock(spec=EntityRepository)
+    entities.search_by_name.return_value = [greg]
+    entities.owned_selectors.return_value = [phone]
+    mentions = AsyncMock(spec=MentionRepository)
+    mentions.header_addresses_for_name.return_value = []
+    now = datetime.now(UTC)
+    record = SearchRecord(id="r1", user_id="u1", query="greg wexley", run_count=1, date_created=now, date_last_run=now)
+    reading = SearchReading(names=["greg wexley"], model="test")
+    result = await assist(record=record, reading=reading, entities=entities, mentions=mentions)
+    option = result.name_choices[0].options[1]
+    assert (option.selector_type, option.detail, option.is_suggested) == (
+        SelectorType.PHONE,
+        "linked to Greg Wexley",
+        True,
+    )
+
+
+async def test_entity_preview_is_the_entities_page():
+    """The People lane lists what the Entities page lists for the same name and datasets, in the same order."""
+    async with rolled_back_session() as session:
+        repo = PostgresEntityRepository(session=session)
+        dataset_id, name = (
+            await session.execute(
+                text(
+                    "SELECT ev.dataset_id, e.display_name FROM entity_evidence ev JOIN entity e ON e.id = ev.entity_id "
+                    "WHERE e.entity_type = 'ORGANIZATION' ORDER BY ev.mention_count DESC LIMIT 1"
+                )
+            )
+        ).one()
+        lane = await _entities(repo, name, [dataset_id])
+        page = await repo.list_entities(
+            EntitySearchParameters(
+                query=name, dataset_ids=[dataset_id], sort_by="mention_count", sort_order="desc", limit=20
+            )
+        )
+        assert [item.id for item in lane.items] == [item.id for item in page.data][: len(lane.items)]
+        assert lane.total == page.total

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cipher.datastores.postgres.repositories.entity_name_key import refresh_entity_name_keys
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.mention import MentionTable
-from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.postgres.utils import any_of, normalize_name
 from cipher.names import NameKind, pick_display_name, strip_copy_marker
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntityType
@@ -35,7 +35,7 @@ async def name_spellings(session: AsyncSession, entity_ids: list[str]) -> dict[s
             func.count(),
             func.bool_or(MentionTable.mentioned_type == MentionedType.STRUCTURED_FIELD),
         )
-        .where(MentionTable.entity_id.in_(entity_ids), MentionTable.entity_attribute == "name")
+        .where(any_of(MentionTable.entity_id, entity_ids), MentionTable.entity_attribute == "name")
         .group_by(MentionTable.entity_id, MentionTable.surface_text)
     )
     out: dict[str, tuple[Counter, set[str]]] = {}

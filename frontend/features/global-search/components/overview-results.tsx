@@ -1,76 +1,41 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import type { EntitySearchResult } from "@/features/entities/types";
 import { facesService } from "@/features/faces/api";
 import type { FacePublic } from "@/features/faces/types";
 import { toGroupedFileResult } from "@/features/search/api";
 import { FileResultGroup } from "@/features/search/components/file-result-group";
 import { cn } from "@/lib/utils";
 import { format, parseISO } from "date-fns";
-import {
-  CalendarDays,
-  FileText,
-  Filter,
-  Image as ImageIcon,
-  MapPin,
-  Paperclip,
-  Share2,
-  Smile,
-  Waypoints,
-} from "lucide-react";
+import { CalendarDays, FileText, Image as ImageIcon, MapPin, Paperclip, Smile, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Fragment, useState } from "react";
+import { ImageViewerDialog } from "@/features/images/components/image-viewer-dialog";
+import type { LanePage } from "../hooks/use-search-actions";
 import type { LaneName, OverviewFilters, OverviewResponse } from "../types";
+import { EntityRow, TopMatch } from "./entity-match";
+import { ExpandableLane } from "./expandable-lane";
 import { LaneSection } from "./lane-section";
 import { ImageThumb } from "./image-thumb";
 import { TimeHistogram } from "./time-histogram";
-import { entityLabel } from "@/features/entities/lib/entity-label";
 
 interface OverviewResultsProps {
   overview: OverviewResponse;
   /** The AI read the search as about what's in photos: images lead unless the query named someone. */
   isVisual?: boolean;
   onAddFilters: (filters: Partial<OverviewFilters>) => void;
-  /** Open a lane's own page; `imageId` opens that image's similar-images view. */
-  onSeeAll: (lane: LaneName, options?: { imageId?: string }) => void;
+  /** Open a lane's own page with this search. */
+  onSeeAll: (lane: LanePage, options?: { personIds?: string[] }) => void;
 }
+
+const FACES_SHOWN = 8;
 
 const rowClass =
   "flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-muted";
 
-function EntityRow({ entity, hero, onFilter }: { entity: EntitySearchResult; hero?: boolean; onFilter: () => void }) {
-  const meta = ENTITY_TYPE_META[entity.entityType];
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-3",
-        hero ? "rounded-xl border border-border bg-background/60 p-4" : "rounded-lg px-2 py-1.5"
-      )}
-    >
-      <span className={cn("grid shrink-0 place-items-center rounded-full", hero ? "size-10" : "size-7", meta.bgClass)}>
-        <meta.Icon className={cn(hero ? "size-5" : "size-4", meta.textClass)} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <Link href={`/entities/${entity.id}`} className={cn("truncate hover:underline", hero && "text-lg font-medium")}>
-          {entityLabel(entity.displayName)}
-        </Link>
-        <p className="text-xs text-muted-foreground">
-          {meta.label}
-          {entity.isProvisional && " · not yet verified"}
-        </p>
-      </div>
-      <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={onFilter}>
-        <Filter className="size-3.5" /> Files mentioning
-      </Button>
-      <Button asChild variant="ghost" size="sm" className="h-7 gap-1 text-xs">
-        <Link href={`/graph?seed=${entity.id}`}>
-          <Share2 className="size-3.5" /> Graph
-        </Link>
-      </Button>
-    </div>
-  );
+/** The people whose faces the search found. */
+export function facePersonIds(overview: OverviewResponse) {
+  return [...new Set(overview.faces.items.flatMap((face) => face.personId ?? face.candidatePersonId ?? []))];
 }
 
 /** A face crop linking to its person (assigned, else the suggested match), or to similar faces. */
@@ -101,29 +66,36 @@ function FaceTile({ face }: { face: FacePublic }) {
   );
 }
 
-/** The results page body: lanes in the layout's order, the featured one first and larger. */
+/**
+ * The results page body. Main column: the featured lane, then text. Side column: everything else in the
+ * layout's order, under the main one on narrow screens.
+ */
 export function OverviewResults({ overview, isVisual, onAddFilters, onSeeAll }: OverviewResultsProps) {
   const router = useRouter();
   const { layout, request } = overview;
   const query = request.query;
+  const images = overview.images.items;
+  const [openImage, setOpenImage] = useState<number | null>(null);
 
-  const lanes: Record<LaneName, (hero: boolean) => React.ReactNode> = {
-    entities: (hero) => (
+  const promoteImages =
+    isVisual && images.length > 0 && (layout.queryKind === "topic" || layout.queryKind === "question");
+  const hero = promoteImages ? "images" : layout.hero;
+  const topMatch = hero === "entities" ? overview.entities.items[0] : undefined;
+  const otherEntities = topMatch ? overview.entities.items.slice(1) : overview.entities.items;
+
+  const lanes: Record<LaneName, (isMain: boolean) => React.ReactNode> = {
+    entities: () => (
       <LaneSection
         key="entities"
-        title="People, organizations & identifiers"
+        title={topMatch ? "Other name matches" : "Entities"}
         icon={<Waypoints className="size-4" />}
         lane={overview.entities}
+        countLabel=""
         onSeeAll={() => onSeeAll("entities")}
       >
-        <div className="space-y-1">
-          {overview.entities.items.map((entity, index) => (
-            <EntityRow
-              key={entity.id}
-              entity={entity}
-              hero={hero && index === 0}
-              onFilter={() => onAddFilters({ entityIds: [entity.id] })}
-            />
+        <div className="-mx-2 space-y-0.5">
+          {otherEntities.map((entity) => (
+            <EntityRow key={entity.id} entity={entity} onFilter={() => onAddFilters({ entityIds: [entity.id] })} />
           ))}
         </div>
       </LaneSection>
@@ -138,18 +110,18 @@ export function OverviewResults({ overview, isVisual, onAddFilters, onSeeAll }: 
       >
         {overview.text.shape && overview.text.shape.dateHistogram.length > 1 && (
           <div className="mb-3">
-            <TimeHistogram
-              months={overview.text.shape.dateHistogram}
-              height={40}
-              onSelect={(bin) => onAddFilters({ dateFrom: bin.dateFrom, dateTo: bin.dateTo })}
-            />
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               When the top {overview.text.shape.sampleSize.toLocaleString()} matches were sent or written. Click a bar
               to narrow to it.
             </p>
+            <TimeHistogram
+              months={overview.text.shape.dateHistogram}
+              height={64}
+              onSelect={(bin) => onAddFilters({ dateFrom: bin.dateFrom, dateTo: bin.dateTo })}
+            />
           </div>
         )}
-        <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+        <div className="-mx-4 -mb-4 overflow-hidden rounded-b-xl border-t border-border">
           {overview.text.items.map((raw) => {
             const group = toGroupedFileResult(raw);
             return (
@@ -166,50 +138,54 @@ export function OverviewResults({ overview, isVisual, onAddFilters, onSeeAll }: 
         </div>
       </LaneSection>
     ),
-    faces: () => {
-      const personId = overview.faces.items.find((face) => face.personId)?.personId;
+    faces: (isMain) => {
+      const personIds = facePersonIds(overview);
       return (
         <LaneSection
           key="faces"
           title="Faces"
           icon={<Smile className="size-4" />}
           lane={overview.faces}
-          onSeeAll={() => (personId ? router.push(`/persons/${personId}`) : onSeeAll("faces"))}
+          onSeeAll={personIds.length ? () => onSeeAll("faces", { personIds }) : undefined}
         >
-          <div className="grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-12">
-            {overview.faces.items.map((face) => (
+          <div className={cn("grid gap-2", isMain ? "grid-cols-4 sm:grid-cols-8" : "grid-cols-4")}>
+            {overview.faces.items.slice(0, FACES_SHOWN).map((face) => (
               <FaceTile key={face.id} face={face} />
             ))}
           </div>
         </LaneSection>
       );
     },
-    images: (hero) => (
+    images: (isMain) => (
       <LaneSection
         key="images"
-        title="Images"
+        title={`Images that look like “${layout.imageQuery ?? query}”`}
         icon={<ImageIcon className="size-4" />}
         lane={overview.images}
         onSeeAll={() => onSeeAll("images")}
       >
-        <div className={cn("grid gap-2", hero ? "grid-cols-4 sm:grid-cols-8" : "grid-cols-8")}>
-          {overview.images.items.map((image) => (
-            <ImageThumb key={image.id} imageId={image.id} onOpen={() => onSeeAll("images", { imageId: image.id })} />
+        <div className={cn("grid gap-2", isMain ? "grid-cols-4 sm:grid-cols-8" : "grid-cols-4")}>
+          {images.map((image, index) => (
+            <ImageThumb key={image.id} imageId={image.id} onOpen={() => setOpenImage(index)} />
           ))}
         </div>
       </LaneSection>
     ),
     files: () => (
-      <LaneSection key="files" title="File names" icon={<Paperclip className="size-4" />} lane={overview.files}>
-        <div className="space-y-0.5">
-          {overview.files.items.map((file) => (
-            <Link key={file.id} href={`/files/${file.id}`} className={rowClass}>
-              <span className="min-w-0 flex-1 truncate">{file.filename}</span>
-              <span className="text-xs text-muted-foreground">{file.filetypeGroup}</span>
-            </Link>
-          ))}
-        </div>
-      </LaneSection>
+      <ExpandableLane
+        key="files"
+        searchId={overview.searchId}
+        name="files"
+        title="File names"
+        icon={<Paperclip className="size-4" />}
+        lane={overview.files}
+        renderItem={(file) => (
+          <Link key={file.id} href={`/files/${file.id}`} className={rowClass}>
+            <span className="min-w-0 flex-1 truncate">{file.filename}</span>
+            <span className="text-xs text-muted-foreground">{file.filetypeGroup}</span>
+          </Link>
+        )}
+      />
     ),
     events: () => (
       <LaneSection
@@ -221,44 +197,62 @@ export function OverviewResults({ overview, isVisual, onAddFilters, onSeeAll }: 
       >
         <div className="space-y-0.5">
           {overview.events.items.map((event) => (
-            <button key={event.id} type="button" onClick={() => onSeeAll("events")} className={cn(rowClass, "w-full")}>
+            <Link key={event.id} href={`/events?eventId=${event.id}`} className={rowClass}>
               <span className="min-w-0 flex-1 truncate text-left">{event.title}</span>
               <span className="text-xs text-muted-foreground">{format(parseISO(event.dateStart), "d MMM yyyy")}</span>
-            </button>
-          ))}
-        </div>
-      </LaneSection>
-    ),
-    places: () => (
-      <LaneSection key="places" title="Places" icon={<MapPin className="size-4" />} lane={overview.places}>
-        <div className="space-y-0.5">
-          {overview.places.items.map((place) => (
-            <Link key={place.id} href="/locations" className={rowClass}>
-              <span className="min-w-0 flex-1 truncate">{place.name}</span>
-              <span className="text-xs text-muted-foreground">
-                {[place.city, place.adminArea, place.country].filter(Boolean).join(", ")}
-              </span>
             </Link>
           ))}
         </div>
       </LaneSection>
     ),
+    places: () => (
+      <ExpandableLane
+        key="places"
+        searchId={overview.searchId}
+        name="places"
+        title="Places"
+        icon={<MapPin className="size-4" />}
+        lane={overview.places}
+        renderItem={(place) => (
+          <Link key={place.id} href={`/locations?locationId=${place.id}`} className={rowClass}>
+            <span className="min-w-0 flex-1 truncate">{place.name}</span>
+            <span className="text-xs text-muted-foreground">
+              {[place.city, place.adminArea, place.country].filter(Boolean).join(", ")}
+            </span>
+          </Link>
+        )}
+      />
+    ),
   };
 
-  const promoteImages =
-    isVisual && overview.images.items.length > 0 && (layout.queryKind === "topic" || layout.queryKind === "question");
-  const hero = promoteImages ? "images" : layout.hero;
-  const rest = layout.laneOrder.filter((lane) => lane !== hero);
+  const isShown = (lane: LaneName) => layout.laneOrder.includes(lane);
+  const main = (hero === "images" ? ["images", "text"] : topMatch ? ["faces", "text"] : ["text"]) as LaneName[];
+  const side = layout.laneOrder.filter(
+    (lane) => !main.includes(lane) && !(lane === "entities" && topMatch && otherEntities.length === 0)
+  );
+  const mainLanes = main.filter(isShown).map((lane) => <Fragment key={lane}>{lanes[lane](true)}</Fragment>);
+  const sideLanes = side.map((lane) => <Fragment key={lane}>{lanes[lane](false)}</Fragment>);
+  const hasMain = mainLanes.length > 0 || !!topMatch;
   return (
-    <div className="space-y-4">
-      {hero && lanes[hero](true)}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {rest.map((lane) => (
-          <div key={lane} className={cn((lane === "text" || lane === "faces") && "xl:col-span-2")}>
-            {lanes[lane](false)}
-          </div>
-        ))}
-      </div>
+    <div className={cn("grid items-start gap-4", hasMain && side.length > 0 && "xl:grid-cols-[minmax(0,1fr)_22rem]")}>
+      {hasMain && (
+        <div className="min-w-0 space-y-4">
+          {topMatch && <TopMatch entity={topMatch} onFilter={() => onAddFilters({ entityIds: [topMatch.id] })} />}
+          {mainLanes}
+        </div>
+      )}
+      {side.length > 0 && <div className="min-w-0 space-y-4">{sideLanes}</div>}
+      {openImage !== null && (
+        <ImageViewerDialog
+          imageId={images[openImage].id}
+          isOpen
+          onOpenChange={(open) => !open && setOpenImage(null)}
+          onNext={() => setOpenImage(openImage + 1)}
+          onPrev={() => setOpenImage(openImage - 1)}
+          hasMore={openImage < images.length - 1}
+          hasPrev={openImage > 0}
+        />
+      )}
     </div>
   );
 }

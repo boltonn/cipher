@@ -45,17 +45,20 @@ interface LocationsMapProps {
   /** The selected location's parts (a route's waypoints and areas), drawn highlighted and numbered. */
   parts: LocationFeature[];
   palette: MarkerPalette;
+  /** Open centred on this [lng, lat] instead of fitting every location. */
+  initialCenter?: [number, number];
   onBoundsChange: (bbox: BBox) => void;
   onSelect: (feature: SelectedLocation) => void;
 }
 
-export function LocationsMap({ features, parts, palette, onBoundsChange, onSelect }: LocationsMapProps) {
+export function LocationsMap({ features, parts, palette, initialCenter, onBoundsChange, onSelect }: LocationsMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const featuresRef = useRef(features);
   const partsRef = useRef(parts);
   const partMarkersRef = useRef<maplibregl.Marker[]>([]);
-  const didFitRef = useRef(false);
+  const initialCenterRef = useRef(initialCenter);
+  const didFitRef = useRef(!!initialCenter);
   // Cluster-count labels are HTML markers, not a symbol layer -- symbol layers
   // need a glyph atlas (a network fetch); HTML uses the browser's own fonts and
   // works with nothing but the tile server. One marker per live cluster id.
@@ -113,8 +116,8 @@ export function LocationsMap({ features, parts, palette, onBoundsChange, onSelec
     const map = new maplibregl.Map({
       container,
       style: mapStyle(useMapStyleStore.getState().styleId),
-      center: [0, 20],
-      zoom: 1.6,
+      center: initialCenterRef.current ?? [0, 20],
+      zoom: initialCenterRef.current ? 13 : 1.6,
       attributionControl: false,
     });
     mapRef.current = map;

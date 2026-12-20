@@ -1,4 +1,4 @@
-"""Dataset profile: the precomputed "what's in here" summary behind the empty-query search briefing.
+"""Dataset profile: the precomputed "what's in here" summary behind the dataset page's overview.
 
 See docs/search.md §7.
 """

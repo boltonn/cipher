@@ -43,6 +43,8 @@ export interface SearchFilters {
   languages?: string[];
   /** Passages that mention every one of these entities -- composes with any search mode. */
   entityIds?: string[];
+  /** Each group is one person/thing picked as several entities; a passage must mention any of every group. */
+  entityGroups?: string[][];
   /** Files with a mention of every one of these values (`normalizedValue`, resolved or not) -- an IP, a name group. */
   mentionValues?: string[];
   /** Where a `mentionValues` hit must be found -- body text vs email headers vs other metadata fields; omit for anywhere. */
@@ -137,12 +139,16 @@ interface TextChunkRawBase {
 export interface DocumentTextChunkRaw extends TextChunkRawBase {
   filetypeGroup: "document" | "image";
   filename: string;
+  /** When the document itself says it was written. */
+  dateContentCreated?: string | null;
   pageNumber?: number;
   headingPath?: string[];
 }
 
 export interface EmailTextChunkRaw extends TextChunkRawBase {
   filetypeGroup: "email";
+  from?: { name?: string | null; value: string } | null;
+  dateSent?: string | null;
 }
 
 export type SearchChunkRaw = DocumentTextChunkRaw | EmailTextChunkRaw;
@@ -191,7 +197,10 @@ export interface SearchChunk {
   text: string;
   score: number;
   tags: string[];
-  dateCreated: string;
+  /** When it was sent or written, not when it was loaded; null when the file doesn't say. */
+  dateContent: string | null;
+  /** Email-only: the sender's name, else their address. */
+  sender?: string;
   /** Matched words/phrases from Elasticsearch highlighting; empty for pure kNN (semantic) results. */
   highlights: string[];
   /** Mentions of the filtered entities inside this chunk (file-level offsets). */

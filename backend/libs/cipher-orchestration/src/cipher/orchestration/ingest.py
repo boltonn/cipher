@@ -10,6 +10,7 @@ import anyio
 import anyio.to_thread
 from loguru import logger
 from sqlalchemy import select
+from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories import (
     PostgresDatasetRepository,
@@ -122,6 +123,13 @@ async def load_files(
     staged_paths = set((await session.scalars(select(FileTable.path).where(FileTable.dataset_id == dataset_id))).all())
     limiter = anyio.CapacityLimiter(concurrency)
     progress = {"found": 0, "staged": 0, "already_staged": 0, "is_listing_done": False}
+    total = None  # a bucket is listed page by page: counting it first would list it twice
+    if is_local(uri):
+        with tqdm(desc="Finding files", unit=" file") as finding:
+            async for _ in list_files(uri, include=include, exclude=exclude):
+                finding.update(1)
+        total = finding.n if limit is None else min(finding.n, limit)
+    pbar = tqdm(total=total, desc="Loading files", unit=" file")
 
     async def type_one(found: FoundFile) -> FileCreate:
         return await anyio.to_thread.run_sync(
@@ -132,6 +140,7 @@ async def load_files(
         creates = await asyncio.gather(*(type_one(found) for found in batch))
         await file_repo.bulk_upsert_files(list(creates))
         progress["staged"] += len(creates)
+        pbar.update(len(creates))
         if on_progress:
             await on_progress(dict(progress))
 
@@ -143,6 +152,8 @@ async def load_files(
         )
         if location in staged_paths:
             progress["already_staged"] += 1
+            if limit is None:
+                pbar.update(1)
             continue
         batch.append(found)
         if limit is not None and progress["staged"] + len(batch) >= limit:
@@ -155,6 +166,7 @@ async def load_files(
         await flush(batch)
     elif on_progress:
         await on_progress(dict(progress))
+    pbar.close()
 
     if progress["staged"]:
         await PostgresDatasetRepository(session=session).mark_staged(dataset_id=dataset_id)

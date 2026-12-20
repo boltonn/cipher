@@ -17,15 +17,19 @@ from loguru import logger
 from pyselectors.extract import extract_selectors
 
 from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.event import EventRepository
 from cipher.datastores.base.face import FaceRepository
 from cipher.datastores.base.global_search import GlobalSearchRepository
 from cipher.datastores.base.image import ImageRepository
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository
+from cipher.datastores.postgres.utils import normalize_name
 from cipher.names import Level, compare_names
+from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.image import ImageSimilarityResult, ImageSimilaritySearchRequest
 from cipher.schemas.content.results import PaginatedFileSearchResponse
 from cipher.schemas.content.search import ChunkFilters, RetrievalMode, RetrievalQuery
-from cipher.schemas.graph.entity import EntitySearchResult
+from cipher.schemas.graph.entity import EntityListItem, EntitySearchParameters, EntitySortField
+from cipher.schemas.graph.event import EventSearchParameters, EventSortField
 from cipher.schemas.graph.ontology import EntityType
 from cipher.schemas.identity.face import BaseFaceSearchParameters, FaceSortField
 from cipher.schemas.interaction.global_search import (
@@ -35,15 +39,15 @@ from cipher.schemas.interaction.global_search import (
     OverviewLayout,
     QueryKind,
 )
-from cipher.schemas.interaction.search_record import SearchRequest
+from cipher.schemas.interaction.search_record import SearchFilters, SearchRequest
 
 TEXT_PREVIEW = 5
 ENTITY_PREVIEW = 5
+EVENT_PREVIEW = 3
 IMAGE_PREVIEW = 8
 FACE_PREVIEW = 12
 IMAGE_CANDIDATES = 24
 IMAGE_HERO_MIN = 6  # of IMAGE_CANDIDATES that must pass the zero-shot test for images to lead
-NAME_MATCH_HERO = 0.6
 MIN_NAME_QUERY = 3  # trigram indexes need 3 characters
 
 _QUESTION_WORDS = ("who", "what", "when", "where", "why", "how", "which", "did", "does", "is", "are", "was", "can")
@@ -102,6 +106,20 @@ _ORDER_BY_KIND = {
         LaneName.FILES,
     ),
 }
+
+
+def lanes_applying(filters: SearchFilters) -> set[LaneName]:
+    """The lanes that can apply every active filter; the rest stay empty rather than show unfiltered results."""
+    lanes = set(LaneName)
+    if filters.entity_ids or filters.entity_groups:
+        lanes &= {LaneName.TEXT}
+    if filters.date_from or filters.date_to:
+        lanes &= {LaneName.TEXT, LaneName.IMAGES, LaneName.EVENTS}
+    if filters.filetype_groups:
+        lanes &= {LaneName.TEXT, LaneName.FILES} | (
+            {LaneName.IMAGES, LaneName.FACES} if "image" in filters.filetype_groups else set()
+        )
+    return lanes
 
 
 @dataclass(frozen=True)
@@ -209,26 +227,42 @@ def read_query_filters(query: str, *, today: date, names: Sequence[str] = ()) ->
     return QueryFilters(topic=" ".join(topic), date_from=date_from, date_to=date_to, filetype_groups=groups)
 
 
-def names_person(query: str, entity: EntitySearchResult) -> bool:
-    """The query is this person's name, structurally (nicknames and initials count, not just trigrams)."""
-    return entity.entity_type == EntityType.PERSON and compare_names(query, entity.display_name).level >= Level.STRONG
+def names_person(query: str, entity: EntityListItem) -> bool:
+    """The query is this person's name, structurally (nicknames and initials count, not just trigrams).
+
+    A first name alone counts only for a verified person ("greg" finds Greg Wexley): auto-created people
+    cover too many everyday words.
+    """
+    if entity.entity_type != EntityType.PERSON:
+        return False
+    match = compare_names(query, entity.display_name or "")
+    if match.level >= Level.STRONG:
+        return True
+    return (
+        not entity.is_provisional
+        and match.level == Level.MODERATE
+        and match.components["given"] in ("exact", "nickname")
+        and match.components["surname"] == "unknown"
+    )
 
 
 def arrange(plan: QueryPlan, lanes: dict[LaneName, Lane]) -> OverviewLayout:
     """Order the lanes and pick a hero from the plan plus the lanes' own results.
 
     A topic becomes a name when it names a person, else an image query when enough images pass the
-    zero-shot test, else a name when any entity matches closely (an org called "Cats" doesn't beat
+    zero-shot test, else a name when the top entity is called exactly that (an org called "Cats" doesn't beat
     23 photos of cats).
     """
     kind = plan.kind
     entities = lanes[LaneName.ENTITIES].items
+    if kind == QueryKind.IMAGE and not lanes[LaneName.IMAGES].items and lanes[LaneName.FACES].items:
+        kind = QueryKind.NAME  # "photos of greg": his faces lead
     if kind == QueryKind.TOPIC:
         if lanes[LaneName.FACES].items or any(names_person(plan.entity_query, entity) for entity in entities):
             kind = QueryKind.NAME
         elif lanes[LaneName.IMAGES].total >= IMAGE_HERO_MIN:
             kind = QueryKind.IMAGE
-        elif any(entity.score >= NAME_MATCH_HERO for entity in entities):
+        elif entities and normalize_name(entities[0].display_name or "") == normalize_name(plan.entity_query):
             kind = QueryKind.NAME
     order = _ORDER_BY_KIND.get(kind, _DEFAULT_ORDER)
     visible = [name for name in order if lanes[name].status != LaneStatus.EMPTY]
@@ -358,6 +392,7 @@ async def run_overview(
     images: ImageRepository,
     lookups: GlobalSearchRepository,
     entities: EntityRepository,
+    events: EventRepository,
     faces: FaceRepository,
     text_model,
     image_model,
@@ -369,13 +404,15 @@ async def run_overview(
     budget covers inference too.
 
     `dataset_ids` is the caller's access-scoped dataset filter (None = all, admin). Content lanes
-    (text, images, files) respect it; entities, events and places are the shared graph.
+    (text, images, files) respect it; the entity and event lanes run their own
+    pages' searches, so a preview shows what "See all" opens; places are the shared graph. A lane that
+    can't apply an active filter comes back empty (`lanes_applying`).
     """
     plan = plan_query(request.query)
     filters = request.filters
     query = " ".join(request.query.split())
     budget_s = budget_ms / 1000
-    wants = set(filters.filetype_groups)
+    applying = lanes_applying(filters)
 
     async def text_lane() -> Lane:
         result = await run_text_search(
@@ -386,7 +423,7 @@ async def run_overview(
         return Lane(items=result.data, total=result.total, total_is_exact=result.total_is_exact, shape=result.shape)
 
     async def image_lane() -> Lane:
-        if not query or (wants and "image" not in wants):
+        if not query or LaneName.IMAGES not in applying:
             return _empty()
         date_from, date_to = filters.datetime_range()
         items = await images_matching_text(
@@ -401,35 +438,45 @@ async def run_overview(
             return _empty()
         return Lane(items=items[:IMAGE_PREVIEW], total=len(items), total_is_exact=len(items) < IMAGE_CANDIDATES)
 
-    async def name_lanes() -> dict[LaneName, Lane]:
+    async def name_lanes() -> tuple[dict[LaneName, Lane], bool]:
+        """The lanes matched by name, and whether the query names a person."""
+        is_person = False
         entity_query = plan.entity_query
         out: dict[LaneName, Lane] = {}
         if len(query) >= MIN_NAME_QUERY:
-            out[LaneName.FILES] = await _timed(
-                lookups.files_by_name(query=query, dataset_ids=dataset_ids, filetype_groups=filters.filetype_groups),
-                budget_s,
-                LaneName.FILES,
-            )
-            date_from, date_to = filters.datetime_range()
-            out[LaneName.EVENTS] = await _timed(
-                lookups.events_by_title(query=query, date_from=date_from, date_to=date_to), budget_s, LaneName.EVENTS
-            )
-            out[LaneName.PLACES] = await _timed(lookups.places_by_name(query=query), budget_s, LaneName.PLACES)
-        if len(entity_query) >= MIN_NAME_QUERY:
-            out[LaneName.ENTITIES] = matched = await _timed(
-                _entities(entities, entity_query), budget_s, LaneName.ENTITIES
-            )
-            if plan.kind != QueryKind.SELECTOR and (not wants or "image" in wants):
+            if LaneName.FILES in applying:
+                out[LaneName.FILES] = await _timed(
+                    lookups.files_by_name(
+                        query=query, dataset_ids=dataset_ids, filetype_groups=filters.filetype_groups
+                    ),
+                    budget_s,
+                    LaneName.FILES,
+                )
+            if LaneName.EVENTS in applying:
+                out[LaneName.EVENTS] = await _timed(
+                    _events(events, query, dataset_ids, filters), budget_s, LaneName.EVENTS
+                )
+            if LaneName.PLACES in applying:
+                out[LaneName.PLACES] = await _timed(lookups.places_by_name(query=query), budget_s, LaneName.PLACES)
+        wants_faces = plan.kind != QueryKind.SELECTOR and LaneName.FACES in applying
+        if len(entity_query) >= MIN_NAME_QUERY and applying & {LaneName.ENTITIES, LaneName.FACES, LaneName.IMAGES}:
+            matched = await _timed(_entities(entities, entity_query, dataset_ids), budget_s, LaneName.ENTITIES)
+            is_person = any(names_person(entity_query, entity) for entity in matched.items)
+            if LaneName.ENTITIES in applying:
+                out[LaneName.ENTITIES] = matched
+            if wants_faces:
                 out[LaneName.FACES] = await _timed(
                     _faces(faces, entity_query, matched.items, dataset_ids), budget_s, LaneName.FACES
                 )
-        return out
+        return out, is_person
 
-    text, image, names = await asyncio.gather(
+    text, image, (names, is_person) = await asyncio.gather(
         _timed(text_lane(), budget_s, LaneName.TEXT),
         _timed(image_lane(), budget_s, LaneName.IMAGES),
         name_lanes(),
     )
+    if is_person:
+        image = _empty()  # CLIP can't know who a name is, only guess a look; the faces lane answers it
     lanes = {name: names.get(name, _empty()) for name in LaneName} | {LaneName.TEXT: text, LaneName.IMAGES: image}
     return arrange(plan, lanes), lanes
 
@@ -477,20 +524,42 @@ async def images_matching_text(
     return [image for image in result.data if image.id in visible]
 
 
-async def _entities(repo: EntityRepository, query: str) -> Lane:
-    items = await repo.search_by_name(dataset_id=None, query=query, limit=ENTITY_PREVIEW)
-    return Lane(items=items, total=len(items), total_is_exact=len(items) < ENTITY_PREVIEW)
+async def _entities(repo: EntityRepository, query: str, dataset_ids: list[str] | None) -> Lane:
+    """What the Entities page lists for this name: same search, same default sort."""
+    found = await repo.list_entities(
+        EntitySearchParameters(
+            query=query,
+            dataset_ids=dataset_ids,
+            sort_by=EntitySortField.MENTION_COUNT,
+            sort_order=SortOrder.DESC,
+            limit=ENTITY_PREVIEW,
+        )
+    )
+    return Lane(items=found.data, total=found.total)
+
+
+async def _events(repo: EventRepository, query: str, dataset_ids: list[str] | None, filters: SearchFilters) -> Lane:
+    """What the Events page lists for this title: same search, same default sort."""
+    date_from, before = filters.datetime_range()
+    found = await repo.list_events(
+        EventSearchParameters(
+            query=query,
+            dataset_ids=dataset_ids,
+            date_from=date_from,
+            date_to=before and before - timedelta(microseconds=1),
+            sort_by=EventSortField.DATE_START,
+            sort_order=SortOrder.ASC,
+            limit=EVENT_PREVIEW,
+        )
+    )
+    return Lane(items=found.data, total=found.total)
 
 
 async def _faces(
-    repo: FaceRepository, query: str, entities: list[EntitySearchResult], dataset_ids: list[str] | None
+    repo: FaceRepository, query: str, entities: list[EntityListItem], dataset_ids: list[str] | None
 ) -> Lane:
     """Faces of the people the query names (assigned or pending a match), best quality first."""
-    person_ids = [
-        entity.id
-        for entity in entities
-        if entity.entity_type == EntityType.PERSON and compare_names(query, entity.display_name).level >= Level.STRONG
-    ]
+    person_ids = [entity.id for entity in entities if names_person(query, entity)]
     if not person_ids:
         return _empty()
     result = await repo.search_faces(

@@ -16,6 +16,7 @@ stays sequential on its one session.
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.utils import engine_of
+from cipher.orchestration.blank_images import BLANK_SKIP, is_flat, tag_blank_images
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas.content.image import ImageCreate
 from cipher.schemas.identity.face import FaceAnnotation, face_annotation_to_face_create
@@ -74,11 +76,14 @@ async def _get_or_create_image(image_repo: PostgresImageRepository, file_id: str
     return await image_repo.upsert_image(ImageCreate(id=sha256, width=img.width, height=img.height), file_id=file_id)
 
 
-def _sync_load_image(uri: str) -> "PILImage":
-    """CPU worker: fetch and decode an image."""
+def _sync_load_image(uri: str) -> tuple["PILImage", bool]:
+    """CPU worker: fetch and decode an image, and whether it is flat."""
     from face.utils.detection import open_upright
+    from PIL import Image
 
-    return open_upright(read_bytes(uri))
+    data = read_bytes(uri)
+    upright = open_upright(data)
+    return upright, is_flat(upright) and is_flat(Image.open(BytesIO(data)))
 
 
 async def _producer(
@@ -88,7 +93,7 @@ async def _producer(
     dataset_id: str | None,
     min_image_side: int,
 ):
-    """Producer: fetch pending batches and decode images concurrently; images under `min_image_side` are skipped."""
+    """Producer: fetch pending batches and decode images concurrently; small and blank images are skipped."""
     enrichment_repo = PostgresEnrichmentRepository(session=session)
 
     while True:
@@ -110,18 +115,29 @@ async def _producer(
         tasks = [loop.run_in_executor(_EXECUTOR, _sync_load_image, item.resource["uri"]) for item in batch]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        images, items, skipped = [], [], []
+        blank = await tag_blank_images(
+            session,
+            flat={
+                item.resource["sha256"]: res[1]
+                for item, res in zip(batch, results, strict=True)
+                if not isinstance(res, BaseException)
+            },
+        )
+        images, items = [], []
+        skipped: dict[str, str] = {}
         fetch_failed: dict[str, str | BaseException] = {}
         for item, res in zip(batch, results, strict=True):
             if isinstance(res, BaseException):
                 logger.warning(f"Failed to fetch image for file {item.resource['id']}: {res}")
                 fetch_failed[item.enrichment.id] = res
-            elif is_below_min_side(res, min_image_side):
-                skipped.append(item.enrichment.id)
+            elif item.resource["sha256"] in blank:
+                skipped[item.enrichment.id] = BLANK_SKIP
+            elif is_below_min_side(res[0], min_image_side):
+                skipped[item.enrichment.id] = f"image under {min_image_side}px"
             else:
-                images.append(res)
+                images.append(res[0])
                 items.append(item)
-        await enrichment_repo.mark_skipped(dict.fromkeys(skipped, f"image under {min_image_side}px"))
+        await enrichment_repo.mark_skipped(skipped)
         await session.commit()
 
         await queue.put((images, items, fetch_failed, len(skipped)))

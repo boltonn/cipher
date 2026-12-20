@@ -21,12 +21,16 @@ interface SearchInputProps {
   value: string;
   /** Fired on Enter, on blur, and when the field is cleared -- never on every keystroke. */
   onSearch: (query: string) => void;
+  /** What is typed but not committed yet; for buttons beside the field that act on it. */
+  onDraftChange?: (draft: string) => void;
   placeholder?: string;
   ariaLabel?: string;
   /** Also commit when the field loses focus, not just on Enter. Default true. */
   searchOnBlur?: boolean;
   /** localStorage bucket for recent searches (defaults to `ariaLabel`/`placeholder`); `false` disables history. */
   historyKey?: string | false;
+  /** Focus on page load, for a page that is only a search box. */
+  autoFocus?: boolean;
   className?: string;
 }
 
@@ -40,10 +44,12 @@ interface SearchInputProps {
 export function SearchInput({
   value,
   onSearch,
+  onDraftChange,
   placeholder = "Search...",
   ariaLabel,
   searchOnBlur = true,
   historyKey,
+  autoFocus,
   className,
 }: SearchInputProps) {
   const [draft, setDraft] = useState(value);
@@ -88,10 +94,12 @@ export function SearchInput({
       >
         <AutocompleteInput
           aria-label={ariaLabel}
+          autoFocus={autoFocus}
           value={draft}
           placeholder={placeholder}
           onValueChange={(next) => {
             setDraft(next);
+            onDraftChange?.(next);
             setOpen(true);
             setHasNavigated(false);
           }}
@@ -147,6 +155,7 @@ export function SearchInput({
           aria-label="Clear search"
           onClick={() => {
             setDraft("");
+            onDraftChange?.("");
             commit("");
           }}
           className="text-muted-foreground hover:text-foreground shrink-0"

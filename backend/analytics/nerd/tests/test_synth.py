@@ -99,18 +99,48 @@ def test_public_organizations_stay_and_private_ones_are_swapped():
 
 
 def test_org_labelled_once_is_labelled_everywhere_it_stands_alone() -> None:
-    from nerd.data.pii_swap import consistent_orgs
+    from nerd.data.pii_swap import consistent_names
 
     text = "Wexlocorp shipped it. Track it at wexlocorp.com or @Wexlocorp. Thanks, Wexlocorp Pay team. Wexlocorp!"
     spans = [Span(0, 9, ORG)]
-    added = sorted((text[s.start : s.end], s.start) for s in consistent_orgs(text, spans))
+    added = sorted((text[s.start : s.end], s.start) for s in consistent_names(text, spans))
     assert added == [("Wexlocorp", 0), ("Wexlocorp", text.rindex("Wexlocorp"))]
 
 
-def test_corpus_org_names_need_share_and_skip_common_words() -> None:
-    from nerd.data.pii_swap import corpus_org_names
+def test_corpus_names_need_share_and_skip_common_words() -> None:
+    from nerd.data.pii_swap import corpus_names
 
     labelled = [("Order from Quillbay today. Target hit.", [Span(11, 19, ORG), Span(27, 33, ORG)])] * 12
     labelled += [("Quillbay again", [])] * 20
-    assert corpus_org_names(labelled, common_words=frozenset({"target"})) == frozenset({"Quillbay"})
-    assert corpus_org_names(labelled, common_words=frozenset(), min_share=0.5) == frozenset({"Target"})
+    assert corpus_names(labelled, common_words=frozenset({"target"})) == frozenset({"Quillbay"})
+    assert corpus_names(labelled, common_words=frozenset(), min_share=0.5) == frozenset({"Target"})
+
+
+def test_relabel_orgs_follows_the_verdicts_and_drops_non_names() -> None:
+    from nerd.data.pii_swap import ORG, PERSON, PRODUCT, Span, relabel_orgs
+
+    text = "Quillbay Drift from Quillbay, Greg Wexley, Billing"
+    spans = [Span(0, 14, ORG), Span(20, 28, ORG), Span(30, 41, ORG), Span(43, 50, ORG)]
+    kinds = {"Quillbay Drift": "product", "Quillbay": "organization", "Greg Wexley": "person", "Billing": "not_a_name"}
+    assert [(text[s.start : s.end], s.label) for s in relabel_orgs(text, spans, kinds=kinds)] == [
+        ("Quillbay Drift", PRODUCT),
+        ("Quillbay", ORG),
+        ("Greg Wexley", PERSON),
+    ]
+
+
+def test_products_are_made_consistent_before_their_maker(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    from nerd.data.pii_swap import ORG, PRODUCT, Span
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from synth import consistent  # ty: ignore[unresolved-import]
+
+    text = "Your Quillbay Drift shipped. Quillbay Drift support: Quillbay."
+    spans = consistent(text, [Span(5, 19, PRODUCT)], orgs=frozenset({"Quillbay"}), products=frozenset())
+    assert sorted((text[s.start : s.end], s.start, s.label) for s in spans) == [
+        ("Quillbay", 53, ORG),
+        ("Quillbay Drift", 5, PRODUCT),
+        ("Quillbay Drift", 29, PRODUCT),
+    ]

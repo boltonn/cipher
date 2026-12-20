@@ -6,12 +6,9 @@ import type { ChatAutonomy } from "../types";
 interface ChatStore {
   keys: Record<string, string>;
   model: string;
-  /** Datasets the conversation is scoped to; empty = all the user can access. */
-  datasetIds: string[];
   autonomy: ChatAutonomy;
   setKey: (provider: string, key: string) => void;
   setModel: (model: string) => void;
-  setDatasetIds: (datasetIds: string[]) => void;
   setAutonomy: (autonomy: ChatAutonomy) => void;
 }
 
@@ -24,28 +21,24 @@ export const useChatStore = create<ChatStore>()(
     (set) => ({
       keys: {},
       model: DEFAULT_MODEL,
-      datasetIds: [],
       autonomy: "guided",
       setKey: (provider, key) => set((s) => ({ keys: { ...s.keys, [provider]: key } })),
       setModel: (model) => set({ model }),
-      setDatasetIds: (datasetIds) => set({ datasetIds }),
       setAutonomy: (autonomy) => set({ autonomy }),
     }),
     {
       name: "chat-config",
-      version: 2,
+      version: 3,
       // v0 shipped a hardcoded OpenAI default that has no server key; move those
       // installs (that never explicitly picked it) onto the server-backed default.
       migrate: (persisted, version) => {
-        const state = persisted as ChatStore & { datasetId?: string };
+        const state = persisted as ChatStore & { datasetId?: string; datasetIds?: string[] };
         if (version === 0 && state?.model === "openai:gpt-4o-mini") {
           state.model = DEFAULT_MODEL;
         }
-        // v1 scoped chat to a single `datasetId`; v2 scopes to a list.
-        if (version < 2) {
-          const { datasetId, ...rest } = state;
-          return { ...rest, datasetIds: datasetId ? [datasetId] : [] };
-        }
+        // Before v3 chat kept its own datasets; it now uses the app's shared selection.
+        delete state.datasetId;
+        delete state.datasetIds;
         return state;
       },
     }

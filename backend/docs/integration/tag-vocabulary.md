@@ -170,3 +170,20 @@ Check: a file with an unlabelled score ≥ 0.5 shows it under "Predicted by a mo
 confirm moves it into the tags, reject shows "Not …", clearing that brings the prediction back.
 Gotcha: write test scores with `set_tag_scores` (the `tag` table); writing `file.tag_scores` directly is
 overwritten from `tag` on the next label.
+
+## Blank images (2026-12-20)
+
+Flat images (one colour, or fully transparent) are tagged `blank`, skipped by the image models and hidden from
+image search by default. Migration `0120_blank_tag_definition.py` seeds the tag's description and icon.
+
+- **Schemas** `interaction/tag.py`: `BLANK_TAG` and its built-in definition. `content/image.py`:
+  `BaseImageSearchParameters.hides_blank` (true unless `tags` has `blank`).
+- **Datastores** `repositories/image.py` (Postgres and Elasticsearch): leave out images tagged `blank` when `hides_blank`.
+- **Pipelines** new `blank_images.py` (`is_flat`, `tag_blank_images`, `blank_labels`). `embed_images.py` and
+  `detect_faces.py` tag blank images and mark them SKIPPED ("blank image"); `embed-images` still stores their size, EXIF
+  and location. `ocr.py` doesn't queue them. `image_heads.py` and the admin tag-training list leave the tag out.
+- **Frontend** `features/tags/tag-icons.tsx`: `square-dashed`.
+- **Existing images**: only new runs tag. For images already embedded, run `is_flat` over each stored image once and pass
+  the results to `tag_blank_images`.
+- **Check**: `pytest libs/cipher-orchestration/tests/test_blank_images.py`; a plain white image is missing from /images until the
+  `blank` tag is filtered for, and an image labelled not `blank` is embedded as usual.

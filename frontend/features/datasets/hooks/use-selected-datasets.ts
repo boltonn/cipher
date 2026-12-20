@@ -12,7 +12,7 @@ const selectedDatasetsService = {
 };
 
 /**
- * The datasets the user is working in, shared by Entities, Events, Search and Graph and kept on
+ * The datasets the user is working in, shared by Search, every page it opens, Locations, Graph and Chat and kept on
  * the user (server-side) -- the API only ever returns datasets that exist and the user can access.
  */
 export function useSelectedDatasets() {
@@ -29,11 +29,12 @@ export function useSelectedDatasets() {
 
 /**
  * The selection, unless a deep link (`?datasetId=`) asked for specific datasets: those apply to
- * this view only until the picker is changed, which saves the new selection.
+ * this view only until the picker is changed, which saves the new selection. `startWithAll` is for a link to
+ * one item (a face, an image) that may sit outside the selection.
  */
-export function useDatasetScope(linkedDatasetIds?: string[]) {
+export function useDatasetScope(linkedDatasetIds?: string[], { startWithAll = false } = {}) {
   const selected = useSelectedDatasets();
-  const [linked, setLinked] = useState(linkedDatasetIds?.length ? linkedDatasetIds : undefined);
+  const [linked, setLinked] = useState(startWithAll ? NONE : linkedDatasetIds?.length ? linkedDatasetIds : undefined);
   const setDatasetIds = (datasetIds: string[]) => {
     setLinked(undefined);
     selected.setDatasetIds(datasetIds);

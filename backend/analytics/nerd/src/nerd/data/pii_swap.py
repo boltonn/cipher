@@ -21,6 +21,7 @@ from cipher.places.address import STREET_SUFFIXES, US_STATES
 from nerd.model import _mask
 
 PERSON, ORG, PLACE, ADDRESS = "person.name", "organization.name", "location.name", "location.address"
+PRODUCT = "product.name"
 if TYPE_CHECKING:
     from cipher.places import Gazetteer
 
@@ -279,7 +280,7 @@ class Span:
 
 @cache
 def _faker(locale: str):  # noqa: ANN202 -- faker is an optional, offline-installed extra
-    from faker import Faker
+    from faker import Faker  # noqa: PLC0415 -- optional extra
 
     return Faker(locale)
 
@@ -393,6 +394,7 @@ def digits_like(real: str, rng: random.Random) -> str:
 
 @cache
 def _gazetteer() -> "Gazetteer":
+    from cipher.places import Gazetteer  # noqa: PLC0415 -- loaded only for address swaps
 
     return Gazetteer.load()
 
@@ -400,7 +402,7 @@ def _gazetteer() -> "Gazetteer":
 @cache
 def _us_towns() -> list[tuple[str, str]]:
     """(town, state code) of every US place in the gazetteer."""
-    from cipher.places.gazetteer import PlaceKind
+    from cipher.places.gazetteer import PlaceKind  # noqa: PLC0415 -- gazetteer loads only for address swaps
 
     return [
         (place.name, place.admin1_code)
@@ -560,14 +562,15 @@ def _stands_alone(text: str, start: int, end: int) -> bool:
     return not re.match(r" [A-Z][a-z]", after)
 
 
-def corpus_org_names(
+def corpus_names(
     labelled: list[tuple[str, list[Span]]],
     *,
     common_words: frozenset[str],
+    label: str = ORG,
     min_labelled: int = 10,
     min_share: float = 0.2,
 ) -> frozenset[str]:
-    """Names labelled an organization `min_labelled`+ times and in `min_share`+ of the places they stand alone.
+    """Names labelled `label` `min_labelled`+ times and in `min_share`+ of the places they stand alone.
 
     Leaves out ordinary words (`Target`, `Chase`) and names more often labelled as something else.
     """
@@ -575,7 +578,7 @@ def corpus_org_names(
     as_other: Counter[str] = Counter()
     for text, spans in labelled:
         for span in spans:
-            (as_org if span.label == ORG else as_other)[text[span.start : span.end]] += 1
+            (as_org if span.label == label else as_other)[text[span.start : span.end]] += 1
     candidates = [
         name
         for name, n in as_org.items()
@@ -590,14 +593,16 @@ def corpus_org_names(
     return frozenset(n for n in candidates if as_org[n] >= min_share * seen[n])
 
 
-def consistent_orgs(text: str, spans: list[Span], *, corpus_orgs: frozenset[str] = frozenset()) -> list[Span]:
-    """`spans` plus organization spans on free, standalone occurrences of known organization names.
+def consistent_names(
+    text: str, spans: list[Span], *, label: str = ORG, corpus: frozenset[str] = frozenset()
+) -> list[Span]:
+    """`spans` plus `label` spans on free, standalone occurrences of known names of that label.
 
-    Known: labelled an organization in this text or listed in `corpus_orgs` (labellers tag the same brand in
-    one place and skip it in the next).
+    Known: labelled `label` in this text or listed in `corpus` (labellers tag the same brand in one place and
+    skip it in the next).
     """
-    names = {text[s.start : s.end] for s in spans if s.label == ORG and s.end - s.start > 1}
-    names |= {n for n in corpus_orgs if n in text}
+    names = {text[s.start : s.end] for s in spans if s.label == label and s.end - s.start > 1}
+    names |= {n for n in corpus if n in text}
     added: list[Span] = []
     taken = sorted((s.start, s.end) for s in spans)
     for name in sorted(names, key=len, reverse=True):
@@ -607,9 +612,28 @@ def consistent_orgs(text: str, spans: list[Span], *, corpus_orgs: frozenset[str]
                 continue
             if any(a < end and start < b for a, b in taken):
                 continue
-            added.append(Span(start, end, ORG))
+            added.append(Span(start, end, label))
             taken.append((start, end))
     return spans + added
+
+
+KIND_LABEL = {"organization": ORG, "product": PRODUCT, "person": PERSON, "place": PLACE}
+
+
+def relabel_orgs(text: str, spans: list[Span], *, kinds: dict[str, str]) -> list[Span]:
+    """Organization spans relabelled by `kinds` (name -> `classify_orgs.py` kind); `not_a_name` ones dropped.
+
+    An email address is never a name, whatever the verdict.
+    """
+    relabelled: list[Span] = []
+    for span in spans:
+        surface = text[span.start : span.end]
+        if kinds and span.label == ORG and "@" in surface:
+            continue
+        kind = kinds.get(surface) if span.label == ORG else None
+        if kind is None or kind in KIND_LABEL:
+            relabelled.append(Span(span.start, span.end, KIND_LABEL[kind]) if kind else span)
+    return relabelled
 
 
 def clean_spans(text: str, spans: list[Span]) -> list[Span]:

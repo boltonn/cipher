@@ -43,7 +43,7 @@ from cipher.schemas.content.image import (
 )
 from cipher.schemas.content.results import CaptureMonths, MonthCount
 from cipher.schemas.ingestion.file import File
-from cipher.schemas.interaction.tag import TagSource, TagTargetType
+from cipher.schemas.interaction.tag import BLANK_TAG, TagSource, TagTargetType
 
 
 def _upsert_set(excluded) -> dict:
@@ -142,6 +142,8 @@ def _search_filters(request: BaseImageSearchParameters) -> list:
         filters.append(ImageTable.date_taken >= request.date_from)
     if request.date_to:
         filters.append(ImageTable.date_taken <= request.date_to)
+    if request.hides_blank:
+        filters.append(~ImageTable.tags.has_key(BLANK_TAG))
     filters += _tag_filters(request)
     return filters
 

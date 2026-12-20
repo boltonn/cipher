@@ -33,6 +33,8 @@ interface ChatInputProps {
   onClear: () => void;
   /** A starting question under the pointer, previewed in the empty box. */
   preview?: string | null;
+  /** A question and files brought from the search box, not sent yet. */
+  initialDraft?: { text: string; files: File[] } | null;
 }
 
 /** The chat composer: Kokonut's AI Prompt with CIPHER's controls in its bottom row. */
@@ -45,6 +47,7 @@ export function ChatInput({
   onStop,
   onClear,
   preview = null,
+  initialDraft = null,
 }: ChatInputProps) {
   const storedModel = useChatStore((state) => state.model);
   const setModel = useChatStore((state) => state.setModel);
@@ -67,6 +70,7 @@ export function ChatInput({
         className="max-w-none py-0"
         placeholder="Ask something..."
         preview={preview}
+        initialDraft={initialDraft}
         headerText=""
         commands={[]}
         accept={ATTACHMENT_ACCEPT}

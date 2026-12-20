@@ -10,6 +10,7 @@ import { useDataset, useDatasetStats, useDeleteDataset } from "@/features/datase
 import { DatasetFileBrowser } from "@/features/datasets/components/dataset-file-browser";
 import { DeckWorkspace } from "@/features/datasets/components/deck-workspace";
 import { DatasetDatabaseUsagePanel } from "@/features/database/components/dataset-database-usage";
+import { DatasetOverview } from "@/features/datasets/components/dataset-overview";
 import { DatasetMembers } from "@/features/datasets/components/dataset-members";
 import { LOCKED_DATASET_HINT } from "@/features/datasets/components/dataset-lock";
 import { DatasetDialog } from "@/features/datasets/components/dataset-dialog";
@@ -212,6 +213,8 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
           }
         />
       </div>
+
+      <DatasetOverview datasetId={id} />
 
       <ProcessingSummary datasetId={id} />
 

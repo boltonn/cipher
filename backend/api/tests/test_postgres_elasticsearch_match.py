@@ -757,8 +757,9 @@ async def test_global_search(backends):
     for query in ("re", "invoice", "x_"):
         await _same(pair, "files_by_name", query=query, dataset_ids=None)
         await _same(pair, "files_by_name", query=query, dataset_ids=[dataset_id], filetype_groups=["email"], cap=5)
-        await _same(pair, "events_by_title", query=query)
         await _same(pair, "places_by_name", query=query)
+        await _same(pair, "files_by_name", query=query, dataset_ids=None, offset=5)
+        await _same(pair, "places_by_name", query=query, offset=3)
 
 
 async def _busiest_dataset(session) -> str:

@@ -79,6 +79,14 @@ export interface Location {
   latitude: number | null;
   longitude: number | null;
   dateRecorded: string | null;
+  durationSeconds: number | null;
+  bearing: number | null;
+  velocity: number | null;
+  altitude: number | null;
+  fileId: string | null;
+  datasetIds: string[];
+  parentId: string | null;
+  sequence: number | null;
   selectorType: SelectorType | null;
   selectorValue: string | null;
   sourceId: string | null;

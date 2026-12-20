@@ -6,9 +6,10 @@ import { useSelectedDatasets } from "@/features/datasets/hooks/use-selected-data
 import { useRunSearch, useSearchAssist, useSearchOverview } from "@/features/global-search/api";
 import { AiPanel } from "@/features/global-search/components/ai-panel";
 import { FilterChips } from "@/features/global-search/components/filter-chips";
-import { OverviewResults } from "@/features/global-search/components/overview-results";
+import { facePersonIds, OverviewResults } from "@/features/global-search/components/overview-results";
 import { SearchLayout } from "@/features/global-search/components/search-layout";
 import { SaveSearchButton } from "@/features/global-search/components/save-search-button";
+import { SearchTypeTabs } from "@/features/global-search/components/search-types";
 import { SearchTrail } from "@/features/global-search/components/search-trail";
 import { useRememberedScroll } from "@/features/global-search/hooks/use-remembered-scroll";
 import { useSearchActions } from "@/features/global-search/hooks/use-search-actions";
@@ -37,10 +38,19 @@ function Results({ overview }: { overview: OverviewResponse }) {
       onSearch={actions.search}
       isSearching={actions.isSearching || rescope.isPending}
       value={`Searched everything in ${(overview.tookMs / 1000).toFixed(1)} s`}
-      onOpenLane={actions.seeAll}
       headerActions={<SaveSearchButton searchId={searchId} query={request.query} />}
       exactMatch={!!request.filters.exactMatch}
       onExactMatchChange={(exactMatch) => actions.replaceFilters({ ...request.filters, exactMatch })}
+      tabs={
+        !nothing && (
+          <SearchTypeTabs
+            overview={overview}
+            onOpen={(lane) =>
+              actions.seeAll(lane, lane === "faces" ? { personIds: facePersonIds(overview) } : undefined)
+            }
+          />
+        )
+      }
       filterChips={
         <>
           <SearchTrail trail={overview.trail} />

@@ -31,11 +31,13 @@ from nerd.data.bio_rows import rows, split_of, words_with_tags
 from nerd.data.pii_swap import (
     NAME_LOCALES,
     ORG,
+    PRODUCT,
     Span,
     clean_spans,
-    consistent_orgs,
-    corpus_org_names,
+    consistent_names,
+    corpus_names,
     org_key,
+    relabel_orgs,
     swap_text,
 )
 from nerd.model import _mask
@@ -117,6 +119,17 @@ def read_spans(path: Path, *, min_score: float = 0.0) -> dict[str, list[Span]]:
     }
 
 
+def read_kinds(path: Path | None) -> dict[str, str]:
+    """`classify_orgs.py` verdicts as name -> kind."""
+    return {r["name"]: r["kind"] for r in _jsonl(path)} if path else {}
+
+
+def consistent(text: str, spans: list[Span], *, orgs: frozenset[str], products: frozenset[str]) -> list[Span]:
+    """Products, then organizations, labelled wherever a known name stands alone."""
+    spans = consistent_names(text, spans, label=PRODUCT, corpus=products)
+    return consistent_names(text, spans, label=ORG, corpus=orgs)
+
+
 def merged(primary: list[Span], extra: list[Span]) -> list[Span]:
     """`primary` plus every `extra` span that overlaps none of them (fills what the first labeller missed)."""
     return primary + [e for e in extra if not any(p.start < e.end and e.start < p.end for p in primary)]
@@ -132,8 +145,15 @@ def swap(
     extra_min_score: float,
     public_path: Path | None,
     orgs_out: Path | None = None,
+    kinds_path: Path | None = None,
+    products_out: Path | None = None,
 ) -> None:
-    """Write swapped texts for every labelled one, and the corpus-wide organization names to `orgs_out`."""
+    """Write swapped texts for every labelled one, and the corpus-wide organization and product names.
+
+    With `kinds_path` (`classify_orgs.py`), organization spans become products, people or places, or are dropped,
+    before anything else; products keep their real names.
+    """
+    kinds = read_kinds(kinds_path)
     labels = read_spans(labels_path)
     extra = read_spans(extra_path, min_score=extra_min_score) if extra_path else {}
     public = frozenset(json.loads(public_path.read_text())) if public_path else frozenset()
@@ -142,16 +162,25 @@ def swap(
     ]
     given, common = given_names(), common_words([r["text"] for r in texts])
     labelled = [
-        (r["text"], clean_spans(r["text"], merged(labels[r["doc_id"]], extra.get(r["doc_id"], [])))) for r in texts
+        (
+            r["text"],
+            relabel_orgs(
+                r["text"], clean_spans(r["text"], merged(labels[r["doc_id"]], extra.get(r["doc_id"], []))), kinds=kinds
+            ),
+        )
+        for r in texts
     ]
-    orgs = corpus_org_names(labelled, common_words=common)
+    orgs = corpus_names(labelled, common_words=common)
+    products = corpus_names(labelled, common_words=common, label=PRODUCT, min_labelled=5)
     if orgs_out:
         orgs_out.write_text(json.dumps(sorted(orgs), ensure_ascii=False, indent=0))
+    if products_out:
+        products_out.write_text(json.dumps(sorted(products), ensure_ascii=False, indent=0))
     counts: Counter[str] = Counter()
     added = 0
     with out.open("w") as f:
         for row, (text, found) in tqdm(zip(texts, labelled, strict=True), total=len(texts), mininterval=30):
-            spans = clean_spans(text, consistent_orgs(text, found, corpus_orgs=orgs))
+            spans = clean_spans(text, consistent(text, found, orgs=orgs, products=products))
             added += len(spans) - len(found)
             rng = random.Random(f"{seed}:{row['doc_id']}")
             swapped, moved = swap_text(text, spans, rng=rng, given_names=given, common_words=common, public_orgs=public)
@@ -161,22 +190,36 @@ def swap(
                 json.dumps({"doc_id": row["doc_id"], "text": swapped, "spans": out_spans}, ensure_ascii=False) + "\n"
             )
     print(
-        f"{len(texts)} texts swapped, spans {dict(counts)} ({added} organization spans made consistent, {len(orgs)} names) -> {out}"
+        f"{len(texts)} texts swapped, spans {dict(counts)} ({added} spans made consistent, {len(orgs)} organization"
+        f" and {len(products)} product names) -> {out}"
     )
 
 
 def bio(
-    *, sources: list[Path], lang: str, corpus: str, out_dir: Path, max_words: int, orgs_path: Path | None = None
+    *,
+    sources: list[Path],
+    lang: str,
+    corpus: str,
+    out_dir: Path,
+    max_words: int,
+    orgs_path: Path | None = None,
+    products_path: Path | None = None,
+    kinds_path: Path | None = None,
 ) -> None:
-    """Write `<corpus>-<lang>/{train,val}.parquet`, organization labels made consistent (`swap --orgs-out` names)."""
+    """Write `<corpus>-<lang>/{train,val}.parquet`, labels made consistent (`swap --orgs-out/--products-out`).
+
+    With `kinds_path`, organization spans are first relabelled as in `swap` (for rows swapped without it).
+    """
     orgs = frozenset(json.loads(orgs_path.read_text())) if orgs_path else frozenset()
+    products = frozenset(json.loads(products_path.read_text())) if products_path else frozenset()
+    kinds = read_kinds(kinds_path)
     records: dict[str, list[dict]] = {"train": [], "val": []}
     for source in sources:
         for line in source.read_text().split("\n"):
             if not line.strip() or "text" not in (row := json.loads(line)):
                 continue
             spans = [Span(s["start"], s["end"], s["label"]) for s in row["spans"]]
-            spans = consistent_orgs(row["text"], spans, corpus_orgs=orgs)
+            spans = consistent(row["text"], relabel_orgs(row["text"], spans, kinds=kinds), orgs=orgs, products=products)
             words = words_with_tags(row["text"], spans, per_char=lang == "zho")
             for i, (tokens, tags) in enumerate(rows(words, max_words=max_words)):
                 records[split_of(row["doc_id"])].append(
@@ -213,6 +256,8 @@ def main() -> None:
     swap_cmd.add_argument(
         "--orgs-out", type=Path, help="write the corpus-wide organization names here (for bio --orgs)"
     )
+    swap_cmd.add_argument("--products-out", type=Path, help="write the corpus-wide product names (for bio --products)")
+    swap_cmd.add_argument("--org-kinds", type=Path, help="`classify_orgs.py` verdicts: relabel organization spans")
     orgs_cmd = commands.add_parser("public-orgs")
     orgs_cmd.add_argument("texts", type=Path)
     orgs_cmd.add_argument("labels", type=Path)
@@ -226,6 +271,10 @@ def main() -> None:
     bio_cmd.add_argument("--out-dir", type=Path, default=PROCESSED)
     bio_cmd.add_argument("--max-words", type=int, default=300)
     bio_cmd.add_argument("--orgs", type=Path, help="`swap --orgs-out` names, labelled wherever they stand alone")
+    bio_cmd.add_argument(
+        "--products", type=Path, help="`swap --products-out` names, labelled wherever they stand alone"
+    )
+    bio_cmd.add_argument("--org-kinds", type=Path, help="`classify_orgs.py` verdicts: relabel organization spans")
     args = parser.parse_args()
     if args.command == "swap":
         swap(
@@ -237,6 +286,8 @@ def main() -> None:
             extra_min_score=args.extra_min_score,
             public_path=args.public_orgs,
             orgs_out=args.orgs_out,
+            kinds_path=args.org_kinds,
+            products_out=args.products_out,
         )
     elif args.command == "public-orgs":
         public_orgs(
@@ -254,6 +305,8 @@ def main() -> None:
             out_dir=args.out_dir,
             max_words=args.max_words,
             orgs_path=args.orgs,
+            products_path=args.products,
+            kinds_path=args.org_kinds,
         )
 
 

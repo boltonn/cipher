@@ -21,6 +21,7 @@ from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.location import LocationTable
 from cipher.datastores.postgres.tables.tag import TagDefinitionTable, TagTable
 from cipher.datastores.postgres.tables.user import UserTable
+from cipher.datastores.postgres.utils import any_of
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.ingestion.enrichment import EnrichmentType
@@ -494,7 +495,7 @@ class PostgresTagRepository(TagRepository):
     async def delete_for_targets(self, *, target_type: TagTargetType, target_ids: list[str]) -> None:
         """Purge the tags of deleted targets (no FK -- `target_id` is polymorphic). Caller commits."""
         await self.session.execute(
-            delete(TagTable).where(TagTable.target_type == target_type, TagTable.target_id.in_(target_ids))
+            delete(TagTable).where(TagTable.target_type == target_type, any_of(TagTable.target_id, target_ids))
         )
 
     async def refresh(self, *, target_type: TagTargetType, target_ids: list[str]) -> None:

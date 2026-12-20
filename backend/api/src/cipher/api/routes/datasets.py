@@ -405,7 +405,7 @@ async def regenerate_dataset_brief(
 
 @router.get(
     "/profile",
-    summary="What's in these datasets: composition, timeline, key people and places (the search briefing)",
+    summary="What's in these datasets: composition, timeline, key people and places (the dataset page's overview)",
     response_model=DatasetProfile,
     response_model_by_alias=True,
 )

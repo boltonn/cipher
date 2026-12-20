@@ -403,6 +403,7 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
       filters.filetypeGroups?.length ||
       filters.filetypes?.length ||
       filters.entityIds?.length ||
+      filters.entityGroups?.length ||
       mentionValues.length ||
       filters.sentFrom?.length ||
       filters.sentTo?.length ||
