@@ -29,7 +29,6 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-
 export function useEntityList(params: EntitySearchParameters, enabled = true) {
   return useQuery({
     queryKey: ["entities", "list", params],
@@ -187,6 +186,7 @@ export function useEntityRelatedInfinite(
     direction?: TraversalDirection;
     relationshipType?: RelationshipType;
     entityType?: EntityType;
+    excludeEntityType?: EntityType;
     pageSize?: number;
   } = {}
 ) {
@@ -324,7 +324,7 @@ export function useEntityBreakdown(datasetIds: string[]) {
   });
 }
 
-/** An organization's parent chain, sub-units, locations and people. */
+/** An organization's parent chain, sub-organizations, locations and people. */
 export function useOrganizationStructure(entityId: string | undefined) {
   return useQuery({
     queryKey: ["entities", entityId, "structure"],
@@ -409,6 +409,7 @@ export function useLinkSelector(
           entityType: "selector",
           displayName: selector.displayName,
           isVerified: false,
+          isProvisional: false,
         },
         mentionCount: selector.emailCount,
         selectorType: selector.displayName.includes("@") ? "email" : null,

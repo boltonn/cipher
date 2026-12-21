@@ -215,6 +215,22 @@ relationships and events that still belong elsewhere survive in their other data
 dataset are deleted, verified and analyst-made ones included. A place, selector or group keeps exactly its
 entity's datasets (`cipher_detail_dataset_ids`).
 
+Nobody deletes a shared row out from under a dataset they aren't a member of (`postgres/shared_rows.py`).
+Deleting an entity, person, relationship, event or place (`DELETE /entities/{id}`, `/persons/{id}`,
+`/graph/relationships/{id}`, `/entities/{id}/selectors/{id}`, `/events/{id}`, `/events/mark-invalid`,
+`/events/{id}/graph`, `/locations/{id}`) deletes it only when every dataset holding it is one of yours;
+otherwise it just leaves your datasets (`delete_or_detach`), and an entity's edges there leave with it
+while its mentions found only there are unresolved. An image (content: its datasets are its files') can't
+leave a dataset its files are in, so deleting one another dataset also holds is a 403. Corrections of model
+output stay shared by design: deleting a mention, a mention relationship or a face, or "not an entity" on a
+name group, removes it for every dataset. Admins and pipelines delete outright.
+
+Per-dataset resets (`reset-entities`, `reset-events`, `reset-text`, `extract-signatures --rebuild`,
+`read-identity-documents` rebuild) follow the same rule: what only that dataset holds is deleted, shared
+knowledge rows just leave it (`delete_or_detach_dataset`), and shared content and its evidence (chunks,
+mentions of a text another dataset holds) are kept. `reset-text --all-datasets` clears every chunk, for a
+model or chunking change that applies everywhere.
+
 ### Reference data
 
 The location gazetteer lives in the open deck **Places gazetteer**. "No datasets" never means

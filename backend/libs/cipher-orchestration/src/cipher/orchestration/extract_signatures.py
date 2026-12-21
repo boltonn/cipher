@@ -55,6 +55,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.names import Level, address_name_agreement, compare_names, dominant_script, fold, to_latin, tokens
+from cipher.orchestration.run_recorder import RunStoppedError
 from cipher.orchestration.signature_cues import FAREWELLS, REPLY_MARKERS
 from cipher.places import Gazetteer
 from cipher.schemas.content.email import EmailMetadata
@@ -62,6 +63,7 @@ from cipher.schemas.graph.mention import Mention, MentionCreate, MentionedType
 from cipher.schemas.graph.mention_relationship import MentionRelationshipCreate
 from cipher.schemas.graph.ontology import EntityType, RelationshipType, SelectorType
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
+from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY, LlmUnreachableError
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -626,8 +628,9 @@ _RESET_STATEMENTS = (
        AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.entity_id = e.id AND m.extractor IS DISTINCT FROM :extractor)""",
     """DELETE FROM entity_relationship_candidate WHERE dataset_id = :dataset_id AND status = 'PENDING'
        AND method = 'SIGNATURE'""",
-    "DELETE FROM mention_relationship WHERE dataset_ids @> ARRAY[cast(:dataset_id AS text)] AND extractor = :extractor",
-    "DELETE FROM mention WHERE dataset_ids @> ARRAY[cast(:dataset_id AS text)] AND extractor = :extractor",
+    # only what this dataset alone holds: a text another dataset also holds keeps its reading
+    "DELETE FROM mention_relationship WHERE dataset_ids = ARRAY[cast(:dataset_id AS text)] AND extractor = :extractor",
+    "DELETE FROM mention WHERE dataset_ids = ARRAY[cast(:dataset_id AS text)] AND extractor = :extractor",
 )
 
 # NER spans in each email's text (shared by its copies), by file
@@ -642,11 +645,12 @@ _NER_SPANS = text(
 
 
 async def reset_signatures(session: "AsyncSession", dataset_id: str) -> None:
-    """Drop this workflow's output for a dataset so the next run re-reads every email.
+    """Drop this workflow's output for a dataset so the next run re-reads its emails.
 
     Removes signature mentions and relations, pending signature suggestions, and the
     auto-created entities nothing but signatures pointed at -- the rest of the entity
-    layer (and any reviewed decision) is untouched.
+    layer (and any reviewed decision) is untouched. A text another dataset also holds
+    keeps its reading (and is not read again).
     """
     for statement in _RESET_STATEMENTS:
         await session.execute(text(statement), {"dataset_id": dataset_id, "extractor": EXTRACTOR})
@@ -658,12 +662,13 @@ async def extract_signatures_workflow(
     session: "AsyncSession",
     dataset_id: str,
     *,
-    concurrency: int = 8,
+    concurrency: int = DEFAULT_LLM_CONCURRENCY,
     model: str | None = None,
     batch_size: int = 200,
     limit: int | None = None,
     rebuild: bool = False,
     include_bulk: bool = False,
+    batches_in_flight: int = 3,
 ) -> dict[str, int]:
     """Read each sender's signature into person / unit-chain / role / selector mentions and relations.
 
@@ -685,6 +690,7 @@ async def extract_signatures_workflow(
         (
             "emails",
             "skipped_bulk",
+            "already_read",
             "failed",
             "candidates",
             *(f"cue_{cue.value}" for cue in Cue),
@@ -709,6 +715,8 @@ async def extract_signatures_workflow(
         async with semaphore:
             try:
                 reading = await llm_read(candidate, _sender_label(sender))
+            except LlmUnreachableError:
+                raise
             except Exception as exc:
                 logger.warning(f"Signature read failed ({sender.value}): {exc}")
                 return exc
@@ -722,72 +730,93 @@ async def extract_signatures_workflow(
         dataset_id=dataset_id,
         filetype_group_filter=_EMAIL_FILETYPE_GROUP,
     )
-    with tqdm(total=min(total, limit or total), desc="Reading signatures", unit=" email") as progress:
-        while limit is None or counts["emails"] < limit:
-            size = batch_size if limit is None else min(batch_size, limit - counts["emails"])
-            batch = await enrichments.get_pending_batch(
-                enrichment_type=EnrichmentType.SIGNATURE_EXTRACTION,
-                enrichable_type=EnrichableType.FILE,
-                batch_size=size,
-                dataset_id=dataset_id,
-                filetype_group_filter=_EMAIL_FILETYPE_GROUP,
+    db = asyncio.Lock()  # one session: claims, reads and writes take turns; LLM calls don't hold it
+    first_reads: dict[str, asyncio.Future] = {}
+
+    async def reading_for(sender, candidate: SignatureCandidate) -> SignatureReading | Exception:
+        """The cached reading, else an LLM call; a sender's later emails wait for its first call, then reuse it."""
+        key = sender.value.lower()
+        if (first := first_reads.get(key)) is not None and not first.done():
+            await first
+        if (hit := cache.get(key, candidate)) is not None:
+            counts["reused"] += 1
+            return hit
+        if first is None:
+            first_reads[key] = asyncio.get_running_loop().create_future()
+            try:
+                return await read(sender, candidate)
+            finally:
+                first_reads[key].set_result(None)
+        return await read(sender, candidate)
+
+    async def claim(size: int) -> tuple[list, list] | None:
+        """Claim a batch and find its signature candidates (holding the session)."""
+        batch = await enrichments.get_pending_batch(
+            enrichment_type=EnrichmentType.SIGNATURE_EXTRACTION,
+            enrichable_type=EnrichableType.FILE,
+            batch_size=size,
+            dataset_id=dataset_id,
+            filetype_group_filter=_EMAIL_FILETYPE_GROUP,
+        )
+        if not batch:
+            return None
+        await enrichments.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
+        await session.commit()
+
+        bulk = {
+            item.resource["id"]
+            for item in batch
+            if not include_bulk and BULK_TAGS.intersection(item.resource.get("source_tags") or [])
+        }
+        counts["skipped_bulk"] += len(bulk)
+        file_ids = [item.resource["id"] for item in batch if item.resource["id"] not in bulk]
+        by_file = await texts.get_by_file_ids(file_ids)
+        ner: dict[str, list[tuple[EntityType, int]]] = {}
+        for file_id, entity_type, offset in (
+            await session.execute(_NER_SPANS, {"file_ids": file_ids, "extractor": EXTRACTOR})
+        ).all():
+            ner.setdefault(file_id, []).append((EntityType[entity_type], offset))
+
+        read_texts = await PostgresMentionRepository(session=session).with_extractor_mentions(
+            mentioned_type=MentionedType.EXTRACTED_TEXT,
+            mentioned_ids=list({extracted.id for extracted in by_file.values()}),
+            extractor=EXTRACTOR,
+        )
+        candidates = []
+        for file_id, extracted in by_file.items():
+            if extracted.id in read_texts:
+                counts["already_read"] += 1
+                continue
+            read_texts.add(extracted.id)
+            metadata = extracted.metadata
+            sender = (metadata.sent_from or metadata.sender) if isinstance(metadata, EmailMetadata) else None
+            if sender is None:
+                continue
+            candidate = find_candidate(
+                extracted.content,
+                sender_name=sender.name,
+                sender_address=sender.value,
+                ner_spans=ner.get(file_id, []),
             )
-            if not batch:
-                break
-            await enrichments.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
-            await session.commit()
+            if candidate is not None:
+                candidates.append((file_id, extracted, sender, candidate))
+                for cue in candidate.cues:
+                    counts[f"cue_{cue.value}"] += 1
+        counts["candidates"] += len(candidates)
+        return batch, candidates
 
-            bulk = {
-                item.resource["id"]
-                for item in batch
-                if not include_bulk and BULK_TAGS.intersection(item.resource.get("source_tags") or [])
-            }
-            counts["skipped_bulk"] += len(bulk)
-            file_ids = [item.resource["id"] for item in batch if item.resource["id"] not in bulk]
-            by_file = await texts.get_by_file_ids(file_ids)
-            ner: dict[str, list[tuple[EntityType, int]]] = {}
-            for file_id, entity_type, offset in (
-                await session.execute(_NER_SPANS, {"file_ids": file_ids, "extractor": EXTRACTOR})
-            ).all():
-                ner.setdefault(file_id, []).append((EntityType[entity_type], offset))
-
-            candidates = []
-            for file_id, extracted in by_file.items():
-                metadata = extracted.metadata
-                sender = (metadata.sent_from or metadata.sender) if isinstance(metadata, EmailMetadata) else None
-                if sender is None:
-                    continue
-                candidate = find_candidate(
-                    extracted.content,
-                    sender_name=sender.name,
-                    sender_address=sender.value,
-                    ner_spans=ner.get(file_id, []),
-                )
-                if candidate is not None:
-                    candidates.append((file_id, extracted, sender, candidate))
-                    for cue in candidate.cues:
-                        counts[f"cue_{cue.value}"] += 1
-            counts["candidates"] += len(candidates)
-
-            # one call per sender first, so their later emails can reuse the signature it finds
-            readings: dict[str, SignatureReading | Exception] = {}
-            for wave in range(2):
-                todo, seen_senders = [], set()
-                for file_id, _, sender, candidate in candidates:
-                    if file_id in readings:
-                        continue
-                    if (hit := cache.get(sender.value.lower(), candidate)) is not None:
-                        readings[file_id] = hit
-                        counts["reused"] += 1
-                    elif wave == 1 or sender.value.lower() not in seen_senders:
-                        seen_senders.add(sender.value.lower())
-                        todo.append((file_id, sender, candidate))
-                results = await asyncio.gather(*(read(sender, candidate) for _, sender, candidate in todo))
-                readings.update({file_id: result for (file_id, _, _), result in zip(todo, results, strict=True)})
-
+    async def finish(batch: list, candidates: list, progress: tqdm) -> None:
+        """Read a claimed batch's candidates, then write what they found and close its enrichments."""
+        try:
+            results = await asyncio.gather(*(reading_for(sender, candidate) for _, _, sender, candidate in candidates))
+        except LlmUnreachableError as exc:
+            async with db:
+                await enrichments.release_claims([item.enrichment.id for item in batch])
+                await session.commit()
+            raise RunStoppedError(f"{exc}. Put unfinished batches back in the queue; re-run once it answers.") from exc
+        async with db:
             failed_files: dict[str, Exception] = {}
-            for file_id, extracted, sender, candidate in candidates:
-                reading = readings[file_id]
+            for (file_id, extracted, sender, candidate), reading in zip(candidates, results, strict=True):
                 if isinstance(reading, Exception):
                     failed_files[file_id] = reading
                     continue
@@ -806,8 +835,30 @@ async def extract_signatures_workflow(
                 }
             )
             await session.commit()
-            counts["emails"] += len(batch)
-            counts["failed"] += len(failed_files)
-            progress.update(len(batch))
+        counts["failed"] += len(failed_files)
+        progress.update(len(batch))
+
+    # Batches overlap (`batches_in_flight`), so the LLM server always has queued calls instead of idling while a
+    # batch is claimed, its slowest call finishes, or its results are written.
+    claimed = 0
+    in_flight: set[asyncio.Task] = set()
+    with tqdm(total=min(total, limit or total), desc="Reading signatures", unit=" email") as progress:
+        while limit is None or claimed < limit:
+            size = batch_size if limit is None else min(batch_size, limit - claimed)
+            async with db:
+                got = await claim(size)
+            if got is None:
+                break
+            claimed += len(got[0])
+            counts["emails"] += len(got[0])
+            in_flight.add(asyncio.create_task(finish(*got, progress)))
+            if len(in_flight) >= batches_in_flight:
+                done, in_flight = await asyncio.wait(in_flight, return_when=asyncio.FIRST_COMPLETED)
+                if errors := [error for task in done if (error := task.exception()) is not None]:
+                    await asyncio.gather(*in_flight, return_exceptions=True)  # they return their own claims
+                    raise errors[0]
+        for result in await asyncio.gather(*in_flight, return_exceptions=True):
+            if isinstance(result, BaseException):
+                raise result
     logger.success(f"Signatures for dataset {dataset_id}: {counts}")
     return counts

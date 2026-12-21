@@ -8,9 +8,9 @@ import type { FacePublic } from "@/features/faces/types";
 import { FileImageDetails, useFileImageDetails } from "@/features/images/components/image-details";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
 import { cn } from "@/lib/utils";
-import { Loader2, PencilLine, ScanText } from "lucide-react";
+import { Check, CheckCheck, Loader2, PencilLine, ScanText } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { filesService, useFile, useFileText } from "../api";
+import { filesService, useFile, useFileText, useSetMentionsChecked } from "../api";
 import type { FileBrowserItem, FileLocationTarget } from "../types";
 import { FileSidePanel } from "./file-side-panel";
 import { FileTextCorrection } from "./file-text-correction";
@@ -64,6 +64,8 @@ export function FileWorkspace({
     { focusFaceId, onFindSimilarFace }
   );
   const { data: fileText } = useFileText(file.id);
+  const setMentionsChecked = useSetMentionsChecked(file.id);
+  const isMentionsChecked = !!fileText?.dateMentionsChecked;
   const datasetId = useFile(file.id).data?.datasetId;
   const isAdmin = useIsAdmin();
   const canCorrect = isAdmin && (fileText?.ocrPages.length ?? 0) > 0;
@@ -124,15 +126,29 @@ export function FileWorkspace({
               Corrected text
             </span>
           )}
-          {mode === "text" && canCorrect && !isCorrecting && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto h-7 gap-1.5 text-xs"
-              onClick={() => setCorrecting(true)}
-            >
-              <PencilLine size={12} /> Correct text
-            </Button>
+          {mode === "text" && fileText && !isCorrecting && (
+            <div className="ml-auto flex items-center gap-2">
+              <Button
+                variant={isMentionsChecked ? "secondary" : "outline"}
+                size="sm"
+                className="h-7 gap-1.5 text-xs"
+                disabled={setMentionsChecked.isPending}
+                title={
+                  isMentionsChecked
+                    ? "Every name, organization, place and address here is marked right; click to undo"
+                    : "Mark every highlight here as right (after fixing any), so retraining can use this text"
+                }
+                onClick={() => setMentionsChecked.mutate(!isMentionsChecked)}
+              >
+                {isMentionsChecked ? <CheckCheck size={12} /> : <Check size={12} />}
+                {isMentionsChecked ? "Mentions checked" : "Mark mentions checked"}
+              </Button>
+              {canCorrect && (
+                <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => setCorrecting(true)}>
+                  <PencilLine size={12} /> Correct text
+                </Button>
+              )}
+            </div>
           )}
         </div>
         <div className="relative min-h-0 flex-1 bg-muted/40">

@@ -265,6 +265,35 @@ def test_phone_without_country_kept_national():
         assert all("region" not in p.attributes and p.region_hint is None for p in phones)
 
 
+def test_phone_long_distance_prefix_in_span():
+    """A leading `1-` / `1 ` / `1.` is part of the number written (the span keeps it; still no country)."""
+    for text in ("or call 1-555-010-0199. Thanks", "call 1 (555) 010-0199 now", "Tel: 1.555.010.0199"):
+        (phone,) = [s for s in extract_selectors(text) if s.selector_type is SelectorType.PHONE]
+        assert text[phone.start_offset : phone.end_offset].startswith("1")
+        assert phone.normalized_value == "15550100199" and phone.region_hint is None
+    assert not [s for s in extract_selectors("on 1-12-2024 we") if s.selector_type is SelectorType.PHONE]
+
+
+def test_phone_never_spans_a_line_break():
+    """Separators are same-line whitespace (incl. no-break / thin spaces): numbers on adjacent lines stay apart."""
+
+    def phones(text: str) -> list[str]:
+        found = extract_selectors(text)
+        return [text[s.start_offset : s.end_offset] for s in found if s.selector_type is SelectorType.PHONE]
+
+    assert phones("Tel: 201-555-1234\nFax: 201-555-1287") == ["201-555-1234", "201-555-1287"]
+    assert phones("Suite 1\nTel: 201-555-1234") == ["201-555-1234"]  # the `1-` prefix stays on its line
+    assert phones("Phone: +1 201 555 1234\n12 items") == ["+1 201 555 1234"]
+    assert phones("Tel: 201\u00a0555\u00a01234") == ["201\u00a0555\u00a01234"]
+
+
+def test_defanged_email_stays_on_one_line():
+    """`name at host dot com` is read on one line only."""
+    found = {s.selector_type for s in extract_selectors("write to wexley at example dot com")}
+    assert SelectorType.EMAIL in found
+    assert SelectorType.EMAIL not in {s.selector_type for s in extract_selectors("write to wexley\nat example dot com")}
+
+
 def test_phone_on_form_blank():
     """Underscores of a filled-in form blank are not part of a word: `Phone: ____215-895-2372____`."""
     phones = [

@@ -20,6 +20,16 @@ _BREAK_RE = re.compile(
     r"[\s.,;:|/\\()\[\]{}<>\"\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a!?*_~\u2022\u00b7\u2010-\u2015\u2212\u2043-]+"
 )
 _KEY_POSSESSIVE_RE = re.compile(r"(?<=\w) ?'s$")  # after breaks, `Inc.'s` reads `inc 's`
+_INNER_POSSESSIVE_RE = re.compile(r"(?<=\w)'s(?= )")  # `men's soccer` = `mens soccer`
+# Short forms written for a whole word (after breaks, so `Univ.` reads `univ`)
+_ABBREVIATIONS = {
+    "univ": "university",
+    "intl": "international",
+    "assn": "association",
+    "assoc": "association",
+    "dept": "department",
+    "natl": "national",
+}
 _AMPERSAND_RE = re.compile(r"\s*&\s*")
 _INITIALS_RE = re.compile(r"\b(?:[^\W\d_] ){1,}[^\W\d_]\b")
 # variation selectors, Khmer inherent vowels, Hangul fillers: letter-class but invisible
@@ -33,6 +43,8 @@ _LEGAL_SUFFIXES = frozenset(
 )
 _LEGAL_PREFIXES = frozenset({"the", "ооо", "оао", "зао", "пао", "тов", "mr", "mrs", "ms", "miss", "dr", "prof"})
 _MAILBOX_SUFFIXES = (("no", "reply"), ("noreply",), ("do", "not", "reply"), ("donotreply",))
+# A trailing word naming what kind of group it is, which a name is written with or without
+_GROUP_SUFFIXES = frozenset({"team"})
 
 
 def _reading_order(value: str) -> str:
@@ -62,7 +74,7 @@ def _drop_affixes(words: str) -> str:
         for suffix in _MAILBOX_SUFFIXES:
             if len(tokens) > len(suffix) and tuple(tokens[-len(suffix) :]) == suffix:
                 tokens, changed = tokens[: -len(suffix)], True
-        if len(tokens) > 1 and tokens[-1] in _LEGAL_SUFFIXES:
+        if len(tokens) > 1 and (tokens[-1] in _LEGAL_SUFFIXES or tokens[-1] in _GROUP_SUFFIXES):
             tokens, changed = tokens[:-1], True
         if len(tokens) > 1 and tokens[0] in _LEGAL_PREFIXES:
             tokens, changed = tokens[1:], True
@@ -82,8 +94,10 @@ def normalize_name(value: str) -> str:
     * spaced initials joined (`J. K. Rowling` = `J.K. Rowling` = `JK Rowling`)
     * apostrophe glyphs (`O’Reilly` = `O'Reilly`), spacing around `&`
     * invisible format characters and symbols (`Indigo® Mastercard®`, emoji)
-    * a trailing legal form or mailbox label and a leading `the` or title (`The PayPal, Inc.` =
-      `PayPal`, `Corvana (no reply)` = `Corvana`, `Mr. Wexley` = `Wexley`)
+    * a trailing legal form, mailbox label or `team`, and a leading `the` or title (`The PayPal, Inc.` =
+      `PayPal`, `Corvana (no reply)` = `Corvana`, `Mr. Wexley` = `Wexley`, `Rovers Team` = `Rovers`)
+    * a possessive inside the name (`Men's Soccer` = `Mens Soccer`) and common short forms
+      (`Univ.` = `University`, `Intl` = `International`)
     * a person written surname first (`Lindqvist, Peter` = `Peter Lindqvist`)
     * a list or footnote counter glued on by extraction (`Greg Wexley(2` = `Greg Wexley`)
 
@@ -98,7 +112,8 @@ def normalize_name(value: str) -> str:
     folded = unicodedata.normalize("NFKC", kept).casefold()
     words = _AMPERSAND_RE.sub(" & ", _BREAK_RE.sub(" ", folded)).strip(" '")
     words = _INITIALS_RE.sub(lambda initials: initials.group().replace(" ", ""), words)
-    words = _drop_affixes(_KEY_POSSESSIVE_RE.sub("", words).strip(" '"))
+    words = _INNER_POSSESSIVE_RE.sub("s", _KEY_POSSESSIVE_RE.sub("", words).strip(" '"))
+    words = _drop_affixes(" ".join(_ABBREVIATIONS.get(word, word) for word in words.split(" ")))
     return words or _WS_RE.sub(" ", value.casefold()).strip()
 
 

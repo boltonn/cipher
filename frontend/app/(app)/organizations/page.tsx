@@ -33,7 +33,17 @@ import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { useGridSelection } from "@/hooks/use-grid-selection";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { cn } from "@/lib/utils";
-import { ArrowDownWideNarrow, BadgeCheck, Building2, Check, LayoutGrid, ListTree, Search, Table2 } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  BadgeCheck,
+  Building2,
+  Check,
+  LayoutGrid,
+  ListTree,
+  Search,
+  Shield,
+  Table2,
+} from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { entityLabel } from "@/features/entities/lib/entity-label";
@@ -117,6 +127,15 @@ export default function OrganizationsPage() {
           value={`${total.toLocaleString()} ${noun}${total === 1 ? "" : "s"}`}
           actions={
             <>
+              <Button asChild variant="outline" size="sm" className="h-9 gap-1.5">
+                <Link
+                  href="/organizations/emblems"
+                  title="Logos, crests and seals found in the data, and whose they are"
+                >
+                  <Shield size={14} />
+                  Emblems
+                </Link>
+              </Button>
               <DatasetSelect
                 datasetIds={datasetIds}
                 placeholder="All datasets"
@@ -292,7 +311,8 @@ export default function OrganizationsPage() {
                         <>
                           {" · "}
                           <span className="text-foreground">
-                            {org.subUnitCount.toLocaleString()} {org.subUnitCount === 1 ? "sub-unit" : "sub-units"}
+                            {org.subUnitCount.toLocaleString()}{" "}
+                            {org.subUnitCount === 1 ? "sub-organization" : "sub-organizations"}
                           </span>
                         </>
                       )}
@@ -320,7 +340,7 @@ export default function OrganizationsPage() {
         <SelectionBar selection={selection} loadedIds={organizationIds}>
           <Button size="sm" className="h-7 gap-1 text-[11px]" onClick={() => setSubUnitsOpen(true)}>
             <ListTree size={12} />
-            Make sub-units of…
+            Make sub-organizations of…
           </Button>
         </SelectionBar>
       </FloatAboveFooter>

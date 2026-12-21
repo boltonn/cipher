@@ -2,8 +2,18 @@
 
 from typing import cast
 
+from pyselectors import extract_selectors
+
 from cipher.datastores.postgres.repositories import PostgresEntityRepository
-from cipher.orchestration.extract_selectors import _context_snippet, _span_to_mention
+from cipher.orchestration.extract_selectors import (
+    TextScanner,
+    _context_snippet,
+    _resolve_selectors,
+    _ScanJob,
+    _span_to_mention,
+    _text_selector_mentions,
+)
+from cipher.schemas.content.extraction import ExtractedText
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntityType, SelectorSubtype, SelectorType
 from cipher.schemas.graph.spans import SelectorSpan
@@ -66,35 +76,69 @@ def test_span_to_mention_unresolved_when_no_entity():
     assert m.entity_id is None
 
 
-class _FakeEntities:
-    async def get_or_create_selector(self, **kw):
-        return type("E", (), {"id": f"sel:{kw['normalized_value']}"})(), True
-
-
-async def _run_text_pass(content: str, skip_offsets=None):
-    from cipher.orchestration.extract_selectors import _extract_text_selectors
-
-    extracted = type("X", (), {"id": "x", "content": content, "metadata": None, "dataset_ids": ["d"]})()
-    return await _extract_text_selectors(
-        dataset_id="d",
-        extracted=extracted,
-        entity_repo=cast(PostgresEntityRepository, _FakeEntities()),
-        selector_cache={},
-        skip_offsets=skip_offsets,
+def _run_text_pass(content: str, skip_offsets=None):
+    extracted = cast(
+        ExtractedText, type("X", (), {"id": "x", "content": content, "metadata": None, "dataset_ids": ["d"]})()
     )
+    return [
+        mention
+        for mention, _ in _text_selector_mentions(
+            extract_selectors(content), dataset_id="d", extracted=extracted, skip_offsets=skip_offsets
+        )
+    ]
 
 
-async def test_every_repeat_of_an_address_is_kept():
+def test_every_repeat_of_an_address_is_kept():
     """A reply chain quoting one address 12 times marks all 12, not the first few."""
     content = "".join(f"On Fri, Jul {day}, 2025 Petra Vasko <petra.k.vasko@gmail.com> wrote:\n" for day in range(12))
-    written = await _run_text_pass(content)
+    written = _run_text_pass(content)
     assert len([m for m in written if m.normalized_value == "petra.k.vasko@gmail.com"]) == 12
 
 
-async def test_rescan_only_adds_missing_spans():
+def test_rescan_only_adds_missing_spans():
     """Spans an earlier run wrote are skipped, so a rescan never duplicates."""
     content = "a@example.com and b@example.com"
-    first = await _run_text_pass(content)
+    first = _run_text_pass(content)
     done = {(m.selector_type, m.start_offset) for m in first if m.normalized_value == "a@example.com"}
-    second = await _run_text_pass(content, skip_offsets=done)
+    second = _run_text_pass(content, skip_offsets=done)
     assert {m.normalized_value for m in second} == {m.normalized_value for m in first} - {"a@example.com"}
+
+
+class _FakeEntities:
+    def __init__(self):
+        self.calls: list[list[str]] = []
+
+    async def get_or_create_selectors(self, selectors):
+        self.calls.append([s.normalized_value for s in selectors])
+        return {(s.selector_type, s.normalized_value): f"sel:{s.normalized_value}" for s in selectors}
+
+
+async def test_selectors_resolve_in_bulk_and_once_per_run():
+    """A batch's new selectors are one bulk call; a value the run already resolved is never looked up again."""
+    content = "a@example.com, b@example.com and a@example.com again"
+    extracted = cast(
+        ExtractedText, type("X", (), {"id": "x", "content": content, "metadata": None, "dataset_ids": ["d"]})()
+    )
+    pending = _text_selector_mentions(extract_selectors(content), dataset_id="d", extracted=extracted)
+    entities = _FakeEntities()
+    cache: dict = {}
+    repo = cast(PostgresEntityRepository, entities)
+    mentions = await _resolve_selectors(pending, entity_repo=repo, cache=cache)
+    assert [m.entity_id for m in mentions] == ["sel:a@example.com", "sel:b@example.com", "sel:a@example.com"]
+    await _resolve_selectors(pending, entity_repo=repo, cache=cache)
+    assert len(entities.calls) == 1
+
+
+async def test_scanner_workers_match_inline_scan():
+    """Worker processes find exactly what the in-process scan finds."""
+    jobs = [
+        _ScanJob(
+            text_id=str(i),
+            content=f"call +1 415 555 26{i:02d} or mail w{i}@example.com",
+            language=None,
+            with_selectors=i % 2 == 0,
+        )
+        for i in range(12)
+    ]
+    with TextScanner(workers=0) as inline, TextScanner(workers=2) as pooled:
+        assert await inline.scan(jobs) == await pooled.scan(jobs)

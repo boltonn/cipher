@@ -27,6 +27,7 @@ from cipher.api.deps.postgres import (
     GraphDatastoreDep,
     GroupDatastoreDep,
     MentionDatastoreDep,
+    MentionRelationshipDatastoreDep,
     NameSuggestionDatastoreDep,
     RelationshipCandidateDatastoreDep,
 )
@@ -571,17 +572,25 @@ async def delete_entity(
     back to Review; with ``discardMentions`` they are deleted too, so the value
     doesn't return. Relationships and resolution/merge decisions naming it
     cascade-delete. Comments reference it polymorphically (no real FK), so
-    they're purged explicitly first.
+    they're purged explicitly. An entity a dataset you aren't a member of also
+    holds is only taken off your datasets (``detached``), with its edges there.
     """
     if await datastore.get_entity(entity_id) is None:
         raise EntityNotFoundError("Entity", entity_id)
     deleted_mentions = await mention_datastore.delete_by_entity(entity_id) if discard_mentions else 0
-    deleted_comments = await comment_datastore.delete_by_commentable(
-        commentable_type=CommentableType.ENTITY, commentable_id=entity_id
+    removed = await datastore.delete_entity(entity_id)
+    if not removed:
+        raise EntityNotFoundError("Entity in your datasets", entity_id)
+    deleted_comments = 0
+    if removed.deleted:
+        deleted_comments = await comment_datastore.delete_by_commentable(
+            commentable_type=CommentableType.ENTITY, commentable_id=entity_id
+        )
+    logger.info(
+        f"{'Deleted' if removed.deleted else 'Detached'} entity {entity_id}: "
+        f"{deleted_mentions} mentions, {deleted_comments} comments"
     )
-    await datastore.delete_entity(entity_id)
-    logger.info(f"Deleted entity {entity_id}: {deleted_mentions} mentions, {deleted_comments} comments")
-    return {"deleted": True, "mentionsDeleted": deleted_mentions}
+    return {"deleted": bool(removed.deleted), "detached": bool(removed.detached), "mentionsDeleted": deleted_mentions}
 
 
 @router.get("/{entity_id}/profile", summary="Entity dossier", response_model=EntityProfile)
@@ -687,7 +696,9 @@ async def mark_entity_ambiguous(entity_id: str, user: CurrentUserDep, datastore:
 
 
 @router.post("/{entity_id}/merge", summary="Merge auto-created entities into this one")
-async def merge_into_entity(entity_id: str, body: EntityMergeRequest, datastore: EntityDatastoreDep) -> dict:
+async def merge_into_entity(
+    entity_id: str, body: EntityMergeRequest, datastore: EntityDatastoreDep, relations: MentionRelationshipDatastoreDep
+) -> dict:
     """Fold each auto-created source into the path entity: mentions, edges and reviews move, its names become aliases.
 
     A person whose date of birth or sex differs answers 409 `mergeConflict`; resend with `choices`.
@@ -710,6 +721,8 @@ async def merge_into_entity(entity_id: str, body: EntityMergeRequest, datastore:
     choices = merge_choices(body.choices)
     for source_id in source_ids:
         await datastore.merge_entities(canonical_id=entity_id, provisional_id=source_id, choices=choices)
+    # the merged names may finish email-signature links: offer them as suggestions now
+    await relations.promote_to_candidates(entity_ids=[entity_id])
     return {"merged": len(source_ids)}
 
 
@@ -738,6 +751,16 @@ async def unresolve_entity_name(
 async def get_entity_merge_candidates(entity_id: str, datastore: EntityMatchRepositoryDep) -> list[EntityMatch]:
     """Merge proposals filed against this entity by `dedupe-entities` (empty unless it's a stub)."""
     return await datastore.list_for_provisional(provisional_entity_id=entity_id)
+
+
+@router.get(
+    "/{entity_id}/possible-duplicates",
+    summary="Auto-created entities that may be this one",
+    response_model=list[EntityMatch],
+)
+async def get_entity_possible_duplicates(entity_id: str, datastore: EntityMatchRepositoryDep) -> list[EntityMatch]:
+    """Pending proposals that an auto-created entity or an unresolved name group is this entity."""
+    return await datastore.list_duplicates_of(entity_id=entity_id)
 
 
 @router.get(

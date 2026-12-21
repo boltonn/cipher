@@ -96,6 +96,7 @@ MIN_SAMPLES_FOR_MEASURED = 1
 ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.ARCHIVE_EXTRACTION,
     EnrichmentType.TEXT_EXTRACTION,
+    EnrichmentType.IMAGE_EXTRACTION,
     EnrichmentType.OCR,
     EnrichmentType.TEXT_EMBEDDING,
     EnrichmentType.IMAGE_EMBEDDING,
@@ -105,6 +106,8 @@ ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.FACE_CLUSTERING,
     EnrichmentType.PLATE_DETECTION,
     EnrichmentType.IDENTITY_DOCUMENT,
+    EnrichmentType.EMBLEM_DETECTION,
+    EnrichmentType.EMBLEM_MATCHING,
     EnrichmentType.CONTACT_EXTRACTION,
     EnrichmentType.SELECTOR_EXTRACTION,
     EnrichmentType.ENTITY_EXTRACTION,
@@ -117,16 +120,26 @@ ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.TRANSLATION,
 )
 
-CANDIDATE_STEPS = frozenset({EnrichmentType.ARCHIVE_EXTRACTION, EnrichmentType.IDENTITY_DOCUMENT, EnrichmentType.OCR})
+CANDIDATE_STEPS = frozenset(
+    {
+        EnrichmentType.ARCHIVE_EXTRACTION,
+        EnrichmentType.IMAGE_EXTRACTION,
+        EnrichmentType.IDENTITY_DOCUMENT,
+        EnrichmentType.OCR,
+    }
+)
 """Steps whose file groups are an upper bound: they queue only real candidates, so once queued that count is the work."""
 
 _ELIGIBLE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
     # Upper bound: the group also holds non-containers (onnx, npy, ...) the analytic leaves alone.
     EnrichmentType.ARCHIVE_EXTRACTION: ("archive",),
+    # Upper bound: PDF and Office files only (spreadsheets are in `table`).
+    EnrichmentType.IMAGE_EXTRACTION: ("document", "table"),
     EnrichmentType.IMAGE_EMBEDDING: ("image",),
     EnrichmentType.EXIF_LOCATION: ("image",),
     EnrichmentType.FACE_DETECTION: ("image",),
     EnrichmentType.PLATE_DETECTION: ("image",),
+    EnrichmentType.EMBLEM_DETECTION: ("image",),
     # Upper bound: only candidates (an MRZ, document words or a CLIP score) are read.
     EnrichmentType.IDENTITY_DOCUMENT: ("image", "document"),
     EnrichmentType.TEXT_EXTRACTION: TEXT_GROUPS,
@@ -150,6 +163,7 @@ _UNIT: dict[EnrichmentType, WorkUnit] = {
     EnrichmentType.EXIF_LOCATION: WorkUnit.IMAGE,
     EnrichmentType.FACE_DETECTION: WorkUnit.IMAGE,
     EnrichmentType.PLATE_DETECTION: WorkUnit.IMAGE,
+    EnrichmentType.EMBLEM_DETECTION: WorkUnit.IMAGE,
     EnrichmentType.IDENTITY_DOCUMENT: WorkUnit.LLM_FILE,
     EnrichmentType.FACE_MATCHING: WorkUnit.FACE,
     EnrichmentType.FACE_CLUSTERING: WorkUnit.FACE,
@@ -237,6 +251,8 @@ def estimate_workload(
     if groups is None:
         if enrichment_type in (EnrichmentType.FACE_MATCHING, EnrichmentType.FACE_CLUSTERING):
             note = "scales with detected faces"
+        elif enrichment_type is EnrichmentType.EMBLEM_MATCHING:
+            note = "scales with found emblems"
         elif enrichment_type is EnrichmentType.TABLE_EXTRACTION:
             note = "scales with mapped table rows"
         else:

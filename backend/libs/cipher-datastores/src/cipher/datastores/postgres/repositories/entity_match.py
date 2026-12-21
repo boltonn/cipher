@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.entity_match import EntityMatchRepository
 from cipher.datastores.postgres.repositories._merge import fold_entity
+from cipher.datastores.postgres.repositories.mention_relationship import PostgresMentionRelationshipRepository
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
@@ -334,6 +335,31 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
             out.append(m)
         return out
+
+    async def list_duplicates_of(self, *, entity_id: str) -> list[EntityMatch]:
+        """Pending proposals that something else is this entity, best first.
+
+        Auto-created entities that may duplicate it (`provisional_name` set) and unresolved name groups that
+        may be it (`normalized_value` set).
+        """
+        stub = EntityTable.__table__.alias("stub")
+        rows = (
+            await self.session.execute(
+                select(EntityMatchTable, stub.c.display_name)
+                .outerjoin(stub, stub.c.id == EntityMatchTable.provisional_entity_id)
+                .where(
+                    EntityMatchTable.entity_id == entity_id,
+                    EntityMatchTable.status == EntityMatchStatus.PENDING.value,
+                    EntityMatchTable.mention_id.is_(None),
+                    or_(
+                        EntityMatchTable.provisional_entity_id.is_not(None),
+                        EntityMatchTable.normalized_value.is_not(None),
+                    ),
+                )
+                .order_by(desc(EntityMatchTable.similarity_score), EntityMatchTable.id)
+            )
+        ).all()
+        return [EntityMatch.model_validate(row).model_copy(update={"provisional_name": name}) for row, name in rows]
 
     async def list_for_name_group(self, *, dataset_id: str, normalized_value: str) -> list[EntityMatch]:
         """Every group-level candidate row for one name group, best score first."""
@@ -738,11 +764,14 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             match_id, status=review.status, reviewed_by=review.reviewed_by, review_note=review.review_note
         )
         await self.session.commit()
+        if row is not None and review.status == EntityMatchStatus.CONFIRMED:
+            await _offer_settled_links([row.entity_id], session=self.session)
         return EntityMatch.model_validate(row) if row is not None else None
 
     async def resolve_matches_batch(self, *, reviewed_by: str, decisions: list[EntityMatchBatchItem]) -> dict[str, int]:
         """Apply many confirm/reject decisions in one transaction (fast bulk annotation)."""
         counts = {"confirmed": 0, "rejected": 0, "not_found": 0}
+        settled: set[str] = set()
         for item in decisions:
             row = await self._apply_decision(
                 item.match_id, status=item.status, reviewed_by=reviewed_by, review_note=item.review_note
@@ -751,7 +780,10 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
                 counts["not_found"] += 1
             else:
                 counts["confirmed" if item.status == EntityMatchStatus.CONFIRMED else "rejected"] += 1
+                if item.status == EntityMatchStatus.CONFIRMED:
+                    settled.add(row.entity_id)
         await self.session.commit()
+        await _offer_settled_links(sorted(settled), session=self.session)
         return counts
 
     async def dismiss_name_group(
@@ -786,3 +818,9 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         result = await self.session.execute(delete(EntityMatchTable).where(EntityMatchTable.dataset_id == dataset_id))
         await self.session.commit()
         return affected_rows(result)
+
+
+async def _offer_settled_links(entity_ids: list[str], *, session: AsyncSession) -> None:
+    """A name an analyst just settled may finish an email-signature link: offer it as a suggestion now."""
+    if entity_ids:
+        await PostgresMentionRelationshipRepository(session=session).promote_to_candidates(entity_ids=entity_ids)

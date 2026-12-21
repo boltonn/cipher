@@ -46,11 +46,15 @@ Things that will silently go wrong.
 
 | Note | Status |
 |---|---|
+| [shared-row-deletes.md](shared-row-deletes.md) | built: a delete or per-dataset reset never removes a row another dataset holds; it detaches |
 | [translation.md](translation.md) | built |
 | [relationship-evidence.md](relationship-evidence.md) | built |
 | [scale-architecture.md](scale-architecture.md) | design only |
 | [entity-tables.md](entity-tables.md) | built |
 | [vehicles-and-plates.md](vehicles-and-plates.md) | built |
+| [organization-structure.md](organization-structure.md) | built |
+| [embedded-images.md](embedded-images.md) | built: images inside PDF, Office and OpenDocument files as child files (`extract-images`) |
+| [emblems.md](emblems.md) | built: logos, crests and seals found among images and assigned to organizations and clubs (`find-emblems`, `match-emblems`, `/organizations/emblems`) |
 | [region-boxes.md](region-boxes.md) | built: one box layer (faces, text regions, plates, identity fields), draw / relabel / correct |
 | [addresses.md](addresses.md) | built: address parser, address places, `lives_at`, `shared_address` in resolution |
 | [identity-documents.md](identity-documents.md) | partly built (MRZ reader, Gemma pack, benchmark) |
@@ -58,6 +62,7 @@ Things that will silently go wrong.
 | [file-range-serving.md](file-range-serving.md) | built |
 | [docs-page.md](docs-page.md) | built |
 | [filetype-selection.md](filetype-selection.md) | built: text steps read groups ± single filetypes |
+| [travel-only-events.md](travel-only-events.md) | built: `extract-events --travel-only` (travel gate + prompt, `travel` tag) |
 | [entity-sources.md](entity-sources.md) | built |
 | [deleted-row-capture.md](deleted-row-capture.md) | built: Postgres captures deleted rows so the Elasticsearch write-through drops their documents |
 | [code-summaries.md](code-summaries.md) | built: summaries of code and images (byte-keyed chunks, content key), zip-based filetypes not unpacked |

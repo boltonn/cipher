@@ -3,6 +3,7 @@
 import { DateRangePicker } from "@/components/date-range-picker";
 import { NumberStepper } from "@/components/ui/number-stepper";
 import { useImageFiletypes, useImageTags } from "@/features/images/api";
+import { FOUND_IN_OPTIONS } from "@/features/search/types";
 import { ImageFilters } from "@/features/images/hooks/use-search-controller";
 import { TagFilterCombobox } from "@/features/tags/components/tag-filter-combobox";
 import { DEFAULT_MIN_TAG_SCORE, hasTagFilters } from "@/features/tags/tag-filter";
@@ -15,6 +16,7 @@ export function hasActiveImageFilters(params: ImageFilters): boolean {
     params.dateFrom ||
     params.dateTo ||
     params.filetypes?.length ||
+    params.foundIn?.length ||
     hasTagFilters(params) ||
     (params.minSimilarity ?? 0) > 0
   );
@@ -117,6 +119,36 @@ export const ImageFilterPanel: React.FC<ImageFilterPanelProps> = ({
             {filetypes?.length === 0 && (
               <span className="text-[11px] text-muted-foreground italic self-center">No file types found</span>
             )}
+          </div>
+        </div>
+
+        {/* Source */}
+        <div className="flex flex-col gap-3 min-w-0">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Source</span>
+          <div className="flex min-h-9 flex-wrap content-start items-center gap-2">
+            {FOUND_IN_OPTIONS.map((option) => {
+              const active = params.foundIn?.includes(option.value);
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  title={option.title}
+                  onClick={() => {
+                    const current = params.foundIn ?? [];
+                    const next = active ? current.filter((way) => way !== option.value) : [...current, option.value];
+                    updateParam("foundIn", next.length ? next : undefined);
+                  }}
+                  className={cn(
+                    "h-7 rounded-lg border px-2.5 text-[11px] font-medium transition-all",
+                    active
+                      ? "bg-primary/20 border-primary/40 text-primary"
+                      : "bg-transparent border-border text-muted-foreground hover:text-foreground hover:border-foreground/20"
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 

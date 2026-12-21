@@ -28,6 +28,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository, ChunkSpan
+from cipher.datastores.postgres.index_progress import execute_with_index_progress
 from cipher.datastores.postgres.repositories.correspondence import ROLE_PATHS, copy_conditions, identity_sql
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
@@ -169,8 +170,16 @@ def structure_conditions(filters: ChunkFilters, params: dict, *, alias: str = "f
     found = {
         FoundIn.TOP_LEVEL: f"{alias}.parent_id IS NULL",
         FoundIn.EMAIL_ATTACHMENT: f"{alias}.is_attachment",
+        FoundIn.EMAIL_INLINE: (
+            f"NOT {alias}.is_attachment AND EXISTS (SELECT 1 FROM file pe WHERE pe.id = {alias}.parent_id "
+            "AND pe.filetype_group = 'email')"
+        ),
         FoundIn.ARCHIVE_MEMBER: (
             f"EXISTS (SELECT 1 FROM file pa WHERE pa.id = {alias}.parent_id AND pa.filetype_group = 'archive')"
+        ),
+        FoundIn.IN_DOCUMENT: (
+            f"NOT {alias}.is_attachment AND EXISTS (SELECT 1 FROM file pd WHERE pd.id = {alias}.parent_id "
+            "AND pd.filetype_group IN ('document', 'table'))"
         ),
     }
     if filters.found_in and set(filters.found_in) != set(found):
@@ -185,6 +194,14 @@ def structure_narrows(filters: ChunkFilters) -> bool:
         or bool(filters.has_attachments)
         or bool(filters.found_in and FoundIn.TOP_LEVEL not in filters.found_in)
     )
+
+
+async def checked_texts(session: AsyncSession) -> list[str]:
+    """Texts an analyst marked mentions checked (a few hundred at most; partial index)."""
+    rows = await session.execute(
+        sa_text("SELECT id FROM extracted_text WHERE date_mentions_checked IS NOT NULL ORDER BY id")
+    )
+    return list(rows.scalars())
 
 
 async def structure_texts(session: AsyncSession, filters: ChunkFilters) -> tuple[list[str], bool] | None:
@@ -574,6 +591,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         self._group_texts: list[list[str]] = []
         self._expand_texts: list[str] | None = None
         self._structure_texts: list[str] | None = None
+        self._checked_texts: list[str] | None = None
         self._dropped_texts: list[str] = []
         self._scope_groups: list[str] = []
         self._addresses: dict[str, list[str]] = {}
@@ -616,10 +634,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         """Create the vector / full-text search indexes on `chunk` if missing, and backfill `text_tsv` (idempotent)."""
         await self._resolve_ranker()
         if not await self._index_exists(_HNSW_INDEX):
-            await self.session.execute(
-                sa_text(
-                    quantized_index_sql(_HNSW_INDEX, table="chunk", column="embedding", dims=CHUNK_EMBEDDING_DIMENSION)
-                )
+            await execute_with_index_progress(
+                await self.session.connection(),
+                quantized_index_sql(_HNSW_INDEX, table="chunk", column="embedding", dims=CHUNK_EMBEDDING_DIMENSION),
+                desc="Building vector index",
             )
             await self.session.commit()
             logger.info(f"created HNSW index {_HNSW_INDEX}")
@@ -633,20 +651,24 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 logger.info(f"backfilled text_tsv on {backfilled} chunks for the {self.text_ranker} ranker")
 
         if not await self._index_exists(_TSV_INDEX):
-            await self.session.execute(sa_text(f"CREATE INDEX {_TSV_INDEX} ON chunk USING gin (text_tsv)"))
+            await execute_with_index_progress(
+                await self.session.connection(),
+                f"CREATE INDEX {_TSV_INDEX} ON chunk USING gin (text_tsv)",
+                desc="Building full-text index",
+            )
             await self.session.commit()
             logger.info(f"created GIN index {_TSV_INDEX}")
 
         if self.text_ranker == "pg_search" and not await self._index_exists(_BM25_INDEX):
             try:
-                await self.session.execute(
-                    sa_text(
-                        f"CREATE INDEX {_BM25_INDEX} ON chunk USING bm25 "
-                        "(id, text, text_translated, text_id, dataset_ids, filetype_groups, language) "
-                        "WITH (key_field='id', text_fields='"
-                        '{"text": {"tokenizer": {"type": "icu"}}, "text_translated": {"tokenizer": {"type": "icu"}}, '
-                        '"dataset_ids": {"tokenizer": {"type": "keyword"}, "fast": true}}\')'
-                    )
+                await execute_with_index_progress(
+                    await self.session.connection(),
+                    f"CREATE INDEX {_BM25_INDEX} ON chunk USING bm25 "
+                    "(id, text, text_translated, text_id, dataset_ids, filetype_groups, language) "
+                    "WITH (key_field='id', text_fields='"
+                    '{"text": {"tokenizer": {"type": "icu"}}, "text_translated": {"tokenizer": {"type": "icu"}}, '
+                    '"dataset_ids": {"tokenizer": {"type": "keyword"}, "fast": true}}\')',
+                    desc="Building keyword index",
                 )
                 await self.session.commit()
                 logger.info(f"created BM25 index {_BM25_INDEX} (pg_search, icu tokenizer)")
@@ -730,10 +752,30 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         return affected_rows(res)
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete the text chunks of every text the dataset holds, shared ones too; summaries survive (commits)."""
+        """Delete the text chunks of the texts only this dataset holds; summaries survive (commits)."""
         res = await self.session.execute(
-            sa_text("DELETE FROM chunk WHERE dataset_ids @> ARRAY[cast(:d AS text)] AND NOT is_summary"),
+            sa_text("DELETE FROM chunk WHERE dataset_ids = ARRAY[cast(:d AS text)] AND NOT is_summary"),
             {"d": dataset_id},
+        )
+        await self.session.commit()
+        return affected_rows(res)
+
+    async def delete_text_chunks(self) -> int:
+        """Delete every text chunk in every dataset; summaries survive (commits)."""
+        res = await self.session.execute(sa_text("DELETE FROM chunk WHERE NOT is_summary"))
+        await self.session.commit()
+        return affected_rows(res)
+
+    async def detach_dataset(self, dataset_id: str) -> int:
+        """Take a dataset off every chunk, deleting the ones it alone held (as the dataset-delete trigger does; commits)."""
+        params = {"d": dataset_id}
+        res = await self.session.execute(sa_text("DELETE FROM chunk WHERE dataset_ids = ARRAY[cast(:d AS text)]"), params)
+        await self.session.execute(
+            sa_text(
+                "UPDATE chunk SET dataset_ids = array_remove(dataset_ids, cast(:d AS text)) "
+                "WHERE dataset_ids @> ARRAY[cast(:d AS text)]"
+            ),
+            params,
         )
         await self.session.commit()
         return affected_rows(res)
@@ -1030,6 +1072,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             *((f"group_texts_{i}", texts) for i, texts in enumerate(self._group_texts)),
             ("expand_texts", self._expand_texts if q.graph_expand else None),
             ("structure_texts", self._structure_texts),
+            ("checked_texts", self._checked_texts),
         ]
 
     def _long_lists_sql(self, q: RetrievalQuery, p: dict) -> list[str]:
@@ -1249,10 +1292,14 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         self._structure_texts = structured[0] if structured and not structured[1] else None
         excluded = await exclusion_texts(self.session, f)
         self._exclusion_kept = excluded[0] if excluded and not excluded[1] else None
+        # Looked up here and passed as a list: pg_search segfaults on a subquery inside its search.
+        checked = await checked_texts(self.session) if f.is_mentions_checked is not None else []
+        self._checked_texts = checked if f.is_mentions_checked else None
         self._dropped_texts = sorted(
             {
                 *(structured[0] if structured and structured[1] else []),
                 *(excluded[0] if excluded and excluded[1] else []),
+                *(checked if f.is_mentions_checked is False else []),
             }
         )
         self._addresses = {}
@@ -1363,6 +1410,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         await self._resolve_ranker()
         await self._resolve_expand(query)
         await self._resolve_mention_filters(query)
+        if self._checked_texts == []:  # "checked" with none checked yet: nothing to search (and no empty array)
+            return PaginatedFileSearchResponse(
+                total=0, total_is_exact=True, page=query.page, limit=query.limit, data=[], shape=None
+            )
         # asyncpg reuses prepared statements; after 5 runs Postgres switches to a generic plan,
         # which keeps the dataset filter out of the pg_search scan (~8x slower, 37 -> 293 ms).
         await self.session.execute(sa_text("SET LOCAL plan_cache_mode = force_custom_plan"))

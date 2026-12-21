@@ -449,6 +449,10 @@ class FileText(BaseModel):
     is_content_corrected: bool = Field(default=False, description="An analyst corrected this text")
     content_corrected_by: str | None = Field(default=None, description="Who last corrected it")
     corrected_ranges: list[tuple[int, int]] = Field(default=[], description="Stretches of the text a person wrote")
+    date_mentions_checked: datetime | None = Field(
+        default=None, description="When an analyst marked every mention in the text right (gold / retraining data)"
+    )
+    mentions_reviewed_by: str | None = Field(default=None, description="Who last checked or fixed its mentions")
     layout: list[PageBlock] = Field(
         default=[], description="OCR'd pages' text blocks with their boxes (engines that report positions)"
     )
@@ -495,9 +499,34 @@ async def get_file_text(
         is_content_corrected=extracted.is_content_corrected,
         content_corrected_by=extracted.content_corrected_by,
         corrected_ranges=extracted.corrected_ranges or [],
+        date_mentions_checked=extracted.date_mentions_checked,
+        mentions_reviewed_by=extracted.mentions_reviewed_by,
         layout=extracted.layout or [],
         copy_file_ids=copies,
     )
+
+
+class MentionsChecked(BaseModel):
+    """Whether every mention in a text has been checked by an analyst."""
+
+    is_checked: bool = Field(description="True once every mention in the text is right")
+
+
+@router.put("/{id}/text/mentions-checked", summary="Mark a text's mentions as checked", status_code=204)
+async def set_mentions_checked(
+    id: str,
+    body: Annotated[MentionsChecked, Body(...)],
+    access: DatasetAccessDep,
+    user: CurrentUserDep,
+    datastore: FileRepositoryDep,
+    texts: ExtractedTextDatastoreDep,
+):
+    """Mark the file's text (shared by every copy) as having right mentions, so retraining can use it."""
+    await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    extracted = await texts.get_by_file_id(file_id=id)
+    if extracted is None:
+        raise HTTPException(status_code=404, detail=f"No extracted text found for file: {id}")
+    await texts.set_mentions_checked(text_id=extracted.id, is_checked=body.is_checked, reviewed_by=user.id)
 
 
 @router.put(

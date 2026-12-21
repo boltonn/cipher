@@ -1,17 +1,6 @@
-from io import BytesIO
-
 import numpy as np
-from PIL import Image, ImageOps
 
 from cipher.schemas.identity.face import FaceAnnotation
-
-
-def open_upright(data: bytes) -> Image.Image:
-    """Decode an image as a viewer shows it: EXIF orientation applied, RGB.
-
-    Face boxes are stored against this orientation, so detection and every crop must open images this way.
-    """
-    return ImageOps.exif_transpose(Image.open(BytesIO(data))).convert("RGB")
 
 
 def crop_np_img(img: np.ndarray, bbox: list, normalized: bool = True, scale_factor: float = 1.0) -> np.ndarray:

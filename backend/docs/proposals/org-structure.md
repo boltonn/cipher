@@ -1,11 +1,13 @@
 # Suggesting organization structure
 
-**Design only** (2026-12-14). A step that reads a dataset's organizations and suggests which ones are
+**Partly built** (2026-12-20): signal 1 (name prefix, with shared web domains as support) runs at the
+end of `resolve-entities` (`org_structure.py`, method `name_prefix`); see `docs/entities.md`. Signals
+2 alone and 4, and the LLM sorting step, are not built. Originally **design only** (2026-12-14). A step that reads a dataset's organizations and suggests which ones are
 units of which, so an analyst confirms a hierarchy instead of building it by hand. It never confirms
 anything itself: every result is a `sub_org_of` suggestion (or a merge / not-an-organization
 suggestion) waiting on review.
 
-Today the hierarchy is built by hand (the edit dialog, "Make sub-units of…" on `/organizations`) or
+Today the hierarchy is built by hand (the edit dialog, "Make sub-organizations of…" on `/organizations`) or
 from email signatures, which already suggest a person's unit chain (22 `sub_org_of` suggestions in
 the dev database). Both work one organization at a time.
 
@@ -46,7 +48,7 @@ first.
 
 A pair becomes one of:
 
-- **Sub-unit**: a `sub_org_of` suggestion in `entity_relationship_candidate` (no new table), shown in the
+- **Sub-organization**: a `sub_org_of` suggestion in `entity_relationship_candidate` (no new table), shown in the
   Suggestions panel of the parent's organization page, with the reasons.
 - **Same organization**: when the two names fold together (Net Works / Networks) or one is the other
   plus a legal suffix (Inc, Ltd, Corp), it becomes a merge suggestion through name groups, not an edge.
@@ -65,7 +67,7 @@ and never re-suggests a pair an analyst rejected. It writes nothing an analyst h
 ## 5. Review
 
 - The parent's organization page lists its suggested units with the reasons ("name starts with Enron;
-  same domain enron.com"). Accepting one adds the edge, the same as "Make sub-units of…".
+  same domain enron.com"). Accepting one adds the edge, the same as "Make sub-organizations of…".
 - Suggestions can be accepted several at a time. Suggestions for 40 Enron units shouldn't take 40
   dialogs.
 - Accepting never moves a unit that already has a confirmed parent. That pair is shown as a conflict.

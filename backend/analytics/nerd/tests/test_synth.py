@@ -144,3 +144,12 @@ def test_products_are_made_consistent_before_their_maker(monkeypatch: pytest.Mon
         ("Quillbay Drift", 5, PRODUCT),
         ("Quillbay Drift", 29, PRODUCT),
     ]
+
+
+def test_chunks_and_translations_share_their_source_texts_split() -> None:
+    from nerd.data.bio_rows import split_of
+
+    source_ids = [f"text-{i}" for i in range(400)]
+    assert {split_of(f"{i}:0") for i in source_ids} == {"train", "val"}
+    for i in source_ids:
+        assert split_of(f"{i}:0") == split_of(f"{i}:7") == split_of(f"{i}:rus:0") == split_of(f"{i}:zho:3")

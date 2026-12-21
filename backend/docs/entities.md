@@ -31,7 +31,7 @@ vehicle entity has exactly one row, created with it (empty until there is someth
 | Detail table | Fields |
 |---|---|
 | `person` | `date_of_birth`, `sex`; faces point at it. **Same id** as its entity (`person.id == entity.id`, FK, cascade). |
-| `organization` | `country`. Its parent is its one `sub_org_of` edge (cycles rejected), set from the edit dialog or "Make sub-units of…" on `/organizations`. |
+| `organization` | `country`. Its parent is its one `sub_org_of` edge (cycles rejected), set from the edit dialog or "Make sub-organizations of…" on `/organizations`. |
 | `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes`. Unique on `(selector_type, normalized_value)`: one selector per identifier, in every dataset its entity is in (`dataset_ids`). |
 | `entity_group` | A mailing list, distribution list, shared mailbox, chat group or a set an analyst saved. Unique on `(kind, key)`, shared by every dataset its entity is in (`dataset_ids`). |
 | `vehicle` | `make`, `model`, `year`, `color`, `body_type`, `vin`. Its plate is a `license_plate` selector it `has_selector`. |
@@ -248,6 +248,14 @@ so "next Tuesday" resolves. Events dedupe by `uid`, then `(normalized title, sta
 - **Labels.** Every file the LLM reads is tagged `event` (found one) or gets `event` as a negative tag
   (found none): training data for a classifier that could replace the zero-shot gate. Marking a file's
   last event invalid moves its tag to the negative side, and re-extraction skips the file.
+- **Travel only.** `--travel-only` is for mail full of meetings, where the gate passes most of a corpus
+  (73% of a random 602 Enron emails, about 64 hours of LLM time at 1.5 emails/s). GLiNER scores one
+  label, *a travel booking, itinerary or arrangements*, stored as `tag_scores["travel"]`, with a 0.5
+  default threshold (5.5% of the same Enron sample passed). The LLM runs the `travel_events` pack: trips
+  and stays (`travel`, `lodging`) only, no memberships. Files it reads are tagged `travel` positive or
+  negative, never `event`: finding no trip says nothing about other events. The travel pass completes the
+  files' event extraction, so a later full pass first needs `reset-events`, which also drops the
+  travel events it found (the full pass finds trips too).
 - **Memberships, same call.** The prompt also lists organizations the recipient belongs to (a welcome,
   renewal, membership card or dues receipt addressed to them; never offers or newsletters).
   `memberships.py` writes them as mentions plus mention relationships: the To-header name `member_of` the
@@ -374,12 +382,28 @@ about** (cheap, recall-first); the LLM decides **whether there is an email signa
 4. **Write.** Mentions with offsets (they highlight in the email) and mention relations: person
    `employed_by` the deepest unit (`role` attribute), units `sub_org_of` their parent, the organization
    `located_in` the address; phones (and the sending address, once the signer is confirmed) sit by the
-   name so resolution adds `has_selector`. A sub-unit matches only within its company.
+   name so resolution adds `has_selector`. A sub-organization matches only within its company.
 5. **Review.** After `resolve-entities`: the Entities page **Email signatures** tab (a queue opening a
    per-email workspace), the email viewer's email signature button, and suggestions on the organization
    page ("Names not settled yet" when a name still needs resolving; "Found in signatures" when the
    employer has no entity). `resolve-entities` also proposes **email-domain** employment when most
-   email signatures from a domain name one organization.
+   email signatures from a domain name one organization, and **sub-organizations by name**: an organization
+   whose name starts with another's ("Rowan Athletics" under "Rowan University", through "Rowan"; the
+   longest such name wins, a lone generic word like "American" never counts, a shared web domain raises
+   the confidence) is suggested `sub_org_of` it (`org_structure.py`, method `name_prefix`). The parent's
+   page shows these under **Suggested structure** below the org chart (**Sub-organizations**, with **Accept
+   all**), the unit's own page under **Part of**, and the chart draws them dashed until accepted. Before
+   suggesting, the step merges names an analyst would merge on sight, recording the rule so **Unmerge
+   name group** undoes it: an institution word cut to its initial ("Rowan U" = Rowan University) and a unit
+   written with or without its parent's institution word or a possessive ("Rowan University Men's Soccer
+   Team" = "Rowans Men's Soccer" = "Rowan Mens Soccer").
+6. **Editing the chart.** Drag a unit onto another, then **Move under** or **Merge into** it; or tick
+   units (or Ctrl-click) and use **Move under…**, **Merge into…** or **Make top level** in the bar over the
+   chart. Only auto-created organizations merge away. Placing a unit by hand answers its pending
+   "part of" suggestions: the one it agrees with is confirmed, the rest rejected.
+7. **Duplicates.** An auto-created organization that may be an existing one is listed on both pages:
+   "This looks like an existing entity" on the new one, **Possible duplicates** on the existing one (an
+   auto-created entity: merge in / keep separate; an unresolved name: accept / reject).
 
 **Adding a language:** add its sign-off phrases (lowercase, no punctuation) to `FAREWELLS` and its
 quoted-reply openers to `REPLY_MARKERS` in `signature_cues.py`, then run
@@ -399,7 +423,7 @@ The entity routes are in `api/src/cipher/api/routes/entities.py` (`/entities`), 
 | `GET /entities`, `GET /entities/search` | list / filter; fast name + selector lookup |
 | `GET /entities/{id}/profile` | the dossier: detail, selectors with sent/received counts, mention counts by provenance, files, related entities, faces |
 | `GET /entities/{id}/graph?depth=&types=` | bounded traversal → `{nodes, edges}` |
-| `GET /organizations/{id}/structure` | organization chart: parent chain, sub-units, locations, people |
+| `GET /organizations/{id}/structure` | organization chart: parent chain, sub-organizations, locations, people |
 | `GET /entities/matches/groups`, `GET /mentions/unresolved-names` | the Resolve queue |
 | `GET /mentions/{id}/resolution` | why a mention did or didn't resolve |
 
@@ -417,3 +441,12 @@ In `libs/cipher-schemas/src/cipher/schemas/graph/ontology.py`:
 4. Add an extractor label and its `NER_LABEL_TO_*` / `RELATION_LABEL_TO_TYPE` entry if a model should
    find it. Selector patterns go in pyselectors.
 5. Update [ontology.md](ontology.md). The app's `/docs/ontology` page is served from the registry.
+
+**People in a parent organization's chart.** Accepting an email-signature suggestion records only what the signature
+names (`employed_by Rowan University`, role kept). To place the person in a sub-organization, use **Move to…** on the
+organization page's People table (role words that match a sub-organization's name are offered first, in amber), tick
+several people, or drag a person onto a chart card: `POST /organizations/{id}/people/move` repoints the link within the
+same chart and keeps its sources (signature evidence rolls up to parent organizations). With "Include sub-organizations"
+on, the People table walks confirmed `sub_org_of` links down from the selected organization. When an analyst settles a
+name (accepting a name or merge suggestion, or merging entities), email-signature links waiting on that name become
+suggestions straight away, instead of waiting for the next `resolve-entities`.

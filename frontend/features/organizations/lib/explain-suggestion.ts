@@ -7,6 +7,7 @@ export const METHOD_LABEL: Record<SuggestionMethod, string> = {
   coMention: "co-mention",
   selectorInference: "shared selector",
   manual: "manual",
+  namePrefix: "names",
 };
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
@@ -14,11 +15,16 @@ const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ==
 /** One sentence a reviewer can check: why this suggestion exists. */
 export function explainSuggestion(s: OrganizationSuggestion): string {
   const who = s.entity.displayName;
+  if (s.method === "namePrefix" && s.explanation) {
+    const e = s.explanation;
+    const domains = e.sharedDomains.length ? `; both use ${e.sharedDomains.join(", ")}` : "";
+    return `Its name starts with “${e.prefix}”${e.via === "core" ? `, as ${e.parent}’s does` : ""}${domains}.`;
+  }
   if (s.relationshipType === "subOrgOf") {
     return `${who} appears as a unit of ${s.unit.displayName} in ${METHOD_LABEL[s.method]}s.`;
   }
-  const e = s.explanation;
-  if (s.method === "emailDomain" && e) {
+  if (s.method === "emailDomain" && s.explanation) {
+    const e = s.explanation;
     const others = e.otherOrganizations.length
       ? ` (${e.otherOrganizations.map((o) => `${o.name} ${o.signatures}`).join(", ")} otherwise)`
       : "";

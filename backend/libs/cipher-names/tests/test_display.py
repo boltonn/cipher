@@ -83,3 +83,12 @@ def test_list_counter_never_shows_in_the_display_name():
     from cipher.names import pick_display_name
 
     assert pick_display_name({"Greg Wexley(2": 5, "Greg Wexley": 1}, kind="person") == "Greg Wexley"
+
+
+def test_organization_name_saying_the_others_in_full_wins():
+    names = {"Tallowmere Mens Soccer": 57, "Tallowmere University Men’s Soccer Team": 12, "Tallowmeres Men’s Soccer": 1}
+    assert pick_display_name(names, kind="organization") == "Tallowmere University Men’s Soccer Team"
+
+
+def test_the_or_team_around_an_organization_name_is_not_more_descriptive():
+    assert pick_display_name({"Wexley Labs": 9, "The Wexley Labs Team": 3}, kind="organization") == "Wexley Labs"

@@ -70,7 +70,7 @@ async def _people(session: AsyncSession, dataset_id: str) -> list[tuple[str, str
             or_(EntityTable.dataset_ids.contains([dataset_id]), mentioned),
         )
     )
-    return [(r.id, r.display_name) for r in rows]
+    return [(r.id, r.display_name) for r in rows if r.display_name]
 
 
 async def propose_family_from_patronymics(session: AsyncSession, dataset_id: str) -> dict[str, int]:

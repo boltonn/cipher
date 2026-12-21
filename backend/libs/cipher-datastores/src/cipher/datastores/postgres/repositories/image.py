@@ -1,5 +1,6 @@
 import numpy as np
 from sqlalchemy import (
+    ColumnElement,
     Float,
     Text,
     and_,
@@ -22,6 +23,7 @@ from sqlalchemy.orm import aliased
 
 from cipher.datastores.base.image import ImageRepository
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION, ImageTable
 from cipher.datastores.postgres.utils import affected_rows, engine_of
@@ -42,6 +44,7 @@ from cipher.schemas.content.image import (
     PaginatedImagesResponse,
 )
 from cipher.schemas.content.results import CaptureMonths, MonthCount
+from cipher.schemas.content.search import FoundIn
 from cipher.schemas.ingestion.file import File
 from cipher.schemas.interaction.tag import BLANK_TAG, TagSource, TagTargetType
 
@@ -106,21 +109,44 @@ def _tag_filters(request: BaseImageSearchParameters) -> list:
     return filters
 
 
-def _scope_filters(datasets: list[str] | None, filetypes: list[str] | None) -> list:
-    """An image in any of `datasets` (checked on the row) and held by a file of one of `filetypes`.
+def _scope_filters(
+    datasets: list[str] | None, filetypes: list[str] | None, *, found_in: list[FoundIn] | None = None
+) -> list:
+    """An image in any of `datasets` (on the row), held by one file of `filetypes` found any `found_in` way.
 
-    `filetype` is a file attribute, so it matches through an EXISTS against `file` rather than a join
-    that would fan a row out per file sharing the image's sha256.
+    These are file attributes, so they match through an EXISTS against `file` rather than a join that would
+    fan a row out per file sharing the image's sha256.
     """
     filters = []
     if datasets:
         filters.append(ImageTable.dataset_ids.overlap(cast(datasets, ARRAY(Text))))
+    conditions = []
     if filetypes:
-        conditions = [FileTable.sha256 == ImageTable.id, FileTable.filetype.in_(filetypes)]
+        conditions.append(FileTable.filetype.in_(filetypes))
+    if found_in and set(found_in) != set(FoundIn):
+        conditions.append(or_(*(_found_in_condition(way) for way in found_in)))
+    if conditions:
         if datasets:
             conditions.append(FileTable.dataset_id.in_(datasets))
-        filters.append(exists(select(literal(1)).select_from(FileTable).where(*conditions)))
+        held = select(literal(1)).select_from(FileTable).where(FileTable.sha256 == ImageTable.id, *conditions)
+        filters.append(exists(held))
     return filters
+
+
+def _found_in_condition(way: FoundIn) -> ColumnElement[bool]:
+    """A file found this way (as `FoundIn` reads in text search)."""
+    if way == FoundIn.TOP_LEVEL:
+        return FileTable.parent_id.is_(None)
+    if way == FoundIn.EMAIL_ATTACHMENT:
+        return FileTable.is_attachment.is_(True)
+    parent = aliased(FileTable)
+    groups = {
+        FoundIn.ARCHIVE_MEMBER: ["archive"],
+        FoundIn.EMAIL_INLINE: ["email"],
+        FoundIn.IN_DOCUMENT: ["document", "table"],
+    }[way]
+    held_by = exists(select(literal(1)).where(parent.id == FileTable.parent_id, parent.filetype_group.in_(groups)))
+    return held_by if way == FoundIn.ARCHIVE_MEMBER else and_(FileTable.is_attachment.is_(False), held_by)
 
 
 async def datasets_by_sha256(session: AsyncSession, sha256s: list[str]) -> dict[str, list[str]]:
@@ -137,7 +163,7 @@ async def datasets_by_sha256(session: AsyncSession, sha256s: list[str]) -> dict[
 
 def _search_filters(request: BaseImageSearchParameters) -> list:
     """Filters shared by the browse and similarity searches."""
-    filters = _scope_filters(request.datasets, request.filetypes)
+    filters = _scope_filters(request.datasets, request.filetypes, found_in=request.found_in)
     if request.date_from:
         filters.append(ImageTable.date_taken >= request.date_from)
     if request.date_to:
@@ -198,8 +224,14 @@ class PostgresImageRepository(ImageRepository):
         return list(result.scalars().all())
 
     async def delete_image(self, image_id: str) -> bool:
-        """Delete image content by ID (sha256) -- removes it for every file that shares it."""
-        result = await self.session.execute(delete(ImageTable).where(ImageTable.id == image_id))
+        """Delete image content by ID (sha256) -- removes it for every file that shares it.
+
+        A restricted caller deletes it only when every dataset holding it is one they are a member of.
+        """
+        where = [ImageTable.id == image_id]
+        if (scope := current_scope()) is not None:
+            where.append(ImageTable.dataset_ids.contained_by(sorted(scope.writable)))
+        result = await self.session.execute(delete(ImageTable).where(*where))
         await self.session.commit()
         return affected_rows(result) > 0
 

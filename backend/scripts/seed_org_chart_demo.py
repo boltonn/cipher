@@ -5,7 +5,7 @@ Creates (or rebuilds) the `org-chart-demo (synthetic)` dataset: one fictional
 company with divisions/departments/offices (`part_of`), ~60 people tied to units
 by `employed_by` / `member_of` (with a `role`), and a few outsiders connected by
 `emailed` / `co_mention_of`, plus a few pending `employed_by` suggestions. Everything is fake and dataset-scoped, so
-re-running deletes and recreates it.
+re-running deletes and recreates it (entities another dataset also holds just leave it).
 
 Usage:
     uv run python scripts/seed_org_chart_demo.py
@@ -17,12 +17,12 @@ import asyncio
 import random
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from cipher.api.settings import Settings
 from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
+from cipher.datastores.postgres.shared_rows import delete_or_detach_dataset
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
@@ -118,21 +118,22 @@ FAMILY = [
 async def main() -> None:
     """Rebuild the synthetic dataset's units, people and edges."""
     settings = Settings()
-    pg = settings.postgres
+    if (pg := settings.postgres) is None:
+        raise SystemExit("Set the POSTGRES__* settings first")
     engine = create_async_engine(f"postgresql+asyncpg://{pg.username}:{pg.password}@{pg.host}:{pg.port}/{pg.database}")
     rng = random.Random(7)
     async with AsyncSession(engine, expire_on_commit=False) as session:
         dataset = await PostgresDatasetRepository(session=session).add_dataset(
             DatasetCreate(name=DATASET_NAME, description="Fake company hierarchy for the organization page prototype")
         )
-        await session.execute(delete(EntityTable).where(EntityTable.dataset_id == dataset.id))
+        await delete_or_detach_dataset(session, EntityTable, dataset_id=dataset.id)
         await session.commit()
         entities = PostgresEntityRepository(session=session)
 
         async def new_entity(name: str, entity_type: EntityType, *, tags: list[str] | None = None) -> str:
             entity = await entities.create_entity(
                 EntityCreate(
-                    dataset_id=dataset.id,
+                    dataset_ids=[dataset.id],
                     entity_type=entity_type,
                     display_name=name,
                     source=EntitySource.IMPORT,

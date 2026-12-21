@@ -46,7 +46,7 @@ def _normalized(entity: dict) -> bytes:
 
 def _summary(entity: dict) -> EntitySummary:
     return EntitySummary.model_validate(
-        {k: entity[k] for k in ("id", "entity_type", "display_name", "is_verified") if k in entity}
+        {k: entity[k] for k in ("id", "entity_type", "display_name", "is_verified", "is_provisional") if k in entity}
     )
 
 
@@ -312,13 +312,26 @@ async def people(
 async def suggestions(
     client: AsyncElasticsearch, entity_id: str, *, dataset_ids: list[str] | None = None, limit: int = 100
 ) -> list[OrganizationSuggestion]:
-    """Pending suggestions on this unit or anything below it (suggested units included), most confident first."""
+    """Pending suggestions on this unit or anything below it (suggested units included), most confident first.
+
+    Also the parents this unit itself is proposed under.
+    """
     entities, _, candidates, _ = _indices()
     scope = sorted({r[0] for r in await _subtree(client, entity_id, include_suggested=True)})
     pending = await _edges(
         client,
         candidates,
         [{"term": {"status": "pending"}}, *terms("dst_entity_id", scope), *terms("dataset_id", dataset_ids)],
+    )
+    pending += await _edges(
+        client,
+        candidates,
+        [
+            {"term": {"status": "pending"}},
+            {"term": {"src_entity_id": entity_id}},
+            {"term": {"relationship_type": _SUB_ORG_OF}},
+            *terms("dataset_id", dataset_ids),
+        ],
     )
     found = await mget_sources(
         client, entities, [c["src_entity_id"] for c in pending] + [c["dst_entity_id"] for c in pending]

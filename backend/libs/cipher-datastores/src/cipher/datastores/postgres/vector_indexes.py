@@ -23,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tqdm import tqdm
 
+from cipher.datastores.postgres.index_progress import execute_with_index_progress
 from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
 from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION
 from cipher.datastores.vector_search import EXACT_SCAN_LIMIT
@@ -94,20 +95,28 @@ async def vector_path(
 
 
 async def sync_vector_indexes(
-    engine: AsyncEngine, *, table: str, min_rows: int = EXACT_SCAN_LIMIT, dry_run: bool = False
+    engine: AsyncEngine,
+    *,
+    table: str,
+    min_rows: int = EXACT_SCAN_LIMIT,
+    dry_run: bool = False,
+    dataset_id: str | None = None,
 ) -> dict[str, list[str]]:
     """Build a partial vector index for each dataset with more than `min_rows` embedded rows; drop the others.
 
-    Builds `CONCURRENTLY` (searches keep running). Returns the dataset ids `created` / `dropped`.
+    Builds `CONCURRENTLY` (searches keep running). With `dataset_id`, only that dataset's index is built or
+    dropped (what an embed step runs at its end). Returns the dataset ids `created` / `dropped`.
     """
     dims = VECTOR_TABLES[table]
+    scope = f" AND dataset_ids @> {text_array_literal([dataset_id])}" if dataset_id else ""
     async with engine.connect() as connection:
         sizes: dict[str, int] = {
-            dataset_id: size
-            for dataset_id, size in (
+            row_dataset_id: size
+            for row_dataset_id, size in (
                 await connection.execute(
                     text(
-                        f"SELECT d, count(*) FROM {table}, unnest(dataset_ids) d WHERE embedding IS NOT NULL GROUP BY d"
+                        f"SELECT d, count(*) FROM {table}, unnest(dataset_ids) d "
+                        f"WHERE embedding IS NOT NULL{scope} GROUP BY d"
                     )
                 )
             ).all()
@@ -122,22 +131,23 @@ async def sync_vector_indexes(
             ).all()
             if (match := _PREDICATE_VALUE.search(definition))
         }
-    wanted = {dataset_id for dataset_id, size in sizes.items() if size > min_rows}
+    in_scope = {dataset_id} if dataset_id else set(existing) | set(sizes)
+    wanted = {row_dataset_id for row_dataset_id, size in sizes.items() if size > min_rows} & in_scope
     created = sorted(wanted - set(existing))
-    dropped = sorted(set(existing) - wanted)
+    dropped = sorted((set(existing) & in_scope) - wanted)
     if dry_run:
         return {"created": created, "dropped": dropped}
     async with engine.connect() as connection:
         autocommit = await connection.execution_options(isolation_level="AUTOCOMMIT")
-        for dataset_id in dropped:
-            await autocommit.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {existing[dataset_id]}"))
-        for dataset_id in tqdm(created, desc=f"Building {table} vector indexes", unit=" index"):
-            logger.info(f"Building the {table} vector index of dataset {dataset_id} ({sizes[dataset_id]} rows)")
-            await autocommit.execute(
-                text(
-                    f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {partial_index_name(table, dataset_id)} ON {table} "
-                    f"USING hnsw ((binary_quantize(embedding)::bit({dims})) bit_hamming_ops) "
-                    f"WITH (m = 16, ef_construction = 64) WHERE dataset_ids @> {text_array_literal([dataset_id])}"
-                )
+        for dropped_id in dropped:
+            await autocommit.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {existing[dropped_id]}"))
+        for created_id in tqdm(created, desc=f"Building {table} vector indexes", unit=" index"):
+            logger.info(f"Building the {table} vector index of dataset {created_id} ({sizes[created_id]} rows)")
+            await execute_with_index_progress(
+                autocommit,
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {partial_index_name(table, created_id)} ON {table} "
+                f"USING hnsw ((binary_quantize(embedding)::bit({dims})) bit_hamming_ops) "
+                f"WITH (m = 16, ef_construction = 64) WHERE dataset_ids @> {text_array_literal([created_id])}",
+                desc=f"  {sizes[created_id]:,} rows",
             )
     return {"created": created, "dropped": dropped}

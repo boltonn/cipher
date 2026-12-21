@@ -243,7 +243,7 @@ def _selector_source(bucket: dict) -> SelectorSource:
         file_id = copies[0]["key"] if copies else (sources[0]["key"] if sources else None)
         focus = bucket["in_text"]["focus"]["value"]
         focus_offset = int(focus) if focus is not None else None
-    return SelectorSource(extractor=bucket["key"], file_count=file_count, file_id=file_id, focus_offset=focus_offset)
+    return SelectorSource(source=bucket["key"], file_count=file_count, file_id=file_id, focus_offset=focus_offset)
 
 
 class ElasticsearchEntityRepository(EntityRepository):
@@ -290,11 +290,11 @@ class ElasticsearchEntityRepository(EntityRepository):
                 must_not=terms("search.evidence.source_tags", request.exclude_source_tags),
             )
             filters.append({"nested": {"path": "search.evidence", "query": evidence}})
-        if request.extractors:
+        if request.sources:
             found_by = bool_query(
                 filters=[
                     *terms("search.evidence.dataset_id", request.dataset_ids),
-                    *terms("search.evidence.extractors", request.extractors),
+                    *terms("search.evidence.extractors", request.sources),
                 ]
             )
             filters.append({"nested": {"path": "search.evidence", "query": found_by}})
@@ -589,18 +589,29 @@ class ElasticsearchEntityRepository(EntityRepository):
                     size=0,
                     track_total_hits=True,
                     aggs={
-                        "extractors": {
-                            "terms": {"field": "extractor", "size": 50},
+                        "evidence": {
+                            "filter": bool_query(
+                                must_not=[{"prefix": {"field_path": p}} for p in (*_SENT, *_RECEIVED)]
+                            ),
                             "aggs": {
-                                "files": {"cardinality": {"field": "search.source"}},
-                                "source": {"terms": {"field": "search.source", "size": 1}},
-                                "copy": {
-                                    "terms": {"field": "search.copy_file_id", "size": 1, "order": {"_key": "asc"}}
-                                },
-                                "in_text": {
-                                    "filter": {"term": {"mentioned_type": MentionedType.EXTRACTED_TEXT.value}},
-                                    "aggs": {"focus": {"min": {"field": "start_offset"}}},
-                                },
+                                "extractors": {
+                                    "terms": {"field": "extractor", "size": 50},
+                                    "aggs": {
+                                        "files": {"cardinality": {"field": "search.source"}},
+                                        "source": {"terms": {"field": "search.source", "size": 1}},
+                                        "copy": {
+                                            "terms": {
+                                                "field": "search.copy_file_id",
+                                                "size": 1,
+                                                "order": {"_key": "asc"},
+                                            }
+                                        },
+                                        "in_text": {
+                                            "filter": {"term": {"mentioned_type": MentionedType.EXTRACTED_TEXT.value}},
+                                            "aggs": {"focus": {"min": {"field": "start_offset"}}},
+                                        },
+                                    },
+                                }
                             },
                         }
                     },
@@ -608,7 +619,8 @@ class ElasticsearchEntityRepository(EntityRepository):
                 counts = {
                     "mention_count": response["hits"]["total"]["value"],
                     "sources": [
-                        _selector_source(bucket) for bucket in response["aggregations"]["extractors"]["buckets"]
+                        _selector_source(bucket)
+                        for bucket in response["aggregations"]["evidence"]["extractors"]["buckets"]
                     ],
                 }
                 for name, prefixes in (("sent_count", _SENT), ("received_count", _RECEIVED)):

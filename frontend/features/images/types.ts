@@ -1,4 +1,5 @@
 import { PaginatedResponse, SortOrderType } from "@/types/common";
+import type { FoundIn } from "@/features/search/types";
 
 export type ImageSortFieldType = "similarity" | "dateTaken" | "tagScore";
 
@@ -29,6 +30,8 @@ export interface BaseImageSearchParameters {
   dateTo?: string;
   datasets?: string[];
   filetypes?: string[];
+  /** Held by a file found any of these ways; omitted: anywhere. */
+  foundIn?: FoundIn[];
   /** Is any of these (by `isVerified`). Images tagged `blank` are left out unless it is one of them. */
   tags?: string[];
   /** Is not any of these (by `isVerified`). */

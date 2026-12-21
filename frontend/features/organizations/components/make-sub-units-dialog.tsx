@@ -30,7 +30,8 @@ export function MakeSubUnitsDialog({ units, datasetIds, isOpen, onOpenChange, on
       <DialogContent className="border-border bg-card sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            Make {units.length} {units.length === 1 ? "organization a sub-unit" : "organizations sub-units"}
+            Make {units.length}{" "}
+            {units.length === 1 ? "organization a sub-organization" : "organizations sub-organizations"}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Choose the organization they belong to. Each is linked to it in the graph; one that already had a parent
@@ -71,7 +72,9 @@ function MakeSubUnitsForm({
       {
         onSuccess: ({ moved, skipped }) => {
           if (moved)
-            toast.success(`${moved} ${moved === 1 ? "sub-unit" : "sub-units"} added to ${parent.name ?? "it"}`);
+            toast.success(
+              `${moved} ${moved === 1 ? "sub-organization" : "sub-organizations"} added to ${parent.name ?? "it"}`
+            );
           for (const { entityId, reason } of skipped) toast.warning(`${names.get(entityId) ?? "One"}: ${reason}`);
           onDone();
         },
@@ -104,7 +107,7 @@ function MakeSubUnitsForm({
         </Button>
         <Button onClick={submit} disabled={!parent || addSubUnits.isPending} className="gap-2 text-xs">
           {addSubUnits.isPending ? <Loader2 size={14} className="animate-spin" /> : <ListTree size={14} />}
-          Make sub-units
+          Make sub-organizations
         </Button>
       </DialogFooter>
     </>

@@ -16,18 +16,24 @@ import { entityLabel } from "@/features/entities/lib/entity-label";
 
 type AddKind = "child" | "location" | "person";
 
-/** Each add action as an edge: sub-units point up at the org, the org points at its locations, people at the org. */
+/** Each add action as an edge: sub-organizations point up at the org, the org points at its locations, people at the org. */
 const ADD: Record<
   AddKind,
   { label: string; pick: EntityType; relationshipType: RelationshipType; fromOrg: boolean; Icon: LucideIcon }
 > = {
-  child: { label: "sub-unit", pick: "organization", relationshipType: "subOrgOf", fromOrg: false, Icon: GitBranchPlus },
+  child: {
+    label: "sub-organization",
+    pick: "organization",
+    relationshipType: "subOrgOf",
+    fromOrg: false,
+    Icon: GitBranchPlus,
+  },
   location: { label: "location", pick: "location", relationshipType: "locatedIn", fromOrg: true, Icon: MapPinPlus },
   person: { label: "person", pick: "person", relationshipType: "employedBy", fromOrg: false, Icon: UserRoundPlus },
 };
 
 /**
- * An organization's hierarchy: its parent chain, sub-units (divisions, offices, branches),
+ * An organization's hierarchy: its parent chain, sub-organizations (divisions, offices, branches),
  * locations and people -- all read from `subOrgOf` / `locatedIn` / `employedBy` / `memberOf`
  * edges. The parent itself is set in Edit (an organization has at most one).
  */
@@ -67,7 +73,7 @@ export function OrganizationStructure({ entityId, entityName }: { entityId: stri
       </nav>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <Group title="Sub-units" kind="child" entities={data.children} onAdd={setAdding} />
+        <Group title="Sub-organizations" kind="child" entities={data.children} onAdd={setAdding} />
         <Group title="Locations" kind="location" entities={data.locations} onAdd={setAdding} />
         <Group
           title="People"

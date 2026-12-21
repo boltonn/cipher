@@ -7,26 +7,31 @@ import { FeatureChip } from "@/features/entities/components/resolution-feature-c
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import {
   useEntityMergeCandidates,
+  usePossibleDuplicates,
   usePromoteEntity,
   useResolveMatch,
 } from "@/features/entities/hooks/use-entity-matches";
 import type { Entity, EntityMatch, EntityType } from "@/features/entities/types";
+import { entityLabel } from "@/features/entities/lib/entity-label";
 import { cn } from "@/lib/utils";
-import { ArrowRight, Ban, BadgeCheck, GitMerge, X } from "lucide-react";
+import { ArrowRight, Ban, BadgeCheck, Check, GitMerge, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
 /**
- * "Possible duplicates" panel for a single entity's dossier page. Renders
- * nothing unless `dedupe-entities` filed merge proposals against this entity
- * (i.e. it's a provisional stub).
+ * "Possible duplicates" panel for a single entity's dossier page: on an auto-created entity, the
+ * existing ones it may be; on an established one, the auto-created ones that may be it. Renders
+ * nothing when resolution filed no merge proposals either way.
  */
 export function EntityMergePanel({ entity }: { entity: Entity }) {
   const { data: candidates, isPending } = useEntityMergeCandidates(entity.id);
+  const duplicates = usePossibleDuplicates(entity.id);
   const resolve = useResolveMatch();
   const pending = (candidates ?? []).filter((c) => c.status === "pending");
 
-  if (!entity.isProvisional || isPending) return null;
+  const possibleDuplicates = <PossibleDuplicates entity={entity} duplicates={duplicates.data ?? []} />;
+  if (!entity.isProvisional) return possibleDuplicates;
+  if (isPending) return null;
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -64,7 +69,79 @@ export function EntityMergePanel({ entity }: { entity: Entity }) {
           ))}
         </ul>
       </div>
+      {possibleDuplicates}
     </TooltipProvider>
+  );
+}
+
+/** Auto-created entities that may be this established one: merge each in, or keep it separate. */
+function PossibleDuplicates({ entity, duplicates }: { entity: Entity; duplicates: EntityMatch[] }) {
+  const resolve = useResolveMatch();
+  if (duplicates.length === 0) return null;
+  return (
+    <div className="rounded-lg border border-annotation/30 bg-annotation/[0.04] p-3">
+      <p className="flex items-center gap-2 text-xs font-medium">
+        <GitMerge size={13} className="text-annotation" />
+        {duplicates.length === 1 ? "1 possible duplicate" : `${duplicates.length} possible duplicates`}
+        <span className="font-normal text-muted-foreground">
+          — other names and auto-created entities that may be {entityLabel(entity.displayName)}
+        </span>
+      </p>
+      <ul className="mt-2 divide-y divide-border/60">
+        {duplicates.map((match) => (
+          <li key={match.id} className="flex items-center gap-2 py-1.5 text-xs">
+            {match.provisionalEntityId ? (
+              <Link
+                href={`/entities/${match.provisionalEntityId}`}
+                className="truncate font-medium hover:underline"
+                title="Open it"
+              >
+                {entityLabel(match.provisionalName)}
+              </Link>
+            ) : (
+              <span className="truncate font-medium" title="A name not resolved to any entity yet">
+                “{match.normalizedValue}”
+                {match.mentionCount != null && (
+                  <span className="ml-1.5 font-normal text-muted-foreground">
+                    {match.mentionCount.toLocaleString()} mention{match.mentionCount === 1 ? "" : "s"}
+                  </span>
+                )}
+              </span>
+            )}
+            <span className="shrink-0 text-[11px] tabular-nums text-annotation">
+              {Math.round(match.similarityScore * 100)}%
+            </span>
+            <span className="ml-auto flex shrink-0 gap-1">
+              <Button
+                size="sm"
+                disabled={resolve.isPending}
+                onClick={() => resolve.mutate({ matchId: match.id, status: "confirmed" })}
+                className="h-6 gap-1 px-2 text-[11px]"
+              >
+                {match.provisionalEntityId ? (
+                  <>
+                    <GitMerge size={11} /> Merge in
+                  </>
+                ) : (
+                  <>
+                    <Check size={11} /> Accept
+                  </>
+                )}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={resolve.isPending}
+                onClick={() => resolve.mutate({ matchId: match.id, status: "rejected" })}
+                className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                <X size={11} /> {match.provisionalEntityId ? "Keep separate" : "Reject"}
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

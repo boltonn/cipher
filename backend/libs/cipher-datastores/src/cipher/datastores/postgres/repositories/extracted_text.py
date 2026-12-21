@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Final
 
 from sqlalchemy import delete, exists, select, text, update
@@ -11,7 +11,7 @@ from cipher.datastores.postgres.repositories.correspondence import content_date_
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
-from cipher.datastores.postgres.utils import strip_null_bytes
+from cipher.datastores.postgres.utils import any_of, strip_null_bytes
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import ConversationEmail, ConversationEmailText, EmailMetadata
 from cipher.schemas.content.extraction import (
@@ -73,7 +73,7 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         rows = await self.session.execute(
             select(ExtractedTextTable, FileTable)
             .join(FileTable, FileTable.text_id == ExtractedTextTable.id)
-            .where(FileTable.id.in_(file_ids))
+            .where(any_of(FileTable.id, file_ids))
         )
         return {file_row.id: to_schema(text_row, file_row) for text_row, file_row in rows.all()}
 
@@ -89,6 +89,32 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
             )
         ).first()
         return to_schema(*row) if row else None
+
+    async def set_mentions_checked(self, *, text_id: str, is_checked: bool, reviewed_by: str) -> None:
+        """Mark (or unmark) every mention in a text as right -- a checked text is gold / retraining data.
+
+        Checking also counts as correcting (pipeline re-runs keep its mentions); unchecking leaves that alone.
+
+        Args:
+            text_id: The text, shared by every copy of it.
+            is_checked: True once its mentions are right, whether or not any needed fixing.
+            reviewed_by: The user marking it.
+        """
+        values = (
+            {
+                "date_mentions_checked": datetime.now(UTC),
+                "is_mentions_corrected": True,
+                "mentions_reviewed_by": reviewed_by,
+            }
+            if is_checked
+            else {"date_mentions_checked": None}
+        )
+        await self.session.execute(
+            update(ExtractedTextTable)
+            .where(ExtractedTextTable.id == text_id)
+            .values(**values, date_last_updated=ExtractedTextTable.date_last_updated)
+        )
+        await self.session.commit()
 
     async def get_text_ids(self, file_ids: list[str]) -> dict[str, str]:
         """`file_id -> text_id` for the subset of `file_ids` that have a text."""

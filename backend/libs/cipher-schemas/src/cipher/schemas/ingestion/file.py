@@ -201,6 +201,11 @@ class FileBrowserRequest(FilesRequest):
     path: str | None = Field(None, description="Directory path to list; None = entire dataset")
     filetype: str | None = Field(None, description="Filter to a specific filetype")
     filetype_group: str | None = Field(None, description="Filter to a specific filetype group")
+    is_mentions_checked: bool | None = Field(
+        default=None,
+        description="True: only files whose text an analyst marked mentions checked; False: files with text not yet "
+        "checked; None: no filter",
+    )
 
 
 class FileBrowserResponse(PaginatedResponse):

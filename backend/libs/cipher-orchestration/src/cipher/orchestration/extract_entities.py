@@ -82,6 +82,10 @@ _CONTACT_SELECTORS = {SelectorType.PHONE, SelectorType.EMAIL, SelectorType.DOMAI
 # (`nerd.model.LABEL_FLOORS`). gliner is zero-shot and genuinely under-confident on
 # a lot of real spans; 0.65 trades a bit of recall for meaningfully higher precision.
 _DEFAULT_THRESHOLD = {"gliner": 0.65, "nerd": 0.5}
+# Files claimed per batch. nerd packs a batch into shared GPU passes (2,000 Enron emails: 33 files/s at 25,
+# 53 at 100); the others read one file at a time.
+NERD_BATCH_SIZE = 100
+DEFAULT_BATCH_SIZE = 25
 
 
 # --------------------------------------------------------------------------- #
@@ -150,9 +154,25 @@ class _NerdExtractor:
         entities = await asyncio.to_thread(self._ner.infer, content, self._threshold)
         return entities, []
 
-    async def extract_batch(self, contents: list[str]) -> list[tuple[list[EntitySpan], list[RelationSpan]]]:
-        """One packed pass over many files -- the GPU throughput path."""
-        results = await asyncio.to_thread(self._ner.infer_batch, contents, self._threshold)
+    async def extract_batch(
+        self, contents: list[str], *, max_chars: int = 1_000_000
+    ) -> list[tuple[list[EntitySpan], list[RelationSpan]]]:
+        """Packed passes over many files -- the GPU throughput path.
+
+        Files go to the model in groups of at most `max_chars` characters (a longer file alone), so a batch of
+        long documents is tokenized a group at a time instead of all at once.
+        """
+        groups: list[list[str]] = [[]]
+        size = 0
+        for content in contents:
+            if groups[-1] and size + len(content) > max_chars:
+                groups.append([])
+                size = 0
+            groups[-1].append(content)
+            size += len(content)
+        results = []
+        for group in groups:
+            results += await asyncio.to_thread(self._ner.infer_batch, group, self._threshold)
         return [(entities, []) for entities in results]
 
 
@@ -396,28 +416,18 @@ def _relations_for_file(
     return out
 
 
-async def persist_file_entities(
+def file_mentions(
     *,
     spans: list[EntitySpan],
-    relations: list[RelationSpan],
     dataset_ids: list[str],
     extracted_id: str,
     content: str,
     extractor: str,
     model: str | None,
-    mention_repo: PostgresMentionRepository,
-    relation_repo: PostgresMentionRelationshipRepository,
-    persist_relations: bool = True,
     entity_for: Callable[[MentionCreate], str | None] | None = None,
     keep: Callable[[int, int], bool] | None = None,
-) -> tuple[int, int]:
-    """Write one text's entity spans + relations as `mention` / `mention_relationship` rows (one per span per text).
-
-    Returns `(mentions_written, relations_written)`. Shared by
-    `extract_entities_workflow` and the combined `extract_llm_workflow`. ``entity_for``
-    pre-resolves each mention (a rescan inheriting its predecessors' entities); ``keep``
-    filters spans by offset (a corrected text: `correction_filter`).
-    """
+) -> list[MentionCreate]:
+    """One text's entity spans as `mention` rows to write (see `persist_file_entities`)."""
     if keep is not None:
         spans = [span for span in spans if keep(span.start_offset, span.end_offset)]
     mentions = [
@@ -440,6 +450,41 @@ async def persist_file_entities(
     if entity_for is not None:
         for mention in mentions:
             mention.entity_id = entity_for(mention)
+    return mentions
+
+
+async def persist_file_entities(
+    *,
+    spans: list[EntitySpan],
+    relations: list[RelationSpan],
+    dataset_ids: list[str],
+    extracted_id: str,
+    content: str,
+    extractor: str,
+    model: str | None,
+    mention_repo: PostgresMentionRepository,
+    relation_repo: PostgresMentionRelationshipRepository,
+    persist_relations: bool = True,
+    entity_for: Callable[[MentionCreate], str | None] | None = None,
+    keep: Callable[[int, int], bool] | None = None,
+) -> tuple[int, int]:
+    """Write one text's entity spans + relations as `mention` / `mention_relationship` rows (one per span per text).
+
+    Returns `(mentions_written, relations_written)`. Shared by
+    `extract_entities_workflow` and the combined `extract_llm_workflow`. ``entity_for``
+    pre-resolves each mention (a rescan inheriting its predecessors' entities); ``keep``
+    filters spans by offset (a corrected text: `correction_filter`).
+    """
+    mentions = file_mentions(
+        spans=spans,
+        dataset_ids=dataset_ids,
+        extracted_id=extracted_id,
+        content=content,
+        extractor=extractor,
+        model=model,
+        entity_for=entity_for,
+        keep=keep,
+    )
     saved = await mention_repo.add_mentions_returning(mentions)
 
     relation_count = 0
@@ -460,6 +505,36 @@ async def persist_file_entities(
         )
         relation_count = await relation_repo.add_batch(rel_rows)
     return len(saved), relation_count
+
+
+async def _write_batched_mentions(
+    session: "AsyncSession",
+    mention_repo: PostgresMentionRepository,
+    *,
+    batched: dict[str, list[MentionCreate]],
+    failed: dict[str, str | BaseException],
+    processed: set[str],
+) -> int:
+    """Insert a batch's mentions at once (caller commits); if that fails, file by file, recording failures.
+
+    Returns mentions written. A file whose insert fails alone is added to `failed` (by enrichment id) and its
+    text leaves `processed`, so another copy of it is still read.
+    """
+    try:
+        return await mention_repo.add_mentions_batch([m for ms in batched.values() for m in ms], commit=False)
+    except Exception as e:  # noqa: BLE001 -- retried per file below, so one bad text fails alone
+        logger.warning(f"Batched mention insert failed, writing file by file: {e}")
+        await session.rollback()
+    written = 0
+    for enrichment_id, mentions in batched.items():
+        try:
+            written += await mention_repo.add_mentions_batch(mentions)
+        except Exception as e:
+            logger.error(f"Writing mentions failed for enrichment {enrichment_id}: {e}")
+            await session.rollback()
+            failed[enrichment_id] = e
+            processed.discard(mentions[0].mentioned_id)
+    return written
 
 
 async def queue_entity_extraction_enrichments(
@@ -484,7 +559,7 @@ async def extract_entities_workflow(
     dataset_id: str,
     *,
     extractor: str = "llm",
-    batch_size: int = 25,
+    batch_size: int | None = None,
     model: str | None = None,
     gliner_model_dir: str | None = None,
     nerd_model_dir: str | None = None,
@@ -508,6 +583,7 @@ async def extract_entities_workflow(
     Postgres regular expression) limits a rescan to the texts it matches, e.g. only texts a
     model fix changes.
     """
+    batch_size = batch_size or (NERD_BATCH_SIZE if extractor == "nerd" else DEFAULT_BATCH_SIZE)
     engine = _build_extractor(
         extractor,
         model=model,
@@ -587,6 +663,8 @@ async def extract_entities_workflow(
                     logger.warning(f"Batched nerd pass failed, falling back to per-file: {e}")
 
             completed, failed = [], {}
+            # file enrichment id -> its mentions, written in one insert with the batch's completion
+            batched: dict[str, list[MentionCreate]] = {}
             for item in batch:
                 file_id = item.resource["id"]
                 try:
@@ -615,6 +693,18 @@ async def extract_entities_workflow(
                     spans, relations = precomputed.get(extracted.id) or await engine.extract(
                         _masked(extracted, selector_spans=selector_spans)
                     )
+                    if not rescan and not (persist_relations and relations):
+                        batched[item.enrichment.id] = file_mentions(
+                            spans=spans,
+                            dataset_ids=extracted.dataset_ids,
+                            extracted_id=extracted.id,
+                            content=content,
+                            extractor=engine.name,
+                            model=engine.model_label,
+                            keep=both(keep, outside_spans(quoted_copies.covered(extracted))),
+                        )
+                        processed.add(extracted.id)
+                        continue
                     written_mentions, written_relations = await persist_file_entities(
                         spans=spans,
                         relations=relations,
@@ -639,6 +729,12 @@ async def extract_entities_workflow(
                     await session.rollback()
                     failed[item.enrichment.id] = e
 
+            if batched:
+                written = await _write_batched_mentions(
+                    session, mention_repo, batched=batched, failed=failed, processed=processed
+                )
+                mention_count += written
+                completed += [enrichment_id for enrichment_id in batched if enrichment_id not in failed]
             if completed:
                 await enrichment_repo.mark_completed_batch(completed)
             await enrichment_repo.mark_failed(failed)

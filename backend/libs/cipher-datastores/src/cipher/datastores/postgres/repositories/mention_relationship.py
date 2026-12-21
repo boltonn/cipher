@@ -124,8 +124,11 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
         )
         return [MentionRelationship.model_validate(r) for r in rows]
 
-    async def promote_to_candidates(self, dataset_id: str) -> int:
+    async def promote_to_candidates(self, dataset_id: str | None = None, *, entity_ids: list[str] | None = None) -> int:
         """Emit a `RelationshipCandidate` for every mention relation whose endpoints both resolved.
+
+        `entity_ids` limits it to relations touching those entities, in every dataset they are in: run
+        right after an analyst settles a name, so a link waiting on that name shows as a suggestion at once.
 
         Reads mention relations where both the src and dst mention now carry an
         `entity_id`, validates the endpoint entity types against the ontology
@@ -147,6 +150,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                     MentionRelationshipTable.src_mention_id,
                     MentionRelationshipTable.attributes,
                     MentionRelationshipTable.extractor,
+                    MentionRelationshipTable.dataset_ids,
                     src.entity_id,
                     dst.entity_id,
                     src_entity.entity_type,
@@ -157,20 +161,24 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 .join(src_entity, src_entity.id == src.entity_id)
                 .join(dst_entity, dst_entity.id == dst.entity_id)
                 .where(
-                    MentionRelationshipTable.dataset_ids.contains([dataset_id]),
                     MentionRelationshipTable.date_reviewed.is_(None),
+                    *([MentionRelationshipTable.dataset_ids.contains([dataset_id])] if dataset_id else []),
+                    *([or_(src.entity_id.in_(entity_ids), dst.entity_id.in_(entity_ids))] if entity_ids else []),
                 )
             )
         ).all()
 
+        if entity_ids is not None and not entity_ids:
+            return 0
         candidates: list[RelationshipCandidateCreate] = []
-        seen: set[tuple[str, str, str]] = set()
+        seen: set[tuple[str, str, str, str]] = set()
         for (
             rel_type,
             confidence,
             evidence_mention_id,
             attributes,
             extractor,
+            relation_datasets,
             src_eid,
             dst_eid,
             src_type,
@@ -184,22 +192,23 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 continue
             a_eid, b_eid = ordered
 
-            key = (a_eid, b_eid, rel_type)
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(
-                RelationshipCandidateCreate(
-                    dataset_id=dataset_id,
-                    src_entity_id=a_eid,
-                    dst_entity_id=b_eid,
-                    relationship_type=rel_type,
-                    confidence=float(confidence),
-                    method=_EXTRACTOR_METHOD.get(extractor, RelationshipCandidateMethod.LLM),
-                    evidence_mention_id=evidence_mention_id,
-                    attributes=attributes or {},
+            for candidate_dataset in [dataset_id] if dataset_id else relation_datasets:
+                key = (candidate_dataset, a_eid, b_eid, rel_type)
+                if key in seen:
+                    continue
+                seen.add(key)
+                candidates.append(
+                    RelationshipCandidateCreate(
+                        dataset_id=candidate_dataset,
+                        src_entity_id=a_eid,
+                        dst_entity_id=b_eid,
+                        relationship_type=rel_type,
+                        confidence=float(confidence),
+                        method=_EXTRACTOR_METHOD.get(extractor, RelationshipCandidateMethod.LLM),
+                        evidence_mention_id=evidence_mention_id,
+                        attributes=attributes or {},
+                    )
                 )
-            )
 
         if not candidates:
             return 0

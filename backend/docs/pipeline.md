@@ -48,11 +48,19 @@ archive_extraction ─┬─▶ text_extraction ─┬─▶ ocr (PDF pages)
                     │                    ├─▶ text_embedding
                     │                    ├─▶ selector_extraction ─┐
                     │                    ├─▶ entity_extraction ───┴─▶ relationship_extraction
-                    │                    └─▶ signature_extraction
+                    │                    ├─▶ signature_extraction
+                    │                    └─▶ image_extraction ┄┄▶ image_embedding, face_detection, plate_detection
                     ├─▶ image_embedding, exif_location, contact_extraction, table_extraction
+                    ├─▶ plate_detection
                     └─▶ face_detection ──▶ face_matching, face_clustering
 ```
 
+`┄┄▶` is **runs after** (`ENRICHMENT_RUNS_AFTER`): when both are planned the right side waits, but
+choosing it never adds the left side (`GET /enrichments/config` returns it as `runsAfter`).
+
+- `image_extraction` creates the images inside documents. Image search, faces and plates run after it when
+  it is planned too, so they cover those images, but don't require it. It waits for `text_extraction` only because that saves
+  the documents emails attach (it reads no text, so a text correction never redoes it: `FILE_PRODUCERS`).
 - `archive_extraction` comes first because it creates the files inside archives; `extract-text` runs it
   for you and loops emails ↔ archives until nothing new turns up (a zip can hold an email that attaches
   another zip).

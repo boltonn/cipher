@@ -105,7 +105,18 @@ class ChunkRetrievalRepository(ABC):
 
     @abstractmethod
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete the text chunks of every text the dataset holds, shared ones too (summaries survive); how many."""
+        """Delete the text chunks of the texts only this dataset holds (summaries survive); how many.
+
+        A text another dataset also holds keeps its chunks (and is not embedded again).
+        """
+
+    @abstractmethod
+    async def delete_text_chunks(self) -> int:
+        """Delete every text chunk in every dataset (summaries survive), e.g. for a new embedding model; how many."""
+
+    @abstractmethod
+    async def detach_dataset(self, dataset_id: str) -> int:
+        """Take a dataset off every chunk (summaries included), deleting the ones no other dataset holds; how many went."""
 
     @abstractmethod
     async def ensure_schema(self) -> None:

@@ -12,9 +12,9 @@ import { AmbiguousHint } from "./ambiguous-hint";
 import { EntityPicker, type PinnedEntity } from "./entity-picker";
 import {
   HIDEABLE_SOURCE_TAGS,
-  type MentionSource,
+  type MentionSourceGroup,
   MentionSourceFilter,
-  sourceExtractors,
+  groupSources,
 } from "./mention-source-filter";
 import { MentionThreshold } from "./mention-threshold";
 import { Switch } from "@/components/ui/switch";
@@ -79,7 +79,7 @@ const RESOLVE_MIN_MENTIONS = 3;
 /** The Resolve queue's filters; the page keeps them so the tab's count follows them. */
 export interface ResolveFilters {
   sortBy: ResolveSort;
-  source: MentionSource;
+  source: MentionSourceGroup;
   list: QueueList;
   /** only names the resolver suggests an entity for */
   suggestedOnly: boolean;
@@ -112,7 +112,7 @@ export function resolveQueueParams(filters: ResolveFilters, { focused }: { focus
     hasResolution: filters.suggestedOnly || undefined,
     ambiguous: filters.list === "ambiguous" || undefined,
     minMentions: !focused && filters.minMentions > 1 ? filters.minMentions : undefined,
-    extractors: sourceExtractors(filters.source),
+    sources: groupSources(filters.source),
   };
 }
 

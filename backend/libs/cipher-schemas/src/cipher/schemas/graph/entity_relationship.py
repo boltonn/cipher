@@ -39,6 +39,7 @@ class RelationshipCandidateMethod(StrEnum):
     ADDRESS_BLOCK = "address_block"  # an address printed right under the name (a letter, an envelope)
     SHARED_CONTACTS = "shared_contacts"  # an unowned address talks to the same people as one person's addresses
     ADDRESSED_TO = "addressed_to"  # mail addressed to a person lists the phone next to their name
+    NAME_PREFIX = "name_prefix"  # an organization's name starts with another's (Rowan Athletics -> Rowan University)
 
 
 class EntityRelationshipBase(BaseModel):

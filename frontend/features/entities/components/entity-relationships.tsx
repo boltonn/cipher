@@ -50,7 +50,17 @@ const DIRECTIONS: { value: TraversalDirection; label: string }[] = [
  * edge strength (message count) / recency / name, filterable by direction and
  * relationship type, paged with "load more".
  */
-export function EntityRelationships({ entityId }: { entityId: string }) {
+/**
+ * An entity's relationships, sortable and filterable. `excludeSelectors` leaves out its selectors
+ * (has_selector links) on pages that list them in a Selectors section of their own.
+ */
+export function EntityRelationships({
+  entityId,
+  excludeSelectors = false,
+}: {
+  entityId: string;
+  excludeSelectors?: boolean;
+}) {
   const [sort, setSort] = useState<RelatedEntitySort>("weight");
   const [direction, setDirection] = useState<TraversalDirection>("both");
   const [relType, setRelType] = useState<RelationshipType | "all">("all");
@@ -59,6 +69,7 @@ export function EntityRelationships({ entityId }: { entityId: string }) {
     sort,
     direction,
     relationshipType: relType === "all" ? undefined : relType,
+    excludeEntityType: excludeSelectors ? "selector" : undefined,
   });
 
   const rows = data?.pages.flatMap((p) => p.data) ?? [];

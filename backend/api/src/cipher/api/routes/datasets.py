@@ -557,15 +557,15 @@ async def delete_dataset(
     Most child records (files, extracted text, images, faces) cascade via
     FK when the dataset row goes. Enrichment and comment rows don't -- both
     reference their parent polymorphically (no real FK, since either can
-    point at files, messages, faces, persons, etc.) -- and Elasticsearch
-    chunks live in a separate datastore entirely. All three are purged
-    explicitly here first so nothing is left orphaned.
+    point at files, messages, faces, persons, etc.) -- so they are purged
+    here first. Search chunks are detached, not deleted: a text another
+    dataset also holds keeps its chunks.
     """
     deleted_enrichments = await enrichment_datastore.delete_by_dataset_files(dataset_id=id)
     deleted_comments = await comment_datastore.delete_by_commentable(
         commentable_type=CommentableType.DATASET, commentable_id=id
     )
-    deleted_chunks = await text_chunk_datastore.delete_by_dataset_id(dataset_id=id)
+    deleted_chunks = await text_chunk_datastore.detach_dataset(dataset_id=id)
     logger.info(
         f"Purged {deleted_enrichments} enrichments, {deleted_comments} comments, "
         f"{deleted_chunks} search chunks for dataset {id} before delete"

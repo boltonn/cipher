@@ -56,10 +56,13 @@ almost no precision and steadily costs recall, so leave it at 0.5.
 ## Gold texts
 
 `labeling-guide.md` defines every label and its boundaries (addresses especially); it is both the
-reviewer's guide and the local LLM labeller's instructions. `scripts/gold.py select` picks texts
-from a dataset by shape (newsletter footers, reply chains, tables, other) into a checklist of app
-links; review each in the app, tick it, then `gold.py export` writes `~/data/ner/gold/gold.jsonl`
-(real data -- never in the repo) and `gold.py score` reports exact/overlap P/R/F1 per label for nerd
+reviewer's guide and the local LLM labeller's instructions. `scripts/gold.py select` picks emails
+from a dataset by Gmail category (`SHARES`: 60% personal, 25% receipts / updates, 15% promotions /
+social; spam and uncategorised mail left out), always keeping texts an analyst already corrected or
+checked, and copies their files into a folder, loaded as a sample dataset (`nerd-gold`; its texts and mentions are shared with the source
+dataset, and `corpus.py` never trains on them). Review each text in the app's text view and press
+"Mark mentions checked" (`extracted_text.date_mentions_checked`); `gold.py export --dataset nerd-gold`
+writes the checked texts to `~/data/ner/gold/gold.jsonl` (real data -- never in the repo) and `gold.py score` reports exact/overlap P/R/F1 per label for nerd
 run as the pipeline runs it, or for another labeller's spans (`--predictions`).
 
 `address-formats.md` records how addresses are really written in each target country (orders, terms,

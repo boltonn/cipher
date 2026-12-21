@@ -19,6 +19,7 @@ from cipher.api.routes import (
     comments,
     datasets,
     emails,
+    emblems,
     enrichments,
     entities,
     events,
@@ -124,6 +125,7 @@ api.include_router(users.router, dependencies=SCOPED)
 api.include_router(admin.router, dependencies=SCOPED)
 api.include_router(tags.router, dependencies=SCOPED)
 api.include_router(faces.router, dependencies=SCOPED)
+api.include_router(emblems.router, dependencies=SCOPED)
 api.include_router(persons.router, dependencies=SCOPED)
 api.include_router(entities.router, dependencies=SCOPED)
 api.include_router(organizations.router, dependencies=SCOPED)

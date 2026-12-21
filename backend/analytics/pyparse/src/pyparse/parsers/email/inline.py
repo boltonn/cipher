@@ -10,8 +10,24 @@ from urllib.parse import unquote
 _CID_RE = re.compile(r"""cid:([^"'\s>)]+)""", re.IGNORECASE)
 MAX_EMBEDDED_BYTES = 2_000_000
 
+_IMAGE_SIGNATURES = {
+    b"\xff\xd8\xff": "image/jpeg",
+    b"\x89PNG\r\n\x1a\n": "image/png",
+    b"GIF8": "image/gif",
+    b"BM": "image/bmp",
+}
+
 type ContentIdParts = dict[str, tuple[str, bytes]]
 """Parts with a Content-ID, keyed by ``content_id_key``: (MIME type, bytes)."""
+
+
+def data_uri_mime_type(*, declared: str, data: bytes) -> str:
+    """The declared type, or the type the bytes show when a sender wrote a wildcard or non-image one (``image/*``)."""
+    if declared.startswith("image/") and "*" not in declared:
+        return declared
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return next((mime for magic, mime in _IMAGE_SIGNATURES.items() if data.startswith(magic)), declared)
 
 
 def content_id_key(raw: str | None) -> str | None:
@@ -45,7 +61,7 @@ def resolve_inline_images(
         mime_type, data = found
         if not embed or len(data) > MAX_EMBEDDED_BYTES:
             return match.group(0)
-        return f"data:{mime_type};base64,{base64.b64encode(data).decode()}"
+        return f"data:{data_uri_mime_type(declared=mime_type, data=data)};base64,{base64.b64encode(data).decode()}"
 
     resolved = _CID_RE.sub(swap, html)
     return (resolved if embed else html), shown

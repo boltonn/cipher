@@ -5,6 +5,7 @@ import { humanize } from "@/lib/utils";
 export const ENRICHMENT_TYPES = [
   "archiveExtraction",
   "textExtraction",
+  "imageExtraction",
   "ocr",
   "textEmbedding",
   "imageEmbedding",
@@ -13,6 +14,8 @@ export const ENRICHMENT_TYPES = [
   "faceMatching",
   "faceClustering",
   "plateDetection",
+  "emblemDetection",
+  "emblemMatching",
   "contactExtraction",
   "selectorExtraction",
   "entityExtraction",
@@ -93,12 +96,12 @@ const minImageSide = (owner?: EnrichmentType): AnalyticParamDef => ({
 const llmConcurrency: AnalyticParamDef = {
   key: "concurrency",
   label: "LLM concurrency",
-  info: "How many files are sent to the LLM at the same time. Higher is faster if the model server has room; 8 suits the local model.",
+  info: "How many files are sent to the LLM at the same time. Higher is faster if the model server has room; the local model runs 16 at once, so 16 keeps it busy.",
   kind: "number",
   min: 1,
   max: 64,
   step: 1,
-  defaultValue: 8,
+  defaultValue: 16,
 };
 
 /** Single filetypes in or out on top of the groups (`--filetype` / `--exclude-filetype`); names as the filetyper gives them. */
@@ -376,6 +379,14 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     ],
   },
   {
+    type: "imageExtraction",
+    label: "Images in documents",
+    description:
+      "Save the images inside PDF, Word, PowerPoint, Excel and OpenDocument files (old .doc, .ppt and .xls too) as files found in them. Image search, faces and plates run after it when chosen together. Full-page scans, images under 32 px and one-colour images are left out.",
+    dependsOn: ["textExtraction"],
+    params: [],
+  },
+  {
     type: "imageEmbedding",
     label: "Image embedding",
     description: "CLIP embeddings for image search and clustering.",
@@ -444,6 +455,61 @@ export const ANALYTICS: readonly AnalyticDef[] = [
       "Read license plates on vehicles in photos. Confident reads become plate selectors; the rest are suggestions for review.",
     dependsOn: ["archiveExtraction"],
     params: [minImageSide("plateDetection")],
+  },
+  {
+    type: "emblemDetection",
+    label: "Emblems",
+    description:
+      "Find logos, crests, seals, patches and flags among the images, mostly ones saved from inside documents, and read any name written in them.",
+    dependsOn: ["imageEmbedding"],
+    params: [
+      {
+        key: "threshold",
+        label: "Emblem score",
+        kind: "number",
+        min: 0,
+        max: 1,
+        step: 0.01,
+        defaultValue: 0.5,
+        info: "How sure the image model must be (0-1) that an image is an emblem. Lower finds more, with more false finds.",
+      },
+      {
+        key: "ocr",
+        label: "Read names in emblems",
+        kind: "boolean",
+        defaultValue: true,
+        info: "Read the text in each emblem (its wordmark) so an organization with that name can be proposed as its owner.",
+      },
+    ],
+  },
+  {
+    type: "emblemMatching",
+    label: "Emblem owners",
+    description:
+      "Propose an owner (an organization or club) for each emblem, by the name read in it or by looking like emblems already assigned. Proposals wait for review; nothing is assigned automatically.",
+    dependsOn: ["emblemDetection"],
+    params: [
+      {
+        key: "minSimilarity",
+        label: "Min similarity",
+        kind: "number",
+        min: 0,
+        max: 1,
+        step: 0.01,
+        defaultValue: 0.9,
+        info: "How alike (0-1) an emblem must look to an owner's assigned emblems to propose that owner.",
+      },
+      {
+        key: "maxHashDistance",
+        label: "Look-alike distance",
+        kind: "number",
+        min: 0,
+        max: 16,
+        step: 1,
+        defaultValue: 4,
+        info: "How many of 64 picture-fingerprint bits two emblems may differ by and still count as the same mark. 0 = identical copies only.",
+      },
+    ],
   },
   {
     type: "faceClustering",
@@ -571,6 +637,13 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         defaultValue: false,
       },
       {
+        key: "travelOnly",
+        label: "Travel only",
+        kind: "boolean",
+        info: "With email text on, look only for trips and stays (flights, trains, car rentals, hotels). For mail full of meetings, where reading every likely event takes days: on a random sample of Enron the pre-filter passed 5.5% of emails instead of 73%. Files read are labelled travel, not event.",
+        defaultValue: false,
+      },
+      {
         key: "gate",
         label: "Pre-filter with GLiNER",
         kind: "boolean",
@@ -584,8 +657,9 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         min: 0,
         max: 1,
         step: 0.01,
-        info: "GLiNER scores each email 0-1 for 'a booking, itinerary or plan to meet' and for 'a membership', and keeps the higher. Emails at or above this go to the LLM. A small sample below it (5%) is read anyway to measure what the filter misses.",
-        defaultValue: 0.4,
+        info: "GLiNER scores each email 0-1 for 'a booking, itinerary or plan to meet' and for 'a membership', and keeps the higher (travel only: for 'a travel booking, itinerary or arrangements'). Emails at or above this go to the LLM. A small sample below it (5%) is read anyway to measure what the filter misses. Blank uses the default (0.4, travel only 0.5).",
+        defaultValue: "",
+        optional: true,
       },
       llmConcurrency,
     ],
@@ -741,6 +815,7 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     archives: z.boolean(),
     inlineImages: z.boolean(),
   }),
+  imageExtraction: noParams,
   ocr: z.object({
     engine: z.enum(["jina", "indra"]),
     clipThreshold: z.number().min(0).max(1),
@@ -768,6 +843,11 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     perFaceLimit: z.number().int().min(1),
     verifiedOnly: z.boolean(),
   }),
+  emblemDetection: z.object({ threshold: z.number().min(0).max(1), read: z.boolean() }),
+  emblemMatching: z.object({
+    minSimilarity: z.number().min(0).max(1),
+    maxHashDistance: z.number().int().min(0).max(16),
+  }),
   faceClustering: z.object({
     similarity: z.number().min(0).max(1),
     minImages: z.number().int().min(1).max(1000),
@@ -787,8 +867,9 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
   eventExtraction: z.object({
     llm: z.boolean(),
     docs: z.boolean(),
+    travelOnly: z.boolean(),
     gate: z.boolean(),
-    gateThreshold: z.number().min(0).max(1),
+    gateThreshold: z.number().min(0).max(1).optional(),
     concurrency: concurrencySchema,
   }),
   signatureExtraction: z.object({
@@ -860,10 +941,14 @@ export interface EnrichmentWorkload {
   note: string | null;
 }
 
-/** Mirrors backend `EnrichmentConfig`; `dependencies` maps a type to its direct hard prerequisites. */
+/**
+ * Mirrors backend `EnrichmentConfig`; `dependencies` maps a type to its direct hard prerequisites,
+ * `runsAfter` to steps it waits for only when both are chosen (never added for it).
+ */
 export interface EnrichmentConfig {
   pipelineOrder: string[];
   dependencies: Record<string, string[]>;
+  runsAfter: Record<string, string[]>;
   runnable: string[];
 }
 

@@ -84,6 +84,11 @@ export const filesService = {
     });
     return data;
   },
+  /** Mark (or unmark) every mention in the file's text as right -- every copy shares the text. */
+  setMentionsChecked: async (id: string, isChecked: boolean): Promise<void> => {
+    await apiClient.put(`/files/${id}/text/mentions-checked`, { isChecked });
+  },
+
   /** Replace an OCR'd text on every copy of the file; `dryRun` only reports what would change. */
   correctText: async (id: string, body: TextCorrectionRequest): Promise<TextCorrectionSummary> => {
     const { data } = await apiClient.put<TextCorrectionSummary>(`/files/${id}/text`, body);
@@ -199,6 +204,15 @@ export function useFileText(fileId: string | undefined) {
     enabled: !!fileId,
     staleTime: 60_000,
     retry: false,
+  });
+}
+
+/** Mark a file's text as having checked mentions (gold / retraining data); refreshes the text's state. */
+export function useSetMentionsChecked(fileId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (isChecked: boolean) => filesService.setMentionsChecked(fileId, isChecked),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["files"] }),
   });
 }
 

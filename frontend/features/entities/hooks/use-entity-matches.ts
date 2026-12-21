@@ -78,6 +78,15 @@ export function useEntityMergeCandidates(entityId: string | undefined) {
   });
 }
 
+/** Auto-created entities that may duplicate this one -- the "Possible duplicates" list on a canonical entity. */
+export function usePossibleDuplicates(entityId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ["entity-merges", "duplicates-of", entityId],
+    queryFn: () => entitiesService.getPossibleDuplicates(entityId as string),
+    enabled: !!entityId && enabled,
+  });
+}
+
 export function useResolveMatch(onSuccess?: () => void) {
   const invalidate = useMatchInvalidation();
   return useMutation({

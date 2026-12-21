@@ -13,6 +13,7 @@ from sqlalchemy import and_, delete, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories.display_name import best_name, is_name_locked, name_spellings
+from cipher.datastores.postgres.repositories.emblem import PostgresEmblemRepository
 from cipher.datastores.postgres.repositories.entity_name_key import refresh_entity_name_keys
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.comment import CommentTable
@@ -268,6 +269,7 @@ async def fold_entity(
     moved = await repoint_entity_references(session, source_id=source_id, target_id=target_id)
     if person_values is not None:
         moved |= await _move_faces(session, source_id=source_id, target_id=target_id)
+    moved["emblems"] = await PostgresEmblemRepository(session).repoint(source_id=source_id, target_id=target_id)
     await session.execute(delete(EntityTable).where(EntityTable.id == source_id))
 
     if is_name_locked(target) or target.entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION):

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from pydantic import Field, computed_field, field_validator
+from pydantic import Field, computed_field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 
@@ -72,12 +72,6 @@ class UriResponse(BaseModel):
 
     uri: str = Field(description="The URI of the resource")
     mime_type: str = Field(description="The MIME type of the resource")
-
-    @field_validator("uri")
-    @classmethod
-    def validate_uri(cls, v: str) -> str:
-        """Validate that the URI is not empty."""
-        return v.replace("file://", "") if v else v
 
 
 class PhoneNumberType(StrEnum):

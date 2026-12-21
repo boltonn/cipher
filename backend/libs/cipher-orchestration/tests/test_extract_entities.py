@@ -201,3 +201,59 @@ def test_address_stops_at_contact_lines():
     surface = "4820 Walnut Street\n\nPittsburgh, PA 15213\n\nTel: 412.555.0163"
     assert surface[: address_length(surface)] == "4820 Walnut Street\n\nPittsburgh, PA 15213"
     assert address_length("Unter den Linden 77\n10117 Berlin") == len("Unter den Linden 77\n10117 Berlin")
+
+
+def test_nerd_batch_is_split_by_characters():
+    """A batch of long texts goes to the model in groups under the character budget, results in order."""
+    import asyncio
+
+    from cipher.orchestration.extract_entities import _NerdExtractor
+
+    groups: list[list[str]] = []
+
+    class FakeNer:
+        def infer_batch(self, texts, threshold):
+            groups.append(texts)
+            return [[len(t)] for t in texts]
+
+    extractor = _NerdExtractor.__new__(_NerdExtractor)
+    extractor._ner, extractor._threshold = FakeNer(), 0.5  # ty: ignore[invalid-assignment]
+    texts = ["a" * 60, "b" * 50, "c" * 10, "d" * 200, "e" * 5]
+    results = asyncio.run(extractor.extract_batch(texts, max_chars=100))
+    assert [len(g) for g in groups] == [1, 2, 1, 1]  # 60 | 50+10 | 200 alone | 5
+    assert [spans for spans, _ in results] == [[60], [50], [10], [200], [5]]
+
+
+def test_batched_mentions_fall_back_to_one_file_at_a_time():
+    """When the batch insert fails, each file is written alone and only the bad one fails."""
+    import asyncio
+
+    from cipher.orchestration.extract_entities import _write_batched_mentions
+
+    class Session:
+        rollbacks = 0
+
+        async def rollback(self):
+            Session.rollbacks += 1
+
+    class Repo:
+        async def add_mentions_batch(self, mentions, commit=True):
+            if len(mentions) > 1 or mentions[0].mentioned_id == "bad-text":
+                raise ValueError("insert failed")
+            return len(mentions)
+
+    def mention(text_id):
+        return type("M", (), {"mentioned_id": text_id})()
+
+    failed: dict = {}
+    processed = {"good-text", "bad-text"}
+    written = asyncio.run(
+        _write_batched_mentions(
+            Session(),  # ty: ignore[invalid-argument-type]
+            Repo(),  # ty: ignore[invalid-argument-type]
+            batched={"e1": [mention("good-text")], "e2": [mention("bad-text")]},
+            failed=failed,
+            processed=processed,
+        )
+    )
+    assert written == 1 and list(failed) == ["e2"] and processed == {"good-text"}

@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Sequence
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 
@@ -98,8 +99,10 @@ class PostgresEnrichmentRepository:
         enrichable_type: EnrichableType,
         enrichable_id: str,
         enrichment_types: list[EnrichmentType],
+        *,
+        commit: bool = True,
     ) -> list[Enrichment]:
-        """Queue enrichments for a resource."""
+        """Queue enrichments for a resource; `commit=False` leaves committing to the caller (inside a savepoint)."""
         enrichments = []
 
         for enrichment_type in enrichment_types:
@@ -125,7 +128,8 @@ class PostgresEnrichmentRepository:
             else:
                 enrichments.append(Enrichment.model_validate(existing))
 
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
         return enrichments
 
     async def get_pending_batch(
@@ -332,11 +336,19 @@ class PostgresEnrichmentRepository:
         return affected_rows(result)
 
     async def gated_stage_counts(
-        self, *, dataset_id: str, enrichment_type: EnrichmentType, scored_tag: str, calendar_filetype: str | None = None
+        self,
+        *,
+        dataset_id: str,
+        enrichment_type: EnrichmentType,
+        scored_tags: Sequence[str],
+        calendar_filetype: str | None = None,
     ) -> list[tuple[bool, ProcessingStatus, bool, str | None, int]]:
-        """`(is_calendar_file, status, has_gate_score, skip_reason, count)` for a gated analytic's rows in a dataset."""
+        """`(is_calendar_file, status, has_gate_score, skip_reason, count)` for a gated analytic's rows in a dataset.
+
+        A file counts as scored when it has a score for any of `scored_tags` (one per gate the analytic offers).
+        """
         is_calendar = (FileTable.filetype == calendar_filetype) if calendar_filetype else literal(False)
-        scored = FileTable.tag_scores.has_key(scored_tag)
+        scored = or_(*(FileTable.tag_scores.has_key(tag) for tag in scored_tags))
         reason = case((EnrichmentTable.status == ProcessingStatus.SKIPPED, EnrichmentTable.error_message), else_=None)
         rows = await self.session.execute(
             select(is_calendar, EnrichmentTable.status, scored, reason, func.count())

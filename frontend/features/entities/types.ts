@@ -245,6 +245,22 @@ export interface Ontology {
   /** Edges computed at read time (participantIn) -- never stored or added by hand */
   derivedRelationships: OntologyRelationship[];
   groupKinds: OntologyGroupKind[];
+  entitySources: OntologySource<EntitySource>[];
+  mentionSources: OntologyMentionSource[];
+  relationshipSources: OntologySource<RelationshipSource>[];
+}
+
+/** What found a mention; `isInBodyText` = its evidence is a span in body text (opens as a text search). */
+export interface OntologyMentionSource extends OntologySource<MentionSource> {
+  isInBodyText: boolean;
+}
+
+/** How an entity or edge came to exist, in the UI's words; `isModelOutput` = shown in the annotation color. */
+export interface OntologySource<T extends string> {
+  source: T;
+  label: string;
+  description: string;
+  isModelOutput: boolean;
 }
 
 export type TraversalDirection = "out" | "in" | "both";
@@ -254,6 +270,31 @@ export type MentionedType = "extractedText" | "image" | "structuredField";
 export const MENTION_PROVENANCES = ["text", "emailHeader", "metadata", "image", "pattern"] as const;
 export type MentionProvenance = (typeof MENTION_PROVENANCES)[number];
 export type EntitySource = "extraction" | "manual" | "import" | "faceClustering";
+
+/** What found a mention. Mirrors backend MentionSource (camelCase on the wire). */
+export type MentionSource =
+  | "nerd"
+  | "gliner"
+  | "llm"
+  | "membership"
+  | "alpr"
+  | "selectors"
+  | "emailHeaders"
+  | "signature"
+  | "iddoc"
+  | "contacts"
+  | "tabular"
+  | "ics"
+  | "manual";
+
+/** How a relationship was established. Mirrors backend RelationshipSource. */
+export type RelationshipSource =
+  | "manual"
+  | "extraction"
+  | "selectorInference"
+  | "coMention"
+  | "faceCooccurrence"
+  | "import";
 export type EntityMatchStatus = "pending" | "confirmed" | "rejected";
 
 /** POST /entities/groups: an analyst-made group (a saved community, or people picked on the graph). */
@@ -348,6 +389,8 @@ export interface EntitySummary {
   entityType: EntityType;
   displayName: string | null;
   isVerified: boolean;
+  /** Auto-created by resolution: the only kind a merge can fold away. */
+  isProvisional: boolean;
 }
 
 /** GET /entities/search: a name (`q`) and/or an exact selector value. */
@@ -361,8 +404,6 @@ export interface EntitySearchOptions {
 }
 
 export interface EntitySearchResult extends EntitySummary {
-  /** Auto-created by the resolver, not yet verified or merged. */
-  isProvisional?: boolean;
   matchReason: string;
   score: number;
 }
@@ -495,13 +536,13 @@ export interface SelectorMention {
   sentCount?: number;
   /** Distinct files where this address is a To/Cc/Bcc header (email selectors). */
   receivedCount?: number;
-  /** Where the value was found, by extractor. */
+  /** Where the value was found, by source. */
   sources: SelectorSource[];
 }
 
-/** Where a selector's value was found by one extractor; `fileId` (and `focusOffset`) when it is one file. */
+/** Where a selector's value was found by one source; `fileId` (and `focusOffset`) when it is one file. */
 export interface SelectorSource {
-  extractor: string;
+  source: MentionSource;
   fileCount: number;
   fileId: string | null;
   focusOffset: number | null;
@@ -635,8 +676,8 @@ export interface EntitySearchParameters {
   excludeSourceTags?: string[];
   /** Only entities with at least this many mentions. */
   minMentions?: number;
-  /** Only entities found by any of these extractors (`mention.extractor`). */
-  extractors?: string[];
+  /** Only entities with a mention found by any of these sources. */
+  sources?: MentionSource[];
   country?: string;
   /** Organizations: true = no parent unit within `datasetIds`, false = only units of another. */
   isTopLevel?: boolean;
@@ -660,7 +701,8 @@ export type EntitySortKey =
   | "relevance";
 
 export interface EntityCreatePayload {
-  datasetId: string;
+  /** Every dataset or deck it belongs to (at least one) */
+  datasetIds: string[];
   entityType: EntityType;
   displayName: string;
   tags?: string[];
@@ -861,8 +903,8 @@ export interface EntitySourceFile {
   /** email subject or document title */
   title?: string | null;
   dateContent?: string | null;
-  /** what found the evidence: `nerd`, `selectors`, `email_headers`, `iddoc`, `alpr`, `signature`, ... */
-  extractors: string[];
+  /** what found the evidence */
+  sources: MentionSource[];
   mentionCount: number;
   /** first text offset of the evidence, when any is a span in the file's text */
   focusOffset?: number | null;
@@ -897,7 +939,7 @@ export interface AttributeValue {
   fileCount: number;
   /** Up to 5 files holding it. */
   files: { id: string; path: string }[];
-  extractors: string[];
+  sources: MentionSource[];
 }
 
 /** Every value the data gives one attribute of an entity, most evidence first (`EntityAttributeValues`). */

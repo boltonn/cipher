@@ -39,6 +39,8 @@ interface FaceCardProps {
   onToggleSelect?: (face: FacePublic, range: boolean) => void;
   /** Above-the-fold card (first rows): load eagerly so it isn't a lazy LCP image. */
   isEager?: boolean;
+  /** Show whose face it is; off on that person's own page, where every card would repeat it. */
+  showPersonName?: boolean;
 }
 
 /** Cards in the first rows of a face grid that load eagerly. */
@@ -56,6 +58,7 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
   isSelectionActive,
   onToggleSelect,
   isEager,
+  showPersonName = true,
 }) => {
   const similarityScore = "similarityScore" in face ? face.similarityScore : undefined;
   const isRejected = face.status === "rejected";
@@ -191,7 +194,7 @@ const FaceCardImpl: React.FC<FaceCardProps> = ({
         )}
         {/* Always rendered (nbsp when empty) so every card is the same height and
             the virtualized grid doesn't have to re-measure rows on scroll. */}
-        {personLinkId ? (
+        {!showPersonName ? null : personLinkId ? (
           <Link
             href={`/persons/${personLinkId}`}
             title={isCandidateOnly ? `Suggested match: ${displayName}` : entityLabel(displayName)}

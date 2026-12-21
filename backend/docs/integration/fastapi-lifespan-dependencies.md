@@ -70,7 +70,7 @@ Bugs fixed on the way (port them too):
 - `base/retrieval.py` + Elasticsearch `chunk_retrieval.py`: `delete_by_dataset_id` is on the interface
   and the Elasticsearch store (dataset delete crashed on that backend).
 - `base/entity.py`: `search_by_name` declares `exclude_selectors` (both stores already took it).
-- `routes/organizations.py`: a skipped sub-unit is `SubUnitSkipped(entity_id=...)` (was `organization_id=`, a 500).
+- `routes/organizations.py`: a skipped sub-organization is `SubUnitSkipped(entity_id=...)` (was `organization_id=`, a 500).
 - `routes/files.py` filetype correction: `mime_type` falls back to `application/octet-stream` (column is NOT NULL).
 - `clir/api/deps.py`: `AsyncTextEmbeddingModel.infer(task="retrieval")` by default (was None).
 - `pyxberg/config.py` (new) `extraction_config(*, disable_ocr, ocr, pages)`: sets `disable_ocr` on the built

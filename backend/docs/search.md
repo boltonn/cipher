@@ -60,7 +60,7 @@ per file, a match count, pagination by file.
 | `graph_expand` (seed entity, depth ≤ 3, min weight, relationship types) | AND: the chunk mentions **some** entity in the expansion |
 | correspondence filters (`sent_from`, `sent_to`, `participants`) | AND, matched on the copies' header addresses |
 | `mention_values` | file-level: files with a mention of that value, resolved or not |
-| `has_attachments` (+ `attachment_filetype_groups` / `attachment_filetypes`, any of), `found_in` (any of `top_level`, `email_attachment`, `archive_member`) | AND, on one copy; resolved to a short list of texts first, kept (with attachments, nested files) or dropped (without, top level), so the candidates and totals are exact |
+| `has_attachments` (+ `attachment_filetype_groups` / `attachment_filetypes`, any of), `found_in` (any of `top_level`, `email_attachment`, `email_inline`, `archive_member`, `in_document`; image search too) | AND, on one copy; resolved to a short list of texts first, kept (with attachments, nested files) or dropped (without, top level), so the candidates and totals are exact |
 
 An empty text query with filters is a **browse**: newest first, filtered by the graph.
 
@@ -75,7 +75,7 @@ then dropped. After ranking, the page's texts are checked against their real cop
 
 **Which vector path** (Postgres, `vector_search.py`): the filter's matching chunks are counted first.
 At most `EXACT_SCAN_LIMIT` (20,000) → ranked exactly (recall 1.0); one dataset with
-its own partial HNSW index (`cipher vector-indexes`) → that index; otherwise the shared index with
+its own partial HNSW index (built by `embed-text` / `embed-images`, or `cipher vector-indexes`) → that index; otherwise the shared index with
 iterative scan (`hnsw.iterative_scan`, `max_scan_tuples`). Elasticsearch filters during the graph walk
 and needs none of this. Measured before the change (worst query, recall@50 vs exact): partial index
 0.96, shared index on a broad filter 0.92, Elasticsearch at a 6% scope 0.98.

@@ -40,6 +40,7 @@ from cipher.datastores.postgres.repositories.mention import PostgresMentionRepos
 from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.extract_documents import DEFAULT_CHUNK_SIZE
 from cipher.orchestration.settings import settings
+from cipher.orchestration.vector_indexes import sync_search_vector_indexes
 from cipher.schemas.content.document import DocumentMetadata, DocumentTextChunk
 from cipher.schemas.content.email import EmailMetadata, EmailTextChunk, MessageState
 from cipher.schemas.content.extraction import ExtractedText
@@ -355,6 +356,7 @@ async def _producer(
     chunk_store = _chunk_store(session, ranker=ranker)
     loop = asyncio.get_event_loop()
     in_flight: dict[str, _PendingText] = {}
+    written: set[str] = set()
 
     pending_spans: list[tuple[_PendingText, _Span, int]] = []
 
@@ -377,6 +379,10 @@ async def _producer(
         )
         if not batch:
             break
+        # A written text keeps only its id, so its chunks and text don't stay in memory for the whole run.
+        for text_id in [text_id for text_id, text_ctx in in_flight.items() if text_ctx.flushed]:
+            written.add(text_id)
+            del in_flight[text_id]
 
         await enrichment_repo.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
         await session.commit()
@@ -400,6 +406,9 @@ async def _producer(
                 continue
             if _skip_email_state(extracted, skip_email_states):
                 await finish([item], key="skipped")
+                continue
+            if extracted.id in written:
+                await finish([item], key="files")
                 continue
             if (waiting := in_flight.get(extracted.id)) is not None:
                 # Another copy of this text is being embedded in this run: wait on it, or done if it's written.
@@ -715,6 +724,7 @@ async def embed_text_workflow(
     logger.success(f"Embedded text for {total_count} files into {total_chunks} chunks ({total_failed} failed)")
     if pending_total:
         await chunk_store.ensure_schema()  # rebuild whatever search index is missing (dropped above, or interrupted)
+    await sync_search_vector_indexes(engine, table="chunk", dataset_id=dataset_id)
     summaries = await embed_summary_chunks(session, chunk_store, dataset_id=dataset_id, model=model)
     if summaries:
         logger.success(f"Embedded {summaries} summary chunks")

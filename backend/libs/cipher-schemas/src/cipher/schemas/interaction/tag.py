@@ -12,7 +12,7 @@ from pydantic import Field, field_validator
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas.graph.event import EVENT_FILE_TAG
+from cipher.schemas.graph.event import EVENT_FILE_TAG, TRAVEL_FILE_TAG
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 
 
@@ -213,6 +213,14 @@ BUILT_IN_TAGS: tuple[TagDefinition, ...] = (
         target_type=TagTargetType.CONTENT,
         description="Text about an event someone takes part in (a meeting, trip, booking, gathering).",
         icon="calendar-days",
+        is_built_in=True,
+    ),
+    TagDefinition(
+        name=TRAVEL_FILE_TAG,
+        target_type=TagTargetType.CONTENT,
+        description="Text about a trip or stay someone takes part in (a flight, train, car rental, hotel, "
+        "itinerary). Set by a travel-only event pass.",
+        icon="plane",
         is_built_in=True,
     ),
 )

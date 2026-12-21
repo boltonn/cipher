@@ -41,7 +41,6 @@ from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChun
 from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
 from cipher.datastores.postgres.repositories.enrichment import filetype_scope
 from cipher.datastores.postgres.repositories.search_record import PostgresSearchRecordRepository
-from cipher.datastores.postgres.vector_indexes import sync_vector_indexes
 from cipher.datastores.registry import REPOSITORIES, Backend, Support, method_support, support
 from cipher.orchestration import access
 from cipher.orchestration.benchmark import benchmark_ingest, benchmark_storage
@@ -51,6 +50,12 @@ from cipher.orchestration.detect_language import detect_language_workflow
 from cipher.orchestration.detect_plates import detect_plates_workflow
 from cipher.orchestration.embed_images import embed_images_workflow, get_embedding_stats
 from cipher.orchestration.embed_text import DEFAULT_SKIP_EMAIL_STATES, embed_text_workflow, get_text_embedding_stats
+from cipher.orchestration.emblems import (
+    CLIP_NEGATIVE_TAGS as EMBLEM_NEGATIVE_TAGS,
+    CLIP_TAGS as EMBLEM_TAGS,
+    find_emblems,
+    match_emblems,
+)
 from cipher.orchestration.environments import ensure_stage_env
 from cipher.orchestration.extract_archives import (
     DEFAULT_MAX_DEPTH,
@@ -74,17 +79,18 @@ from cipher.orchestration.extract_events import (
     DEFAULT_GATE_SKIP_CATEGORIES,
     DEFAULT_GATE_SKIP_STATES,
     DEFAULT_GATE_THRESHOLD,
-    EVENT_GATE_LABELS,
+    DEFAULT_TRAVEL_GATE_THRESHOLD,
     TEXT_EVENT_GROUPS_ALL,
     TEXT_EVENT_GROUPS_EMAIL,
-    event_gate_score,
     extract_events_workflow,
     extract_text_events_workflow,
+    gate_scorer,
     gate_text_events_workflow,
     get_event_extraction_stats,
     get_event_gate_report,
 )
 from cipher.orchestration.extract_exif_locations import extract_exif_locations_workflow, get_exif_location_stats
+from cipher.orchestration.extract_images import MISSING_TOOL, extract_images_workflow
 from cipher.orchestration.extract_llm import (
     DEFAULT_CONCURRENCY,
     DEFAULT_MAX_LLM_PASS_FILES,
@@ -121,6 +127,7 @@ from cipher.orchestration.session import (
 )
 from cipher.orchestration.settings import output_store, settings
 from cipher.orchestration.summarize import summarize_workflow
+from cipher.orchestration.vector_indexes import VECTOR_REPOSITORIES, sync_search_vector_indexes
 from cipher.orchestration.worker import Worker
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.content.email import EmailCategory, MessageState
@@ -128,6 +135,7 @@ from cipher.schemas.content.extraction import OcrEngine
 from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN, GraphMetricsKey, GraphProjection
 from cipher.schemas.graph.entity_resolution import EntityResolutionConfig
+from cipher.schemas.graph.event import EVENT_FILE_TAG, TRAVEL_FILE_TAG
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType, FiletypeSelection
 from cipher.schemas.ingestion.estimation import (
@@ -144,7 +152,7 @@ from cipher.schemas.ingestion.estimation import (
 from cipher.schemas.ingestion.file import ArchiveSandbox
 from cipher.schemas.ingestion.run_plan import STAGING_RUN, StepPool
 from cipher.schemas.ingestion.table_mapping import TableMapping
-from cipher.schemas.interaction.llm import LLMProvider
+from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY, LLMProvider
 
 if TYPE_CHECKING:
     from pytabular.detectors import Detector
@@ -958,6 +966,47 @@ def extract_text_cmd(
     asyncio.run(_run())
 
 
+@app.command("extract-images")
+def extract_images_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    output_uri: Annotated[str | None, typer.Option(help=OUTPUT_URI_HELP)] = None,
+):
+    """Store the images embedded in PDF, Office and OpenDocument files (also doc/ppt/xls) as files found in them.
+
+    Each image becomes a file with `parent_id` the document and `path` where it was found
+    (`<document path>/<part, page-N or stream>/<name>`), so the image steps read it. EMF / WMF
+    become PNG; a vector-only one needs LibreOffice (`soffice`), and a document holding one fails
+    naming it until it's installed (then `retry-failed image_extraction`). Run after extract-text, before
+    embed-images / detect-faces; a re-run adds only what is new.
+    """
+    ensure_stage_env("image-extraction")
+
+    async def _run():
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            async with record_run(
+                enrichment_type=EnrichmentType.IMAGE_EXTRACTION,
+                dataset_id=resolved_id,
+                device="na",
+                unit=WorkUnit.FILE,
+            ) as run:
+                counts = await extract_images_workflow(
+                    session, dataset_id=resolved_id, store=output_store(dataset_id=resolved_id, output_uri=output_uri)
+                )
+                run.units = counts["documents"] + counts["copies"]
+            typer.echo(json.dumps(dict(counts), indent=2))
+            if counts["missing_tool"]:
+                typer.echo(
+                    f"ERROR: {counts['missing_tool']:,} document(s) not read: {MISSING_TOOL}LibreOffice (`soffice`). "
+                    "Install it, then `cipher retry-failed image_extraction` and run extract-images again.",
+                    err=True,
+                )
+                raise typer.Exit(1)
+
+    asyncio.run(_run())
+
+
 @app.command("ocr")
 def ocr_cmd(
     dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
@@ -1438,6 +1487,99 @@ def match_faces_cmd(
     asyncio.run(_run())
 
 
+@app.command("find-emblems")
+def find_emblems_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID")] = None,
+    clip_model_dir: Annotated[
+        Path | None, typer.Option(help="CLIP model dir for scoring image embeddings (needs embed-images)")
+    ] = settings.image_embedding_model_dir,
+    threshold: Annotated[float, typer.Option(help="CLIP score that makes an image an emblem candidate")] = 0.5,
+    read: Annotated[
+        bool,
+        typer.Option(
+            help="Have the local vision model find the marks in each candidate, read them and name their owners"
+        ),
+    ] = True,
+):
+    """Find logos, crests and seals among the dataset's images and read their text.
+
+    Scores every embedded image with zero-shot CLIP prompts (kept as `tag_scores["emblem"]`), keeps those
+    that clear --threshold, are at least 32 px on the short side, no more than 6:1 and have more than two
+    colours; an analyst's `emblem` label overrides. The local vision model (the `llm` server) then finds the
+    marks in each candidate (box, words, the organization it names): a logo file is one emblem, a page,
+    screenshot or photo one cropped emblem per mark; a candidate with none is stored rejected (undoable). Images already checked are skipped. Run after `embed-images` (and `extract-images` for logos in
+    documents), then `match-emblems`.
+    """
+    clip_model_dir = _required(clip_model_dir, option="--clip-model-dir", env="IMAGE_EMBEDDING_MODEL_DIR")
+    ensure_stage_env("emblems")
+    from setfitcv.model import CLIP
+
+    from cipher.orchestration.ocr import ClipTagFilter  # noqa: PLC0415
+
+    clip = CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False)
+    clip_filter = ClipTagFilter.from_model(
+        model=clip,
+        model_name=f"clip:{Path(clip_model_dir).name}",
+        tags=list(EMBLEM_TAGS),
+        negative_tags=list(EMBLEM_NEGATIVE_TAGS),
+        threshold=threshold,
+    )
+
+    async def _run():
+        from pyprompt import PromptRunner, Settings
+
+        reader = PromptRunner(Settings()) if read else None
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            async with record_run(
+                enrichment_type=EnrichmentType.EMBLEM_DETECTION,
+                dataset_id=resolved_id,
+                unit=WorkUnit.IMAGE,
+                params={"threshold": threshold, "read": read},
+            ) as run:
+                counts = await find_emblems(
+                    session, dataset_id=resolved_id, clip_filter=clip_filter, clip=clip, reader=reader
+                )
+                run.units = counts["candidates"]
+        typer.echo(json.dumps(counts, indent=2))
+
+    asyncio.run(_run())
+
+
+@app.command("match-emblems")
+def match_emblems_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID")] = None,
+    min_similarity: Annotated[float, typer.Option(help="Min similarity to an owner's emblems to propose it")] = 0.9,
+    max_hash_distance: Annotated[int, typer.Option(help="Perceptual-hash bits within which a look-alike counts")] = 4,
+):
+    """Propose owners (organizations and club groups) for the dataset's unassigned emblems.
+
+    By name (an owner's whole name read in the emblem) and by appearance (similar to an owner's reference
+    emblems) as pending proposals to review. Only look-alikes of an analyst's decision are decided here: within
+    --max-hash-distance of one owner's reference emblem it is assigned, of a rejected emblem it is rejected.
+    Idempotent; run after `find-emblems` (and `extract-entities`), and again once analysts assign emblems.
+    """
+
+    async def _run():
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            async with record_run(
+                enrichment_type=EnrichmentType.EMBLEM_MATCHING,
+                dataset_id=resolved_id,
+                unit=WorkUnit.IMAGE,
+                params={"min_similarity": min_similarity, "max_hash_distance": max_hash_distance},
+            ) as run:
+                counts = await match_emblems(
+                    session, dataset_id=resolved_id, min_similarity=min_similarity, max_hash_distance=max_hash_distance
+                )
+                run.units = counts["unassigned"]
+        typer.echo(json.dumps(counts, indent=2))
+
+    asyncio.run(_run())
+
+
 @app.command("reject-similar-faces")
 def reject_similar_faces_cmd(
     similarity: Annotated[
@@ -1485,7 +1627,10 @@ def cluster_faces_cmd(
         bool, typer.Option(help="Undo: drop unverified face_clustering persons and unlink their faces")
     ] = False,
     reset_verified: Annotated[
-        bool, typer.Option(help="With --reset, also drop face_clustering persons an analyst verified")
+        bool,
+        typer.Option(
+            help="With --reset, also drop face_clustering persons an analyst verified (never one merged with a named person)"
+        ),
     ] = False,
 ):
     """Cluster unassigned faces into unnamed persons (source = face_clustering).
@@ -1546,9 +1691,17 @@ def extract_events_cmd(
     gate: Annotated[
         bool, typer.Option(help="Score every text with GLiNER first and send only likely events to the LLM")
     ] = True,
+    travel_only: Annotated[
+        bool,
+        typer.Option(help="LLM pass finds trips and stays only, behind a travel gate (for mail full of meetings)"),
+    ] = False,
     gate_threshold: Annotated[
-        float, typer.Option(help="Gate score a file needs to reach the LLM")
-    ] = DEFAULT_GATE_THRESHOLD,
+        float | None,
+        typer.Option(
+            help=f"Gate score a file needs to reach the LLM (default {DEFAULT_GATE_THRESHOLD}, "
+            f"{DEFAULT_TRAVEL_GATE_THRESHOLD} with --travel-only)"
+        ),
+    ] = None,
     gate_sample_rate: Annotated[
         float, typer.Option(help="Share of gate-rejected files the LLM still reads, to measure what the gate misses")
     ] = DEFAULT_GATE_SAMPLE_RATE,
@@ -1583,6 +1736,9 @@ def extract_events_cmd(
     `event` in `file.tags` / `file.negative_tags`. `--no-gate` reads everything.
     """
     use_gate = gate and (llm or llm_only)
+    if gate_threshold is None:
+        gate_threshold = DEFAULT_TRAVEL_GATE_THRESHOLD if travel_only else DEFAULT_GATE_THRESHOLD
+    gate_tag = TRAVEL_FILE_TAG if travel_only else EVENT_FILE_TAG
     skip_categories = frozenset(gate_skip_category or DEFAULT_GATE_SKIP_CATEGORIES)
     skip_states = frozenset(gate_skip_state or DEFAULT_GATE_SKIP_STATES)
     if use_gate and not gliner_model_dir:
@@ -1604,6 +1760,7 @@ def extract_events_cmd(
                     "llm": llm or llm_only,
                     "docs": docs,
                     "gate": use_gate,
+                    "travel_only": travel_only,
                     "gate_threshold": gate_threshold,
                     "skip_categories": sorted(skip_categories),
                     "skip_states": sorted(skip_states),
@@ -1623,15 +1780,14 @@ def extract_events_cmd(
                         await gate_text_events_workflow(
                             session=session,
                             dataset_id=resolved_id,
-                            score_texts=lambda texts: [
-                                event_gate_score(scores) for scores in gliner.classify(texts, EVENT_GATE_LABELS)
-                            ],
+                            score_texts=gate_scorer(gliner.classify, travel_only=travel_only),
                             threshold=gate_threshold,
                             sample_rate=gate_sample_rate,
                             skip_categories=skip_categories,
                             skip_states=skip_states,
                             filetype_groups=groups,
                             model=f"gliner:{Path(gliner_model_dir).name}",
+                            tag=gate_tag,
                         )
                         gliner.unload()
                     text_count = await extract_text_events_workflow(
@@ -1640,6 +1796,7 @@ def extract_events_cmd(
                         model=model,
                         filetype_groups=groups,
                         concurrency=concurrency,
+                        travel_only=travel_only,
                     )
                     logger.success(f"Extracted events for {text_count} text files (llm)")
                     run.units += text_count
@@ -1650,6 +1807,7 @@ def extract_events_cmd(
                             threshold=gate_threshold,
                             skip_categories=skip_categories,
                             skip_states=skip_states,
+                            tag=gate_tag,
                         )
                         typer.echo(json.dumps(report, indent=2))
 
@@ -1748,8 +1906,11 @@ def extract_entities_cmd(
         typer.Option(help="Inference device (gliner / nerd). Default: GLINER_MODEL_DEVICE / NERD_MODEL_DEVICE"),
     ] = None,
     batch_size: Annotated[
-        int, typer.Option(help="Files per batch; nerd packs a whole batch into shared GPU passes")
-    ] = 25,
+        int | None,
+        typer.Option(
+            help="Files per batch (default 100 nerd, 25 otherwise); nerd packs a batch into shared GPU passes"
+        ),
+    ] = None,
     filetype_group: Annotated[
         list[str] | None,
         typer.Option(
@@ -1957,7 +2118,7 @@ def extract_contact_entities_cmd(
 def extract_signatures_cmd(
     dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
-    concurrency: Annotated[int, typer.Option(help="Concurrent LLM calls")] = 8,
+    concurrency: Annotated[int, typer.Option(help="Concurrent LLM calls")] = DEFAULT_LLM_CONCURRENCY,
     model: Annotated[str | None, typer.Option(help="Override the configured LLM model id")] = None,
     limit: Annotated[int | None, typer.Option(help="Only read this many emails (a trial slice)")] = None,
     include_bulk: Annotated[
@@ -2094,12 +2255,10 @@ def vector_indexes_cmd(
 
     async def _run():
         engine = get_async_engine_from_settings()
-        report = {}
-        for table, repository in (("chunk", "chunk_retrieval"), ("image", "image")):
-            if settings.datastore.backend_for(repository) == Backend.ELASTICSEARCH:
-                report[table] = "skipped: served by Elasticsearch"
-                continue
-            report[table] = await sync_vector_indexes(engine, table=table, dry_run=dry_run)
+        report = {
+            table: await sync_search_vector_indexes(engine, table=table, dry_run=dry_run)
+            for table in VECTOR_REPOSITORIES
+        }
         await engine.dispose()
         typer.echo(json.dumps(report, indent=2))
 
@@ -2173,29 +2332,40 @@ def reset_events_cmd(
 def reset_text_cmd(
     dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    all_datasets: Annotated[
+        bool, typer.Option(help="Every dataset, including texts several datasets share (a model or chunking change)")
+    ] = False,
 ):
     """Delete a dataset's indexed text chunks and reset extraction/embedding to pending.
 
     Use after a chunking/embedding config change (chunk size, model, mapping)
     so `extract-text` and `embed-text` reprocess every file from scratch
     instead of skipping ones already marked complete under the old config.
+    One dataset keeps the chunks of texts another dataset also holds; a change
+    that applies everywhere needs `--all-datasets`.
     """
 
     async def _run():
         cfg = settings.retrieval
         async with get_session_context() as session:
             chunk_store = PostgresChunkRetrievalRepository(session=session, text_ranker=cfg.text_ranker.value)
-            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
-            deleted_chunks = await chunk_store.delete_by_dataset_id(resolved_id)
+            if all_datasets:
+                dataset_ids = list((await session.execute(text("SELECT id FROM dataset"))).scalars())
+                deleted_chunks = await chunk_store.delete_text_chunks()
+            else:
+                dataset_ids = [await _resolve_dataset_id(session, dataset_id, dataset_name)]
+                deleted_chunks = await chunk_store.delete_by_dataset_id(dataset_ids[0])
 
             enrichment_repo = PostgresEnrichmentRepository(session=session)
-            reset_extraction = await enrichment_repo.delete_by_type(resolved_id, EnrichmentType.TEXT_EXTRACTION)
-            # re-extraction overwrites the OCR-merged text, so OCR must run again too
-            reset_extraction += await enrichment_repo.delete_by_type(resolved_id, EnrichmentType.OCR)
-            reset_embedding = await enrichment_repo.delete_by_type(resolved_id, EnrichmentType.TEXT_EMBEDDING)
+            reset_extraction = reset_embedding = 0
+            for resolved_id in dataset_ids:
+                reset_extraction += await enrichment_repo.delete_by_type(resolved_id, EnrichmentType.TEXT_EXTRACTION)
+                # re-extraction overwrites the OCR-merged text, so OCR must run again too
+                reset_extraction += await enrichment_repo.delete_by_type(resolved_id, EnrichmentType.OCR)
+                reset_embedding += await enrichment_repo.delete_by_type(resolved_id, EnrichmentType.TEXT_EMBEDDING)
 
             logger.success(
-                f"Reset dataset {resolved_id}: deleted {deleted_chunks} indexed chunks, "
+                f"Reset {len(dataset_ids)} dataset(s): deleted {deleted_chunks} indexed chunks, "
                 f"{reset_extraction} extraction + {reset_embedding} embedding enrichments cleared -- "
                 "re-run extract-text, ocr, then embed-text to reprocess"
             )
@@ -2701,7 +2871,7 @@ def summarize_cmd(
     exclude_filetype_group: ExcludeFiletypeGroupOption = None,
     filetype: FiletypeOption = None,
     exclude_filetype: ExcludeFiletypeOption = None,
-    concurrency: Annotated[int, typer.Option(help="Concurrent LLM calls")] = 8,
+    concurrency: Annotated[int, typer.Option(help="Concurrent LLM calls")] = DEFAULT_LLM_CONCURRENCY,
     limit: Annotated[int | None, typer.Option(help="Only summarize this many files (a trial slice)")] = None,
     language: Annotated[str, typer.Option(help="Language the summaries are written in")] = "English",
     model: Annotated[str | None, typer.Option(help="Override the configured LLM model id")] = None,

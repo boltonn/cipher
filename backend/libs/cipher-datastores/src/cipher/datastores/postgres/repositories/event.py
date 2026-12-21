@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.event import EventRepository, ranked_options
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+from cipher.datastores.postgres.shared_rows import delete_or_detach, delete_or_detach_dataset
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
 from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.event_participant import EventParticipantTable
@@ -293,15 +294,23 @@ class PostgresEventRepository(EventRepository):
         return bool(await self.delete_events([event_id], user_id=user_id))
 
     async def delete_events(self, event_ids: list[str], *, user_id: str) -> int:
-        """Mark events invalid: delete them (participant/place rows cascade). Returns rows deleted.
+        """Mark events invalid: delete them (participant/place rows cascade). Returns how many went.
+
+        An event another dataset also holds only leaves the caller's datasets, and so does its graph node
+        (`delete_or_detach`).
 
         A source file tagged `event` that is left with no events gets a negative `event`
         label from `user_id` -- the analyst's verdict, newer than the extractor's, wins.
         """
-        deleted = await self.session.execute(
-            delete(EventTable).where(EventTable.id.in_(event_ids)).returning(EventTable.id, EventTable.file_id)
+        file_of = dict(
+            (await self.session.execute(select(EventTable.id, EventTable.file_id).where(EventTable.id.in_(event_ids))))
+            .tuples()
+            .all()
         )
-        rows = deleted.tuples().all()
+        removed = await delete_or_detach(self.session, EventTable, EventTable.id.in_(event_ids))
+        if removed.detached:
+            await delete_or_detach(self.session, EntityTable, EntityTable.event_id.in_(removed.detached))
+        rows = [(event_id, file_of.get(event_id)) for event_id in removed.deleted]
         tag_repo = PostgresTagRepository(self.session)
         await tag_repo.delete_for_targets(
             target_type=TagTargetType.EVENT, target_ids=[event_id for event_id, _ in rows]
@@ -327,24 +336,25 @@ class PostgresEventRepository(EventRepository):
             source=TagSource.user(user_id),
         )
         await self.session.commit()
-        return len(rows)
+        return len(removed.deleted) + len(removed.detached)
 
     async def delete_extracted_by_dataset_id(self, dataset_id: str) -> int:
         """Delete a dataset's extraction-built events, keeping manual, analyst-verified and added-to-graph rows.
 
-        The undo for `extract-events`; participant/place rows cascade.
+        The undo for `extract-events`; participant/place rows cascade. One another dataset also holds
+        just leaves this dataset. Returns how many were deleted.
         """
         in_graph = select(EntityTable.id).where(EntityTable.event_id == EventTable.id).exists()
-        result = await self.session.execute(
-            delete(EventTable).where(
-                EventTable.dataset_ids == [dataset_id],
-                EventTable.extractor.is_distinct_from("manual"),
-                EventTable.is_verified.is_(False),
-                ~in_graph,
-            )
+        removed = await delete_or_detach_dataset(
+            self.session,
+            EventTable,
+            EventTable.extractor.is_distinct_from("manual"),
+            EventTable.is_verified.is_(False),
+            ~in_graph,
+            dataset_id=dataset_id,
         )
         await self.session.commit()
-        return affected_rows(result)
+        return len(removed.deleted)
 
     async def add_participant(self, *, event_id: str, payload: EventParticipantCreate) -> EventParticipant:
         """Attach a person/organisation to an event."""

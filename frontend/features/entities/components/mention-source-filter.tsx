@@ -1,5 +1,6 @@
 "use client";
 
+import type { MentionSource } from "@/features/entities/types";
 import { FilterChoice, type FilterOption, FilterPill } from "@/components/filter-group";
 import { DropdownMenuCheckboxItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { SOURCE_ORIGIN } from "@/features/search/components/source-filter";
@@ -12,8 +13,8 @@ import { Calendar, Contact, FileText, IdCard, Layers, Mail, Megaphone, Signature
  */
 export const HIDEABLE_SOURCE_TAGS = ["promotions", "updates", "social", "forums"];
 
-/** A mention's source: the kind of extractor (`mention.extractor`) that found the name. */
-export type MentionSource =
+/** A group of mention sources the review lists filter by: the kind of evidence that found the name. */
+export type MentionSourceGroup =
   | "any"
   | "text"
   | "emailHeader"
@@ -24,21 +25,21 @@ export type MentionSource =
   | "calendar"
   | "analyst";
 
-const SOURCES: (FilterOption<MentionSource> & { extractors?: string[] })[] = [
+const SOURCE_GROUPS: (FilterOption<MentionSourceGroup> & { sources?: MentionSource[] })[] = [
   { value: "any", label: "Any", Icon: Layers },
-  { value: "text", label: "Text", Icon: FileText, extractors: ["nerd", "llm", "membership"] },
-  { value: "emailHeader", label: "Email headers", Icon: Mail, extractors: ["email_headers"] },
-  { value: "emailSignature", label: "Email signatures", Icon: Signature, extractors: ["signature"] },
-  { value: "identityDocument", label: "Identity documents", Icon: IdCard, extractors: ["iddoc"] },
-  { value: "contact", label: "Contacts", Icon: Contact, extractors: ["contacts"] },
-  { value: "table", label: "Tables", Icon: Table2, extractors: ["tabular"] },
-  { value: "calendar", label: "Calendar files", Icon: Calendar, extractors: ["ics"] },
-  { value: "analyst", label: "Added by an analyst", Icon: UserPen, extractors: ["manual"] },
+  { value: "text", label: "Text", Icon: FileText, sources: ["nerd", "gliner", "llm", "membership"] },
+  { value: "emailHeader", label: "Email headers", Icon: Mail, sources: ["emailHeaders"] },
+  { value: "emailSignature", label: "Email signatures", Icon: Signature, sources: ["signature"] },
+  { value: "identityDocument", label: "Identity documents", Icon: IdCard, sources: ["iddoc"] },
+  { value: "contact", label: "Contacts", Icon: Contact, sources: ["contacts"] },
+  { value: "table", label: "Tables", Icon: Table2, sources: ["tabular"] },
+  { value: "calendar", label: "Calendar files", Icon: Calendar, sources: ["ics"] },
+  { value: "analyst", label: "Added by an analyst", Icon: UserPen, sources: ["manual"] },
 ];
 
-/** The `extractors` request parameter for a choice (none for Any). */
-export function sourceExtractors(value: MentionSource): string[] | undefined {
-  return SOURCES.find((source) => source.value === value)?.extractors;
+/** The `sources` request parameter for a choice (none for Any). */
+export function groupSources(value: MentionSourceGroup): MentionSource[] | undefined {
+  return SOURCE_GROUPS.find((group) => group.value === value)?.sources;
 }
 
 /**
@@ -55,15 +56,15 @@ export function MentionSourceFilter({
   onExcludeSourceTagsChange,
 }: {
   datasetIds: string[];
-  value: MentionSource;
-  onChange: (value: MentionSource) => void;
+  value: MentionSourceGroup;
+  onChange: (value: MentionSourceGroup) => void;
   excludeSourceTags: string[] | undefined;
   onExcludeSourceTagsChange: (excludeSourceTags: string[] | undefined) => void;
 }) {
   const { data: facets } = useSourceFacets(datasetIds);
   const present = HIDEABLE_SOURCE_TAGS.filter((tag) => facets?.sourceTags?.some((facet) => facet.value === tag));
   const includePromotional = !excludeSourceTags?.length;
-  const current = SOURCES.find((source) => source.value === value) ?? SOURCES[0];
+  const current = SOURCE_GROUPS.find((source) => source.value === value) ?? SOURCE_GROUPS[0];
 
   return (
     <FilterPill
@@ -74,7 +75,7 @@ export function MentionSourceFilter({
       menu
       contentClassName="w-60"
     >
-      <FilterChoice value={value} options={SOURCES} onChange={onChange} />
+      <FilterChoice value={value} options={SOURCE_GROUPS} onChange={onChange} />
       {present.length > 0 && (
         <>
           <DropdownMenuSeparator />

@@ -70,7 +70,7 @@ export function AttributeField({
   );
 
   return (
-    <div className="min-w-0 bg-card px-3.5 py-2.5">
+    <div className="min-w-0">
       <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>
       <dd className="mt-0.5 truncate text-sm font-medium">
         {attribute && found.length ? (

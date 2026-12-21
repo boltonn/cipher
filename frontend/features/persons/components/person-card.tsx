@@ -4,7 +4,8 @@ import { facesService } from "@/features/faces/api";
 import { usePersonRepresentativeFaces } from "@/features/persons/hooks/use-persons";
 import { Person } from "@/features/persons/types";
 import { cn, formatCalendarDate } from "@/lib/utils";
-import { BadgeCheck, Check, ScanFace, UserRound, UserRoundPen } from "lucide-react";
+import { BadgeCheck, Check, UserRound } from "lucide-react";
+import { PersonSourceLabel } from "@/features/persons/components/person-source-label";
 import Link from "next/link";
 import { TagChips } from "@/features/tags/components/tag-chips";
 
@@ -51,7 +52,6 @@ function PersonPortrait({ person }: { person: Person }) {
 }
 
 export function PersonCard({ person, isSelected, isSelectionActive, onToggleSelect }: PersonCardProps) {
-  const isClustered = person.source === "faceClustering";
   const details = [
     person.dateOfBirth && `Born ${formatCalendarDate(person.dateOfBirth)}`,
     person.sex && person.sex[0].toUpperCase() + person.sex.slice(1),
@@ -115,15 +115,7 @@ export function PersonCard({ person, isSelected, isSelectionActive, onToggleSele
         {details.length > 0 && <p className="truncate text-[11px] text-muted-foreground">{details.join(" · ")}</p>}
 
         <div className="mt-auto flex min-w-0 items-center gap-1.5 pt-1.5">
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 text-[11px]",
-              isClustered ? "text-annotation" : "text-muted-foreground"
-            )}
-          >
-            {isClustered ? <ScanFace size={12} /> : <UserRoundPen size={12} />}
-            {isClustered ? "Face clustering" : "Manual"}
-          </span>
+          <PersonSourceLabel person={person} />
           <TagChips tags={person.tags} targetType="entity" max={2} wrap={false} />
         </div>
       </div>

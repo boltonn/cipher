@@ -49,6 +49,8 @@ across the pipeline, database, API and app. Setup and configuration are in the
 | [proposals/relevance-judgments.md](proposals/relevance-judgments.md) | Storing chat relevance marks as search training data |
 | [proposals/knowledge-model.md](proposals/knowledge-model.md) | Relationship evidence, attribute conflicts, events as entities, controlled vocabularies |
 | [proposals/entity-tables.md](proposals/entity-tables.md) | One record per thing (built; kept for the reasoning and what's left) |
+| [emblems.md](emblems.md) | Logos, crests and seals: found among images, named by OCR, assigned to organizations and clubs |
+| [proposals/emblems.md](proposals/emblems.md) | Logos, crests and insignia of organizations and clubs, from images and documents (design) |
 
 ## Integration notes
 

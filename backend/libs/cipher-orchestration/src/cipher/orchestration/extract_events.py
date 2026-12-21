@@ -63,11 +63,12 @@ from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.orchestration.memberships import persist_memberships
-from cipher.orchestration.run_recorder import RunStoppedError
+from cipher.orchestration.run_recorder import RunStoppedError, stop_if_llm_unreachable
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.email import EmailCategory, EmailMetadata, MessageState, NamedParticipant
 from cipher.schemas.graph.event import (
     EVENT_FILE_TAG,
+    TRAVEL_FILE_TAG,
     DatePrecision,
     EventCreate,
     EventSensitivity,
@@ -79,6 +80,7 @@ from cipher.schemas.graph.event_place import EventPlaceCreate, EventPlaceRole
 from cipher.schemas.graph.location import LocationCreate
 from cipher.schemas.graph.ontology import LocationSource, SelectorType
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, ProcessingStatus
+from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY, LlmUnreachableError
 from cipher.schemas.interaction.tag import TagSource
 from cipher.utils.uri import read_bytes
 
@@ -539,6 +541,12 @@ EVENT_GATE_LABELS: dict[str, str] = {
     "membership": "club, gym, team, association, or school membership welcome, renewal, or dues receipt",
     "marketing": "marketing, promotion, or newsletter",
 }
+# Travel-only pass (`--travel-only`): the one label it scores, and the cutoff measured on a random 602 Enron emails
+# (0.4 let 7.8% through, 0.5 5.5%, against 73% for the event labels).
+TRAVEL_GATE_LABELS: dict[str, str] = {
+    TRAVEL_FILE_TAG: "flight, train, car rental or hotel booking, travel itinerary, or travel arrangements"
+}
+DEFAULT_TRAVEL_GATE_THRESHOLD = 0.5
 # The LLM pass also reads memberships, so either label lets an email through.
 _GATE_POSITIVE_LABELS = ("personal_event", "membership")
 _GATE_MARKETING_LABEL = "marketing"
@@ -556,6 +564,15 @@ _GATE_MAX_CHARS = 20_000
 def event_gate_score(label_scores: dict[str, float]) -> float:
     """Collapse the gate labels' scores into one "someone takes part in or belongs to something" score."""
     return max(label_scores.get(label, 0.0) for label in _GATE_POSITIVE_LABELS)
+
+
+def gate_scorer(
+    classify: Callable[[list[str], dict[str, str]], list[dict[str, float]]], *, travel_only: bool
+) -> Callable[[list[str]], list[float]]:
+    """`score_texts` for `gate_text_events_workflow` from a GLiNER `classify`: the event labels, or travel alone."""
+    if travel_only:
+        return lambda texts: [scores[TRAVEL_FILE_TAG] for scores in classify(texts, TRAVEL_GATE_LABELS)]
+    return lambda texts: [event_gate_score(scores) for scores in classify(texts, EVENT_GATE_LABELS)]
 
 
 def gate_skip_reason(
@@ -598,11 +615,12 @@ async def gate_text_events_workflow(
     skip_states: frozenset[MessageState] = DEFAULT_GATE_SKIP_STATES,
     batch_size: int = 64,
     model: str,
+    tag: str = EVENT_FILE_TAG,
 ) -> int:
     """Score every pending, ungated text file and skip the ones unlikely to hold an event.
 
     Returns files skipped. `score_texts` maps texts to scores (0-1), stored as the
-    file content's `tag_scores["event"]` and attributed to `model`. Files scoring under
+    file content's score for `tag` (`event`, or `travel` for a travel-only pass) and attributed to `model`. Files scoring under
     `threshold`, or emails the mail client filed under `skip_categories` / `skip_states`,
     are marked SKIPPED unless they fall in the `sample_rate` slice kept for measuring the
     gate. Pending files already scored (a copy of scored content, or a re-run with new
@@ -627,7 +645,7 @@ async def gate_text_events_workflow(
             EnrichmentTable.enrichable_type == EnrichableType.FILE,
             EnrichmentTable.enrichment_type == EnrichmentType.EVENT_EXTRACTION,
             EnrichmentTable.status == ProcessingStatus.PENDING,
-            ~FileTable.tag_scores.has_key(EVENT_FILE_TAG),
+            ~FileTable.tag_scores.has_key(tag),
             FileTable.dataset_id == dataset_id,
             FileTable.filetype_group.in_(filetype_groups),
             FileTable.mime_type != _CALENDAR_MIME,
@@ -638,7 +656,7 @@ async def gate_text_events_workflow(
             select(
                 EnrichmentTable.id,
                 FileTable.id,
-                FileTable.tag_scores[EVENT_FILE_TAG].astext.cast(Float),
+                FileTable.tag_scores[tag].astext.cast(Float),
                 FileTable.metadata_,
             )
             .join(FileTable, EnrichmentTable.enrichable_id == FileTable.id)
@@ -646,7 +664,7 @@ async def gate_text_events_workflow(
                 EnrichmentTable.enrichable_type == EnrichableType.FILE,
                 EnrichmentTable.enrichment_type == EnrichmentType.EVENT_EXTRACTION,
                 EnrichmentTable.status == ProcessingStatus.PENDING,
-                FileTable.tag_scores.has_key(EVENT_FILE_TAG),
+                FileTable.tag_scores.has_key(tag),
                 FileTable.dataset_id == dataset_id,
             )
         )
@@ -667,7 +685,7 @@ async def gate_text_events_workflow(
         while rows := (await session.execute(pending.limit(batch_size))).all():
             scores = await asyncio.to_thread(score_texts, [content for _, _, content, _ in rows])
             await file_repo.set_tag_scores(
-                tag=EVENT_FILE_TAG,
+                tag=tag,
                 scores={file_id: score for (_, file_id, _, _), score in zip(rows, scores, strict=True)},
                 model=model,
             )
@@ -692,12 +710,12 @@ async def gate_text_events_workflow(
 
 
 async def tag_event_files(
-    session: "AsyncSession", *, with_events: list[str], without_events: list[str], model: str
+    session: "AsyncSession", *, with_events: list[str], without_events: list[str], model: str, tag: str = EVENT_FILE_TAG
 ) -> None:
-    """Label files the LLM read: `event` positive when it found one, negative when it did not (as `model`)."""
+    """Label files the LLM read: `tag` positive when it found an event, negative when it did not (as `model`)."""
     file_repo = PostgresFileRepository(session=session)
     for file_ids, label in ((with_events, ModelTagType.POSITIVE), (without_events, ModelTagType.NEGATIVE)):
-        await file_repo.tag_files(file_ids=file_ids, tag=EVENT_FILE_TAG, label=label, source=TagSource.model(model))
+        await file_repo.tag_files(file_ids=file_ids, tag=tag, label=label, source=TagSource.model(model))
 
 
 async def get_event_gate_report(
@@ -707,21 +725,22 @@ async def get_event_gate_report(
     threshold: float,
     skip_categories: frozenset[EmailCategory] = DEFAULT_GATE_SKIP_CATEGORIES,
     skip_states: frozenset[MessageState] = DEFAULT_GATE_SKIP_STATES,
+    tag: str = EVENT_FILE_TAG,
 ) -> dict:
-    """How the gate did against the LLM: pass rate, and recall estimated from the sampled rejects."""
+    """How the gate did against the LLM: pass rate, and recall estimated from the sampled rejects (`tag`'s scores)."""
     rows = (
         await session.execute(
             select(
-                FileTable.tag_scores[EVENT_FILE_TAG].astext.cast(Float),
+                FileTable.tag_scores[tag].astext.cast(Float),
                 EnrichmentTable.status,
-                FileTable.tags.has_key(EVENT_FILE_TAG),
+                FileTable.tags.has_key(tag),
                 FileTable.metadata_,
             )
             .join(FileTable, EnrichmentTable.enrichable_id == FileTable.id)
             .where(
                 EnrichmentTable.enrichment_type == EnrichmentType.EVENT_EXTRACTION,
                 EnrichmentTable.enrichable_type == EnrichableType.FILE,
-                FileTable.tag_scores.has_key(EVENT_FILE_TAG),
+                FileTable.tag_scores.has_key(tag),
                 FileTable.dataset_id == dataset_id,
             )
         )
@@ -740,7 +759,12 @@ async def get_event_gate_report(
         report["skipped"] += status == ProcessingStatus.SKIPPED
         report[f"{side}_read"] += read
         report[f"{side}_with_events"] += bool(has_event)
-    report |= {"threshold": threshold, "skip_categories": sorted(skip_categories), "skip_states": sorted(skip_states)}
+    report |= {
+        "tag": tag,
+        "threshold": threshold,
+        "skip_categories": sorted(skip_categories),
+        "skip_states": sorted(skip_states),
+    }
     rejected = report["gated"] - report["passed"]
     if report["rejected_read"] and report["passed_read"]:
         missed = report["rejected_with_events"] / report["rejected_read"] * rejected
@@ -827,9 +851,13 @@ async def extract_text_events_workflow(
     batch_size: int | None = None,
     model: str | None = None,
     filetype_groups: tuple[str, ...] = TEXT_EVENT_GROUPS_EMAIL,
-    concurrency: int = 8,
+    concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    travel_only: bool = False,
 ) -> int:
     """Run `pyprompt` over a dataset's email (and optionally document) bodies into `event` rows.
+
+    With `travel_only` the LLM looks for trips and stays only (no memberships), and files read are tagged
+    `travel` instead of `event`: finding no trip says nothing about other events.
 
     Returns files processed. Each file's text is anchored to its authored date so
     relative dates ("next Friday") resolve; events are deduped against every
@@ -861,7 +889,10 @@ async def extract_text_events_workflow(
                     extracted.content,
                     reference_date=_reference_date(extracted),
                     author=_author_label(_author(extracted)),
+                    travel_only=travel_only,
                 )
+            except LlmUnreachableError:
+                raise
             except Exception as e:  # noqa: BLE001 -- reported per file below
                 return item, e
 
@@ -908,7 +939,11 @@ async def extract_text_events_workflow(
 
                 with_events, without_events = [], []
                 extracted_by_file = {item.resource["id"]: extracted for item, extracted in work}
-                for item, result in await asyncio.gather(*(_call(*w) for w in work)):
+                for item, result in await stop_if_llm_unreachable(
+                    asyncio.gather(*(_call(*w) for w in work)),
+                    session=session,
+                    enrichment_ids=[item.enrichment.id for item in batch],
+                ):
                     file_id = item.resource["id"]
                     if isinstance(result, Exception):
                         logger.error(f"LLM event extraction failed for file {file_id}: {result}")
@@ -948,7 +983,11 @@ async def extract_text_events_workflow(
                     )
 
                 await tag_event_files(
-                    session, with_events=with_events, without_events=without_events, model=resolved_model
+                    session,
+                    with_events=with_events,
+                    without_events=without_events,
+                    model=resolved_model,
+                    tag=TRAVEL_FILE_TAG if travel_only else EVENT_FILE_TAG,
                 )
                 if completed:
                     await enrichment_repo.mark_completed_batch(completed)

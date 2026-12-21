@@ -1,4 +1,3 @@
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, UploadFile
@@ -343,9 +342,15 @@ async def update_image(
 async def delete_image(
     id: str, access: DatasetAccessDep, file_datastore: FileDatastoreDep, datastore: ImageDatastoreDep
 ) -> bool:
-    """Delete a image by its ID."""
+    """Delete an image by its ID; only an admin or a member of every dataset holding it can."""
     await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
-    return await datastore.delete_image(image_id=id)
+    if await datastore.delete_image(image_id=id):
+        return True
+    if await datastore.get_image_by_id(image_id=id) is None:
+        raise HTTPException(status_code=404, detail=f"Image not found: {id}")
+    raise HTTPException(
+        status_code=403, detail="A dataset you aren't a member of also holds this image, so it can't be deleted."
+    )
 
 
 @router.post(
@@ -385,9 +390,8 @@ async def test_similarity_search_images_by_upload(
             detail=f"Failed test. File metadata not found for image ID: {best_img.id}",
         )
 
-    image_path = uri_info.uri.replace("file://", "")
-    logger.info(f"Test upload best match image path: {image_path}")
+    logger.info(f"Test upload best match image: {uri_info.uri}")
     return Response(
-        content=Path(image_path).read_bytes(),
+        content=await run_in_threadpool(download_uri, uri_info.uri),
         media_type=uri_info.mime_type,
     )

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useCreateMention, useDeleteMention, useUpdateMention } from "@/features/entities/hooks/use-mentions";
+import { lineBoxes } from "@/features/entities/lib/line-boxes";
 import { SELECTOR_TYPES, type EntityType, type Mention, type SelectorType } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { Check, HelpCircle, Link2Off, Loader2, X } from "lucide-react";
@@ -115,7 +116,8 @@ interface MentionChipProps {
   /** What to show in place of `text` -- the text with labels nested inside it (a city in an address). */
   children?: ReactNode;
   /** Open the resolve panel for this mention, anchored to the chip. */
-  onOpen: (rect: DOMRect) => void;
+  /** The chip's box and its box on each line it covers. */
+  onOpen: (rect: DOMRect, lines: DOMRect[]) => void;
 }
 
 /**
@@ -153,7 +155,10 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
       });
     }
   };
-  const open = (target: HTMLElement) => onOpen((target.parentElement ?? target).getBoundingClientRect());
+  const open = (target: HTMLElement) => {
+    const box = target.parentElement ?? target;
+    onOpen(box.getBoundingClientRect(), lineBoxes(box.getClientRects()));
+  };
   const notAnEntity = () => {
     for (const m of [mention, ...duplicates]) remove.mutate(m.id);
   };

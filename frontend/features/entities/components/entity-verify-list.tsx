@@ -10,9 +10,9 @@ import { AmbiguousHint } from "./ambiguous-hint";
 import { AutoCreatedBadge } from "./auto-created-badge";
 import {
   HIDEABLE_SOURCE_TAGS,
-  type MentionSource,
+  type MentionSourceGroup,
   MentionSourceFilter,
-  sourceExtractors,
+  groupSources,
 } from "./mention-source-filter";
 import { MentionThreshold } from "./mention-threshold";
 import { CorrespondentBadge } from "./correspondent-badge";
@@ -75,7 +75,7 @@ const VERIFY_MIN_MENTIONS = 10;
 /** The Verify list's filters; the page keeps them so the tab's count follows them. */
 export interface VerifyFilters {
   sortBy: VerifySort;
-  source: MentionSource;
+  source: MentionSourceGroup;
   entityType?: EntityType;
   minMentions: number;
   excludeSourceTags?: string[];
@@ -111,7 +111,7 @@ export function verifyListParams(filters: VerifyFilters) {
     entityType: filters.entityType,
     excludeSourceTags: filters.excludeSourceTags,
     minMentions: filters.minMentions > 1 ? filters.minMentions : undefined,
-    extractors: sourceExtractors(filters.source),
+    sources: groupSources(filters.source),
   };
 }
 

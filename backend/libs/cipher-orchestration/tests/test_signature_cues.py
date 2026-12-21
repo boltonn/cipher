@@ -40,3 +40,24 @@ def test_a_farewell_inside_a_sentence_is_not_one():
 def test_reply_markers_cut_the_quote(marker):
     """Everything from a reply marker down is someone else's text."""
     assert authored_text(f"Ok.\n\n{marker}\n> quoted\n").strip() == "Ok."
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "---------------------- Forwarded by Greg Wexley/HOU/ECT on 06/26/2000 10:33 AM ---------------------------",
+        "____________________Reply Separator____________________",
+        "Rosa Wexley\n05/03/2000 05:01 PM\nTo: Greg Wexley/HOU/ECT@ECT",
+        "Rosa Wexley@ECT on 05/03/2000 05:01 PM\n\nTo: Greg Wexley/HOU/ECT@ECT",
+    ],
+)
+def test_lotus_notes_quotes_are_cut(marker):
+    """Notes forwards and quoted headers are someone else's text, so their names and company stamps never read as a signature."""
+    authored = authored_text(f"Ok.\n\nGreg\n{marker}\n Wexley Logistics Corp.\n")
+    assert authored.startswith("Ok.\n\nGreg") and "To:" not in authored and "Corp." not in authored
+
+
+def test_a_date_and_time_in_the_body_is_not_a_quote():
+    """A Notes header needs "To:" after the date line; a schedule line alone keeps the text below it."""
+    body = "Meeting moved:\n05/03/2000 05:01 PM\nRoom 12\n\nGreg Wexley\nWexley Logistics Corp."
+    assert authored_text(body) == body

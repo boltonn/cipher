@@ -51,11 +51,13 @@ flowchart LR
   end
   subgraph Text
     C["extract-text<br/>(records image-based pages)"] --> D[ocr] --> E[embed-text]
+    C --> X[extract-images]
   end
   subgraph Images
     F[embed-images]
     G[extract-locations]
     H[detect-faces] --> I[match-faces] --> J[cluster-faces]
+    F --> K[find-emblems] --> L[match-emblems]
   end
   subgraph Mentions
     K[extract-selectors]
@@ -70,6 +72,7 @@ flowchart LR
   end
   U --> C
   C --> F & G & H & N
+  X -. if both run .-> F & H
   F -- "has text" gate --> D
   C --> K & L & M & O
   K & L --> S
@@ -78,7 +81,9 @@ flowchart LR
 ```
 
 Attachments and archive members only exist once `extract-text` has unpacked and parsed emails, so
-every file analytic runs after it. After that the text and image tracks are independent and can run at
+every file analytic runs after it. Run `extract-images` when the dataset has PDF or Office files (it is
+cheap): the image steps then cover the images inside documents too. They wait for it when both are
+requested but never require it. `detect-plates` is optional. After that the text and image tracks are independent and can run at
 the same time (on separate GPUs).
 
 ## 1. Stage
@@ -150,12 +155,15 @@ inline (much weaker on poor scans) and you skip `ocr`.
 
 | # | Command | Notes |
 |---|---|---|
+| 3 | `cipher extract-images --dataset-name rag` | The images inside PDFs, Office and OpenDocument files become child files (CPU, 8 processes; `rag`: 2,366 images from 317 of 558 documents in about 10 s, xberg text on the same documents about 17 s). A vector-only EMF / WMF needs LibreOffice (`soffice`). |
 | 3a | `cipher embed-images --dataset-name rag --model-dir $IMAGE_EMBEDDING_MODEL_DIR --device cuda` | CLIP embeddings for image search; also feeds the OCR gate. |
 | 3b | `cipher extract-locations --dataset-name rag` | EXIF GPS → map points. No model. |
 | 3c | `cipher detect-faces --dataset-name rag --model-dir $FACE_MODEL_DIR --device cuda` | Faces, embeddings, quality score. |
 | 3d | `cipher match-faces --dataset-name rag` | Pending face → person matches. Useful once people exist. |
 | 3e | `cipher cluster-faces --dataset-name rag` | Groups the remaining faces into unnamed persons. |
-| 3f | `cipher detect-plates --dataset-name rag --device cuda --limit 200` | License plates on vehicles (models in `~/models/blackbox`, `PYALPR__*`). Review the sample, then drop `--limit`. |
+| 3f | `cipher detect-plates --dataset-name rag --device cuda --limit 200` (optional) | License plates on vehicles (models in `~/models/blackbox`, `PYALPR__*`). Review the sample, then drop `--limit`. |
+| 3h | `cipher find-emblems --dataset-name rag` | Logos, crests and seals among the images, read by the local vision model ([emblems.md](emblems.md)). Needs 3a and the `llm` server. |
+| 3i | `cipher match-emblems --dataset-name rag` | Owner proposals for emblems (by name and look); re-run after assigning some. |
 | 3g | `cipher read-identity-documents --dataset-name rag` | Identity documents (needs 2b OCR, 3a and the `llm` server; after 3c so portraits link). Looks again for portraits face detection missed. |
 
 `link-face-cooccurrence` runs after 3d/3e on its own; re-run it after reviewing faces. Image tags:
@@ -204,6 +212,7 @@ D=rag
 cipher create-dataset --name $D
 cipher load-files /data/$D --dataset-name $D
 cipher extract-text  --dataset-name $D
+cipher extract-images --dataset-name $D
 cipher embed-images  --dataset-name $D --model-dir $IMAGE_EMBEDDING_MODEL_DIR --device cuda
 cipher ocr           --dataset-name $D
 cipher embed-text    --dataset-name $D --model-dir $TEXT_EMBEDDING_MODEL_DIR --device cuda
@@ -211,12 +220,13 @@ cipher extract-locations --dataset-name $D
 cipher detect-faces  --dataset-name $D --model-dir $FACE_MODEL_DIR --device cuda
 cipher match-faces   --dataset-name $D
 cipher cluster-faces --dataset-name $D
-cipher detect-plates --dataset-name $D --device cuda
 cipher read-identity-documents --dataset-name $D
+cipher find-emblems  --dataset-name $D
 cipher extract-selectors --dataset-name $D
 cipher extract-entities  --dataset-name $D --extractor gliner --gliner-model-dir $GLINER_MODEL_DIR --device cuda
 cipher extract-events    --dataset-name $D
 cipher extract-contact-entities --dataset-name $D
+cipher match-emblems --dataset-name $D
 cipher extract-relationships --dataset-name $D
 cipher resolve-entities  --dataset-name $D
 cipher graph-analytics   --dataset-name $D

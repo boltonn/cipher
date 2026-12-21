@@ -397,7 +397,7 @@ class ElasticsearchMentionRepository(MentionRepository):
                     filetype_group=file["filetype_group"],
                     title=metadata.get(file_id, {}).get("title"),
                     date_content=content_date(file_id) or None,
-                    extractors=sorted(merged["extractors"]),
+                    sources=sorted(merged["extractors"]),
                     mention_count=merged["mention_count"],
                     focus_offset=merged["focus_offset"],
                 )

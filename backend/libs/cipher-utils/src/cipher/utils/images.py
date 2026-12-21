@@ -6,6 +6,30 @@ from io import BytesIO
 from PIL import Image, ImageOps
 
 
+def _open(data: bytes) -> Image.Image:
+    """Open image bytes lazily; HEIC/HEIF decode when pillow-heif is installed."""
+    try:
+        from pillow_heif import register_heif_opener  # noqa: PLC0415 -- optional
+
+        register_heif_opener()
+    except ImportError:  # pragma: no cover - HEIC just won't decode
+        pass
+    return Image.open(BytesIO(data))
+
+
+def upright(image: Image.Image) -> Image.Image:
+    """An opened image turned the way its EXIF orientation says a viewer shows it.
+
+    Every stored box, landmark and size is relative to this orientation, so every step reads images through it.
+    """
+    return ImageOps.exif_transpose(image)
+
+
+def open_upright(data: bytes) -> Image.Image:
+    """Decode image bytes as a viewer shows them: EXIF orientation applied, RGB."""
+    return upright(_open(data)).convert("RGB")
+
+
 def resized_jpeg(data: bytes, *, max_side: int, quality: int = 85) -> bytes:
     """A JPEG of an image, upright (EXIF), its longer side at most `max_side`.
 
@@ -17,18 +41,12 @@ def resized_jpeg(data: bytes, *, max_side: int, quality: int = 85) -> bytes:
         ValueError: The bytes are not an image Pillow can read.
     """
     try:
-        from pillow_heif import register_heif_opener  # noqa: PLC0415 -- optional
-
-        register_heif_opener()
-    except ImportError:  # pragma: no cover - HEIC just won't decode
-        pass
-    try:
-        img = Image.open(BytesIO(data))
+        img = _open(data)
         # draft decodes at 1/2, 1/4 or 1/8 scale while both sides stay >= the box: give it the image's
         # proportions, and accept up to 10% under max_side so a 4032 px photo still halves for 2048
         scale = 0.9 * max_side / max(img.size)
         img.draft("RGB", (round(img.width * scale), round(img.height * scale)))
-        img = ImageOps.exif_transpose(img).convert("RGB")
+        img = upright(img).convert("RGB")
         img.thumbnail((max_side, max_side))
         buffer = BytesIO()
         img.save(buffer, format="JPEG", quality=quality)

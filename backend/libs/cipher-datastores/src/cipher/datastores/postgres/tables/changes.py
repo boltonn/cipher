@@ -25,6 +25,8 @@ CHANGE_COLUMNS: dict[str, str] = {
     "event_participant": "date_updated",
     "event_place": "date_updated",
     "extracted_text": "date_last_updated",
+    "emblem": "date_updated",
+    "emblem_match": "date_updated",
     "face": "date_updated",
     "face_match": "date_updated",
     "file": "date_updated",

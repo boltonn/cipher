@@ -8,14 +8,17 @@ generic `run` for a fully custom prompt.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, cast
+from itertools import count
+from typing import Any, Protocol, cast
 
 from loguru import logger
-from openai import AsyncOpenAI
-from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionMessageParam
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai.types.chat import ChatCompletion, ChatCompletionContentPartParam, ChatCompletionMessageParam
 from openai.types.shared_params import ResponseFormatJSONSchema
 from pydantic import BaseModel, ValidationError
 from pydantic_core import from_json
@@ -31,11 +34,12 @@ from cipher.schemas.graph.event import (
     TravelDetails,
 )
 from cipher.schemas.graph.ontology import default_ner_labels, default_relation_labels
-from cipher.schemas.interaction.llm import LLMProvider, LLMSettings
+from cipher.schemas.interaction.llm import LLM_OUTAGE_SECONDS, LLMProvider, LLMSettings, LlmUnreachableError
 from pyprompt.errors import StructuredOutputError
 from pyprompt.offsets import OffsetResolver, find_span
 from pyprompt.prompts.registry import (
     COLUMNS,
+    EMBLEM,
     ENTITIES,
     EVENTS,
     EXTRACT,
@@ -43,6 +47,7 @@ from pyprompt.prompts.registry import (
     SIGNATURE,
     SUMMARIZE,
     TRANSLATE,
+    TRAVEL_EVENTS,
     get_pack,
 )
 from pyprompt.schemas import (
@@ -50,6 +55,7 @@ from pyprompt.schemas import (
     EntityExtraction,
     EntitySpan,
     EventExtraction,
+    LlmEmblems,
     LlmEvent,
     LlmEventOutput,
     LlmFileSummary,
@@ -57,6 +63,7 @@ from pyprompt.schemas import (
     LlmMembership,
     LlmSignatureOutput,
     LlmTableColumnsOutput,
+    LlmTravelEventOutput,
     ParsedEvent,
     RelationSpan,
     build_combined_output_model,
@@ -89,6 +96,57 @@ class TranslatedText:
     text: str
     model: str
     issues: list[TranslationIssue] = field(default_factory=list)
+
+
+_TRANSIENT_STATUS = {429, 502, 503, 504}
+# per server: when calls started failing (since the last call that got through)
+_down_since: dict[str, float] = {}
+
+
+def _retry_after(exc: APIStatusError) -> float | None:
+    value = exc.response.headers.get("retry-after")
+    try:
+        return float(value) if value else None
+    except ValueError:
+        return None
+
+
+async def _complete(
+    client: AsyncOpenAI, *, outage_seconds: float = LLM_OUTAGE_SECONDS, **request: Any
+) -> ChatCompletion:
+    """`chat.completions.create`, waiting out a server that is down, rate limiting or overloaded.
+
+    A call that cannot connect, or gets 429/502/503/504, is sent again after a growing pause (`Retry-After`
+    when the server gives one). Once the server has answered nothing for `outage_seconds`, raises
+    `LlmUnreachableError` so a step stops instead of failing every file. Never resent after a timeout: the
+    same generation would only time out again (see `client_retries`).
+    """
+    server = str(client.base_url)
+    for attempt in count():
+        try:
+            completion = await client.chat.completions.create(**request)
+            if _down_since.pop(server, None) is not None:
+                logger.info(f"LLM server {server} answering again")
+            return completion
+        except APITimeoutError:
+            raise
+        except (APIConnectionError, APIStatusError) as exc:
+            if isinstance(exc, APIStatusError) and exc.status_code not in _TRANSIENT_STATUS:
+                raise
+            if server not in _down_since:
+                _down_since[server] = time.monotonic()
+                logger.warning(f"LLM server {server} not answering ({exc}); waiting up to {outage_seconds:.0f} s")
+            down_for = time.monotonic() - _down_since[server]
+            if down_for >= outage_seconds:
+                raise LlmUnreachableError(
+                    f"LLM server {server} has not answered for {down_for:.0f} s ({exc}); "
+                    "local model: `pyvllm up llm`"
+                ) from exc
+            pause = min(30.0, 2.0**attempt)
+            if isinstance(exc, APIStatusError):
+                pause = _retry_after(exc) or pause
+            await asyncio.sleep(min(pause, max(1.0, outage_seconds - down_for)))
+    raise AssertionError("unreachable")
 
 
 class PromptRunner:
@@ -142,15 +200,28 @@ class PromptRunner:
         author: str | None = None,
         prompt: str | None = None,
         model: str | None = None,
+        travel_only: bool = False,
     ) -> EventExtraction:
-        """Run the events pack; enum-coerce each event's fields."""
+        """Run the events pack (or with `travel_only` the travel pack: trips and stays, no memberships).
+
+        Enum-coerces each event's fields.
+        """
         clipped = text[: self._settings.max_input_chars]
 
-        template = get_pack(EVENTS).load()
-        system, user = template.render(text=clipped, reference_date=reference_date, author=author)
+        pack = get_pack(TRAVEL_EVENTS if travel_only else EVENTS)
+        system, user = pack.load().render(text=clipped, reference_date=reference_date, author=author)
         if prompt:
             user = render_custom(prompt, clipped)
 
+        if travel_only:
+            travel = await self._structured(
+                system=system,
+                user=user,
+                model_cls=LlmTravelEventOutput,
+                model=model,
+                max_tokens=self._settings.max_event_tokens,
+            )
+            return EventExtraction(events=[_coerce_event(e) for e in travel.events], memberships=[])
         raw = await self._structured(
             system=system,
             user=user,
@@ -286,6 +357,25 @@ class PromptRunner:
                 return LlmIdentityDocument.not_a_document()
             raise
 
+    async def find_emblems(self, image_url: str, *, fine_detail: bool = False, model: str | None = None) -> LlmEmblems:
+        """The logos, crests and seals in an image (a `data:` or http URL): boxes, text and what they identify.
+
+        `fine_detail` gives a local Gemma 4 its largest image budget (as for identity documents), for small marks
+        on a page or in a photo; a logo file reads fine, and three times faster, at the default.
+        """
+        pack = get_pack(EMBLEM)
+        system, user = pack.load().render()
+        is_local = self._settings.llm_for(pack.llm).provider == LLMProvider.LOCAL
+        return await self._structured(
+            system=system,
+            user=user,
+            model_cls=LlmEmblems,
+            model=model,
+            max_tokens=1024,
+            image_url=image_url,
+            extra_body={"mm_processor_kwargs": {"max_soft_tokens": IMAGE_TOKENS}} if is_local and fine_detail else None,
+        )
+
     @property
     def model_name(self) -> str:
         """The configured model id (what a stored result records as its model)."""
@@ -379,7 +469,8 @@ class PromptRunner:
         )
         best: tuple[str, list[TranslationIssue]] | None = None
         for temperature in (self._settings.temperature, self._settings.translation_retry_temperature):
-            completion = await client.chat.completions.create(
+            completion = await _complete(
+                client,
                 model=model,
                 messages=_messages(system, user),
                 temperature=temperature,
@@ -434,7 +525,8 @@ class PromptRunner:
         messages = _messages(system, user)
 
         if json_schema is None:
-            completion = await self._client.chat.completions.create(
+            completion = await _complete(
+                self._client,
                 model=model or self._model,
                 messages=messages,
                 temperature=self._settings.temperature,
@@ -442,7 +534,8 @@ class PromptRunner:
             return {"text": completion.choices[0].message.content or ""}
 
         response_format = _json_schema_format("custom", json_schema)
-        completion = await self._client.chat.completions.create(
+        completion = await _complete(
+            self._client,
             model=model or self._model,
             messages=messages,
             temperature=self._settings.temperature,
@@ -479,7 +572,8 @@ class PromptRunner:
         response_format = _json_schema_format(model_cls.__name__, model_cls.model_json_schema())
         last_error = ""
         for attempt in range(self._settings.max_retries + 1):
-            completion = await self._client.chat.completions.create(
+            completion = await _complete(
+                self._client,
                 model=model or self._model,
                 messages=messages,
                 temperature=self._settings.temperature,

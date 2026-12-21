@@ -51,6 +51,7 @@ doesn't embed it: `extract-text --filetype markdown` alone leaves markdown out o
 | Command | What it does | Notable options |
 |---|---|---|
 | `extract-text` | Unpacks archives, then text and structure from each eligible file (emails and unpacking loop until nothing new turns up, then documents); records image-based pages for `ocr`. | `--filetype-group`, `--no-archives`, `--no-inline-images` (don't save images email bodies show), `--ocr-backend easyocr` (no GPU), `--chunker`, `--chunk-size` |
+| `extract-images` | **Embedded images**: the images inside PDF, Office (also `.doc` / `.ppt` / `.xls`) and OpenDocument files become files found in them (`parent_id` = the document, `path` = `<document path>/<part, page-N or stream>/<name>`, bytes in the output store), so the image steps read them. EMF / WMF become PNG (a vector-only one needs LibreOffice `soffice`: missing = the document fails naming it). Full-page scans, tiny, one-colour and 1-bit images are left out; a copy of a document already read is skipped. Run after `extract-text`, before `embed-images`; a re-run adds only what is new. | `--output-uri` |
 | `ocr` | Read image-based PDF pages and text-bearing images: `--engine indra` (default) uses Indra OCR in-process on CPU and keeps where each text block sits; `--engine jina` uses pyvllm's `ocr` model on a GPU (it starts and stops the model), text only. Images pass a CLIP "has text" gate first; an analyst's `has_text` label overrides it (labelled has text: read; not has text: never read). | `--engine`, `--workers` (indra), `--all-images`, `--clip-threshold`, `--force`, `--concurrency` |
 | `embed-text` | Chunk and embed extracted text into the search store. A load adding 20%+ of the chunk table rebuilds the search indexes once at the end; a smaller one inserts into them. Finishes by anchoring mentions to their chunks (`mention.chunk_id`). Defaults to `--device cpu`. | `--chunk-size`, `--chunk-overlap`, `--max-pages`, `--skip-email-state`, `--device` |
 | `summarize` | Short AI summary per file (documents, emails, tables, code, and images read by the model itself; only the summary is stored). Opt-in: one LLM call per file. | `--filetype-group`, `--limit`, `--language` |
@@ -68,6 +69,8 @@ doesn't embed it: `extract-text --filetype markdown` alone leaves markdown out o
 | `detect-faces` | Face detection, embedding and quality score. | `--min-image-side`, `--device` |
 | `detect-plates` | License plates on vehicles in photos (pyalpr): confident reads become `license_plate` selectors, the rest stay as suggestions. Check a `--limit` sample first. | `--device`, `--min-image-side`, `--limit` |
 | `read-identity-documents` | Passports, ID cards, permits, visas and licences in images and PDFs: candidates by MRZ, document words or CLIP score; Indra OCR + pyiddoc MRZ checks + the local LLM read the fields (checked MRZ values win). Stores `identity_document` rows; each document (not a specimen) becomes a structured record (holder name, date of birth / nationality / sex / place of birth, and the number as a `passport` / `national_id` / `driving_licence` selector) that `resolve-entities` matches to a person, then links the document, its other name forms and the portrait. Document photos where `detect-faces` found no face are searched again, turned and at a larger detector size. Run after `ocr`, `embed-images` and `detect-faces`, and before `resolve-entities`. | `--face-model-dir`, `--face-model-device`, `--clip-threshold`, `--max-pages`, `--concurrency`, `--workers`, `--model`, `--limit`, `--rescan`, `--rebuild` |
+| `find-emblems` | **Emblems**: logos, crests and seals among the dataset's images (zero-shot CLIP + size / aspect / colour rules, analyst labels override), checked and read by the local vision model (wordmark, recognized owner) ([emblems.md](emblems.md)). | `--threshold`, `--no-read` |
+| `match-emblems` | Propose owners (organizations, clubs) for unassigned emblems by name read in them and by appearance; look-alikes of an analyst's decision are assigned or rejected. | `--min-similarity`, `--max-hash-distance` |
 | `match-faces` | Propose face → person matches from each person's reference faces and the average and a few varied ones of their verified faces. | `--similarity`, `--verified-only`, `--reset` |
 | `reject-similar-faces` | Auto-reject faces that look like ones an analyst marked "not a face". Re-run after review. | `--similarity` |
 | `cluster-faces` | Group unassigned faces into unnamed persons. | `--similarity`, `--min-faces`, `--reset`, `--reset-verified` |
@@ -80,7 +83,7 @@ doesn't embed it: `extract-text --filetype markdown` alone leaves markdown out o
 | `extract-selectors` | Phones, emails, websites, IBANs, … from text, as selector mentions. Links each website to the organization named like it. Phones get a country only when the number states one. | `--filetype-group`, `--rescan` |
 | `extract-entities` | Person / organization / location names (NER) and relations; skips quoted copies of emails already in the dataset. | `--extractor nerd\|gliner\|llm`, `--threshold`, `--rescan` (keeps resolutions), `--matching` (rescan only texts matching a regex) |
 | `extract-llm` | Entities, relations and events in one LLM call per email (fewer calls than `extract-entities --extractor llm` + `extract-events --llm`). | `--tasks`, `--docs`, `--limit`, `--yes` |
-| `extract-events` | Events from `.ics` files; `--llm` adds email bodies behind a GLiNER gate. | `--llm`, `--llm-only`, `--gate-threshold` |
+| `extract-events` | Events from `.ics` files; `--llm` adds email bodies behind a GLiNER gate. | `--llm`, `--llm-only`, `--travel-only`, `--gate-threshold` |
 | `extract-contact-entities` | vCards → contacts → resolver-ready mentions. | |
 | `extract-signatures` | Each sender's **email signature**: person, organization → unit chain, role, address (with its city from the gazetteer), phones / emails / website, plus the relationships between them. Reviewed on the Entities page's *Email signatures* tab. | `--rebuild`, `--include-bulk`, `--limit`, `--concurrency` |
 | `extract-relationships` | Directed `emailed` edges between email address selectors, then mailing-list `group` entities (`has_selector` to the list address, `member_of` from posters; re-run after `resolve-entities` to add members), and distribution-list groups for `dl-…` addresses (members unknown). | `--rebuild` |
@@ -133,17 +136,17 @@ and writes nothing.
 A kNN search inside a filter (one dataset, a sender, a date range) ranks every matching row exactly when
 there are at most `EXACT_SCAN_LIMIT` (20,000, `vector_search.py`) of them. Above that, a dataset with its
 own partial HNSW index is searched through it; otherwise the shared index is walked until enough rows pass
-the filter. `cipher vector-indexes` builds that per-dataset index (chunks and images) for every dataset over
-the limit and drops the ones under it; run it after loading or deleting a large dataset. It builds
-concurrently, so searches keep running, and skips a repository served by Elasticsearch. `--dry-run` lists
-what it would do.
+the filter. `embed-text` and `embed-images` build or drop their dataset's index as their last step.
+`cipher vector-indexes` does it for every dataset at once (chunks and images): run it after deleting a
+large dataset, or for one embedded before the embed steps did this. It builds concurrently, so searches
+keep running, and skips a repository served by Elasticsearch. `--dry-run` lists what it would do.
 
 ### Undo and retry
 
 | Command | What it does |
 |---|---|
 | `retry-failed <analytic>` | Put one analytic's failed rows back to pending (`cipher retry-failed signature_extraction --dataset-name rag`); re-run that step to process them. |
-| `reset-text` | Delete indexed text chunks and set extraction/embedding back to pending (changed chunk size or embedding model). |
+| `reset-text` | Delete indexed text chunks and set extraction/embedding back to pending (changed chunk size or embedding model). Chunks of texts another dataset also holds are kept; `--all-datasets` clears every dataset's. |
 | `reset-entities` | Delete the extraction-built entity layer (manual entities are kept); then re-run the mention steps. |
 | `reset-events` | Delete extraction-built events (manual / verified / added-to-graph kept). |
 | `extract-signatures --rebuild`, `extract-relationships --rebuild`, `match-faces --reset`, `cluster-faces --reset` | Per-step redo, on the step itself. |

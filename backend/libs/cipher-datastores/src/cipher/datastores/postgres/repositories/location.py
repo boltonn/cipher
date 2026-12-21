@@ -7,10 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.location import LocationRepository
 from cipher.datastores.postgres.geo import geojson_to_geom, geom_to_geojson, point_to_geom, representative_point
+from cipher.datastores.postgres.shared_rows import delete_or_detach
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.tables.location import FILE_SOURCE_UNIQUE_WHERE, LocationTable
-from cipher.datastores.postgres.utils import affected_rows, engine_of, strip_null_bytes
+from cipher.datastores.postgres.utils import engine_of, strip_null_bytes
 from cipher.schemas.graph.location import Location, LocationCreate, LocationPart, LocationQuery, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
 
@@ -255,10 +256,10 @@ class PostgresLocationRepository(LocationRepository):
         return await self.get_location(location_id)
 
     async def delete_location(self, location_id: str) -> bool:
-        """Delete a location row."""
-        result = await self.session.execute(delete(LocationTable).where(LocationTable.id == location_id))
+        """Delete a location row (`delete_or_detach` when shared)."""
+        removed = await delete_or_detach(self.session, LocationTable, LocationTable.id == location_id)
         await self.session.commit()
-        return affected_rows(result) > 0
+        return bool(removed)
 
     async def find_by_name(self, name: str, *, dataset_id: str | None = None) -> Location | None:
         """Exact (case-insensitive) match on a named location in the dataset or the gazetteer; prefers the gazetteer.

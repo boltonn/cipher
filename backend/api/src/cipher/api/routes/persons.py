@@ -1,4 +1,3 @@
-from io import BytesIO
 from typing import Annotated
 from uuid import uuid4
 
@@ -6,7 +5,6 @@ from face.api.deps import FaceModelDep
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from filetyper.models.magic import MagicNumberFilterTyper
 from loguru import logger
-from PIL import Image as PILImage
 
 from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.datastores import FaceRepositoryDep, PersonRepositoryDep
@@ -52,6 +50,7 @@ from cipher.schemas.ingestion.dataset import DatasetCreate
 from cipher.schemas.ingestion.file import FileCreate
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.tag import TagSource
+from cipher.utils.images import open_upright
 from cipher.utils.io import HashType, compute_hash
 
 # Same floor the rest of the app treats as "this counts as a match" (the
@@ -134,7 +133,7 @@ async def _create_reference_face(
 ) -> Face:
     """Detect faces in an uploaded reference photo and persist the chosen one."""
     img_bytes = await file.read()
-    img = PILImage.open(BytesIO(img_bytes)).convert("RGB")
+    img = open_upright(img_bytes)
     annotations = await model.infer_async(img)
     if not annotations:
         raise HTTPException(status_code=404, detail="No face detected in uploaded image")
@@ -515,14 +514,16 @@ async def delete_person(
     mentions/relationships on the bridge entity unresolve/cascade the same way
     they would for any entity. Comments on the bridge entity (``entity.id ==
     person.id``) reference it polymorphically, so they are purged explicitly.
+    A person a dataset you aren't a member of also holds is only taken off your
+    datasets.
     """
-    deleted = await datastore.delete_person(person_id=id)
-    if deleted:
+    removed = await datastore.delete_person(person_id=id)
+    if removed.deleted:
         deleted_comments = await comment_datastore.delete_by_commentable(
             commentable_type=CommentableType.ENTITY, commentable_id=id
         )
         logger.info(f"Purged {deleted_comments} comments for person {id} before delete")
-    return deleted
+    return bool(removed)
 
 
 @router.get(

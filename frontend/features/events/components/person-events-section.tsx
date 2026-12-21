@@ -37,11 +37,7 @@ export function PersonEventsSection({ entityId }: { entityId: string }) {
     <Section
       title="Events"
       icon={<CalendarDays size={14} className="text-primary" />}
-      action={
-        <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
-          {data?.total ?? events.length}
-        </span>
-      }
+      count={data?.total ?? events.length}
     >
       <ul className="divide-y divide-border rounded-2xl border border-border bg-muted/40">
         {events.map((e) => {

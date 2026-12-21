@@ -11,11 +11,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.entity_match import EntityMatchRepository
-from cipher.datastores.elasticsearch.indices import ENTITY_MATCHES, MENTIONS
+from cipher.datastores.elasticsearch.indices import ENTITIES, ENTITY_MATCHES, MENTIONS
 from cipher.datastores.elasticsearch.read_model import (
     bool_query,
     document,
     from_source,
+    mget_sources,
     search_page,
     term,
     terms,
@@ -202,6 +203,28 @@ class ElasticsearchEntityMatchRepository(EntityMatchRepository):
             [{"similarity_score": "desc"}, {"id": "asc"}],
         )
         return [_with_target(s, provisional_details=False) for s in sources]
+
+    @override
+    async def list_duplicates_of(self, *, entity_id: str) -> list[EntityMatch]:
+        sources = await _all(
+            self.client,
+            bool_query(filters=[{"term": {"entity_id": entity_id}}, {"term": {"status": ReviewStatus.PENDING.value}}]),
+            [{"similarity_score": "desc"}, {"id": "asc"}],
+        )
+        sources = [
+            s
+            for s in sources
+            if not s.get("mention_id") and (s.get("provisional_entity_id") or s.get("normalized_value"))
+        ]
+        stubs = await mget_sources(
+            self.client, ENTITIES.alias, [s["provisional_entity_id"] for s in sources if s.get("provisional_entity_id")]
+        )
+        return [
+            from_source(s, EntityMatch).model_copy(
+                update={"provisional_name": stubs.get(s.get("provisional_entity_id") or "", {}).get("display_name")}
+            )
+            for s in sources
+        ]
 
     @override
     async def list_for_name_group(self, *, dataset_id: str, normalized_value: str) -> list[EntityMatch]:

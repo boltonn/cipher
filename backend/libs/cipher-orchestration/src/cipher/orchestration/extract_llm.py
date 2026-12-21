@@ -50,9 +50,10 @@ from cipher.orchestration.extract_events import (
     tag_event_files,
 )
 from cipher.orchestration.memberships import persist_memberships
-from cipher.orchestration.run_recorder import RunStoppedError
+from cipher.orchestration.run_recorder import RunStoppedError, stop_if_llm_unreachable
 from cipher.schemas.content.text_correction import correction_filter
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
+from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY, LlmUnreachableError
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,7 +67,7 @@ _KNOWN_TASKS = {"entities", "events"}
 DEFAULT_MAX_LLM_PASS_FILES = 15_000
 # Once the measured pace projects past this, log a warning every batch.
 _WARN_ETA_HOURS = 8.0
-DEFAULT_CONCURRENCY = 8
+DEFAULT_CONCURRENCY = DEFAULT_LLM_CONCURRENCY
 
 
 class LlmPassTooLargeError(RuntimeError):
@@ -217,10 +218,16 @@ async def extract_llm_workflow(
                                 author=_author_label(_author(extracted)),
                             )
                             return item, extracted, content, res, None
+                        except LlmUnreachableError:
+                            raise
                         except Exception as exc:  # noqa: BLE001 -- reported per file below
                             return item, extracted, content, None, exc
 
-                results = await asyncio.gather(*(_call(*w) for w in work))
+                results = await stop_if_llm_unreachable(
+                    asyncio.gather(*(_call(*w) for w in work)),
+                    session=session,
+                    enrichment_ids=[item.enrichment.id for item in batch],
+                )
 
                 # 3. persist serially (one shared session -> no concurrent writes).
                 for item, extracted, content, res, err in results:

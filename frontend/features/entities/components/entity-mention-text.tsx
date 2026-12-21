@@ -3,6 +3,7 @@
 import { useFileText } from "@/features/files/api";
 import { EntityHoverCard } from "@/features/entities/components/entity-tooltip-card";
 import { EntityMentionPopover } from "@/features/entities/components/entity-mention-popover";
+import { lineBoxes } from "@/features/entities/lib/line-boxes";
 import { labelText, MentionChip, MentionLabelToolbar } from "@/features/entities/components/mention-chip";
 import { useFileMentions } from "@/features/entities/hooks/use-mentions";
 import { foldName } from "@/features/entities/lib/fold-name";
@@ -108,6 +109,7 @@ function selectionOffsets(container: HTMLElement) {
     end: start + value.length,
     text: value,
     rect: range.getBoundingClientRect(),
+    lines: lineBoxes(range.getClientRects()),
   };
 }
 
@@ -137,6 +139,7 @@ export function EntityMentionText({
     start: number;
     end: number;
     rect: DOMRect;
+    lines: DOMRect[];
     existing?: Mention;
     full?: boolean;
   } | null>(null);
@@ -191,6 +194,7 @@ export function EntityMentionText({
         start: offsets.toCodePoint(start),
         end: offsets.toCodePoint(end),
         rect: hit.rect,
+        lines: hit.lines,
         existing,
         full: !!existing,
       });
@@ -218,12 +222,13 @@ export function EntityMentionText({
             mention={inner}
             duplicates={duplicates}
             text={innerText}
-            onOpen={(rect) =>
+            onOpen={(rect, lines) =>
               setSelection({
                 surface: innerText,
                 start: inner.startOffset as number,
                 end: inner.endOffset as number,
                 rect,
+                lines,
                 existing: inner,
                 full: true,
               })
@@ -267,12 +272,13 @@ export function EntityMentionText({
                 mention={m}
                 duplicates={seg.duplicates}
                 text={slice}
-                onOpen={(rect) =>
+                onOpen={(rect, lines) =>
                   setSelection({
                     surface: slice,
                     start: m.startOffset as number,
                     end: m.endOffset as number,
                     rect,
+                    lines,
                     existing: m,
                     full: true,
                   })
@@ -319,6 +325,7 @@ export function EntityMentionText({
         <EntityMentionPopover
           key={`${selection.start}:${selection.end}`}
           rect={selection.rect}
+          lines={selection.lines}
           surface={selection.surface}
           datasetId={datasetId}
           fileId={fileId}

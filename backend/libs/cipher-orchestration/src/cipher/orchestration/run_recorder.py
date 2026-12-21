@@ -37,6 +37,7 @@ from cipher.datastores.postgres.repositories.enrichment import claiming_run_id
 from cipher.orchestration.session import get_async_engine_from_settings
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.run_plan import HEARTBEAT_SECONDS
+from cipher.schemas.interaction.llm import LlmUnreachableError
 
 RUN_ID_ENV = "CIPHER_RUN_ID"
 GPU_ENV = "CIPHER_GPU"
@@ -45,6 +46,18 @@ GPU_ENV = "CIPHER_GPU"
 
 class RunStoppedError(RuntimeError):
     """A run halted before draining its queue; the unprocessed files are back in it for the next run."""
+
+
+async def stop_if_llm_unreachable[T](calls: Awaitable[T], *, session: AsyncSession, enrichment_ids: list[str]) -> T:
+    """Await a batch's LLM calls; when the server stays down, put the batch back in the queue and stop the run."""
+    try:
+        return await calls
+    except LlmUnreachableError as exc:
+        await PostgresEnrichmentRepository(session=session).release_claims(enrichment_ids)
+        await session.commit()
+        raise RunStoppedError(
+            f"{exc}. Put {len(enrichment_ids)} claimed files back in the queue; re-run once it answers."
+        ) from exc
 
 
 @dataclass

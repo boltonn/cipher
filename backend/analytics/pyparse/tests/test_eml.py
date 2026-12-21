@@ -6,6 +6,7 @@ from email.message import EmailMessage
 import pytest
 from pyparse.children import describe_only
 from pyparse.parsers.email import EmailOptions, parse_eml
+from pyparse.parsers.email.inline import data_uri_mime_type
 from pyparse.parsers.email.rtf import rtf_to_text
 from pyparse.parsers.email.smime import signed_content
 
@@ -45,7 +46,8 @@ def test_cid_images_are_inline_not_attachments():
     message["From"], message["Subject"] = "a@x.com", "Logo"
     message.set_content("hi")
     message.add_alternative('<p>hi</p><img src="cid:logo.png@01D5">', subtype="html")
-    message.get_payload()[1].add_related(
+    html_part = next(part for part in message.iter_parts() if part.get_content_type() == "text/html")
+    html_part.add_related(
         b"\x89PNG logo",
         maintype="image",
         subtype="png",
@@ -74,6 +76,21 @@ def test_cid_images_are_inline_not_attachments():
     embedded = parse_eml(message.as_bytes(), options=EmailOptions(embed_inline_images=True))
     assert "cid:" not in (embedded.html or "")
     assert f"base64,{base64.b64encode(b'\x89PNG logo').decode()}" in (embedded.html or "")
+
+
+@pytest.mark.parametrize(
+    ("declared", "data", "expected"),
+    [
+        ("image/*", b"\xff\xd8\xff\xe1 exif", "image/jpeg"),
+        ("application/octet-stream", b"\x89PNG\r\n\x1a\n...", "image/png"),
+        ("image/*", b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),
+        ("image/gif", b"\xff\xd8\xff", "image/gif"),
+        ("image/*", b"unknown", "image/*"),
+    ],
+)
+def test_data_uri_mime_type_sniffs_wildcard_types(declared: str, data: bytes, expected: str):
+    """Apple Mail sends pasted photos as ``image/*``, which browsers will not draw from a data: URI."""
+    assert data_uri_mime_type(declared=declared, data=data) == expected
 
 
 def test_thread_headers_and_conversation_root():
@@ -138,7 +155,7 @@ def test_opaque_signed_smime_is_read_as_the_email_itself():
         params={"smime-type": "signed-data"},
     )
     email = parse_eml(outer.as_bytes())
-    assert "Signed body from Alice" in email.plain
+    assert "Signed body from Alice" in (email.plain or "")
     assert [attachment.filename for attachment in email.attachments] == ["contract.pdf"]
 
 

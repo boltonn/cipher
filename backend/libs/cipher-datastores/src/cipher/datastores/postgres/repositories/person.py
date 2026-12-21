@@ -13,9 +13,11 @@ from cipher.datastores.base.person import PersonRepository
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.entity_name_key import refresh_entity_name_keys
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+from cipher.datastores.postgres.shared_rows import Removed, delete_or_detach
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
+from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.person import PersonTable
 from cipher.datastores.postgres.utils import (
     affected_rows,
@@ -39,7 +41,6 @@ from cipher.schemas.identity.person import (
     PersonMergeSuggestion,
     PersonSearchParameters,
     PersonSortField,
-    PersonSource,
     PersonUpdate,
 )
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
@@ -61,7 +62,7 @@ def person_from_rows(entity: EntityTable, person: PersonTable) -> Person:
         place_of_birth=person.place_of_birth,
         nationalities=list(person.nationalities or []),
         is_verified=entity.is_verified,
-        source=PersonSource.FACE_CLUSTERING if entity.source == EntitySource.FACE_CLUSTERING else PersonSource.MANUAL,
+        source=entity.source,
         date_created=entity.date_created,
         date_updated=max(entity.date_updated, person.date_updated),
     )
@@ -105,9 +106,7 @@ class PostgresPersonRepository(PersonRepository):
                     "aliases": person.aliases,
                     "notes": person.notes,
                     "is_verified": person.is_verified,
-                    "source": EntitySource.FACE_CLUSTERING
-                    if person.source == PersonSource.FACE_CLUSTERING
-                    else EntitySource.MANUAL,
+                    "source": person.source,
                     "dataset_ids": [],
                 }
             )
@@ -183,19 +182,20 @@ class PostgresPersonRepository(PersonRepository):
         await self.session.commit()
         return await self.get_person_by_id(person_id)
 
-    async def delete_person(self, person_id: str) -> bool:
+    async def delete_person(self, person_id: str) -> Removed:
         """Delete a person (its entity; the person row goes with it).
 
         Assigned faces are kept, just unlinked. Reviewed `face_match` decisions
         (confirmed / rejected) are kept too -- the person's id still groups the
-        faces they were made about; only its pending matches go.
+        faces they were made about; only its pending matches go. A person another
+        dataset also holds only leaves the caller's datasets (`delete_or_detach`).
         """
-        await self._release_faces([person_id])
-        result = await self.session.execute(
-            delete(EntityTable).where(EntityTable.id == person_id, EntityTable.entity_type == EntityType.PERSON)
+        removed = await delete_or_detach(
+            self.session, EntityTable, EntityTable.id == person_id, EntityTable.entity_type == EntityType.PERSON
         )
+        await self._release_faces(removed.deleted)
         await self.session.commit()
-        return affected_rows(result) > 0
+        return removed
 
     async def _release_faces(self, person_ids: list[str]) -> int:
         """Unlink the faces of persons about to be deleted and drop their pending matches. Returns faces unlinked."""
@@ -220,13 +220,17 @@ class PostgresPersonRepository(PersonRepository):
     async def merge_persons(
         self, *, target_id: str, source_id: str, choices: dict[str, object] | None = None
     ) -> PersonMergeResult:
-        """Fold ``source_id`` into ``target_id`` through the one merge (`fold_entity`) and commit.
+        """An analyst's merge: fold ``source_id`` into ``target_id`` (`fold_entity`) and commit.
+
+        An analyst settled the survivor, so it is canonical, not provisional; its `source` (how it was
+        first made) is kept.
 
         Raises:
             ValueError: same id, a missing person, or not both persons.
             MergeConflictError: date of birth or sex differ and `choices` doesn't settle them.
         """
         moved = await fold_entity(self.session, source_id=source_id, target_id=target_id, choices=choices)
+        await self.session.execute(update(EntityTable).where(EntityTable.id == target_id).values(is_provisional=False))
         await self.session.commit()
         return PersonMergeResult(
             person_id=target_id,
@@ -246,9 +250,15 @@ class PostgresPersonRepository(PersonRepository):
         The undo for `cluster-faces`: for every `source = face_clustering`
         person (by default only those an analyst has not verified), clear the
         representative/primary flags and assignment on their faces, null the
-        link, then delete the person. Returns `{persons, faces}` counts.
+        link, then delete the person. A person with mentions is always kept: an
+        analyst merged a named person into it, so it holds more than clustering
+        made. Returns `{persons, faces}` counts.
         """
-        where = [EntityTable.entity_type == EntityType.PERSON, EntityTable.source == EntitySource.FACE_CLUSTERING]
+        where = [
+            EntityTable.entity_type == EntityType.PERSON,
+            EntityTable.source == EntitySource.FACE_CLUSTERING,
+            ~exists(select(literal(1)).where(MentionTable.entity_id == EntityTable.id)),
+        ]
         if only_unverified:
             where.append(EntityTable.is_verified.is_(False))
         person_ids = list((await self.session.execute(select(EntityTable.id).where(*where))).scalars().all())
@@ -285,8 +295,7 @@ class PostgresPersonRepository(PersonRepository):
         if request.is_verified is not None:
             where_clause.append(EntityTable.is_verified == request.is_verified)
         if request.source is not None:
-            face_clusters = EntityTable.source == EntitySource.FACE_CLUSTERING
-            where_clause.append(face_clusters if request.source == PersonSource.FACE_CLUSTERING else ~face_clusters)
+            where_clause.append(EntityTable.source == request.source)
         if request.unnamed is True:
             where_clause.append(~is_named)
         elif request.unnamed is False:

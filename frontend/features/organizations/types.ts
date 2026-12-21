@@ -1,4 +1,4 @@
-import type { EntitySummary, EntityType, RelationshipType } from "@/features/entities/types";
+import type { EntitySummary, EntityType, RelationshipSource, RelationshipType } from "@/features/entities/types";
 import type { PaginatedResponse, SortOrderType } from "@/types/common";
 
 /** One unit of a hierarchy, pointing at its `subOrgOf` parent (cipher.schemas.graph.organization). */
@@ -23,13 +23,7 @@ export interface OrganizationTree {
 
 export type OrganizationAffiliation = "member" | "connected";
 
-export type RelationshipSource =
-  | "manual"
-  | "extraction"
-  | "selectorInference"
-  | "coMention"
-  | "faceCooccurrence"
-  | "import";
+export type { RelationshipSource } from "@/features/entities/types";
 
 export type OrganizationPeopleSortKey =
   | "displayName"
@@ -74,7 +68,24 @@ export interface OrganizationPerson {
 
 export type PaginatedOrganizationPeople = PaginatedResponse<OrganizationPerson>;
 
-export type SuggestionMethod = "coMention" | "llm" | "selectorInference" | "manual" | "signature" | "emailDomain";
+export type SuggestionMethod =
+  | "coMention"
+  | "llm"
+  | "selectorInference"
+  | "manual"
+  | "signature"
+  | "emailDomain"
+  | "namePrefix";
+
+/** Why a unit was proposed under a parent by name (cipher.orchestration.org_structure). */
+export interface NamePrefixExplanation {
+  /** The words the unit's name starts with. */
+  prefix: string;
+  /** "name": the parent's whole name; "core": its name without the institution word. */
+  via: "name" | "core";
+  sharedDomains: string[];
+  parent: string;
+}
 
 /** The numbers behind an email-domain suggestion (cipher.orchestration.domain_affiliations). */
 export interface EmailDomainExplanation {
@@ -90,18 +101,24 @@ export interface EmailDomainExplanation {
 
 /**
  * A pending suggestion on a unit: a person `employedBy` / `memberOf` it,
- * or a sub-unit `subOrgOf` it.
+ * or a sub-organization `subOrgOf` it.
  */
-export interface OrganizationSuggestion {
+interface OrganizationSuggestionBase {
   candidateId: string;
   entity: EntitySummary;
   unit: EntitySummary;
   relationshipType: RelationshipType;
-  method: SuggestionMethod;
   role: string | null;
   confidence: number;
-  explanation: EmailDomainExplanation | null;
 }
+
+/** Its `explanation` follows from its `method`. */
+export type OrganizationSuggestion = OrganizationSuggestionBase &
+  (
+    | { method: "emailDomain"; explanation: EmailDomainExplanation | null }
+    | { method: "namePrefix"; explanation: NamePrefixExplanation | null }
+    | { method: Exclude<SuggestionMethod, "emailDomain" | "namePrefix">; explanation: null }
+  );
 
 /** One endpoint mention of a relation, offsets into the source text. */
 export interface EvidenceSpan {
@@ -166,6 +183,12 @@ export interface NameSuggestionChoice {
   entityType: EntityType;
   entityId: string | null;
   displayName: string;
+}
+
+/** POST /organizations/{id}/people/move -- links that couldn't move come back with the reason. */
+export interface MovePeopleResult {
+  moved: number;
+  skipped: { relationshipId: string; reason: string }[];
 }
 
 /** POST /organizations/{parentId}/sub-units -- units that couldn't go under the parent come back with the reason. */

@@ -6,6 +6,7 @@ from pydantic import BeforeValidator, Field, StringConstraints, field_serializer
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import ModelTagType, PageParams, PaginatedResponse
+from cipher.schemas.content.search import FoundIn
 from cipher.schemas.interaction.tag import BLANK_TAG
 
 IMAGE_EMBEDDING_DIMENSION = 512
@@ -170,6 +171,9 @@ class BaseImageSearchParameters(PageParams):
     date_to: datetime | None = Field(None, description="Filter images before this date")
     datasets: list[str] | None = Field(None, description="Dataset IDs to filter")
     filetypes: list[str] | None = Field(None, description="File types to filter")
+    found_in: list[FoundIn] | None = Field(
+        default=None, description="Held by a file found any of these ways; omit for anywhere"
+    )
     tags: list[str] | None = Field(default=None, description="Is any of these tags (by `is_verified`)")
     negative_tags: list[str] | None = Field(default=None, description="Is not any of these tags (by `is_verified`)")
     is_verified: bool | None = Field(

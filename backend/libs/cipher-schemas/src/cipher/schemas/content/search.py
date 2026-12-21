@@ -197,11 +197,13 @@ class RetrievalConfigInfo(BaseModel):
 
 
 class FoundIn(StrEnum):
-    """Where a file was found: loose in the dataset, attached to an email, or inside an archive."""
+    """Where a file was found: loose, attached to or inline in an email, inside an archive or a document."""
 
     TOP_LEVEL = "top_level"
     EMAIL_ATTACHMENT = "email_attachment"
+    EMAIL_INLINE = "email_inline"
     ARCHIVE_MEMBER = "archive_member"
+    IN_DOCUMENT = "in_document"
 
 
 class ChunkSortField(StrEnum):
@@ -312,6 +314,10 @@ class ChunkFilters(CorrespondenceFilters):
     )
     languages: list[str] | None = Field(
         default=None, description="Only passages detected as any of these ISO 639-1 languages (e.g. `ru`, `fa`)"
+    )
+    is_mentions_checked: bool | None = Field(
+        default=None,
+        description="Only texts an analyst marked mentions checked (True) or texts not yet checked (False)",
     )
     # Entity-aware filters (composable with a text/kNN query; resolved from `mention.chunk_id`).
     entity_ids: list[str] | None = Field(

@@ -14,6 +14,8 @@ from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.contact import ContactTable
 from cipher.datastores.postgres.tables.user import UserTable
 from cipher.datastores.postgres.tables.person import PersonTable
+from cipher.datastores.postgres.tables.emblem import EmblemTable
+from cipher.datastores.postgres.tables.emblem_match import EmblemMatchTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
 from cipher.datastores.postgres.tables.location import LocationTable
@@ -45,6 +47,8 @@ from cipher.datastores.postgres.tables.table_mapping import TableMappingTable
 from cipher.datastores.postgres.tables.translation import TranslationTable
 
 __all__ = [
+    "EmblemMatchTable",
+    "EmblemTable",
     "FileTable",
     "DatasetTable",
     "EnrichmentTable",

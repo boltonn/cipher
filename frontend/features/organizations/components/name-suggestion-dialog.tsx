@@ -24,7 +24,7 @@ type Pick = { entityId: string; label: string } | { entityId: null; label: strin
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const verb = (s: NameSuggestion) =>
-  ({ sub_org_of: "is part of", member_of: "is a member of" })[s.relationshipType as string] ?? "works at";
+  ({ subOrgOf: "is part of", memberOf: "is a member of" })[s.relationshipType as string] ?? "works at";
 const SOURCE_LABEL = {
   signature: "email signature",
   membership: "membership email",
@@ -245,7 +245,7 @@ function Effects({ suggestion: s, source, target }: { suggestion: NameSuggestion
   const edge =
     s.relationshipType === "subOrgOf"
       ? `make ${target.label} the parent of ${source.label}`
-      : `add ${source.label} employed by ${target.label}${s.role ? ` (${s.role})` : ""}`;
+      : `add ${source.label} ${verb(s) === "works at" ? "employed by" : "a member of"} ${target.label}${s.role ? ` (${s.role})` : ""}`;
 
   return (
     <div className="flex gap-2 rounded-lg border border-annotation/40 bg-annotation/5 px-3 py-2 text-xs">

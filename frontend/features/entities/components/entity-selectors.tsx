@@ -2,7 +2,7 @@
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import { entitySourceHref, extractorLabel } from "@/features/entities/components/entity-sources";
+import { entitySourceHref, useMentionSources } from "@/features/entities/components/entity-sources";
 import { useDetachSelector } from "@/features/entities/hooks/use-entities";
 import type { EntitySummary, SelectorMention, SelectorSource } from "@/features/entities/types";
 import { ArrowDownLeft, ArrowUpRight, Unlink } from "lucide-react";
@@ -25,9 +25,6 @@ interface EntitySelectorsProps {
 const linkChip =
   "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground";
 
-/** Extractors whose evidence is a span in body text (so many files open as a text search, not the sources list). */
-const TEXT_EXTRACTORS = new Set(["nerd", "gliner", "selectors"]);
-
 /**
  * Where the selector's value was found, labelled like the Sources section ("Pattern in text", "ID document", ...).
  * One file opens that file at the evidence; more open a text search (body text) or the selector's sources list.
@@ -35,33 +32,32 @@ const TEXT_EXTRACTORS = new Set(["nerd", "gliner", "selectors"]);
 function SelectorSourceLinks({ selectorEntityId, match }: { selectorEntityId: string; match?: SelectorMention }) {
   const pathname = usePathname();
   const value = match?.normalizedValue ?? "";
-  const isEmail = match?.selectorType === "email";
   const sourcesHref = `/entities/${selectorEntityId}#sources`;
 
+  const mentionSource = useMentionSources();
   const groups = new Map<string, { label: string; isModel?: boolean; isText: boolean; parts: SelectorSource[] }>();
   for (const source of match?.sources ?? []) {
-    if (isEmail && source.extractor === "email_headers") continue; // shown as sent / received
-    const { label, isModel } = extractorLabel(source.extractor);
+    const found = mentionSource(source.source);
+    if (!found) continue;
+    const { label, isModelOutput: isModel } = found;
     const group = groups.get(label) ?? { label, isModel, isText: true, parts: [] };
-    group.isText &&= TEXT_EXTRACTORS.has(source.extractor);
+    group.isText &&= found.isInBodyText;
     group.parts.push(source);
     groups.set(label, group);
   }
 
   const chips: React.ReactNode[] = [];
-  if (isEmail) {
-    for (const [key, count, Icon] of [
-      ["sent", match?.sentCount ?? 0, ArrowUpRight],
-      ["received", match?.receivedCount ?? 0, ArrowDownLeft],
-    ] as const) {
-      if (count > 0)
-        chips.push(
-          <Link key={key} href={sourcesHref} className={linkChip}>
-            <Icon size={11} />
-            {count} {key}
-          </Link>
-        );
-    }
+  for (const [key, count, Icon] of [
+    ["sent", match?.sentCount ?? 0, ArrowUpRight],
+    ["received", match?.receivedCount ?? 0, ArrowDownLeft],
+  ] as const) {
+    if (count > 0)
+      chips.push(
+        <Link key={key} href={sourcesHref} className={linkChip}>
+          <Icon size={11} />
+          {count.toLocaleString()} {key}
+        </Link>
+      );
   }
   for (const { label, isModel, isText, parts } of groups.values()) {
     const files = parts.reduce((sum, part) => sum + part.fileCount, 0);
@@ -76,7 +72,7 @@ function SelectorSourceLinks({ selectorEntityId, match }: { selectorEntityId: st
         <TooltipTrigger asChild>
           <Link href={href} className={cn(linkChip, isModel && "text-annotation hover:text-annotation")}>
             {label}
-            <span className="font-medium">{files}</span>
+            <span className="font-medium">{files.toLocaleString()}</span>
           </Link>
         </TooltipTrigger>
         <TooltipContent>{only?.fileId ? "Open the file" : `${files} files`}</TooltipContent>
@@ -85,7 +81,7 @@ function SelectorSourceLinks({ selectorEntityId, match }: { selectorEntityId: st
   }
   if (chips.length === 0) return null;
 
-  return <span className="flex flex-wrap items-center justify-end gap-1">{chips}</span>;
+  return <div className="-ml-1.5 flex flex-wrap items-center gap-x-0.5">{chips}</div>;
 }
 
 export function EntitySelectors({ entityId, selectors, selectorMentions }: EntitySelectorsProps) {
@@ -113,8 +109,8 @@ export function EntitySelectors({ entityId, selectors, selectorMentions }: Entit
           .filter(Boolean)
           .join(" · ");
         return (
-          <li key={s.id}>
-            <div className="flex items-center gap-3 px-3 py-1.5 text-xs">
+          <li key={s.id} className="px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="flex shrink-0" aria-label={kindLabel}>
@@ -129,25 +125,24 @@ export function EntitySelectors({ entityId, selectors, selectorMentions }: Entit
               >
                 {entityLabel(s.displayName)}
               </Link>
-
-              <div className="flex shrink-0 items-center gap-1">
-                <SelectorSourceLinks selectorEntityId={s.id} match={match} />
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`Unlink ${entityLabel(s.displayName)}`}
-                      disabled={detach.isPending}
-                      onClick={() => setUnlinking(s)}
-                      className="rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-foreground/10 hover:text-foreground hover:opacity-100 disabled:opacity-20"
-                    >
-                      <Unlink size={12} />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>Unlink this selector</TooltipContent>
-                </Tooltip>
-              </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`Unlink ${entityLabel(s.displayName)}`}
+                    disabled={detach.isPending}
+                    onClick={() => setUnlinking(s)}
+                    className="shrink-0 rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-foreground/10 hover:text-foreground hover:opacity-100 disabled:opacity-20"
+                  >
+                    <Unlink size={12} />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Unlink this selector</TooltipContent>
+              </Tooltip>
+            </div>
+            {/* evidence sits under the value, lined up with it, so a narrow column never squeezes the value out */}
+            <div className="pl-[21px]">
+              <SelectorSourceLinks selectorEntityId={s.id} match={match} />
             </div>
           </li>
         );

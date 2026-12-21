@@ -265,6 +265,7 @@ export function EnrichmentPipeline({ datasetId }: { datasetId: string }) {
   const doneTypes = new Set(rows.filter((r) => deriveState(r.progress) === "done").map((r) => r.enrichmentType));
   const rowByType = new Map(rows.map((r) => [r.enrichmentType, r]));
   const dependencies = enrichmentConfig?.dependencies ?? {};
+  const runsAfter = enrichmentConfig?.runsAfter ?? {};
 
   /** Prerequisites of `type` that are neither satisfied nor selected alongside it. */
   const missingFor = (type: string, chosen: ReadonlySet<string>) =>
@@ -335,6 +336,7 @@ export function EnrichmentPipeline({ datasetId }: { datasetId: string }) {
           // Already-run analytics aren't requestable: a request asks for work that hasn't happened.
           const requestable = isRequestable(row) && !isPlannedActive;
           const directDeps = dependencies[row.enrichmentType] ?? [];
+          const afterIfChosen = runsAfter[row.enrichmentType] ?? [];
           const missing = missingByType.get(row.enrichmentType) ?? [];
           const failed = progress?.counts.failed ?? 0;
           // Skipped rows were deliberately not processed (a gate, an unreadable image): resolved, not outstanding.
@@ -391,6 +393,15 @@ export function EnrichmentPipeline({ datasetId }: { datasetId: string }) {
                               </span>
                               {metaFor(dep).label}
                               {selected.has(dep) && <span className="text-annotation">· selected</span>}
+                            </li>
+                          ))}
+                          {afterIfChosen.map((step) => (
+                            <li key={step} className="flex items-center gap-1.5">
+                              <span className="flex w-4 justify-center">
+                                {STATE_ICON[deriveState(rowByType.get(step)?.progress)]}
+                              </span>
+                              {metaFor(step).label}
+                              <span className="text-muted-foreground">· if selected</span>
                             </li>
                           ))}
                         </ul>

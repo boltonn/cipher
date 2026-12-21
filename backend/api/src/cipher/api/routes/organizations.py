@@ -15,6 +15,8 @@ from cipher.datastores.base.entity import EntityRepository
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.ontology import EntityType
 from cipher.schemas.graph.organization import (
+    MovePeopleRequest,
+    MovePeopleResult,
     NameSuggestion,
     OrganizationPeopleParameters,
     OrganizationStructure,
@@ -40,7 +42,7 @@ _ScopeDatasetIds = Annotated[
     response_model=OrganizationStructure,
 )
 async def get_organization_structure(organization_id: str, datastore: EntityRepositoryDep) -> OrganizationStructure:
-    """Parent chain (`sub_org_of` upward), sub-units, `located_in` locations and `employed_by`/`member_of` people."""
+    """Parent chain (`sub_org_of` upward), sub-organizations, `located_in` locations and `employed_by`/`member_of` people."""
     entity = await datastore.get_entity(organization_id)
     if entity is None:
         raise EntityNotFoundError("Entity", organization_id)
@@ -67,16 +69,34 @@ async def add_sub_units(
     for unit_id in dict.fromkeys(request.unit_ids):
         try:
             await entities.set_organization_parent(unit_id, organization_id, reviewed_by=user.id)
+            await entities.settle_parent_suggestions(unit_id, organization_id, reviewed_by=user.id)
         except ValueError as exc:
             skipped.append(SubUnitSkipped(entity_id=unit_id, reason=str(exc)))
     return SubUnitsResult(moved=len(dict.fromkeys(request.unit_ids)) - len(skipped), skipped=skipped)
 
 
+@router.post(
+    "/{organization_id}/people/move",
+    summary="Move people's employment or membership links to this organization",
+    response_model=MovePeopleResult,
+)
+async def move_people(
+    organization_id: str, request: MovePeopleRequest, user: CurrentUserDep, entities: EntityDatastoreDep
+) -> MovePeopleResult:
+    """Point each link in `relationshipIds` at this organization, which must be in the same chart.
+
+    A link that can't move (another chart, not employment or membership) is skipped with the reason.
+    """
+    await _require_organization(organization_id, entities)
+    return await entities.move_people(request.relationship_ids, organization_id=organization_id, reviewed_by=user.id)
+
+
 @router.delete("/{organization_id}/parent", summary="Take an organization out from under its parent", status_code=204)
-async def remove_parent(organization_id: str, entities: EntityDatastoreDep) -> None:
-    """Delete the organization's `sub_org_of` edge: it becomes top level."""
+async def remove_parent(organization_id: str, user: CurrentUserDep, entities: EntityDatastoreDep) -> None:
+    """Delete the organization's `sub_org_of` edge: it becomes top level, and its pending parents are rejected."""
     try:
         await entities.set_organization_parent(organization_id, None)
+        await entities.settle_parent_suggestions(organization_id, None, reviewed_by=user.id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

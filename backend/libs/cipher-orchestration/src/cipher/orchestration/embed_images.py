@@ -22,6 +22,7 @@ from cipher.orchestration.blank_images import BLANK_SKIP, is_flat, tag_blank_ima
 from cipher.orchestration.exif_location import exif_location_create
 from cipher.orchestration.image_heads import DEFAULT_MIN_STORED_SCORE, write_head_scores
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
+from cipher.orchestration.vector_indexes import sync_search_vector_indexes
 from cipher.schemas.content.image import ImageCreate
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType
 from cipher.schemas.interaction.tag import TagTargetType
@@ -47,13 +48,15 @@ def _sync_prepare_image(uri: str, preprocessor, min_image_side: int) -> _Prepare
     from PIL import Image
     from setfitcv.utils import ImageMetadataExtractor
 
+    from cipher.utils.images import upright
+
     try:
         img_bytes = read_bytes(uri)
         opened = Image.open(BytesIO(img_bytes))
         flat = is_flat(opened)
-        img = opened.convert("RGB")
+        img = upright(opened).convert("RGB")
         meta: dict[str, Any] = {"width": img.width, "height": img.height}
-        exif_meta = ImageMetadataExtractor.extract_metadata(img)
+        exif_meta = ImageMetadataExtractor.extract_metadata(opened)
         if exif_meta:
             meta |= exif_meta
         if is_below_min_side(img, min_image_side):
@@ -393,7 +396,7 @@ async def embed_images_workflow(
     """Queue, dedupe, then embed (and optionally tag-score) a dataset's images. Returns images run through CLIP."""
     await queue_image_enrichments(session=session, dataset_id=dataset_id)
     await dedupe_pending_embeddings(session=session, dataset_id=dataset_id)
-    return await embed_images(
+    count = await embed_images(
         session=session,
         model=model,
         batch_size=batch_size,
@@ -402,3 +405,5 @@ async def embed_images_workflow(
         heads=heads,
         min_image_side=min_image_side,
     )
+    await sync_search_vector_indexes(engine_of(session), table="image", dataset_id=dataset_id)
+    return count

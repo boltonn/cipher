@@ -41,10 +41,7 @@ def words_with_tags(text: str, spans: Sequence[Span], *, per_char: bool = False)
         while index < len(ordered) and ordered[index].end <= start:
             index += 1
         span = ordered[index] if index < len(ordered) and ordered[index].start < end else None
-        if span is None:
-            tag = "O"
-        else:
-            tag = f"{'I' if span is current else 'B'}-{span.label}"
+        tag = "O" if span is None else f"{'I' if span is current else 'B'}-{span.label}"
         current = span
         out.append((text[start:end], tag, text[prev_end:start]))
         prev_end = end
@@ -67,6 +64,11 @@ def rows(words: list[tuple[str, str, str]], *, max_words: int) -> Iterator[tuple
 
 
 def split_of(doc_id: str, *, val_share: float = 0.05) -> str:
-    """`val` for a stable `val_share` of documents, else `train`."""
-    bucket = int(hashlib.md5(doc_id.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+    """`val` for a stable `val_share` of source texts, else `train`.
+
+    Chunks and translations (`<text id>:<chunk>`, `<text id>:<lang>:<chunk>`) share their source text's split, so no
+    copy of a validation text is trained on.
+    """
+    source_id = doc_id.split(":", 1)[0]
+    bucket = int(hashlib.md5(source_id.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
     return "val" if bucket < val_share else "train"

@@ -10,6 +10,7 @@ import { EditEntityDialog } from "@/features/entities/components/edit-entity-dia
 import { EntityGraph } from "@/features/entities/components/entity-graph";
 import { EntityMergePanel } from "@/features/entities/components/entity-merge-list";
 import { EntityRelationships, RelationshipSuggestions } from "@/features/entities/components/entity-relationships";
+import { EntityCounts, mentionTotal } from "@/features/entities/components/entity-counts";
 import { EntityNamesPanel } from "@/features/entities/components/entity-names-panel";
 import { EntitySelectorProposals } from "@/features/entities/components/entity-selector-proposals";
 import { EntitySourcesSection, useEntitySourceTotal } from "@/features/entities/components/entity-sources";
@@ -21,23 +22,14 @@ import { SamePhone } from "@/features/entities/components/same-phone";
 import { Section } from "@/features/entities/components/section";
 import { EventDossier } from "@/features/events/components/event-dossier";
 import { EntityFaces } from "@/features/faces/components/entity-faces";
+import { EntityEmblems } from "@/features/emblems/components/entity-emblems";
+import { EntityAvatar } from "@/features/emblems/components/entity-avatar";
 import { PersonIdentityDocuments } from "@/features/identity-documents/components/person-identity-documents";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
-import { useEntityProfile } from "@/features/entities/hooks/use-entities";
+import { useEntityProfile, useEntityRelatedPage } from "@/features/entities/hooks/use-entities";
 import type { EntityDetail } from "@/features/entities/types";
-import { cn, humanize } from "@/lib/utils";
-import {
-  Ban,
-  BadgeCheck,
-  FileText,
-  Fingerprint,
-  type LucideIcon,
-  Network,
-  Pencil,
-  Tags,
-  UsersRound,
-  Waypoints,
-} from "lucide-react";
+import { humanize } from "@/lib/utils";
+import { Ban, BadgeCheck, Fingerprint, Network, Pencil, Tags, UsersRound, Waypoints } from "lucide-react";
 import { apiErrorCode } from "@/lib/api-errors";
 import Link from "next/link";
 import { notFound, redirect, RedirectType, useRouter, useSearchParams } from "next/navigation";
@@ -52,9 +44,16 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
   const router = useRouter();
   const search = useSearchParams();
   const { data: profile, isPending, isError, error, refetch } = useEntityProfile(id);
+  const sourceTotal = useEntitySourceTotal(id);
+  // Selectors have a section of their own, so Relationships leaves them out -- except on a selector's own page.
+  const excludeSelectors = profile !== undefined && profile.entity.entityType !== "selector";
+  const { data: relationshipsPage } = useEntityRelatedPage(id, {
+    page: 1,
+    limit: 1,
+    excludeEntityType: excludeSelectors ? "selector" : undefined,
+  });
   const [isEditOpen, setEditOpen] = useState(false);
   const [isInvalidateOpen, setInvalidateOpen] = useState(false);
-  const sourceTotal = useEntitySourceTotal(id);
 
   if (apiErrorCode(error) === "notFound") notFound();
   if (isError) {
@@ -72,7 +71,7 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
     return <PageLoading icon={Network} label="Loading entity…" onRetry={() => refetch()} />;
   }
 
-  const { entity, detail, fileCount, mentionCounts, relatedTotal, selectorTotal } = profile;
+  const { entity, detail, fileCount, mentionCounts, selectorTotal } = profile;
   // People and organizations have richer pages of their own; this dossier is
   // for every other entity type.
   const ownPage =
@@ -89,39 +88,18 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
   if (entity.entityType === "event") return <EventDossier eventId={id} />;
   const meta = ENTITY_TYPE_META[entity.entityType];
   const isSelector = entity.entityType === "selector";
+  const isEmblemOwner = entity.entityType === "group" && detail?.kind === "club";
   const textSearchHref =
     (mentionCounts.text ?? 0) + (mentionCounts.pattern ?? 0) > 0
       ? `/search/text?entityId=${id}${soleDatasetId(entity.datasetIds) ? `&datasetId=${soleDatasetId(entity.datasetIds)}` : ""}`
       : null;
 
-  const stats: {
-    label: string;
-    value: number;
-    href: string;
-    Icon: LucideIcon;
-  }[] = [
-    { label: "Sources", value: sourceTotal ?? fileCount, href: "#sources", Icon: FileText },
-    {
-      label: "Relationships",
-      value: relatedTotal,
-      href: "#relationships",
-      Icon: Waypoints,
-    },
-    ...(isSelector
-      ? []
-      : [
-          {
-            label: "Selectors",
-            value: selectorTotal,
-            href: "#selectors",
-            Icon: Fingerprint,
-          } as const,
-        ]),
-  ];
-
   return (
     <div className="relative mx-auto max-w-400 px-6 pb-24 pt-5">
-      <PageHeader eyebrow="Entity" value={`named in ${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`} />
+      <PageHeader
+        eyebrow="Entity"
+        value={`named in ${(sourceTotal ?? fileCount).toLocaleString()} file${(sourceTotal ?? fileCount) === 1 ? "" : "s"}`}
+      />
 
       <div className="w-full max-w-5xl">
         {/* identity header */}
@@ -131,7 +109,11 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
               <span
                 className={`flex h-12 w-12 items-center justify-center rounded-xl ${meta.bgClass} ${meta.textClass}`}
               >
-                <meta.Icon size={22} />
+                {isEmblemOwner ? (
+                  <EntityAvatar entityId={id} fallback={<meta.Icon size={22} />} className="h-10 w-10" />
+                ) : (
+                  <meta.Icon size={22} />
+                )}
               </span>
               <div>
                 <div className="flex items-center gap-2.5">
@@ -177,6 +159,15 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
             </div>
           </div>
 
+          <EntityCounts
+            counts={[
+              { label: "mentions", one: "mention", value: mentionTotal(mentionCounts), href: "#sources" },
+              { label: "relationships", one: "relationship", value: relationshipsPage?.total, href: "#relationships" },
+              ...(isSelector
+                ? []
+                : [{ label: "selectors", one: "selector", value: selectorTotal, href: "#selectors" }]),
+            ]}
+          />
           {entity.notes && <p className="text-sm leading-relaxed text-foreground">{entity.notes}</p>}
 
           <EntityTags entityId={entity.id} tags={entity.tags} />
@@ -184,30 +175,6 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
           <EntityDatasets entityId={id} datasetIds={entity.datasetIds} />
 
           <DetailPanel entityType={entity.entityType} detail={detail} />
-
-          {/* count strip */}
-          <div
-            className={cn(
-              "grid gap-px overflow-hidden rounded-xl border border-border bg-border",
-              stats.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"
-            )}
-          >
-            {stats.map((s) => (
-              <Link
-                key={s.label}
-                href={s.href}
-                className="group flex items-center gap-3 bg-card px-4 py-3 transition-colors hover:bg-primary/5"
-              >
-                <s.Icon size={18} className="shrink-0 text-primary/60 transition-colors group-hover:text-primary" />
-                <div className="min-w-0">
-                  <div className="text-lg font-semibold text-foreground">{s.value.toLocaleString()}</div>
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-primary">
-                    {s.label}
-                  </div>
-                </div>
-              </Link>
-            ))}
-          </div>
         </div>
 
         <div className="mt-8 flex flex-col gap-10">
@@ -219,6 +186,8 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
           {entity.entityType === "person" && <EntityFaces personId={id} />}
 
           {entity.entityType === "person" && <PersonIdentityDocuments personId={id} />}
+
+          {isEmblemOwner && <EntityEmblems entityId={id} />}
 
           {entity.entityType === "group" && (
             <Section id="members" title="Members" icon={<UsersRound size={14} className="text-primary" />}>
@@ -253,8 +222,8 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
           >
             <div className="space-y-4">
               <RelationshipSuggestions entityId={id} />
-              <EntityRelationships entityId={id} />
-              {relatedTotal > 0 && <EntityGraph focusEntityId={id} depth={1} compact />}
+              <EntityRelationships entityId={id} excludeSelectors={excludeSelectors} />
+              {(relationshipsPage?.total ?? 0) > 0 && <EntityGraph focusEntityId={id} depth={1} compact />}
             </div>
           </Section>
 

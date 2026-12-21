@@ -153,4 +153,9 @@ def test_text_change_reaches_every_reader_and_what_follows_them_but_not_producer
         EnrichmentType.EVENT_EXTRACTION,
         EnrichmentType.TEXT_SUMMARIZATION,
     } <= affected
-    assert not affected & {EnrichmentType.OCR, EnrichmentType.TEXT_EXTRACTION, EnrichmentType.FACE_DETECTION}
+    assert not affected & {
+        EnrichmentType.OCR,
+        EnrichmentType.TEXT_EXTRACTION,
+        EnrichmentType.IMAGE_EXTRACTION,
+        EnrichmentType.FACE_DETECTION,
+    }

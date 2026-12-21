@@ -165,6 +165,18 @@ class LlmEventOutput(BaseModel):
     memberships: list[LlmMembership] = Field(default_factory=list)
 
 
+class LlmTravelEvent(LlmEvent):
+    """A trip or stay, as emitted by the travel-only prompt."""
+
+    event_type: Literal["travel", "lodging"] = Field(description="travel | lodging")
+
+
+class LlmTravelEventOutput(BaseModel):
+    """Full structured payload for the travel-only events prompt (no memberships)."""
+
+    events: list[LlmTravelEvent] = Field(default_factory=list)
+
+
 class LlmCombinedOutput(BaseModel):
     """Full structured payload for the combined `extract` prompt.
 
@@ -214,6 +226,21 @@ class LlmFileSummary(BaseModel):
     """A short factual summary of one file."""
 
     summary: str = Field(default="", description="2-4 sentences: what the file is and what it records")
+
+
+class LlmEmblem(BaseModel):
+    """One emblem (logo, crest, seal, badge, patch, flag) seen in an image."""
+
+    box_2d: list[int] = Field(min_length=4, max_length=4, description="[ymin, xmin, ymax, xmax], normalized 0-1000")
+    kind: str = Field(description="logo, crest, seal, badge, patch, flag or other")
+    text: str = Field(description="Words written in the mark, as printed; empty when none")
+    organization: str = Field(description="What the mark identifies, when clear; empty when not sure")
+
+
+class LlmEmblems(BaseModel):
+    """Every emblem seen in one image (empty: none)."""
+
+    emblems: list[LlmEmblem]
 
 
 class LlmIdentityDocument(BaseModel):

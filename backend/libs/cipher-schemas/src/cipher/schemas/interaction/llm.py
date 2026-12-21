@@ -20,6 +20,17 @@ class LLMProvider(StrEnum):
 # `LLM__BASE_URL` when `LLM__PROVIDER=local`. Shared so the chat backend and the
 # analytics prompt-runner resolve `local` identically.
 LOCAL_LLM_BASE_URL = "http://localhost:8008/v1"
+# LLM requests a step keeps in flight: the local server runs 16 at once (`--max-num-seqs`). Measured on 2,000
+# Enron emails (signatures): 8 -> 9.8 emails/s, 16 -> 13.3, 32 -> 13.3.
+DEFAULT_LLM_CONCURRENCY = 16
+# How long an LLM server may go without answering any call (connection refused, rate limited, 502/503/504)
+# before a step stops; shorter outages are waited out.
+LLM_OUTAGE_SECONDS = 300.0
+
+
+class LlmUnreachableError(ConnectionError):
+    """The LLM server stopped answering. Steps stop and leave their files queued: the files didn't fail."""
+
 
 # pyvllm's `translate` server (Gemma 4 E4B): pyprompt's `translate` pack, unless `PACK_LLMS__TRANSLATE__*` says otherwise.
 LOCAL_TRANSLATE_BASE_URL = "http://localhost:8012/v1"

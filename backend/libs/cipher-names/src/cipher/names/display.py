@@ -16,6 +16,7 @@ everyday name over the legal one (`DoorDash` over `DoorDash, Inc`), then the org
 spelling, well-formed, most common, alphabetical.
 """
 
+import re
 from collections import Counter
 from collections.abc import Collection, Mapping
 from typing import Literal
@@ -37,6 +38,29 @@ def _capitalized_words(name: str) -> int:
     """Name words written with a capital (`Vikram Iyer` over `Vikram iyer`); particles like `van` don't count."""
     particles = set(parse_name(name).particles)
     return sum(1 for word in name.split() if word[:1].isupper() and fold(word) not in particles)
+
+
+_ORG_NOISE = frozenset({"team", "r", "tm"})
+
+
+def _org_words(name: str) -> frozenset[str]:
+    """Words compared for coverage, without what doesn't describe the organization.
+
+    The organization core (no `The` or legal form), nothing from a bracket on, no `Team` or ®, and a plural or possessive `s`
+    dropped (`Men’s` = `Mens` = `Men`).
+    """
+    unbracketed = re.sub(r"\(.*$", "", name)  # `(NJ)`, `(no reply)`: a qualifier, not a description
+    words = [w for w in org_core(unbracketed.replace("’", "").replace("'", "")) if w not in _ORG_NOISE]
+    return frozenset(w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words)
+
+
+def _covers(name: str, spellings: Collection[str]) -> int:
+    """How many other spellings this one says in full, and more: the most descriptive organization name.
+
+    `Rowan University Men’s Soccer Team` covers `Rowan Mens Soccer`.
+    """
+    words = _org_words(name)
+    return sum(1 for other in spellings if other != name and _org_words(other) < words)
 
 
 def _keeps_accents_or_script(name: str) -> bool:
@@ -118,7 +142,16 @@ def pick_display_name(names: Mapping[str, int], *, kind: NameKind, own_names: Co
         else:
             specific = ()
         capitals = _capitalized_words(name) if kind == "person" else 0
-        return (*specific, name in own, _well_formed(name), capitals, _keeps_accents_or_script(name), spellings[name])
+        covers = _covers(name, spellings) if kind == "organization" else 0
+        return (
+            *specific,
+            name in own,
+            _well_formed(name),
+            covers,
+            capitals,
+            _keeps_accents_or_script(name),
+            spellings[name],
+        )
 
     best_rank = max(rank(name) for name in spellings)
     best = min(name for name in spellings if rank(name) == best_rank)

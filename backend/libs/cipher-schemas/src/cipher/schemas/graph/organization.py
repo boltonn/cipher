@@ -55,7 +55,7 @@ class OrganizationStructure(BaseModel):
     """An organization's place in the hierarchy plus what hangs off it (all read from edges)."""
 
     ancestors: list[EntitySummary] = Field(default_factory=list, description="Parent first, then its parent, ...")
-    children: list[EntitySummary] = Field(default_factory=list, description="Sub-units (`sub_org_of` this one)")
+    children: list[EntitySummary] = Field(default_factory=list, description="Sub-organizations (`sub_org_of` this one)")
     locations: list[EntitySummary] = Field(default_factory=list, description="`located_in` targets")
     members: list[OrganizationMember] = Field(default_factory=list, description="People employed by / members of it")
 
@@ -74,6 +74,22 @@ class SubUnitSkipped(BaseModel):
 class SubUnitsResult(BaseModel):
     moved: int = Field(description="Units now under the parent")
     skipped: list[SubUnitSkipped] = Field(default_factory=list)
+
+
+class MovePeopleRequest(BaseModel):
+    """People's employment / membership links to repoint at this organization (same chart only)."""
+
+    relationship_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class MovePeopleSkipped(BaseModel):
+    relationship_id: str
+    reason: str = Field(description="Why the link can't move, e.g. its organization is in another chart")
+
+
+class MovePeopleResult(BaseModel):
+    moved: int = Field(description="Links now pointing at the organization")
+    skipped: list[MovePeopleSkipped] = Field(default_factory=list)
 
 
 class OrganizationTreeNode(BaseModel):
@@ -149,7 +165,7 @@ class OrganizationPerson(BaseModel):
 class OrganizationSuggestion(BaseModel):
     """A pending suggestion on an organization unit, awaiting review.
 
-    `entity` is a person (`employed_by` / `member_of` the unit) or a sub-unit (`sub_org_of` it).
+    `entity` is a person (`employed_by` / `member_of` the unit) or a sub-organization (`sub_org_of` it).
     """
 
     candidate_id: str

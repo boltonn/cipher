@@ -10,21 +10,24 @@ import {
 } from "@/features/organizations/hooks/use-organization";
 import { METHOD_LABEL, explainSuggestion } from "@/features/organizations/lib/explain-suggestion";
 import type { NameSuggestion, NameSuggestionSide, OrganizationSuggestion } from "@/features/organizations/types";
-import { Building2, Check, HelpCircle, FileSearch, Sparkles, UserRound, X } from "lucide-react";
+import { Building2, Check, CheckCheck, HelpCircle, FileSearch, Network, Sparkles, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /**
- * What extraction proposed for this unit or anything below it, awaiting review: sub-units
+ * What extraction proposed for this unit or anything below it, awaiting review: sub-organizations
  * (`subOrgOf`, from signature unit chains) and people (from signatures or their email domain).
  * Accepting turns a suggestion into a real edge, so it joins the chart and the table.
  */
 export function OrganizationSuggestions({
+  kind,
   unitId,
   datasetIds,
   onSelectUnit,
 }: {
+  /** structure: where units sit (part of / sub-organizations), shown by the chart; people: members and unsettled names. */
+  kind: "structure" | "people";
   unitId: string;
   datasetIds: string[];
   onSelectUnit: (id: string) => void;
@@ -34,14 +37,21 @@ export function OrganizationSuggestions({
   const [reviewingNames, setReviewingNames] = useState<NameSuggestion | null>(null);
   const resolve = useResolveSuggestion();
   const [reviewing, setReviewing] = useState<OrganizationSuggestion | null>(null);
-  if (suggestions.length === 0 && nameSuggestions.length === 0) return null;
-
-  const units = suggestions.filter((s) => s.relationshipType === "subOrgOf");
-  const people = suggestions.filter((s) => s.relationshipType !== "subOrgOf");
+  const isStructure = kind === "structure";
+  const structure = suggestions.filter((s) => s.relationshipType === "subOrgOf");
+  const parents = isStructure ? structure.filter((s) => s.entity.id === unitId) : [];
+  const units = isStructure ? structure.filter((s) => s.entity.id !== unitId) : [];
+  const people = isStructure ? [] : suggestions.filter((s) => s.relationshipType !== "subOrgOf");
+  const names = isStructure ? [] : nameSuggestions;
+  if (parents.length + units.length + people.length + names.length === 0) return null;
+  const acceptAll = async (group: OrganizationSuggestion[]) => {
+    for (const s of group) await resolve.mutateAsync({ candidateId: s.candidateId, status: "confirmed" });
+  };
   const row = (s: OrganizationSuggestion) => (
     <SuggestionRow
       key={s.candidateId}
       suggestion={s}
+      isOwnParent={s.entity.id === unitId}
       isPending={resolve.isPending && resolve.variables?.candidateId === s.candidateId}
       onReview={() => setReviewing(s)}
       onResolve={(status) => resolve.mutate({ candidateId: s.candidateId, status })}
@@ -53,14 +63,40 @@ export function OrganizationSuggestions({
     <div className="rounded-xl border border-annotation/40 bg-annotation/5">
       <div className="flex flex-wrap items-center gap-2 border-b border-annotation/30 px-3 py-2 text-xs">
         <Sparkles size={13} className="text-annotation" />
-        <span className="font-semibold text-foreground">Suggestions</span>
+        <span className="font-semibold text-foreground">
+          {isStructure ? "Suggested structure" : "Suggested people"}
+        </span>
         <span className="text-muted-foreground">
-          found by extraction — check the sources, then accept to add them to the structure
+          {isStructure
+            ? "from names and shared email domains — accept to add them to the chart"
+            : "found by extraction — check the sources, then accept to add them"}
         </span>
       </div>
       <div className="max-h-80 overflow-y-auto">
+        {parents.length > 0 && (
+          <Group icon={Network} title="Part of" count={parents.length}>
+            {parents.map(row)}
+          </Group>
+        )}
         {units.length > 0 && (
-          <Group icon={Building2} title="Sub-units" count={units.length}>
+          <Group
+            icon={Building2}
+            title="Sub-organizations"
+            count={units.length}
+            action={
+              units.length > 1 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={resolve.isPending}
+                  onClick={() => acceptAll(units)}
+                  className="ml-auto h-6 gap-1 px-2 text-[11px]"
+                >
+                  <CheckCheck size={12} /> Accept all {units.length}
+                </Button>
+              )
+            }
+          >
             {units.map(row)}
           </Group>
         )}
@@ -69,9 +105,9 @@ export function OrganizationSuggestions({
             {people.map(row)}
           </Group>
         )}
-        {nameSuggestions.length > 0 && (
-          <Group icon={HelpCircle} title="Names not settled yet" count={nameSuggestions.length}>
-            {nameSuggestions.map((n) => (
+        {names.length > 0 && (
+          <Group icon={HelpCircle} title="Names not settled yet" count={names.length}>
+            {names.map((n) => (
               <NameSuggestionRow
                 key={n.mentionRelationshipIds[0]}
                 suggestion={n}
@@ -133,17 +169,21 @@ function Group({
   icon: Icon,
   title,
   count,
+  action,
   children,
 }: {
   icon: typeof Building2;
   title: string;
   count: number;
+  /** e.g. accept the whole group */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section>
       <h3 className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[11px] font-semibold text-muted-foreground">
         <Icon size={12} /> {title} <span className="font-normal">{count}</span>
+        {action}
       </h3>
       <ul className="divide-y divide-annotation/20">{children}</ul>
     </section>
@@ -152,12 +192,15 @@ function Group({
 
 function SuggestionRow({
   suggestion: s,
+  isOwnParent,
   isPending,
   onReview,
   onResolve,
   onSelectUnit,
 }: {
   suggestion: OrganizationSuggestion;
+  /** this page's own unit proposed under another organization: the parent opens its own page */
+  isOwnParent: boolean;
   isPending: boolean;
   onReview: () => void;
   onResolve: (status: "confirmed" | "rejected") => void;
@@ -183,13 +226,22 @@ function SuggestionRow({
           )}
           {s.role && <span className="text-muted-foreground">{s.role}</span>}
           <span className="text-muted-foreground">{isUnit ? "under" : "at"}</span>
-          <button
-            type="button"
-            onClick={() => onSelectUnit(s.unit.id)}
-            className="text-muted-foreground hover:text-primary hover:underline"
-          >
-            {entityLabel(s.unit.displayName)}
-          </button>
+          {isOwnParent ? (
+            <Link
+              href={`/organizations/${s.unit.id}`}
+              className="font-medium text-foreground hover:text-primary hover:underline"
+            >
+              {entityLabel(s.unit.displayName)}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSelectUnit(s.unit.id)}
+              className="text-muted-foreground hover:text-primary hover:underline"
+            >
+              {entityLabel(s.unit.displayName)}
+            </button>
+          )}
           <span className="rounded-sm border border-annotation/30 bg-annotation/10 px-1 text-[11px] text-annotation">
             {METHOD_LABEL[s.method]} · {Math.round(s.confidence * 100)}%
           </span>
@@ -199,9 +251,12 @@ function SuggestionRow({
         </p>
       </div>
       <span className="flex shrink-0 gap-1">
-        <Button variant="ghost" size="sm" onClick={onReview} className="h-7 gap-1 px-2 text-xs">
-          <FileSearch size={12} /> Sources
-        </Button>
+        {/* a name suggestion's evidence is its sentence; there are no source passages to open */}
+        {s.method !== "namePrefix" && (
+          <Button variant="ghost" size="sm" onClick={onReview} className="h-7 gap-1 px-2 text-xs">
+            <FileSearch size={12} /> Sources
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"

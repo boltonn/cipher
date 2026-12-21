@@ -1,6 +1,6 @@
+import type { EntitySource } from "@/features/entities/types";
 import { PaginatedResponse, SortOrderType } from "@/types/common";
 
-export type PersonSourceType = "manual" | "faceClustering";
 export type SexType = "female" | "male";
 
 export type PersonSortFieldType = "relevance" | "name" | "dateCreated" | "dateUpdated";
@@ -18,7 +18,7 @@ export interface Person {
   /** ISO 3166 alpha-3 codes; a person may hold two */
   nationalities: string[];
   isVerified: boolean;
-  source: PersonSourceType;
+  source: EntitySource;
   dateCreated: string;
   dateUpdated: string;
 }

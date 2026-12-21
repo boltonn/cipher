@@ -22,7 +22,8 @@ msg = ["compressed-rtf", "msg-parser", "pyparse[eml]"]
 email = ["pyparse[eml,msg]"]
 contacts = ["phonenumbers", "python-dateutil", "vobject"]
 layout = ["python-docx", "lxml", "pdfplumber", "pypdf", "pypdfium2", "python-bidi", "reportlab", "pillow"]
-all = ["pyparse[contacts,email,layout]"]
+document = ["olefile", "pillow", "pypdfium2"]
+all = ["pyparse[contacts,document,email,layout]"]
 
 
 [build-system]

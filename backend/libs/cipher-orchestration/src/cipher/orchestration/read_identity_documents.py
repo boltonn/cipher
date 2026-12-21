@@ -244,17 +244,28 @@ _REBUILD_STATEMENTS = (
        WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND extractor = :extractor AND entity_id IS NOT NULL
        UNION SELECT person_id FROM identity_document
        WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND person_id IS NOT NULL""",
-    # inferred number links touching them; resolution re-derives any other evidence supports
+    # inferred number links touching them (only this dataset's: a shared one just leaves it);
+    # resolution re-derives any other evidence supports
     """DELETE FROM entity_relationship r USING iddoc_entities t
+       WHERE r.dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND r.relationship_type = 'HAS_SELECTOR'
+         AND r.source = 'SELECTOR_INFERENCE' AND t.id IN (r.src_entity_id, r.dst_entity_id)""",
+    """UPDATE entity_relationship r SET dataset_ids = array_remove(r.dataset_ids, CAST(:dataset_id AS text))
+       FROM iddoc_entities t
        WHERE r.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND r.relationship_type = 'HAS_SELECTOR'
          AND r.source = 'SELECTOR_INFERENCE' AND t.id IN (r.src_entity_id, r.dst_entity_id)""",
     "DELETE FROM mention WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND extractor = :extractor",
-    # people and selectors left with no evidence and no edges (verified or analyst-named ones stay)
-    """DELETE FROM entity e USING iddoc_entities t
-       WHERE e.id = t.id AND NOT e.is_verified AND NOT e.is_display_name_set
+    # people and selectors left with no evidence and no edges (verified or analyst-named ones stay):
+    # deleted when only this dataset holds them, else they just leave it
+    """CREATE TEMP TABLE iddoc_orphans ON COMMIT DROP AS
+       SELECT e.id FROM entity e JOIN iddoc_entities t ON t.id = e.id
+       WHERE e.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND NOT e.is_verified AND NOT e.is_display_name_set
          AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.entity_id = e.id)
          AND NOT EXISTS (SELECT 1 FROM entity_relationship r WHERE e.id IN (r.src_entity_id, r.dst_entity_id))
          AND NOT EXISTS (SELECT 1 FROM face f WHERE f.person_id = e.id)""",
+    """DELETE FROM entity e USING iddoc_orphans o
+       WHERE e.id = o.id AND e.dataset_ids = ARRAY[CAST(:dataset_id AS text)]""",
+    """UPDATE entity e SET dataset_ids = array_remove(e.dataset_ids, CAST(:dataset_id AS text))
+       FROM iddoc_orphans o WHERE e.id = o.id""",
     # documents only this dataset holds (another dataset's copy keeps a shared one)
     """DELETE FROM identity_document
        WHERE dataset_ids = ARRAY[CAST(:dataset_id AS text)] AND NOT is_corrected AND date_rejected IS NULL""",
@@ -755,7 +766,7 @@ async def find_missing_portraits(session: "AsyncSession", *, model: "AsyncInsigh
     )
     faces = PostgresFaceRepository(session=session)
     found = 0
-    from face.utils.detection import open_upright  # noqa: PLC0415
+    from cipher.utils.images import open_upright  # noqa: PLC0415
 
     for sha256, uri in rows.all():
         image = await asyncio.to_thread(lambda uri=uri: open_upright(read_bytes(uri)))

@@ -1,3 +1,4 @@
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -46,6 +47,7 @@ from cipher.datastores.postgres.repositories.mention import (
     source_sql,
 )
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+from cipher.datastores.postgres.shared_rows import Removed, delete_or_detach
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
 from cipher.datastores.postgres.tables.entity_evidence import EntityEvidenceTable
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
@@ -104,6 +106,7 @@ from cipher.schemas.graph.ontology import (
     ONTOLOGY,
     EntitySource,
     EntityType,
+    MentionSource,
     RelationshipSource,
     RelationshipType,
     SelectorSubtype,
@@ -112,6 +115,8 @@ from cipher.schemas.graph.ontology import (
 )
 from cipher.schemas.graph.organization import (
     MEMBERSHIP_RELATIONSHIPS,
+    MovePeopleResult,
+    MovePeopleSkipped,
     OrganizationAffiliation,
     OrganizationCreate,
     OrganizationMember,
@@ -198,7 +203,7 @@ class CandidateRequest(NamedTuple):
     selector_values: list[str] | None = None
 
 
-_SUMMARY_COLUMNS = ("id", "entity_type", "display_name", "is_verified")
+_SUMMARY_COLUMNS = ("id", "entity_type", "display_name", "is_verified", "is_provisional")
 
 
 def _summary(row, prefix: str) -> EntitySummary:
@@ -262,6 +267,27 @@ _ADD_ENTITY_DATASETS_SQL = """
 UPDATE entity SET dataset_ids = ARRAY(SELECT DISTINCT unnest(dataset_ids || CAST(:datasets AS text[])))
 WHERE id = ANY(:ids) AND NOT dataset_ids @> CAST(:datasets AS text[])
 """
+
+
+_SELECTOR_LOOKUP_CHUNK = 5000
+_MERGE_SELECTOR_ATTRIBUTES_SQL = """
+UPDATE selector SET attributes = selector.attributes || v.attrs, date_updated = now()
+FROM unnest(CAST(:ids AS text[]), CAST(CAST(:attrs AS text[]) AS jsonb[])) AS v(entity_id, attrs)
+WHERE selector.entity_id = v.entity_id
+"""
+
+
+def _new_entity_row(entity: EntityCreate, *, has_detail: bool) -> EntityTable:
+    """The `entity` row for a new entity (not yet added to a session)."""
+    values = strip_null_bytes(entity.model_dump(by_alias=False, exclude={"tags"}))
+    values["display_name_normalized"] = normalize_name(entity.display_name) if entity.display_name else ""
+    # The resolver's names start provisional; an analyst's entity or a gazetteer place doesn't.
+    values["is_provisional"] = (
+        entity.entity_type in NAME_ENTITY_TYPES
+        and entity.source != EntitySource.MANUAL
+        and not (entity.entity_type == EntityType.LOCATION and has_detail)
+    )
+    return EntityTable(**values)
 
 
 async def add_entity_datasets(session: AsyncSession, *, entity_ids: list[str], dataset_ids: list[str]) -> None:
@@ -356,17 +382,8 @@ class PostgresEntityRepository(EntityRepository):
         Its `tags` (and a location detail's) are recorded as `source`'s decision -- required when there are any.
         With `commit=False` the rows are only flushed, for a caller that commits a whole batch once.
         """
-        values = strip_null_bytes(entity.model_dump(by_alias=False, exclude={"tags"}))
-        values["display_name_normalized"] = normalize_name(entity.display_name) if entity.display_name else ""
-        # The resolver's names start provisional; an analyst's entity or a gazetteer place doesn't.
-        values["is_provisional"] = (
-            entity.entity_type in NAME_ENTITY_TYPES
-            and entity.source != EntitySource.MANUAL
-            and not (entity.entity_type == EntityType.LOCATION and detail is not None)
-        )
         tags = list(entity.tags or [])
-
-        row = EntityTable(**values)
+        row = _new_entity_row(entity, has_detail=detail is not None)
         self.session.add(row)
         await self.session.flush()
 
@@ -480,18 +497,21 @@ class PostgresEntityRepository(EntityRepository):
         await self.session.commit()
         return result
 
-    async def remove_event(self, event_id: str) -> bool:
+    async def remove_event(self, event_id: str) -> Removed:
         """Take an event out of the graph (its entity node); the event itself is kept."""
-        return await self.delete_entity(event_id) if await self.session.get(EntityTable, event_id) else False
+        return await self.delete_entity(event_id) if await self.session.get(EntityTable, event_id) else Removed()
 
-    async def delete_entity(self, entity_id: str) -> bool:
-        """Delete an entity node (detail rows, mentions, and edges cascade or null out) and its tags."""
-        result = await self.session.execute(delete(EntityTable).where(EntityTable.id == entity_id))
+    async def delete_entity(self, entity_id: str) -> Removed:
+        """Delete an entity node (detail rows, mentions, and edges cascade or null out) and its tags.
+
+        One another dataset also holds only leaves the caller's datasets (`delete_or_detach`).
+        """
+        removed = await delete_or_detach(self.session, EntityTable, EntityTable.id == entity_id)
         await PostgresTagRepository(self.session).delete_for_targets(
-            target_type=TagTargetType.ENTITY, target_ids=[entity_id]
+            target_type=TagTargetType.ENTITY, target_ids=removed.deleted
         )
         await self.session.commit()
-        return affected_rows(result) > 0
+        return removed
 
     async def attach_to_dataset(self, *, entity_ids: list[str], dataset_id: str) -> int:
         """Add a dataset or deck to these entities (the ones the caller can see). Returns how many were added."""
@@ -558,11 +578,26 @@ class PostgresEntityRepository(EntityRepository):
         shared-id bridge (`entity.location_id -> location.id`, SET NULL) so its
         rows are removed explicitly first -- but only the bridged ones, leaving
         standalone `location` rows (e.g. a photo's EXIF point with no entity)
-        untouched. Returns `{"entities": n, "locations": m}`.
+        untouched. One another dataset also holds just leaves this dataset, unless a
+        mention here still names it (a text both datasets hold keeps its mentions).
+        Returns `{"entities": n, "locations": m, "entities_detached": k}`.
         """
         doomed = select(EntityTable.id).where(
             EntityTable.dataset_ids == [dataset_id],
             EntityTable.source != EntitySource.MANUAL,
+        )
+        detached = await self.session.execute(
+            update(EntityTable)
+            .where(
+                EntityTable.dataset_ids.contains([dataset_id]),
+                EntityTable.dataset_ids != [dataset_id],
+                EntityTable.source != EntitySource.MANUAL,
+                ~select(MentionTable.id)
+                .where(MentionTable.entity_id == EntityTable.id, MentionTable.dataset_ids.contains([dataset_id]))
+                .exists(),
+            )
+            .values(dataset_ids=func.array_remove(EntityTable.dataset_ids, dataset_id))
+            .execution_options(synchronize_session=False)
         )
         loc_result = await self.session.execute(
             delete(LocationTable).where(
@@ -575,7 +610,11 @@ class PostgresEntityRepository(EntityRepository):
         )
         ent_result = await self.session.execute(delete(EntityTable).where(EntityTable.id.in_(doomed)))
         await self.session.commit()
-        return {"entities": affected_rows(ent_result), "locations": affected_rows(loc_result)}
+        return {
+            "entities": affected_rows(ent_result),
+            "locations": affected_rows(loc_result),
+            "entities_detached": affected_rows(detached),
+        }
 
     async def _list_stats(
         self,
@@ -720,7 +759,7 @@ class PostgresEntityRepository(EntityRepository):
         evidence = None
         if precounted and (
             request.exclude_source_tags
-            or request.extractors
+            or request.sources
             or (request.min_mentions or 0) > 1
             or request.sort_by == EntitySortField.FILE_COUNT
             or (request.sort_by in (EntitySortField.MENTION_COUNT, EntitySortField.EVIDENCE) and not request.query)
@@ -728,13 +767,13 @@ class PostgresEntityRepository(EntityRepository):
             evidence = await self._evidence_totals(
                 dataset_ids=request.dataset_ids,
                 visible=bool(request.exclude_source_tags),
-                extractors=request.extractors,
+                sources=request.sources,
             )
             # one lookup for every count condition (several IN lists over the same totals plan badly)
             kept = [evidence.c.mention_count >= max(request.min_mentions or 1, 1)]
-            if request.extractors:
+            if request.sources:
                 kept.append(evidence.c.is_found)
-            if request.exclude_source_tags or request.extractors or (request.min_mentions or 0) > 1:
+            if request.exclude_source_tags or request.sources or (request.min_mentions or 0) > 1:
                 where.append(EntityTable.id.in_(select(evidence.c.entity_id).where(*kept)))
         elif request.min_mentions and request.min_mentions > 1:
             where.append(
@@ -843,7 +882,7 @@ class PostgresEntityRepository(EntityRepository):
         )
 
     async def _evidence_totals(  # noqa: ANN202
-        self, *, dataset_ids: list[str] | None, visible: bool, extractors: list[str] | None = None
+        self, *, dataset_ids: list[str] | None, visible: bool, sources: list[MentionSource] | None = None
     ):
         """Each entity's precounted mentions, files and correspondent flag over these datasets, as a subquery.
 
@@ -859,7 +898,11 @@ class PostgresEntityRepository(EntityRepository):
                 func.sum(getattr(ev, f"{prefix}mention_count")).label("mention_count"),
                 func.sum(getattr(ev, f"{prefix}file_count")).label("file_count"),
                 func.bool_or(getattr(ev, f"{prefix}is_correspondent")).label("is_correspondent"),
-                (func.bool_or(ev.extractors.overlap(extractors)) if extractors else literal(True)).label("is_found"),
+                (
+                    func.bool_or(ev.extractors.overlap([str(source) for source in sources]))
+                    if sources
+                    else literal(True)
+                ).label("is_found"),
             )
             .where(*([ev.dataset_id.in_(dataset_ids)] if dataset_ids else []))
             .group_by(ev.entity_id)
@@ -934,7 +977,7 @@ class PostgresEntityRepository(EntityRepository):
                     mention_count=mentions,
                     file_count=files,
                     files=[AttributeFile(id=f, path=paths[f]) for f in file_ids or [] if f in paths],
-                    extractors=extractors or [],
+                    sources=extractors or [],
                 )
             )
         person = await self.session.get(PersonTable, entity.person_id) if entity.person_id else None
@@ -1424,6 +1467,72 @@ class PostgresEntityRepository(EntityRepository):
         )
         return entity, True
 
+    async def get_or_create_selectors(self, selectors: Sequence[SelectorCreate]) -> dict[tuple[SelectorType, str], str]:
+        """`get_or_create_selector` for many at once: one read, then one write of each kind. Does not commit.
+
+        Each `(selector_type, normalized_value)` keeps its first spelling here; `entity_id` on the inputs is
+        ignored. A hit gains the input's `dataset_ids` and merges its `attributes`; a miss becomes an entity
+        named by its normalized value. Selectors have no name keys, so none are written.
+
+        Returns:
+            The entity id per `(selector_type, normalized_value)`.
+        """
+        wanted: dict[tuple[SelectorType, str], SelectorCreate] = {}
+        for selector in selectors:
+            wanted.setdefault((selector.selector_type, selector.normalized_value), selector)
+        found: dict[tuple[SelectorType, str], tuple[str, list[str]]] = {}
+        values = sorted({value for _, value in wanted})
+        for start in range(0, len(values), _SELECTOR_LOOKUP_CHUNK):
+            rows = await self.session.execute(
+                select(
+                    SelectorTable.selector_type,
+                    SelectorTable.normalized_value,
+                    SelectorTable.entity_id,
+                    EntityTable.dataset_ids,
+                )
+                .join(EntityTable, EntityTable.id == SelectorTable.entity_id)
+                .where(SelectorTable.normalized_value.in_(values[start : start + _SELECTOR_LOOKUP_CHUNK]))
+            )
+            found |= {(t, v): (entity_id, list(ds)) for t, v, entity_id, ds in rows if (t, v) in wanted}
+
+        missing_by_datasets: dict[tuple[str, ...], list[str]] = {}
+        merges: list[tuple[str, dict[str, str]]] = []
+        for key, (entity_id, dataset_ids) in found.items():
+            selector = wanted[key]
+            if missing := tuple(d for d in selector.dataset_ids if d not in dataset_ids):
+                missing_by_datasets.setdefault(missing, []).append(entity_id)
+            if selector.attributes:
+                merges.append((entity_id, selector.attributes))
+        for missing, entity_ids in missing_by_datasets.items():
+            await add_entity_datasets(self.session, entity_ids=entity_ids, dataset_ids=list(missing))
+        if merges:
+            await self.session.execute(
+                text(_MERGE_SELECTOR_ATTRIBUTES_SQL),
+                {"ids": [entity_id for entity_id, _ in merges], "attrs": [json.dumps(a) for _, a in merges]},
+            )
+
+        new = {key: selector for key, selector in wanted.items() if key not in found}
+        rows = {
+            key: _new_entity_row(
+                EntityCreate(
+                    dataset_ids=selector.dataset_ids,
+                    entity_type=EntityType.SELECTOR,
+                    display_name=selector.normalized_value,
+                ),
+                has_detail=True,
+            )
+            for key, selector in new.items()
+        }
+        if rows:
+            self.session.add_all(rows.values())
+            await self.session.flush()
+            self.session.add_all(
+                SelectorTable(**strip_null_bytes(selector.model_dump(by_alias=False) | {"entity_id": rows[key].id}))
+                for key, selector in new.items()
+            )
+            await self.session.flush()
+        return {key: entity_id for key, (entity_id, _) in found.items()} | {key: row.id for key, row in rows.items()}
+
     async def promote_entity(self, entity_id: str, *, reviewed_by: str | None = None) -> Entity | None:
         """Make a provisional entity canonical, keeping its id (its mentions stay put).
 
@@ -1616,6 +1725,90 @@ class PostgresEntityRepository(EntityRepository):
                     attributes={},
                     reviewed_by=reviewed_by,
                     date_reviewed=datetime.now(UTC) if reviewed_by else None,
+                )
+            )
+        await self.session.commit()
+
+    async def move_people(
+        self, relationship_ids: list[str], *, organization_id: str, reviewed_by: str | None
+    ) -> MovePeopleResult:
+        """Point people's `employed_by` / `member_of` links at `organization_id`, another organization in the same chart.
+
+        The role and other attributes carry over and the mover is stamped as reviewer; sources keep showing
+        because a link's evidence also counts mentions of its organization's parent organizations. A person who
+        already holds the same link there keeps one link, the attributes combined.
+        """
+        chart = {node.entity.id for node in (await self.organization_tree(organization_id)).nodes}
+        links = (
+            await self.session.execute(
+                select(EntityRelationshipTable).where(EntityRelationshipTable.id.in_(relationship_ids))
+            )
+        ).scalars()
+        found: dict[str, EntityRelationshipTable] = {link.id: link for link in links}
+        skipped: list[MovePeopleSkipped] = []
+        for relationship_id in dict.fromkeys(relationship_ids):
+            link = found.get(relationship_id)
+            reason = (
+                "No such link"
+                if link is None
+                else "Only employment and membership links move"
+                if link.relationship_type not in (RelationshipType.EMPLOYED_BY, RelationshipType.MEMBER_OF)
+                else "Its organization is in another chart"
+                if link.dst_entity_id not in chart
+                else None
+            )
+            if reason or link is None:
+                skipped.append(MovePeopleSkipped(relationship_id=relationship_id, reason=reason or "No such link"))
+                continue
+            if link.dst_entity_id == organization_id:
+                continue
+            existing = await self.session.scalar(
+                select(EntityRelationshipTable).where(
+                    EntityRelationshipTable.src_entity_id == link.src_entity_id,
+                    EntityRelationshipTable.dst_entity_id == organization_id,
+                    EntityRelationshipTable.relationship_type == link.relationship_type,
+                )
+            )
+            stamp = {"reviewed_by": reviewed_by, "date_reviewed": datetime.now(UTC)}
+            if existing is None:
+                await self.session.execute(
+                    update(EntityRelationshipTable)
+                    .where(EntityRelationshipTable.id == link.id)
+                    .values(dst_entity_id=organization_id, **stamp)
+                )
+            else:
+                await self.session.execute(
+                    update(EntityRelationshipTable)
+                    .where(EntityRelationshipTable.id == existing.id)
+                    .values(
+                        attributes={**(link.attributes or {}), **(existing.attributes or {})},
+                        dataset_ids=sorted({*existing.dataset_ids, *link.dataset_ids}),
+                        **stamp,
+                    )
+                )
+                await self.session.execute(delete(EntityRelationshipTable).where(EntityRelationshipTable.id == link.id))
+        await self.session.commit()
+        return MovePeopleResult(moved=len(dict.fromkeys(relationship_ids)) - len(skipped), skipped=skipped)
+
+    async def settle_parent_suggestions(self, entity_id: str, parent_id: str | None, *, reviewed_by: str) -> None:
+        """An analyst placed `entity_id` by hand: its pending `sub_org_of` suggestions are answered.
+
+        The one naming `parent_id` is confirmed, every other one rejected (None: top level, all rejected).
+        """
+        pending = (
+            EntityRelationshipCandidateTable.src_entity_id == entity_id,
+            EntityRelationshipCandidateTable.relationship_type == RelationshipType.SUB_ORG_OF,
+            EntityRelationshipCandidateTable.status == RelationshipCandidateStatus.PENDING,
+        )
+        for agrees in (True, False):
+            same = EntityRelationshipCandidateTable.dst_entity_id == parent_id
+            await self.session.execute(
+                update(EntityRelationshipCandidateTable)
+                .where(*pending, same if agrees else ~same)
+                .values(
+                    status=RelationshipCandidateStatus.CONFIRMED if agrees else RelationshipCandidateStatus.REJECTED,
+                    reviewed_by=reviewed_by,
+                    reviewed_at=datetime.now(UTC),
                 )
             )
         await self.session.commit()
@@ -1914,7 +2107,8 @@ class PostgresEntityRepository(EntityRepository):
     ) -> list[OrganizationSuggestion]:
         """Pending suggestions on this unit or anything below it (suggested units included), most confident first.
 
-        People proposed as `employed_by` / `member_of` a unit, and units proposed as `sub_org_of` one.
+        People proposed as `employed_by` / `member_of` a unit, units proposed as `sub_org_of` one, and the
+        parents this unit itself is proposed under.
         """
         candidate = EntityRelationshipCandidateTable
         member = EntityTable.__table__.alias("member")
@@ -1931,7 +2125,13 @@ class PostgresEntityRepository(EntityRepository):
                 .join(unit, unit.c.id == candidate.dst_entity_id)
                 .where(
                     candidate.status == RelationshipCandidateStatus.PENDING,
-                    candidate.dst_entity_id.in_(scope),
+                    or_(
+                        candidate.dst_entity_id.in_(scope),
+                        and_(
+                            candidate.src_entity_id == entity_id,
+                            candidate.relationship_type == RelationshipType.SUB_ORG_OF,
+                        ),
+                    ),
                     *([candidate.dataset_id.in_(dataset_ids)] if dataset_ids else []),
                     or_(
                         and_(
@@ -2110,19 +2310,23 @@ class PostgresEntityRepository(EntityRepository):
         ]
 
     async def _selector_sources(self, values: list[str]) -> list[dict]:
-        """Per value and extractor: distinct files (a text through its earliest copy), and the file when only one."""
+        """Per value and extractor: distinct files (a text through its earliest copy), and the file when only one.
+
+        Sender / recipient headers are left out: they are the sent / received counts.
+        """
         sql = f"""
             WITH ms AS (
                 SELECT m.normalized_value AS value, m.extractor, {source_sql()} AS source,
                        min(m.start_offset) FILTER (WHERE m.mentioned_type = 'EXTRACTED_TEXT') AS focus_offset
                 FROM mention m
                 WHERE m.normalized_value = ANY(cast(:values AS text[])) AND m.extractor IS NOT NULL
+                  AND coalesce(m.field_path, '') !~ '^header\\.(from|sender|to|cc|bcc)'
                 GROUP BY 1, 2, 3
             ), per AS (
                 SELECT value, extractor, count(*) AS file_count, min(source) AS source, min(focus_offset) AS focus_offset
                 FROM ms GROUP BY 1, 2
             )
-            SELECT value, extractor, file_count,
+            SELECT value, extractor AS source, file_count,
                    CASE WHEN file_count = 1 THEN {first_copy_sql("per.source")} END AS file_id,
                    CASE WHEN file_count = 1 THEN focus_offset END AS focus_offset
             FROM per

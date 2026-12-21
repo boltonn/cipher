@@ -115,6 +115,16 @@ export function useAddSubUnits() {
   });
 }
 
+/** Point people's links at another organization in the chart; every knowledge view refreshes. */
+export function useMovePeople() {
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: ({ organizationId, relationshipIds }: { organizationId: string; relationshipIds: string[] }) =>
+      organizationsService.movePeople(organizationId, relationshipIds),
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Couldn't move them"),
+  });
+}
+
 /** Take an organization out from under its parent. */
 export function useRemoveParent() {
   return useMutation({

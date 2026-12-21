@@ -4,9 +4,9 @@
 
 ## What it adds
 The organizations list is scoped by the shared dataset picker and shows hierarchy: by default only
-top-level organizations (no parent unit in the selected datasets), each with its direct sub-unit count. It also
+top-level organizations (no parent unit in the selected datasets), each with its direct sub-organization count. It also
 has tags / country / Verified only filters, a sort menu and a card/table toggle. Cards and rows can be selected
-and put under one parent at once ("Make sub-units of…"). The organization page (org chart, people table,
+and put under one parent at once ("Make sub-organizations of…"). The organization page (org chart, people table,
 suggestions) is limited to the selected datasets too. An organization's parent is its one `sub_org_of` edge;
 `organization.parent_id` no longer exists.
 
@@ -72,7 +72,7 @@ long pipeline (e.g. `resolve-entities`) holds a transaction open.
   (`entity-attribute-values.tsx`); category field and filter replaced by tags; `org-chart.tsx` shows a unit's tags;
   `ontology-reference.tsx` wording. The organizations filter row is tags, country and Verified only.
 
-## Edge-only hierarchy, "Make sub-units of…"
+## Edge-only hierarchy, "Make sub-organizations of…"
 - **schemas** `graph/organization.py`: `parent_id` removed from `OrganizationBase` / `OrganizationUpdate`; new
   `SubUnitsRequest` (`unit_ids`, 1-500), `SubUnitsResult` (`moved`, `skipped[{entity_id, reason}]`).
   `graph/ontology.py` organization and `sub_org_of` descriptions say the edge is the only record.
@@ -89,7 +89,7 @@ long pipeline (e.g. `resolve-entities`) holds a transaction open.
   `removeParent`, `useAddSubUnits`, `useRemoveParent`, `SubUnitsResult`; new
   `components/make-sub-units-dialog.tsx` (`MakeSubUnitsDialog`: picked units + parent `EntityPicker`);
   `organizations-table.tsx` row checkboxes (shift-click ranges); `app/(app)/organizations/page.tsx` card
-  checkboxes, `SelectionBar` with "Make sub-units of…" (selection clears on any filter/page change);
+  checkboxes, `SelectionBar` with "Make sub-organizations of…" (selection clears on any filter/page change);
   `edit-entity-dialog.tsx` reads the current parent from `useOrganizationStructure` and saves through the two
   new calls; `EntityDetail.parentId` removed.
 
@@ -106,7 +106,7 @@ None.
 - `GET /organizations/<org>/tree?datasetIds=<id>`: only units in that dataset and the ones above them.
 - `/organizations`: picker, filters, "Top level only" and the card/table toggle; `/organizations/<id>`: the
   chart and people change with the picker.
-- Search a name in table view, tick rows, "Make sub-units of…", pick a parent: the rows leave the top-level
+- Search a name in table view, tick rows, "Make sub-organizations of…", pick a parent: the rows leave the top-level
   list, the parent's count rises, and choosing the parent's own unit as its parent is reported as skipped.
 
 ## Gotchas

@@ -1,10 +1,12 @@
 """Gold texts for nerd, reviewed in the CIPHER app.
 
-* ``select`` -- pick texts from a dataset, stratified by shape (newsletters with footers, reply
-  chains, tables/forms, other), and write a checklist of app links. Review each text in the app
-  per ``labeling-guide.md`` (fix, add, remove mentions), then tick its line.
-* ``export`` -- ticked texts -> JSONL ``{doc_id, dataset, stratum, text, spans: [{start, end, label}]}``.
-  Real data: keep it under ``~/data``, never in the repo.
+* ``select`` -- pick emails from a dataset by Gmail category (``SHARES``: mostly personal mail, then
+  receipts / updates, a few promotions; spam and uncategorised mail left out), always keeping texts an
+  analyst already corrected or checked, and copy their files into a folder to load as a sample dataset.
+  In the app, review each text of the sample per ``labeling-guide.md`` (fix, add, remove mentions),
+  then press "Mark mentions checked".
+* ``export`` -- the sample dataset's checked texts -> JSONL
+  ``{doc_id, dataset, stratum, text, spans: [{start, end, label}]}``. Real data: keep it under ``~/data``.
 * ``score`` -- run nerd over the gold texts the way the pipeline does (whole text) and report
   exact and overlapping-span precision/recall/F1 per label, or score another JSONL of predicted
   spans (an LLM labeller) with ``--predictions``.
@@ -12,14 +14,17 @@
 Run from ``backend/`` with the dev ``.env``::
 
     uv run --no-sync python analytics/nerd/scripts/gold.py select --dataset rag --n 200
-    uv run --no-sync python analytics/nerd/scripts/gold.py export
+    uv run --no-sync cipher create-dataset nerd-gold
+    uv run --no-sync cipher load-files ~/data/ner/gold/sample --dataset-name nerd-gold
+    uv run --no-sync cipher extract-text --dataset-name nerd-gold   # texts and mentions are shared with rag
+    uv run --no-sync python analytics/nerd/scripts/gold.py export --dataset nerd-gold
     uv run --no-sync python analytics/nerd/scripts/gold.py score --model-dir ~/models/nerd/nerd-canon-v3
 """
 
 import argparse
 import asyncio
 import json
-import re
+import shutil
 from collections import Counter
 from pathlib import Path
 
@@ -34,28 +39,29 @@ LABELS = {
     ("LOCATION", "name"): "location.name",
     ("LOCATION", "address"): "location.address",
 }
-STRATA = ("footer", "conversation", "table", "other")
-_LINE = re.compile(r"^- \[([ xX])\] .*?files/([0-9a-f-]{36})\b.*?stratum=(\w+)")
+# Gmail's category (file.source_tags) -> sample group, and each group's share of the sample.
+_STRATUM_SQL = """
+    case when f.source_tags ? 'personal' then 'personal'
+         when f.source_tags ?| array['updates', 'purchases', 'bills', 'travel'] then 'transactional'
+         when f.source_tags ?| array['promotions', 'social', 'forums'] then 'marketing'
+         else 'other' end"""
+SHARES = {"personal": 0.60, "transactional": 0.25, "marketing": 0.15}
 
-_SELECT_SQL = """
-with texts as (
-  select distinct on (t.id) f.id as file_id, t.content,
-    case when t.content ~* 'unsubscribe' then 'footer'
-         when t.content ~ '(wrote:|\\nFrom: )' then 'conversation'
-         when length(t.content) - length(replace(t.content, '|', '')) > 40 then 'table'
-         else 'other' end as stratum
-  from extracted_text t join file f on f.text_id = t.id join dataset d on d.id = f.dataset_id
-  where d.name = :dataset and f.filetype = any(:filetypes) and length(t.content) between :min_chars and :max_chars
-  order by t.id, f.id
-)
-select file_id, stratum from (
-  select file_id, stratum, row_number() over (partition by stratum order by md5(file_id || :seed)) as rank from texts
-) ranked where rank <= :per_stratum order by stratum, rank
+_ANNOTATED_SQL = """(t.date_mentions_checked is not null or exists (
+    select 1 from mention m where m.mentioned_type = 'EXTRACTED_TEXT' and m.mentioned_id = t.id and m.extractor = 'manual'))"""
+
+_SELECT_SQL = f"""
+select distinct on (t.id) f.uri, {_STRATUM_SQL} as stratum, {_ANNOTATED_SQL} as annotated, md5(f.id || :seed) as draw
+from extracted_text t join file f on f.text_id = t.id join dataset d on d.id = f.dataset_id
+where d.name = :dataset and f.filetype = any(:filetypes)
+  and ({_ANNOTATED_SQL} or (length(t.content) between :min_chars and :max_chars and not f.message_states ? 'spam'))
+order by t.id, f.id
 """
 
-_TEXTS_SQL = """
-select f.id, t.content, d.name as dataset from extracted_text t
-join file f on f.text_id = t.id join dataset d on d.id = f.dataset_id where f.id = any(:file_ids)
+_TEXTS_SQL = f"""
+select f.id, t.content, d.name as dataset, {_STRATUM_SQL} as stratum from extracted_text t
+join file f on f.text_id = t.id join dataset d on d.id = f.dataset_id
+where d.name = :dataset and t.date_mentions_checked is not null
 """
 
 _MENTIONS_SQL = """
@@ -66,57 +72,49 @@ where f.id = any(:file_ids) and m.mentioned_type = 'EXTRACTED_TEXT' and m.start_
 """
 
 
-async def select(*, dataset: str, n: int, seed: str, filetypes: list[str], app_url: str, out: Path) -> None:
-    """Write a checklist of `n` texts, an equal share per stratum."""
+async def select(*, dataset: str, n: int, seed: str, filetypes: list[str], out: Path) -> None:
+    """Copy `n` texts' files into `out` (load it as the sample dataset): every annotated text, then by `SHARES`."""
     async with get_session_context() as session:
         rows = (
             await session.execute(
                 sql(_SELECT_SQL),
-                {
-                    "dataset": dataset,
-                    "filetypes": filetypes,
-                    "min_chars": 200,
-                    "max_chars": 20000,
-                    "seed": seed,
-                    "per_stratum": -(-n // len(STRATA)),
-                },
+                {"dataset": dataset, "filetypes": filetypes, "min_chars": 200, "max_chars": 20000, "seed": seed},
             )
         ).all()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    lines = [
-        f"# nerd gold: {dataset}",
-        "",
-        "Review each text in the app per analytics/nerd/labeling-guide.md, then tick it ([x]).",
-        "",
-    ]
-    lines += [f"- [ ] {app_url}/files/{file_id} stratum={stratum}" for file_id, stratum in rows]
-    out.write_text("\n".join(lines) + "\n")
-    print(f"{len(rows)} texts ({dict(Counter(s for _, s in rows))}) -> {out}")
+    chosen = [(uri, stratum) for uri, stratum, annotated, _ in rows if annotated]
+    for stratum, share in SHARES.items():
+        room = round(n * share) - sum(1 for _, s in chosen if s == stratum)
+        pool = sorted((draw, uri) for uri, s, annotated, draw in rows if s == stratum and not annotated)
+        chosen += [(uri, stratum) for _, uri in pool[: max(room, 0)]]
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise SystemExit(f"{out} is not empty: move the old sample away first")
+    for uri, _ in chosen:
+        if not uri.startswith("file://"):
+            raise SystemExit(f"Only local files can be copied: {uri}")
+        source = Path(uri.removeprefix("file://"))
+        target = out / source.name
+        if target.exists():  # same filename from another folder: keep both
+            target = out / f"{source.stem}-{len(list(out.iterdir()))}{source.suffix}"
+        shutil.copy2(source, target)
+    annotated = sum(1 for *_, a, _ in rows if a)
+    print(f"{len(chosen)} files ({dict(Counter(s for _, s in chosen))}; {annotated} annotated) -> {out}")
 
 
-async def export(*, checklist: Path, out: Path, include_unticked: bool = False) -> None:
-    """Ticked checklist texts (or all of them, for labelling runs) and their mentions -> gold JSONL."""
-    lines = (m for line in checklist.read_text().splitlines() if (m := _LINE.match(line)))
-    ticked = {m.group(2): m.group(3) for m in lines if include_unticked or m.group(1) != " "}
-    if not ticked:
-        raise SystemExit(f"No ticked texts in {checklist}")
+async def export(*, dataset: str, out: Path) -> None:
+    """A dataset's checked texts ("Mark mentions checked" in the app) and their mentions -> gold JSONL."""
     async with get_session_context() as session:
-        params = {"file_ids": list(ticked)}
-        texts = (await session.execute(sql(_TEXTS_SQL), params)).all()
-        mentions = (await session.execute(sql(_MENTIONS_SQL), params)).all()
+        texts = (await session.execute(sql(_TEXTS_SQL), {"dataset": dataset})).all()
+        if not texts:
+            raise SystemExit(f"No texts in {dataset} are marked mentions checked")
+        mentions = (await session.execute(sql(_MENTIONS_SQL), {"file_ids": [row[0] for row in texts]})).all()
     spans: dict[str, set[tuple[int, int, str]]] = {}
     for file_id, start, end, entity_type, attribute in mentions:
         spans.setdefault(file_id, set()).add((start, end, LABELS[(entity_type, attribute)]))
     with out.open("w") as f:
-        for file_id, content, dataset in texts:
+        for file_id, content, dataset_name, stratum in texts:
             doc_spans = [{"start": s, "end": e, "label": label} for s, e, label in sorted(spans.get(file_id, ()))]
-            row = {
-                "doc_id": file_id,
-                "dataset": dataset,
-                "stratum": ticked[file_id],
-                "text": content,
-                "spans": doc_spans,
-            }
+            row = {"doc_id": file_id, "dataset": dataset_name, "stratum": stratum, "text": content, "spans": doc_spans}
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     print(f"{len(texts)} texts, {sum(len(v) for v in spans.values())} spans -> {out}")
 
@@ -180,12 +178,10 @@ def main() -> None:
     pick.add_argument("--n", type=int, default=200)
     pick.add_argument("--seed", default="gold-v1")
     pick.add_argument("--filetypes", nargs="+", default=["eml", "msg"])
-    pick.add_argument("--app-url", default="http://localhost:3000")
-    pick.add_argument("--out", type=Path, default=GOLD_DIR / "checklist.md")
+    pick.add_argument("--out", type=Path, default=GOLD_DIR / "sample")
     dump = commands.add_parser("export")
-    dump.add_argument("--checklist", type=Path, default=GOLD_DIR / "checklist.md")
+    dump.add_argument("--dataset", default="nerd-gold")
     dump.add_argument("--out", type=Path, default=GOLD_DIR / "gold.jsonl")
-    dump.add_argument("--all", action="store_true", help="unticked texts too (their spans are unreviewed)")
     rate = commands.add_parser("score")
     rate.add_argument("--gold", type=Path, default=GOLD_DIR / "gold.jsonl")
     rate.add_argument("--model-dir", default=str(Path.home() / "models" / "nerd" / "nerd-canon-v3"))
@@ -203,12 +199,11 @@ def main() -> None:
                 n=args.n,
                 seed=args.seed,
                 filetypes=args.filetypes,
-                app_url=args.app_url,
                 out=args.out,
             )
         )
     elif args.command == "export":
-        asyncio.run(export(checklist=args.checklist, out=args.out, include_unticked=args.all))
+        asyncio.run(export(dataset=args.dataset, out=args.out))
     else:
         predicted = (
             _read_spans(args.predictions)

@@ -146,7 +146,7 @@ export function EvidenceCard({ evidence }: { evidence: RelationshipEvidence }) {
 
 /** The rule behind the suggestion, spelled out -- for an email-domain one, the numbers it rests on. */
 function Why({ suggestion }: { suggestion: OrganizationSuggestion }) {
-  const e = suggestion.explanation;
+  const e = suggestion.method === "emailDomain" ? suggestion.explanation : null;
   return (
     <div className="rounded-lg border border-annotation/40 bg-annotation/5 px-3 py-2 text-xs">
       <p className="text-foreground">{explainSuggestion(suggestion)}</p>

@@ -100,9 +100,12 @@ function FaceStrip({ personId }: { personId: string }) {
 function PersonPreview({
   person,
   tone,
+  takesName,
 }: {
   person: Pick<Person, "id" | "name"> & { aliases?: string[] };
   tone: "keep" | "remove";
+  /** The kept record is unnamed: the name it takes from the deleted one. */
+  takesName?: string;
 }) {
   return (
     <div
@@ -121,7 +124,8 @@ function PersonPreview({
       </span>
       <PersonAvatar person={person} size="lg" />
       <div className="min-w-0 w-full">
-        <p className="truncate text-sm font-semibold text-foreground">{person.name || "Unnamed"}</p>
+        <p className="truncate text-sm font-semibold text-foreground">{person.name || takesName || "Unnamed"}</p>
+        {!person.name && takesName && <p className="text-[11px] text-muted-foreground">takes this name</p>}
         {person.aliases && person.aliases.length > 0 && (
           <p className="truncate text-[11px] text-muted-foreground">aka {person.aliases.join(", ")}</p>
         )}
@@ -199,7 +203,7 @@ function MergePersonForm({
   };
   const kept = isKeepingOther ? other : person;
   const removed = isKeepingOther ? person : other;
-  const keptName = kept.name || "the kept person";
+  const keptName = kept.name || removed.name || "the kept person";
   const removedName = removed.name || "the other person";
 
   const runMerge = () => {
@@ -252,6 +256,7 @@ function MergePersonForm({
             placeholder="Select the duplicate…"
             withAvatars
             allowCreate={false}
+            excludeId={person.id}
             onSelect={(id) => setSourceId(id)}
           />
           <div className="flex items-center gap-2">
@@ -313,7 +318,11 @@ function MergePersonForm({
               Swap
             </Button>
           </div>
-          <PersonPreview person={hasSource ? kept : person} tone="keep" />
+          <PersonPreview
+            person={hasSource ? kept : person}
+            tone="keep"
+            takesName={hasSource ? (removed.name ?? undefined) : undefined}
+          />
         </div>
 
         {hasSource && <MergeConflictChoices people={merging} choices={choices} onChange={setChoices} />}

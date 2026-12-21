@@ -3,7 +3,6 @@ from typing import Annotated
 
 from face.api.deps import FaceModelDep
 from face.utils.align import landmarks_turn
-from face.utils.detection import open_upright
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from PIL import Image as PILImage
@@ -53,6 +52,7 @@ from cipher.schemas.identity.face_match import (
     PaginatedFaceMatchesResponse,
 )
 from cipher.schemas.ingestion.dataset import DiscoverableMatches
+from cipher.utils.images import open_upright
 
 router = APIRouter(
     prefix="/faces",

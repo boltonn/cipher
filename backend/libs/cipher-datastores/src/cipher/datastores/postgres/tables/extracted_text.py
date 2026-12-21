@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,7 +19,14 @@ class ExtractedTextTable(Base):
     """
 
     __tablename__ = "extracted_text"
-    __table_args__ = (Index("ix_extracted_text_dataset_ids", "dataset_ids", postgresql_using="gin"),)
+    __table_args__ = (
+        Index("ix_extracted_text_dataset_ids", "dataset_ids", postgresql_using="gin"),
+        Index(
+            "ix_extracted_text_mentions_checked",
+            "date_mentions_checked",
+            postgresql_where=text("date_mentions_checked IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     dataset_ids: Mapped[list[str]] = dataset_ids_column()
@@ -50,6 +57,8 @@ class ExtractedTextTable(Base):
     mentions_reviewed_by: Mapped[str | None] = mapped_column(
         String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )
+    # An analyst checked every mention in this text ("Mark mentions checked"): a gold / retraining text.
+    date_mentions_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # An analyst corrected the text itself (OCR mistakes) -- pipelines never overwrite it after that.
     is_content_corrected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     content_corrected_by: Mapped[str | None] = mapped_column(

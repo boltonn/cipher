@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased
 from cipher.datastores.base.graph import GraphRepository
 from cipher.datastores.postgres.repositories.relationship_evidence import relationship_evidence
 from cipher.datastores.postgres.repositories.selector_links import HeaderEvidence, decide_header_links
+from cipher.datastores.postgres.shared_rows import delete_or_detach
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import WITH_EXCLUDED_DATASETS, EntityRelationshipTable
 from cipher.datastores.postgres.tables.event import EventTable
@@ -181,16 +182,16 @@ class PostgresGraphRepository(GraphRepository):
     async def delete_relationship(
         self, *, src_entity_id: str, dst_entity_id: str, relationship_type: RelationshipType
     ) -> bool:
-        """Delete a confirmed edge identified by its (src, dst, type) triple."""
-        result = await self.session.execute(
-            delete(EntityRelationshipTable).where(
-                EntityRelationshipTable.src_entity_id == src_entity_id,
-                EntityRelationshipTable.dst_entity_id == dst_entity_id,
-                EntityRelationshipTable.relationship_type == relationship_type,
-            )
+        """Delete a confirmed edge identified by its (src, dst, type) triple (`delete_or_detach` when shared)."""
+        removed = await delete_or_detach(
+            self.session,
+            EntityRelationshipTable,
+            EntityRelationshipTable.src_entity_id == src_entity_id,
+            EntityRelationshipTable.dst_entity_id == dst_entity_id,
+            EntityRelationshipTable.relationship_type == relationship_type,
         )
         await self.session.commit()
-        return affected_rows(result) > 0
+        return bool(removed)
 
     async def list_relationships(self, request: RelationshipSearchParameters) -> PaginatedRelationshipsResponse:
         """List confirmed edges, optionally filtered to those touching one entity."""
@@ -297,12 +298,12 @@ class PostgresGraphRepository(GraphRepository):
         return EntityRelationship.model_validate(row)
 
     async def delete_relationship_by_id(self, relationship_id: str) -> bool:
-        """Delete one stored relationship. Returns whether it existed."""
-        result = await self.session.execute(
-            delete(EntityRelationshipTable).where(EntityRelationshipTable.id == relationship_id)
+        """Delete one stored relationship (`delete_or_detach` when shared). Returns whether it existed."""
+        removed = await delete_or_detach(
+            self.session, EntityRelationshipTable, EntityRelationshipTable.id == relationship_id
         )
         await self.session.commit()
-        return affected_rows(result) > 0
+        return bool(removed)
 
     async def neighbors(
         self,

@@ -13,7 +13,14 @@ from pydantic import Field, SerializationInfo, field_serializer, field_validator
 from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum, camelize_keys
 from cipher.schemas._base.common import PageParams, PaginatedResponse, SortOrder
 from cipher.schemas.graph.mention import Mention
-from cipher.schemas.graph.ontology import EntitySource, EntityType, RelationshipType, SelectorSubtype, SelectorType
+from cipher.schemas.graph.ontology import (
+    EntitySource,
+    EntityType,
+    MentionSource,
+    RelationshipType,
+    SelectorSubtype,
+    SelectorType,
+)
 from cipher.schemas.graph.resolution_feature import ResolutionFeature
 
 # Types the resolver can mint a provisional entity for (and `dedupe-entities` merges).
@@ -149,6 +156,7 @@ class EntitySummary(BaseModel):
     entity_type: EntityType
     display_name: str | None = None
     is_verified: bool = False
+    is_provisional: bool = Field(default=False, description="Auto-created by the resolver, not yet verified or merged")
 
     model_config = {"from_attributes": True}
 
@@ -181,9 +189,8 @@ class EntitySearchParameters(PageParams):
     min_mentions: int | None = Field(
         default=None, ge=1, description="Only entities with at least this many mentions (in `dataset_ids`)"
     )
-    extractors: list[str] | None = Field(
-        default=None,
-        description="Only entities found by any of these extractors (`mention.extractor`: email_headers, signature...)",
+    sources: list[MentionSource] | None = Field(
+        default=None, description="Only entities with a mention found by any of these sources (`mention.extractor`)"
     )
     date_of_birth_from: date | None = Field(default=None, description="Person detail: born on/after")
     date_of_birth_to: date | None = Field(default=None, description="Person detail: born on/before")
@@ -196,7 +203,6 @@ class EntitySearchResult(EntitySummary):
     """An entity returned from a resolution/fuzzy search, with why it matched."""
 
     display_name: str = Field(description="The name it was found by (a name search never finds an unnamed entity)")
-    is_provisional: bool = Field(default=False, description="Auto-created by the resolver, not yet verified or merged")
     match_reason: str = Field(description="e.g. 'exact selector', 'name trigram', 'name embedding'")
     score: float = Field(ge=0, le=1, description="Blended match confidence")
 
@@ -300,7 +306,7 @@ class PaginatedRelatedEntitiesResponse(PaginatedResponse):
 class SelectorSource(BaseModel):
     """Where a selector's value was found by one extractor: how many files, and the file when there is just one."""
 
-    extractor: EnumStr = Field(description="What found it (selectors, nerd, iddoc, email_headers, contacts, ...)")
+    source: MentionSource = Field(description="What found it")
     file_count: int = Field(description="Distinct files (a text and its copies count once)")
     file_id: str | None = Field(default=None, description="The file (its earliest copy) when `file_count` is 1")
     focus_offset: int | None = Field(default=None, description="First text offset in that file, for a text span")
@@ -400,7 +406,7 @@ class AttributeValue(BaseModel):
     mention_count: int
     file_count: int
     files: list[AttributeFile] = Field(default_factory=list, description="Up to 5 files holding it")
-    extractors: list[str] = Field(default_factory=list)
+    sources: list[MentionSource] = Field(default_factory=list, description="What found it")
 
 
 class EntityAttributeValues(BaseModel):

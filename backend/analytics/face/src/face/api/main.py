@@ -8,8 +8,8 @@ from cipher.utils.fastapi.middleware import (
     python_exception_handler,
     validation_exception_handler,
 )
+from cipher.utils.images import open_upright
 from face.api.deps import FaceModelDep, settings
-from face.utils.detection import open_upright
 
 service_info = get_package_info("face")
 

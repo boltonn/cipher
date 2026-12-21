@@ -23,6 +23,9 @@ from cipher.datastores.postgres.utils import normalize_name, trim_name_span
         ["Mr. Wexley", "Wexley"],
         ["insuri\U000e001dfy", "Insurify", "insuri\U000e0050fy"],
         ["Optima Tax Relief឴឴", "Optima Tax Relief"],
+        ["Tallowmere Men's Soccer", "Tallowmere Mens Soccer", "Tallowmere Men’s Soccer", "Tallowmere Men's Soccer Team"],
+        ["Tallowmere Univ.", "TALLOWMERE UNIV", "Tallowmere University"],
+        ["Wexley Intl Assn", "Wexley International Association"],
     ],
 )
 def test_formatting_variants_share_a_name_group(variants):

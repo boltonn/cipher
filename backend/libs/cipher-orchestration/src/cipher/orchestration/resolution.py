@@ -38,6 +38,7 @@ from cipher.orchestration.identity_document_links import (
     merge_birth_date_twins,
     swap_transposed_birth_dates,
 )
+from cipher.orchestration.org_structure import propose_org_structure
 from cipher.orchestration.phone_countries import fold_national_phones
 from cipher.orchestration.phone_links import label_phone_kinds, link_addressed_phones
 from cipher.orchestration.resolve_entities import reconcile_resolved_name_groups, resolve_entities_workflow
@@ -129,6 +130,7 @@ async def _links(
             lambda: PostgresMentionRelationshipRepository(session=session).promote_to_candidates(dataset_id),
         ),
         ("email_domain_suggestions", lambda: propose_domain_affiliations(session, dataset_id)),
+        ("org_structure_suggestions", lambda: propose_org_structure(session, dataset_id)),
         ("event_links", lambda: resolve_event_links_workflow(session=session, dataset_id=dataset_id)),
         ("family_suggestions", lambda: propose_family_from_patronymics(session, dataset_id)),
         ("suggestions_closed", lambda: reconcile_resolved_name_groups(session, dataset_id)),

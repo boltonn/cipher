@@ -27,6 +27,7 @@ export interface EventCategoryMeta {
   dotClass: string;
 }
 
+/** Category hues; none is amber/orange, which is reserved for AI/ML output. */
 export const EVENT_CATEGORY_META: Record<string, EventCategoryMeta> = {
   travel: {
     label: "Travel",
@@ -54,11 +55,11 @@ export const EVENT_CATEGORY_META: Record<string, EventCategoryMeta> = {
   },
   logistics: {
     label: "Logistics",
-    color: "#fb923c",
-    textClass: "text-orange-700 dark:text-orange-300",
-    bgClass: "bg-orange-500/[0.06] dark:bg-orange-500/10",
-    borderClass: "border-orange-500/70 dark:border-orange-500/30",
-    dotClass: "bg-orange-400",
+    color: "#f472b6",
+    textClass: "text-pink-700 dark:text-pink-300",
+    bgClass: "bg-pink-500/[0.06] dark:bg-pink-500/10",
+    borderClass: "border-pink-500/70 dark:border-pink-500/30",
+    dotClass: "bg-pink-400",
   },
   other: {
     label: "Other",

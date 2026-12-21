@@ -5,9 +5,9 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Pagination } from "@/components/pagination";
 import { PREVIEW_PAGE_SIZE } from "@/hooks/use-client-page";
 import { PageHeader } from "@/components/page-header";
-import { PageLoading } from "@/components/page-loading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,12 +25,12 @@ import { EntitySelectors } from "@/features/entities/components/entity-selectors
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { PersonIdentityDocuments } from "@/features/identity-documents/components/person-identity-documents";
 import { AttributeField } from "@/features/entities/components/entity-attribute-values";
+import { EntityCounts, mentionTotal } from "@/features/entities/components/entity-counts";
 import { entityAttributesKey, useEntityAttributes } from "@/features/entities/hooks/use-entity-attributes";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BirthDateMatchNotice } from "@/features/persons/components/birth-date-match-notice";
 import { RestrictedEvidenceNote } from "@/features/entities/components/restricted-evidence";
 import { Section } from "@/features/entities/components/section";
-import { EntitySourcesSection, useEntitySourceTotal } from "@/features/entities/components/entity-sources";
+import { EntitySourcesSection } from "@/features/entities/components/entity-sources";
 import { useEntityProfile, useEntityRelatedPage, useEntitySelectorsPage } from "@/features/entities/hooks/use-entities";
 import { FAMILY_ROLE_INVERSE } from "@/features/entities/types";
 import { PersonEventsSection } from "@/features/events/components/person-events-section";
@@ -43,10 +43,12 @@ import { PERSON_FACES_PAGE_SIZE, usePersonFaces } from "@/features/faces/hooks/u
 import { useRejectFaces } from "@/features/faces/hooks/use-reject-faces";
 import { ImageViewerDialog } from "@/features/images/components/image-viewer-dialog";
 import { FacePublic } from "@/features/faces/types";
-import type { Person, PersonSourceType, PersonUpdate, SexType } from "@/features/persons/types";
+import type { Person, PersonUpdate, SexType } from "@/features/persons/types";
+import { PersonSourceLabel } from "@/features/persons/components/person-source-label";
 import { EditPersonDialog } from "@/features/persons/components/edit-person-dialog";
 import { MergePersonDialog } from "@/features/persons/components/merge-person-dialog";
 import { PersonExamplesGallery } from "@/features/persons/components/person-examples-gallery";
+import { PersonPicker } from "@/features/persons/components/person-picker";
 import {
   useDeletePerson,
   usePerson,
@@ -58,15 +60,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   BadgeCheck,
   Ellipsis,
-  FileText,
   Fingerprint,
-  Loader2,
-  type LucideIcon,
   Merge,
   Network,
   Pencil,
   Plus,
   ScanFace,
+  Search,
   Share2,
   Tags,
   Trash2,
@@ -77,49 +77,10 @@ import { use, useMemo, useState } from "react";
 import { humanize } from "@/lib/utils";
 import { EntityTags } from "@/features/tags/components/entity-tags";
 import { entityLabel } from "@/features/entities/lib/entity-label";
-
-const SOURCE_LABELS: Record<PersonSourceType, string> = {
-  manual: "Added manually",
-  faceClustering: "From face clustering",
-};
+import { AliasChips } from "@/features/entities/components/alias-chips";
 
 /** Connection chips wrap several to a line, so a page holds a few lines of them. */
 const CONNECTIONS_PAGE_SIZE = 12;
-
-/** Aliases shown before "+N more". */
-const ALIAS_PREVIEW = 4;
-
-/** A person's other names as chips: the first few, the rest behind "+N more". */
-function AliasChips({ aliases }: { aliases: string[] }) {
-  const chip = "h-6 border-border bg-muted/40 px-2 text-xs font-normal text-foreground";
-  const rest = aliases.slice(ALIAS_PREVIEW);
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Also known as</span>
-      {aliases.slice(0, ALIAS_PREVIEW).map((alias) => (
-        <Badge key={alias} variant="outline" className={chip}>
-          {alias}
-        </Badge>
-      ))}
-      {rest.length > 0 && (
-        <Popover>
-          <PopoverTrigger className="h-6 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground">
-            +{rest.length} more
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-80">
-            <div className="flex flex-wrap gap-1.5">
-              {rest.map((alias) => (
-                <Badge key={alias} variant="outline" className={chip}>
-                  {alias}
-                </Badge>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
-      )}
-    </div>
-  );
-}
 
 /** The person update that stores (or, for a stored nationality, removes) one value found in the data. */
 function attributeUpdate(person: Person, attribute: string, value: string): PersonUpdate {
@@ -144,7 +105,6 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
   const { data: suggestedRepresentatives } = usePersonSuggestedRepresentatives(id);
   const { data: profile } = useEntityProfile(id);
   const { data: attributes } = useEntityAttributes(id);
-  const sourceTotal = useEntitySourceTotal(id);
   const [facePage, setFacePage] = useState(1);
   const { data: facesData, isPending: facesPending, isFetching: facesFetching } = usePersonFaces(id, facePage);
 
@@ -185,10 +145,9 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
   });
   const related = connectionsData?.data ?? [];
   const connectionTotal = connectionsData?.total ?? 0;
-  const fileCount = profile?.fileCount ?? 0;
 
   if (isPending || !person) {
-    return <PageLoading icon={ScanFace} label="Loading person…" />;
+    return <PersonPageSkeleton />;
   }
 
   const displayName = entityLabel(person.name);
@@ -197,47 +156,10 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
       ? `/search/text?entityId=${id}`
       : null;
 
-  const stats: {
-    label: string;
-    value: number;
-    href?: string;
-    Icon: LucideIcon;
-  }[] = [
-    {
-      label: "Faces",
-      value: faceTotal,
-      href: "#faces",
-      Icon: ScanFace,
-    },
-    {
-      label: "Sources",
-      value: sourceTotal ?? fileCount,
-      href: "#sources",
-      Icon: FileText,
-    },
-    {
-      label: "Selectors",
-      value: selectorTotal,
-      href: "#selectors",
-      Icon: Fingerprint,
-    },
-    {
-      label: "Connections",
-      value: connectionTotal,
-      href: "#connections",
-      Icon: Network,
-    },
-  ];
-
   return (
     <div className="relative mx-auto max-w-400 px-6 pb-24 pt-5">
       <PageHeader
         eyebrow="Person"
-        value={
-          fileCount
-            ? `${faceTotal.toLocaleString()} faces · named in ${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`
-            : `${faceTotal.toLocaleString()} faces`
-        }
         actions={
           <>
             <Button variant="outline" onClick={() => setIsEditOpen(true)} className="h-9 gap-2 text-xs">
@@ -271,10 +193,10 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
         }
       />
 
-      <div className="w-full max-w-5xl">
+      <div className="w-full">
         {/* Identity header */}
-        <div className="flex flex-col gap-4 rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl">
-          <div className="flex items-start gap-6">
+        <div className="rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl">
+          <div className="flex min-w-0 items-start gap-6">
             <PersonExamplesGallery
               personId={id}
               faces={representativeFaces ?? []}
@@ -284,22 +206,56 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
 
             <div className="flex min-w-0 flex-1 flex-col gap-3">
               <div>
-                <h1 className="text-2xl font-bold leading-tight text-foreground [overflow-wrap:anywhere]">
-                  {displayName}
-                </h1>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <h1 className="text-2xl font-bold leading-tight text-foreground [overflow-wrap:anywhere]">
+                    {displayName}
+                  </h1>
+                  {!person.name && (
+                    <PersonPicker
+                      withAvatars
+                      allowCreate={false}
+                      excludeId={id}
+                      align="start"
+                      onSelect={(otherId) => {
+                        setMergeSourceId(otherId);
+                        setIsMergeOpen(true);
+                      }}
+                      onUseName={(name) => updatePerson.mutate({ name })}
+                    >
+                      <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
+                        <Search size={13} />
+                        Name this person
+                      </Button>
+                    </PersonPicker>
+                  )}
+                </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {person.isVerified && (
                     <Badge className="h-6 gap-1.5 border-none bg-primary/10 px-2.5 text-xs text-primary">
                       <BadgeCheck size={14} /> Verified
                     </Badge>
                   )}
-                  <span>{SOURCE_LABELS[person.source]}</span>
+                  <PersonSourceLabel person={person} className="text-xs" />
                 </div>
+                <EntityCounts
+                  className="mt-3"
+                  counts={[
+                    { label: "faces", one: "face", value: facesData?.total, href: "#faces" },
+                    {
+                      label: "mentions",
+                      one: "mention",
+                      value: mentionTotal(profile?.mentionCounts),
+                      href: "#sources",
+                    },
+                    { label: "selectors", one: "selector", value: selectorsData?.total, href: "#selectors" },
+                    { label: "connections", one: "connection", value: connectionsData?.total, href: "#connections" },
+                  ]}
+                />
               </div>
 
               {person.aliases.length > 0 && <AliasChips aliases={person.aliases} />}
 
-              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4">
+              <dl className="flex flex-wrap gap-x-10 gap-y-3 py-1">
                 {(
                   [
                     ["Sex", "sex", person.sex ? [person.sex] : []],
@@ -334,227 +290,211 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
               <EntityTags entityId={person.id} tags={person.tags} isPerson />
             </div>
           </div>
-
-          {/* Count strip */}
-          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4">
-            {stats.map((s) => {
-              const body = (
-                <>
-                  <s.Icon size={18} className="shrink-0 text-primary/60 transition-colors group-hover:text-primary" />
-                  <div className="min-w-0">
-                    <div className="text-lg font-semibold text-foreground">{s.value}</div>
-                    <div className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-primary">
-                      {s.label}
-                    </div>
-                  </div>
-                </>
-              );
-              return s.href ? (
-                <a
-                  key={s.label}
-                  href={s.href}
-                  className="group flex items-center gap-3 bg-card px-4 py-3 transition-colors hover:bg-primary/5"
-                >
-                  {body}
-                </a>
-              ) : (
-                <div key={s.label} className="group flex items-center gap-3 bg-card px-4 py-3">
-                  {body}
-                </div>
-              );
-            })}
-          </div>
         </div>
 
-        {/* Stacked sections */}
-        <div className="mt-8 flex flex-col gap-10">
-          {profile && <EntityMergePanel entity={profile.entity} />}
-          <BirthDateMatchNotice
-            personId={id}
-            onReview={(otherId) => {
-              setMergeSourceId(otherId);
-              setIsMergeOpen(true);
-            }}
-          />
-          <EntitySelectorProposals entityId={id} entityName={displayName} />
-
-          <Section
-            id="selectors"
-            title="Selectors"
-            icon={<Fingerprint size={14} className="text-primary" />}
-            action={
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setIsAddSelectorOpen(true)}
-                className="h-7 gap-1.5 text-xs font-medium text-primary hover:text-primary"
-              >
-                <Plus size={13} />
-                Add
-              </Button>
-            }
-          >
-            <EntitySelectors
-              entityId={id}
-              selectors={selectors}
-              selectorMentions={selectorsData?.selectorMentions ?? []}
+        <div className="mt-8 grid gap-10 xl:grid-cols-[minmax(0,1fr)_26rem]">
+          <div className="flex min-w-0 flex-col gap-10">
+            {profile && <EntityMergePanel entity={profile.entity} />}
+            <BirthDateMatchNotice
+              personId={id}
+              onReview={(otherId) => {
+                setMergeSourceId(otherId);
+                setIsMergeOpen(true);
+              }}
             />
-            <Pagination
-              variant="compact"
-              showRange
-              currentPage={selectorPage}
-              totalItems={selectorTotal}
-              itemsPerPage={PREVIEW_PAGE_SIZE}
-              onPageChange={setSelectorPage}
-              isLoading={selectorsFetching}
-              className="mt-2 pb-0"
-            />
-          </Section>
+            <EntitySelectorProposals entityId={id} entityName={displayName} />
 
-          <PersonIdentityDocuments personId={id} />
-          <Section id="faces" title="Faces" icon={<ScanFace size={14} className="text-primary" />}>
-            {facesPending ? (
-              <Loader2 size={16} className="animate-spin text-muted-foreground" />
-            ) : recentFaces.length ? (
-              <>
+            <PersonIdentityDocuments personId={id} />
+            <Section
+              id="faces"
+              title="Faces"
+              icon={<ScanFace size={14} className="text-primary" />}
+              emptyText={!facesPending && faceTotal === 0 ? "None assigned yet" : undefined}
+            >
+              {facesPending ? (
                 <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-                  {recentFaces.map((face, index) => (
-                    <FaceCard
-                      key={face.id}
-                      face={face}
-                      isEager={index < EAGER_FACE_COUNT}
-                      onExpand={setSelectedFace}
-                      onFindSimilar={(faceId) => router.push(`/faces?similar=${faceId}`)}
-                      onReject={(f) => rejectFaces.mutate([f.id])}
-                      isSelected={faceSelection.selectedIds.has(face.id)}
-                      isSelectionActive={faceSelection.selectedIds.size > 0}
-                      onToggleSelect={(f, range) => faceSelection.toggle(f.id, recentFaceIds, range)}
-                    />
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <Skeleton key={i} className="aspect-square rounded-xl" />
                   ))}
                 </div>
-                <FaceSelectionBar
-                  selection={faceSelection}
-                  loadedIds={recentFaceIds}
-                  onUnassign={unassignFaces.mutate}
-                  isUnassigning={unassignFaces.isPending}
-                />
-                <Pagination
-                  variant="compact"
-                  showRange
-                  currentPage={facePage}
-                  totalItems={faceTotal}
-                  itemsPerPage={PERSON_FACES_PAGE_SIZE}
-                  onPageChange={setFacePage}
-                  isLoading={facesFetching}
-                  className="mt-3 pb-0"
-                />
-              </>
-            ) : (
-              <p className="text-[11px] italic text-muted-foreground">No faces assigned to this person yet.</p>
+              ) : recentFaces.length ? (
+                <>
+                  <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+                    {recentFaces.map((face, index) => (
+                      <FaceCard
+                        key={face.id}
+                        face={face}
+                        isEager={index < EAGER_FACE_COUNT}
+                        showPersonName={false}
+                        onExpand={setSelectedFace}
+                        onFindSimilar={(faceId) => router.push(`/faces?similar=${faceId}`)}
+                        onReject={(f) => rejectFaces.mutate([f.id])}
+                        isSelected={faceSelection.selectedIds.has(face.id)}
+                        isSelectionActive={faceSelection.selectedIds.size > 0}
+                        onToggleSelect={(f, range) => faceSelection.toggle(f.id, recentFaceIds, range)}
+                      />
+                    ))}
+                  </div>
+                  <FaceSelectionBar
+                    selection={faceSelection}
+                    loadedIds={recentFaceIds}
+                    onUnassign={unassignFaces.mutate}
+                    isUnassigning={unassignFaces.isPending}
+                  />
+                  <Pagination
+                    variant="compact"
+                    showRange
+                    currentPage={facePage}
+                    totalItems={faceTotal}
+                    itemsPerPage={PERSON_FACES_PAGE_SIZE}
+                    onPageChange={setFacePage}
+                    isLoading={facesFetching}
+                    className="mt-3 pb-0"
+                  />
+                </>
+              ) : null}
+              <RestrictedEvidenceNote entityId={id} kind="face" className="mt-2" />
+            </Section>
+
+            <PersonEventsSection entityId={id} />
+
+            <EntityLocationsSection entityId={id} />
+
+            <EntitySourcesSection entityId={id} from={`/persons/${id}`} textSearchHref={textSearchHref} />
+
+            {profile && (
+              <Section id="names" title="Names in the evidence" icon={<Tags size={14} className="text-primary" />}>
+                <EntityNamesPanel entity={profile.entity} />
+              </Section>
             )}
-            <RestrictedEvidenceNote entityId={id} kind="face" className="mt-3" />
-          </Section>
+          </div>
 
-          <PersonEventsSection entityId={id} />
-
-          <EntityLocationsSection entityId={id} />
-
-          <EntitySourcesSection entityId={id} from={`/persons/${id}`} textSearchHref={textSearchHref} />
-
-          <Section
-            id="connections"
-            title="Connections"
-            icon={<Network size={14} className="text-primary" />}
-            action={
-              <div className="flex items-center gap-1">
-                {related.length > 0 && (
-                  <>
-                    <Button
-                      asChild
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary"
-                    >
-                      <Link href={`/graph?seed=${id}`}>
-                        <Share2 size={13} />
-                        Open in graph
-                      </Link>
-                    </Button>
-                  </>
-                )}
+          {/* Side column: compact lists that stay short however much evidence there is. */}
+          <aside className="flex min-w-0 flex-col gap-10">
+            <Section
+              id="selectors"
+              title="Selectors"
+              icon={<Fingerprint size={14} className="text-primary" />}
+              emptyText={selectorsData && selectorTotal === 0 ? "None yet" : undefined}
+              action={
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => setIsAddConnectionOpen(true)}
+                  onClick={() => setIsAddSelectorOpen(true)}
                   className="h-7 gap-1.5 text-xs font-medium text-primary hover:text-primary"
                 >
                   <Plus size={13} />
                   Add
                 </Button>
-              </div>
-            }
-          >
-            {related.length > 0 ? (
-              <>
-                <ul className="mb-4 flex flex-wrap gap-2">
-                  {related.map((r, i) => {
-                    const m = ENTITY_TYPE_META[r.entity.entityType];
-                    const rawRole = typeof r.attributes?.role === "string" ? r.attributes.role : null;
-                    // The stored role is "source is <role> of target"; on an
-                    // incoming edge show the inverse so it reads from here.
-                    const role = rawRole
-                      ? r.direction === "in"
-                        ? (FAMILY_ROLE_INVERSE[rawRole] ?? rawRole)
-                        : rawRole
-                      : null;
-                    return (
-                      <li key={`${r.entity.id}-${i}`}>
-                        <Link
-                          href={`/entities/${r.entity.id}`}
-                          className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs hover:border-primary/40"
-                        >
-                          <m.Icon size={12} className={m.textClass} />
-                          <span className="font-medium text-foreground">{entityLabel(r.entity.displayName)}</span>
-                          <span className="text-[11px] uppercase text-muted-foreground">
-                            {role ?? humanize(r.relationshipType)}
-                          </span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ul>
-                <Pagination
-                  variant="compact"
-                  showRange
-                  currentPage={connectionPage}
-                  totalItems={connectionTotal}
-                  itemsPerPage={CONNECTIONS_PAGE_SIZE}
-                  onPageChange={setConnectionPage}
-                  isLoading={connectionsFetching}
-                  className="-mt-2 pb-0"
-                />
-              </>
-            ) : (
-              <p className="text-[11px] italic text-muted-foreground">
-                No connections yet. Link this person to family, associates, or other entities.
-              </p>
-            )}
-            <RestrictedEvidenceNote entityId={id} kind="relationship" className="mt-3" />
-          </Section>
-
-          {profile && (
-            <Section id="names" title="Names in the evidence" icon={<Tags size={14} className="text-primary" />}>
-              <EntityNamesPanel entity={profile.entity} />
+              }
+            >
+              {selectorTotal > 0 && (
+                <>
+                  <EntitySelectors
+                    entityId={id}
+                    selectors={selectors}
+                    selectorMentions={selectorsData?.selectorMentions ?? []}
+                  />
+                  <Pagination
+                    variant="compact"
+                    showRange
+                    currentPage={selectorPage}
+                    totalItems={selectorTotal}
+                    itemsPerPage={PREVIEW_PAGE_SIZE}
+                    onPageChange={setSelectorPage}
+                    isLoading={selectorsFetching}
+                    className="mt-2 pb-0"
+                  />
+                </>
+              )}
             </Section>
-          )}
 
-          {/* CommentSection renders its own "Comments" header -- no Section
-            wrapper, or the heading shows twice. */}
-          <section id="comments" className="scroll-mt-20">
-            <div className="rounded-2xl border border-border bg-muted/40 p-5 backdrop-blur-2xl">
-              <CommentSection commentableType="entity" commentableId={id} />
-            </div>
-          </section>
+            <Section
+              id="connections"
+              title="Connections"
+              icon={<Network size={14} className="text-primary" />}
+              emptyText={connectionsData && connectionTotal === 0 ? "None yet" : undefined}
+              action={
+                <div className="flex items-center gap-1">
+                  {related.length > 0 && (
+                    <>
+                      <Button
+                        asChild
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary"
+                      >
+                        <Link href={`/graph?seed=${id}`}>
+                          <Share2 size={13} />
+                          Open in graph
+                        </Link>
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setIsAddConnectionOpen(true)}
+                    className="h-7 gap-1.5 text-xs font-medium text-primary hover:text-primary"
+                  >
+                    <Plus size={13} />
+                    Add
+                  </Button>
+                </div>
+              }
+            >
+              {related.length > 0 ? (
+                <>
+                  <ul className="mb-4 flex flex-wrap gap-2">
+                    {related.map((r, i) => {
+                      const m = ENTITY_TYPE_META[r.entity.entityType];
+                      const rawRole = typeof r.attributes?.role === "string" ? r.attributes.role : null;
+                      // The stored role is "source is <role> of target"; on an
+                      // incoming edge show the inverse so it reads from here.
+                      const role = rawRole
+                        ? r.direction === "in"
+                          ? (FAMILY_ROLE_INVERSE[rawRole] ?? rawRole)
+                          : rawRole
+                        : null;
+                      return (
+                        <li key={`${r.entity.id}-${i}`}>
+                          <Link
+                            href={`/entities/${r.entity.id}`}
+                            className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs hover:border-primary/40"
+                          >
+                            <m.Icon size={12} className={m.textClass} />
+                            <span className="font-medium text-foreground">{entityLabel(r.entity.displayName)}</span>
+                            <span className="text-[11px] uppercase text-muted-foreground">
+                              {role ?? humanize(r.relationshipType)}
+                            </span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <Pagination
+                    variant="compact"
+                    showRange
+                    currentPage={connectionPage}
+                    totalItems={connectionTotal}
+                    itemsPerPage={CONNECTIONS_PAGE_SIZE}
+                    onPageChange={setConnectionPage}
+                    isLoading={connectionsFetching}
+                    className="-mt-2 pb-0"
+                  />
+                </>
+              ) : null}
+              <RestrictedEvidenceNote entityId={id} kind="relationship" className="mt-2" />
+            </Section>
+
+            {/* CommentSection renders its own "Comments" header -- no Section
+              wrapper, or the heading shows twice. */}
+            <section id="comments" className="scroll-mt-20">
+              <div className="rounded-2xl border border-border bg-muted/40 p-5 backdrop-blur-2xl">
+                <CommentSection commentableType="entity" commentableId={id} />
+              </div>
+            </section>
+          </aside>
         </div>
       </div>
 
@@ -619,6 +559,33 @@ export default function PersonDetailPage({ params }: { params: Promise<{ id: str
           onFindSimilarFace={(faceId) => router.push(`/faces?similar=${faceId}`)}
         />
       )}
+    </div>
+  );
+}
+
+/** The page's own shape while the person loads: identity card with its counts, then the faces grid. */
+function PersonPageSkeleton() {
+  return (
+    <div className="mx-auto max-w-400 px-6 pb-24 pt-5" aria-busy="true" aria-label="Loading person">
+      <Skeleton className="mb-6 h-9 w-40" />
+      <div className="flex items-start gap-6 rounded-2xl border border-border bg-muted/40 p-6">
+        <Skeleton className="h-50 w-42 rounded-xl" />
+        <div className="flex flex-1 flex-col gap-3">
+          <Skeleton className="h-7 w-64" />
+          <Skeleton className="h-5 w-20" />
+          <Skeleton className="h-4 w-96" />
+          <div className="flex flex-wrap gap-x-10 gap-y-3 py-1">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-9 w-28" />
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mt-8 grid grid-cols-3 gap-3 sm:grid-cols-6 xl:mr-[calc(26rem+2.5rem)]">
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton key={i} className="aspect-square rounded-xl" />
+        ))}
+      </div>
     </div>
   );
 }

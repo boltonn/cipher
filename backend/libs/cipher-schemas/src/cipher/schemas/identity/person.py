@@ -5,13 +5,7 @@ from pydantic import Field, computed_field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams, PaginatedResponse, Sex
-
-
-class PersonSource(StrEnum):
-    """How a person record came to exist."""
-
-    MANUAL = "manual"
-    FACE_CLUSTERING = "face_clustering"
+from cipher.schemas.graph.ontology import EntitySource
 
 
 class PersonSortField(StrEnum):
@@ -43,7 +37,7 @@ class PersonBase(BaseModel):
         default=False,
         description="Whether an analyst has confirmed this as a distinct identity",
     )
-    source: PersonSource = Field(default=PersonSource.MANUAL, description="How this person record was created")
+    source: EntitySource = Field(default=EntitySource.MANUAL, description="How this person record was created")
 
 
 class PersonCreate(PersonBase):
@@ -153,7 +147,7 @@ class PersonSearchParameters(PageParams):
     query: str | None = Field(default=None, description="Search name/aliases/notes")
     tags: list[str] | None = Field(default=None, description="Tags to filter")
     is_verified: bool | None = Field(default=None, description="Filter by verification status")
-    source: PersonSource | None = Field(
+    source: EntitySource | None = Field(
         default=None, description="Filter by how the record was created (e.g. face_clustering for unnamed clusters)"
     )
     unnamed: bool | None = Field(

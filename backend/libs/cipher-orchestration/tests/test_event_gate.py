@@ -1,6 +1,6 @@
 """The event gate's skip rule (no DB, no model)."""
 
-from cipher.orchestration.extract_events import gate_skip_reason
+from cipher.orchestration.extract_events import EVENT_GATE_LABELS, TRAVEL_GATE_LABELS, gate_scorer, gate_skip_reason
 from cipher.schemas.content.email import EmailCategory, EmailClient
 
 GMAIL = {"email_client": "gmail", "state": None, "labels": ["Inbox", "Category Updates"]}
@@ -37,3 +37,16 @@ def test_non_email_text_only_uses_the_score():
     """Non-email text is decided by the score alone."""
     assert gate_skip_reason(0.9, {"title": "report.pdf"}, threshold=0.4) is None
     assert gate_skip_reason(0.9, None, threshold=0.4) is None
+
+
+def test_travel_gate_scores_travel_alone():
+    """`--travel-only` asks GLiNER for the travel label only and scores by it; the default keeps the event labels."""
+    asked: list[dict[str, str]] = []
+
+    def classify(texts: list[str], labels: dict[str, str]) -> list[dict[str, float]]:
+        asked.append(labels)
+        return [{"travel": 0.7, "personal_event": 0.9, "membership": 0.2} for _ in texts]
+
+    assert gate_scorer(classify, travel_only=True)(["a", "b"]) == [0.7, 0.7]
+    assert gate_scorer(classify, travel_only=False)(["a"]) == [0.9]
+    assert asked == [TRAVEL_GATE_LABELS, EVENT_GATE_LABELS]

@@ -19,6 +19,7 @@ from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType, FiletypeSelection
 from cipher.schemas.ingestion.file import ArchiveSandbox
+from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY
 
 
 class _AnalyticParams(BaseModel):
@@ -79,6 +80,15 @@ class ArchiveExtractionParams(_AnalyticParams):
     min_free_gib: float = Field(10, ge=0, description="Stop an archive when the scratch disk has less free")
     sandbox: ArchiveSandbox = Field(
         ArchiveSandbox.BEST_EFFORT, description="How 7zz is confined: best effort, required, or off"
+    )
+
+
+class ImageExtractionParams(_AnalyticParams):
+    """`cipher extract-images`."""
+
+    output_uri: str | None = Field(
+        None,
+        description="Directory or s3://bucket/prefix for files this step creates (default <OUTPUT_URI>/<dataset id>)",
     )
 
 
@@ -175,6 +185,23 @@ class FaceMatchingParams(_AnalyticParams):
     per_face_limit: int = Field(500, ge=1, description="Max candidate faces pulled per representative face")
 
 
+class EmblemDetectionParams(_AnalyticParams):
+    """`cipher find-emblems`."""
+
+    threshold: float = Field(0.5, ge=0.0, le=1.0, description="CLIP score that makes an image an emblem candidate")
+    read: bool = Field(
+        True,
+        description="Have the local vision model find the marks in each candidate, read them and name their owners",
+    )
+
+
+class EmblemMatchingParams(_AnalyticParams):
+    """`cipher match-emblems`."""
+
+    min_similarity: float = Field(0.9, ge=0.0, le=1.0, description="Min similarity to an owner's emblems to propose it")
+    max_hash_distance: int = Field(4, ge=0, le=16, description="Perceptual-hash bits within which a look-alike counts")
+
+
 class FaceClusteringParams(_AnalyticParams):
     """`cipher cluster-faces`."""
 
@@ -212,16 +239,21 @@ class EventExtractionParams(_AnalyticParams):
 
     llm: bool = Field(False, description="Also read email bodies with the LLM (calendar files alone otherwise)")
     docs: bool = Field(False, description="LLM pass also reads documents, not just email")
+    travel_only: bool = Field(
+        False, description="LLM pass finds trips and stays only, behind a travel gate (for mail full of meetings)"
+    )
     gate: bool = Field(True, description="Send only files GLiNER scores as likely events to the LLM")
-    gate_threshold: float = Field(0.4, ge=0.0, le=1.0, description="Gate score a file needs to reach the LLM")
-    concurrency: int = Field(8, ge=1, le=64, description="LLM calls in flight at once")
+    gate_threshold: float | None = Field(
+        None, ge=0.0, le=1.0, description="Gate score a file needs to reach the LLM (default 0.4, 0.5 travel only)"
+    )
+    concurrency: int = Field(DEFAULT_LLM_CONCURRENCY, ge=1, le=64, description="LLM calls in flight at once")
 
 
 class SignatureExtractionParams(_AnalyticParams):
     """`cipher extract-signatures`."""
 
     include_bulk: bool = Field(False, description="Also read promotions / updates / social / forums mail")
-    concurrency: int = Field(8, ge=1, le=64, description="LLM calls in flight at once")
+    concurrency: int = Field(DEFAULT_LLM_CONCURRENCY, ge=1, le=64, description="LLM calls in flight at once")
 
 
 class TableExtractionParams(_AnalyticParams):
@@ -238,7 +270,7 @@ class SummarizationParams(TextStepParams):
 
     filetype_groups: list[str] = _groups_field(EnrichmentType.TEXT_SUMMARIZATION, "Filetype groups to summarize")
     language: str = Field("English", description="Language the summaries are written in")
-    concurrency: int = Field(8, ge=1, le=64, description="LLM calls in flight at once")
+    concurrency: int = Field(DEFAULT_LLM_CONCURRENCY, ge=1, le=64, description="LLM calls in flight at once")
 
 
 class LanguageDetectionParams(TextStepParams):
@@ -262,6 +294,7 @@ class TranslationParams(TextStepParams):
 ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
     EnrichmentType.ARCHIVE_EXTRACTION: ArchiveExtractionParams,
     EnrichmentType.TEXT_EXTRACTION: TextExtractionParams,
+    EnrichmentType.IMAGE_EXTRACTION: ImageExtractionParams,
     EnrichmentType.OCR: OcrParams,
     EnrichmentType.TEXT_EMBEDDING: TextEmbeddingParams,
     EnrichmentType.IMAGE_EMBEDDING: ImageEmbeddingParams,
@@ -269,6 +302,8 @@ ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
     EnrichmentType.FACE_MATCHING: FaceMatchingParams,
     EnrichmentType.FACE_CLUSTERING: FaceClusteringParams,
     EnrichmentType.PLATE_DETECTION: PlateDetectionParams,
+    EnrichmentType.EMBLEM_DETECTION: EmblemDetectionParams,
+    EnrichmentType.EMBLEM_MATCHING: EmblemMatchingParams,
     EnrichmentType.IDENTITY_DOCUMENT: IdentityDocumentParams,
     EnrichmentType.SELECTOR_EXTRACTION: SelectorExtractionParams,
     EnrichmentType.ENTITY_EXTRACTION: EntityExtractionParams,
@@ -284,6 +319,7 @@ ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
 ANALYTIC_COMMANDS: dict[EnrichmentType, str] = {
     EnrichmentType.ARCHIVE_EXTRACTION: "extract-archives",
     EnrichmentType.TEXT_EXTRACTION: "extract-text",
+    EnrichmentType.IMAGE_EXTRACTION: "extract-images",
     EnrichmentType.OCR: "ocr",
     EnrichmentType.TEXT_EMBEDDING: "embed-text",
     EnrichmentType.IMAGE_EMBEDDING: "embed-images",
@@ -292,6 +328,8 @@ ANALYTIC_COMMANDS: dict[EnrichmentType, str] = {
     EnrichmentType.FACE_MATCHING: "match-faces",
     EnrichmentType.FACE_CLUSTERING: "cluster-faces",
     EnrichmentType.PLATE_DETECTION: "detect-plates",
+    EnrichmentType.EMBLEM_DETECTION: "find-emblems",
+    EnrichmentType.EMBLEM_MATCHING: "match-emblems",
     EnrichmentType.IDENTITY_DOCUMENT: "read-identity-documents",
     EnrichmentType.CONTACT_EXTRACTION: "extract-contact-entities",
     EnrichmentType.SELECTOR_EXTRACTION: "extract-selectors",

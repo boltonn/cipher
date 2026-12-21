@@ -9,6 +9,7 @@ import type {
   NameGroupKey,
   ResolveNameGroupPayload,
   ResolveNameGroupsPayload,
+  MentionSource,
 } from "@/features/entities/types";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -70,7 +71,7 @@ export function useUnresolvedNameGroups(params: {
   excludeSourceTags?: string[];
   ambiguous?: boolean;
   minMentions?: number;
-  extractors?: string[];
+  sources?: MentionSource[];
   sortBy?: "evidence" | "fileCount" | "mentionCount" | "displayName";
   page: number;
 }) {

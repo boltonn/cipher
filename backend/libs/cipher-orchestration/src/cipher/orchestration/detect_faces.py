@@ -78,8 +78,9 @@ async def _get_or_create_image(image_repo: PostgresImageRepository, file_id: str
 
 def _sync_load_image(uri: str) -> tuple["PILImage", bool]:
     """CPU worker: fetch and decode an image, and whether it is flat."""
-    from face.utils.detection import open_upright
     from PIL import Image
+
+    from cipher.utils.images import open_upright
 
     data = read_bytes(uri)
     upright = open_upright(data)

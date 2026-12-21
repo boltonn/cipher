@@ -20,7 +20,7 @@ from pydantic import Field, computed_field, model_validator
 
 from cipher.schemas._base.base import BaseModel, StrEnum, to_snake
 from cipher.schemas._base.common import PageParams, PaginatedResponse
-from cipher.schemas.graph.ontology import EntityType, SelectorSubtype, SelectorType
+from cipher.schemas.graph.ontology import EntityType, MentionSource, SelectorSubtype, SelectorType
 
 
 class MentionedType(StrEnum):
@@ -259,7 +259,7 @@ class EntitySourceFile(BaseModel):
     filetype_group: str
     title: str | None = Field(default=None, description="Email subject or document title")
     date_content: datetime | None = Field(default=None, description="When the content was sent or created")
-    extractors: list[str] = Field(default_factory=list, description="What found the evidence in this file")
+    sources: list[MentionSource] = Field(default_factory=list, description="What found the evidence in this file")
     mention_count: int
     focus_offset: int | None = Field(
         default=None, description="First text offset of the evidence, when any is a span in the file's text"

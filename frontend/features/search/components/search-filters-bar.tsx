@@ -4,6 +4,7 @@ import {
   AddFilterMenu,
   ClearFilters,
   FilterBar,
+  FilterChoice,
   type FilterOption,
   FilterPill,
   FilterTree,
@@ -32,6 +33,7 @@ import { format } from "date-fns";
 import {
   Ban,
   CalendarDays,
+  CheckCheck,
   ChevronDown,
   Database,
   ExternalLink,
@@ -55,7 +57,7 @@ import { useMentionTypeFacets } from "../hooks/use-mention-type-facets";
 import { useLanguageFacets } from "../hooks/use-language-facets";
 import { useSourceFacets } from "../hooks/use-source-facets";
 import { IN_TEXT_PROVENANCE } from "@/features/search/links";
-import type { FoundIn, MentionMatch, SearchFilters } from "../types";
+import { FOUND_IN_OPTIONS, type FoundIn, type MentionMatch, type SearchFilters } from "../types";
 import { LanguageFilter } from "./language-filter";
 import { SourceFilter } from "./source-filter";
 
@@ -120,13 +122,9 @@ const PEOPLE_FILTERS: Record<PeopleKey, PeopleFilterConfig> = {
 };
 
 /** Filters behind "+ Filter": shown as pills only once set or added. */
-type OptionalFilter = "participants" | "attachments" | "foundIn" | "languages" | "source";
+type OptionalFilter = "participants" | "attachments" | "foundIn" | "languages" | "source" | "checked";
 
-const FOUND_IN_NODES: FilterTreeNode[] = [
-  { value: "topLevel", label: "Top level", title: "Loose in the dataset, not inside another file" },
-  { value: "emailAttachment", label: "Email attachment", title: "Attached to an email" },
-  { value: "archiveMember", label: "Archive member", title: "Unpacked from a zip, tar, 7z, ..." },
-];
+const FOUND_IN_NODES: FilterTreeNode[] = FOUND_IN_OPTIONS.map((option) => ({ ...option }));
 
 export function EntityName({ entityId }: { entityId: string }) {
   const { data: entity } = useEntity(entityId);
@@ -370,6 +368,7 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
     attachments: filters.hasAttachments !== undefined,
     foundIn: !!filters.foundIn?.length,
     languages: !!filters.languages?.length,
+    checked: filters.isMentionsChecked !== undefined,
     source: !!(
       filters.sourceTags?.length ||
       filters.excludeSourceTags?.length ||
@@ -382,6 +381,7 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
     attachments: attachmentFacets.length > 0,
     foundIn: true,
     languages: languageFacets.length > 1,
+    checked: true,
     source: !!(sourceFacets?.sourceTags.length || sourceFacets?.messageStates.length),
   };
   const shown = (key: OptionalFilter) => isSet[key] || added.includes(key);
@@ -389,9 +389,10 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
     [
       { value: "participants", label: "Involving", Icon: UsersRound },
       { value: "attachments", label: "Attachments", Icon: Paperclip },
-      { value: "foundIn", label: "Found", Icon: FolderTree },
+      { value: "foundIn", label: "Source", Icon: FolderTree },
       { value: "languages", label: "Language", Icon: Languages },
       { value: "source", label: "From the data", Icon: Database },
+      { value: "checked", label: "Mentions checked", Icon: CheckCheck },
     ] as FilterOption<OptionalFilter>[]
   ).filter((option) => !shown(option.value) && isAvailable[option.value]);
   const justAdded = (key: OptionalFilter) => added.at(-1) === key && !isSet[key];
@@ -678,7 +679,7 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
 
       {shown("foundIn") && (
         <FilterPill
-          label="Found"
+          label="Source"
           icon={FolderTree}
           summary={treeSummary(FOUND_IN_NODES, { groups: filters.foundIn ?? [], items: [] })}
           onClear={() => {
@@ -717,6 +718,35 @@ export function SearchFiltersBar({ datasetIds, filters, onFiltersChange }: Searc
           onFiltersChange={onFiltersChange}
           defaultOpen={justAdded("source")}
         />
+      )}
+
+      {shown("checked") && (
+        <FilterPill
+          label="Mentions"
+          icon={CheckCheck}
+          tone="annotation"
+          summary={
+            filters.isMentionsChecked === undefined ? undefined : filters.isMentionsChecked ? "Checked" : "Not checked"
+          }
+          onClear={() => {
+            drop("checked");
+            set({ isMentionsChecked: undefined });
+          }}
+          title="Texts whose mentions an analyst marked checked in the text view"
+          defaultOpen={justAdded("checked")}
+          menu
+        >
+          <FilterChoice<"any" | "checked" | "notChecked">
+            value={
+              filters.isMentionsChecked === undefined ? "any" : filters.isMentionsChecked ? "checked" : "notChecked"
+            }
+            options={[
+              { value: "notChecked", label: "Not checked" },
+              { value: "checked", label: "Checked" },
+            ]}
+            onChange={(value) => set({ isMentionsChecked: value === "checked" })}
+          />
+        </FilterPill>
       )}
 
       <AddFilterMenu options={optionalOptions} onAdd={(key) => setAdded([...added.filter((k) => k !== key), key])} />

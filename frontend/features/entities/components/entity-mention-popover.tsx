@@ -46,6 +46,8 @@ import { entityLabel } from "@/features/entities/lib/entity-label";
 interface EntityMentionPopoverProps {
   /** Viewport rect of the selected / existing span to anchor the panel + highlight to. */
   rect: DOMRect;
+  /** One box per line the span covers (`lineBoxes`); the outline follows them instead of `rect`. */
+  lines?: DOMRect[];
   surface: string;
   datasetId: string;
   fileId: string;
@@ -163,9 +165,12 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
     if (existing && applyToGroup && groupValue) {
       resolveGroup.mutate({ datasetId, normalizedValue: groupValue, entityType, displayName });
     } else if (existing) {
-      resolveMention.mutate({ id: existing.id, payload: { newEntity: { datasetId, entityType, displayName } } });
+      resolveMention.mutate({
+        id: existing.id,
+        payload: { newEntity: { datasetIds: [datasetId], entityType, displayName } },
+      });
     } else {
-      const entity = await createEntity.mutateAsync({ datasetId, entityType, displayName });
+      const entity = await createEntity.mutateAsync({ datasetIds: [datasetId], entityType, displayName });
       createMention.mutate({ ...span, entityId: entity.id });
     }
   };
@@ -178,7 +183,7 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
     <Popover open onOpenChange={(open) => !open && onClose()}>
       {createPortal(
         <>
-          <PointerHighlight rect={rect} />
+          <PointerHighlight rects={props.lines?.length ? props.lines : [rect]} />
           <PopoverAnchor asChild>
             <div
               className="pointer-events-none"
@@ -453,31 +458,41 @@ function SuggestionRow({
   );
 }
 
-/** Aceternity-style pointer highlight: a box that draws itself around the span, a cursor riding its corner. */
-function PointerHighlight({ rect }: { rect: DOMRect }) {
+/** Aceternity-style pointer highlight: boxes that draw themselves around each line of the span, a cursor riding
+ * the last one's corner. */
+function PointerHighlight({ rects }: { rects: DOMRect[] }) {
   const pad = 3;
-  const width = rect.width + pad * 2;
-  const height = rect.height + pad * 2;
   return (
-    <div
-      style={{ position: "fixed", top: rect.top - pad, left: rect.left - pad, width, height }}
-      className="pointer-events-none z-[61]"
-    >
-      <motion.div
-        className="absolute left-0 top-0 rounded-[4px] border border-primary bg-primary/10"
-        initial={{ width: 0, height: 0 }}
-        animate={{ width, height }}
-        transition={{ duration: 0.35, ease: "easeOut" }}
-      />
-      <motion.div
-        className="absolute left-0 top-0"
-        initial={{ opacity: 0, x: 0, y: 0 }}
-        animate={{ opacity: 1, x: width + 2, y: height + 2 }}
-        transition={{ duration: 0.35, ease: "easeOut" }}
-        style={{ rotate: -90 }}
-      >
-        <MousePointer2 className="h-4 w-4 fill-primary text-primary" />
-      </motion.div>
-    </div>
+    <>
+      {rects.map((rect, i) => {
+        const width = rect.width + pad * 2;
+        const height = rect.height + pad * 2;
+        return (
+          <div
+            key={i}
+            style={{ position: "fixed", top: rect.top - pad, left: rect.left - pad, width, height }}
+            className="pointer-events-none z-[61]"
+          >
+            <motion.div
+              className="absolute left-0 top-0 rounded-[4px] border border-primary bg-primary/10"
+              initial={{ width: 0, height: 0 }}
+              animate={{ width, height }}
+              transition={{ duration: 0.35, ease: "easeOut" }}
+            />
+            {i === rects.length - 1 && (
+              <motion.div
+                className="absolute left-0 top-0"
+                initial={{ opacity: 0, x: 0, y: 0 }}
+                animate={{ opacity: 1, x: width + 2, y: height + 2 }}
+                transition={{ duration: 0.35, ease: "easeOut" }}
+                style={{ rotate: -90 }}
+              >
+                <MousePointer2 className="h-4 w-4 fill-primary text-primary" />
+              </motion.div>
+            )}
+          </div>
+        );
+      })}
+    </>
   );
 }

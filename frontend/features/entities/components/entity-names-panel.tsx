@@ -59,17 +59,20 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
       </p>
       <ul className="divide-y divide-border/60 rounded-lg border border-border">
         {pageItems.map((name) => (
-          <li key={name.normalizedValue} className="flex items-center gap-3 px-3 py-1.5 text-xs">
+          <li
+            key={name.normalizedValue}
+            className="grid grid-cols-[minmax(0,1fr)_minmax(0,14rem)_6rem_auto_6.5rem] items-center gap-3 px-3 py-1.5 text-xs"
+          >
             <Link
               href={mentionSearchHref(name.normalizedValue, soleDatasetId(entity.datasetIds))}
-              className="min-w-0 flex-1 truncate font-medium text-foreground hover:text-primary hover:underline"
+              className="min-w-0 truncate font-medium text-foreground hover:text-primary hover:underline"
               title={`Review "${name.surface}" in the evidence`}
             >
               {name.surface}
             </Link>
-            {name.mergeRule && (
+            {name.mergeRule ? (
               <span
-                className="inline-flex max-w-56 shrink-0 items-center gap-1 truncate rounded-md border border-annotation/40 bg-annotation/10 px-1.5 py-0.5 text-[11px] text-annotation"
+                className="inline-flex min-w-0 max-w-full items-center justify-self-start gap-1 truncate rounded-md border border-annotation/40 bg-annotation/10 px-1.5 py-0.5 text-[11px] text-annotation"
                 title={
                   name.mergedWith
                     ? `Merged automatically together with "${name.mergedWith}", which matched by: ${name.mergeRule}`
@@ -81,22 +84,24 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
                   {name.mergedWith ? `came with ${name.mergedWith} · ${name.mergeRule}` : name.mergeRule}
                 </span>
               </span>
+            ) : (
+              <span />
             )}
-            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            <span className="text-right text-[11px] tabular-nums text-muted-foreground">
               {name.mentionCount.toLocaleString()} mention{name.mentionCount === 1 ? "" : "s"}
             </span>
             <Button
               size="sm"
               variant="ghost"
               disabled={unresolve.isPending}
-              className="h-6 shrink-0 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+              className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
               onClick={() => unresolve.mutate(name.normalizedValue)}
               title={`Take every "${name.surface}" mention off ${entity.displayName}`}
             >
               <Undo2 size={11} /> Unmerge name group
             </Button>
             {name.isAlias ? (
-              <span className="inline-flex w-28 shrink-0 items-center justify-end gap-1 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center justify-end gap-1 px-2 text-[11px] text-muted-foreground">
                 <Check size={11} /> Alias
               </span>
             ) : (
@@ -104,7 +109,7 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
                 size="sm"
                 variant="ghost"
                 disabled={update.isPending}
-                className="h-6 w-28 shrink-0 justify-end gap-1 px-2 text-[11px]"
+                className="h-6 justify-self-end gap-1 px-2 text-[11px]"
                 onClick={() => update.mutate({ aliases: [...aliases, name.surface] })}
               >
                 <Plus size={11} /> Add as alias

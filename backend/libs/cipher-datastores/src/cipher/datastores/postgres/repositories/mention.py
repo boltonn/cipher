@@ -131,7 +131,10 @@ def in_files(file_ids: list[str]) -> ColumnElement[bool]:
         MentionTable.file_id.in_(file_ids),
         and_(
             MentionTable.file_id.is_(None),
-            MentionTable.mentioned_id.in_(select(FileTable.text_id).where(FileTable.id.in_(file_ids))),
+            # ARRAY(...) rather than IN (subquery): an IN subquery under OR is planned as a hashed filter over
+            # every mention (seconds on millions of rows); a materialized array lets both sides use an index.
+            MentionTable.mentioned_id
+            == any_(func.array(select(FileTable.text_id).where(FileTable.id.in_(file_ids)).scalar_subquery())),
         ),
     )
 
@@ -599,7 +602,7 @@ class PostgresMentionRepository(MentionRepository):
             total=rows[0]["total"] if rows else 0,
             page=page,
             limit=limit,
-            data=[EntitySourceFile.model_validate({**row, "extractors": row["extractors"] or []}) for row in rows],
+            data=[EntitySourceFile.model_validate({**row, "sources": row["extractors"] or []}) for row in rows],
         )
 
     async def attach_to_entity(self, mention_id: str, entity_id: str) -> None:

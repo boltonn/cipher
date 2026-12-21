@@ -41,7 +41,7 @@ from cipher.schemas.graph.mention import (
     ResolveNameGroupsRequest,
     ResolveNameGroupsResult,
 )
-from cipher.schemas.graph.ontology import EntitySource, EntityType, guess_actor_type
+from cipher.schemas.graph.ontology import EntitySource, EntityType, MentionSource, guess_actor_type
 from cipher.schemas.graph.organization import OrganizationCreate
 from cipher.schemas.graph.selector import SelectorCreate
 from cipher.schemas.interaction.tag import TagSource
@@ -171,9 +171,8 @@ async def list_unresolved_names(
     min_mentions: Annotated[
         int, Query(alias="minMentions", ge=1, description="Only name groups with at least this many mentions")
     ] = 1,
-    extractors: Annotated[
-        list[str] | None,
-        Query(description="Only names found by any of these extractors (email_headers, signature, nerd...)"),
+    sources: Annotated[
+        list[MentionSource] | None, Query(description="Only names with a mention found by any of these sources")
     ] = None,
     sort_by: Annotated[
         EntitySortField,
@@ -198,7 +197,7 @@ async def list_unresolved_names(
         exclude_source_tags=exclude_source_tags,
         ambiguous=ambiguous,
         min_mentions=min_mentions,
-        extractors=extractors,
+        extractors=[str(source) for source in sources] if sources else None,
         sort_by=sort_by,
         limit=limit,
         page=page,

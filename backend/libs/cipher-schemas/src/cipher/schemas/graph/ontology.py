@@ -46,6 +46,24 @@ class EntitySource(StrEnum):
     FACE_CLUSTERING = "face_clustering"
 
 
+class MentionSource(StrEnum):
+    """What found a mention (`mention.extractor`): an extraction step, a model, or an analyst."""
+
+    NERD = "nerd"
+    GLINER = "gliner"
+    LLM = "llm"
+    MEMBERSHIP = "membership"
+    ALPR = "alpr"
+    SELECTORS = "selectors"
+    EMAIL_HEADERS = "email_headers"
+    SIGNATURE = "signature"
+    IDDOC = "iddoc"
+    CONTACTS = "contacts"
+    TABULAR = "tabular"
+    ICS = "ics"
+    MANUAL = "manual"
+
+
 class SelectorType(StrEnum):
     """The broad family of a selector -- always present on a selector row.
 
@@ -205,6 +223,62 @@ class RelationshipSource(StrEnum):
     CO_MENTION = "co_mention"
     FACE_COOCCURRENCE = "face_cooccurrence"
     IMPORT = "import"
+
+
+@dataclass(frozen=True)
+class SourceSpec:
+    """How an entity or edge came to exist, in the UI's words."""
+
+    label: str
+    description: str
+    is_model_output: bool
+
+
+ENTITY_SOURCES: dict[EntitySource, SourceSpec] = {
+    EntitySource.EXTRACTION: SourceSpec("Entity recognition", "Found by name recognition in text", True),
+    EntitySource.FACE_CLUSTERING: SourceSpec("Face clustering", "Grouped from look-alike faces in photos", True),
+    EntitySource.MANUAL: SourceSpec("Added manually", "Created by an analyst", False),
+    EntitySource.IMPORT: SourceSpec("Imported", "Loaded from a structured record", False),
+}
+
+
+@dataclass(frozen=True)
+class MentionSourceSpec(SourceSpec):
+    """A mention source, and whether its evidence is a span in a file's body text (opens as a text search)."""
+
+    is_in_body_text: bool = False
+
+
+MENTION_SOURCES: dict[MentionSource, MentionSourceSpec] = {
+    MentionSource.NERD: MentionSourceSpec("Named in text", "Name recognition read it in the text", True, True),
+    MentionSource.GLINER: MentionSourceSpec("Named in text", "Name recognition read it in the text", True, True),
+    MentionSource.LLM: MentionSourceSpec("LLM reading", "A language model read it in the text", True),
+    MentionSource.MEMBERSHIP: MentionSourceSpec("LLM reading", "A language model read a membership email", True),
+    MentionSource.ALPR: MentionSourceSpec("License plate", "Plate recognition read it in a photo", True),
+    MentionSource.SELECTORS: MentionSourceSpec(
+        "Pattern in text", "A phone, email or ID pattern in the text", False, True
+    ),
+    MentionSource.EMAIL_HEADERS: MentionSourceSpec("Email header", "An email's From, To, Cc or Bcc", False),
+    MentionSource.SIGNATURE: MentionSourceSpec("Email signature", "Read from an email signature", False),
+    MentionSource.IDDOC: MentionSourceSpec("ID document", "Read from an identity document", False),
+    MentionSource.CONTACTS: MentionSourceSpec("Contact card", "A contact card or address book entry", False),
+    MentionSource.TABULAR: MentionSourceSpec("Table", "A column of a spreadsheet or table", False),
+    MentionSource.ICS: MentionSourceSpec("Calendar invite", "A calendar file", False),
+    MentionSource.MANUAL: MentionSourceSpec("Marked by analyst", "Drawn or corrected by an analyst", False),
+}
+
+RELATIONSHIP_SOURCES: dict[RelationshipSource, SourceSpec] = {
+    RelationshipSource.EXTRACTION: SourceSpec("Extracted from text", "A model read it in the text", True),
+    RelationshipSource.CO_MENTION: SourceSpec("Mentioned together", "Named in the same passage", True),
+    RelationshipSource.FACE_COOCCURRENCE: SourceSpec(
+        "Photographed together", "Their faces were recognized in the same photo", True
+    ),
+    RelationshipSource.SELECTOR_INFERENCE: SourceSpec(
+        "Shared selector", "Linked through a phone, email or handle they share", False
+    ),
+    RelationshipSource.MANUAL: SourceSpec("Added manually", "Added by an analyst", False),
+    RelationshipSource.IMPORT: SourceSpec("Imported", "Loaded from a structured record", False),
+}
 
 
 class PhoneKind(StrEnum):
@@ -1172,6 +1246,34 @@ class OntologyGroupKind(BaseModel):
     roles: list[GroupRole] = Field(default_factory=lambda: list(GroupRole))
 
 
+class OntologyEntitySource(BaseModel):
+    """Wire form of one entity source: its label, and whether a model produced it (annotation colour)."""
+
+    source: EntitySource
+    label: str
+    description: str
+    is_model_output: bool
+
+
+class OntologyMentionSource(BaseModel):
+    """Wire form of one mention source: its label, and whether a model produced it (annotation colour)."""
+
+    source: MentionSource
+    label: str
+    description: str
+    is_model_output: bool
+    is_in_body_text: bool = Field(description="Its evidence is a span in body text (opens as a text search)")
+
+
+class OntologyRelationshipSource(BaseModel):
+    """Wire form of one relationship source: its label, and whether a model produced it (annotation colour)."""
+
+    source: RelationshipSource
+    label: str
+    description: str
+    is_model_output: bool
+
+
 class Ontology(BaseModel):
     """The full entity-layer registry, served so the frontend never hard-codes it."""
 
@@ -1185,6 +1287,11 @@ class Ontology(BaseModel):
     )
     group_kinds: list[OntologyGroupKind] = Field(
         default_factory=list, description="Each kind of group, from its model in schemas/graph/group.py"
+    )
+    entity_sources: list[OntologyEntitySource] = Field(default_factory=list, description="How an entity came to exist")
+    mention_sources: list[OntologyMentionSource] = Field(default_factory=list, description="What found a mention")
+    relationship_sources: list[OntologyRelationshipSource] = Field(
+        default_factory=list, description="How a relationship was established"
     )
 
 
@@ -1258,6 +1365,28 @@ def build_ontology() -> Ontology:
         selector_subtypes=subtypes,
         relationships=relationships,
         derived_relationships=[participant_in],
+        entity_sources=[
+            OntologyEntitySource(
+                source=source, label=spec.label, description=spec.description, is_model_output=spec.is_model_output
+            )
+            for source, spec in ENTITY_SOURCES.items()
+        ],
+        mention_sources=[
+            OntologyMentionSource(
+                source=source,
+                label=spec.label,
+                description=spec.description,
+                is_model_output=spec.is_model_output,
+                is_in_body_text=spec.is_in_body_text,
+            )
+            for source, spec in MENTION_SOURCES.items()
+        ],
+        relationship_sources=[
+            OntologyRelationshipSource(
+                source=source, label=spec.label, description=spec.description, is_model_output=spec.is_model_output
+            )
+            for source, spec in RELATIONSHIP_SOURCES.items()
+        ],
     )
 
 

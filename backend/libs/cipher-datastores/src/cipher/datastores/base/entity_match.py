@@ -30,6 +30,10 @@ class EntityMatchRepository(ABC):
         """Merge proposals for one provisional entity, best first."""
 
     @abstractmethod
+    async def list_duplicates_of(self, *, entity_id: str) -> list[EntityMatch]:
+        """Pending proposals that an auto-created entity or an unresolved name group is this entity, best first."""
+
+    @abstractmethod
     async def list_for_name_group(self, *, dataset_id: str, normalized_value: str) -> list[EntityMatch]:
         """Every group-level candidate for one name group, best first."""
 

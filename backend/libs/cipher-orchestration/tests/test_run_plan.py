@@ -5,6 +5,7 @@ import inspect
 import pytest
 
 from cipher.orchestration.cli import app
+from cipher.schemas.ingestion.enrichment import EnrichmentType, resolve_enrichment_order
 from cipher.schemas.ingestion.run_plan import (
     STAGING_RUN,
     STEP_COMMANDS,
@@ -77,6 +78,12 @@ def test_dependencies_within_plan():
     assert step_dependencies("entity_extraction", planned) == ["archive_extraction", "staging", "text_extraction"]
     assert "entity_extraction" in step_dependencies("entity_resolution", planned)
     assert step_dependencies("image_embedding", {"image_embedding"}) == []
+
+
+def test_image_steps_run_after_image_extraction_only_when_both_are_planned():
+    assert step_dependencies("face_detection", {"face_detection", "image_extraction"}) == ["image_extraction"]
+    assert step_dependencies("face_detection", {"face_detection", "text_extraction"}) == []
+    assert "image_extraction" not in resolve_enrichment_order([EnrichmentType.FACE_DETECTION])
 
 
 def test_plan_step_validates_parameters():

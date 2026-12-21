@@ -9,7 +9,6 @@ import io
 from typing import Annotated
 
 from face.utils.align import landmarks_turn
-from face.utils.detection import open_upright
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +33,7 @@ from cipher.schemas.identity.identity_document import (
     MrzCheckRequest,
     MrzCheckResult,
 )
+from cipher.utils.images import open_upright
 
 router = APIRouter(prefix="/identity-documents", tags=["identity documents"])
 

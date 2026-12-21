@@ -15,6 +15,8 @@ import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
 import { TagChips } from "@/features/tags/components/tag-chips";
 import { entityLabel } from "@/features/entities/lib/entity-label";
+import { canHaveEmblem, EmblemAvatar } from "@/features/emblems/components/entity-avatar";
+import { useEmblemAvatars } from "@/features/emblems/hooks/use-emblems";
 
 export type EntitySortOrder = "asc" | "desc";
 
@@ -82,6 +84,7 @@ export function EntitiesTable({
 }: EntitiesTableProps) {
   const router = useRouter();
   const [invalidating, setInvalidating] = useState<EntityListItem | null>(null);
+  const { data: avatars } = useEmblemAvatars(entities.filter((e) => canHaveEmblem(e.entityType)).map((e) => e.id));
 
   if (entities.length === 0) {
     return <p className="py-16 text-center text-xs italic text-muted-foreground">{emptyMessage}</p>;
@@ -161,6 +164,13 @@ export function EntitiesTable({
                       onClick={(ev) => ev.stopPropagation()}
                       className="flex items-center gap-2 font-medium text-foreground group-hover:text-primary"
                     >
+                      {avatars?.[e.id] && (
+                        <EmblemAvatar
+                          emblemId={avatars[e.id]}
+                          fallback={null}
+                          className="h-6 w-6 border border-border/60"
+                        />
+                      )}
                       <span className="truncate">{entityLabel(e.displayName)}</span>
                       {e.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                     </Link>

@@ -146,6 +146,9 @@ CHUNK_PROJECTION = Projection(
 )
 
 
+_ONLY_ONE_DATASET = {"script": {"script": {"source": "doc['dataset_ids'].size() == 1"}}}
+
+
 class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
     """Chunk search over `cipher-chunks`; a graph expansion walks the configured `graph` repository.
 
@@ -183,7 +186,40 @@ class ElasticsearchChunkRetrievalRepository(ChunkRetrievalRepository):
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
         response = await self.client.delete_by_query(
             index=self.index,
-            query=bool_query(filters=[{"term": {"dataset_ids": dataset_id}}, {"term": {"is_summary": False}}]),
+            query=bool_query(
+                filters=[{"term": {"dataset_ids": dataset_id}}, _ONLY_ONE_DATASET, {"term": {"is_summary": False}}]
+            ),
+            refresh=True,
+            ignore_unavailable=True,
+            conflicts="proceed",
+        )
+        return response.get("deleted", 0)
+
+    @override
+    async def delete_text_chunks(self) -> int:
+        response = await self.client.delete_by_query(
+            index=self.index,
+            query=bool_query(filters=[{"term": {"is_summary": False}}]),
+            refresh=True,
+            ignore_unavailable=True,
+            conflicts="proceed",
+        )
+        return response.get("deleted", 0)
+
+    @override
+    async def detach_dataset(self, dataset_id: str) -> int:
+        held = {"term": {"dataset_ids": dataset_id}}
+        response = await self.client.delete_by_query(
+            index=self.index,
+            query=bool_query(filters=[held, _ONLY_ONE_DATASET]),
+            refresh=True,
+            ignore_unavailable=True,
+            conflicts="proceed",
+        )
+        await self.client.update_by_query(
+            index=self.index,
+            query=held,
+            script={"source": "ctx._source.dataset_ids.removeIf(d -> d == params.d)", "params": {"d": dataset_id}},
             refresh=True,
             ignore_unavailable=True,
             conflicts="proceed",

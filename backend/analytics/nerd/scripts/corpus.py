@@ -2,8 +2,8 @@
 
 Newsletters and notifications repeat one template thousands of times; past ``--per-template`` copies a
 template adds nothing but weight, so texts are clustered by SimHash over word trigrams (digits folded)
-and each cluster keeps its first few. Texts in the gold checklist, and their near-duplicates, are left out
-so the gold score stays a fair test.
+and each cluster keeps its first few. Texts of the gold sample dataset (``gold.py``), and their
+near-duplicates, are left out so the gold score stays a fair test.
 
     uv run --no-sync python analytics/nerd/scripts/corpus.py --dataset rag --out ~/data/ner/rag/texts.jsonl
 """
@@ -21,13 +21,13 @@ from sqlalchemy import text as sql
 
 from cipher.orchestration.session import get_session_context
 
-GOLD_CHECKLIST = Path.home() / "data" / "ner" / "gold" / "checklist.md"
-_FILE_ID = re.compile(r"files/([0-9a-f-]{36})")
 _WORD = re.compile(r"[^\W\d_]+|\d+")
 _BANDS = 4
 
+_GOLD_SQL = "select f.text_id from file f join dataset d on d.id = f.dataset_id where d.name = :dataset"
+
 _TEXTS_SQL = """
-select distinct on (t.id) f.id, t.content,
+select distinct on (t.id) f.id, t.id, t.content,
   (select lower(split_part(m.surface_text, '@', 2)) from mention m
    where m.file_id = f.id and m.field_path = 'header.from' and m.surface_text like '%@%' limit 1)
 from extracted_text t
@@ -67,20 +67,20 @@ class Clusters:
         return cluster
 
 
-async def export(*, dataset: str, out: Path, per_template: int, checklist: Path) -> None:
+async def export(*, dataset: str, out: Path, per_template: int, gold_dataset: str) -> None:
     """Write `{doc_id, text, sender_domain}` rows for training (the domain feeds `synth.py public-orgs`)."""
-    gold_ids = set(_FILE_ID.findall(checklist.read_text())) if checklist.exists() else set()
     async with get_session_context() as session:
+        gold_ids = set((await session.execute(sql(_GOLD_SQL), {"dataset": gold_dataset})).scalars())
         rows = (await session.execute(sql(_TEXTS_SQL), {"dataset": dataset, "min_chars": 40, "max_chars": 60000})).all()
     clusters = Clusters()
-    gold_clusters = {clusters.assign(simhash(content)) for file_id, content, _ in rows if file_id in gold_ids}
+    gold_clusters = {clusters.assign(simhash(content)) for _, text_id, content, _ in rows if text_id in gold_ids}
     kept: Counter[int] = Counter()
     out.parent.mkdir(parents=True, exist_ok=True)
     written = 0
     with out.open("w") as f:
-        for file_id, content, sender_domain in rows:
+        for file_id, text_id, content, sender_domain in rows:
             cluster = clusters.assign(simhash(content))
-            if file_id in gold_ids or cluster in gold_clusters or kept[cluster] >= per_template:
+            if text_id in gold_ids or cluster in gold_clusters or kept[cluster] >= per_template:
                 continue
             kept[cluster] += 1
             row = {"doc_id": file_id, "text": content, "sender_domain": sender_domain}
@@ -95,9 +95,11 @@ def main() -> None:
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--per-template", type=int, default=3)
-    parser.add_argument("--checklist", type=Path, default=GOLD_CHECKLIST)
+    parser.add_argument("--gold-dataset", default="nerd-gold", help="Sample dataset whose texts are never trained on")
     args = parser.parse_args()
-    asyncio.run(export(dataset=args.dataset, out=args.out, per_template=args.per_template, checklist=args.checklist))
+    asyncio.run(
+        export(dataset=args.dataset, out=args.out, per_template=args.per_template, gold_dataset=args.gold_dataset)
+    )
 
 
 if __name__ == "__main__":

@@ -12,9 +12,10 @@ from cipher.api.deps.postgres import (
 )
 from cipher.orchestration.extract_exif_locations import extract_exif_locations_workflow
 from cipher.schemas._base.base import BaseModel
-from cipher.schemas.graph.event import EVENT_FILE_TAG
+from cipher.schemas.graph.event import EVENT_FILE_TAG, TRAVEL_FILE_TAG
 from cipher.schemas.ingestion.enrichment import (
     ENRICHMENT_DEPENDENCIES,
+    ENRICHMENT_RUNS_AFTER,
     RESOLUTION_RUN,
     DatasetEnrichmentFailures,
     DatasetEnrichmentProgress,
@@ -49,11 +50,13 @@ class EnrichmentRunRequest(BaseModel):
 class EnrichmentConfig(BaseModel):
     """Static pipeline metadata for clients.
 
-    Display order, hard prerequisites, and which analytics the API can trigger directly.
+    Display order, hard prerequisites, run-after order (when both are chosen), and which analytics the API can
+    trigger directly.
     """
 
     pipeline_order: list[EnrichmentType]
     dependencies: dict[EnrichmentType, list[EnrichmentType]]
+    runs_after: dict[EnrichmentType, list[EnrichmentType]]
     runnable: list[EnrichmentType]
 
 
@@ -63,6 +66,7 @@ async def get_enrichment_config() -> EnrichmentConfig:
     return EnrichmentConfig(
         pipeline_order=list(PIPELINE_ORDER),
         dependencies={etype: list(deps) for etype, deps in ENRICHMENT_DEPENDENCIES.items()},
+        runs_after={etype: list(steps) for etype, steps in ENRICHMENT_RUNS_AFTER.items()},
         runnable=list(_RUNNABLE),
     )
 
@@ -124,7 +128,12 @@ def _to_progress(
 
 
 # Dataset-wide passes with no per-file rows: their progress is their latest recorded run.
-_RUN_TRACKED = (EnrichmentType.FACE_MATCHING, EnrichmentType.FACE_CLUSTERING)
+_RUN_TRACKED = (
+    EnrichmentType.FACE_MATCHING,
+    EnrichmentType.FACE_CLUSTERING,
+    EnrichmentType.EMBLEM_DETECTION,
+    EnrichmentType.EMBLEM_MATCHING,
+)
 # A stopped run left its work queued: it reads as waiting, not failed.
 _RUN_STATUS = {
     "completed": ProcessingStatus.COMPLETED,
@@ -139,7 +148,7 @@ async def _event_stages(datastore, dataset_id: str) -> list[EnrichmentStageProgr
     rows = await datastore.gated_stage_counts(
         dataset_id=dataset_id,
         enrichment_type=EnrichmentType.EVENT_EXTRACTION,
-        scored_tag=EVENT_FILE_TAG,
+        scored_tags=(EVENT_FILE_TAG, TRAVEL_FILE_TAG),
         calendar_filetype="ics",
     )
 

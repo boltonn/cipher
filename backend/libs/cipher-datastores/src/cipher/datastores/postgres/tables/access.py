@@ -92,6 +92,7 @@ VISIBILITY: dict[str, tuple[str, bool]] = {
     "chunk": (_IN_DATASETS, False),
     "image": (_IN_DATASETS, False),
     "face": (_IN_DATASETS, False),
+    "emblem": (_IN_DATASETS, False),
     "identity_document": (_IN_DATASETS, False),
     "mention": (_IN_DATASETS, True),
     "mention_relationship": (_IN_DATASETS, True),
@@ -127,6 +128,7 @@ NOT_CONTENT: dict[str, str] = {
     "tag": "labels (a tag name, a score) on rows the reader reaches through their own secured tables",
     "tag_definition": "the tag vocabulary",
     "face_match": "face-to-person scores, ids only; faces and persons are secured",
+    "emblem_match": "emblem-to-owner scores, ids only; emblems and entities are secured",
     "enrichment": "pipeline step status per item, ids only",
     "enrichment_run": "pipeline run timings and counts",
 }
@@ -369,6 +371,15 @@ BEGIN
     UPDATE event SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
     UPDATE selector SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
     UPDATE entity_group SET dataset_ids = array_remove(dataset_ids, gone) WHERE dataset_ids @> ARRAY[gone];
+    -- an entity still named by another dataset's mentions or links stays, in those datasets
+    UPDATE entity e SET dataset_ids = ARRAY(
+        SELECT DISTINCT d FROM (
+            SELECT m.dataset_ids FROM mention m WHERE m.entity_id = e.id
+            UNION ALL SELECT r.dataset_ids FROM entity_relationship r WHERE r.src_entity_id = e.id
+            UNION ALL SELECT r.dataset_ids FROM entity_relationship r WHERE r.dst_entity_id = e.id
+        ) held CROSS JOIN unnest(held.dataset_ids) AS d
+    )
+    WHERE e.dataset_ids = '{}';
     DELETE FROM entity WHERE dataset_ids = '{}';
     DELETE FROM entity_relationship WHERE dataset_ids = '{}';
     DELETE FROM event WHERE dataset_ids = '{}';

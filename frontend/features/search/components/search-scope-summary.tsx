@@ -23,7 +23,9 @@ type Clause = Part[];
 const FOUND_IN_PHRASES: Record<FoundIn, string> = {
   topLevel: "found loose in the dataset",
   emailAttachment: "attached to an email",
+  emailInline: "shown inline in an email",
   archiveMember: "unpacked from an archive",
+  inDocument: "inside a document",
 };
 
 const day = (iso: string) => format(new Date(iso), "MMM d, yyyy");

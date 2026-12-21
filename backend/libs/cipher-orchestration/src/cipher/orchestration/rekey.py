@@ -79,7 +79,7 @@ async def rekey_names(
         dict: rows changed per table, plus name groups before / after.
     """
     scope = {"dataset_id": dataset_id}
-    in_scope = "(CAST(:dataset_id AS varchar) IS NULL OR dataset_id = :dataset_id)"
+    in_scope = "(CAST(:dataset_id AS varchar) IS NULL OR :dataset_id = ANY(dataset_ids))"
     counts: dict[str, int] = {}
 
     # extracted spans written with their quotes or possessive
@@ -149,7 +149,9 @@ async def rekey_names(
         )
     ).all()
     entity_keys = [
-        (e.id, key) for e in entities if (key := normalize_name(e.display_name)[:512]) != e.display_name_normalized
+        (e.id, key)
+        for e in entities
+        if e.display_name is not None and (key := normalize_name(e.display_name)[:512]) != e.display_name_normalized
     ]
     if dry_run:
         return {"spans_trimmed": len(trims), "name_values_rekeyed": len(renamed), "entities_rekeyed": len(entity_keys)}
@@ -172,7 +174,8 @@ async def rekey_names(
     )
     counts["entities_rekeyed"] = len(entity_keys)
 
-    counts.update(await _rekey_name_group_matches(session, in_scope=in_scope, scope=scope))
+    in_match_scope = "(CAST(:dataset_id AS varchar) IS NULL OR dataset_id = :dataset_id)"
+    counts.update(await _rekey_name_group_matches(session, in_scope=in_match_scope, scope=scope))
     await session.commit()
     return counts
 

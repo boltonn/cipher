@@ -1,6 +1,7 @@
 "use client";
 
 import { DataTable } from "@/components/data-table/data-table";
+import { FilterChoice, FilterPill } from "@/components/filter-group";
 import type { DataTableColumn, DataTableSortOrder } from "@/components/data-table/types";
 import { useDatasetFileBrowser } from "@/features/files/api";
 import { FileRowActions } from "@/features/files/components/file-row-actions";
@@ -8,7 +9,7 @@ import { FileTreeBrowser } from "@/features/files/components/file-tree-browser";
 import { FileViewerDialog } from "@/features/files/components/file-viewer-dialog";
 import type { FileBrowserItem } from "@/features/files/types";
 import { cn, formatBytes } from "@/lib/utils";
-import { File as FileIcon, Folder, FolderTree, Table2 } from "lucide-react";
+import { CheckCheck, File as FileIcon, Folder, FolderTree, Table2 } from "lucide-react";
 import { useState } from "react";
 
 interface DatasetFileBrowserProps {
@@ -21,6 +22,13 @@ interface DatasetFileBrowserProps {
 
 type SortField = "filename" | "dateCreated" | "dateLastUpdated";
 type ViewMode = "tree" | "table";
+type MentionsChecked = "any" | "checked" | "notChecked";
+
+const MENTIONS_CHECKED_OPTIONS = [
+  { value: "any" as const, label: "Any" },
+  { value: "notChecked" as const, label: "Not checked" },
+  { value: "checked" as const, label: "Checked" },
+];
 
 /**
  * Dataset file browser with two view modes. Rows are fetched a page at a
@@ -38,6 +46,13 @@ export function DatasetFileBrowser({ datasetId, filetype, filetypeGroup }: Datas
   const [sortBy, setSortBy] = useState<SortField>("filename");
   const [sortOrder, setSortOrder] = useState<DataTableSortOrder>("asc");
   const [selectedFile, setSelectedFile] = useState<FileBrowserItem | null>(null);
+  const [mentionsChecked, setMentionsChecked] = useState<MentionsChecked>("any");
+
+  const changeMentionsChecked = (value: MentionsChecked) => {
+    setMentionsChecked(value);
+    setPage(1);
+    if (value !== "any") setViewMode("table");
+  };
 
   // Selecting a filetype is inherently a cross-folder query -- nudge into
   // table view when a filter newly becomes active, without locking the user
@@ -63,6 +78,7 @@ export function DatasetFileBrowser({ datasetId, filetype, filetypeGroup }: Datas
     sortOrder,
     filetype,
     filetypeGroup,
+    isMentionsChecked: mentionsChecked === "any" ? undefined : mentionsChecked === "checked",
   });
 
   const fileRows = data?.data ?? [];
@@ -149,6 +165,7 @@ export function DatasetFileBrowser({ datasetId, filetype, filetypeGroup }: Datas
   const switchViewMode = (mode: ViewMode) => {
     setViewMode(mode);
     setPage(1);
+    if (mode === "tree") setMentionsChecked("any"); // the folder tree lists every file
   };
 
   return (
@@ -158,31 +175,48 @@ export function DatasetFileBrowser({ datasetId, filetype, filetypeGroup }: Datas
           {viewMode === "tree" ? "Folder hierarchy" : "All files in dataset"}
         </span>
 
-        <div className="flex items-center gap-0.5 rounded-lg border border-border/50 bg-muted/40 p-0.5">
-          <button
-            type="button"
-            onClick={() => switchViewMode("tree")}
-            aria-label="Tree view"
-            data-selected-chip={viewMode === "tree" || undefined}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-              viewMode === "tree" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"
-            )}
+        <div className="flex items-center gap-2">
+          <FilterPill
+            label="Mentions"
+            icon={CheckCheck}
+            tone="annotation"
+            summary={mentionsChecked === "any" ? undefined : mentionsChecked === "checked" ? "Checked" : "Not checked"}
+            onClear={() => changeMentionsChecked("any")}
+            title="Whether an analyst marked the text's mentions checked (files without text are left out)"
+            menu
           >
-            <FolderTree size={12} /> Tree
-          </button>
-          <button
-            type="button"
-            onClick={() => switchViewMode("table")}
-            aria-label="Table view"
-            data-selected-chip={viewMode === "table" || undefined}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-              viewMode === "table" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"
-            )}
-          >
-            <Table2 size={12} /> Table
-          </button>
+            <FilterChoice<MentionsChecked>
+              value={mentionsChecked}
+              options={MENTIONS_CHECKED_OPTIONS}
+              onChange={changeMentionsChecked}
+            />
+          </FilterPill>
+          <div className="flex items-center gap-0.5 rounded-lg border border-border/50 bg-muted/40 p-0.5">
+            <button
+              type="button"
+              onClick={() => switchViewMode("tree")}
+              aria-label="Tree view"
+              data-selected-chip={viewMode === "tree" || undefined}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                viewMode === "tree" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"
+              )}
+            >
+              <FolderTree size={12} /> Tree
+            </button>
+            <button
+              type="button"
+              onClick={() => switchViewMode("table")}
+              aria-label="Table view"
+              data-selected-chip={viewMode === "table" || undefined}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                viewMode === "table" ? "bg-primary text-white" : "text-muted-foreground hover:text-primary"
+              )}
+            >
+              <Table2 size={12} /> Table
+            </button>
+          </div>
         </div>
       </div>
 

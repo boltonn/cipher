@@ -878,13 +878,16 @@ cli = [
     { name = "filetyper", extra = ["lz4", "pdf", "zstd"] },
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
     { name = "pyocr", extra = ["indra"] },
-    { name = "pyparse", extra = ["contacts", "email", "layout"] },
+    { name = "pyparse", extra = ["contacts", "document", "email", "layout"] },
     { name = "pyvllm" },
     { name = "pyxberg" },
     { name = "setfitcv" },
 ]
 contact-extraction = [
     { name = "pyparse", extra = ["contacts"] },
+]
+emblems = [
+    { name = "setfitcv" },
 ]
 event-extraction = [
     { name = "pyparse" },
@@ -912,6 +915,9 @@ identity-documents = [
 ]
 image-embedding = [
     { name = "setfitcv" },
+]
+image-extraction = [
+    { name = "pyparse", extra = ["document"] },
 ]
 image-heads = [
     { name = "setfitcv", extra = ["train"] },
@@ -963,7 +969,7 @@ requires-dist = [
     { name = "cipher-datastores", extras = ["neo4j"], marker = "extra == 'graph-store'", editable = "libs/cipher-datastores" },
     { name = "cipher-datastores", extras = ["postgres", "elasticsearch"], editable = "libs/cipher-datastores" },
     { name = "cipher-orchestration", extras = ["gliner", "nerd"], marker = "extra == 'ner'", editable = "libs/cipher-orchestration" },
-    { name = "cipher-orchestration", extras = ["staging", "archive-extraction", "text-extraction", "ocr", "text-embedding", "image-embedding", "face-detection", "contact-extraction", "event-extraction", "language-detection", "translation"], marker = "extra == 'cli'", editable = "libs/cipher-orchestration" },
+    { name = "cipher-orchestration", extras = ["staging", "archive-extraction", "text-extraction", "image-extraction", "ocr", "text-embedding", "image-embedding", "face-detection", "contact-extraction", "event-extraction", "language-detection", "translation"], marker = "extra == 'cli'", editable = "libs/cipher-orchestration" },
     { name = "cipher-places", editable = "libs/cipher-places" },
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
     { name = "cipher-utils", extras = ["aws", "images"], editable = "libs/cipher-utils" },
@@ -984,6 +990,7 @@ requires-dist = [
     { name = "pyocr", extras = ["indra"], marker = "extra == 'ocr'", editable = "analytics/pyocr" },
     { name = "pyparse", marker = "extra == 'event-extraction'", editable = "analytics/pyparse" },
     { name = "pyparse", extras = ["contacts"], marker = "extra == 'contact-extraction'", editable = "analytics/pyparse" },
+    { name = "pyparse", extras = ["document"], marker = "extra == 'image-extraction'", editable = "analytics/pyparse" },
     { name = "pyparse", extras = ["email"], marker = "extra == 'text-extraction'", editable = "analytics/pyparse" },
     { name = "pyparse", extras = ["layout"], marker = "extra == 'translation'", editable = "analytics/pyparse" },
     { name = "pyprompt", editable = "analytics/pyprompt" },
@@ -993,6 +1000,7 @@ requires-dist = [
     { name = "pyvllm", marker = "extra == 'translation'", editable = "analytics/pyvllm" },
     { name = "pyxberg", marker = "extra == 'ocr'", editable = "analytics/pyxberg" },
     { name = "pyxberg", marker = "extra == 'text-extraction'", editable = "analytics/pyxberg" },
+    { name = "setfitcv", marker = "extra == 'emblems'", editable = "analytics/setfitcv" },
     { name = "setfitcv", marker = "extra == 'exif-location'", editable = "analytics/setfitcv" },
     { name = "setfitcv", marker = "extra == 'identity-documents'", editable = "analytics/setfitcv" },
     { name = "setfitcv", marker = "extra == 'image-embedding'", editable = "analytics/setfitcv" },
@@ -1001,7 +1009,7 @@ requires-dist = [
     { name = "tqdm" },
     { name = "typer" },
 ]
-provides-extras = ["staging", "archive-extraction", "text-extraction", "ocr", "text-embedding", "image-embedding", "image-heads", "exif-location", "face-detection", "plate-detection", "identity-documents", "contact-extraction", "event-extraction", "gliner", "nerd", "table-mapping", "graph-analytics", "graph-store", "language-detection", "language-detection-lingua", "translation", "cli", "ner"]
+provides-extras = ["staging", "archive-extraction", "text-extraction", "image-extraction", "ocr", "text-embedding", "image-embedding", "image-heads", "exif-location", "face-detection", "plate-detection", "identity-documents", "emblems", "contact-extraction", "event-extraction", "gliner", "nerd", "table-mapping", "graph-analytics", "graph-store", "language-detection", "language-detection-lingua", "translation", "cli", "ner"]
 
 [[package]]
 name = "cipher-places"
@@ -1539,12 +1547,12 @@ version = "0.0.1"
 source = { editable = "analytics/face" }
 dependencies = [
     { name = "cipher-schemas" },
+    { name = "cipher-utils", extra = ["images"] },
     { name = "insightface" },
     { name = "loguru" },
     { name = "numpy" },
     { name = "opencv-python-headless" },
     { name = "pillow" },
-    { name = "pillow-heif" },
 ]
 
 [package.optional-dependencies]
@@ -1564,6 +1572,7 @@ fastapi = [
 requires-dist = [
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
     { name = "cipher-utils", extras = ["fastapi"], marker = "extra == 'fastapi'", editable = "libs/cipher-utils" },
+    { name = "cipher-utils", extras = ["images"], editable = "libs/cipher-utils" },
     { name = "insightface" },
     { name = "loguru" },
     { name = "numpy", specifier = "<2" },
@@ -1573,7 +1582,6 @@ requires-dist = [
     { name = "onnxruntime-gpu", marker = "extra == 'cuda'", specifier = "==1.26.0" },
     { name = "opencv-python-headless" },
     { name = "pillow" },
-    { name = "pillow-heif" },
 ]
 provides-extras = ["fastapi", "cpu", "cuda"]
 
@@ -4660,6 +4668,7 @@ all = [
     { name = "cssutils" },
     { name = "lxml" },
     { name = "msg-parser" },
+    { name = "olefile" },
     { name = "pdfplumber" },
     { name = "phonenumbers" },
     { name = "pillow" },
@@ -4675,6 +4684,11 @@ contacts = [
     { name = "phonenumbers" },
     { name = "python-dateutil" },
     { name = "vobject" },
+]
+document = [
+    { name = "olefile" },
+    { name = "pillow" },
+    { name = "pypdfium2" },
 ]
 email = [
     { name = "beautifulsoup4" },
@@ -4727,14 +4741,17 @@ requires-dist = [
     { name = "lxml", marker = "extra == 'html'" },
     { name = "lxml", marker = "extra == 'layout'" },
     { name = "msg-parser", marker = "extra == 'msg'" },
+    { name = "olefile", marker = "extra == 'document'" },
     { name = "pdfplumber", marker = "extra == 'layout'" },
     { name = "phonenumbers", marker = "extra == 'contacts'" },
+    { name = "pillow", marker = "extra == 'document'" },
     { name = "pillow", marker = "extra == 'layout'" },
-    { name = "pyparse", extras = ["contacts", "email", "layout"], marker = "extra == 'all'", editable = "analytics/pyparse" },
+    { name = "pyparse", extras = ["contacts", "document", "email", "layout"], marker = "extra == 'all'", editable = "analytics/pyparse" },
     { name = "pyparse", extras = ["eml"], marker = "extra == 'msg'", editable = "analytics/pyparse" },
     { name = "pyparse", extras = ["eml", "msg"], marker = "extra == 'email'", editable = "analytics/pyparse" },
     { name = "pyparse", extras = ["html"], marker = "extra == 'eml'", editable = "analytics/pyparse" },
     { name = "pypdf", marker = "extra == 'layout'" },
+    { name = "pypdfium2", marker = "extra == 'document'" },
     { name = "pypdfium2", marker = "extra == 'layout'" },
     { name = "python-bidi", marker = "extra == 'layout'" },
     { name = "python-dateutil", marker = "extra == 'contacts'" },
@@ -4742,7 +4759,7 @@ requires-dist = [
     { name = "reportlab", marker = "extra == 'layout'" },
     { name = "vobject", marker = "extra == 'contacts'" },
 ]
-provides-extras = ["html", "eml", "msg", "email", "contacts", "layout", "all"]
+provides-extras = ["html", "eml", "msg", "email", "contacts", "layout", "document", "all"]
 
 [[package]]
 name = "pyparsing"

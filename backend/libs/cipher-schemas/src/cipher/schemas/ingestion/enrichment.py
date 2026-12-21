@@ -9,6 +9,7 @@ from cipher.schemas._base.base import BaseModel, StrEnum
 
 class EnrichmentType(StrEnum):
     ARCHIVE_EXTRACTION = "archive_extraction"
+    IMAGE_EXTRACTION = "image_extraction"
     IMAGE_EMBEDDING = "image_embedding"
     EXIF_LOCATION = "exif_location"
     CONTACT_EXTRACTION = "contact_extraction"
@@ -16,6 +17,8 @@ class EnrichmentType(StrEnum):
     FACE_MATCHING = "face_matching"
     FACE_CLUSTERING = "face_clustering"
     PLATE_DETECTION = "plate_detection"
+    EMBLEM_DETECTION = "emblem_detection"
+    EMBLEM_MATCHING = "emblem_matching"
     IDENTITY_DOCUMENT = "identity_document"
     TEXT_EXTRACTION = "text_extraction"
     OCR = "ocr"
@@ -42,6 +45,8 @@ class EnrichmentType(StrEnum):
 # no prerequisites.
 ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
     EnrichmentType.TEXT_EXTRACTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
+    # Images inside documents become files; documents attached to emails exist once emails are read.
+    EnrichmentType.IMAGE_EXTRACTION: (EnrichmentType.TEXT_EXTRACTION,),
     EnrichmentType.IMAGE_EMBEDDING: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.EXIF_LOCATION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.FACE_DETECTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
@@ -61,10 +66,28 @@ ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
         EnrichmentType.SELECTOR_EXTRACTION,
     ),
     EnrichmentType.FACE_MATCHING: (EnrichmentType.FACE_DETECTION,),
+    # Emblems are found among embedded images (CLIP scores), then owners proposed for them.
+    EnrichmentType.EMBLEM_DETECTION: (EnrichmentType.IMAGE_EMBEDDING,),
+    EnrichmentType.EMBLEM_MATCHING: (EnrichmentType.EMBLEM_DETECTION,),
     EnrichmentType.FACE_CLUSTERING: (EnrichmentType.FACE_DETECTION,),
     # Language is detected per chunk, so chunks must exist; translation only sends non-English text.
     EnrichmentType.LANGUAGE_DETECTION: (EnrichmentType.TEXT_EMBEDDING,),
     EnrichmentType.TRANSLATION: (EnrichmentType.LANGUAGE_DETECTION,),
+}
+
+# Order without requirement: when both are planned, the key waits for these, but choosing the key never
+# adds them. Image steps cover the images inside documents only when image extraction runs first.
+ENRICHMENT_RUNS_AFTER: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
+    **{
+        image_step: (EnrichmentType.IMAGE_EXTRACTION,)
+        for image_step in (
+            EnrichmentType.IMAGE_EMBEDDING,
+            EnrichmentType.FACE_DETECTION,
+            EnrichmentType.PLATE_DETECTION,
+        )
+    },
+    # Owners by name need the organizations that text mentions.
+    EnrichmentType.EMBLEM_MATCHING: (EnrichmentType.ENTITY_EXTRACTION,),
 }
 
 
@@ -77,6 +100,11 @@ TEXT_READERS: frozenset[EnrichmentType] = frozenset(
 # Produce text rather than read it: a change to the text is what they would cause, not undo.
 TEXT_PRODUCERS: frozenset[EnrichmentType] = frozenset({EnrichmentType.TEXT_EXTRACTION, EnrichmentType.OCR})
 
+# Produce files: they may wait for text extraction (it saves an email's attachments) but read no text.
+FILE_PRODUCERS: frozenset[EnrichmentType] = frozenset(
+    {EnrichmentType.ARCHIVE_EXTRACTION, EnrichmentType.IMAGE_EXTRACTION}
+)
+
 
 def affected_by_text_change() -> frozenset[EnrichmentType]:
     """Every enrichment whose output follows from a file's text, directly or through another one's output."""
@@ -85,7 +113,7 @@ def affected_by_text_change() -> frozenset[EnrichmentType]:
         for enrichment_type, prerequisites in ENRICHMENT_DEPENDENCIES.items()
         if TEXT_PRODUCERS.intersection(prerequisites)
     }
-    affected -= TEXT_PRODUCERS
+    affected -= TEXT_PRODUCERS | FILE_PRODUCERS
     while grown := {
         enrichment_type
         for enrichment_type, prerequisites in ENRICHMENT_DEPENDENCIES.items()

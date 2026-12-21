@@ -1,7 +1,21 @@
 import os
 from datetime import datetime
 
-from sqlalchemy import and_, case, desc, distinct, func, literal, or_, select, text, tuple_, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    case,
+    desc,
+    distinct,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -10,6 +24,7 @@ from cipher.datastores.base.file import FileRepository, file_browser_item, folde
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.chunk import ChunkTable
+from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import contains_pattern
 from cipher.schemas._base.common import ModelTagType
@@ -80,14 +95,22 @@ def _is_file_at(dataset_id: str, path):  # noqa: ANN001, ANN202 -- SQL expressio
     return select(archive.id).where(archive.dataset_id == dataset_id, archive.path == path).exists()
 
 
+def _mentions_checked(*, is_checked: bool) -> ColumnElement[bool]:
+    """Files with text whose mentions an analyst marked checked (or, with False, text not yet checked)."""
+    checked = ExtractedTextTable.date_mentions_checked
+    return exists().where(
+        ExtractedTextTable.id == FileTable.text_id, checked.is_not(None) if is_checked else checked.is_(None)
+    )
+
+
 class PostgresFileRepository(FileRepository):
     """Postgres datastore implementation using SQLAlchemy."""
 
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def upsert_file(self, file_data: FileCreate) -> File:
-        """Upsert a file.
+    async def upsert_file(self, file_data: FileCreate, *, commit: bool = True) -> File:
+        """Upsert a file; `commit=False` leaves committing to the caller (inside a savepoint).
 
         Returns:
             The upserted File object.
@@ -105,7 +128,8 @@ class PostgresFileRepository(FileRepository):
         file_id = result.scalar_one_or_none()
         if file_id:
             await content_datasets(self.session, sha256s=[data["sha256"]])
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
 
         if file_id:
             # New file was inserted
@@ -277,6 +301,7 @@ class PostgresFileRepository(FileRepository):
         query: str | None = None,
         filetype: str | None = None,
         filetype_group: str | None = None,
+        is_mentions_checked: bool | None = None,
     ) -> int:
         """Count files in a dataset with optional path filtering and search."""
         stmt = select(func.count(FileTable.id)).where(FileTable.dataset_id == dataset_id)
@@ -291,6 +316,8 @@ class PostgresFileRepository(FileRepository):
             stmt = stmt.where(FileTable.filetype == filetype)
         if filetype_group:
             stmt = stmt.where(FileTable.filetype_group == filetype_group)
+        if is_mentions_checked is not None:
+            stmt = stmt.where(_mentions_checked(is_checked=is_mentions_checked))
 
         result = await self.session.execute(stmt)
         return result.scalar_one()
@@ -476,6 +503,7 @@ class PostgresFileRepository(FileRepository):
         sort_order: SortOrder | None,
         filetype: str | None = None,
         filetype_group: str | None = None,
+        is_mentions_checked: bool | None = None,
     ) -> list[File]:
         """List files in a dataset, optionally scoped to a directory."""
         stmt = select(FileTable).where(FileTable.dataset_id == dataset_id)
@@ -490,6 +518,8 @@ class PostgresFileRepository(FileRepository):
             stmt = stmt.where(FileTable.filetype == filetype)
         if filetype_group:
             stmt = stmt.where(FileTable.filetype_group == filetype_group)
+        if is_mentions_checked is not None:
+            stmt = stmt.where(_mentions_checked(is_checked=is_mentions_checked))
 
         sort_column = {
             FileInstanceSortField.FILENAME: FileTable.filename.collate("C"),
@@ -541,6 +571,7 @@ class PostgresFileRepository(FileRepository):
                 sort_order=req.sort_order,
                 filetype=req.filetype,
                 filetype_group=req.filetype_group,
+                is_mentions_checked=req.is_mentions_checked,
             )
 
             entries.extend(file_browser_item(f) for f in files)
@@ -552,6 +583,7 @@ class PostgresFileRepository(FileRepository):
                 query=req.query,
                 filetype=req.filetype,
                 filetype_group=req.filetype_group,
+                is_mentions_checked=req.is_mentions_checked,
             )
 
             return FileBrowserResponse(
@@ -588,6 +620,7 @@ class PostgresFileRepository(FileRepository):
                 sort_order=req.sort_order,
                 filetype=req.filetype,
                 filetype_group=req.filetype_group,
+                is_mentions_checked=req.is_mentions_checked,
             )
 
             entries.extend(file_browser_item(f) for f in files)
@@ -601,6 +634,7 @@ class PostgresFileRepository(FileRepository):
             query=req.query,
             filetype=req.filetype,
             filetype_group=req.filetype_group,
+            is_mentions_checked=req.is_mentions_checked,
         )
         total = folder_count + file_count
 

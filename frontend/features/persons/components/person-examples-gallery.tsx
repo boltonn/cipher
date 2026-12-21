@@ -84,14 +84,12 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
             }}
             className={cn(
               "relative rounded-lg overflow-hidden shrink-0 border-2 bg-muted transition-all bg-cover bg-center",
-              i === safeIndex
-                ? "border-annotation shadow-[0_0_12px_rgba(245,158,11,0.4)]"
-                : "border-border hover:border-foreground/30"
+              i === safeIndex ? "border-primary" : "border-border hover:border-foreground/30"
             )}
           >
             {face.isPrimary && (
-              <span className="absolute bottom-1 right-1 h-4 w-4 rounded-full bg-annotation flex items-center justify-center ring-1 ring-black/50">
-                <Star size={9} className="text-black" fill="black" />
+              <span className="absolute bottom-1 right-1 h-4 w-4 rounded-full bg-primary flex items-center justify-center ring-1 ring-black/50">
+                <Star size={9} className="text-primary-foreground" fill="currentColor" />
               </span>
             )}
             {face.id === suggestedPrimaryId && <SuggestedPrimaryDot />}
@@ -129,7 +127,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
           atCap={atCap}
           style={{ width: THUMB_SIZE, height: THUMB_SIZE }}
           busyIcon={<Loader2 size={18} className="animate-spin" />}
-          className="rounded-lg border-2 border-dashed border-border hover:border-annotation/50 flex items-center justify-center text-muted-foreground hover:text-annotation transition-colors shrink-0 disabled:opacity-30 disabled:pointer-events-none"
+          className="rounded-lg border-2 border-dashed border-border hover:border-primary/50 flex items-center justify-center text-muted-foreground hover:text-primary transition-colors shrink-0 disabled:opacity-30 disabled:pointer-events-none"
         >
           <ImagePlus size={20} />
         </PersonExampleUploadButton>
@@ -157,7 +155,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
               href={facesService.getFaceViewUrl(selected.id)}
               target="_blank"
               rel="noreferrer"
-              className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1 rounded-full border border-border bg-black/60 px-2.5 text-[11px] text-white opacity-0 transition-opacity hover:text-annotation group-hover/hero:opacity-100"
+              className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1 rounded-full border border-border bg-black/60 px-2.5 text-[11px] text-white opacity-0 transition-opacity hover:text-primary group-hover/hero:opacity-100"
             >
               <Maximize2 size={11} />
               Full photo
@@ -174,7 +172,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
                 size="icon"
                 onClick={() => step(-1)}
                 disabled={groupSize <= 1}
-                className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-annotation/20 hover:text-annotation hover:border-annotation/50"
+                className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-primary/20 hover:text-primary hover:border-primary/50"
               >
                 <ChevronLeft className="h-5 w-5" strokeWidth={1.5} />
               </Button>
@@ -183,7 +181,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
                 size="icon"
                 onClick={() => step(1)}
                 disabled={groupSize <= 1}
-                className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-annotation/20 hover:text-annotation hover:border-annotation/50"
+                className="h-9 w-9 rounded-full bg-black/40 border border-border text-white pointer-events-auto opacity-0 group-hover/hero:opacity-100 transition-all disabled:opacity-0 hover:bg-primary/20 hover:text-primary hover:border-primary/50"
               >
                 <ChevronRight className="h-5 w-5" strokeWidth={1.5} />
               </Button>
@@ -193,7 +191,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
               {selected.isPrimary ? (
                 <Tooltip delayDuration={200}>
                   <TooltipTrigger asChild>
-                    <span className="absolute top-2.5 left-2.5 h-7 w-7 flex items-center justify-center rounded-full bg-black/60 border border-annotation/30 text-annotation">
+                    <span className="absolute top-2.5 left-2.5 h-7 w-7 flex items-center justify-center rounded-full bg-black/60 border border-primary/30 text-primary">
                       <Star size={13} fill="currentColor" />
                     </span>
                   </TooltipTrigger>
@@ -214,8 +212,10 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
                       }
                       disabled={setRepresentative.isPending || (isSuggestedSelected && atCap)}
                       className={cn(
-                        "absolute top-2.5 left-2.5 h-7 w-7 rounded-full bg-black/60 border hover:bg-annotation/20 hover:text-annotation hover:border-annotation/40",
-                        isSuggestedPrimary ? "border-annotation text-annotation" : "border-border text-white"
+                        "absolute top-2.5 left-2.5 h-7 w-7 rounded-full bg-black/60 border",
+                        isSuggestedPrimary
+                          ? "border-annotation text-annotation hover:bg-annotation/20"
+                          : "border-border text-white hover:bg-primary/20 hover:text-primary hover:border-primary/40"
                       )}
                     >
                       <Star size={13} />
@@ -277,7 +277,7 @@ export function PersonExamplesGallery({ personId, faces, suggestions, isPending 
           <PersonExampleUploadButton
             personId={personId}
             atCap={atCap}
-            className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground hover:text-annotation transition-colors border-2 border-dashed border-border hover:border-annotation/40 rounded-xl disabled:opacity-30"
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground hover:text-primary transition-colors border-2 border-dashed border-border hover:border-primary/40 rounded-xl disabled:opacity-30"
           >
             <ImagePlus size={28} />
             <span className="text-xs text-center px-2">Add photo</span>

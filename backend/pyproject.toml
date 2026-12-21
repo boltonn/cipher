@@ -135,6 +135,8 @@ fixable = ["ALL"]
 "**/tests/**" = ["D102", "D103", "PLC0415", "TID253"]
 # standalone scripts are never on the `cipher` start-up path
 "**/scripts/**" = ["PLC0415", "TID253"]
+# migrations run under alembic, never on the `cipher` start-up path
+"**/migrations/**" = ["TID253"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 # Loaded where used, never at module level: PLC0415 allows exactly these inside functions (TID253 forbids

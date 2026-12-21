@@ -53,6 +53,7 @@ import type {
   SelectorMention,
   SelectorRegion,
   TraversalDirection,
+  MentionSource,
 } from "@/features/entities/types";
 
 const entitiesBaseURL = "/entities";
@@ -189,6 +190,8 @@ export const entitiesService = {
     apiClient
       .delete<{
         deleted: boolean;
+        /** Another dataset you aren't a member of also holds it: it only left your datasets. */
+        detached: boolean;
         mentionsDeleted: number;
       }>(`${entitiesBaseURL}/${id}`, {
         params: { discardMentions: opts?.discardMentions },
@@ -429,6 +432,10 @@ export const entitiesService = {
   // Merge proposals filed against one entity (empty unless it's a provisional stub).
   getEntityMergeCandidates: (entityId: string) =>
     apiClient.get<EntityMatch[]>(`${entitiesBaseURL}/${entityId}/merge-candidates`).then((res) => res.data),
+
+  // The other side: auto-created entities that may duplicate this one.
+  getPossibleDuplicates: (entityId: string) =>
+    apiClient.get<EntityMatch[]>(`${entitiesBaseURL}/${entityId}/possible-duplicates`).then((res) => res.data),
 };
 
 export const mentionsService = {
@@ -482,8 +489,8 @@ export const mentionsService = {
     ambiguous?: boolean;
     /** only name groups with at least this many mentions */
     minMentions?: number;
-    /** only names found by any of these extractors */
-    extractors?: string[];
+    /** only names with a mention found by any of these sources */
+    sources?: MentionSource[];
     /** evidence (default), fileCount, mentionCount, or displayName */
     sortBy?: "evidence" | "fileCount" | "mentionCount" | "displayName";
     limit?: number;

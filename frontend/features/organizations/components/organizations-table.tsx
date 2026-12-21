@@ -11,6 +11,8 @@ import { BadgeCheck, Building2, Network } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { entityLabel } from "@/features/entities/lib/entity-label";
+import { EmblemAvatar } from "@/features/emblems/components/entity-avatar";
+import { useEmblemAvatars } from "@/features/emblems/hooks/use-emblems";
 
 interface OrganizationsTableProps {
   organizations: EntityListItem[];
@@ -20,7 +22,7 @@ interface OrganizationsTableProps {
   selection: GridSelection;
 }
 
-/** The organizations list as rows: sub-units, evidence and relationships per organization. */
+/** The organizations list as rows: sub-organizations, evidence and relationships per organization. */
 export function OrganizationsTable({
   organizations,
   sortBy,
@@ -30,6 +32,7 @@ export function OrganizationsTable({
 }: OrganizationsTableProps) {
   const router = useRouter();
   const ids = organizations.map((org) => org.id);
+  const { data: avatars } = useEmblemAvatars(ids);
   const selectedCount = ids.filter((id) => selection.selectedIds.has(id)).length;
   const sortProps = { sortBy, sortOrder, onSortChange };
   const count = (n: number) => (
@@ -51,7 +54,7 @@ export function OrganizationsTable({
               />
             </TableHead>
             <SortHead label="Name" sortKey="displayName" {...sortProps} />
-            <TableHead className="text-right">Sub-units</TableHead>
+            <TableHead className="text-right">Sub-organizations</TableHead>
             <SortHead label="Mentions" sortKey="mentionCount" className="[&>button]:ml-auto" {...sortProps} />
             <TableHead className="text-right">Files</TableHead>
             <TableHead className="text-right">Relationships</TableHead>
@@ -87,7 +90,11 @@ export function OrganizationsTable({
                     onClick={(event) => event.stopPropagation()}
                     className="flex items-center gap-2 font-medium text-foreground group-hover:text-primary"
                   >
-                    <Building2 size={13} className="shrink-0 text-muted-foreground" />
+                    <EmblemAvatar
+                      emblemId={avatars?.[org.id]}
+                      fallback={<Building2 size={13} className="shrink-0 text-muted-foreground" />}
+                      className="h-4 w-4"
+                    />
                     <span className="truncate">{entityLabel(org.displayName)}</span>
                     {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                   </Link>

@@ -9,10 +9,8 @@ renders as source cards, plus fields the model chains into follow-up calls.
 
 import re
 from datetime import UTC, date, datetime, time, timedelta
-from io import BytesIO
 from typing import Annotated, Literal
 
-from PIL import Image as PILImage
 from pydantic import BaseModel, BeforeValidator, Field
 from pydantic_ai import CallDeferred, ModelRetry, RunContext
 from pydantic_ai.messages import (
@@ -66,6 +64,7 @@ from cipher.schemas.graph.ontology import EntityType, RelationshipType, Selector
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY, FaceSimilarityResult, FaceSimilaritySearchRequest
 from cipher.schemas.ingestion.dataset import DatasetsRequest
 from cipher.schemas.interaction.chat import ChatAutonomy, CitationCopy
+from cipher.utils.images import open_upright
 
 _MAX_FILE_CHARS = 6000
 _MAX_HOPS = 3
@@ -996,7 +995,7 @@ async def search_faces(ctx: RunContext[ChatDeps], attachment: int, face: int | N
     attached = _attached_image(ctx, attachment)
     if ctx.deps.face_model is None or ctx.deps.faces is None:
         return {"note": "Face search is unavailable (the face model isn't loaded)."}
-    picture = PILImage.open(BytesIO(attached.data)).convert("RGB")
+    picture = open_upright(attached.data)
     detected = sorted(await ctx.deps.face_model.infer_async(picture), key=lambda f: f["bbox"]["xmin"])
     if not detected:
         return {"faces": [], "note": "No face found in the attached image."}

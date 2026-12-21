@@ -27,8 +27,9 @@ from cipher.datastores.postgres.repositories import (
     PostgresGraphRepository,
     PostgresPersonRepository,
 )
+from cipher.schemas.graph.ontology import EntitySource
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY, FaceAssignmentMethod
-from cipher.schemas.identity.person import PersonCreate, PersonSource
+from cipher.schemas.identity.person import PersonCreate
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -114,7 +115,7 @@ async def cluster_faces_workflow(
             nearest = await face_repo.nearest_assigned_person(member_ids, min_similarity=similarity)
             if nearest is not None:
                 person_id, source, is_verified, _ = nearest
-                if source == PersonSource.FACE_CLUSTERING and not is_verified:
+                if source == EntitySource.FACE_CLUSTERING and not is_verified:
                     target_person_id = person_id
                     merged += 1
                 else:
@@ -126,7 +127,7 @@ async def cluster_faces_workflow(
         if target_person_id is None:
             # Creates the entity and person rows together (same id), so the cluster has a dossier and
             # shows in graph traversal / face co-occurrence.
-            person = await person_repo.add_person(PersonCreate(source=PersonSource.FACE_CLUSTERING, is_verified=False))
+            person = await person_repo.add_person(PersonCreate(source=EntitySource.FACE_CLUSTERING, is_verified=False))
             target_person_id = person.id
             created += 1
             fresh = True

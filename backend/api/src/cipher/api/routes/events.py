@@ -143,10 +143,15 @@ async def add_event_to_graph(event_id: str, entities: EntityDatastoreDep) -> Ent
 async def remove_event_from_graph(
     event_id: str, entities: EntityDatastoreDep, comments: CommentDatastoreDep
 ) -> Response:
-    """Delete the event's entity node, with the comments on it; the event itself is kept."""
-    if not await entities.remove_event(event_id):
+    """Delete the event's entity node, with the comments on it; the event itself is kept.
+
+    A node a dataset you aren't a member of also holds is only taken off your datasets (comments stay).
+    """
+    removed = await entities.remove_event(event_id)
+    if not removed:
         raise EntityNotFoundError("Event in the graph", event_id)
-    await comments.delete_by_commentable(commentable_type=CommentableType.ENTITY, commentable_id=event_id)
+    if removed.deleted:
+        await comments.delete_by_commentable(commentable_type=CommentableType.ENTITY, commentable_id=event_id)
     return Response(status_code=204)
 
 

@@ -26,7 +26,12 @@ from cipher.schemas.ingestion.dataset_request import (
     TableExtractionParams,
     _AnalyticParams,
 )
-from cipher.schemas.ingestion.enrichment import ENRICHMENT_DEPENDENCIES, RESOLUTION_RUN, EnrichmentType
+from cipher.schemas.ingestion.enrichment import (
+    ENRICHMENT_DEPENDENCIES,
+    ENRICHMENT_RUNS_AFTER,
+    RESOLUTION_RUN,
+    EnrichmentType,
+)
 from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER
 
 STAGING_RUN = "staging"
@@ -111,6 +116,8 @@ DATASET_WIDE_STEPS: frozenset[str] = frozenset(
         EnrichmentType.ARCHIVE_EXTRACTION.value,
         EnrichmentType.FACE_MATCHING.value,
         EnrichmentType.FACE_CLUSTERING.value,
+        EnrichmentType.EMBLEM_DETECTION.value,
+        EnrichmentType.EMBLEM_MATCHING.value,
         EnrichmentType.CONTACT_EXTRACTION.value,
         EnrichmentType.RELATIONSHIP_EXTRACTION.value,
         EnrichmentType.TABLE_EXTRACTION.value,
@@ -218,13 +225,15 @@ def step_command(step_type: str, parameters: dict[str, Any], *, dataset_id: str)
 
 
 def step_dependencies(step_type: str, planned: set[str]) -> list[str]:
-    """Steps of the same plan this one waits for: its prerequisites that are planned, staging first of all."""
+    """Steps of the same plan this one waits for: planned prerequisites and run-after steps, staging first of all."""
     if step_type == STAGING_RUN:
         return []
     waits = {STAGING_RUN} & planned
     if step_type in FOLLOW_UP_STEPS:
         return sorted((planned - {step_type} - set(FOLLOW_UP_STEPS)) | waits)
-    waits |= {dep.value for dep in ENRICHMENT_DEPENDENCIES.get(EnrichmentType(step_type), ())} & planned
+    step = EnrichmentType(step_type)
+    before = ENRICHMENT_DEPENDENCIES.get(step, ()) + ENRICHMENT_RUNS_AFTER.get(step, ())
+    waits |= {dep.value for dep in before} & planned
     if EnrichmentType.ARCHIVE_EXTRACTION.value in planned and step_type != EnrichmentType.ARCHIVE_EXTRACTION.value:
         waits.add(EnrichmentType.ARCHIVE_EXTRACTION.value)
     return sorted(waits)

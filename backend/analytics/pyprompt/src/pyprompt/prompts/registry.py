@@ -15,23 +15,27 @@ from pydantic import BaseModel
 from pyprompt.errors import PromptPackNotFoundError
 from pyprompt.schemas import (
     LlmCombinedOutput,
+    LlmEmblems,
     LlmEntityOutput,
     LlmEventOutput,
     LlmFileSummary,
     LlmIdentityDocument,
     LlmSignatureOutput,
     LlmTableColumnsOutput,
+    LlmTravelEventOutput,
 )
 from pyprompt.templating import PromptTemplate, load_prompt
 
 COLUMNS = "columns"
 ENTITIES = "entities"
 EVENTS = "events"
+EMBLEM = "emblem"
 EXTRACT = "extract"
 IDENTITY_DOCUMENT = "identity_document"
 SIGNATURE = "signature"
 SUMMARIZE = "summarize"
 TRANSLATE = "translate"
+TRAVEL_EVENTS = "travel_events"
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,12 +58,16 @@ REGISTRY: dict[str, PromptPack] = {
     COLUMNS: PromptPack(task=COLUMNS, relative_path="columns/v1.md", output_model=LlmTableColumnsOutput),
     ENTITIES: PromptPack(task=ENTITIES, relative_path="entities/v1.md", output_model=LlmEntityOutput),
     EVENTS: PromptPack(task=EVENTS, relative_path="events/v1.md", output_model=LlmEventOutput),
+    EMBLEM: PromptPack(task=EMBLEM, relative_path="emblem/v1.md", output_model=LlmEmblems),
     EXTRACT: PromptPack(task=EXTRACT, relative_path="extract/v1.md", output_model=LlmCombinedOutput),
     IDENTITY_DOCUMENT: PromptPack(
         task=IDENTITY_DOCUMENT, relative_path="identity_document/v1.md", output_model=LlmIdentityDocument
     ),
     SIGNATURE: PromptPack(task=SIGNATURE, relative_path="signature/v1.md", output_model=LlmSignatureOutput),
     SUMMARIZE: PromptPack(task=SUMMARIZE, relative_path="summarize/v1.md", output_model=LlmFileSummary),
+    TRAVEL_EVENTS: PromptPack(
+        task=TRAVEL_EVENTS, relative_path="travel_events/v1.md", output_model=LlmTravelEventOutput
+    ),
     TRANSLATE: PromptPack(task=TRANSLATE, relative_path="translate/v1.md", output_model=None, llm="translate"),
 }
 

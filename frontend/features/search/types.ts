@@ -11,8 +11,21 @@ export const isSearchFiletypeGroup = (group: string | null | undefined): group i
 
 export type SearchMode = "text" | "semantic" | "hybrid";
 
-/** Where a file was found: loose in the dataset, attached to an email, or inside an archive. */
-export type FoundIn = "topLevel" | "emailAttachment" | "archiveMember";
+/** Where a file was found: loose, attached to or inline in an email, inside an archive or a document. */
+export type FoundIn = "topLevel" | "emailAttachment" | "emailInline" | "archiveMember" | "inDocument";
+
+/** The found-in choices, in filter order (text search and image search). */
+export const FOUND_IN_OPTIONS: readonly { value: FoundIn; label: string; title: string }[] = [
+  { value: "topLevel", label: "Top level", title: "Loose in the dataset, not inside another file" },
+  { value: "emailAttachment", label: "Email attachment", title: "Attached to an email" },
+  { value: "emailInline", label: "Inline in an email", title: "Shown in an email's body, not attached" },
+  { value: "archiveMember", label: "Archive member", title: "Unpacked from a zip, tar, 7z, ..." },
+  {
+    value: "inDocument",
+    label: "In a document",
+    title: "An image saved from inside a PDF, Word, PowerPoint or Excel file",
+  },
+];
 
 export type ChunkSortField = "dateCreated" | "score";
 
@@ -41,6 +54,8 @@ export interface SearchFilters {
   foundIn?: FoundIn[];
   /** Only passages detected as any of these ISO 639-1 languages (`cipher detect-language`). */
   languages?: string[];
+  /** Only texts an analyst marked mentions checked (true) or texts not yet checked (false). */
+  isMentionsChecked?: boolean;
   /** Passages that mention every one of these entities -- composes with any search mode. */
   entityIds?: string[];
   /** Each group is one person/thing picked as several entities; a passage must mention any of every group. */

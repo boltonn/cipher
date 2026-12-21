@@ -48,9 +48,10 @@ export const ANALYTICS: Service[] = [
   {
     name: "pyparse",
     role: "Parser",
-    description: "Structured parsing for email, contacts, calendars, and legacy Microsoft Office formats.",
-    tech: ".eml · .msg · .vcf · .ics · legacy .doc/.ppt",
-    commands: ["extract-text", "extract-contact-entities", "extract-events"],
+    description:
+      "Structured parsing for email, contacts and calendars, and the images inside PDF, Office and OpenDocument files (old .doc/.ppt/.xls included; EMF/WMF become PNG).",
+    tech: ".eml · .msg · .vcf · .ics · PDF / Office images",
+    commands: ["extract-text", "extract-images", "extract-contact-entities", "extract-events"],
   },
   {
     name: "pyocr",
@@ -132,6 +133,14 @@ export const ANALYTICS: Service[] = [
       "License plates on vehicles in photos. A vehicle detector gates out signs and screenshots first; confident reads become license_plate selectors, the rest stay as suggestions.",
     tech: "YOLO vehicle + plate detection · plate OCR",
     commands: ["detect-plates"],
+  },
+  {
+    name: "find-emblems",
+    role: "AI/ML",
+    description:
+      "Logos, crests, seals, patches and flags among the images (mostly ones saved from inside documents): CLIP scores pick the emblems, OCR reads their wordmarks, and owners -- organizations or clubs -- are proposed by the name read or by looking like emblems already assigned. Proposals wait for review; emblems never add graph relationships.",
+    tech: "CLIP score · perceptual hash · Indra OCR",
+    commands: ["find-emblems", "match-emblems"],
   },
   {
     name: "pyiddoc",
@@ -259,8 +268,8 @@ export const STAGES: { id: string; title: string; icon: LucideIcon; description:
     id: "images",
     title: "Images",
     icon: ImageIcon,
-    description: "Faces, license plates and identity documents in photos and scans.",
-    services: ["face", "pyalpr", "pyiddoc"],
+    description: "Faces, license plates, identity documents and emblems in photos and scans.",
+    services: ["face", "pyalpr", "pyiddoc", "find-emblems"],
   },
   {
     id: "mentions",

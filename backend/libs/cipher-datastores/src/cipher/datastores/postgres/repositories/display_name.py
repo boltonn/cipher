@@ -22,8 +22,8 @@ _KINDS: dict[EntityType, NameKind] = {EntityType.PERSON: "person", EntityType.OR
 
 
 def is_name_locked(entity: EntityTable) -> bool:
-    """An analyst's name or a verified entity's name is kept as is."""
-    return entity.is_display_name_set or entity.is_verified
+    """An analyst's name or a verified entity's name is kept as is; a missing name never is."""
+    return bool(entity.display_name) and (entity.is_display_name_set or entity.is_verified)
 
 
 async def name_spellings(session: AsyncSession, entity_ids: list[str]) -> dict[str, tuple[Counter, set[str]]]:

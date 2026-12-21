@@ -163,6 +163,26 @@ async def _entity_type(session: AsyncSession, entity_id: str) -> EntityType | No
     return EntityType[name] if name else None
 
 
+async def _parent_organizations(session: AsyncSession, organization_id: str) -> set[str]:
+    """Every organization `organization_id` is a sub-organization of, at any depth."""
+    rows = await session.execute(
+        text(
+            """
+            WITH RECURSIVE up(id) AS (
+                SELECT dst_entity_id FROM entity_relationship
+                WHERE src_entity_id = :id AND relationship_type = 'SUB_ORG_OF'
+                UNION
+                SELECT r.dst_entity_id FROM entity_relationship r JOIN up ON r.src_entity_id = up.id
+                WHERE r.relationship_type = 'SUB_ORG_OF'
+            )
+            SELECT id FROM up
+            """
+        ),
+        {"id": organization_id},
+    )
+    return set(rows.scalars())
+
+
 async def relationship_evidence(
     session: AsyncSession, request: RelationshipEvidenceParameters
 ) -> PaginatedRelationshipEvidence:
@@ -177,6 +197,9 @@ async def relationship_evidence(
         and await _entity_type(session, request.dst_entity_id) == EntityType.GROUP
     )
     src, dst = {request.src_entity_id}, {request.dst_entity_id}
+    if relationship_type in (RelationshipType.EMPLOYED_BY, RelationshipType.MEMBER_OF) and not posts_to_group:
+        # placed in a sub-organization by hand: the email signature still names the parent organization
+        dst |= await _parent_organizations(session, request.dst_entity_id)
     if relationship_type in COMMUNICATION_TYPES or posts_to_group:
         src |= await _owned_selectors(session, request.src_entity_id)
         dst |= await _owned_selectors(session, request.dst_entity_id)

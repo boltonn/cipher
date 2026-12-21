@@ -24,6 +24,8 @@ from cipher.schemas.graph.ontology import EntityType
 
 # `file.tags` / `file.negative_tags` label: the file does / does not describe an event someone takes part in.
 EVENT_FILE_TAG = "event"
+# Label for a travel-only pass (`extract-events --travel-only`): the file does / does not describe a trip or stay.
+TRAVEL_FILE_TAG = "travel"
 
 
 class EventType(StrEnum):
@@ -97,6 +99,9 @@ EVENT_TYPE_LABELS: dict[EventType, str] = {
     EventType.DELIVERY: "Delivery",
     EventType.OTHER: "Other",
 }
+
+
+TRAVEL_EVENT_TYPES = frozenset(t for t, category in EVENT_CATEGORY.items() if category == "travel")
 
 
 def event_category(event_type: EventType) -> str:

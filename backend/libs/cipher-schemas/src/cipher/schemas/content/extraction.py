@@ -159,6 +159,9 @@ class ExtractedText(ExtractedTextBase):
         default=False, description="An analyst drew, relabelled, or deleted a mention in this text"
     )
     mentions_reviewed_by: str | None = Field(default=None, description="User who last corrected its mentions")
+    date_mentions_checked: datetime | None = Field(
+        default=None, description="When an analyst marked every mention in the text right"
+    )
 
     model_config = {
         "from_attributes": True,

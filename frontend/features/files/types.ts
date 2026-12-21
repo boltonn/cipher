@@ -74,6 +74,9 @@ export interface FileText {
   contentCorrectedBy: string | null;
   /** `[start, end)` stretches (code points) a person wrote; zero-width where text was only deleted. */
   correctedRanges: [number, number][];
+  /** When an analyst marked every mention in the text right (gold / retraining data); null = not checked. */
+  dateMentionsChecked: string | null;
+  mentionsReviewedBy: string | null;
   /** OCR'd pages' text blocks with their boxes (Indra OCR; jina-ocr records none). */
   layout: PageBlock[];
   /** Other files you can see holding this same text. */
@@ -226,6 +229,8 @@ export interface FileBrowserRequest {
   path?: string;
   filetype?: string;
   filetypeGroup?: string;
+  /** true: text whose mentions an analyst marked checked; false: text not yet checked */
+  isMentionsChecked?: boolean;
   limit?: number;
   page?: number;
   sortBy?: "filename" | "dateCreated" | "dateLastUpdated";

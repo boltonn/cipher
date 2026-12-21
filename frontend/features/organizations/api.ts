@@ -7,6 +7,7 @@ import type {
   OrganizationTree,
   PaginatedOrganizationPeople,
   RelationshipEvidence,
+  MovePeopleResult,
   SubUnitsResult,
 } from "@/features/organizations/types";
 
@@ -29,6 +30,12 @@ export const organizationsService = {
   /** Put organizations under `parentId` (each keeps one parent; an earlier one is replaced). */
   addSubUnits: (parentId: string, unitIds: string[]) =>
     apiClient.post<SubUnitsResult>(`${organizationsURL}/${parentId}/sub-units`, { unitIds }).then((res) => res.data),
+
+  /** Point people's employment / membership links at `organizationId` (another organization in the same chart). */
+  movePeople: (organizationId: string, relationshipIds: string[]) =>
+    apiClient
+      .post<MovePeopleResult>(`${organizationsURL}/${organizationId}/people/move`, { relationshipIds })
+      .then((res) => res.data),
 
   /** Make an organization top level again. */
   removeParent: (id: string) => apiClient.delete(`${organizationsURL}/${id}/parent`).then((res) => res.data),

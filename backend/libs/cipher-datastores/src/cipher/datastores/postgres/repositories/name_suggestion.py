@@ -216,7 +216,6 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
             )
             settled.append(entity_id)
         source_id, target_id = settled
-
         if decision.relationship_type == RelationshipType.SUB_ORG_OF:
             await entities.set_organization_parent(source_id, target_id, reviewed_by=reviewed_by)
         else:

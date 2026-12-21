@@ -54,7 +54,13 @@ FAREWELLS: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 
 REPLY_MARKERS: dict[str, tuple[str, ...]] = {
-    "en": (r"On .{0,200}wrote:\s*$", r"-{2,}\s*Original Message", r"-{2,}\s*Forwarded message", r"From:\s", r"Sent from my "),
+    "en": (
+        r"On .{0,200}wrote:\s*$", r"-{2,}\s*Original Message", r"-{2,}\s*Forwarded message", r"From:\s", r"Sent from my ",
+        # Lotus Notes: "--- Forwarded by Name/OU/Org on <date> ---", a "Reply Separator" block, and a quoted
+        # header whose date line is followed by "To:"
+        r"-{2,}\s*Forwarded by\s", r"_{3,}\s*Reply Separator",
+        r"[^\n]{0,200}\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AP]M)?[ \t]*\n(?:[ \t]*\n){0,3}[ \t]*To:",
+    ),
     "de": (r"Am .{0,200}schrieb.{0,80}:\s*$", r"-{2,}\s*Ursprüngliche Nachricht", r"Von:\s", r"Gesendet von meinem "),
     "fr": (r"Le .{0,200}a écrit\s*:\s*$", r"-{2,}\s*Message d'origine", r"De\s*:\s", r"Envoyé de mon "),
     "es": (r"El .{0,200}escribió:\s*$", r"-{2,}\s*Mensaje original", r"De:\s", r"Enviado desde mi "),

@@ -30,6 +30,7 @@ from cipher.datastores.postgres.repositories import (
 )
 from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 from cipher.datastores.postgres.tables.file import FileTable
+from cipher.orchestration.run_recorder import stop_if_llm_unreachable
 from cipher.schemas.content.search import TextChunk, content_key
 from cipher.schemas.ingestion.enrichment import (
     DEFAULT_FILETYPE_GROUPS,
@@ -37,6 +38,7 @@ from cipher.schemas.ingestion.enrichment import (
     EnrichmentType,
 )
 from cipher.schemas.ingestion.table_mapping import OTHER_FIELD, TableMappingRecord
+from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY, LlmUnreachableError
 from cipher.utils.uri import open_binary, read_bytes
 
 if TYPE_CHECKING:
@@ -208,7 +210,7 @@ async def summarize_workflow(
     dataset_id: str,
     *,
     filetype_groups: Sequence[str] = DEFAULT_FILETYPE_GROUPS[EnrichmentType.TEXT_SUMMARIZATION],
-    concurrency: int = 8,
+    concurrency: int = DEFAULT_LLM_CONCURRENCY,
     batch_size: int = 50,
     limit: int | None = None,
     language: str = "English",
@@ -231,6 +233,8 @@ async def summarize_workflow(
         async with semaphore:
             try:
                 return await _summarize(runner, source, language=language, model=model)
+            except LlmUnreachableError:
+                raise
             except Exception as exc:  # noqa: BLE001 -- one failed call fails one file, not the run
                 return exc
 
@@ -273,7 +277,11 @@ async def summarize_workflow(
                     same_content[key] = []
                     todo.append((item, source))
 
-            results = await asyncio.gather(*(call(source) for _, source in todo))
+            results = await stop_if_llm_unreachable(
+                asyncio.gather(*(call(source) for _, source in todo)),
+                session=session,
+                enrichment_ids=[item.enrichment.id for item in batch],
+            )
             for (item, _), result in zip(todo, results, strict=True):
                 waiting = same_content[file_content_key(files[item.enrichment.id])]
                 if isinstance(result, Exception):
