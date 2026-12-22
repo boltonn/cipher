@@ -1,5 +1,6 @@
 """Stage 3 -- canonicalization."""
 
+import pytest
 from pyselectors import normalize
 
 from cipher.schemas.graph.ontology import SelectorSubtype, SelectorType
@@ -55,3 +56,17 @@ def test_normalize_selector_roundtrip_for_backend():
     assert attrs["domain"] == "bar.com"
     bad, _ = normalize.normalize_selector(SelectorType.IBAN, "GB00 WEST 1234 5698 7654 32")
     assert bad is None
+
+
+@pytest.mark.parametrize("written", ["1-703-555-0142", "1 (703) 555-0142", "1.703.555.0142 ext 12", "+1-703-555-0142"])
+def test_a_north_american_trunk_one_states_the_country(written):
+    assert normalize.normalize_phone(written, region=None) == "+17035550142"
+
+
+def test_ten_bare_digits_stay_national():
+    assert normalize.normalize_phone("703-555-0142", region=None) == "7035550142"
+
+
+def test_placeholder_phones_are_not_numbers():
+    for raw in ("000-000-0000", "1.111.111.1111", "(555) 555-5555"):
+        assert normalize.normalize_phone(raw, region=None) is None

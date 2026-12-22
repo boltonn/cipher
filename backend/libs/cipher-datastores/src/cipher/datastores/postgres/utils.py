@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any, cast
 
 from sqlalchemy import ColumnElement, CursorResult, Result, String, any_, literal
@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import QueryableAttribute
 
+from cipher.datastores.postgres.tables.base import Base
 from cipher.names import strip_copy_marker
 from cipher.schemas._base.exceptions import EntityNotFoundError
 
@@ -158,6 +159,16 @@ def contains_pattern(value: str) -> str:
 def any_of(column: ColumnElement[Any] | QueryableAttribute[Any], values: Iterable[str]) -> ColumnElement[bool]:
     """`column = ANY(:values)` with one array parameter -- `in_()` binds one per value and asyncpg caps a query at 32767."""
     return column == any_(literal(list(values), type_=ARRAY(String)))
+
+
+def row_batches(table: type[Base], rows: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
+    """`rows` in slices one multi-row INSERT into `table` can take: asyncpg caps a statement at 32767 parameters.
+
+    Counts every column of the table, since column defaults (ids, timestamps) are bound per row too.
+    """
+    size = 32_767 // len(table.__table__.columns)
+    for start in range(0, len(rows), size):
+        yield rows[start : start + size]
 
 
 def affected_rows(result: Result[Any]) -> int:

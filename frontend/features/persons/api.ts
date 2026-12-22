@@ -19,6 +19,12 @@ export const personsService = {
 
   getById: (id: string) => apiClient.get<Person>(`${personsBaseURL}/${id}`).then((res) => res.data),
 
+  // GET /persons/avatars - {person id: face id}
+  getAvatars: (entityIds: string[]) =>
+    apiClient
+      .get<Record<string, string>>(`${personsBaseURL}/avatars`, { params: { entityIds } })
+      .then((res) => res.data),
+
   create: (payload: PersonCreate) => apiClient.post<Person>(personsBaseURL, payload).then((res) => res.data),
 
   // POST /persons/from-image - detect a face in an uploaded photo and create a person from it.

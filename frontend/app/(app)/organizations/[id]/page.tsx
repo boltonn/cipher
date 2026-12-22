@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { CommentSection } from "@/features/comments/components/comment-section";
-import { EntityAvatar } from "@/features/emblems/components/entity-avatar";
+import { EntityAvatar } from "@/features/entities/components/entity-avatar";
 import { EntityEmblems } from "@/features/emblems/components/entity-emblems";
 import { EntityCounts, mentionTotal } from "@/features/entities/components/entity-counts";
 import { EntitySourcesSection } from "@/features/entities/components/entity-sources";
@@ -261,7 +261,12 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
         <>
           <div className="flex items-start gap-5 rounded-2xl border border-border bg-muted/40 p-6 backdrop-blur-2xl">
             <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground">
-              <EntityAvatar entityId={id} fallback={<Building2 size={28} />} className="h-14 w-14" />
+              <EntityAvatar
+                entityId={id}
+                entityType="organization"
+                fallback={<Building2 size={28} />}
+                className="h-14 w-14"
+              />
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-3">
               <div>

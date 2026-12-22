@@ -223,7 +223,7 @@ expanded), `CATEGORIES`, `CLASS` (→ `sensitivity`), timestamps, `ORGANIZER` / 
 
 | Link table | Points at | Roles | Until resolved |
 |---|---|---|---|
-| `event_participant` | entity (person / organization) | `traveler`, `attendee`, `organizer`, `host`, `guest`; plus `rsvp_status`, `is_resource` (a room is never a person) | `raw_name`, `raw_email` |
+| `event_participant` | entity (person / organization / group) | `traveler`, `attendee`, `organizer`, `host`, `guest`; plus `rsvp_status`, `is_resource` (a room is never a person) | `raw_name`, `raw_email` |
 | `event_place` | location | `venue`, `origin`, `destination` | `raw_text` |
 
 ### Extraction
@@ -233,7 +233,7 @@ expanded), `CATEGORIES`, `CLASS` (→ `sensitivity`), timestamps, `ORGANIZER` / 
 | `extract-events` | `.ics` / `text/calendar` files | deterministic parse (`pyparse.parsers.calendar.ics`), one event per VEVENT, `extractor = ics` |
 | `extract-events --llm` | email bodies (`--docs`: documents too) | GLiNER gate, then the pyprompt `events` pack, `extractor = llm` (`--llm-only` skips `.ics`) |
 | `extract-llm --tasks entities,events` | emails / documents | one LLM call for mentions **and** events (§7) |
-| `resolve-event-links` | participants and places | `raw_email` → the selector's owner, then name → existing person / organization; place text → an existing location name. Nothing is created. Also runs inside `resolve-entities` |
+| `resolve-event-links` | participants and places | `raw_email` → the selector's owner, then name → existing person / organization / group; place text → an existing location name. Nothing is created. Also runs inside `resolve-entities` |
 | `reset-events` | — | drops extraction-built events, keeping manual, verified and added-to-graph ones |
 
 The LLM reads each text **anchored to its authored date** (email `date_sent`, document creation date),

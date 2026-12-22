@@ -79,3 +79,46 @@ name, fits `varchar(18)`).
 - `PostgresMentionRelationshipRepository.promote_to_candidates(dataset_id=None, *, entity_ids=...)`; called after
   `resolve_match`, `resolve_matches_batch` (confirmed rows) and the `/entities/{id}/merge` route.
 - Frontend: People table Move column / selection bar / draggable people, chart cards accept people drops.
+
+## 12-21: short names and emblem boxes
+
+- `org_structure.suggest_short_names`: an unresolved one-word name that is the first word of exactly one
+  established organization's name (sub-organizations count as part of it) and of no verified person becomes a
+  pending name-group suggestion in Resolve. Accepting a name-group suggestion now also sets each attached
+  mention's `entity_type` to the entity's (person/organization/place only).
+- Emblems: `PUT /emblems/{id}/box`, `POST /emblems`, `imageId` filter on `GET /emblems`, `Emblem.date_updated`
+  (thumbnail URL carries it as `v=` past the immutable cache); `find-emblems` ends with `embed_drawn_boxes`.
+  Frontend `features/emblems/components/emblem-regions.tsx` is a layer in `FileWorkspace`. No migration.
+
+## 12-21: emblem and organization page review fixes
+
+- `look_alike_groups` callers (`clusters`, `suggestions` in `repositories/emblem.py`) default to
+  `LOOK_ALIKE_SIMILARITY = 0.95` (was 0.9, which chained social icons and plain shapes into one 21-image group).
+- Frontend only, no migration:
+  - Emblems: breadcrumb back to Organizations; wide 96px tiles so wordmarks are legible; neutral row borders;
+    one "Reads … · looks like …" line.
+  - Owner picker: the box stays empty, with matches for the read name listed under "Named like".
+  - Organizations: emblem avatars on grid cards and a wider slot in the table; "Best match" sort while searching.
+  - Chart cards say "N with sub-organizations"; the relationship graph uses `stagePadding: 80` so labels fit.
+
+## 12-21: emblem review — separate, all decisions visible, boxes inside boxes
+
+- Migration `0127_emblem_look_alike_group`: `emblem.look_alike_group` (nullable). `look_alike_groups` joins two
+  emblems only when the values match; `POST /emblems/separate` gives the chosen emblems a new value,
+  `POST /emblems/regroup` puts them back (undo). `EmblemSuggestion.match_ids` follow `emblems` order.
+- `PostgresEmblemRepository.reject_inside`: called by `POST /emblems` and `PUT /emblems/{id}/box`; rejects
+  (AUTOMATIC) the model's unassigned boxes ≥80% inside the analyst's box.
+- Frontend: `features/emblems/components/emblem-group-grid.tsx` (tick images); Unidentified group panel;
+  owner panel ticks copies; Suggestions rows show Accept / Wrong owner / Different owner… / Not an emblem;
+  `useTextRegions` / `useEmblemRegions` take `onShow`; `file-workspace.tsx` keeps the layer turned on last on top
+  (`PageBlocksControl.isOnTop`) for boxes of equal size. `components/box-layer.tsx` (12-21): the layer div sets
+  no z-index and each box gets `zIndex = stackOf(box)` (21-29, smaller on top), so boxes of all layers stack
+  together; draw surface / editor z-30, toolbars z-40; `LayerBox.icon` + `isDashed` (emblems: Shield, dashed).
+- Text regions: `POST /files/{id}/text/blocks/merge` (`PageBlockMerge.indexes`, admin) →
+  `correct_text.merge_blocks`: one box around them, lines in reading order, text unchanged (layout only).
+  Frontend: **Merge** in a region's dialog, then click the other pieces and confirm in the toolbar.
+- Check: separate two images of an Unidentified group, reload, they form their own row; Undo restores.
+- Draw text on a file with no text: `correct_text.add_block` → `_first_block` stores the block as the file's text
+  (every copy, `ocr_pages=[page]`, corrected, `has_text` labelled; consumers queued via `ocr._write`);
+  `POST /files/{id}/text/blocks` only applies the OCR-text check when a text exists. Frontend: `useTextRegions`
+  takes `isImage` (file workspace passes it), so admins get Text regions / Draw box on every image.

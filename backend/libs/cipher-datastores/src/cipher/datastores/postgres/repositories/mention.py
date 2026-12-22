@@ -1,4 +1,5 @@
 import bisect
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 
@@ -33,6 +34,7 @@ from cipher.datastores.postgres.repositories.correspondence import (
     copy_conditions,
     identity_sql,
 )
+from cipher.datastores.postgres.repositories.emptied_entities import drop_emptied_entities
 from cipher.datastores.postgres.repositories.name_group import refresh_name_groups, stale_name_count
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
@@ -302,13 +304,14 @@ class PostgresMentionRepository(MentionRepository):
         row = MentionTable(**strip_null_bytes(mention.model_dump(by_alias=False)))
         self.session.add(row)
         await self.session.flush()
-        await self._delete_overlapping(
+        replaced = await self._delete_overlapping(
             mentioned_type=mention.mentioned_type,
             mentioned_id=mention.mentioned_id,
             start_offset=mention.start_offset,
             end_offset=mention.end_offset,
             keep_mention_id=row.id,
         )
+        await drop_emptied_entities(self.session, replaced)
         await self._mark_corrected(
             mentioned_type=mention.mentioned_type, mentioned_id=mention.mentioned_id, reviewed_by=reviewed_by
         )
@@ -324,19 +327,25 @@ class PostgresMentionRepository(MentionRepository):
         start_offset: int | None,
         end_offset: int | None,
         keep_mention_id: str,
-    ) -> None:
-        """Delete the other mentions on the same source row whose span overlaps `[start_offset, end_offset)`."""
+    ) -> list[str | None]:
+        """Delete the other mentions on the same source row whose span overlaps `[start_offset, end_offset)`.
+
+        Returns the entities those mentions named.
+        """
         if start_offset is None or end_offset is None:
-            return
-        await self.session.execute(
-            delete(MentionTable).where(
+            return []
+        result = await self.session.execute(
+            delete(MentionTable)
+            .where(
                 MentionTable.mentioned_type == mentioned_type,
                 MentionTable.mentioned_id == mentioned_id,
                 MentionTable.start_offset < end_offset,
                 MentionTable.end_offset > start_offset,
                 MentionTable.id != keep_mention_id,
             )
+            .returning(MentionTable.entity_id)
         )
+        return list(result.scalars())
 
     async def _mark_corrected(
         self, *, mentioned_type: MentionedType, mentioned_id: str, reviewed_by: str | None
@@ -606,10 +615,12 @@ class PostgresMentionRepository(MentionRepository):
         )
 
     async def attach_to_entity(self, mention_id: str, entity_id: str) -> None:
-        """Resolve a mention to a canonical entity."""
+        """Resolve a mention to a canonical entity (an auto-created one it leaves empty goes)."""
+        previous = await self.session.scalar(select(MentionTable.entity_id).where(MentionTable.id == mention_id))
         await self.session.execute(
             update(MentionTable).where(MentionTable.id == mention_id).values(entity_id=entity_id)
         )
+        await drop_emptied_entities(self.session, [previous])
         await self.session.commit()
 
     async def attach_many(self, mention_ids: list[str], entity_id: str, *, commit: bool = True) -> int:
@@ -932,6 +943,58 @@ class PostgresMentionRepository(MentionRepository):
         await self.session.commit()
         return affected_rows(result)
 
+    async def rename_names(
+        self, *, dataset_id: str, normalized_value: str, name: str, reviewed_by: str | None = None
+    ) -> tuple[int, int]:
+        """Cut every unresolved `name` mention of one value down to `name`, a part of what each one says.
+
+        `Greg Wexley - Hilltop Boys` -> `Greg Wexley`: each mention keeps the matching part of its own
+        surface text (its casing, its offsets) and moves to that part's name group. A text mention becomes
+        analyst-authored like a single span edit; a header mention keeps its extractor so it still pairs
+        with its address. Returns `(renamed, skipped)`; skipped mentions don't contain `name`.
+        """
+        pattern = re.compile(r"\s+".join(map(re.escape, name.split())), re.IGNORECASE)
+        rows = (
+            (
+                await self.session.execute(
+                    select(MentionTable).where(*_name_group_filter(dataset_id, normalized_value, None))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        renamed, skipped, left = 0, 0, []
+        for row in rows:
+            found = pattern.search(row.surface_text or "")
+            if found is None:
+                skipped += 1
+                continue
+            surface = found.group(0)
+            patch: dict = {"surface_text": surface, "normalized_value": normalize_name(surface)}
+            if row.start_offset is not None and row.end_offset is not None:
+                patch |= {
+                    "start_offset": row.start_offset + found.start(),
+                    "end_offset": row.start_offset + found.end(),
+                }
+            if row.mentioned_type == MentionedType.EXTRACTED_TEXT:
+                patch |= {"extractor": MANUAL_EXTRACTOR, "extraction_model": None, "extraction_confidence": None}
+                await self._mark_corrected(
+                    mentioned_type=row.mentioned_type, mentioned_id=row.mentioned_id, reviewed_by=reviewed_by
+                )
+            result = await self.session.execute(update(MentionTable).where(MentionTable.id == row.id).values(**patch))
+            renamed += affected_rows(result)
+            if "start_offset" in patch:
+                left += await self._delete_overlapping(
+                    mentioned_type=row.mentioned_type,
+                    mentioned_id=row.mentioned_id,
+                    start_offset=patch["start_offset"],
+                    end_offset=patch["end_offset"],
+                    keep_mention_id=row.id,
+                )
+        await drop_emptied_entities(self.session, left)
+        await self.session.commit()
+        return renamed, skipped
+
     async def name_group_files(
         self,
         *,
@@ -1067,25 +1130,31 @@ class PostgresMentionRepository(MentionRepository):
                 spans[mentioned_id].append((start, end))
         return spans
 
-    async def extractor_offsets(
+    async def extractor_spans(
         self, *, mentioned_type: MentionedType, mentioned_ids: list[str], extractor: str
-    ) -> dict[str, set[tuple[str | None, int]]]:
-        """`(selector_type, start_offset)` of every span one extractor already wrote, per evidence row."""
-        offsets: dict[str, set[tuple[str | None, int]]] = defaultdict(set)
+    ) -> dict[str, list[tuple[str, str | None, int, int]]]:
+        """`(mention id, selector_type, start, end)` of every span one extractor already wrote, per evidence row."""
+        spans: dict[str, list[tuple[str, str | None, int, int]]] = defaultdict(list)
         if not mentioned_ids:
-            return offsets
+            return spans
         rows = await self.session.execute(
-            select(MentionTable.mentioned_id, MentionTable.selector_type, MentionTable.start_offset).where(
+            select(
+                MentionTable.mentioned_id,
+                MentionTable.id,
+                MentionTable.selector_type,
+                MentionTable.start_offset,
+                MentionTable.end_offset,
+            ).where(
                 MentionTable.mentioned_type == mentioned_type,
                 MentionTable.mentioned_id.in_(mentioned_ids),
                 MentionTable.extractor == extractor,
                 MentionTable.start_offset.is_not(None),
             )
         )
-        for mentioned_id, selector_type, start in rows.tuples():
-            if start is not None:
-                offsets[mentioned_id].add((selector_type, start))
-        return offsets
+        for mentioned_id, mention_id, selector_type, start, end in rows.tuples():
+            if start is not None and end is not None:
+                spans[mentioned_id].append((mention_id, selector_type, start, end))
+        return spans
 
     async def update_mention(
         self, mention_id: str, data: MentionUpdate, *, reviewed_by: str | None = None
@@ -1099,6 +1168,9 @@ class PostgresMentionRepository(MentionRepository):
         current = await self.get_mention(mention_id)
         if current is None or not patch:
             return current
+        left: list[str | None] = (
+            [current.entity_id] if patch.get("entity_id", current.entity_id) != current.entity_id else []
+        )
         if any(field in patch and patch[field] != getattr(current, field) for field in _LABEL_FIELDS):
             patch |= {"extractor": MANUAL_EXTRACTOR, "extraction_model": None, "extraction_confidence": None}
             await self._mark_corrected(
@@ -1109,7 +1181,7 @@ class PostgresMentionRepository(MentionRepository):
             moved = MentionCreate.model_validate({**current.model_dump(by_alias=False), **span, "chunk_id": None})
             await self._assign_chunk_ids([moved])
             patch["chunk_id"] = moved.chunk_id
-            await self._delete_overlapping(
+            left += await self._delete_overlapping(
                 mentioned_type=current.mentioned_type,
                 mentioned_id=current.mentioned_id,
                 keep_mention_id=mention_id,
@@ -1119,6 +1191,7 @@ class PostgresMentionRepository(MentionRepository):
         result = await self.session.execute(stmt)
         row = result.scalar_one_or_none()
         mention = Mention.model_validate(row) if row else None
+        await drop_emptied_entities(self.session, left)
         await self.session.commit()
         return mention
 
@@ -1131,6 +1204,7 @@ class PostgresMentionRepository(MentionRepository):
         await self._mark_corrected(
             mentioned_type=current.mentioned_type, mentioned_id=current.mentioned_id, reviewed_by=reviewed_by
         )
+        await drop_emptied_entities(self.session, [current.entity_id])
         await self.session.commit()
         return True
 

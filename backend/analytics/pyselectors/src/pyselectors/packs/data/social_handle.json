@@ -160,8 +160,80 @@
       "requires_context": true
     },
     {
+      "name": "linkedin_url",
+      "regex": "(?<![\\w@])(?:https?://)?(?:[a-z]{2,3}\\.)?linkedin\\.com/in/[A-Za-z0-9_%-]{3,100}",
+      "subtype": "linkedin",
+      "hint": {
+        "platform": "linkedin"
+      },
+      "base_confidence": 0.9
+    },
+    {
+      "name": "youtube_url",
+      "regex": "(?<![\\w@])(?:https?://)?(?:www\\.|m\\.)?youtube\\.com/(?:@|c/|user/)[A-Za-z0-9_.-]{3,100}",
+      "subtype": "youtube",
+      "hint": {
+        "platform": "youtube"
+      },
+      "base_confidence": 0.9
+    },
+    {
+      "name": "snapchat_url",
+      "regex": "(?<![\\w@])(?:https?://)?(?:www\\.)?snapchat\\.com/add/[A-Za-z0-9_.-]{3,15}",
+      "subtype": "snapchat",
+      "hint": {
+        "platform": "snapchat"
+      },
+      "base_confidence": 0.9
+    },
+    {
+      "name": "skype_uri",
+      "regex": "(?<![\\w@])skype:[A-Za-z][A-Za-z0-9_.,:-]{5,31}(?=\\?|[^\\w.,:-]|$)",
+      "subtype": "skype",
+      "hint": {
+        "platform": "skype"
+      },
+      "base_confidence": 0.9
+    },
+    {
+      "name": "skype_id",
+      "regex": "(?<=(?:(?i:skype(?: ?(?:id|name))?)[：:]|(?i:skype ?(?:id|name)))[ \\t]{0,3})[A-Za-z][A-Za-z0-9_.,-]{5,31}(?<![.,-])(?![\\w.-])",
+      "subtype": "skype",
+      "hint": {
+        "platform": "skype"
+      },
+      "requires_context": true
+    },
+    {
+      "name": "aim_screen_name",
+      "regex": "(?<=(?:\\bAIM(?: ?[Ss]creen ?[Nn]ame)?[：:]|\\bAIM ?[Ss]creen ?[Nn]ame|(?i:AOL IM|AOL Instant Messenger)[：:]?)[ \\t]{0,3})[A-Za-z][A-Za-z0-9_]{2,15}(?![\\w-])",
+      "subtype": "aim",
+      "hint": {
+        "platform": "aim"
+      },
+      "requires_context": true
+    },
+    {
+      "name": "icq_number",
+      "regex": "(?<=(?:(?i:\\bICQ(?: ?(?:#|no\\.?|number|uin))?)[：:#]?)[ \\t]{0,3})[1-9]\\d{4,9}(?![\\w.])",
+      "subtype": "icq",
+      "hint": {
+        "platform": "icq"
+      },
+      "requires_context": true
+    },
+    {
+      "name": "discord_name",
+      "regex": "(?<=(?:(?i:discord(?: ?(?:id|name|tag))?)[：:]|(?i:discord ?(?:id|name|tag)))[ \\t]{0,3})[A-Za-z0-9_.]{2,32}(?:#\\d{4})?(?![\\w.#])",
+      "subtype": "discord",
+      "hint": {
+        "platform": "discord"
+      },
+      "requires_context": true
+    },
+    {
       "name": "bare_handle",
-      "regex": "(?<![\\w@./\\-])@[A-Za-z][A-Za-z0-9_\\-]{1,30}[A-Za-z0-9](?![\\w])",
+      "regex": "(?<![\\w@./\\->])@[A-Za-z][A-Za-z0-9_\\-]{1,30}[A-Za-z0-9](?![\\w])",
       "requires_context": true
     }
   ],
@@ -227,22 +299,6 @@
           "weight": 0.15
         },
         {
-          "term": "email",
-          "weight": -0.3
-        },
-        {
-          "term": "commit",
-          "weight": -0.35
-        },
-        {
-          "term": "order",
-          "weight": -0.35
-        },
-        {
-          "term": "invoice",
-          "weight": -0.35
-        },
-        {
           "term": "venmo",
           "weight": 0.22
         },
@@ -289,6 +345,46 @@
         {
           "term": "mention",
           "weight": 0.22
+        },
+        {
+          "term": "skype",
+          "weight": 0.4
+        },
+        {
+          "pattern": "\\bAIM\\b",
+          "weight": 0.35
+        },
+        {
+          "term": "icq",
+          "weight": 0.4
+        },
+        {
+          "term": "linkedin",
+          "weight": 0.3
+        },
+        {
+          "term": "youtube",
+          "weight": 0.3
+        },
+        {
+          "term": "snapchat",
+          "weight": 0.3
+        },
+        {
+          "term": "email",
+          "weight": -0.3
+        },
+        {
+          "term": "commit",
+          "weight": -0.35
+        },
+        {
+          "term": "order",
+          "weight": -0.35
+        },
+        {
+          "term": "invoice",
+          "weight": -0.35
         }
       ],
       "ru": [

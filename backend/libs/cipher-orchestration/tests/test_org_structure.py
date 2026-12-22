@@ -138,3 +138,17 @@ def test_a_place_in_brackets_after_the_full_name_is_the_same_organization():
     ]
     orgs[1].name = "Tallowmere University NJ"
     assert not same_organization_groups(orgs, rejected=set(), is_place=lambda text: text in places)
+
+
+def test_a_bare_word_is_the_one_organization_named_after_it():
+    from collections import Counter
+
+    from cipher.orchestration.org_structure import short_name_owners
+
+    tallowmere = Organization(id="u", name="Tallowmere University", words=("tallowmere", "university"))
+    athletics = Organization(id="a", name="Tallowmere Athletics", words=("tallowmere", "athletics"))
+    tagged = {"tallowmere": Counter({"ORGANIZATION": 4, "PERSON": 3}), "quillfeather": Counter({"PERSON": 5})}
+    owners = short_name_owners(tagged, [tallowmere, athletics], person_words=set(), parent_of={"a": "u"})
+    assert owners == {"tallowmere": tallowmere}
+    assert not short_name_owners(tagged, [tallowmere, athletics], person_words=set())
+    assert not short_name_owners(tagged, [tallowmere], person_words={"tallowmere"})

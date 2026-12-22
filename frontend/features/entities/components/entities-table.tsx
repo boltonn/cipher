@@ -4,6 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCountryName } from "@/features/locations/components/country-select";
 import { EntityTypeBadge } from "@/features/entities/components/entity-type-badge";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import type { EntityListItem, EntitySortKey } from "@/features/entities/types";
@@ -15,8 +16,7 @@ import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
 import { TagChips } from "@/features/tags/components/tag-chips";
 import { entityLabel } from "@/features/entities/lib/entity-label";
-import { canHaveEmblem, EmblemAvatar } from "@/features/emblems/components/entity-avatar";
-import { useEmblemAvatars } from "@/features/emblems/hooks/use-emblems";
+import { EntityPictureImage, useEntityAvatars } from "@/features/entities/components/entity-avatar";
 
 export type EntitySortOrder = "asc" | "desc";
 
@@ -83,8 +83,9 @@ export function EntitiesTable({
   selectOnRowClick,
 }: EntitiesTableProps) {
   const router = useRouter();
+  const countryName = useCountryName();
   const [invalidating, setInvalidating] = useState<EntityListItem | null>(null);
-  const { data: avatars } = useEmblemAvatars(entities.filter((e) => canHaveEmblem(e.entityType)).map((e) => e.id));
+  const avatars = useEntityAvatars(entities);
 
   if (entities.length === 0) {
     return <p className="py-16 text-center text-xs italic text-muted-foreground">{emptyMessage}</p>;
@@ -164,25 +165,31 @@ export function EntitiesTable({
                       onClick={(ev) => ev.stopPropagation()}
                       className="flex items-center gap-2 font-medium text-foreground group-hover:text-primary"
                     >
-                      {avatars?.[e.id] && (
-                        <EmblemAvatar
-                          emblemId={avatars[e.id]}
-                          fallback={null}
-                          className="h-6 w-6 border border-border/60"
-                        />
-                      )}
+                      <EntityPictureImage picture={avatars[e.id]} className="h-6 w-6 border border-border/60" />
                       <span className="truncate">{entityLabel(e.displayName)}</span>
                       {e.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                     </Link>
                     <TagChips tags={e.tags} targetType="entity" max={3} className="mt-1" />
                   </TableCell>
                   <TableCell>
-                    <EntityTypeBadge
-                      type={e.entityType}
-                      detail={e.selectorType}
-                      subtype={e.selectorSubtype}
-                      suggested={!e.isVerified && e.source === "extraction"}
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <EntityTypeBadge
+                        type={e.entityType}
+                        detail={e.selectorType}
+                        subtype={e.selectorSubtype}
+                        suggested={!e.isVerified && e.source === "extraction"}
+                      />
+                      {e.regionHint && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="rounded border border-border px-1 font-mono text-[11px] text-muted-foreground">
+                              {e.regionHint}
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent className="text-xs">{countryName(e.regionHint)}</TooltipContent>
+                        </Tooltip>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell>
                     {orphan ? (

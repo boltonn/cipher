@@ -1,12 +1,13 @@
 import type {
   Emblem,
   EmblemAvatars,
+  EmblemBox,
   EmblemClusterParameters,
   EmblemClustersResponse,
   EmblemSearchParameters,
   EmblemSuggestionParameters,
-  PaginatedEmblems,
   PaginatedEmblemSuggestions,
+  PaginatedEmblems,
 } from "@/features/emblems/types";
 import { apiClient, baseURL } from "@/lib/api-client";
 
@@ -17,8 +18,9 @@ export const EMBLEM_THUMBNAIL_SIZE = 240;
 
 export const emblemsService = {
   /** Just the emblem (its crop of a page or photo, or the whole logo file), resized. */
-  getThumbnailUrl: (emblemId: string, size: number = EMBLEM_THUMBNAIL_SIZE) =>
-    `${baseURL}${emblemsBaseURL}/${emblemId}/thumbnail?size=${size}`,
+  /** `version` (the emblem's `dateUpdated`) makes a redrawn box a new URL past the immutable cache. */
+  getThumbnailUrl: (emblemId: string, size: number = EMBLEM_THUMBNAIL_SIZE, version?: string | null) =>
+    `${baseURL}${emblemsBaseURL}/${emblemId}/thumbnail?size=${size}${version ? `&v=${encodeURIComponent(version)}` : ""}`,
 
   // GET /emblems/suggestions - owner proposals, one per look-alike group and owner
   listSuggestions: (params: EmblemSuggestionParameters) =>
@@ -49,8 +51,26 @@ export const emblemsService = {
   reject: (emblemIds: string[]) =>
     apiClient.post<{ rejected: number }>(`${emblemsBaseURL}/reject`, { emblemIds }).then((res) => res.data),
 
+  // POST /emblems/separate - take emblems out of their look-alike group into one of their own
+  separate: (emblemIds: string[]) =>
+    apiClient.post<{ separated: number }>(`${emblemsBaseURL}/separate`, { emblemIds }).then((res) => res.data),
+
+  // POST /emblems/regroup - undo separate
+  regroup: (emblemIds: string[], lookAlikeGroup: string | null) =>
+    apiClient
+      .post<{ regrouped: number }>(`${emblemsBaseURL}/regroup`, { emblemIds, lookAlikeGroup })
+      .then((res) => res.data),
+
   unreject: (emblemIds: string[]) =>
     apiClient.post<{ restored: number }>(`${emblemsBaseURL}/unreject`, { emblemIds }).then((res) => res.data),
+
+  // POST /emblems - box an emblem the model missed
+  draw: (imageId: string, boundingBox: EmblemBox) =>
+    apiClient.post<Emblem>(emblemsBaseURL, { imageId, boundingBox }).then((res) => res.data),
+
+  // PUT /emblems/{id}/box - redraw its box
+  setBox: (id: string, boundingBox: EmblemBox) =>
+    apiClient.put<Emblem>(`${emblemsBaseURL}/${id}/box`, { boundingBox }).then((res) => res.data),
 
   // POST /emblems/{id}/primary - the owner's avatar
   setPrimary: (id: string) => apiClient.post<Emblem>(`${emblemsBaseURL}/${id}/primary`).then((res) => res.data),

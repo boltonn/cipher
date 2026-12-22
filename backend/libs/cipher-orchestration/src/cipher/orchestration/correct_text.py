@@ -42,7 +42,8 @@ from cipher.orchestration.extract_entities import _context
 from cipher.orchestration.restage import REBUILT_IN_PLACE, restage_text_readers, text_change_impact
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas._base.detection import BoundingBox
-from cipher.schemas.content.extraction import ExtractedText, PrechunkedSpan
+from cipher.schemas.content.document import DocumentMetadata
+from cipher.schemas.content.extraction import ExtractedText, ExtractedTextCreate, PrechunkedSpan, TextExtractor
 from cipher.schemas.content.layout import PageBlock, TextLine
 from cipher.schemas.content.text_correction import (
     CorrectedMention,
@@ -423,6 +424,100 @@ async def correct_block(
     return corrected
 
 
+async def merge_blocks(session: "AsyncSession", *, file_id: str, indexes: list[int], corrected_by: str) -> PageBlock:
+    """Merge OCR blocks of `file_id`'s text into one, where the first of them was (every copy). Caller commits.
+
+    Only the layout changes: one box around them all, their lines in reading order (the text's order, else top to
+    bottom), and the text they span. The file's text stays as it is.
+
+    Raises `ValueError` when fewer than two blocks are given, one doesn't exist, or they are on different pages.
+    """
+    chosen_indexes = sorted(set(indexes))
+    if len(chosen_indexes) < 2:
+        raise ValueError("Pick at least two blocks to merge")
+    text = await _text_with_block(session, file_id=file_id, index=chosen_indexes[-1])
+    layout = text.layout or []
+    if chosen_indexes[0] < 0:
+        raise ValueError(f"No text block {chosen_indexes[0]} on this file")
+    chosen = sorted(
+        (layout[index] for index in chosen_indexes),
+        key=lambda block: (
+            block.start_offset if block.start_offset is not None else len(text.content or ""),
+            block.box.ymin,
+            block.box.xmin,
+        ),
+    )
+    if len({block.page for block in chosen}) > 1:
+        raise ValueError("Blocks on different pages can't be merged")
+    lines = [line for block in chosen for line in (block.lines or [TextLine(text=block.text, box=block.box)])]
+    starts = [block.start_offset for block in chosen if block.start_offset is not None]
+    ends = [block.end_offset for block in chosen if block.end_offset is not None]
+    merged = chosen[0].model_copy(
+        update={
+            "text": "\n".join(block.text for block in chosen),
+            "box": BoundingBox(
+                xmin=min(block.box.xmin for block in chosen),
+                ymin=min(block.box.ymin for block in chosen),
+                xmax=max(block.box.xmax for block in chosen),
+                ymax=max(block.box.ymax for block in chosen),
+            ),
+            "lines": lines,
+            "start_offset": min(starts) if starts else None,
+            "end_offset": max(ends) if ends else None,
+            "is_corrected": True,
+        }
+    )
+    blocks = [
+        merged if number == chosen_indexes[0] else block
+        for number, block in enumerate(layout)
+        if number == chosen_indexes[0] or number not in chosen_indexes
+    ]
+    await _save_layout(session, text=text, blocks=blocks, corrected_by=corrected_by)
+    return merged
+
+
+async def _first_block(
+    session: "AsyncSession", *, file_id: str, block: PageBlock, corrected_by: str, dry_run: bool
+) -> TextCorrectionSummary:
+    """A file with no text gets an analyst's block as its text, on every copy of its bytes.
+
+    Stored like OCR text of that page (so it can be corrected like OCR), marked corrected so an OCR run keeps it;
+    the steps that read text are queued, as when OCR fills a text.
+    """
+    from cipher.orchestration.ocr import _write  # the OCR stage module loads heavy extras: imported on use
+
+    file = await PostgresFileRepository(session=session).get_file_by_id(file_id=file_id)
+    if file is None:
+        raise ValueError(f"No file {file_id}")
+    copies = [copy.id for copy in await PostgresFileRepository(session=session).find_duplicates(sha256=file.sha256)]
+    copies = copies or [file_id]
+    summary = TextCorrectionSummary(file_count=len(copies), kept_count=0)
+    if dry_run:
+        return summary
+    content = block.text
+    stored = ExtractedTextCreate(
+        file_id=file_id,
+        content=content,
+        extractor=TextExtractor.PYOCR,
+        metadata=DocumentMetadata(filename=file.filename, image_pages=[block.page], ocr_pages=[block.page]),
+        is_content_corrected=True,
+        content_corrected_by=corrected_by,
+        corrected_ranges=[(0, len(content))],
+        layout=[block.model_copy(update={"start_offset": 0, "end_offset": len(content)})],
+    )
+    await _write(session, stored, None)
+    written = await PostgresExtractedTextRepository(session=session).get_by_file_id(file_id)
+    if written is None:
+        raise ValueError(f"The text of file {file_id} wasn't stored")
+    for copy_id in copies:
+        if copy_id != file_id:
+            await _write(session, stored.model_copy(update={"file_id": copy_id}), None, text_id=written.id)
+    await _label_has_text(session, file_ids=copies, has=True, labelled_by=corrected_by)
+    await session.commit()
+    summary.is_saved = True
+    return summary
+
+
 def _shift_layout(correction: TextCorrection, blocks: list[PageBlock]) -> list[PageBlock]:
     """Blocks the correction left alone, at their new offsets; text added between two blocks joins neither."""
     shifted = []
@@ -543,15 +638,17 @@ async def add_block(
 ) -> TextCorrectionSummary:
     """Add a block of text OCR missed, drawn and typed by an analyst, to every copy of `file_id`'s text.
 
-    Raises `ValueError` for an empty text, a box outside the page or a file with no extracted text.
+    A file with no text yet (OCR found none, or hasn't run) gets the block as its first text: see `_first_block`.
+
+    Raises `ValueError` for an empty text or a box outside the page.
     """
     _check_box(box)
     if not text.strip():
         raise ValueError("Type the text that is in the box")
     extracted = await PostgresExtractedTextRepository(session=session).get_by_file_id(file_id)
-    if extracted is None:
-        raise ValueError("This file has no extracted text")
     block = PageBlock(page=page, text=text.strip(), box=box, is_corrected=True)
+    if extracted is None:
+        return await _first_block(session, file_id=file_id, block=block, corrected_by=corrected_by, dry_run=dry_run)
     content, layout = with_block(extracted.content, extracted.layout or [], block=block)
     return await correct_text(
         session,

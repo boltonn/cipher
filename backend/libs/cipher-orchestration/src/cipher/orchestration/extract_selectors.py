@@ -20,7 +20,9 @@ SELECTOR_EXTRACTION row, and a completed row is never revisited, so a second
 run is a no-op until `reset-entities` clears them (or `--rescan` requeues them).
 A file whose header mentions exist keeps them; the body pass is additive -- it
 only writes spans the earlier run didn't, so a rescan fills gaps without
-duplicating (or discarding Review decisions).
+duplicating (or discarding Review decisions). A stored span the current patterns now read
+longer (`866-555-0142` inside `1-866-555-0142`) is replaced, except in a text an analyst
+corrected or checked.
 """
 
 import asyncio
@@ -36,7 +38,7 @@ from typing import TYPE_CHECKING, Self
 from loguru import logger
 from pyselectors import extract_coordinates, extract_selectors
 from pyselectors.normalize import normalize_email
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from tqdm import tqdm
 
@@ -48,6 +50,7 @@ from cipher.datastores.postgres.repositories import (
     PostgresMentionRepository,
 )
 from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.orchestration.content_keys import texts_done
 from cipher.orchestration.domain_links import link_domain_selectors
@@ -231,7 +234,8 @@ async def _file_mentions(
     scan: _Scan,
     repos: _Repos,
     has_header_mentions: bool,
-    existing_offsets: set[tuple[str | None, int]],
+    stored_spans: list[tuple[str, str | None, int, int]],
+    superseded: list[str],
     processed: set[str],
 ) -> list[_Pending]:
     """Both selector passes over one file: the mentions to write (the copy's map points are written here).
@@ -263,6 +267,10 @@ async def _file_mentions(
         if extracted.is_content_corrected
         else None
     )
+    reviewed = keep is not None or extracted.is_mentions_corrected or extracted.date_mentions_checked is not None
+    replaced = set() if reviewed else _superseded_spans(scan.selectors, stored_spans)
+    superseded += replaced
+    existing_offsets = {(kind, start) for mention_id, kind, start, _ in stored_spans if mention_id not in replaced}
     pending += _text_selector_mentions(
         scan.selectors, dataset_id=dataset_id, extracted=extracted, skip_offsets=existing_offsets, keep=keep
     )
@@ -275,7 +283,7 @@ async def _file_mentions(
             extracted=extracted,
             location_repo=repos.locations,
             keep=keep,
-            write_mentions=not existing_offsets or keep is not None,
+            write_mentions=not stored_spans or keep is not None,
         )
     ]
     return pending
@@ -301,7 +309,7 @@ async def _extract_batch(
         extractor=_HEADER_EXTRACTOR,
     )
     unscanned = {text.id for text in texts.values()} - processed
-    existing_offsets = await repos.mentions.extractor_offsets(
+    stored_spans = await repos.mentions.extractor_spans(
         mentioned_type=MentionedType.EXTRACTED_TEXT, mentioned_ids=sorted(unscanned), extractor=_TEXT_EXTRACTOR
     )
     unique_texts = {text.id: text for text in texts.values() if (text.content or "").strip()}
@@ -317,6 +325,7 @@ async def _extract_batch(
         ]
     )
     pending: list[_Pending] = []
+    superseded: list[str] = []
     completed: list[str] = []
     failed: dict[str, str | BaseException] = {}
     for item in items:
@@ -329,7 +338,8 @@ async def _extract_batch(
                     scan=scans.get(extracted.id, _Scan()),
                     repos=repos,
                     has_header_mentions=file_id in has_header_mentions,
-                    existing_offsets=existing_offsets.get(extracted.id, set()),
+                    stored_spans=stored_spans.get(extracted.id, []),
+                    superseded=superseded,
                     processed=processed,
                 )
             completed.append(item.enrichment.id)
@@ -338,6 +348,8 @@ async def _extract_batch(
         except Exception as e:
             logger.error(f"Selector extraction failed for file {file_id}: {e}")
             failed[item.enrichment.id] = e
+    if superseded:
+        await repos.session.execute(delete(MentionTable).where(MentionTable.id.in_(superseded)))
     mentions = await _resolve_selectors(pending, entity_repo=repos.entities, cache=selector_cache)
     written = await repos.mentions.add_mentions_batch(mentions, commit=False)
     if completed:
@@ -484,6 +496,22 @@ def _span_to_mention(
         extractor=_TEXT_EXTRACTOR,
         extraction_confidence=span.confidence,
     )
+
+
+def _superseded_spans(spans: Sequence[SelectorSpan], stored: list[tuple[str, str | None, int, int]]) -> set[str]:
+    """Ids of stored spans that a span found now covers and reaches past, of the same selector type.
+
+    A phone read without its area code, or cut before its letters.
+    """
+    return {
+        mention_id
+        for mention_id, kind, start, end in stored
+        for span in spans
+        if span.selector_type == kind
+        and span.start_offset <= start
+        and end <= span.end_offset
+        and (span.start_offset, span.end_offset) != (start, end)
+    }
 
 
 def _text_selector_mentions(

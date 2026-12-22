@@ -1,4 +1,4 @@
-"""A person or organisation involved in an event.
+"""A person, organization or group involved in an event.
 
 `entity_id` points at a resolved `entity` (person/org) once entity resolution has
 run; until then `raw_name` carries the surface text. Mirrors `event_place`.

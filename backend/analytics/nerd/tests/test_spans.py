@@ -21,6 +21,20 @@ def test_file_extension_is_not_part_of_the_name():
     assert [text[s:e] for s, e, _, _ in spans] == ["Greg Wexley"]
 
 
+def test_a_column_gap_ends_a_name_but_not_an_address():
+    """`WEXLEY, GREG      ZOE WEXLEY`: two people in a column layout, not one name."""
+    text = "WEXLEY, GREG      ZOE WEXLEY"
+    offsets = [(0, 6), (6, 7), (8, 12), (18, 21), (22, 28)]
+    tags = ["B-person.name", "I-person.name", "I-person.name", "I-person.name", "I-person.name"]
+    spans = NerdModel._merge(NerdModel.__new__(NerdModel), text, offsets, tags, [0.9] * len(tags))
+    assert [text[s:e] for s, e, _, _ in spans] == ["WEXLEY, GREG", "ZOE WEXLEY"]
+    address = "12 Elm St\tDenver, CO   80202"
+    offsets = [(0, 2), (3, 6), (7, 9), (10, 16), (16, 17), (18, 20), (23, 28)]
+    tags = ["B-location.address", *["I-location.address"] * 6]
+    spans = NerdModel._merge(NerdModel.__new__(NerdModel), address, offsets, tags, [0.9] * len(tags))
+    assert [address[s:e] for s, e, _, _ in spans] == [address]
+
+
 def test_addresses_and_urls_are_blanked_in_place():
     text = "Greg Wexley gwexley04@gmail.com http://www.wexley.example"
     masked = _mask(text)

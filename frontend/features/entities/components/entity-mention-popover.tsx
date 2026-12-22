@@ -27,8 +27,12 @@ import {
 } from "@/features/entities/hooks/use-mentions";
 import { foldName } from "@/features/entities/lib/fold-name";
 import {
+  SELECTOR_SUBTYPE_LABELS,
   SELECTOR_TYPES,
   SELECTOR_TYPE_LABELS,
+  selectorLabel,
+  selectorSubtypesOf,
+  type SelectorSubtype,
   type EntityType,
   type Mention,
   type SelectorType,
@@ -74,6 +78,8 @@ const NAME_TYPES: { value: MentionTypeValue; label: string }[] = [
   { value: "person", label: "Person name" },
   { value: "organization", label: "Organization name" },
   { value: "location", label: "Location" },
+  { value: "group", label: "Group name" },
+  { value: "product", label: "Product name" },
 ];
 
 function mentionTypeLabel(value: MentionTypeValue) {
@@ -100,6 +106,12 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
   );
   const [entityType, selectorPart] = mentionType.split(":") as [EntityType, SelectorType | undefined];
   const selectorType = selectorPart ?? "email";
+  const [subtypeChoice, setSubtypeChoice] = useState<{ selectorType: SelectorType; subtype: SelectorSubtype | null }>(
+    () => ({ selectorType: existing?.selectorType ?? "email", subtype: existing?.selectorSubtype ?? null })
+  );
+  const subtypes = selectorSubtypesOf(selectorType);
+  // a platform belongs to the selector type it was picked for: switching type clears it
+  const selectorSubtype = subtypeChoice.selectorType === selectorType ? subtypeChoice.subtype : null;
   const [query, setQuery] = useState(trimmed.slice(0, 80));
   const debouncedQuery = useDebounce(query, 250);
   const groupValue = existing && !existing.entityId ? (existing.normalizedValue ?? undefined) : undefined;
@@ -146,6 +158,7 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
     surfaceText: surface,
     entityType,
     selectorType: isSelector ? selectorType : null,
+    selectorSubtype: isSelector ? selectorSubtype : null,
     startOffset: props.startOffset,
     endOffset: props.endOffset,
   };
@@ -176,7 +189,10 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
   };
 
   const typeChanged =
-    !!existing && (existing.entityType !== entityType || (isSelector && existing.selectorType !== selectorType));
+    !!existing &&
+    (existing.entityType !== entityType ||
+      (isSelector &&
+        (existing.selectorType !== selectorType || (existing.selectorSubtype ?? null) !== selectorSubtype)));
 
   // Radix owns dismissal (Escape, outside click) and layering, so nested Select menus stack above the panel.
   return (
@@ -257,6 +273,29 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
                 </SelectGroup>
               </SelectContent>
             </Select>
+            {isSelector && subtypes.length > 0 && (
+              <Select
+                value={selectorSubtype ?? "unknown"}
+                onValueChange={(v) =>
+                  setSubtypeChoice({ selectorType, subtype: v === "unknown" ? null : (v as SelectorSubtype) })
+                }
+              >
+                <SelectTrigger className="mt-2 h-8 w-full bg-muted/40 text-xs" aria-label="Platform">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unknown" className="text-xs">
+                    Platform not known
+                  </SelectItem>
+                  <SelectSeparator />
+                  {subtypes.map((subtype) => (
+                    <SelectItem key={subtype} value={subtype} className="text-xs">
+                      {SELECTOR_SUBTYPE_LABELS[subtype]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             {typeChanged && existing && (
               <Button
                 size="sm"
@@ -265,12 +304,19 @@ export function EntityMentionPopover(props: EntityMentionPopoverProps) {
                 onClick={() =>
                   updateMention.mutate({
                     id: existing.id,
-                    payload: { entityType, selectorType: isSelector ? selectorType : null },
+                    payload: {
+                      entityType,
+                      selectorType: isSelector ? selectorType : null,
+                      selectorSubtype: isSelector ? selectorSubtype : null,
+                    },
                   })
                 }
                 className="mt-2 h-7 w-full text-xs"
               >
-                Change type to {mentionTypeLabel(mentionType).toLowerCase()}
+                Change type to{" "}
+                {isSelector
+                  ? selectorLabel(selectorType, selectorSubtype)
+                  : mentionTypeLabel(mentionType).toLowerCase()}
               </Button>
             )}
 

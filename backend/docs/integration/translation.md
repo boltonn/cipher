@@ -105,7 +105,7 @@ build order; there's no dependency between them.
   `use-search-controller`, `types.ts`, `api.ts`: language filter),
   `app/(app)/search/text/page.tsx`, `features/datasets/components/enrichment-pipeline.tsx`
   ("N to review" link), `features/datasets/request-types.ts`.
-- OCR block edits: `features/files/components/page-blocks.tsx` (Adjust box, Not text, `DrawSurface` +
+- OCR block edits: `features/files/components/page-blocks.tsx` (box + text saved together from one dialog, Not text, `DrawSurface` +
   `NewPageBlockDialog`; `PageBlocksLayer` takes `page` and an optional `drawing`; `useTextRegions(fileId)`
   = the Text regions / Draw box toggles, overlay and dialogs, used by `file-workspace.tsx` (file page and
   every `FileViewerDialog`) and `preview-pane.tsx`), `file-text-correction.tsx` (`CorrectionReviewDialog`,

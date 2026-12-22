@@ -73,6 +73,10 @@ class FaceRepository(ABC):
         """A person's representative faces, primary first."""
 
     @abstractmethod
+    async def avatar_face_ids(self, person_ids: list[str]) -> dict[str, str]:
+        """`{person id: face id}`: each person's avatar -- the primary reference face, else their best reference face."""
+
+    @abstractmethod
     async def search_faces(self, request: BaseFaceSearchParameters) -> PaginatedFacesResponse:
         """Faces by filters, sorted and paginated."""
 

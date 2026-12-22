@@ -31,6 +31,11 @@ NAME_LOCALES = {
     "en_IE": 1,
     "en_IN": 2,
     "en_NG": 1,
+    "en_AU": 1,
+    "en_CA": 1,
+    "en_KE": 1,
+    "en_PK": 1,
+    "en_PH": 1,
     "es_MX": 2,
     "es_ES": 1,
     "pt_BR": 1,
@@ -251,8 +256,27 @@ _FOREIGN_STREET_WORDS = frozenset(
     ]
 )
 _COMPOUND_STREET_ENDINGS = (
-    "straße", "strasse", "str", "weg", "platz", "allee", "gasse", "ring", "damm", "ufer", "straat", "laan",
-    "plein", "gracht", "vej", "gade", "gatan", "vägen", "katu", "tie", "utca",
+    "straße",
+    "strasse",
+    "str",
+    "weg",
+    "platz",
+    "allee",
+    "gasse",
+    "ring",
+    "damm",
+    "ufer",
+    "straat",
+    "laan",
+    "plein",
+    "gracht",
+    "vej",
+    "gade",
+    "gatan",
+    "vägen",
+    "katu",
+    "tie",
+    "utca",
 )
 _US_STATE_NAMES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
@@ -285,7 +309,9 @@ def _faker(locale: str):  # noqa: ANN202 -- faker is an optional, offline-instal
     return Faker(locale)
 
 
-_LEGAL_SUFFIX = re.compile(r"(,?\s+(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|ag|pty|lp|llp))+\.?$")
+_LEGAL_SUFFIX = re.compile(
+    r"(,?\s+(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|ag|pty|lp|llp))+\.?$"
+)
 _ONSETS = [
     "b",
     "bl",
@@ -636,14 +662,42 @@ def relabel_orgs(text: str, spans: list[Span], *, kinds: dict[str, str]) -> list
     return relabelled
 
 
+# Lotus Notes routing glued after a name (`Greg Wexley/HOU/ECT@ECT`, `Greg Wexley@ENRON`): codes, never part of it
+_NOTES_ROUTE = re.compile(
+    r"(?<=[^\W\d_])(?:[/\\][A-Z][\w&.-]*(?: [A-Z][\w&.-]*)*(?:[/\\][\w&.-]+)*(?:@[\w.-]+)?|@[A-Z][\w-]*\b)"
+)
+# a line break, a tab or a run of spaces: names laid out in columns, never one name
+_COLUMN_BREAK = re.compile(r"\n|\t| {3,}")
+
+
+def _name_parts(text: str, span: Span) -> list[Span]:
+    """A name span cut before Notes routing and split at column breaks; parts without letters dropped."""
+    end = span.end
+    if route := _NOTES_ROUTE.search(text, span.start, span.end):
+        end = route.start()
+    parts, start = [], span.start
+    for gap in [*_COLUMN_BREAK.finditer(text, span.start, end), None]:
+        part_end = gap.start() if gap else end
+        piece = text[start:part_end]
+        lead, trail = len(piece) - len(piece.lstrip(" ,;")), len(piece) - len(piece.rstrip(" ,;"))
+        if any(c.isalpha() for c in piece):
+            parts.append(Span(start + lead, part_end - trail, span.label))
+        start = gap.end() if gap else end
+    return parts
+
+
 def clean_spans(text: str, spans: list[Span]) -> list[Span]:
     """Spans with overlaps resolved (longer wins) and addresses repaired.
 
     Address pieces split only by separators are joined into one span, and an address is cut before a `©`
-    line it ran into.
+    line it ran into. A name is cut before Lotus Notes routing and split where it runs across a column gap.
     """
     kept: list[Span] = []
-    trimmed = [_trim_address(text, span) if span.label == ADDRESS else span for span in spans]
+    trimmed = [
+        part
+        for span in spans
+        for part in ([_trim_address(text, span)] if span.label == ADDRESS else _name_parts(text, span))
+    ]
     for span in sorted((s for s in trimmed if s.end > s.start), key=lambda s: (s.start, -(s.end - s.start))):
         if kept and span.start < kept[-1].end:
             continue

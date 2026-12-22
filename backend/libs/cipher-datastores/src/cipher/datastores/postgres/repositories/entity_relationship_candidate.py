@@ -11,7 +11,7 @@ from cipher.datastores.postgres.tables.entity_relationship import EntityRelation
 from cipher.datastores.postgres.tables.entity_relationship_candidate import (
     EntityRelationshipCandidateTable,
 )
-from cipher.datastores.postgres.utils import affected_rows, engine_of
+from cipher.datastores.postgres.utils import affected_rows, engine_of, row_batches
 from cipher.schemas.graph.entity_relationship import (
     EntityRelationshipCreate,
     PaginatedRelationshipCandidatesResponse,
@@ -39,12 +39,12 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
         """Bulk-propose candidate edges, ignoring any already proposed."""
         if not candidates:
             return 0
-        stmt = (
-            pg_insert(EntityRelationshipCandidateTable)
-            .values([c.model_dump(by_alias=False) for c in candidates])
-            .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
-        )
-        await self.session.execute(stmt)
+        for batch in row_batches(EntityRelationshipCandidateTable, [c.model_dump(by_alias=False) for c in candidates]):
+            await self.session.execute(
+                pg_insert(EntityRelationshipCandidateTable)
+                .values(batch)
+                .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
+            )
         await self.session.commit()
         return len(candidates)
 

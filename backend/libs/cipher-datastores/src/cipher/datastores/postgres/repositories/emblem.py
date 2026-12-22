@@ -32,9 +32,10 @@ OWNER_SQL = (
 
 _EMBLEM_COLUMNS = """
     em.id, em.image_id, em.bounding_box, em.detector_model, em.detection_confidence, em.perceptual_hash,
+    em.look_alike_group,
     em.wordmark, em.suggested_owner, em.dataset_ids, em.entity_id, e.display_name AS entity_name, em.assignment_method,
     em.assignment_confidence, em.is_representative, em.is_primary, em.date_rejected, em.rejection_method,
-    em.date_created,
+    em.date_created, em.date_updated,
     (SELECT f.id FROM file f WHERE f.sha256 = em.image_id ORDER BY f.parent_id IS NOT NULL, f.id LIMIT 1) AS file_id,
     (SELECT count(DISTINCT coalesce(f.parent_id, f.id)) FROM file f WHERE f.sha256 = em.image_id) AS document_count,
     (SELECT count(*) FROM emblem_match m WHERE m.emblem_id = em.id AND m.status = 'PENDING') AS pending_match_count
@@ -57,10 +58,17 @@ def _emblem(row: Any) -> Emblem:
     return Emblem.model_validate(values)
 
 
+# 0.9 chained unrelated small icons (social buttons, plain shapes) into one group on rag; 0.95 keeps real copies together
+LOOK_ALIKE_SIMILARITY = 0.95
+
+
 def look_alike_groups(
     emblems: list[Emblem], vectors: list[str | None], *, min_similarity: float, max_hash_distance: int
 ) -> list[list[int]]:
-    """Indexes of emblems that look alike (CLIP cosine or perceptual hash), joined transitively."""
+    """Indexes of emblems that look alike (CLIP cosine or perceptual hash), joined transitively.
+
+    Two emblems join only when their `look_alike_group` is the same (an analyst's separation holds).
+    """
     parent = list(range(len(emblems)))
 
     def find(i: int) -> int:
@@ -69,18 +77,22 @@ def look_alike_groups(
             i = parent[i]
         return i
 
+    def join(i: int, j: int) -> None:
+        if emblems[i].look_alike_group == emblems[j].look_alike_group:
+            parent[find(i)] = find(j)
+
     parsed = [np.fromstring(vector.strip("[]"), sep=",") if vector else None for vector in vectors]
     with_vectors = [i for i, vector in enumerate(parsed) if vector is not None]
     if with_vectors:
         matrix = np.asarray([parsed[i] for i in with_vectors], dtype=np.float64)
         matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
         for a, b in np.argwhere(np.triu(matrix @ matrix.T, k=1) >= min_similarity):
-            parent[find(with_vectors[a])] = find(with_vectors[b])
+            join(with_vectors[a], with_vectors[b])
     hashed = [(i, e.perceptual_hash) for i, e in enumerate(emblems) if e.perceptual_hash]
     for n, (i, first) in enumerate(hashed):
         for j, second in hashed[n + 1 :]:
             if hamming(first, second) <= max_hash_distance:
-                parent[find(i)] = find(j)
+                join(i, j)
     groups: dict[int, list[int]] = {}
     for i in range(len(emblems)):
         groups.setdefault(find(i), []).append(i)
@@ -130,6 +142,45 @@ class PostgresEmblemRepository:
             )
         return len(emblems)
 
+    async def set_box(self, emblem_id: str, *, box: dict, perceptual_hash: str) -> bool:
+        """Redraw an emblem's box. Its embedding is cleared until `find-emblems` embeds the new crop. Caller commits.
+
+        Raises:
+            IntegrityError: another emblem in the image already has this box.
+        """
+        result = await self.session.execute(
+            text(
+                """UPDATE emblem SET bounding_box = CAST(:box AS jsonb), perceptual_hash = :phash, embedding = NULL,
+                       embedding_model = NULL, detector_model = 'analyst', detection_confidence = 1, date_updated = now()
+                   WHERE id = :id"""
+            ),
+            {"id": emblem_id, "box": json.dumps(box, sort_keys=True), "phash": perceptual_hash},
+        )
+        return bool(getattr(result, "rowcount", 0))
+
+    async def add_drawn(self, *, image_id: str, box: dict, perceptual_hash: str) -> str | None:
+        """An emblem an analyst boxed, in every dataset (the reader sees) holding the image. Caller commits.
+
+        Returns its id, or None when the reader can see no file with the image.
+
+        Raises:
+            IntegrityError: another emblem in the image already has this box.
+        """
+        return (
+            await self.session.execute(
+                text(
+                    """INSERT INTO emblem (id, image_id, dataset_ids, bounding_box, detector_model, detection_confidence,
+                           perceptual_hash, date_created)
+                       SELECT gen_random_uuid()::text, CAST(:image_id AS varchar),
+                           ARRAY(SELECT DISTINCT f.dataset_id FROM file f WHERE f.sha256 = CAST(:image_id AS varchar)),
+                           CAST(:box AS jsonb), 'analyst', 1, :phash, now()
+                       WHERE EXISTS (SELECT 1 FROM file f WHERE f.sha256 = CAST(:image_id AS varchar))
+                       RETURNING id"""
+                ),
+                {"image_id": image_id, "box": json.dumps(box, sort_keys=True), "phash": perceptual_hash},
+            )
+        ).scalar_one_or_none()
+
     async def checked_image_ids(self, *, dataset_id: str) -> set[str]:
         """Images in the dataset already checked: kept as emblems or rejected (by a model or an analyst)."""
         rows = await self.session.execute(
@@ -147,6 +198,9 @@ class PostgresEmblemRepository:
     async def search(self, request: EmblemSearchRequest) -> tuple[list[Emblem], int]:
         """A page of emblems, most-seen first."""
         where, params = self._filters(datasets=request.datasets, status=request.status, entity_id=request.entity_id)
+        if request.image_id:
+            where += " AND em.image_id = :image_id"
+            params["image_id"] = request.image_id
         total = (await self.session.execute(text(f"SELECT count(*) FROM emblem em WHERE {where}"), params)).scalar()
         rows = await self.session.execute(
             text(
@@ -172,7 +226,7 @@ class PostgresEmblemRepository:
         self,
         *,
         datasets: list[str] | None,
-        min_similarity: float = 0.9,
+        min_similarity: float = LOOK_ALIKE_SIMILARITY,
         max_hash_distance: int = 6,
         max_emblems: int = 5000,
     ) -> list[EmblemCluster]:
@@ -210,7 +264,7 @@ class PostgresEmblemRepository:
         *,
         datasets: list[str] | None,
         entity_id: str | None = None,
-        min_similarity: float = 0.9,
+        min_similarity: float = LOOK_ALIKE_SIMILARITY,
         max_hash_distance: int = 6,
     ) -> list[EmblemSuggestion]:
         """Pending owner proposals, one per look-alike group and owner, best first.
@@ -259,6 +313,7 @@ class PostgresEmblemRepository:
         suggestions = []
         for (_, entity_id), members in proposals.items():
             best = max(members, key=lambda row: row.similarity_score)
+            members.sort(key=lambda row: -by_id[row.emblem_id].document_count)
             group = [by_id[row.emblem_id] for row in members]
             suggestions.append(
                 EmblemSuggestion(
@@ -268,7 +323,7 @@ class PostgresEmblemRepository:
                     match_method=EmblemMatchMethod[best.match_method],
                     similarity_score=best.similarity_score,
                     match_ids=[row.match_id for row in members],
-                    emblems=sorted(group, key=lambda emblem: -emblem.document_count),
+                    emblems=group,
                     document_count=sum(emblem.document_count for emblem in group),
                     owner_emblem_id=owners.get(entity_id),
                 )
@@ -285,6 +340,22 @@ class PostgresEmblemRepository:
             {"ids": entity_ids},
         )
         return {entity_id: emblem_id for entity_id, emblem_id in rows.tuples()}
+
+    async def image_uri(self, image_id: str) -> str | None:
+        """Where a file holding the image is stored (one the reader can see)."""
+        return (
+            await self.session.execute(
+                text("SELECT uri FROM file WHERE sha256 = :image_id ORDER BY parent_id IS NOT NULL, id LIMIT 1"),
+                {"image_id": image_id},
+            )
+        ).scalar_one_or_none()
+
+    async def image_dataset_ids(self, image_id: str) -> list[str]:
+        """The datasets (the reader sees) holding the image."""
+        rows = await self.session.execute(
+            text("SELECT DISTINCT dataset_id FROM file WHERE sha256 = :image_id"), {"image_id": image_id}
+        )
+        return list(rows.scalars())
 
     async def file_uri(self, emblem: Emblem) -> str | None:
         """Where the emblem's image is stored."""
@@ -349,6 +420,56 @@ class PostgresEmblemRepository:
         for owner in owners:
             await self._ensure_primary(owner)
         return updated
+
+    async def separate(self, emblem_ids: list[str]) -> int:
+        """Take these emblems out of their look-alike groups into one group of their own."""
+        return affected_rows(
+            await self.session.execute(
+                text("UPDATE emblem SET look_alike_group = gen_random_uuid()::text WHERE id = ANY(:ids)"),
+                {"ids": emblem_ids},
+            )
+        )
+
+    async def reject_inside(self, emblem_id: str, *, min_overlap: float = 0.8) -> int:
+        """Reject the model's unassigned boxes that lie inside an analyst's box: parts of the emblem, not emblems.
+
+        Rejected as the machine's call, so they don't teach `match-emblems` to reject look-alikes.
+
+        Args:
+            emblem_id: The analyst's emblem.
+            min_overlap: Share of a box's own area inside the analyst's box that makes it a part.
+        """
+        rows = (
+            await self.session.execute(
+                text(
+                    """SELECT other.id, other.bounding_box AS box, mine.bounding_box AS outer_box
+                       FROM emblem mine JOIN emblem other ON other.image_id = mine.image_id AND other.id <> mine.id
+                       WHERE mine.id = :id AND other.entity_id IS NULL AND other.date_rejected IS NULL
+                           AND other.detector_model IS DISTINCT FROM 'analyst'"""
+                ),
+                {"id": emblem_id},
+            )
+        ).all()
+
+        def inside_share(box: dict, outer: dict) -> float:
+            width = min(box["x"] + box["width"], outer["x"] + outer["width"]) - max(box["x"], outer["x"])
+            height = min(box["y"] + box["height"], outer["y"] + outer["height"]) - max(box["y"], outer["y"])
+            area = box["width"] * box["height"]
+            return max(width, 0) * max(height, 0) / area if area else 0
+
+        parts = [row.id for row in rows if inside_share(row.box, row.outer_box) >= min_overlap]
+        if not parts:
+            return 0
+        return await self.reject(parts, method=EmblemAssignmentMethod.AUTOMATIC)
+
+    async def regroup(self, emblem_ids: list[str], *, look_alike_group: str | None) -> int:
+        """Put emblems back in a look-alike group (undo of `separate`)."""
+        return affected_rows(
+            await self.session.execute(
+                text("UPDATE emblem SET look_alike_group = :group WHERE id = ANY(:ids)"),
+                {"ids": emblem_ids, "group": look_alike_group},
+            )
+        )
 
     async def reject(
         self,

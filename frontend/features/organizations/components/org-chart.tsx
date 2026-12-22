@@ -558,10 +558,18 @@ function UnitCard({
         ) : (
           <TagChips tags={node.tags} targetType="entity" max={2} wrap={false} className="mt-1" />
         )}
-        <span className="mt-1.5 flex items-center gap-1 text-[11px] tabular-nums text-muted-foreground">
+        <span
+          className="mt-1.5 flex items-center gap-1 text-[11px] tabular-nums text-muted-foreground"
+          title={`${node.memberCount} ${node.memberCount === 1 ? "person" : "people"} here, ${totalMembers} with its sub-organizations`}
+        >
           <Users size={11} className="shrink-0" />
-          <span className="text-foreground">{node.memberCount}</span>
-          {totalMembers !== node.memberCount && <span>· {totalMembers} total</span>}
+          {totalMembers === node.memberCount ? (
+            <span className="text-foreground">{node.memberCount}</span>
+          ) : (
+            <span>
+              <span className="text-foreground">{totalMembers}</span> with sub-organizations
+            </span>
+          )}
           {node.connectedCount > 0 && <span className="ml-auto">+{node.connectedCount} linked</span>}
         </span>
       </button>

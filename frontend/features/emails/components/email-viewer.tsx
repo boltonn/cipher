@@ -30,6 +30,14 @@ interface EmailViewerProps {
    * citation. Forces the plain-text view: the HTML view renders in a sandboxed iframe
    * with no same-origin access, so the parent can't scroll/highlight inside it. */
   locationTarget?: { startOffset: number; endOffset: number };
+  /** Search's entity / mention filter: header names that match are marked. */
+  mentionFocus?: MentionFocus;
+}
+
+/** What a search is looking for: header names matching any of these entities or mention values are marked. */
+export interface MentionFocus {
+  entityIds?: string[];
+  mentionValues?: string[];
 }
 
 /**
@@ -37,7 +45,7 @@ interface EmailViewerProps {
  * cited passage (the HTML renders in a sandboxed iframe the page can't scroll or mark). The words
  * themselves, with search marks and entities, are the viewer's Text view.
  */
-export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps) {
+export function EmailViewer({ email, fileId, locationTarget, mentionFocus }: EmailViewerProps) {
   // a citation target highlights in the plain text -- only when there is one (an HTML-only email stays as sent)
   const targetsPlain = !!locationTarget && !!email.plain;
   const [view, setView] = useState<"html" | "plain">(targetsPlain || !email.html ? "plain" : "html");
@@ -70,7 +78,7 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
 
   const attachments = useEmailAttachments(fileId);
   const { data: headerMentions } = useEmailHeaderMentions(fileId);
-  const headerEntities = headerSlotEntities(headerMentions?.data ?? []);
+  const headerEntities = headerSlotEntities(headerMentions?.data ?? [], mentionFocus);
   const openIndex = attachments.findIndex((attachment) => attachment.id === openAttachmentId);
 
   const copies =
@@ -157,15 +165,24 @@ export function EmailViewer({ email, fileId, locationTarget }: EmailViewerProps)
 interface HeaderSlotEntities {
   nameEntityId?: string;
   selectorId?: string;
+  /** A mention in this slot is what the search is looking for. */
+  isFocused?: boolean;
 }
 
 /** Header mentions by slot. A relayed name (`Ann via List`) resolves on `<slot>.relayed`, standing in for the name. */
-function headerSlotEntities(mentions: Mention[]): Map<string, HeaderSlotEntities> {
+function headerSlotEntities(mentions: Mention[], focus?: MentionFocus): Map<string, HeaderSlotEntities> {
   const slots = new Map<string, HeaderSlotEntities>();
   for (const mention of mentions) {
-    if (!mention.fieldPath || !mention.entityId) continue;
+    if (!mention.fieldPath) continue;
     const slot = mention.fieldPath.replace(/\.relayed$/, "");
     const entities = slots.get(slot) ?? {};
+    if (
+      (mention.entityId && focus?.entityIds?.includes(mention.entityId)) ||
+      (mention.normalizedValue && focus?.mentionValues?.includes(mention.normalizedValue))
+    )
+      entities.isFocused = true;
+    slots.set(slot, entities);
+    if (!mention.entityId) continue;
     if (mention.selectorType) entities.selectorId = mention.entityId;
     else if (!entities.nameEntityId || mention.fieldPath === slot) entities.nameEntityId = mention.entityId;
     slots.set(slot, entities);
@@ -192,7 +209,7 @@ function AddressLine({
     <p>
       <span className="text-muted-foreground">{label}:</span>{" "}
       {addresses.map((address, index) => {
-        const { nameEntityId, selectorId } =
+        const { nameEntityId, selectorId, isFocused } =
           resolved.get(field === "from" ? "header.from" : `header.${field}[${index}]`) ?? {};
         const entityId = nameEntityId ?? selectorId;
         const text = address.name || address.value;
@@ -200,27 +217,34 @@ function AddressLine({
         return (
           <span key={`${address.value}-${index}`}>
             {index > 0 && ", "}
-            {entityId ? (
-              <EntityHoverCard
-                entityId={entityId}
-                footer={
-                  hasName && entityId !== selectorId && <AddressLink address={address.value} selectorId={selectorId} />
-                }
-              >
-                <Link href={`/entities/${entityId}`} className="text-foreground hover:text-primary hover:underline">
-                  {text}
-                </Link>
-              </EntityHoverCard>
-            ) : hasName ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span>{text}</span>
-                </TooltipTrigger>
-                <TooltipContent className="text-xs">{address.value}</TooltipContent>
-              </Tooltip>
-            ) : (
-              text
-            )}
+            <span
+              className={cn(
+                isFocused && "rounded-[2px] bg-primary/20 px-0.5 shadow-[inset_0_0_0_1px_rgba(99,102,241,0.25)]"
+              )}
+            >
+              {entityId ? (
+                <EntityHoverCard
+                  entityId={entityId}
+                  footer={
+                    hasName &&
+                    entityId !== selectorId && <AddressLink address={address.value} selectorId={selectorId} />
+                  }
+                >
+                  <Link href={`/entities/${entityId}`} className="text-foreground hover:text-primary hover:underline">
+                    {text}
+                  </Link>
+                </EntityHoverCard>
+              ) : hasName ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span>{text}</span>
+                  </TooltipTrigger>
+                  <TooltipContent className="text-xs">{address.value}</TooltipContent>
+                </Tooltip>
+              ) : (
+                text
+              )}
+            </span>
           </span>
         );
       })}

@@ -3,14 +3,17 @@
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EmblemGroupGrid } from "@/features/emblems/components/emblem-group-grid";
 import { EmblemImage } from "@/features/emblems/components/emblem-image";
 import { ownerLabel } from "@/features/emblems/components/emblem-assigned";
-import { OwnerPicker } from "@/features/emblems/components/owner-picker";
+import { OwnerPicker, type PossibleOwner } from "@/features/emblems/components/owner-picker";
+import { useOrganizationTree } from "@/features/organizations/hooks/use-organization";
 import { useEmblems } from "@/features/emblems/hooks/use-emblems";
-import type { EmblemSuggestion } from "@/features/emblems/types";
+import type { Emblem, EmblemSuggestion } from "@/features/emblems/types";
 import { useEntity } from "@/features/entities/hooks/use-entities";
-import { Ban, Building2, Check, ExternalLink, Sparkles, Users, X } from "lucide-react";
+import { Ban, Building2, Check, ExternalLink, Sparkles, Split, Users, X } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 /**
  * Why the machine proposed this owner, in words: the name read in it, the owner the vision model knows
@@ -49,14 +52,24 @@ export function OwnerPreviewSheet({
   onReview,
   onAssign,
   onReject,
+  onSeparate,
+  onOpen,
   isBusy,
+  alternatives = [],
 }: {
   suggestion: EmblemSuggestion | null;
+  /** Other owners proposed for the same marks, offered first under "Different owner". */
+  alternatives?: EmblemSuggestion[];
   datasetIds: string[];
   onClose: () => void;
-  onReview: (suggestion: EmblemSuggestion, isAccepted: boolean) => void;
-  onAssign: (suggestion: EmblemSuggestion, entityId: string, entityName: string) => void;
-  onReject: (suggestion: EmblemSuggestion) => void;
+  /** The proposals of the ticked copies. */
+  onReview: (matchIds: string[], isAccepted: boolean) => void;
+  onAssign: (emblemIds: string[], entityId: string, entityName: string) => void;
+  onReject: (emblemIds: string[]) => void;
+  /** Split the ticked copies off into a group of their own. */
+  onSeparate: (emblems: Emblem[]) => void;
+  /** Open the file an emblem was found in. */
+  onOpen: (emblem: Emblem) => void;
   isBusy: boolean;
 }) {
   const { data: owner, isPending } = useEntity(suggestion?.entityId);
@@ -65,9 +78,47 @@ export function OwnerPreviewSheet({
     !!suggestion
   );
   const hiddenEmblems = (ownerEmblems.data?.total ?? 0) - EMBLEM_LIMIT;
+  const chart = useOrganizationTree(
+    suggestion?.entityId ?? "",
+    datasetIds,
+    !!suggestion && suggestion.entityType === "organization"
+  );
+  const ownerName = ownerLabel(suggestion?.entityName ?? null);
+  const possible: PossibleOwner[] = [
+    ...alternatives.map((other) => ({
+      id: other.entityId,
+      displayName: other.entityName,
+      entityType: other.entityType,
+      reason: "also proposed",
+    })),
+    ...(chart.data?.nodes ?? [])
+      .filter((node) => node.entity.id !== suggestion?.entityId)
+      .map((node) => ({
+        id: node.entity.id,
+        displayName: node.entity.displayName,
+        entityType: node.entity.entityType,
+        reason: `in ${ownerName}’s chart`,
+      })),
+  ].filter((owner, index, all) => all.findIndex((o) => o.id === owner.id) === index);
   const isClub = suggestion?.entityType === "group";
   const OwnerIcon = isClub ? Users : Building2;
-  const hiddenAliases = (owner?.aliases.length ?? 0) - ALIAS_LIMIT;
+  // a spelling of the name itself (case, curly quotes) isn't another name
+  const sameName = (name: string | null | undefined) => (name ?? "").toLowerCase().replace(/[‘’]/g, "'");
+  const aliases = (owner?.aliases ?? []).filter((alias) => sameName(alias) !== sameName(owner?.displayName));
+  const hiddenAliases = aliases.length - ALIAS_LIMIT;
+  // every copy is ticked until the analyst unticks some; a new suggestion starts over
+  const suggestionKey = suggestion ? `${suggestion.entityId}:${suggestion.emblems[0]?.id}` : "";
+  const [ticked, setTicked] = useState<{ key: string; ids: Set<string> } | null>(null);
+  const tickedIds =
+    ticked?.key === suggestionKey ? ticked.ids : new Set(suggestion?.emblems.map((emblem) => emblem.id) ?? []);
+  const chosen = suggestion?.emblems.filter((emblem) => tickedIds.has(emblem.id)) ?? [];
+  const chosenIds = chosen.map((emblem) => emblem.id);
+  const chosenMatchIds = (suggestion?.matchIds ?? []).filter((_, index) =>
+    tickedIds.has(suggestion?.emblems[index]?.id ?? "")
+  );
+  const isPartial = chosen.length > 0 && chosen.length < (suggestion?.emblems.length ?? 0);
+  const count = isPartial ? ` ${chosen.length}` : "";
+  const noneChosen = chosen.length === 0;
 
   return (
     // beside the list, not over it: the list stays sharp and usable, and clicking it doesn't close the panel
@@ -97,28 +148,44 @@ export function OwnerPreviewSheet({
             </SheetHeader>
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
               <section className="space-y-2">
-                <h3 className="text-xs font-semibold text-muted-foreground">Suggested emblem</h3>
-                <div className="flex flex-wrap gap-2">
-                  {suggestion.emblems.slice(0, 6).map((emblem) => (
+                <h3 className="text-xs font-semibold text-muted-foreground">
+                  {suggestion.emblems.length > 1
+                    ? `Suggested emblem · ${suggestion.emblems.length} look-alike images`
+                    : "Suggested emblem"}
+                </h3>
+                {suggestion.emblems.length > 1 ? (
+                  <EmblemGroupGrid
+                    emblems={suggestion.emblems}
+                    selectedIds={tickedIds}
+                    onSelectedIdsChange={(ids) => setTicked({ key: suggestionKey, ids })}
+                    onOpen={onOpen}
+                  />
+                ) : (
+                  suggestion.emblems[0] && (
                     <EmblemImage
-                      key={emblem.id}
-                      emblem={emblem}
-                      className="h-20 w-20 rounded-lg border border-border"
+                      emblem={suggestion.emblems[0]}
+                      onOpen={() => onOpen(suggestion.emblems[0]!)}
+                      className="h-24 w-36 rounded-lg border border-border hover:border-primary/40"
                     />
-                  ))}
-                </div>
-                <p className="flex items-center gap-1 text-xs text-annotation">
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={() => suggestion.emblems[0] && onOpen(suggestion.emblems[0])}
+                  title="Open the file it was found in"
+                  className="flex items-center gap-1 text-left text-xs text-annotation hover:underline"
+                >
                   <Sparkles size={12} className="shrink-0" />
                   {suggestionReason(suggestion)}
-                </p>
+                </button>
               </section>
               <section className="space-y-2">
                 <h3 className="text-xs font-semibold text-muted-foreground">Also known as</h3>
                 {isPending ? (
                   <Skeleton className="h-5 w-2/3" />
-                ) : owner?.aliases.length ? (
+                ) : aliases.length ? (
                   <p className="text-sm text-foreground">
-                    {owner.aliases.slice(0, ALIAS_LIMIT).join(" · ")}
+                    {aliases.slice(0, ALIAS_LIMIT).join(" · ")}
                     {hiddenAliases > 0 && <span className="text-muted-foreground"> +{hiddenAliases} more</span>}
                   </p>
                 ) : (
@@ -135,7 +202,7 @@ export function OwnerPreviewSheet({
                       <EmblemImage
                         key={emblem.id}
                         emblem={emblem}
-                        className="h-20 w-20 rounded-lg border border-border"
+                        className="h-24 w-36 rounded-lg border border-border"
                       />
                     ))}
                     {hiddenEmblems > 0 && (
@@ -150,39 +217,54 @@ export function OwnerPreviewSheet({
             <div className="flex flex-wrap items-center gap-2 border-t border-border p-4">
               <Button
                 size="sm"
-                disabled={isBusy}
-                onClick={() => onReview(suggestion, true)}
+                disabled={isBusy || noneChosen}
+                onClick={() => onReview(chosenMatchIds, true)}
                 className="h-8 gap-1.5 text-xs"
               >
-                <Check size={13} /> Accept
+                <Check size={13} /> Accept{count}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                disabled={isBusy}
-                onClick={() => onReview(suggestion, false)}
+                disabled={isBusy || noneChosen}
+                onClick={() => onReview(chosenMatchIds, false)}
+                title="Not this owner; the emblem stays unidentified"
                 className="h-8 gap-1.5 text-xs"
               >
-                <X size={13} /> Reject
+                <X size={13} /> Wrong owner
               </Button>
               <OwnerPicker
+                possible={possible}
+                excludeIds={[suggestion.entityId]}
                 key={`${suggestion.entityId}:${suggestion.emblems[0]?.id}`}
                 datasetIds={datasetIds}
                 initialQuery={readName(suggestion)}
-                disabled={isBusy}
+                disabled={isBusy || noneChosen}
                 placeholder="Different owner…"
-                onSelect={(entityId, entityName) => onAssign(suggestion, entityId, entityName)}
+                onSelect={(entityId, entityName) => onAssign(chosenIds, entityId, entityName)}
                 className="w-44"
               />
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={isBusy}
-                onClick={() => onReject(suggestion)}
+                disabled={isBusy || noneChosen}
+                onClick={() => onReject(chosenIds)}
                 className="h-8 gap-1.5 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
               >
                 <Ban size={13} /> Not an emblem
               </Button>
+              {isPartial && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isBusy}
+                  onClick={() => onSeparate(chosen)}
+                  title="These aren't the same logo as the rest: move the ticked images into a group of their own"
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <Split size={13} /> Separate {chosen.length}
+                </Button>
+              )}
             </div>
           </div>
         )}

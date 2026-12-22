@@ -15,6 +15,7 @@ from sqlalchemy import (
     distinct,
     func,
     literal,
+    not_,
     or_,
     select,
     text,
@@ -106,6 +107,7 @@ from cipher.schemas.graph.ontology import (
     ONTOLOGY,
     EntitySource,
     EntityType,
+    GroupKind,
     MentionSource,
     RelationshipSource,
     RelationshipType,
@@ -134,6 +136,10 @@ from cipher.schemas.graph.resolution_feature import ResolutionFeature
 from cipher.schemas.graph.selector import OwnedSelector, SelectorCreate, SelectorUpdate
 from cipher.schemas.graph.vehicle import VehicleUpdate
 from cipher.schemas.interaction.tag import TagSource, TagTargetType
+
+_RETYPE_TARGETS = frozenset(
+    {EntityType.PERSON, EntityType.ORGANIZATION, EntityType.PRODUCT, EntityType.GROUP, EntityType.LOCATION}
+)
 
 _DETAIL_TABLE = {
     EntityType.ORGANIZATION: OrganizationTable,
@@ -212,10 +218,10 @@ def _summary(row, prefix: str) -> EntitySummary:
 
 
 def _entity_with_selector(row) -> Entity:
-    """Build an ``Entity`` from an ``(EntityTable, selector_type, selector_subtype)`` result row."""
+    """Build an ``Entity`` from an ``(EntityTable, selector_type, selector_subtype, region_hint)`` result row."""
     entity = Entity.model_validate(row[0])
     if row[1] is not None:
-        entity = entity.model_copy(update={"selector_type": row[1], "selector_subtype": row[2]})
+        entity = entity.model_copy(update={"selector_type": row[1], "selector_subtype": row[2], "region_hint": row[3]})
     return entity
 
 
@@ -416,6 +422,11 @@ class PostgresEntityRepository(EntityRepository):
             self.session.add(OrganizationTable(entity_id=row.id))
         elif entity.entity_type == EntityType.VEHICLE:
             self.session.add(VehicleTable(entity_id=row.id))
+        elif entity.entity_type == EntityType.GROUP:
+            # a group named in text (a team, club or committee): a club until an analyst says otherwise
+            self.session.add(
+                GroupTable(entity_id=row.id, dataset_ids=list(entity.dataset_ids), kind=GroupKind.CLUB, key=row.id)
+            )
         if entity.entity_type == EntityType.PERSON:
             self.session.add(PersonTable(id=row.id))
             await self.session.flush()
@@ -435,7 +446,7 @@ class PostgresEntityRepository(EntityRepository):
     async def get_entity(self, entity_id: str) -> Entity | None:
         """Retrieve an entity node by ID (with its selector type/subtype, when it is a selector)."""
         result = await self.session.execute(
-            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
+            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype, SelectorTable.region_hint)
             .outerjoin(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(EntityTable.id == entity_id)
         )
@@ -737,8 +748,28 @@ class PostgresEntityRepository(EntityRepository):
                     EntityTable.location_id.in_(
                         select(LocationTable.id).where(LocationTable.country.ilike(request.country))
                     ),
+                    EntityTable.id.in_(
+                        select(SelectorTable.entity_id).where(SelectorTable.region_hint.ilike(request.country))
+                    ),
                 )
             )
+        if request.has_country is not None:
+            # EXISTS, not IN: NOT IN on a NULL location_id is NULL, which would drop every entity
+            has_country = or_(
+                select(OrganizationTable.entity_id)
+                .where(OrganizationTable.entity_id == EntityTable.id, OrganizationTable.country.is_not(None))
+                .correlate(EntityTable)
+                .exists(),
+                select(LocationTable.id)
+                .where(LocationTable.id == EntityTable.location_id, LocationTable.country.is_not(None))
+                .correlate(EntityTable)
+                .exists(),
+                select(SelectorTable.id)
+                .where(SelectorTable.entity_id == EntityTable.id, SelectorTable.region_hint.is_not(None))
+                .correlate(EntityTable)
+                .exists(),
+            )
+            where.append(has_country if request.has_country else not_(has_country))
         if request.is_top_level is not None:
             units = select(_sub_org_links(request.dataset_ids).c.child_id)
             where.append(EntityTable.id.not_in(units) if request.is_top_level else EntityTable.id.in_(units))
@@ -789,7 +820,7 @@ class PostgresEntityRepository(EntityRepository):
         total = count_result.scalar_one()
 
         stmt = (
-            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
+            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype, SelectorTable.region_hint)
             .outerjoin(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(*where)
         )
@@ -1141,7 +1172,6 @@ class PostgresEntityRepository(EntityRepository):
         return [
             EntitySearchResult(
                 **EntitySummary.model_validate(row).model_dump(),
-                is_provisional=Entity.model_validate(row).is_provisional,
                 match_reason="name trigram",
                 score=max(0.0, min(1.0, float(value))),
             )
@@ -1366,7 +1396,7 @@ class PostgresEntityRepository(EntityRepository):
         if selector_type:
             where.append(SelectorTable.selector_type == selector_type)
         stmt = (
-            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
+            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype, SelectorTable.region_hint)
             .join(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(*where)
             .order_by(EntityTable.date_created)
@@ -1394,7 +1424,7 @@ class PostgresEntityRepository(EntityRepository):
         reversed_value = func.reverse(SelectorTable.normalized_value)
         ends_with_mine = reversed_value.like(func.reverse(literal(digits)).concat("%"))
         rows = await self.session.execute(
-            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype)
+            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype, SelectorTable.region_hint)
             .join(SelectorTable, SelectorTable.entity_id == EntityTable.id)
             .where(
                 SelectorTable.selector_type == SelectorType.PHONE,
@@ -1534,15 +1564,16 @@ class PostgresEntityRepository(EntityRepository):
         return {key: entity_id for key, (entity_id, _) in found.items()} | {key: row.id for key, row in rows.items()}
 
     async def promote_entity(self, entity_id: str, *, reviewed_by: str | None = None) -> Entity | None:
-        """Make a provisional entity canonical, keeping its id (its mentions stay put).
+        """Verify an entity: an analyst says it is real, so it is canonical and verified, keeping its id.
 
         A person becomes dataset-agnostic (one person across every dataset), gets a person page and
-        becomes a merge target. No-op on an already-canonical entity.
+        becomes a merge target. Resolution never changes a verified entity.
         """
         row = await self.session.get(EntityTable, entity_id)
         if row is None:
             return None
         row.is_provisional = False
+        row.is_verified = True
         # "a new entity" answers its merge proposals: none of those
         await self.session.execute(
             update(EntityMatchTable)
@@ -1576,13 +1607,17 @@ class PostgresEntityRepository(EntityRepository):
             return None
         if not row.is_provisional:
             raise ValueError(f"{row.display_name} is verified; only auto-created entities can change type")
-        if entity_type not in (EntityType.PERSON, EntityType.ORGANIZATION, EntityType.LOCATION):
-            raise ValueError("an auto-created entity can only become a person, organization or location")
+        if entity_type not in _RETYPE_TARGETS:
+            raise ValueError(
+                "an auto-created entity can only become a person, organization, product, group or location"
+            )
         if row.entity_type == entity_type:
             return {"mentions": 0, "edges_removed": 0}
 
         if row.entity_type == EntityType.ORGANIZATION:
             await self.session.execute(delete(OrganizationTable).where(OrganizationTable.entity_id == entity_id))
+        if row.entity_type == EntityType.GROUP:
+            await self.session.execute(delete(GroupTable).where(GroupTable.entity_id == entity_id))
         if row.entity_type == EntityType.PERSON:
             row.person_id = None
             await self.session.flush()
@@ -1594,6 +1629,10 @@ class PostgresEntityRepository(EntityRepository):
             self.session.add(PersonTable(id=entity_id))
             await self.session.flush()
             row.person_id = entity_id
+        elif entity_type == EntityType.GROUP:
+            self.session.add(
+                GroupTable(entity_id=entity_id, dataset_ids=list(row.dataset_ids), kind=GroupKind.CLUB, key=entity_id)
+            )
         await refresh_entity_name_keys(
             self.session,
             entity_id=entity_id,

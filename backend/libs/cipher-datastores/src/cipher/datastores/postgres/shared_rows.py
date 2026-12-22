@@ -100,6 +100,4 @@ async def delete_or_detach_dataset(session: AsyncSession, table: Any, *where: An
 
     Caller commits.
     """
-    return await _remove(
-        session, table, [*where, table.dataset_ids.overlap([dataset_id])], [dataset_id]
-    )
+    return await _remove(session, table, [*where, table.dataset_ids.overlap([dataset_id])], [dataset_id])

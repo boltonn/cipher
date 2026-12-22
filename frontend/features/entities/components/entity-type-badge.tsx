@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import {
+  SELECTOR_SUBTYPE_LABELS,
   SELECTOR_SUBTYPE_TYPE,
   SELECTOR_SUBTYPES,
   SELECTOR_TYPES,
@@ -8,7 +9,7 @@ import {
   type SelectorSubtype,
   type SelectorType,
 } from "@/features/entities/types";
-import { cn, humanize } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 interface EntityTypeBadgeProps {
   type: EntityType;
@@ -38,7 +39,7 @@ export function EntityTypeBadge({ type, detail, subtype, suggested, className }:
   const kindMeta = kind ? SELECTOR_TYPE_META[kind] : null;
   const Icon = kindMeta?.Icon ?? meta.Icon;
   const label = kindMeta?.label ?? meta.label;
-  const trailing = sub ? humanize(sub) : kind ? null : detail;
+  const trailing = sub ? SELECTOR_SUBTYPE_LABELS[sub] : kind ? null : detail;
 
   return (
     <Badge

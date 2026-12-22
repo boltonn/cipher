@@ -26,7 +26,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from loguru import logger
-from nerd.data.pii_swap import ADDRESS, ORG, PERSON, PLACE
+from nerd.data.pii_swap import ADDRESS, ORG, PERSON, PLACE, shape_like
 from nerd.data.world_addresses import LANGUAGES, fake_address
 from openai import APIError, AsyncOpenAI
 from tqdm.asyncio import tqdm
@@ -76,19 +76,47 @@ def name_part(fake, *, kind: str, gender: str) -> str:  # noqa: ANN001 -- faker 
     return getattr(fake, f"first_name_{gender}")()
 
 
-def native_people(text: str, spans: list[dict], *, lang: str, rng: random.Random) -> dict[str, str]:
-    """One native fake per distinct person surface, one gender per person.
+_NAME_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 
-    `Greg` and `Greg Wexley` share a given name; middle words become patronymics where the locale has them and
-    `Surname, Given` keeps its order.
+
+# Names from `regional_names.py` where Faker has no locale for the country; the rest of the time (or with no
+# list) Faker's locale for the language. Belarus and Kazakhstan write many Russian names too.
+_REGIONAL_NAMES: dict[str, dict[str, dict[str, list[str]]]] = json.loads(
+    (Path(__file__).resolve().parents[1] / "src" / "nerd" / "data" / "regional_names.json").read_text()
+)
+_REGIONAL_SHARE = {"bel": 0.8, "kaz": 0.7}
+
+
+class _RegionalNames:
+    """Faker-like `first`/`last`/`middle` name parts drawn from one country's lists."""
+
+    def __init__(self, lists: dict[str, list[str]], rng: random.Random) -> None:
+        self.lists, self.rng = lists, rng
+
+    def part(self, *, kind: str, gender: str) -> str:
+        """A given name for `first` and `middle` (a father's name, as Arabic chains them), else a surname."""
+        return self.rng.choice(self.lists[f"{gender}_surname" if kind == "last" else f"{gender}_given"])
+
+
+def native_people(
+    text: str, spans: list[dict], *, lang: str, rng: random.Random, country: str | None = None
+) -> dict[str, str]:
+    """One native fake per distinct person surface, one gender per person, written the way the original was.
+
+    Each name word is swapped in place, so everything around the words stays: `Surname, Given` order and comma,
+    initials (`T.` -> a native initial), ALL CAPS / lower case, dots and odd spacing. `Greg` and `Greg Wexley`
+    share a given name; middle words become patronymics where the locale has them.
     """
     locale = LANGUAGES[lang][1]
-    if locale is None:
+    lists = _REGIONAL_NAMES.get(lang, {}).get(country or "")
+    regional = _RegionalNames(lists, rng) if lists and rng.random() < _REGIONAL_SHARE.get(lang, 1.0) else None
+    if locale is None and regional is None:
         return {}
-    fake = _faker(locale)
-    fake.seed_instance(rng.random())
+    fake = _faker(locale) if locale else None
+    if fake is not None:
+        fake.seed_instance(rng.random())
     genders: dict[str, str] = {}
-    words: dict[tuple[str, str], str] = {}
+    words: dict[tuple[str, str, str], str] = {}
     mapping: dict[str, str] = {}
     for span in spans:
         if span["label"] != PERSON:
@@ -96,28 +124,34 @@ def native_people(text: str, spans: list[dict], *, lang: str, rng: random.Random
         surface = text[span["start"] : span["end"]]
         if surface in mapping:
             continue
-        tokens = surface.replace(",", " ").split()
+        tokens = list(_NAME_WORD.finditer(surface))
         if not tokens:
             continue
-        given = 1 if "," in surface and len(tokens) > 1 else 0
-        gender = genders.setdefault(tokens[given].casefold().strip("."), rng.choice(["male", "female"]))
+        given = 1 if len(tokens) > 1 and "," in surface[tokens[0].end() : tokens[1].start()] else 0
+        gender = genders.setdefault(tokens[given].group().casefold(), rng.choice(["male", "female"]))
         if lang == "zho":
-            mapping[surface] = words.setdefault((surface.casefold(), gender), getattr(fake, f"name_{gender}")())
+            mapping[surface] = words.setdefault((surface.casefold(), gender, ""), getattr(fake, f"name_{gender}")())
             continue
-        new = []
+        pieces, pos = [], 0
         for i, token in enumerate(tokens):
-            kind = "first" if i == given or len(tokens) == 1 else "last" if i == len(tokens) - 1 or i == 0 else "middle"
-            key = (token.casefold().strip("."), gender)
+            real = token.group()
+            kind = "first" if i == given or len(tokens) == 1 else "last" if i in (0, len(tokens) - 1) else "middle"
+            key = (real.casefold(), gender, kind)
             if key not in words:
-                words[key] = name_part(fake, kind=kind, gender=gender)
-            new.append(words[key])
-        mapping[surface] = " ".join(new)
+                words[key] = (
+                    regional.part(kind=kind, gender=gender) if regional else name_part(fake, kind=kind, gender=gender)
+                )
+            native = words[key][:1] if len(real) == 1 else words[key]
+            pieces += [surface[pos : token.start()], shape_like(native, real)]
+            pos = token.end()
+        mapping[surface] = "".join([*pieces, surface[pos:]])
     return mapping
 
 
 def marked(text: str, spans: list[dict], *, lang: str, rng: random.Random) -> tuple[str, list[tuple[str, str]]]:
     """The tagged text to translate, and each tag's `(tag, contents)` in order."""
-    people = native_people(text, spans, lang=lang, rng=rng)
+    country = rng.choice(LANGUAGES[lang][0])
+    people = native_people(text, spans, lang=lang, rng=rng, country=country)
     pieces: list[str] = []
     expected: list[tuple[str, str]] = []
     pos = 0
@@ -128,7 +162,7 @@ def marked(text: str, spans: list[dict], *, lang: str, rng: random.Random) -> tu
         if span["label"] == PERSON:
             surface = people.get(surface, surface)
         elif span["label"] == ADDRESS:
-            surface = fake_address(lang, rng)
+            surface = fake_address(lang, rng, country=country)
         tag = TAGS[span["label"]]
         pieces += [text[pos : span["start"]], f"<{tag}>{surface}</{tag}>"]
         expected.append((tag, surface))

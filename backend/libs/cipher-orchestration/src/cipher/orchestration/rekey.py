@@ -290,6 +290,8 @@ async def rekey_selectors(
     every_selector = select(SelectorTable.selector_type, SelectorTable.normalized_value, SelectorTable.entity_id)
     by_value = {(t, v): entity_id for t, v, entity_id in (await session.execute(every_selector)).tuples()}
 
+    # the loaded rows stay in the session: an ORM update would scan them all to sync, so updates skip that
+    no_sync = {"synchronize_session": False}
     counts = dict.fromkeys(("selectors", "refreshed", "renamed", "folded", "no_longer_valid"), 0)
     counts["selectors"] = len(rows)
     for selector, source in tqdm(rows, desc="Re-keying selectors", unit=" selector"):
@@ -320,6 +322,7 @@ async def rekey_selectors(
                         update(SelectorTable)
                         .where(SelectorTable.id == selector.id)
                         .values(attributes=attributes, region_hint=region_hint)
+                        .execution_options(**no_sync)
                     )
             continue
 
@@ -328,7 +331,10 @@ async def rekey_selectors(
         if dry_run:
             continue
         await session.execute(
-            update(MentionTable).where(MentionTable.entity_id == selector.entity_id).values(normalized_value=value)
+            update(MentionTable)
+            .where(MentionTable.entity_id == selector.entity_id)
+            .values(normalized_value=value)
+            .execution_options(**no_sync)
         )
         if target:
             await fold_entity(session, source_id=selector.entity_id, target_id=target)
@@ -337,9 +343,13 @@ async def rekey_selectors(
                 update(SelectorTable)
                 .where(SelectorTable.id == selector.id)
                 .values(normalized_value=value, attributes=attributes, region_hint=region_hint)
+                .execution_options(**no_sync)
             )
             await session.execute(
-                update(EntityTable).where(EntityTable.id == selector.entity_id).values(display_name_normalized=value)
+                update(EntityTable)
+                .where(EntityTable.id == selector.entity_id)
+                .values(display_name_normalized=value)
+                .execution_options(**no_sync)
             )
             by_value[(selector.selector_type, value)] = selector.entity_id
 

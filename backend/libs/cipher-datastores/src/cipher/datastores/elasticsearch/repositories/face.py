@@ -200,6 +200,20 @@ class ElasticsearchFaceRepository(FaceRepository):
         return [_listed(source) for source in sources]
 
     @override
+    async def avatar_face_ids(self, person_ids: list[str]) -> dict[str, str]:
+        if not person_ids:
+            return {}
+        response = await self.client.search(
+            index=self.index,
+            query=bool_query(filters=[{"terms": {"person_id": person_ids}}, {"term": {"is_representative": True}}]),
+            sort=[{"is_primary": "desc"}, {"quality_score": {"order": "desc", "missing": "_last"}}, {"id": "asc"}],
+            collapse={"field": "person_id"},
+            source={"includes": ["id", "person_id"]},
+            size=len(person_ids),
+        )
+        return {hit["_source"]["person_id"]: hit["_source"]["id"] for hit in response["hits"]["hits"]}
+
+    @override
     async def search_faces(self, request: BaseFaceSearchParameters) -> PaginatedFacesResponse:
         column = {
             FaceSortField.DATE_CREATED: "date_created",

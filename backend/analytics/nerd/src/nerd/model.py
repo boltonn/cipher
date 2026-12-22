@@ -44,6 +44,9 @@ _FILE_EXTENSION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# a line break, a tab or a run of spaces: text laid out in columns, never inside one name
+_COLUMN_BREAK = re.compile(r"\n|\t| {3,}")
+
 _MAX_TOKENS = 512
 _STRIDE = 64
 
@@ -226,8 +229,9 @@ class NerdModel:
                 cur_label, cur_scores = None, []
                 continue
             has_gap = cur_label is not None and a > cur_end
-            # a name never runs across a line break ("Rachel" / "Tessa Lund"); an address does
-            line_break = has_gap and "address" not in label and "\n" in text[cur_end:a]
+            # a name never runs across a line break ("Rachel" / "Tessa Lund") or a column gap
+            # ("STEFFES, JAMES D      STEVEN J KEAN"); an address does
+            line_break = has_gap and "address" not in label and bool(_COLUMN_BREAK.search(text, cur_end, a))
             continues = cur_label == label and not (prefix == "B" and has_gap) and not line_break
             if continues:
                 cur_end = b

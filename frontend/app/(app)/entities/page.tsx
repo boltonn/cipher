@@ -11,6 +11,8 @@ import { DatasetSelect } from "@/features/datasets/components/dataset-select";
 import { useDatasetScope } from "@/features/datasets/hooks/use-selected-datasets";
 import { SignalGlossaryButton } from "@/features/entities/components/resolution-signal-glossary";
 import { EntityBrowser } from "@/features/entities/components/entity-browser";
+import { MergeEntitiesButton } from "@/features/entities/components/merge-entities-button";
+import { entitiesService } from "@/features/entities/api";
 import type { EntityFilters } from "@/features/entities/components/entity-search-filters";
 import {
   EntityVerifyList,
@@ -39,6 +41,7 @@ import {
   Table2,
   PenLine,
 } from "lucide-react";
+import { useQueries } from "@tanstack/react-query";
 import Link from "next/link";
 import { readHandoff } from "@/features/global-search/handoff";
 import { use, useState } from "react";
@@ -177,7 +180,7 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
                     initialQuery={handoff?.query ?? ""}
                     initialFilters={initialFilters}
                     checkDiscoverable={checkDiscoverable}
-                    header={<PickedBar picked={picked} onClear={() => setPicked(new Set())} />}
+                    header={<PickedBar picked={picked} datasetIds={datasetIds} onClear={() => setPicked(new Set())} />}
                     selectedIds={picked}
                     onSelectionChange={setPicked}
                     onOpenResolve={(e) => {
@@ -225,11 +228,36 @@ export default function EntitiesPage({ searchParams }: { searchParams: Promise<E
 /** Each tab fills the space under the tab row; its list fits that and its pager goes in the page's footer bar. */
 const TAB_PANEL = "flex min-h-0 flex-col";
 
-function PickedBar({ picked, onClear }: { picked: ReadonlySet<string>; onClear: () => void }) {
+function PickedBar({
+  picked,
+  datasetIds,
+  onClear,
+}: {
+  picked: ReadonlySet<string>;
+  datasetIds: string[];
+  onClear: () => void;
+}) {
+  // the picks can span pages, so the bar loads each picked entity (usually a handful; cached per entity)
+  const entities = useQueries({
+    queries: [...picked].map((id) => ({
+      queryKey: ["entities", id],
+      queryFn: () => entitiesService.getById(id),
+      staleTime: 30_000,
+    })),
+    combine: (results) => results.flatMap((r) => (r.data ? [r.data] : [])),
+  });
   if (picked.size === 0) return null;
   return (
     <div className="fixed bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-primary/40 bg-card px-4 py-2.5 text-xs shadow-lg">
       <span className="font-medium text-foreground">{picked.size.toLocaleString()} picked</span>
+      {picked.size > 1 && (
+        <MergeEntitiesButton
+          entities={entities}
+          datasetIds={datasetIds}
+          disabled={entities.length < picked.size}
+          onDone={onClear}
+        />
+      )}
       <Button asChild size="sm" className="h-7 gap-1.5 text-xs">
         <Link href={`/graph?seed=${[...picked].join(",")}`}>
           <Share2 size={13} /> Open in graph

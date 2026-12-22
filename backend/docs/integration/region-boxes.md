@@ -145,8 +145,12 @@ None new.
   its placed neighbours): 248 of 1,009 unplaced blocks placed. On a port, re-OCR or run the same search.
 - `PageBlockUpdate.text` and `correct_block(…, block_text=)`: the text of a block with **no** offsets (a page
   header or footer OCR left out of the file's text) is replaced, its lines become one line over the box;
-  422 for a block in the text (that goes through the text correction). `PageBlockDialog`'s **Correct text**
-  opens a plain editor for such a block.
+  422 for a block in the text (that goes through the text correction). `PageBlockDialog` (12-21) edits box and
+  text in one go: for admins the clicked block's box gets drag handles at once (`BoxEditing.onChange`, no
+  buttons on the page; the dialog is non-modal and ignores clicks inside `[data-box-layer]`), **Edit text**
+  swaps the highlighted text (`EntityMentionText` with `range`) for a textarea, and one **Save** sends a text
+  change (in-text: `correctText` dry run → `CorrectionReviewDialog` → save; else `PageBlockUpdate.text`) then
+  the box (`PageBlockUpdate.box`). `BoxEditing.onSave` is optional; plates and emblems still use it.
 - `besideBox(anchor, width)` and `BESIDE_BOX_OVERLAY` in `components/box-layer.tsx`; `LayerBox.onSelect` and
   `BoxDrawing.onDraw` now pass the box's screen rectangle; `DialogContent` takes `overlayClassName`. The
   text-region and plate dialogs open beside their box (right, left, then below / above) with the page undimmed.

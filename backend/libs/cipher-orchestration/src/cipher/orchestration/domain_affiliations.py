@@ -33,6 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
+from cipher.datastores.postgres.utils import row_batches
 from cipher.names.address import FREEMAIL_LABELS
 from cipher.orchestration.extract_signatures import EXTRACTOR, PERSON_FIELD
 from cipher.schemas.graph.entity_relationship import RelationshipCandidateMethod
@@ -182,11 +183,12 @@ async def propose_domain_affiliations(
             }
         )
     if values:
-        await session.execute(
-            pg_insert(EntityRelationshipCandidateTable)
-            .values(values)
-            .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
-        )
+        for batch in row_batches(EntityRelationshipCandidateTable, values):
+            await session.execute(
+                pg_insert(EntityRelationshipCandidateTable)
+                .values(batch)
+                .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
+            )
         await session.commit()
     logger.info(
         f"Email-domain suggestions: {len(domains)} domains mapped, {len(values)} senders offered, "

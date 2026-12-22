@@ -116,11 +116,19 @@ block's label menu relabels it with one of the OCR engine's block types (`{label
 text, section header, table …; its text stays as read). A block OCR left out of the file's text (no offsets: page
 headers and footers, a table read differently) has its own text corrected instead (`{text}`); the file's text is
 unchanged. Blocks are matched to the text across table pipes and rules, so most tables are corrected in place.
+Clicking a block shows its text with the names found in it highlighted; for an admin its box can be dragged or
+resized on the page right away and **Edit text** opens its text, and one **Save** stores both (a change to the
+file's text is reviewed first, like any correction).
 **Not text** removes a block OCR read where there is no text, box and text together
 (`DELETE /files/{id}/text/blocks/{index}`); removing the last of the text leaves the file with none (its
 search chunks deleted) and labels its content not `has_text` as the analyst. **Draw box** lets an admin drag around text OCR missed and
 type it (`POST /files/{id}/text/blocks` `{page, box, text}`): it joins the text after the last block
-above it on the page (top to bottom, then left to right). Both are saved as a reviewed text correction
+above it on the page (top to bottom, then left to right). It works on any image even when OCR found no text or hasn't run (the
+toggle shows on every image for admins): the first box becomes the file's text, on every copy of its bytes,
+stored as that page's OCR text and marked corrected (so an OCR run keeps it), `has_text` labelled, and the steps
+that read text queued. **Merge** joins blocks OCR read in pieces (a logo's
+words) into one box: pick the others on the page, then confirm (`POST /files/{id}/text/blocks/merge`
+`{indexes}`); only the layout changes, the text stays as it is. Not text and Draw box are saved as a reviewed text correction
 (`dryRun`, `rerun`, 409 while a step reading the text runs); saving redoes every step that already read the
 text (search at once, the rest on the next pipeline run). Any box or label change flags the text corrected, so
 an OCR re-run leaves it alone; a correction that fills a text that had none labels it `has_text`. On the dataset page the Translation row links

@@ -15,6 +15,8 @@ export interface Emblem {
   detectionConfidence: number | null;
   /** dHash of the emblem, 64 bits as hex */
   perceptualHash: string | null;
+  /** Set when an analyst separated it from a look-alike group. */
+  lookAlikeGroup: string | null;
   /** The words written in the mark, as printed (read by a vision model) */
   wordmark: string | null;
   /** The organization the model says the mark identifies: a machine suggestion */
@@ -36,12 +38,24 @@ export interface Emblem {
   documentCount: number;
   pendingMatchCount: number;
   dateCreated: string;
+  /** Last change, e.g. its box redrawn */
+  dateUpdated: string | null;
+}
+
+/** A box normalized to the upright image (cipher.schemas.identity.emblem.EmblemBox). */
+export interface EmblemBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface EmblemSearchParameters {
   datasets?: string[];
   status?: EmblemStatus;
   entityId?: string;
+  /** Only emblems in this image (sha256) */
+  imageId?: string;
   page: number;
   limit: number;
 }

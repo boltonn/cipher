@@ -44,6 +44,23 @@ def test_to_mention_widens_a_name_cut_at_the_comma_of_a_quoted_display_name():
     assert m.surface_text == "Wexley, Greg" == content[m.start_offset : m.end_offset]
 
 
+def test_to_mention_widens_a_quoted_display_name_only_to_its_side_of_a_spaced_dash():
+    """`"Wexley Greg - Hilltop Boys"<g@x.com>` names a person and a team: each span keeps its own side."""
+    content = '> Cc: "Wexley Greg - Hilltop Boys" <gwexley04@gmail.com>, "Downey-Wexley Zoe" <zoe@example.org>\n'
+
+    def tagged(surface: str, label: str):
+        start = content.index(surface)
+        span = EntitySpan(surface_text=surface, label=label, start_offset=start, end_offset=start + len(surface))
+        m = _to_mention(span, dataset_ids=["d"], extracted_id="x", content=content, extractor="g", model="g")
+        assert m is not None and m.surface_text == content[m.start_offset : m.end_offset]
+        return m.surface_text
+
+    assert tagged("Wexley", "person") == "Wexley Greg"
+    assert tagged("Hilltop Boys", "organization") == "Hilltop Boys"
+    assert tagged("Wexley Greg - Hilltop", "person") == "Wexley Greg - Hilltop Boys"
+    assert tagged("Downey", "person") == "Downey-Wexley Zoe"
+
+
 def test_to_mention_keeps_an_unquoted_comma_name_as_tagged():
     content = "Dear Wexley, thanks for the note"
     span = EntitySpan(surface_text="Wexley", label="person", start_offset=5, end_offset=11, score=0.9)
@@ -65,10 +82,10 @@ def test_to_mention_skips_selector_and_unknown_labels():
     )
     assert (
         _to_mention(
-            EntitySpan(surface_text="widget", label="product", start_offset=0, end_offset=6),
+            EntitySpan(surface_text="Tuesday", label="date", start_offset=0, end_offset=7),
             dataset_ids=["d"],
             extracted_id="x",
-            content="widget",
+            content="Tuesday",
             extractor="llm",
             model=None,
         )
@@ -257,3 +274,87 @@ def test_batched_mentions_fall_back_to_one_file_at_a_time():
         )
     )
     assert written == 1 and list(failed) == ["e2"] and processed == {"good-text"}
+
+
+def _tagged(content: str, surface: str, label: str = "person", nth: int = 0):
+    start = -1
+    for _ in range(nth + 1):
+        start = content.index(surface, start + 1)
+    span = EntitySpan(surface_text=surface, label=label, start_offset=start, end_offset=start + len(surface))
+    m = _to_mention(span, dataset_ids=["d"], extracted_id="x", content=content, extractor="g", model="g")
+    assert m is None or m.surface_text == content[m.start_offset : m.end_offset]
+    return m
+
+
+@pytest.mark.parametrize(
+    "surface",
+    ["Greg Wexley/HOU/ECT@ECT", "Greg Wexley", "Wexley/HOU/ECT@ECT", "Greg A Wexley/Corp/Seaview@Seaview"],
+)
+def test_a_lotus_notes_address_keeps_only_the_name(surface):
+    content = "To: Greg Wexley/HOU/ECT@ECT, Greg A Wexley/Corp/Seaview@Seaview, Zoe Downey\\CAL\\ECT\n"
+    m = _tagged(content, surface)
+    assert m is not None and m.surface_text in {"Greg Wexley", "Greg A Wexley"}
+
+
+def test_notes_routing_alone_is_no_entity():
+    content = "cc: Zoe Downey/Hilltop Media@Hilltop Media, Greg Wexley\\CAL\\ECT\n"
+    assert _tagged(content, "Media@Hilltop Media", "organization") is None
+    assert _tagged(content, "Greg Wexley\\CAL\\ECT").surface_text == "Greg Wexley"
+
+
+def test_slashed_first_names_are_not_a_notes_address():
+    content = "Greg/Zoe/Don: please advise.\n"
+    assert _tagged(content, "Greg/Zoe/Don").surface_text == "Greg/Zoe/Don"
+
+
+@pytest.mark.parametrize("surface", ["Wexley", "Greg A.", "Wexley, Greg A."])
+def test_a_last_first_entry_of_a_header_line_is_one_name(surface):
+    content = "From: Palmer, Don\nTo: Downey Jr., Zoe; Wexley, Greg A.; Hilltop, Ann (PR)\nSubject: hi\n"
+    m = _tagged(content, surface)
+    assert m is not None and m.surface_text == "Wexley, Greg A." and m.normalized_value == "greg a wexley"
+    assert _tagged(content, "Downey Jr").surface_text == "Downey Jr., Zoe"
+    assert _tagged(content, "Ann").surface_text == "Hilltop, Ann"
+    assert _tagged(content, "Don").surface_text == "Palmer, Don"
+
+
+def test_a_comma_list_without_semicolons_is_left_as_tagged():
+    content = "To: Wexley, Greg, Palmer, Don\n"
+    assert _tagged(content, "Greg").surface_text == "Greg"
+
+
+@pytest.mark.parametrize(
+    ("surface", "label", "kept"),
+    [("1400", "location", None), ("the", "organization", None), ("Houston-based", "location", "Houston")],
+)
+def test_junk_names_are_dropped_or_trimmed(surface, label, kept):
+    content = f"at {surface} today"
+    m = _tagged(content, surface, label)
+    assert (m.surface_text if m else None) == kept
+
+
+def test_a_full_name_before_a_title_is_not_widened():
+    content = "From: Greg Wexley, Executive Vice President\n"
+    assert _tagged(content, "Greg Wexley").surface_text == "Greg Wexley"
+
+
+@pytest.mark.parametrize("tail", ["\nPhone", " (phone", "\nFax:", "\nTel.", ", Mobile"])
+def test_address_drops_a_trailing_field_label(tail):
+    from cipher.orchestration.extract_entities import address_length
+
+    surface = f"4820 Walnut Street\nPittsburgh, PA 15213{tail}"
+    assert surface[: address_length(surface)] == "4820 Walnut Street\nPittsburgh, PA 15213"
+
+
+def test_to_mention_keeps_products_and_groups():
+    content = "Moved our backups to Google Cloud before the Chess Club meeting."
+    for surface, label, entity_type in [("Google Cloud", "product.name", "product"), ("Chess Club", "group.name", "group")]:
+        start = content.index(surface)
+        mention = _to_mention(
+            EntitySpan(surface_text=surface, label=label, start_offset=start, end_offset=start + len(surface)),
+            dataset_ids=["d"],
+            extracted_id="x",
+            content=content,
+            extractor="nerd",
+            model=None,
+        )
+        assert mention is not None and mention.entity_type == entity_type and mention.surface_text == surface

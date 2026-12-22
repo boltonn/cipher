@@ -77,3 +77,10 @@ def test_product_in_an_organization_tag_becomes_a_product():
 
 def test_product_cut_by_a_maker_tag_drops_the_row():
     assert product_spans("Order: <org>Razer</org> Blade 16") is None
+
+
+def test_notes_routing_is_never_labelled_and_the_name_before_it_is():
+    assert spans("To: Greg Wexley/HOU/ECT@ECT, <per>Wexley, Greg</per>/Corp/<org>FedEx</org>@ENRON") == [
+        ("Greg Wexley", "person.name"),
+        ("Wexley, Greg", "person.name"),
+    ]

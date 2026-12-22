@@ -17,7 +17,13 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { Check, ChevronDown, Minus, Plus, X, type LucideIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useState } from "react";
+
+/**
+ * True inside a filter pill's popover: a picker there shows its search and list in place (`EntityPicker`
+ * reads it), so the pill opens straight onto the search instead of onto a second field to click.
+ */
+export const InFilterPopover = createContext(false);
 
 /** A page's filter row: whole pills that wrap as units, never a label split from its control. */
 export function FilterBar({ children, className }: { children: ReactNode; className?: string }) {
@@ -99,7 +105,7 @@ export function FilterPill({
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger className={triggerClass}>{face}</PopoverTrigger>
           <PopoverContent align="start" className={cn("w-64 p-0", contentClassName)}>
-            {children}
+            <InFilterPopover value>{children}</InFilterPopover>
           </PopoverContent>
         </Popover>
       )}

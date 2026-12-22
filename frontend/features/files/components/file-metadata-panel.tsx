@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyableId } from "@/components/copyable-id";
 import { formatBytes } from "@/lib/utils";
 import { FileText as FileTextIcon, Lock } from "lucide-react";
 import type { FileBrowserItem } from "../types";
@@ -27,10 +28,11 @@ export function FileMetadataPanel({ file }: { file: FileBrowserItem }) {
           </p>
         )}
         <div className="space-y-1">
-          <p className="text-[11px] text-muted-foreground font-bold uppercase">SHA256 Hash</p>
-          <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-500/80 break-all bg-emerald-500/5 p-1.5 rounded border border-emerald-500/10 uppercase">
-            {file.sha256}
-          </p>
+          <CopyableId
+            id={file.sha256}
+            label="SHA256"
+            className="w-full rounded border border-emerald-500/10 bg-emerald-500/5 p-1.5 text-emerald-700 dark:text-emerald-500/80"
+          />
         </div>
         <div className="grid grid-cols-2 gap-4">
           <DataPoint label="Filetype" value={file.filetypeName ?? file.filetype} />

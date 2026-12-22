@@ -3,6 +3,7 @@
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CopyableId } from "@/components/copyable-id";
 import { DatePicker } from "@/components/date-picker";
+import { TimeInput } from "@/components/time-input";
 import { ProvenanceTagsInput } from "@/features/tags/components/provenance-tags-input";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EntityPicker } from "@/features/entities/components/entity-picker";
+import type { EntityType } from "@/features/entities/types";
 import { FileViewer } from "@/features/files/components/file-viewer";
 import {
   useAddParticipant,
@@ -29,7 +31,13 @@ import {
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { EVENT_STATUS_LABELS, EVENT_TYPE_META, categoryMeta } from "@/features/events/components/event-type-meta";
 import { buildDetails, detailFieldsFor, detailsToFormValues } from "@/features/events/lib/details";
-import { formatDateRange, formatEventStart } from "@/features/events/lib/format";
+import {
+  combineDateTime,
+  formatDateRange,
+  formatEventStart,
+  isDateOnly,
+  toDateTimeInputs,
+} from "@/features/events/lib/format";
 import {
   EVENT_STATUSES,
   EVENT_TYPES,
@@ -42,7 +50,6 @@ import {
   type PlaceRole,
 } from "@/features/events/types";
 import { cn, humanize } from "@/lib/utils";
-import { format } from "date-fns";
 import {
   BadgeCheck,
   CalendarClock,
@@ -51,14 +58,12 @@ import {
   Loader2,
   Lock,
   MapPin,
-  MapPinPlus,
   PanelRight,
   Pencil,
   Repeat,
   Sparkles,
   Trash2,
   Unlink,
-  UserRoundPlus,
   Users,
   Waypoints,
   X,
@@ -383,17 +388,6 @@ function extractorLabel(extractor: string | null): string {
 
 /* ------------------------------------------------------------------ edit form */
 
-const dateOf = (iso: string | null) => (iso ? iso : "");
-const timeOf = (iso: string | null) => (iso ? format(new Date(iso), "HH:mm") : "");
-
-function combine(dateIso: string, time: string, allDay: boolean): string | null {
-  if (!dateIso) return null;
-  const datePart = dateIso.slice(0, 10);
-  if (allDay || !time) return `${datePart}T00:00:00.000Z`;
-  const d = new Date(`${datePart}T${time}`);
-  return Number.isNaN(d.getTime()) ? `${datePart}T00:00:00.000Z` : d.toISOString();
-}
-
 function EventEditForm({
   event,
   onClose,
@@ -417,10 +411,12 @@ function EventEditForm({
   const [notes, setNotes] = useState(event.notes ?? "");
   const [timezone, setTimezone] = useState(event.timezone ?? "");
   const [isAllDay, setIsAllDay] = useState(event.isAllDay);
-  const [startDate, setStartDate] = useState(dateOf(event.dateStart));
-  const [startTime, setStartTime] = useState(timeOf(event.dateStart));
-  const [endDate, setEndDate] = useState(dateOf(event.dateEnd));
-  const [endTime, setEndTime] = useState(timeOf(event.dateEnd));
+  const start = toDateTimeInputs(event.dateStart, isDateOnly(event));
+  const end = toDateTimeInputs(event.dateEnd, isDateOnly(event));
+  const [startDate, setStartDate] = useState(start.date);
+  const [startTime, setStartTime] = useState(start.time);
+  const [endDate, setEndDate] = useState(end.date);
+  const [endTime, setEndTime] = useState(end.time);
   const [tags, setTags] = useState<string[]>(event.tags);
   const [detailValues, setDetailValues] = useState<Record<string, string>>(detailsToFormValues(event.details));
 
@@ -441,8 +437,8 @@ function EventEditForm({
       notes: notes.trim() || null,
       timezone: timezone.trim() || null,
       isAllDay,
-      dateStart: combine(startDate, startTime, isAllDay) ?? event.dateStart,
-      dateEnd: combine(endDate, endTime, isAllDay),
+      dateStart: combineDateTime(startDate, startTime, isAllDay) ?? event.dateStart,
+      dateEnd: combineDateTime(endDate, endTime, isAllDay),
       tags,
       details: buildDetails(eventType, detailValues) as EventUpdatePayload["details"],
     };
@@ -512,18 +508,18 @@ function EventEditForm({
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-5">
           <LabeledField label="Starts">
-            <DatePicker value={startDate || undefined} onChange={(d) => setStartDate(d ?? "")} />
+            <DatePicker value={startDate || undefined} onChange={(d) => setStartDate(d ?? "")} isCalendarDate />
             {!isAllDay && (
               <div className="mt-1">
-                <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                <TimeInput aria-label="Start time" value={startTime} onChange={setStartTime} />
               </div>
             )}
           </LabeledField>
           <LabeledField label="Ends">
-            <DatePicker value={endDate || undefined} onChange={(d) => setEndDate(d ?? "")} />
+            <DatePicker value={endDate || undefined} onChange={(d) => setEndDate(d ?? "")} isCalendarDate />
             {!isAllDay && (
               <div className="mt-1">
-                <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+                <TimeInput aria-label="End time" value={endTime} onChange={setEndTime} />
               </div>
             )}
           </LabeledField>
@@ -651,44 +647,6 @@ function LinkEditor({ event }: { event: EventWithLinks }) {
   const addPlace = useAddPlace(event.id);
   const removePlace = useRemovePlace(event.id);
 
-  const [pRole, setPRole] = useState<ParticipantRole>("attendee");
-  const [pEntityId, setPEntityId] = useState<string>();
-  const [pEntityName, setPEntityName] = useState<string>();
-  const [pName, setPName] = useState("");
-
-  const [plRole, setPlRole] = useState<PlaceRole>("venue");
-  const [plLocId, setPlLocId] = useState<string>();
-  const [plLocName, setPlLocName] = useState<string>();
-  const [plText, setPlText] = useState("");
-
-  const submitParticipant = () => {
-    if (!pEntityId && !pName.trim()) return;
-    addParticipant.mutate(
-      { entityId: pEntityId ?? null, rawName: pEntityId ? null : pName.trim(), role: pRole },
-      {
-        onSuccess: () => {
-          setPEntityId(undefined);
-          setPEntityName(undefined);
-          setPName("");
-        },
-      }
-    );
-  };
-
-  const submitPlace = () => {
-    if (!plLocId && !plText.trim()) return;
-    addPlace.mutate(
-      { locationId: plLocId ?? null, rawText: plLocId ? null : plText.trim(), role: plRole },
-      {
-        onSuccess: () => {
-          setPlLocId(undefined);
-          setPlLocName(undefined);
-          setPlText("");
-        },
-      }
-    );
-  };
-
   return (
     <div className="space-y-5">
       <div>
@@ -704,52 +662,18 @@ function LinkEditor({ event }: { event: EventWithLinks }) {
             </li>
           ))}
         </ul>
-        <div className="mt-2 flex items-center gap-2">
-          <Select value={pRole} onValueChange={(v) => setPRole(v as ParticipantRole)}>
-            <SelectTrigger className="h-8 w-28 bg-muted/40 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PARTICIPANT_ROLES.map((r) => (
-                <SelectItem key={r} value={r} className="text-xs">
-                  {roleLabel(r)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="flex-1">
-            <EntityPicker
-              value={pEntityId}
-              valueName={pEntityName}
-              entityTypes={["person", "organization"]}
-              datasetIds={event.datasetIds}
-              placeholder="Link a person / org…"
-              onSelect={(id, name) => {
-                setPEntityId(id);
-                setPEntityName(name);
-              }}
-            />
-          </div>
-        </div>
-        {!pEntityId && (
-          <div className="mt-1.5 flex items-center gap-2">
-            <Input
-              value={pName}
-              onChange={(e) => setPName(e.target.value)}
-              placeholder="…or a plain name"
-              className="h-8 bg-muted/40 text-xs"
-            />
-          </div>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          className="mt-2 h-7 gap-1 text-xs"
-          disabled={addParticipant.isPending || (!pEntityId && !pName.trim())}
-          onClick={submitParticipant}
-        >
-          <UserRoundPlus size={12} /> Add person
-        </Button>
+        <LinkAdder
+          roles={PARTICIPANT_ROLES}
+          defaultRole="attendee"
+          entityTypes={["person", "organization", "group"]}
+          datasetIds={event.datasetIds}
+          placeholder="Who took part…"
+          textPickLabel="Add as a name:"
+          isPending={addParticipant.isPending}
+          onAdd={({ role, entityId, text }, done) =>
+            addParticipant.mutate({ entityId, rawName: entityId ? null : text, role }, { onSuccess: done })
+          }
+        />
       </div>
 
       <div>
@@ -763,53 +687,82 @@ function LinkEditor({ event }: { event: EventWithLinks }) {
             </li>
           ))}
         </ul>
-        <div className="mt-2 flex items-center gap-2">
-          <Select value={plRole} onValueChange={(v) => setPlRole(v as PlaceRole)}>
-            <SelectTrigger className="h-8 w-28 bg-muted/40 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PLACE_ROLES.map((r) => (
-                <SelectItem key={r} value={r} className="text-xs">
-                  {roleLabel(r)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="flex-1">
-            <EntityPicker
-              value={plLocId}
-              valueName={plLocName}
-              entityTypes={["location"]}
-              datasetIds={event.datasetIds}
-              placeholder="Link a location…"
-              onSelect={(id, name) => {
-                setPlLocId(id);
-                setPlLocName(name);
-              }}
-            />
-          </div>
-        </div>
-        {!plLocId && (
-          <div className="mt-1.5 flex items-center gap-2">
-            <Input
-              value={plText}
-              onChange={(e) => setPlText(e.target.value)}
-              placeholder="…or plain text"
-              className="h-8 bg-muted/40 text-xs"
-            />
-          </div>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          className="mt-2 h-7 gap-1 text-xs"
-          disabled={addPlace.isPending || (!plLocId && !plText.trim())}
-          onClick={submitPlace}
-        >
-          <MapPinPlus size={12} /> Add place
-        </Button>
+        <LinkAdder
+          roles={PLACE_ROLES}
+          defaultRole="venue"
+          entityTypes={["location"]}
+          datasetIds={event.datasetIds}
+          placeholder="Where…"
+          textPickLabel="Add as a place:"
+          isPending={addPlace.isPending}
+          onAdd={({ role, entityId, text }, done) =>
+            addPlace.mutate({ locationId: entityId, rawText: entityId ? null : text, role }, { onSuccess: done })
+          }
+        />
       </div>
+    </div>
+  );
+}
+
+/**
+ * One row to attach a participant or place: role, then an entity picked from the graph or the typed text itself
+ * (offered as the picker's first choice), then Add. Every control is h-8.
+ */
+function LinkAdder<Role extends string>({
+  roles,
+  defaultRole,
+  entityTypes,
+  datasetIds,
+  placeholder,
+  textPickLabel,
+  isPending,
+  onAdd,
+}: {
+  roles: Role[];
+  defaultRole: Role;
+  entityTypes: EntityType[];
+  datasetIds: string[];
+  placeholder: string;
+  textPickLabel: string;
+  isPending: boolean;
+  onAdd: (link: { role: Role; entityId: string | null; text: string }, done: () => void) => void;
+}) {
+  const [role, setRole] = useState<Role>(defaultRole);
+  const [pick, setPick] = useState<{ entityId: string | null; name: string } | null>(null);
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+        <SelectTrigger className="h-8 w-28 shrink-0 bg-muted/40 text-xs data-[size=default]:h-8">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {roles.map((r) => (
+            <SelectItem key={r} value={r} className="text-xs">
+              {roleLabel(r)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <EntityPicker
+        className="h-8 min-w-0 flex-1"
+        value={pick?.entityId ?? undefined}
+        valueName={pick?.name}
+        entityTypes={entityTypes}
+        datasetIds={datasetIds}
+        placeholder={placeholder}
+        onSelect={(id, name) => setPick({ entityId: id, name: name ?? id })}
+        onSelectText={(text) => setPick({ entityId: null, name: text })}
+        textPickLabel={textPickLabel}
+      />
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-8 shrink-0 text-xs"
+        disabled={isPending || !pick}
+        onClick={() => pick && onAdd({ role, entityId: pick.entityId, text: pick.name }, () => setPick(null))}
+      >
+        Add
+      </Button>
     </div>
   );
 }

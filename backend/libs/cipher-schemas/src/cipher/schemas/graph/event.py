@@ -18,8 +18,8 @@ from pydantic import Field, computed_field
 
 from cipher.schemas._base.base import BaseModel, StrEnum
 from cipher.schemas._base.common import PageParams, PaginatedResponse
-from cipher.schemas.graph.event_participant import EventParticipant
-from cipher.schemas.graph.event_place import EventPlace
+from cipher.schemas.graph.event_participant import EventParticipant, EventParticipantCreate
+from cipher.schemas.graph.event_place import EventPlace, EventPlaceCreate
 from cipher.schemas.graph.ontology import EntityType
 
 # `file.tags` / `file.negative_tags` label: the file does / does not describe an event someone takes part in.
@@ -241,6 +241,13 @@ class EventUpdate(BaseModel):
     is_verified: bool | None = Field(default=None)
     tags: list[str] | None = Field(default=None, description="Free-form analyst tags")
     notes: str | None = Field(default=None, description="Analyst notes")
+
+
+class EventSuggestion(EventBase):
+    """An event a model read from a file, not stored: for an analyst to check, correct and save."""
+
+    participants: list[EventParticipantCreate] = Field(default_factory=list)
+    places: list[EventPlaceCreate] = Field(default_factory=list)
 
 
 class EventIdsRequest(BaseModel):

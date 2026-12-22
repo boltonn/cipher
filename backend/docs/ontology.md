@@ -13,6 +13,7 @@ Every entity is an `entity` row (the shared fields) plus, for most types, one de
 |---|---|---|---|
 | `person` | `person` (`date_of_birth`, `sex`; faces point at it) | `name`, `alias`, `date_of_birth`, `nationality` | phone, email, passport, national_id, iban, bank_card, social_handle, crypto_address |
 | `organization` | `country` (ISO alpha-2); parent = its one `sub_org_of` edge | `name`, `alias` | phone, email, iban, bank_card, social_handle, ip, domain |
+| `product` | — | `name` | — |
 | `location` | GeoJSON shape stored as PostGIS geometry -- point, route (LineString) or area (Polygon); optional: a street address has none -- `name`, `category`, `address`, `city`, `admin_area`, `country`, `source` | `name`, `address`, `coordinate` | — |
 | `selector` | `selector_type`, `selector_subtype`, `raw_value`, `normalized_value`, `region_hint`, `attributes` | `value` | — |
 | `group` | `kind`, `key`, `platform`, `description` | `name` | phone, email, social_handle |
@@ -40,7 +41,8 @@ Dell                            #company
 
 **Groups** (`GroupKind`, one Pydantic model each in `schemas/graph/group.py`): `email_group` (an
 alias, mailing list, distribution list or shared mailbox), `chat_group` (any messaging app; its
-`platform` says which), `club` (a rec sports team, cooking club, book group), `analyst_set`. Each model
+`platform` says which), `club` (any named group of people: a team, club, committee, band or league -- the
+name says which; a group labelled in text starts as one), `analyst_set`. Each model
 says what the kind needs and who can join (people, and for some kinds email addresses, phones or handles); members carry a role (`owner`,
 `admin`, `member`). A group may have addresses or handles of its own, or none. It is found in the data or
 saved by an analyst; it is not a
@@ -74,7 +76,7 @@ selector entity with the same type and value) when that link exists, with nothin
 | `national_id` | country-specific | `ru_inn`, `ru_snils`, `cn_ric`, `ir_code_melli`, `us_ssn` |
 | `imei` / `imsi` | digits (IMEI Luhn checked) | |
 | `mac_address` | colon hex | |
-| `social_handle` | `@name` lowercased | `telegram`, `whatsapp`, `signal`, `instagram`, `twitter`, `facebook`, `vk`, `odnoklassniki`, `tiktok`, `douyin`, `weibo`, `wechat`, `qq`, `eitaa`, `rubika`, `soroush`, `bale` |
+| `social_handle` | `@name` lowercased | `telegram`, `whatsapp`, `signal`, `instagram`, `twitter`, `facebook`, `vk`, `odnoklassniki`, `tiktok`, `douyin`, `weibo`, `wechat`, `qq`, `eitaa`, `rubika`, `soroush`, `bale`, `skype`, `linkedin`, `youtube`, `snapchat`, `discord`, `aim`, `icq`. A bare `@name` takes its platform from the word before it (`Twitter: @name`) |
 | `crypto_address` | as-is | `btc_address`, `eth_address`, `xmr_address`, `tron_address` |
 | `license_plate` | uppercased, spaces stripped | |
 | `domain` | registrable domain (`target.com`); an organization's website, never a name | |

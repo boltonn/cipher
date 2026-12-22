@@ -87,9 +87,13 @@ export function EntityNamesPanel({ entity }: { entity: Entity }) {
             ) : (
               <span />
             )}
-            <span className="text-right text-[11px] tabular-nums text-muted-foreground">
+            <Link
+              href={mentionSearchHref(name.normalizedValue, soleDatasetId(entity.datasetIds))}
+              className="text-right text-[11px] tabular-nums text-muted-foreground hover:text-primary hover:underline"
+              title={`Open the files with "${name.surface}" (body text and email headers) in Search › Text`}
+            >
               {name.mentionCount.toLocaleString()} mention{name.mentionCount === 1 ? "" : "s"}
-            </span>
+            </Link>
             <Button
               size="sm"
               variant="ghost"

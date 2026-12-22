@@ -124,6 +124,8 @@ export function EntityGraphCanvas({ built, compact, className }: EntityGraphCanv
       }),
       enableEdgeEvents: true,
       zIndex: true,
+      // labels draw to the right of their node; sigma's default 30px left the outermost names cut off
+      stagePadding: 80,
       minCameraRatio: 0.08,
       maxCameraRatio: 10,
       nodeReducer: (node, attrs) => {

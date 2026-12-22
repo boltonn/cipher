@@ -695,16 +695,15 @@ async def mark_entity_ambiguous(entity_id: str, user: CurrentUserDep, datastore:
     return {"names": keys}
 
 
-@router.post("/{entity_id}/merge", summary="Merge auto-created entities into this one")
+@router.post("/{entity_id}/merge", summary="Merge entities into this one")
 async def merge_into_entity(
     entity_id: str, body: EntityMergeRequest, datastore: EntityDatastoreDep, relations: MentionRelationshipDatastoreDep
 ) -> dict:
-    """Fold each auto-created source into the path entity: mentions, edges and reviews move, its names become aliases.
+    """Fold each source into the path entity: mentions, edges, faces and reviews move, its names become aliases.
 
-    A person whose date of birth or sex differs answers 409 `mergeConflict`; resend with `choices`.
-
-    Sources must be auto-created (provisional) and share the target's type -- a verified
-    entity is never deleted by a merge from this endpoint.
+    Sources share the target's type; a verified source may be merged too (an analyst picked it), and the
+    target stays verified if either was. A person whose date of birth or sex differs answers 409
+    `mergeConflict`; resend with `choices`.
     """
     target = await datastore.get_entity(entity_id)
     if target is None:
@@ -714,10 +713,8 @@ async def merge_into_entity(
         source = await datastore.get_entity(source_id)
         if source is None:
             raise EntityNotFoundError("Entity", source_id)
-        if not source.is_provisional or source.entity_type != target.entity_type:
-            raise HTTPException(
-                status_code=422, detail=f"{source.display_name} must be an auto-created {target.entity_type}"
-            )
+        if source.entity_type != target.entity_type:
+            raise HTTPException(status_code=422, detail=f"{source.display_name} must be a {target.entity_type}")
     choices = merge_choices(body.choices)
     for source_id in source_ids:
         await datastore.merge_entities(canonical_id=entity_id, provisional_id=source_id, choices=choices)

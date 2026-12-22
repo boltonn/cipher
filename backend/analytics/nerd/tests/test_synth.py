@@ -153,3 +153,24 @@ def test_chunks_and_translations_share_their_source_texts_split() -> None:
     assert {split_of(f"{i}:0") for i in source_ids} == {"train", "val"}
     for i in source_ids:
         assert split_of(f"{i}:0") == split_of(f"{i}:7") == split_of(f"{i}:rus:0") == split_of(f"{i}:zho:3")
+
+
+def test_names_are_cut_at_notes_routing_and_split_at_column_gaps():
+    text = "To: Greg Wexley/HOU/ECT@ECT, Zoe Wexley@ENRON\nWEXLEY, GREG      ZOE WEXLEY"
+
+    def span(value: str, label: str) -> Span:
+        start = text.index(value)
+        return Span(start, start + len(value), label)
+
+    spans = [
+        span("Greg Wexley/HOU/ECT@ECT", PERSON),
+        span("Zoe Wexley@ENRON", PERSON),
+        span("WEXLEY, GREG      ZOE WEXLEY", PERSON),
+        span("/HOU/ECT", ORG),
+    ]
+    assert [text[s.start : s.end] for s in clean_spans(text, spans)] == [
+        "Greg Wexley",
+        "Zoe Wexley",
+        "WEXLEY, GREG",
+        "ZOE WEXLEY",
+    ]

@@ -165,11 +165,14 @@ export function EntityMentionText({
     return buildSegments(shown, offsets, from, to);
   }, [fileText, mentionsPage, entityIds, mentionValues, offsets, from, rangeEnd]);
 
+  // Scroll to a focus once: re-scrolling when an edit refetches the mentions would yank the analyst away.
+  const scrolledTo = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (focus != null && focusRef.current) {
-      focusRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  }, [focus, segments]);
+    const key = `${fileId}:${focus}`;
+    if (focus == null || !focusRef.current || scrolledTo.current === key) return;
+    scrolledTo.current = key;
+    focusRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [fileId, focus, segments]);
 
   if (textPending || mentionsPending) {
     return (

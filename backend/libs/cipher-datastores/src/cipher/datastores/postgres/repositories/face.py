@@ -227,6 +227,20 @@ class PostgresFaceRepository(FaceRepository):
         result = await self.session.execute(stmt)
         return [self._to_face_public(*row) for row in result.all()]
 
+    async def avatar_face_ids(self, person_ids: list[str]) -> dict[str, str]:
+        """`{person id: face id}`: each person's avatar -- the primary reference face, else their best reference face."""
+        if not person_ids:
+            return {}
+        rows = await self.session.execute(
+            text(
+                "SELECT DISTINCT ON (person_id) person_id, id FROM face "
+                "WHERE person_id = ANY(:ids) AND is_representative "
+                "ORDER BY person_id, is_primary DESC, quality_score DESC NULLS LAST, id"
+            ),
+            {"ids": person_ids},
+        )
+        return {person_id: face_id for person_id, face_id in rows.tuples()}
+
     async def set_representative(self, face_id: str, data: FaceRepresentativeUpdate) -> Face | None:
         """Mark or unmark a face as representative (or primary) for its person.
 

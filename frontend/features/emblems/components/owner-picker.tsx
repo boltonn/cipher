@@ -1,78 +1,96 @@
 "use client";
 
-import { Autocomplete, AutocompleteContent, AutocompleteInput, AutocompleteItem } from "@/components/ui/autocomplete";
-import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { EntityPicker, type PinnedEntity } from "@/features/entities/components/entity-picker";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
+import type { EntityType } from "@/features/entities/types";
 import { ownerLabel } from "@/features/emblems/components/emblem-assigned";
-import type { EntityListItem, EntityType } from "@/features/entities/types";
-import { useDebounce } from "@/hooks/use-debounce";
-import { cn } from "@/lib/utils";
-import { useState } from "react";
+import { InFilterPopover } from "@/components/filter-group";
+import { use, useState } from "react";
 
-type OwnerType = Extract<EntityType, "organization" | "group">;
+/** An owner offered before any search (proposed for the same mark, in the proposed owner's chart). */
+export interface PossibleOwner {
+  id: string;
+  displayName: string | null;
+  entityType: string;
+  reason: string;
+}
 
-/** Type-ahead over the entities an emblem can belong to: organizations and (club) groups, most-mentioned first. */
+/** Names closest to the emblem's read text, pinned under the possible owners. */
+const CLOSEST_LIMIT = 5;
+
+/**
+ * Dropdown over the entities an emblem can belong to (organizations and groups), with their emblems: the
+ * likeliest owners pinned first (`possible`, then the names closest to `initialQuery`), then a free-text search.
+ */
 export function OwnerPicker({
   datasetIds,
   onSelect,
   placeholder = "Assign to…",
   initialQuery = "",
+  possible = [],
+  excludeIds = [],
   disabled = false,
   className,
 }: {
   datasetIds: string[];
-  /** Search to start from, e.g. the name read in the emblem (remount with a `key` to change it). */
-  initialQuery?: string;
   onSelect: (entityId: string, displayName: string) => void;
   placeholder?: string;
+  /** The name read in the emblem: organizations named most like it are pinned (the search box stays empty). */
+  initialQuery?: string;
+  /** Pinned first, under "Suggested". */
+  possible?: PossibleOwner[];
+  /** Left out everywhere (e.g. the owner already proposed, under "Different owner"). */
+  excludeIds?: string[];
   disabled?: boolean;
   className?: string;
 }) {
-  const [query, setQuery] = useState(initialQuery);
-  const [isOpen, setOpen] = useState(false);
-  const debouncedQuery = useDebounce(query.trim(), 250);
-  const params = (entityType: OwnerType) => ({
-    query: debouncedQuery || undefined,
-    entityType,
-    datasetIds: datasetIds.length ? datasetIds : undefined,
-    sortBy: "mentionCount" as const,
-    sortOrder: "desc" as const,
-    limit: 10,
-    page: 1,
-  });
-  const lists = [useEntityList(params("organization"), isOpen), useEntityList(params("group"), isOpen)];
-  const owners: EntityListItem[] = lists
-    .flatMap((list) => list.data?.data ?? [])
-    .sort((a, b) => b.mentionCount - a.mentionCount);
+  const [isOpenState, setOpen] = useState(false);
+  const isInline = use(InFilterPopover);
+  const isOpen = isOpenState || isInline;
+  const [isTyping, setTyping] = useState(false);
+  const readName = initialQuery.trim();
+  const closest = useEntityList(
+    {
+      query: readName || undefined,
+      entityType: "organization",
+      datasetIds: datasetIds.length ? datasetIds : undefined,
+      sortBy: "relevance",
+      sortOrder: "desc",
+      limit: CLOSEST_LIMIT,
+      page: 1,
+    },
+    isOpen && !!readName
+  );
+  const pinned: PinnedEntity[] = [
+    ...possible.map((owner) => ({
+      id: owner.id,
+      displayName: ownerLabel(owner.displayName),
+      entityType: owner.entityType as EntityType,
+    })),
+    // names like the read text help until a search is typed; then the typed results lead
+    ...(isTyping ? [] : (closest.data?.data ?? [])).map((owner) => ({
+      id: owner.id,
+      displayName: ownerLabel(owner.displayName),
+      entityType: owner.entityType,
+      isProvisional: owner.isProvisional,
+    })),
+  ].filter(
+    (owner, index, all) => !excludeIds.includes(owner.id) && all.findIndex((other) => other.id === owner.id) === index
+  );
 
   return (
-    <Autocomplete className={className} onOpenChange={setOpen} disabled={disabled}>
-      <AutocompleteInput value={query} onValueChange={setQuery} placeholder={placeholder} className="h-8 text-xs" />
-      <AutocompleteContent
-        isLoading={lists.some((list) => list.isFetching)}
-        emptyMessage={debouncedQuery ? "No organization or group by that name" : "Type to search"}
-      >
-        {owners.map((owner) => {
-          const meta = ENTITY_TYPE_META[owner.entityType];
-          return (
-            <AutocompleteItem
-              key={owner.id}
-              value={owner.id}
-              onSelect={() => {
-                onSelect(owner.id, ownerLabel(owner.displayName));
-                setQuery("");
-              }}
-              className="gap-2 text-xs"
-            >
-              <meta.Icon size={12} aria-label={meta.label} className={cn("shrink-0", meta.textClass)} />
-              <span className="flex-1 truncate">{ownerLabel(owner.displayName)}</span>
-              <span className="text-[11px] tabular-nums text-muted-foreground" title="Mentions in the data">
-                {owner.mentionCount.toLocaleString()}
-              </span>
-            </AutocompleteItem>
-          );
-        })}
-      </AutocompleteContent>
-    </Autocomplete>
+    <EntityPicker
+      entityTypes={["organization", "group"]}
+      datasetIds={datasetIds.length ? datasetIds : undefined}
+      pinned={pinned}
+      excludeIds={excludeIds}
+      placeholder={placeholder}
+      disabled={disabled}
+      onOpenChange={setOpen}
+      onQueryChange={(query) => setTyping(!!query.trim())}
+      onSelect={(entityId, displayName) => onSelect(entityId, ownerLabel(displayName))}
+      align="end"
+      className={isInline ? className : className ? `h-8 ${className}` : "h-8"}
+    />
   );
 }

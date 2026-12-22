@@ -133,13 +133,14 @@ DECLARE
     gone record;
 BEGIN
     -- A name group has no row of its own: mark one remaining unresolved mention of each group changed.
+    -- `= ANY`, not `@>`: the GIN index on dataset_ids matches every unresolved mention of a large dataset.
     FOR gone IN
         SELECT DISTINCT d AS dataset_id, normalized_value FROM cipher_old, unnest(dataset_ids) d
         WHERE entity_id IS NULL AND normalized_value IS NOT NULL
     LOOP
         UPDATE mention SET date_updated = clock_timestamp() WHERE ctid = (
             SELECT ctid FROM mention
-            WHERE dataset_ids @> ARRAY[gone.dataset_id] AND normalized_value = gone.normalized_value AND entity_id IS NULL
+            WHERE gone.dataset_id = ANY(dataset_ids) AND normalized_value = gone.normalized_value AND entity_id IS NULL
             LIMIT 1 FOR UPDATE SKIP LOCKED
         );
     END LOOP;

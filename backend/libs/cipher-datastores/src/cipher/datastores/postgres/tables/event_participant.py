@@ -9,7 +9,7 @@ from cipher.schemas.graph.event_participant import EventParticipantRole, RsvpSta
 
 
 class EventParticipantTable(Base):
-    """A person/organisation attached to an event; `entity_id` is null until resolved."""
+    """A person, organization or group attached to an event; `entity_id` is null until resolved."""
 
     __tablename__ = "event_participant"
 

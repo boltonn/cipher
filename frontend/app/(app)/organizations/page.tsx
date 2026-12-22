@@ -29,6 +29,8 @@ import {
 } from "@/features/organizations/components/organization-filters";
 import { MakeSubUnitsDialog } from "@/features/organizations/components/make-sub-units-dialog";
 import { OrganizationsTable } from "@/features/organizations/components/organizations-table";
+import { EmblemAvatar } from "@/features/emblems/components/entity-avatar";
+import { useEmblemAvatars } from "@/features/emblems/hooks/use-emblems";
 import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { useGridSelection } from "@/hooks/use-grid-selection";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
@@ -59,6 +61,7 @@ const DEFAULT_PARAMS: OrganizationsParameters = {
 };
 
 const SORTS: { value: EntitySortKey; label: string }[] = [
+  { value: "relevance", label: "Best match" },
   { value: "mentionCount", label: "Most mentioned" },
   { value: "evidence", label: "Most evidence" },
   { value: "displayName", label: "Name" },
@@ -84,6 +87,7 @@ export default function OrganizationsPage() {
   const organizations = data?.data ?? [];
   const total = data?.total ?? 0;
   const organizationIds = organizations.map((org) => org.id);
+  const { data: avatars } = useEmblemAvatars(view === "grid" ? organizationIds : []);
   // selection is page-scoped: any change to the result set clears it
   const selection = useGridSelection();
   const [isSubUnitsOpen, setSubUnitsOpen] = useState(false);
@@ -107,8 +111,8 @@ export default function OrganizationsPage() {
     setParams((prev) => ({
       ...DEFAULT_PARAMS,
       isTopLevel: prev.isTopLevel,
-      sortBy: prev.sortBy,
-      sortOrder: prev.sortOrder,
+      sortBy: prev.sortBy === "relevance" ? "mentionCount" : prev.sortBy,
+      sortOrder: prev.sortBy === "relevance" ? "desc" : prev.sortOrder,
     }));
   };
   const changeSort = (sortBy: EntitySortKey) =>
@@ -165,7 +169,7 @@ export default function OrganizationsPage() {
                       update({ sortBy, sortOrder: defaultOrder(sortBy) });
                     }}
                   >
-                    {SORTS.map(({ value, label }) => (
+                    {SORTS.filter(({ value }) => value !== "relevance" || params.query).map(({ value, label }) => (
                       <DropdownMenuRadioItem key={value} value={value} className="text-xs">
                         {label}
                       </DropdownMenuRadioItem>
@@ -208,11 +212,18 @@ export default function OrganizationsPage() {
               ariaLabel="Search organizations"
               placeholder="Search by name..."
               value={params.query ?? ""}
-              onSearch={(query) => update({ query: query || undefined })}
+              // a name search ranks the exact name first (then prefix, contains); clearing it goes back to most mentioned
+              onSearch={(query) =>
+                update({
+                  query: query || undefined,
+                  ...(query && params.sortBy === "mentionCount" ? { sortBy: "relevance", sortOrder: "desc" } : {}),
+                  ...(!query && params.sortBy === "relevance" ? { sortBy: "mentionCount", sortOrder: "desc" } : {}),
+                })
+              }
             />
             <label
               className="flex shrink-0 items-center gap-2 pr-1 text-xs text-muted-foreground"
-              title="Hide units that belong to another organization in these datasets; open an organization to see its chart"
+              title="Hide sub-organizations of another organization in these datasets; open an organization to see its chart"
             >
               <ListTree size={14} className="text-primary" />
               Top level only
@@ -299,23 +310,33 @@ export default function OrganizationsPage() {
                     >
                       <Check size={11} strokeWidth={3} />
                     </button>
-                    <span className="flex items-center gap-1.5 text-sm font-medium text-foreground group-hover:text-primary">
-                      <Building2 size={14} className="shrink-0 text-muted-foreground" />
-                      <span className="truncate">{entityLabel(org.displayName)}</span>
-                      {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
-                    </span>
-                    <span className="mt-1 block text-xs tabular-nums text-muted-foreground">
-                      {org.mentionCount.toLocaleString()} mentions · {org.relationshipCount.toLocaleString()}{" "}
-                      relationships
-                      {org.subUnitCount > 0 && (
-                        <>
-                          {" · "}
-                          <span className="text-foreground">
-                            {org.subUnitCount.toLocaleString()}{" "}
-                            {org.subUnitCount === 1 ? "sub-organization" : "sub-organizations"}
-                          </span>
-                        </>
-                      )}
+                    <span className="flex items-center gap-3">
+                      <span className="flex h-9 w-12 shrink-0 items-center justify-center">
+                        <EmblemAvatar
+                          emblemId={avatars?.[org.id]}
+                          fallback={<Building2 size={16} className="text-muted-foreground" />}
+                          className="h-9 w-12"
+                        />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5 text-sm font-medium text-foreground group-hover:text-primary">
+                          <span className="truncate">{entityLabel(org.displayName)}</span>
+                          {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
+                        </span>
+                        <span className="mt-1 block truncate text-xs tabular-nums text-muted-foreground">
+                          {org.mentionCount.toLocaleString()} mention{org.mentionCount === 1 ? "" : "s"} ·{" "}
+                          {org.relationshipCount.toLocaleString()} relationship{org.relationshipCount === 1 ? "" : "s"}
+                          {org.subUnitCount > 0 && (
+                            <>
+                              {" · "}
+                              <span className="text-foreground">
+                                {org.subUnitCount.toLocaleString()}{" "}
+                                {org.subUnitCount === 1 ? "sub-organization" : "sub-organizations"}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                      </span>
                     </span>
                   </Link>
                 );

@@ -1,7 +1,6 @@
 "use client";
 
 import { emblemsService } from "@/features/emblems/api";
-import { useEmblemAvatars } from "@/features/emblems/hooks/use-emblems";
 import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
 
@@ -28,17 +27,3 @@ export function EmblemAvatar({
 
 /** Entity types that can own an emblem (organizations, and club groups). */
 export const canHaveEmblem = (entityType: string) => entityType === "organization" || entityType === "group";
-
-/** One entity's avatar emblem, else its icon. For lists, call `useEmblemAvatars` once and pass `emblemId`. */
-export function EntityAvatar({
-  entityId,
-  fallback,
-  className,
-}: {
-  entityId: string;
-  fallback: ReactNode;
-  className?: string;
-}) {
-  const { data } = useEmblemAvatars([entityId]);
-  return <EmblemAvatar emblemId={data?.[entityId]} fallback={fallback} className={className} />;
-}

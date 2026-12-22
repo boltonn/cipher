@@ -5,18 +5,28 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CountrySelect } from "@/features/locations/components/country-select";
+import { SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { TagFilterCombobox } from "@/features/tags/components/tag-filter-combobox";
-import { SELECTOR_TYPES, type EntityType, type SelectorSubtype, type SelectorType } from "@/features/entities/types";
-import { CalendarRange, RotateCcw, X } from "lucide-react";
+import {
+  SELECTOR_SUBTYPE_LABELS,
+  SELECTOR_TYPE_LABELS,
+  SELECTOR_TYPES,
+  selectorSubtypesOf,
+  type EntityType,
+  type SelectorSubtype,
+  type SelectorType,
+} from "@/features/entities/types";
+import { CalendarRange, Fingerprint, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
-import { humanize } from "@/lib/utils";
 
 export interface EntityFilters {
   entityType?: EntityType;
   selectorType?: SelectorType;
-  /** set via a deep link from the dataset breakdown; no dropdown for it yet */
+  /** platform / network within the selector kind (Instagram, Bitcoin) */
   selectorSubtype?: SelectorSubtype;
   country?: string;
+  /** true = a country is known, false = none is (a phone written without its country code) */
+  hasCountry?: boolean;
   tags?: string[];
   negativeTags?: string[];
   dobFrom?: string;
@@ -33,6 +43,7 @@ function hasTypeScopedFilter(f: EntityFilters) {
     !!f.selectorType ||
     !!f.selectorSubtype ||
     !!f.country ||
+    f.hasCountry !== undefined ||
     !!f.tags?.length ||
     !!f.negativeTags?.length ||
     !!f.dobFrom ||
@@ -106,23 +117,82 @@ export function EntitySearchFilters({ value, onChange, queryActive, onClear }: E
         <Field label="Selector kind" className="w-44">
           <Select
             value={value.selectorType ?? ALL}
-            onValueChange={(v) => set({ selectorType: v === ALL ? undefined : (v as SelectorType) })}
+            onValueChange={(v) =>
+              set({ selectorType: v === ALL ? undefined : (v as SelectorType), selectorSubtype: undefined })
+            }
           >
             <SelectTrigger className="h-9 w-full bg-muted/40 text-xs">
               <SelectValue placeholder="Any kind" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL} className="text-xs">
+                <Fingerprint className="text-muted-foreground" />
                 Any kind
               </SelectItem>
-              {SELECTOR_TYPES.map((k) => (
-                <SelectItem key={k} value={k} className="text-xs capitalize">
-                  {humanize(k)}
+              {SELECTOR_TYPES.map((k) => {
+                const KindIcon = SELECTOR_TYPE_META[k].Icon;
+                return (
+                  <SelectItem key={k} value={k} className="text-xs">
+                    <KindIcon className="text-muted-foreground" />
+                    {SELECTOR_TYPE_LABELS[k]}
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+
+      {type === "selector" && value.selectorType && selectorSubtypesOf(value.selectorType).length > 0 && (
+        <Field label="Platform" className="w-44">
+          <Select
+            value={value.selectorSubtype ?? ALL}
+            onValueChange={(v) => set({ selectorSubtype: v === ALL ? undefined : (v as SelectorSubtype) })}
+          >
+            <SelectTrigger className="h-9 w-full bg-muted/40 text-xs">
+              <SelectValue placeholder="Any platform" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL} className="text-xs">
+                Any platform
+              </SelectItem>
+              {selectorSubtypesOf(value.selectorType).map((s) => (
+                <SelectItem key={s} value={s} className="text-xs">
+                  {SELECTOR_SUBTYPE_LABELS[s]}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </Field>
+      )}
+
+      {type === "selector" && (
+        <>
+          <Field label="Country" className="w-52">
+            <CountrySelect value={value.country} onChange={(country) => set({ country })} />
+          </Field>
+          <Field label={value.selectorType === "phone" ? "Country code" : "Country known"} className="w-44">
+            <Select
+              value={value.hasCountry === undefined ? ALL : value.hasCountry ? "yes" : "no"}
+              onValueChange={(v) => set({ hasCountry: v === ALL ? undefined : v === "yes" })}
+            >
+              <SelectTrigger className="h-9 w-full bg-muted/40 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL} className="text-xs">
+                  Any
+                </SelectItem>
+                <SelectItem value="yes" className="text-xs">
+                  {value.selectorType === "phone" ? "Has country code" : "Country known"}
+                </SelectItem>
+                <SelectItem value="no" className="text-xs">
+                  {value.selectorType === "phone" ? "No country code" : "No country"}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+        </>
       )}
 
       {showClear && (

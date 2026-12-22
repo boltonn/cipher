@@ -138,6 +138,9 @@ class Entity(EntityBase):
     selector_subtype: SelectorSubtype | None = Field(
         default=None, description="Specific provider/network; only set for entity_type=selector"
     )
+    region_hint: str | None = Field(
+        default=None, description="Selector's country (ISO alpha-2), set only when the value states it (`+44 …`)"
+    )
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
@@ -181,7 +184,12 @@ class EntitySearchParameters(PageParams):
         default=None,
         description="Only entities with a mention in a file carrying none of these source tags (e.g. `promotions`)",
     )
-    country: str | None = Field(default=None, description="Detail-row country (organization or location)")
+    country: str | None = Field(
+        default=None, description="Country: an organization's or location's detail row, or a selector's region_hint"
+    )
+    has_country: bool | None = Field(
+        default=None, description="True = a country is known (as for `country`), False = none is"
+    )
     is_top_level: bool | None = Field(
         default=None,
         description="Organizations: True = no parent unit within `dataset_ids`, False = only units of another",

@@ -1,5 +1,6 @@
 """End-to-end pipeline checks for extract_selectors."""
 
+import pytest
 from pyselectors import extract_selectors
 
 from cipher.schemas.graph.ontology import SelectorSubtype, SelectorType
@@ -387,3 +388,83 @@ def test_phone_label_kind():
     assert not is_phone_label("Order 12, total ")
     assert not is_phone_label("I am home now, ref ")
     assert phone_label_kind("I am home now, call ") is None
+
+
+def _found(text: str) -> list[tuple[str, str]]:
+    return [(span.selector_type.value, span.raw_value) for span in extract_selectors(text)]
+
+
+@pytest.mark.parametrize(
+    ("text", "phone"),
+    [
+        ("Houston, TX  77005  (713) 555-0142 (work)", "(713) 555-0142"),
+        ("I can be reached at (801)555-0143 or by email", "(801)555-0143"),
+        ("PH: 713-555-0144", "713-555-0144"),
+        ("Pager 713-555-0145", "713-555-0145"),
+    ],
+)
+def test_national_phones_with_a_cue_or_an_area_code_in_parentheses(text, phone):
+    assert ("phone", phone) in _found(text)
+
+
+def test_a_national_phone_without_a_cue_stays_unchecked_digits():
+    assert _found("see 713-555-0146 below") == []
+
+
+def test_a_title_case_common_tld_is_an_email():
+    assert _found("Mail Wexley@Seaview.Com; zoe@hilltop.Net") == [
+        ("email", "Wexley@Seaview.Com"),
+        ("email", "zoe@hilltop.Net"),
+    ]
+
+
+def test_cue_only_values_inside_links_and_tags_are_markup():
+    assert not [t for t, _ in _found("http://mail.example.com/open?subscriberID=310150123456789&x=1") if t == "imsi"]
+    assert _found('<span class="4111111111111111"> card</span>') == []
+
+
+def test_a_notes_routing_after_an_address_is_not_a_handle():
+    assert _found("<gwexley04@example.com>@HILLTOP Sent") == [("email", "gwexley04@example.com")]
+
+
+@pytest.mark.parametrize(
+    ("text", "platform", "value"),
+    [
+        ("Skype: greg.wexley", "skype", "greg.wexley"),
+        ("call me on skype:gwexley04?call", "skype", "gwexley04"),
+        ("AIM: gwexley04", "aim", "gwexley04"),
+        ("ICQ# 123456789", "icq", "123456789"),
+        ("discord: zoe_h#1234", "discord", "zoe_h#1234"),
+        ("see linkedin.com/in/greg-wexley-0a1", "linkedin", "greg-wexley-0a1"),
+        ("https://www.youtube.com/@hilltopboys", "youtube", "hilltopboys"),
+        ("Twitter: @gwexley", "twitter", "gwexley"),
+        ("follow me IG @zoe_hilltop", "instagram", "zoe_hilltop"),
+    ],
+)
+def test_handles_carry_their_platform(text, platform, value):
+    spans = [s for s in extract_selectors(text) if s.selector_type is SelectorType.SOCIAL_HANDLE]
+    assert [(s.selector_subtype.value if s.selector_subtype else None, s.normalized_value) for s in spans] == [
+        (platform, value)
+    ]
+
+
+@pytest.mark.parametrize("text", ["Skype tomorrow at noon", "Bcc Aim for the stars", "the discord between them"])
+def test_a_platform_word_in_a_sentence_is_no_handle(text):
+    assert extract_selectors(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "value"),
+    [
+        ("or by phone on 0033 1 23 45 67 89 (cost of a call)", "0033 1 23 45 67 89", "+33123456789"),
+        ("or by phone at + 33 (0)1 23 45 67 89.", "+ 33 (0)1 23 45 67 89", "+33123456789"),
+        ("you may contact us at 1-(201)-(555)-0142.", "1-(201)-(555)-0142", "+12015550142"),
+        ("please call 1-800-555-TOYS (8697) today", "1-800-555-TOYS", "+18005558697"),
+        ("please call us at 1-844-555-FUBO(3826).", "1-844-555-FUBO", "+18445553826"),
+        ("Customer Service at 1-800-555-\n0142 and have", "1-800-555-\n0142", "+18005550142"),
+    ],
+)
+def test_a_written_country_code_is_never_lost(text, span, value):
+    """`00` / `+ 33 (0)` prefixes, a bracketed `1-(…)-(…)`, vanity letters and a hyphen line wrap keep the whole number."""
+    (phone,) = [s for s in extract_selectors(text) if s.selector_type is SelectorType.PHONE]
+    assert (text[phone.start_offset : phone.end_offset], phone.normalized_value) == (span, value)

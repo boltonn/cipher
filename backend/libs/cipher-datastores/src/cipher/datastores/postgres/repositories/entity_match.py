@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.entity_match import EntityMatchRepository
 from cipher.datastores.postgres.repositories._merge import fold_entity
+from cipher.datastores.postgres.repositories.emptied_entities import drop_emptied_entities
 from cipher.datastores.postgres.repositories.mention_relationship import PostgresMentionRelationshipRepository
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.mention import MentionTable
-from cipher.datastores.postgres.utils import affected_rows, engine_of
+from cipher.datastores.postgres.utils import affected_rows, engine_of, row_batches
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.entity_match import (
     DecisionSource,
@@ -26,7 +27,11 @@ from cipher.schemas.graph.entity_match import (
     PaginatedEntityMatchesResponse,
     PaginatedEntityMatchGroupsResponse,
 )
+from cipher.schemas.graph.ontology import EntityType
 from cipher.schemas.ingestion.enrichment import MergeRuleCount
+
+# the types a recognized name mention can take
+_NAME_TYPES = frozenset({EntityType.PERSON, EntityType.ORGANIZATION, EntityType.LOCATION})
 
 
 class PostgresEntityMatchRepository(EntityMatchRepository):
@@ -65,12 +70,12 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         """Bulk-propose candidate resolutions, ignoring any already proposed."""
         if not matches:
             return 0
-        stmt = (
-            pg_insert(EntityMatchTable)
-            .values([m.model_dump(by_alias=False) for m in matches])
-            .on_conflict_do_nothing(constraint="uq_entity_match_mention_entity")
-        )
-        await self.session.execute(stmt)
+        for batch in row_batches(EntityMatchTable, [m.model_dump(by_alias=False) for m in matches]):
+            await self.session.execute(
+                pg_insert(EntityMatchTable)
+                .values(batch)
+                .on_conflict_do_nothing(constraint="uq_entity_match_mention_entity")
+            )
         await self.session.commit()
         return len(matches)
 
@@ -635,6 +640,10 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
                 .values(**sibling_stamp)
             )
         elif row.normalized_value:
+            # the name is this entity, so each mention is its type too, however the recognizer tagged it
+            entity_type = await self.session.scalar(
+                select(EntityTable.entity_type).where(EntityTable.id == row.entity_id)
+            )
             await self.session.execute(
                 update(MentionTable)
                 .where(
@@ -643,7 +652,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
                     MentionTable.entity_attribute == "name",
                     MentionTable.normalized_value == row.normalized_value,
                 )
-                .values(entity_id=row.entity_id)
+                .values(entity_id=row.entity_id, **({"entity_type": entity_type} if entity_type in _NAME_TYPES else {}))
             )
             await self.session.execute(
                 update(EntityMatchTable)
@@ -709,6 +718,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
             .values(status=EntityMatchStatus.PENDING, reviewed_by=None, reviewed_at=None, decision_source=None)
         )
+        await drop_emptied_entities(self.session, [row.entity_id])
         await self.session.commit()
         return EntityMatch.model_validate(row)
 
@@ -755,6 +765,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             .where(group, EntityMatchTable.decision_source == DecisionSource.SIBLING_AUTO.value)
             .values(**reopen)
         )
+        await drop_emptied_entities(self.session, [entity_id])
         await self.session.commit()
         return affected_rows(detached)
 

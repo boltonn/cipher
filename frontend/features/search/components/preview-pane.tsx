@@ -9,6 +9,7 @@ import { EntityMentionText } from "@/features/entities/components/entity-mention
 import { filesService, useFile } from "@/features/files/api";
 import { useTextRegions } from "@/features/files/components/page-blocks";
 import { FileSidePanel } from "@/features/files/components/file-side-panel";
+import { MentionsCheckedButton } from "@/features/files/components/mentions-checked-button";
 import { FileViewerContent, useFileViewerData } from "@/features/files/components/file-viewer-content";
 import { usePlateRegions } from "@/features/plates/components/plate-regions";
 import type { FileBrowserItem } from "@/features/files/types";
@@ -83,15 +84,17 @@ export function PreviewPane({
   const isFocused = !!focusEntityIds?.length || !!focusMentionValues?.length;
   const [storedViewMode, setFileViewMode] = useLocalStorageState<FileViewMode>("cipher:search:view", "preview");
   const [storedShowEntities, setShowEntities] = useLocalStorageState<boolean>("cipher:search:show-entities", false);
-  // An entity filter means "review these mentions": start on the annotated text until the user picks a view.
-  const [viewOverride, setViewOverride] = useState<FileViewMode | null>(isFocused ? "text" : null);
+  // An entity filter means "review these mentions": start where they are until the user picks a view -- the
+  // annotated text, or the email Preview when the only mentions are in its From/To/Cc (Text shows the body only).
+  const [followsMentions, setFollowsMentions] = useState(isFocused);
   const [entitiesOverride, setEntitiesOverride] = useState<boolean | null>(isFocused ? true : null);
   const [showEnglish, setShowEnglish] = useLocalStorageState<boolean>("cipher:search:show-english", false);
   const isLabelledForeign = !!chunk?.language && chunk.language !== "en";
   // An English hit can hold a paragraph in another language; with results in English, ask (cached server-side).
   const mixed = useChunkTranslations(chunk ? [chunk.id] : [], showEnglish && !isLabelledForeign);
   const isForeign = isLabelledForeign || (!!chunk && !!mixed.data?.has(chunk.id));
-  const fileViewMode = viewOverride ?? storedViewMode;
+  const isHeaderOnlyHit = chunk?.filetypeGroup === "email" && !chunk.mentionSpans.length;
+  const fileViewMode = followsMentions ? (isHeaderOnlyHit ? "preview" : "text") : storedViewMode;
   // English is offered (and remembered) only for hits that aren't in English.
   const inEnglish = showEnglish && isForeign;
   const showEntities = entitiesOverride ?? storedShowEntities;
@@ -203,7 +206,7 @@ export function PreviewPane({
             type="button"
             onClick={() => {
               setFileViewMode(mode);
-              setViewOverride(null);
+              setFollowsMentions(false);
               setShowMetadata(false);
             }}
             data-selected-chip={(fileViewMode === mode && !showMetadata) || undefined}
@@ -287,7 +290,12 @@ export function PreviewPane({
             </button>
           </div>
         )}
-        <div className="ml-auto flex items-center gap-1">{barActions}</div>
+        <div className="ml-auto flex items-center gap-1">
+          {fileId && isOriginalText && fileViewMode === "text" && showEntities && !showMetadata && (
+            <MentionsCheckedButton fileId={fileId} />
+          )}
+          {barActions}
+        </div>
       </div>
       {showMetadata ? (
         <MetadataView file={browserItem} />
@@ -328,6 +336,7 @@ export function PreviewPane({
             searchQuery={searchMode === "semantic" ? undefined : (query ?? undefined)}
             pageBlocks={textRegions.pageBlocks}
             imageLayers={plates.layer}
+            mentionFocus={isFocused ? { entityIds: focusEntityIds, mentionValues: focusMentionValues } : undefined}
           />
         </div>
       )}

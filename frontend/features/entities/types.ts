@@ -2,7 +2,16 @@ import type { XywhBox } from "@/components/box-layer";
 import { PaginatedResponse, SortOrderType } from "@/types/common";
 
 /** `event`: an event an analyst added to the graph (an entity sharing the event's id); other events aren't nodes. */
-export const ENTITY_TYPES = ["person", "organization", "location", "selector", "group", "vehicle", "event"] as const;
+export const ENTITY_TYPES = [
+  "person",
+  "organization",
+  "product",
+  "location",
+  "selector",
+  "group",
+  "vehicle",
+  "event",
+] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
 /** A graph node's kind: every node is an entity. Mirrors backend `GraphNodeType = EntityType`. */
@@ -65,6 +74,13 @@ export const SELECTOR_SUBTYPES = [
   "bale",
   "rubika",
   "eitaa",
+  "skype",
+  "linkedin",
+  "youtube",
+  "snapchat",
+  "discord",
+  "aim",
+  "icq",
   "btcAddress",
   "ethAddress",
   "xmrAddress",
@@ -96,6 +112,13 @@ export const SELECTOR_SUBTYPE_TYPE: Record<SelectorSubtype, SelectorType> = {
   bale: "socialHandle",
   rubika: "socialHandle",
   eitaa: "socialHandle",
+  skype: "socialHandle",
+  linkedin: "socialHandle",
+  youtube: "socialHandle",
+  snapchat: "socialHandle",
+  discord: "socialHandle",
+  aim: "socialHandle",
+  icq: "socialHandle",
   btcAddress: "cryptoAddress",
   ethAddress: "cryptoAddress",
   xmrAddress: "cryptoAddress",
@@ -106,6 +129,54 @@ export const SELECTOR_SUBTYPE_TYPE: Record<SelectorSubtype, SelectorType> = {
   irCodeMelli: "nationalId",
   usSsn: "nationalId",
 };
+
+/** How each subtype reads in the UI: a platform's own spelling. */
+export const SELECTOR_SUBTYPE_LABELS: Record<SelectorSubtype, string> = {
+  telegram: "Telegram",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  whatsapp: "WhatsApp",
+  signal: "Signal",
+  twitter: "X (Twitter)",
+  tiktok: "TikTok",
+  vk: "VK",
+  odnoklassniki: "Odnoklassniki",
+  wechat: "WeChat",
+  qq: "QQ",
+  weibo: "Weibo",
+  douyin: "Douyin",
+  soroush: "Soroush",
+  bale: "Bale",
+  rubika: "Rubika",
+  eitaa: "Eitaa",
+  skype: "Skype",
+  linkedin: "LinkedIn",
+  youtube: "YouTube",
+  snapchat: "Snapchat",
+  discord: "Discord",
+  aim: "AIM",
+  icq: "ICQ",
+  btcAddress: "Bitcoin",
+  ethAddress: "Ethereum",
+  xmrAddress: "Monero",
+  tronAddress: "Tron",
+  ruInn: "Russian INN",
+  ruSnils: "Russian SNILS",
+  cnRic: "Chinese resident ID",
+  irCodeMelli: "Iranian Code Melli",
+  usSsn: "US SSN",
+};
+
+/** The subtypes a selector type can take (social handle -> its platforms). */
+export function selectorSubtypesOf(selectorType: SelectorType): SelectorSubtype[] {
+  return SELECTOR_SUBTYPES.filter((subtype) => SELECTOR_SUBTYPE_TYPE[subtype] === selectorType);
+}
+
+/** `Social handle · Instagram`, or just the type when the subtype is unknown. */
+export function selectorLabel(selectorType: SelectorType, subtype?: SelectorSubtype | null): string {
+  const type = SELECTOR_TYPE_LABELS[selectorType];
+  return subtype ? `${type} · ${SELECTOR_SUBTYPE_LABELS[subtype]}` : type;
+}
 
 export const RELATIONSHIP_TYPES = [
   "hasSelector",
@@ -340,6 +411,8 @@ export interface Entity {
   /** only set when entityType === "selector" */
   selectorType?: SelectorType | null;
   selectorSubtype?: SelectorSubtype | null;
+  /** selector's country (ISO alpha-2), set only when the value states it (`+44 …`) */
+  regionHint?: string | null;
   dateCreated: string;
   dateUpdated: string;
 }
@@ -679,6 +752,8 @@ export interface EntitySearchParameters {
   /** Only entities with a mention found by any of these sources. */
   sources?: MentionSource[];
   country?: string;
+  /** true = a country is known (organization / location detail, or a selector that states one), false = none is */
+  hasCountry?: boolean;
   /** Organizations: true = no parent unit within `datasetIds`, false = only units of another. */
   isTopLevel?: boolean;
   dateOfBirthFrom?: string;

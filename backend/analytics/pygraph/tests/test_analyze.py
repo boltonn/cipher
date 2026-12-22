@@ -82,3 +82,9 @@ def test_saved_group_stays_together():
     fixed = analyze(edges, config=AnalyzeConfig(fixed_groups={"g": ["a1", "b1"]}))
     assert fixed["a1"].community == fixed["b1"].community
     assert fixed["a1"].fixed_group_id == "g" and fixed["a2"].fixed_group_id is None
+
+
+def test_a_large_graph_estimates_betweenness_from_sampled_start_nodes():
+    edges = _clique("a", 12) + _clique("b", 12) + [GraphEdge(src_id="a0", dst_id="b0", weight=1)]
+    metrics = analyze(edges, config=AnalyzeConfig(exact_betweenness_max_nodes=10, betweenness_sources=100))
+    assert max(metrics, key=lambda node: metrics[node].betweenness) in {"a0", "b0"}

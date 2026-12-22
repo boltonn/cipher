@@ -3,13 +3,15 @@
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { EntityPictureImage, useEntityAvatars } from "@/features/entities/components/entity-avatar";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
 import type { EntityType } from "@/features/entities/types";
 import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
 import { BadgeCheck, Check, ChevronsUpDown, Sparkles, TextQuote } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { use, useState, type ReactNode } from "react";
+import { InFilterPopover } from "@/components/filter-group";
 import { entityLabel } from "@/features/entities/lib/entity-label";
 
 /** An entity offered above the search results (e.g. the resolver's suggestions for a name). */
@@ -32,6 +34,8 @@ interface EntityPickerProps {
   className?: string;
   /** Offer the typed text itself as a pick (e.g. "any mention of …" -- values with no entity). */
   onSelectText?: (text: string) => void;
+  /** Wording before the typed text in that pick; defaults to "Any mention of". */
+  textPickLabel?: string;
   /** Already-picked entities to leave out of the list (multi-select callers). */
   excludeIds?: string[];
   /** Already-picked mention values -- the "Any mention of …" pick is hidden for these. */
@@ -46,8 +50,11 @@ interface EntityPickerProps {
   /** Replaces the field-style trigger (e.g. a small action button). */
   trigger?: ReactNode;
   align?: "start" | "center" | "end";
-  /** Show the search box and list in place (inside a filter's popover), not behind a field-style trigger. */
+  /** Show the search box and list in place, not behind a field-style trigger. Defaults to true inside a filter
+   * pill's popover (`InFilterPopover`), so a filter never needs a second click to open its list. */
   inline?: boolean;
+  /** Told when the list opens or closes (e.g. to load the pinned suggestions only then). */
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** Type-ahead picker over the entity graph, backed by `GET /entities`. */
@@ -60,6 +67,7 @@ export function EntityPicker({
   placeholder = "Search entities…",
   className,
   onSelectText,
+  textPickLabel = "Any mention of",
   excludeIds = [],
   excludeTexts = [],
   onQueryChange,
@@ -68,9 +76,15 @@ export function EntityPicker({
   pinned = [],
   trigger,
   align,
-  inline = false,
+  inline: inlineProp,
+  onOpenChange,
 }: EntityPickerProps) {
-  const [open, setOpen] = useState(false);
+  const inline = inlineProp ?? use(InFilterPopover);
+  const [open, setOpenState] = useState(false);
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    onOpenChange?.(next);
+  };
   const [query, setQueryState] = useState(initialQuery);
   const setQuery = (next: string) => {
     setQueryState(next);
@@ -78,26 +92,31 @@ export function EntityPicker({
   };
   const debouncedQuery = useDebounce(query, 250);
 
-  const singleType = entityTypes.length === 1 ? entityTypes[0] : undefined;
-  const { data, isFetching } = useEntityList(
-    {
-      query: debouncedQuery || undefined,
-      entityType: singleType,
-      datasetIds,
-      // most-mentioned first, typing or not -- one-off spellings of a name sink to the bottom
-      sortBy: "mentionCount",
-      sortOrder: "desc",
-      limit: 20,
-      page: 1,
-    },
-    open || inline
-  ); // closed pickers (three sit in the search filter bar) shouldn't load on page render
+  // the list endpoint filters one type: up to two are asked for separately (e.g. organizations and groups),
+  // so a common type (people) can't crowd the wanted ones out of the 20
+  const [firstType, secondType] = entityTypes.length <= 2 ? entityTypes : [];
+  const listParams = (entityType: EntityType | undefined) => ({
+    query: debouncedQuery || undefined,
+    entityType,
+    datasetIds,
+    // most-mentioned first, typing or not -- one-off spellings of a name sink to the bottom
+    sortBy: "mentionCount" as const,
+    sortOrder: "desc" as const,
+    limit: 20,
+    page: 1,
+  });
+  // closed pickers (three sit in the search filter bar) shouldn't load on page render
+  const first = useEntityList(listParams(firstType), open || inline);
+  const second = useEntityList(listParams(secondType), (open || inline) && !!secondType);
+  const isFetching = first.isFetching || second.isFetching;
 
   const allow = new Set(entityTypes);
   const excluded = new Set([...excludeIds, ...pinned.map((p) => p.id)]);
-  const entities = (data?.data ?? []).filter(
-    (e) => (allow.size === 0 || allow.has(e.entityType)) && !excluded.has(e.id)
-  );
+  const entities = [...(first.data?.data ?? []), ...(secondType ? (second.data?.data ?? []) : [])]
+    .filter((e) => (allow.size === 0 || allow.has(e.entityType)) && !excluded.has(e.id))
+    .sort((a, b) => b.mentionCount - a.mentionCount)
+    .slice(0, 20);
+  const pictures = useEntityAvatars(open || inline ? [...pinned, ...entities] : []);
   const shown = [...pinned, ...entities] as { isProvisional?: boolean; isVerified?: boolean }[];
   const trimmed = query.trim();
   const isTextPicked = excludeTexts.some((text) => text.toLowerCase() === trimmed.toLowerCase());
@@ -131,7 +150,7 @@ export function EntityPicker({
             >
               <TextQuote size={12} className="shrink-0 text-muted-foreground" />
               <span className="flex-1 truncate">
-                Any mention of <span className="font-medium text-foreground">“{typedText}”</span>
+                {textPickLabel} <span className="font-medium text-foreground">“{typedText}”</span>
               </span>
             </CommandItem>
           </CommandGroup>
@@ -147,7 +166,13 @@ export function EntityPicker({
                   onSelect={() => pick(p.id, p.displayName, p.entityType)}
                   className="gap-2 text-xs"
                 >
-                  <meta.Icon size={12} aria-label={meta.label} className={cn("shrink-0", meta.textClass)} />
+                  <span className="flex h-4 w-6 shrink-0 items-center justify-center">
+                    <EntityPictureImage
+                      picture={pictures[p.id]}
+                      fallback={<meta.Icon size={12} aria-label={meta.label} className={meta.textClass} />}
+                      className="h-4 w-6"
+                    />
+                  </span>
                   <span className="flex-1 truncate">{p.displayName}</span>
                   {p.isProvisional && <AutoCreatedMark />}
                 </CommandItem>
@@ -171,7 +196,13 @@ export function EntityPicker({
                 className="gap-2 text-xs"
               >
                 <Check className={cn("h-3 w-3 shrink-0", value === e.id ? "opacity-100" : "opacity-0")} />
-                <meta.Icon size={12} aria-label={meta.label} className={cn("shrink-0", meta.textClass)} />
+                <span className="flex h-4 w-6 shrink-0 items-center justify-center">
+                  <EntityPictureImage
+                    picture={pictures[e.id]}
+                    fallback={<meta.Icon size={12} aria-label={meta.label} className={meta.textClass} />}
+                    className="h-4 w-6"
+                  />
+                </span>
                 <span className="flex-1 truncate">{entityLabel(e.displayName)}</span>
                 {e.isVerified && <VerifiedMark />}
                 {e.isProvisional && <AutoCreatedMark />}
@@ -213,7 +244,7 @@ export function EntityPicker({
             disabled={disabled}
             className={cn("h-10 w-full justify-between border-border bg-muted/40 text-xs hover:bg-muted/60", className)}
           >
-            <span className={cn("truncate", value ? "text-foreground" : "text-muted-foreground")}>
+            <span className={cn("truncate", value || valueName ? "text-foreground" : "text-muted-foreground")}>
               {valueName ?? value ?? placeholder}
             </span>
             <ChevronsUpDown className="ml-2 h-3 w-3 shrink-0 text-muted-foreground" />

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useEventMonths } from "@/features/events/api";
 import { categoryMeta } from "@/features/events/components/event-type-meta";
-import { formatChipTime } from "@/features/events/lib/format";
+import { eventDate, formatChipTime, isDateOnly } from "@/features/events/lib/format";
 import type { CipherEvent } from "@/features/events/types";
 import { cn } from "@/lib/utils";
 import {
@@ -53,7 +53,7 @@ export function EventsCalendar({
   const byDay = useMemo(() => {
     const map = new Map<string, CipherEvent[]>();
     for (const e of events) {
-      const key = format(new Date(e.dateStart), "yyyy-MM-dd");
+      const key = format(eventDate(e.dateStart, isDateOnly(e)), "yyyy-MM-dd");
       const bucket = map.get(key);
       if (bucket) bucket.push(e);
       else map.set(key, [e]);

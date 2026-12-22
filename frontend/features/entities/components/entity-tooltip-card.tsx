@@ -96,8 +96,9 @@ interface EntityHoverCardProps {
 }
 
 /**
- * Wraps any trigger element in a hover card that shows the entity tooltip. Stays shut while a
- * mouse button is down, so dragging across a mention chip selects text instead of the card.
+ * Wraps any trigger element in a hover card that shows the entity tooltip. A press shuts it until the
+ * pointer leaves the trigger, so dragging across a mention chip selects text and the chip's type menu
+ * isn't covered by the card reopening under the still-hovering pointer.
  */
 export function EntityHoverCard({ entityId, disabled, footer, children }: EntityHoverCardProps) {
   const [open, setOpen] = useState(false);
@@ -105,7 +106,9 @@ export function EntityHoverCard({ entityId, disabled, footer, children }: Entity
   const press = () => {
     pressed.current = true;
     setOpen(false);
-    window.addEventListener("pointerup", () => (pressed.current = false), { once: true });
+  };
+  const leave = () => {
+    pressed.current = false;
   };
   return (
     <HoverCard
@@ -114,7 +117,7 @@ export function EntityHoverCard({ entityId, disabled, footer, children }: Entity
       openDelay={120}
       closeDelay={80}
     >
-      <HoverCardTrigger asChild onPointerDown={press}>
+      <HoverCardTrigger asChild onPointerDown={press} onPointerLeave={leave}>
         {children}
       </HoverCardTrigger>
       <HoverCardContent className="w-72" side="top">

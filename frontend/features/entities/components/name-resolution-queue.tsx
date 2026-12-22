@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { CorrespondentBadge } from "./correspondent-badge";
 import { FilterBar, FilterChoice, type FilterOption, FilterPill, FilterToggle } from "@/components/filter-group";
 import { AmbiguousHint } from "./ambiguous-hint";
+import { EditNameGroupName } from "./edit-name-group-name";
 import { EntityPicker, type PinnedEntity } from "./entity-picker";
 import {
   HIDEABLE_SOURCE_TAGS,
@@ -604,6 +605,8 @@ function NameGroupCard({
             ))}
           </>
         )}
+        <div className="ml-auto" />
+        <EditNameGroupName group={group} disabled={busy} onDone={onDecided} />
         <Button
           size="sm"
           variant="ghost"
@@ -611,7 +614,7 @@ function NameGroupCard({
           onClick={() =>
             ambiguity.mutate({ datasetId, normalizedValue: group.normalizedValue, isAmbiguous: !isAmbiguous }, done)
           }
-          className="ml-auto h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+          className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
           title={
             isAmbiguous
               ? "Put it back in the queue to resolve it name-wide"

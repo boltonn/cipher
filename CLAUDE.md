@@ -108,6 +108,7 @@ types/      # common schemas
 * search / filter text inputs commit on Enter (and blur), never on every keystroke -- use the shared `SearchInput` (`components/search-input.tsx`), no debounced-refetch-as-you-type
 * never rely on native HTML autocomplete / `datalist` for suggestion-driven fields (browser autofill covers the menu); use the `Autocomplete` primitive (`components/ui/autocomplete.tsx`) -- cmdk + portaled popover, free-text value, opts out of autofill
 * never use sliders (they refetch on every nudge and can't be set precisely); numbers use the shared `NumberStepper` (`components/ui/number-stepper.tsx`) -- −/+ batched, typeable, bounds enforced (buttons disable at the bound, out-of-range input refused/flagged) -- or a small choice like Few/Some/Many
+* a filter pill opens straight onto its choices: a picker inside a `FilterPill` popover shows its search and list in place (`InFilterPopover` in `components/filter-group.tsx` makes `EntityPicker` inline automatically) -- never a second field to click
 * never change the mouse cursor for hints (no `cursor-help` / question-mark cursor); a tooltip or dotted underline is enough
 * Annotation for AI/ML should be a first-class citizen but should be denoted with a specific color
 * consistent terminology with the backend where appropriate with the exception of casing per above

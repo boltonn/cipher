@@ -293,6 +293,12 @@ class PageBlockUpdate(BaseModel):
         return self
 
 
+class PageBlockMerge(BaseModel):
+    """OCR blocks that are one region (a logo's words read in pieces): merged into the first, text unchanged."""
+
+    indexes: list[int] = Field(min_length=2, description="The blocks' places in the file's `layout`, on one page")
+
+
 class PageBlockCreate(BaseModel):
     """Text OCR missed: a box an analyst drew on a page and the text in it (added to every copy of the content)."""
 

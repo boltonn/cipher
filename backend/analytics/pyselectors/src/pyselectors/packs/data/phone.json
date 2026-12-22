@@ -8,11 +8,15 @@
   "patterns": [
     {
       "name": "intl",
-      "regex": "(?<![^\\W_]|\\+)\\+\\d[\\d \\t\\u00a0\\u2007\\u2009\\u202f().\\-]{6,18}\\d(?![^\\W_])"
+      "regex": "(?<![^\\W_]|\\+)(?:\\+[ \\t\\u00a0]?|00(?=[1-9]))\\d[\\d \\t\\u00a0\\u2007\\u2009\\u202f().\\-]{6,18}\\d(?![^\\W_])"
     },
     {
       "name": "grouped",
-      "regex": "(?<![^\\W_]|\\+)(?:1[ \\t\\u00a0\\u2007\\u2009\\u202f.\\-])?(?:\\(?\\d{2,4}\\)?[ \\t\\u00a0\\u2007\\u2009\\u202f.\\-]){1,4}\\d{2,4}(?![^\\W_])"
+      "regex": "(?<![^\\W_]|\\+)(?:1[ \\t\\u00a0\\u2007\\u2009\\u202f.\\-])?(?:\\(\\d{2,4}\\)[ \\t\\u00a0\\u2007\\u2009\\u202f.\\-]?|\\(?\\d{2,4}\\)?(?:[ \\t\\u00a0\\u2007\\u2009\\u202f.\\-]|-\\r?\\n)){1,4}\\d{2,4}(?![^\\W_])"
+    },
+    {
+      "name": "vanity",
+      "regex": "(?<![^\\W_]|\\+)1[ \\t.\\-]?\\(?[2-9]\\d{2}\\)?[ \\t.\\-]\\d{3}[ \\t.\\-][A-Z]{4,7}(?![^\\W_])"
     },
     {
       "name": "bare_digits",
@@ -25,87 +29,315 @@
     "window_after": 15,
     "terms": {
       "en": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "tel", "weight": 0.18},
-        {"term": "phone", "weight": 0.25},
-        {"term": "call", "weight": 0.2},
-        {"term": "mobile", "weight": 0.22},
-        {"term": "cell", "weight": 0.2},
-        {"term": "whatsapp", "weight": 0.28},
-        {"term": "sms", "weight": 0.2},
-        {"term": "fax", "weight": 0.12},
-        {"term": "invoice", "weight": -0.45},
-        {"term": "order no", "weight": -0.45},
-        {"term": "ref", "weight": -0.3},
-        {"term": "isbn", "weight": -0.5}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "tel",
+          "weight": 0.18
+        },
+        {
+          "term": "phone",
+          "weight": 0.25
+        },
+        {
+          "term": "call",
+          "weight": 0.2
+        },
+        {
+          "term": "mobile",
+          "weight": 0.22
+        },
+        {
+          "term": "cell",
+          "weight": 0.2
+        },
+        {
+          "term": "whatsapp",
+          "weight": 0.28
+        },
+        {
+          "term": "sms",
+          "weight": 0.2
+        },
+        {
+          "term": "fax",
+          "weight": 0.12
+        },
+        {
+          "pattern": "\\bph\\b",
+          "weight": 0.22
+        },
+        {
+          "term": "pager",
+          "weight": 0.2
+        },
+        {
+          "pattern": "\\boffice\\b",
+          "weight": 0.15
+        },
+        {
+          "pattern": "\\(work\\)|\\bwork:",
+          "weight": 0.18
+        },
+        {
+          "pattern": "\\bdirect\\b",
+          "weight": 0.15
+        },
+        {
+          "term": "reached at",
+          "weight": 0.2
+        },
+        {
+          "pattern": "\\bcontact\\b",
+          "weight": 0.12
+        },
+        {
+          "pattern": "\\bnumber is\\b",
+          "weight": 0.2
+        },
+        {
+          "pattern": "\\bp\\.\\s",
+          "weight": 0.15
+        },
+        {
+          "pattern": "\\((?:c|h|m|o|w|cell|home)\\)",
+          "weight": 0.18
+        },
+        {
+          "term": "invoice",
+          "weight": -0.45
+        },
+        {
+          "term": "order no",
+          "weight": -0.45
+        },
+        {
+          "term": "ref",
+          "weight": -0.3
+        },
+        {
+          "term": "isbn",
+          "weight": -0.5
+        }
       ],
       "ru": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "абонентский номер", "weight": 0.3},
-        {"term": "телефон", "weight": 0.25},
-        {"term": "тел", "weight": 0.15},
-        {"term": "звони", "weight": 0.22},
-        {"term": "звоните", "weight": 0.22},
-        {"term": "моб", "weight": 0.2},
-        {"term": "сотовый", "weight": 0.2},
-        {"term": "вотсап", "weight": 0.28},
-        {"term": "счёт", "weight": -0.45},
-        {"term": "счет", "weight": -0.45},
-        {"term": "заказ", "weight": -0.4}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "абонентский номер",
+          "weight": 0.3
+        },
+        {
+          "term": "телефон",
+          "weight": 0.25
+        },
+        {
+          "term": "тел",
+          "weight": 0.15
+        },
+        {
+          "term": "звони",
+          "weight": 0.22
+        },
+        {
+          "term": "звоните",
+          "weight": 0.22
+        },
+        {
+          "term": "моб",
+          "weight": 0.2
+        },
+        {
+          "term": "сотовый",
+          "weight": 0.2
+        },
+        {
+          "term": "вотсап",
+          "weight": 0.28
+        },
+        {
+          "term": "счёт",
+          "weight": -0.45
+        },
+        {
+          "term": "счет",
+          "weight": -0.45
+        },
+        {
+          "term": "заказ",
+          "weight": -0.4
+        }
       ],
       "uk": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "телефон", "weight": 0.25},
-        {"term": "тел", "weight": 0.15},
-        {"term": "дзвоніть", "weight": 0.22},
-        {"term": "моб", "weight": 0.2}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "телефон",
+          "weight": 0.25
+        },
+        {
+          "term": "тел",
+          "weight": 0.15
+        },
+        {
+          "term": "дзвоніть",
+          "weight": 0.22
+        },
+        {
+          "term": "моб",
+          "weight": 0.2
+        }
       ],
       "zh": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "电话", "weight": 0.25},
-        {"term": "手机", "weight": 0.25},
-        {"term": "联系", "weight": 0.15},
-        {"term": "致电", "weight": 0.2},
-        {"term": "订单号", "weight": -0.45}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "电话",
+          "weight": 0.25
+        },
+        {
+          "term": "手机",
+          "weight": 0.25
+        },
+        {
+          "term": "联系",
+          "weight": 0.15
+        },
+        {
+          "term": "致电",
+          "weight": 0.2
+        },
+        {
+          "term": "订单号",
+          "weight": -0.45
+        }
       ],
       "ar": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "هاتف", "weight": 0.25},
-        {"term": "جوال", "weight": 0.25},
-        {"term": "اتصل", "weight": 0.2},
-        {"term": "رقم", "weight": 0.12}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "هاتف",
+          "weight": 0.25
+        },
+        {
+          "term": "جوال",
+          "weight": 0.25
+        },
+        {
+          "term": "اتصل",
+          "weight": 0.2
+        },
+        {
+          "term": "رقم",
+          "weight": 0.12
+        }
       ],
       "fa": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "تلفن", "weight": 0.25},
-        {"term": "موبایل", "weight": 0.25},
-        {"term": "همراه", "weight": 0.22},
-        {"term": "تماس", "weight": 0.2},
-        {"term": "شماره", "weight": 0.12}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "تلفن",
+          "weight": 0.25
+        },
+        {
+          "term": "موبایل",
+          "weight": 0.25
+        },
+        {
+          "term": "همراه",
+          "weight": 0.22
+        },
+        {
+          "term": "تماس",
+          "weight": 0.2
+        },
+        {
+          "term": "شماره",
+          "weight": 0.12
+        }
       ],
       "es": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "teléfono", "weight": 0.25},
-        {"term": "tel", "weight": 0.15},
-        {"term": "llama", "weight": 0.2},
-        {"term": "móvil", "weight": 0.22},
-        {"term": "celular", "weight": 0.22},
-        {"term": "factura", "weight": -0.45}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "teléfono",
+          "weight": 0.25
+        },
+        {
+          "term": "tel",
+          "weight": 0.15
+        },
+        {
+          "term": "llama",
+          "weight": 0.2
+        },
+        {
+          "term": "móvil",
+          "weight": 0.22
+        },
+        {
+          "term": "celular",
+          "weight": 0.22
+        },
+        {
+          "term": "factura",
+          "weight": -0.45
+        }
       ],
       "fr": [
-        {"term": "msisdn", "weight": 0.3},
-        {"term": "téléphone", "weight": 0.25},
-        {"term": "tél", "weight": 0.15},
-        {"term": "appelez", "weight": 0.2},
-        {"term": "portable", "weight": 0.22},
-        {"term": "facture", "weight": -0.45}
+        {
+          "term": "msisdn",
+          "weight": 0.3
+        },
+        {
+          "term": "téléphone",
+          "weight": 0.25
+        },
+        {
+          "term": "tél",
+          "weight": 0.15
+        },
+        {
+          "term": "appelez",
+          "weight": 0.2
+        },
+        {
+          "term": "portable",
+          "weight": 0.22
+        },
+        {
+          "term": "facture",
+          "weight": -0.45
+        }
       ]
     }
   },
   "countries": {
-    "IR": {"default_region": "IR"},
-    "RU": {"default_region": "RU"},
-    "CN": {"default_region": "CN"},
-    "UA": {"default_region": "UA"}
+    "IR": {
+      "default_region": "IR"
+    },
+    "RU": {
+      "default_region": "RU"
+    },
+    "CN": {
+      "default_region": "CN"
+    },
+    "UA": {
+      "default_region": "UA"
+    }
   }
 }

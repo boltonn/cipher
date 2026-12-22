@@ -19,6 +19,7 @@ import {
   Landmark,
   Mail,
   MapPin,
+  Package,
   Network,
   Phone,
   Smartphone,
@@ -75,6 +76,16 @@ export const ENTITY_TYPE_META: Record<EntityType, EntityTypeMeta> = {
     bgClass: "bg-violet-500/[0.06] dark:bg-violet-500/10",
     borderClass: "border-violet-500/70 dark:border-violet-500/30",
     markClass: "bg-violet-400/25 decoration-violet-400/60",
+  },
+  /** fuchsia -- a named offering, kept apart from its maker's violet */
+  product: {
+    label: "Product",
+    Icon: typeIcon(Package),
+    color: "#e879f9",
+    textClass: "text-fuchsia-800 dark:text-fuchsia-300",
+    bgClass: "bg-fuchsia-500/[0.06] dark:bg-fuchsia-500/10",
+    borderClass: "border-fuchsia-500/70 dark:border-fuchsia-500/30",
+    markClass: "bg-fuchsia-400/25 decoration-fuchsia-400/60",
   },
   location: {
     label: "Location",

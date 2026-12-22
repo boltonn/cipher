@@ -35,6 +35,7 @@ class EmblemTable(Base):
     detector_model: Mapped[str | None] = mapped_column(String, nullable=True)
     detection_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     perceptual_hash: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    look_alike_group: Mapped[str | None] = mapped_column(String, nullable=True)
     wordmark: Mapped[str | None] = mapped_column(Text, nullable=True)
     suggested_owner: Mapped[str | None] = mapped_column(Text, nullable=True)
 

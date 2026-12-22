@@ -73,7 +73,8 @@ postcodes, Latin forms, dirty variants, sources); `nerd.data.world_addresses` ge
 Everything runs on local models only, and the real and swapped text stays under `~/data/ner`:
 
 1. `scripts/corpus.py --dataset rag` exports distinct texts, dropping repeated templates after 3
-   (SimHash) and the gold texts.
+   (SimHash) and the gold texts. `--eml-dir ~/data/enron --sample 6000 --exclude <stems>` reads a public
+   corpus from disk instead (Enron, corpus `enronllm`), leaving out an eval set's emails.
 2. `scripts/llm_label.py` labels them with the local LLM (resumable).
    `scripts/classify_orgs.py` then has it sort every organization-labelled name into organization,
    product (`product.name`: a named offering beyond the company's own name, e.g. `Amazon Alexa`; the
@@ -87,14 +88,19 @@ Everything runs on local models only, and the real and swapped text stays under 
    the corpus, `--orgs-out`/`--products-out`) is labelled wherever it stands alone.
 4. `scripts/translate_marked.py` translates a sample into each target language. Spans are wrapped in
    `<per>`/`<org>`/`<loc>`/`<adr>` tags after person names become that language's names and addresses
-   become that country's addresses. A translation is kept only if every tag comes back, with person and
+   become that country's addresses. Each name word is swapped in place, so the original's form stays:
+   `Surname, Given` order, initials, ALL CAPS or lower case, dots and spacing. Names and address come from one
+   country per text; where Faker has no fitting locale (Serbian, Macedonian, Belarusian, Kazakh, Arabic by
+   country) they come from `src/nerd/data/regional_names.json`, made by `scripts/regional_names.py`. A translation is kept only if every tag comes back, with person and
    address contents unchanged.
 5. `scripts/synth.py bio` writes training-repo rows: whitespace words (Chinese per character),
    ≤250 words cut at paragraph breaks, never inside a span.
 6. `scripts/insert_fakes.py` adds exact-label rows from public Enron emails: the local LLM rewrites each
    with a cast of fakes (people, a public brand and often one of its products, a fake company, places, an
-   address) and one hard addition (an email signature, a "Surname, Given" header, a form, an order line);
-   rows go through `synth.py bio --corpus enronfake`.
+   address) and one hard addition (a multi-line email signature with Phone/Fax lines, a "Surname, Given"
+   header, a forwarded Lotus Notes header, a form, an order line). Lotus Notes routing (`/HOU/ECT@ECT`) is kept
+   as written and never labelled, only the name before it, and each fake is written in the form of the name
+   it replaces (casing, `Surname, Given`, initials); rows go through `synth.py bio --corpus enronfake`.
 
 Run it with `uv run --no-sync --offline --with faker ...`, since Faker is not a dependency.
 

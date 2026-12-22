@@ -769,7 +769,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
     async def detach_dataset(self, dataset_id: str) -> int:
         """Take a dataset off every chunk, deleting the ones it alone held (as the dataset-delete trigger does; commits)."""
         params = {"d": dataset_id}
-        res = await self.session.execute(sa_text("DELETE FROM chunk WHERE dataset_ids = ARRAY[cast(:d AS text)]"), params)
+        res = await self.session.execute(
+            sa_text("DELETE FROM chunk WHERE dataset_ids = ARRAY[cast(:d AS text)]"), params
+        )
         await self.session.execute(
             sa_text(
                 "UPDATE chunk SET dataset_ids = array_remove(dataset_ids, cast(:d AS text)) "

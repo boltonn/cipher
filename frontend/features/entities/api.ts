@@ -540,6 +540,12 @@ export const mentionsService = {
       .post<{ isAmbiguous: boolean }>(`${mentionsBaseURL}/unresolved-names/ambiguous`, payload)
       .then((res) => res.data),
 
+  /** Cut every mention of a name group down to `name`, a part of it (`Greg Wexley - Hilltop Boys` -> `Greg Wexley`). */
+  renameNameGroup: (payload: { datasetId: string; normalizedValue: string; name: string }) =>
+    apiClient
+      .post<{ normalizedValue: string; renamed: number; skipped: number }>(`${mentionsBaseURL}/rename-names`, payload)
+      .then((res) => res.data),
+
   dismissNameGroup: (payload: { datasetId: string; normalizedValue: string; fileIds?: string[] }) =>
     apiClient.post<{ deleted: number }>(`${mentionsBaseURL}/dismiss-names`, payload).then((res) => res.data),
 

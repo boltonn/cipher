@@ -28,7 +28,8 @@ agg AS (
         coalesce(bool_or(m.field_path LIKE 'header.%') FILTER (WHERE v), false) AS visible_is_correspondent,
         coalesce(array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL), '{}') AS extractors
     FROM k
-    JOIN mention m ON m.entity_id = k.entity_id AND m.dataset_ids @> ARRAY[k.dataset_id],
+    -- `= ANY`, not `@>`: the GIN index on dataset_ids matches every mention of a large dataset per entity
+    JOIN mention m ON m.entity_id = k.entity_id AND k.dataset_id = ANY(m.dataset_ids),
     LATERAL (
         SELECT EXISTS (
             SELECT 1 FROM file f

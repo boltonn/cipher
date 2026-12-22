@@ -102,6 +102,14 @@ async def create_person(
     return await datastore.add_person(person, source=TagSource.user(user.id))
 
 
+@router.get("/avatars", summary="People's avatar faces")
+async def list_person_avatars(
+    datastore: FaceRepositoryDep, entity_ids: Annotated[list[str], Query(alias="entityIds")]
+) -> dict[str, str]:
+    """`{person id: face id}` of each person's avatar face (its picture: `/faces/{id}/thumbnail`)."""
+    return await datastore.avatar_face_ids(entity_ids)
+
+
 @router.get("/{id}", summary="Get person by ID", response_model=Person, response_model_by_alias=True)
 async def get_person_by_id(id: str, datastore: PersonRepositoryDep):
     """Get a single person by their ID."""

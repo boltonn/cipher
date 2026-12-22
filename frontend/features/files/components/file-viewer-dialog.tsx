@@ -24,6 +24,8 @@ interface FileViewerDialogProps {
   locationTarget?: FileLocationTarget;
   /** Face to pre-select when the file is an analysed image. */
   focusFaceId?: string;
+  /** Emblem to show selected when the file is an image. */
+  focusEmblemId?: string;
   /** Run a "find similar faces" search; defaults to navigating to /faces?similar=<id>. */
   onFindSimilarFace?: (faceId: string) => void;
   onCreatePersonFromFace?: (face: FacePublic) => void;
@@ -39,6 +41,7 @@ export function FileViewerDialog({
   hasPrev = false,
   locationTarget,
   focusFaceId,
+  focusEmblemId,
   onFindSimilarFace,
   onCreatePersonFromFace,
 }: FileViewerDialogProps) {
@@ -59,6 +62,7 @@ export function FileViewerDialog({
             file={{ ...file, id: file.id }}
             locationTarget={locationTarget}
             focusFaceId={focusFaceId}
+            focusEmblemId={focusEmblemId}
             onFindSimilarFace={onFindSimilarFace}
             onCreatePersonFromFace={onCreatePersonFromFace}
             panelHeader={<PanelHeader file={{ ...file, id: file.id }} />}

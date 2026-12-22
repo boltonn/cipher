@@ -132,7 +132,10 @@ class ChatGroupCreate(_GroupCreate):
 
 
 class ClubCreate(_GroupCreate):
-    """People who meet or play together: a rec sports team, a cooking club, a book group. Members are people."""
+    """A named group of people: a team, club, committee, band or league (the name says which). Members are people.
+
+    A group labelled in text becomes one of these until an analyst says otherwise.
+    """
 
     kind: GroupKind = Field(default=GroupKind.CLUB)
 

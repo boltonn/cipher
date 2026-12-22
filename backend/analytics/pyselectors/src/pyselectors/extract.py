@@ -9,6 +9,7 @@ The public entrypoint is a pure, synchronous function. Everything it touches is
 precompiled and cached on first use.
 """
 
+import re
 from importlib.resources import files
 
 import pyselectors.normalize as normalize
@@ -23,6 +24,35 @@ from pyselectors.packs.loader import load_pack
 from pyselectors.packs.registry import ENABLED_TYPES
 
 _PACK_DIR = files("pyselectors.packs.data")
+
+
+# `(713) 555-0142`: written the way only a phone number is, so it needs no `Tel:` cue (and still gets no country)
+_AREA_CODE_IN_PARENS = re.compile(r"\(\d{2,4}\)[ \t]?\d{3,4}[ .-]\d{3,4}")
+# a link or an HTML tag: its `subscriberID=…` or `class="…"` is markup, never a selector that needs a cue word
+_MARKUP = re.compile(r"(?:https?|ftp)://[^\s<>\"']+|<[^<>\n]{1,500}>", re.IGNORECASE)
+
+
+_PLATFORM_CUES: dict[SelectorSubtype, re.Pattern[str]] = {
+    subtype: re.compile(rf"(?:{words})\W{{0,3}}$", re.IGNORECASE)
+    for subtype, words in {
+        SelectorSubtype.TWITTER: r"\btwitter|\btweet|\bx\.com",
+        SelectorSubtype.INSTAGRAM: r"\binstagram|\binsta|\big",
+        SelectorSubtype.TELEGRAM: r"\btelegram|\btg",
+        SelectorSubtype.TIKTOK: r"\btiktok",
+        SelectorSubtype.FACEBOOK: r"\bfacebook|\bfb",
+        SelectorSubtype.SKYPE: r"\bskype",
+        SelectorSubtype.SNAPCHAT: r"\bsnapchat|\bsnap",
+        SelectorSubtype.YOUTUBE: r"\byoutube",
+        SelectorSubtype.DISCORD: r"\bdiscord",
+        SelectorSubtype.SIGNAL: r"\bsignal",
+    }.items()
+}
+
+
+def _platform_before(text: str, start: int) -> SelectorSubtype | None:
+    """The platform a cue word just before a bare `@handle` names (`Twitter: @name` -> twitter), if any."""
+    window = text[max(0, start - 20) : start]
+    return next((subtype for subtype, cue in _PLATFORM_CUES.items() if cue.search(window)), None)
 
 
 def extract_selectors(
@@ -54,8 +84,11 @@ def extract_selectors(
     wanted = tuple(types) if types else ENABLED_TYPES
     scorer = ContextScorer.for_language(language)
 
+    markup = [(m.start(), m.end()) for m in _MARKUP.finditer(folded)]
     spans: list[SelectorSpan] = []
     for match in patterns.find_all(folded, types=wanted, country=country):
+        if match.requires_context and any(lo < match.end and match.start < hi for lo, hi in markup):
+            continue
         pack = _pack_for(match.selector_type, country)
         # a phone's country comes from the number or an explicit region, never from the language
         value_country = _value_country(match.selector_type, country=country, region=region)
@@ -77,7 +110,9 @@ def extract_selectors(
         confidence = scorer.score(match.selector_type, folded, match.start, match.end, base)
         # a number with no country of its own is unchecked digits: only a phone cue (`Tel:`) makes it one
         needs_context = match.requires_context or (
-            match.selector_type is SelectorType.PHONE and normalize.is_national_phone(normalized)
+            match.selector_type is SelectorType.PHONE
+            and normalize.is_national_phone(normalized)
+            and not _AREA_CODE_IN_PARENS.match(folded, match.start, match.end)
         )
         if needs_context and confidence <= base:
             continue
@@ -85,10 +120,14 @@ def extract_selectors(
             continue
 
         merged = {**match.hint, **attrs}
+        subtype = match.selector_subtype
+        # a bare `@name` takes its platform from the word in front of it (`Twitter: @name`, `IG @name`)
+        if match.selector_type is SelectorType.SOCIAL_HANDLE and subtype is None:
+            subtype = _platform_before(folded, match.start)
         spans.append(
             SelectorSpan(
                 selector_type=match.selector_type,
-                selector_subtype=match.selector_subtype,
+                selector_subtype=subtype,
                 raw_value=text[match.start : match.end],
                 normalized_value=normalized,
                 start_offset=match.start,

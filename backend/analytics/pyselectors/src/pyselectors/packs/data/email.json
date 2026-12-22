@@ -8,7 +8,7 @@
   "patterns": [
     {
       "name": "plain",
-      "regex": "(?<![\\w.+-])[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.(?:[a-z]{2,24}|[A-Z]{2,24})(?![A-Za-z0-9_-])"
+      "regex": "(?<![\\w.+-])[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.(?:[a-z]{2,24}|[A-Z]{2,24}|Com|Net|Org|Edu|Gov|Mil|Biz|Info)(?![A-Za-z0-9_-])"
     },
     {
       "name": "defanged",

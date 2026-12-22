@@ -38,10 +38,11 @@ _DOT_RE = re.compile(r"\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*", re.IGNORECASE)
 _HANDLE_DOMAINS = (
     r"t\.me|telegram\.me|telegram\.dog|instagram\.com|facebook\.com|fb\.com|fb\.me|"
     r"twitter\.com|x\.com|tiktok\.com|vk\.com|ok\.ru|weibo\.(?:com|cn)|douyin\.com|"
-    r"wa\.me|whatsapp\.com/send\?phone=|splus\.ir|sapp\.ir|ble\.ir|rubika\.ir|eitaa\.com"
+    r"wa\.me|whatsapp\.com/send\?phone=|splus\.ir|sapp\.ir|ble\.ir|rubika\.ir|eitaa\.com|"
+    r"(?:[a-z]{2,3}\.)?linkedin\.com|youtube\.com|snapchat\.com"
 )
 _HANDLE_URL_RE = re.compile(
-    rf"^(?:https?://)?(?:www\.|api\.|v\.)?(?:{_HANDLE_DOMAINS})/(?:s/|u/|user/|profile/|share/user/)?",
+    rf"^(?:https?://)?(?:www\.|api\.|v\.)?(?:{_HANDLE_DOMAINS})/(?:s/|u/|user/|profile/|share/user/|in/|c/|add/)?|^skype:",
     re.IGNORECASE,
 )
 # Platforms whose usernames are case-sensitive; everything else is lowercased.
@@ -49,6 +50,10 @@ _CASE_SENSITIVE_HANDLES = frozenset()
 
 
 _PHONE_LABEL_RE = re.compile(r"^[^\d+(]+")
+_NANP_TRUNK_RE = re.compile(r"^1[ \t.\-]+\(?[2-9]\d{2}\)?[ \t.\-]*\(?[2-9]\d{2}\)?[ \t.\-]*\d{4}$")
+# `1-800-555-TOYS`: the letters on a phone keypad
+_VANITY_RE = re.compile(r"(?<=[\d. \-])[A-Z]{4,7}$")
+_KEYPAD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "22233344455566677778889999")
 # a trailing extension (`ext 8200`, `x12`, `доб. 3`) is not part of the number
 _EXTENSION_RE = re.compile(r"\s*(?:ext\.?|extension|x|#|доб\.?|вн\.?)\s*\d{1,6}\s*$", re.IGNORECASE)
 _DATE_RE = re.compile(r"\b(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})\b")
@@ -101,14 +106,21 @@ def normalize_phone(raw: str, *, region: str | None) -> str | None:
     `+44 20 7946 0958` / `0044 …` -> `+442079460958`; `215.895.2372` with no region -> `2158952372`
     (national, country unknown -- never guessed). An international number no longer valid (`+44 171 …`,
     London before 2000) or oddly written (`+(202) …`) keeps its digits the same way, country unknown.
-    None outside 7-15 digits or for a date.
+    None outside 7-15 digits, for a date or for a placeholder of one repeated digit.
     """
     # a leading label (`T`, `Tel:`, `Phone`) and `+ 1` spacing hide a stated country code
     candidate = _PHONE_LABEL_RE.sub("", raw.strip())
+    candidate = _VANITY_RE.sub(lambda letters: letters.group().translate(_KEYPAD), candidate)
+    candidate = re.sub(r"-\r?\n", "-", candidate)  # a number wrapped at a hyphen
     candidate = re.sub(r"^\+\s+", "+", candidate)
     if candidate.startswith("00"):
         candidate = "+" + candidate[2:]
+    # `1-703-555-0142`, `1 (703) 555-0142`: the North American trunk `1` states the country as `+1` does
+    elif _NANP_TRUNK_RE.match(_EXTENSION_RE.sub("", candidate)):
+        candidate = "+" + candidate
     digits = "".join(ch for ch in _EXTENSION_RE.sub("", candidate) if ch.isdigit())
+    if len(set(digits.removeprefix("1"))) <= 1:  # a placeholder: `000-000-0000`, `1.111.111.1111`
+        return None
     as_written = digits if 7 <= len(digits) <= 15 and not _DATE_RE.search(candidate) else None
     if not candidate.startswith("+") and not region:
         return as_written

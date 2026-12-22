@@ -29,6 +29,10 @@ export interface LayerBox {
   isSelected?: boolean;
   /** Shown on the box, e.g. a plate's text or a field's name. */
   label?: string;
+  /** Before the label, so a layer's boxes read as its own when layers overlap (the layer's toggle icon). */
+  icon?: ReactNode;
+  /** Outline style: a container's dashed (an emblem around its lettering), text regions solid. */
+  isDashed?: boolean;
   title?: string;
   /** Called with where the box is on screen, so its dialog can open beside it (`besideBox`). */
   onSelect?: (anchor: DOMRect) => void;
@@ -36,11 +40,24 @@ export interface LayerBox {
   toolbar?: ReactNode;
 }
 
-/** A box being moved or resized: the new box goes to `onSave`. */
+/**
+ * Stacking across every shown layer: the smaller box on top, so a box inside another (a text region inside an
+ * emblem) can always be clicked whichever layer was turned on last. Kept under toolbars (z-40).
+ */
+function stackOf(box: NormalizedBox) {
+  const area = Math.max((box.xmax - box.xmin) * (box.ymax - box.ymin), 1e-6);
+  return 21 + Math.min(8, Math.floor(-Math.log2(area)));
+}
+
+/**
+ * A box being moved or resized: the new box goes to `onSave` (Save / Cancel under it), or, when the box is saved
+ * from elsewhere (a dialog with its text), to `onChange` after each drag, with no buttons on the page.
+ */
 export interface BoxEditing {
   key: string;
   isSaving: boolean;
-  onSave: (box: NormalizedBox) => void;
+  onSave?: (box: NormalizedBox) => void;
+  onChange?: (box: NormalizedBox) => void;
   onCancel: () => void;
 }
 
@@ -157,7 +174,7 @@ function DrawSurface({ onDraw }: { onDraw: BoxDrawing["onDraw"] }) {
 
   return (
     <div
-      className="pointer-events-auto absolute inset-0 z-10 cursor-crosshair touch-none"
+      className="pointer-events-auto absolute inset-0 z-30 cursor-crosshair touch-none"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -200,13 +217,14 @@ function BoxEditor({ initial, editing }: { initial: NormalizedBox; editing: BoxE
     onPointerDown: startDrag,
     onPointerMove: moveDrag,
     onPointerUp: () => {
+      if (drag.current) editing.onChange?.(box);
       drag.current = null;
     },
   };
 
   return (
     <div
-      className="pointer-events-auto absolute cursor-move touch-none rounded-[2px] border-2 border-primary bg-primary/10"
+      className="pointer-events-auto absolute z-30 cursor-move touch-none rounded-[2px] border-2 border-primary bg-primary/10"
       style={boxStyle(box)}
       data-drag="move"
       {...dragProps}
@@ -219,21 +237,20 @@ function BoxEditor({ initial, editing }: { initial: NormalizedBox; editing: BoxE
           {...dragProps}
         />
       ))}
-      <div
-        className={cn(
-          "absolute left-0 flex gap-1 whitespace-nowrap",
-          box.ymax > 0.9 ? "bottom-full mb-2" : "top-full mt-2"
-        )}
-        onPointerDown={(event) => event.stopPropagation()}
-      >
-        <Button size="sm" className="h-7 text-xs" disabled={editing.isSaving} onClick={() => editing.onSave(box)}>
-          {editing.isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-          Save box
-        </Button>
-        <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={editing.onCancel}>
-          Cancel
-        </Button>
-      </div>
+      {editing.onSave && (
+        <div
+          className={cn("absolute flex gap-1 whitespace-nowrap", toolbarPlace(box, 0.9))}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <Button size="sm" className="h-7 text-xs" disabled={editing.isSaving} onClick={() => editing.onSave?.(box)}>
+            {editing.isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+            Save box
+          </Button>
+          <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={editing.onCancel}>
+            Cancel
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -242,6 +259,7 @@ function BoxEditor({ initial, editing }: { initial: NormalizedBox; editing: BoxE
  * Labelled boxes over a page or photo, inside a parent the size of it: read by a model (annotation colour) or
  * an analyst's (primary). One box can be moved / resized (`editing`), or a new one drawn (`drawing`). Layers
  * stack: only their boxes take the pointer, so faces, text regions, plates and fields can all be shown at once.
+ * The layer itself sets no z-index, so boxes of all layers stack together, the smaller on top (`stackOf`).
  */
 export function BoxLayer({
   boxes,
@@ -253,11 +271,11 @@ export function BoxLayer({
   drawing?: BoxDrawing;
 }) {
   return (
-    <div data-box-layer className="pointer-events-none absolute inset-0 z-20">
+    <div data-box-layer className="pointer-events-none absolute inset-0">
       {drawing && !drawing.drawn && <DrawSurface onDraw={drawing.onDraw} />}
       {drawing?.drawn && (
         <div
-          className="absolute rounded-[2px] border-2 border-dashed border-primary bg-primary/10"
+          className="absolute z-30 rounded-[2px] border-2 border-dashed border-primary bg-primary/10"
           style={boxStyle(drawing.drawn)}
         >
           {drawing.toolbar && <ToolbarSlot box={drawing.drawn}>{drawing.toolbar}</ToolbarSlot>}
@@ -280,23 +298,25 @@ export function BoxLayer({
                 item.isAnalyst
                   ? "border-primary/70 hover:bg-primary/10"
                   : "border-annotation/70 hover:bg-annotation/15",
+                item.isDashed && "border-dashed",
                 item.isSelected && (item.isAnalyst ? "border-2 border-primary" : "border-2 border-annotation")
               )}
-              style={boxStyle(item.box)}
+              style={{ ...boxStyle(item.box), zIndex: stackOf(item.box) }}
             >
               {item.label && (
                 <span
                   className={cn(
-                    "absolute bottom-full left-0 mb-0.5 max-w-48 truncate whitespace-nowrap rounded-sm px-1 py-px text-[11px] font-medium leading-tight",
+                    "absolute bottom-full left-0 mb-0.5 flex max-w-48 items-center gap-0.5 whitespace-nowrap rounded-sm px-1 py-px text-[11px] font-medium leading-tight",
                     item.isAnalyst ? "bg-primary text-primary-foreground" : "bg-annotation text-annotation-foreground"
                   )}
                 >
-                  {item.label}
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
                 </span>
               )}
             </button>
             {item.isSelected && item.toolbar && !editing && !drawing && (
-              <div className="absolute" style={boxStyle(item.box)}>
+              <div className="absolute z-40" style={boxStyle(item.box)}>
                 <ToolbarSlot box={item.box}>{item.toolbar}</ToolbarSlot>
               </div>
             )}
@@ -307,13 +327,23 @@ export function BoxLayer({
   );
 }
 
-/** A toolbar under its box (above it near the page's foot), taking the pointer. */
+/**
+ * Where a box's toolbar goes without covering the box's label (which sits just above the box): under the box;
+ * near the page's foot, above the label; a box filling the page, inside it at its foot.
+ */
+function toolbarPlace(box: NormalizedBox, footAt = 0.85) {
+  if (box.ymax <= footAt) return "top-full mt-2 left-0";
+  if (box.ymin > 0.12) return "bottom-full mb-6 left-0";
+  return "bottom-2 left-2";
+}
+
+/** A toolbar beside its box (`toolbarPlace`), taking the pointer. */
 function ToolbarSlot({ box, children }: { box: NormalizedBox; children: ReactNode }) {
   return (
     <div
       className={cn(
-        "pointer-events-auto absolute left-0 z-30 flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-popover p-1 shadow-md",
-        box.ymax > 0.85 ? "bottom-full mb-2" : "top-full mt-2"
+        "pointer-events-auto absolute z-30 flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-popover p-1 shadow-md",
+        toolbarPlace(box)
       )}
       onPointerDown={(event) => event.stopPropagation()}
     >

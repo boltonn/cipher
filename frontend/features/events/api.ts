@@ -1,6 +1,8 @@
 import { KNOWLEDGE_MUTATION } from "@/lib/query-invalidation";
 import type {
   CipherEvent,
+  EventCreatePayload,
+  EventSuggestion,
   EventParticipant,
   EventParticipantCreatePayload,
   EventPlace,
@@ -74,6 +76,15 @@ export const eventsService = {
 
   getById: (id: string): Promise<EventWithLinks> =>
     apiClient.get<EventWithLinks>(`${eventsBaseURL}/${id}`).then((res) => res.data),
+
+  create: (payload: EventCreatePayload): Promise<CipherEvent> =>
+    apiClient.post<CipherEvent>(eventsBaseURL, payload).then((res) => res.data),
+
+  /** Read a file's events with the LLM, nothing stored (slow: one LLM call). */
+  suggestForFile: (fileId: string, isTravelOnly: boolean): Promise<EventSuggestion[]> =>
+    apiClient
+      .post<EventSuggestion[]>(`/files/${fileId}/events/suggestions`, null, { params: { isTravelOnly } })
+      .then((res) => res.data),
 
   update: (id: string, payload: EventUpdatePayload): Promise<CipherEvent> =>
     apiClient.patch<CipherEvent>(`${eventsBaseURL}/${id}`, payload).then((res) => res.data),
@@ -182,6 +193,30 @@ export function useEvent(eventId: string | undefined) {
     queryFn: () => eventsService.getById(eventId as string),
     enabled: !!eventId,
     staleTime: 15_000,
+  });
+}
+
+/** Create an event, then attach its participants and places. */
+export function useCreateEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: async ({
+      event,
+      participants = [],
+      places = [],
+    }: {
+      event: EventCreatePayload;
+      participants?: EventParticipantCreatePayload[];
+      places?: EventPlaceCreatePayload[];
+    }) => {
+      const created = await eventsService.create(event);
+      for (const participant of participants) await eventsService.addParticipant(created.id, participant);
+      for (const place of places) await eventsService.addPlace(created.id, place);
+      return created;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
+    onError: (e) => toast.error((e as Error).message || "Couldn't add the event"),
   });
 }
 

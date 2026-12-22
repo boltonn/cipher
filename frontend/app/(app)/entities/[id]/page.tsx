@@ -23,7 +23,7 @@ import { Section } from "@/features/entities/components/section";
 import { EventDossier } from "@/features/events/components/event-dossier";
 import { EntityFaces } from "@/features/faces/components/entity-faces";
 import { EntityEmblems } from "@/features/emblems/components/entity-emblems";
-import { EntityAvatar } from "@/features/emblems/components/entity-avatar";
+import { EntityAvatar } from "@/features/entities/components/entity-avatar";
 import { PersonIdentityDocuments } from "@/features/identity-documents/components/person-identity-documents";
 import { InvalidateEntityDialog } from "@/features/entities/components/invalidate-entity-dialog";
 import { useEntityProfile, useEntityRelatedPage } from "@/features/entities/hooks/use-entities";
@@ -110,7 +110,12 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
                 className={`flex h-12 w-12 items-center justify-center rounded-xl ${meta.bgClass} ${meta.textClass}`}
               >
                 {isEmblemOwner ? (
-                  <EntityAvatar entityId={id} fallback={<meta.Icon size={22} />} className="h-10 w-10" />
+                  <EntityAvatar
+                    entityId={id}
+                    entityType={entity.entityType}
+                    fallback={<meta.Icon size={22} />}
+                    className="h-10 w-10"
+                  />
                 ) : (
                   <meta.Icon size={22} />
                 )}
@@ -125,7 +130,11 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
                   )}
                 </div>
                 <div className="mt-2 flex items-center gap-3">
-                  <EntityTypeBadge type={entity.entityType} detail={(detail?.selectorType as string) ?? null} />
+                  <EntityTypeBadge
+                    type={entity.entityType}
+                    detail={(detail?.selectorType as string) ?? null}
+                    subtype={(detail?.selectorSubtype as string) ?? null}
+                  />
                 </div>
               </div>
             </div>

@@ -42,10 +42,15 @@ _BRACKETED = re.compile(r"<(?![^>\n]*[@:])[^>\n]{1,80}>")
 _JOIN = re.compile(r" {1,3}|, ?|\. ?")
 _WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 _EDRM_FOOTER = re.compile(r"\n*\*{5,}\s*EDRM Enron Email Data Set.*?\*{5,}\s*", re.S)
+# the routing after a name in a Lotus Notes address (`Greg Wexley/HOU/ECT@ECT`): codes, never an entity
+_NOTES_ROUTE = re.compile(r"[/\\][A-Z][\w&.-]*(?: [A-Z][\w&.-]*)*(?:[/\\][\w&.-]+(?: [A-Z][\w&.-]*)*)*(?:@[\w.-]+)?")
 _TITLES = re.compile(r"^(?:mr|mrs|ms|miss|dr|prof|mx)\.?\s+", re.I)
 EXTRAS = [
-    "End the email with a signature block for {sender}: full name, a job title, {company}, the street address, "
-    "and a phone number like 555-01xx.",
+    "End the email with a signature block for {sender}, one item per line: full name, a job title, {company}, "
+    'the street address over two lines, then "Phone: 555-01xx" and "Fax: 555-01xx" lines.',
+    'Start the email with a forwarded Lotus Notes header: a "--------- Forwarded by Given Surname/HOU/ECT on '
+    '05/14/2001 09:12 AM ---------" line, then "To: Given Surname/HOU/ECT@ECT, Given Surname/Corp/Enron@ENRON" '
+    'and "cc:" lines naming the people. Keep the routing after each name (/HOU/ECT@ECT) as written and untagged.',
     'Start the email with an Outlook reply header ("From: Surname, Given  Sent: ...  To: ...  Cc: ...  Subject: '
     '...") that names two of the people as "Surname, Given".',
     'Start the email with a quoted reply line such as "On <date>, <full name> wrote:" for one of the people.',
@@ -68,6 +73,11 @@ INSTRUCTIONS = (
     "- Replace EVERY real person, organization, place and street address in the email with a cast member, "
     "consistently (the same original always becomes the same cast member). Keep the rest of the email as is: "
     "never put a name where the email had none, except for the one addition below.\n"
+    "- Write each replacement in exactly the form of the original it replaces: the same casing (ALL CAPS, "
+    'lower case), the same order and punctuation ("Surname, Given", "Surname Given"), initials where it had '
+    "initials, a given name or surname alone where it had one, and the same characters around it.\n"
+    "- In a Lotus Notes address (Name/HOU/ECT@ECT, Name/Corp/Enron@ENRON) replace only the name: keep the routing "
+    "after the first slash exactly as written, and never tag it.\n"
     "- Then do this: {extra}\n"
     "- Wrap every mention of a cast member in a tag: <per> person, <org> organization, <loc> place (city, state, "
     "country), <adr> a full street address, <pro> product (the product name only, not its maker on its own). A person tag holds only the name (no Mr./Dr., no job title). A name "
@@ -227,8 +237,13 @@ def _name_runs(text: str, cast: Cast) -> list[tuple[int, int]]:
 
 
 def _alone(text: str, start: int, end: int) -> bool:
-    """Whether `text[start:end]` stands as words, not inside an email address, URL or path."""
+    """Whether `text[start:end]` stands as words, not inside an email address, URL or path.
+
+    A capitalised name before Lotus Notes routing (`Greg Wexley/HOU/ECT`) stands alone: the routing is not part of it.
+    """
     before, after = text[start - 1 : start], text[end : end + 2]
+    if text[start : start + 1].isupper() and before not in "@._-/\\+" and _NOTES_ROUTE.match(text, end):
+        return True
     return not (
         before.isalnum()
         or before in "@._-/\\+"
@@ -253,6 +268,8 @@ def labelled(rewritten: str, cast: Cast) -> tuple[str, list[dict]] | None:
         inner = text[start:end]
         lead = len(inner) - len(inner.lstrip()) + (len(m.group()) if (m := _TITLES.match(inner.strip())) else 0)
         start, end = start + lead, end - (len(inner) - len(inner.rstrip()))
+        if tag != "per" and (text[start - 1 : start] in "/\\" and start or text[end : end + 1] in ("/", "\\", "@")):
+            continue  # Notes routing (`/Corp/Enron@ENRON`) names no entity
         if tag == "org" and any(p.casefold() in text[start:end].casefold() for p in cast.products):
             tag = "pro"
         if not _fits(text[start:end], tag=tag, cast=cast):

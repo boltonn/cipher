@@ -13,6 +13,7 @@ from cipher.api.deps.postgres import (
     GraphDatastoreDep,
     MentionDatastoreDep,
 )
+from cipher.datastores.postgres.utils import normalize_name
 from cipher.orchestration.correct_text import normalized_value_for
 from cipher.schemas._base.exceptions import EntityNotFoundError, ValidationError
 from cipher.schemas.graph.entity import EntityCreate, EntitySortField
@@ -36,6 +37,8 @@ from cipher.schemas.graph.mention import (
     NamedPersonFiles,
     PaginatedMentionsResponse,
     PaginatedNameGroupFilesResponse,
+    RenameNameGroupRequest,
+    RenameNameGroupResult,
     ResolveNameGroupRequest,
     ResolveNameGroupResult,
     ResolveNameGroupsRequest,
@@ -360,6 +363,26 @@ async def dismiss_name_group(
         dataset_id=body.dataset_id, normalized_value=body.normalized_value, file_ids=body.file_ids
     )
     return {"deleted": deleted}
+
+
+@router.post("/rename-names", summary="Cut a whole name group down to its name", response_model=RenameNameGroupResult)
+async def rename_name_group(
+    body: RenameNameGroupRequest, user: CurrentUserDep, access: DatasetAccessDep, mentions: MentionDatastoreDep
+) -> RenameNameGroupResult:
+    """Fix a span the extractor got wrong everywhere at once: `Greg Wexley - Hilltop Boys` -> `Greg Wexley`.
+
+    `name` must be part of the group's name; mentions that don't contain it are left as they are.
+    """
+    access.require(body.dataset_id)
+    renamed_to = normalize_name(body.name)
+    if not renamed_to or renamed_to == body.normalized_value or renamed_to not in body.normalized_value:
+        raise ValidationError("name", "must be a shorter part of the name group's name")
+    renamed, skipped = await mentions.rename_names(
+        dataset_id=body.dataset_id, normalized_value=body.normalized_value, name=body.name, reviewed_by=user.id
+    )
+    if not renamed and not skipped:
+        raise EntityNotFoundError("Name group", body.normalized_value)
+    return RenameNameGroupResult(normalized_value=renamed_to, renamed=renamed, skipped=skipped)
 
 
 @router.post(

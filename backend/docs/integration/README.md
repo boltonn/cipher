@@ -54,9 +54,11 @@ Things that will silently go wrong.
 | [vehicles-and-plates.md](vehicles-and-plates.md) | built |
 | [organization-structure.md](organization-structure.md) | built |
 | [embedded-images.md](embedded-images.md) | built: images inside PDF, Office and OpenDocument files as child files (`extract-images`) |
+| [products-and-text-groups.md](products-and-text-groups.md) | built: product entity type; group and product labels in text, resolved one entity per name |
 | [emblems.md](emblems.md) | built: logos, crests and seals found among images and assigned to organizations and clubs (`find-emblems`, `match-emblems`, `/organizations/emblems`) |
 | [region-boxes.md](region-boxes.md) | built: one box layer (faces, text regions, plates, identity fields), draw / relabel / correct |
 | [addresses.md](addresses.md) | built: address parser, address places, `lives_at`, `shared_address` in resolution |
+| [event-from-file-tag.md](event-from-file-tag.md) | built: files tagged `event` / `travel` get an inline event form beside the file, with LLM suggestions to check |
 | [identity-documents.md](identity-documents.md) | partly built (MRZ reader, Gemma pack, benchmark) |
 | [chat-agent-tools.md](chat-agent-tools.md) | built |
 | [file-range-serving.md](file-range-serving.md) | built |

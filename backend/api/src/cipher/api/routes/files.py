@@ -32,8 +32,10 @@ from cipher.orchestration.correct_text import (
     add_block,
     correct_block as correct_layout_block,
     correct_text,
+    merge_blocks,
     remove_block,
 )
+from cipher.orchestration.extract_events import suggest_file_events
 from cipher.orchestration.quoted_copies import QuotingEmail, linked_by_quotes, quoting_email
 from cipher.orchestration.summarize import summarize_file as summarize
 from cipher.schemas._base.base import BaseModel
@@ -52,12 +54,15 @@ from cipher.schemas.content.layout import PageBlock
 from cipher.schemas.content.search import FileSummary
 from cipher.schemas.content.text_correction import (
     PageBlockCreate,
+    PageBlockMerge,
     PageBlockUpdate,
     TextCorrectionRequest,
     TextCorrectionSummary,
 )
+from cipher.schemas.graph.event import EventSuggestion
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.file import File, FilesTagRequest
+from cipher.schemas.interaction.llm import LlmUnreachableError
 from cipher.schemas.interaction.tag import TagSource
 
 router = APIRouter(
@@ -207,6 +212,32 @@ async def summarize_file(
     if chunk is None:
         raise HTTPException(status_code=422, detail="Nothing to summarize: no text, or the table isn't mapped yet")
     return _summary(chunk)
+
+
+@router.post(
+    "/{id}/events/suggestions",
+    summary="Read a file's events with the LLM, without storing them",
+    response_model=list[EventSuggestion],
+)
+async def suggest_file_events_route(
+    id: str,
+    access: DatasetAccessDep,
+    datastore: FileDatastoreDep,
+    is_travel_only: Annotated[
+        bool, Query(alias="isTravelOnly", description="Trips and stays only (the `travel` tag's prompt)")
+    ] = False,
+) -> list[EventSuggestion]:
+    """Run the events prompt on the file's text (slow: an LLM call) so an analyst can check each event before saving.
+
+    Empty when the file has no text or the model found nothing; 503 when the LLM server is unreachable.
+    """
+    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    try:
+        return await suggest_file_events(
+            datastore.session, _runner(), id, dataset_id=file.dataset_id, travel_only=is_travel_only
+        )
+    except LlmUnreachableError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
 
 
 _file_typer = MagicNumberFilterTyper()
@@ -636,6 +667,31 @@ async def correct_block(
 
 
 @router.post(
+    "/{id}/text/blocks/merge",
+    summary="Merge OCR text blocks into one",
+    response_model=PageBlock,
+    dependencies=[AdminUserDep],
+)
+async def merge_text_blocks(
+    id: str,
+    body: Annotated[PageBlockMerge, Body(...)],
+    access: DatasetAccessDep,
+    user: CurrentUserDep,
+    datastore: FileDatastoreDep,
+    extracted_text_datastore: ExtractedTextDatastoreDep,
+) -> PageBlock:
+    """Admin: blocks that are one region (a logo's words read in pieces) become one box; the text is unchanged."""
+    await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    session = extracted_text_datastore.session
+    try:
+        block = await merge_blocks(session, file_id=id, indexes=body.indexes, corrected_by=user.id)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    await session.commit()
+    return block
+
+
+@router.post(
     "/{id}/text/blocks",
     summary="Add a block of text OCR missed",
     response_model=TextCorrectionSummary,
@@ -655,8 +711,11 @@ async def add_text_block(
     """Admin: a box drawn on a page and the text in it, added to the text where it reads on the page (every copy).
 
     Saved like `PUT /files/{id}/text` (same review: `dryRun`, `rerun`, 409 while a step reading the text runs).
+    A file with no text yet (OCR found none or hasn't run) starts its text with this block.
     """
-    await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
+    await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    if await extracted_text_datastore.get_by_file_id(file_id=id) is not None:
+        await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
     try:
         summary = await add_block(
             session,

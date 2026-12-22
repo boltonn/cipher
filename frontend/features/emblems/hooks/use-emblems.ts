@@ -2,6 +2,8 @@
 
 import { emblemsService } from "@/features/emblems/api";
 import type {
+  Emblem,
+  EmblemBox,
   EmblemClusterParameters,
   EmblemSearchParameters,
   EmblemSuggestionParameters,
@@ -128,6 +130,70 @@ export function useRejectEmblems(onSuccess?: () => void) {
       onSuccess?.();
     },
     onError: (error) => toast.error("Couldn't mark as not an emblem", { description: errorText(error) }),
+  });
+}
+
+/** Take emblems out of their look-alike group: they become a group of their own; the toast offers undo. */
+export function useSeparateEmblems(onSuccess?: () => void) {
+  const invalidate = useInvalidateEmblems();
+  const regroup = useMutation({
+    mutationFn: (emblems: Emblem[]) =>
+      emblemsService.regroup(
+        emblems.map((emblem) => emblem.id),
+        emblems[0]?.lookAlikeGroup ?? null
+      ),
+    onSuccess: invalidate,
+    onError: (error) => toast.error("Couldn't undo", { description: errorText(error) }),
+  });
+  return useMutation({
+    mutationFn: (emblems: Emblem[]) => emblemsService.separate(emblems.map((emblem) => emblem.id)),
+    onSuccess: ({ separated }, emblems) => {
+      invalidate();
+      toast.success(`Moved ${plural(separated, "image")} into a group of their own`, {
+        action: { label: "Undo", onClick: () => regroup.mutate(emblems) },
+      });
+      onSuccess?.();
+    },
+    onError: (error) => toast.error("Couldn't separate the images", { description: errorText(error) }),
+  });
+}
+
+/** The emblems boxed on one image, rejected ones left out. */
+export function useImageEmblems(imageId: string | undefined) {
+  return useQuery({
+    queryKey: ["emblems", "image", imageId],
+    queryFn: () => emblemsService.list({ imageId, page: 1, limit: 100 }),
+    enabled: !!imageId,
+    select: (page) => page.data.filter((emblem) => !emblem.dateRejected),
+  });
+}
+
+/** Box an emblem the model missed. */
+export function useDrawEmblem(onSuccess?: () => void) {
+  const invalidate = useInvalidateEmblems();
+  return useMutation({
+    mutationFn: ({ imageId, boundingBox }: { imageId: string; boundingBox: EmblemBox }) =>
+      emblemsService.draw(imageId, boundingBox),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Emblem added", { description: "The next match-emblems run looks for its owner" });
+      onSuccess?.();
+    },
+    onError: (error) => toast.error("Couldn't add the emblem", { description: errorText(error) }),
+  });
+}
+
+/** Redraw an emblem's box. */
+export function useSetEmblemBox(onSuccess?: () => void) {
+  const invalidate = useInvalidateEmblems();
+  return useMutation({
+    mutationFn: ({ id, boundingBox }: { id: string; boundingBox: EmblemBox }) => emblemsService.setBox(id, boundingBox),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Box saved");
+      onSuccess?.();
+    },
+    onError: (error) => toast.error("Couldn't save the box", { description: errorText(error) }),
   });
 }
 

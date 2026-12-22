@@ -28,7 +28,7 @@ from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.mention_relationship import MentionRelationshipTable
-from cipher.datastores.postgres.utils import affected_rows, contains_pattern, engine_of, required
+from cipher.datastores.postgres.utils import affected_rows, contains_pattern, engine_of, required, row_batches
 from cipher.schemas.graph.entity_relationship import (
     RelationshipCandidateCreate,
     RelationshipCandidateMethod,
@@ -100,12 +100,12 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
         """Bulk-insert mention relations, ignoring any already recorded. Returns rows written."""
         if not relations:
             return 0
-        stmt = (
-            pg_insert(MentionRelationshipTable)
-            .values([r.model_dump(by_alias=False) for r in relations])
-            .on_conflict_do_nothing(constraint="uq_mention_relationship_triple")
-        )
-        await self.session.execute(stmt)
+        for batch in row_batches(MentionRelationshipTable, [r.model_dump(by_alias=False) for r in relations]):
+            await self.session.execute(
+                pg_insert(MentionRelationshipTable)
+                .values(batch)
+                .on_conflict_do_nothing(constraint="uq_mention_relationship_triple")
+            )
         await self.session.commit()
         return len(relations)
 
@@ -212,12 +212,12 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
 
         if not candidates:
             return 0
-        stmt = (
-            pg_insert(EntityRelationshipCandidateTable)
-            .values([c.model_dump(by_alias=False) for c in candidates])
-            .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
-        )
-        await self.session.execute(stmt)
+        for batch in row_batches(EntityRelationshipCandidateTable, [c.model_dump(by_alias=False) for c in candidates]):
+            await self.session.execute(
+                pg_insert(EntityRelationshipCandidateTable)
+                .values(batch)
+                .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
+            )
         await self.session.commit()
         return len(candidates)
 

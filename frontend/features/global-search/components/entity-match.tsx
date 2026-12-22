@@ -4,8 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { entityLabel } from "@/features/entities/lib/entity-label";
 import { type EntityListItem, SELECTOR_TYPE_LABELS } from "@/features/entities/types";
-import { canHaveEmblem, EmblemAvatar } from "@/features/emblems/components/entity-avatar";
-import { useEmblemAvatars } from "@/features/emblems/hooks/use-emblems";
+import { EntityPictureImage, useEntityAvatars } from "@/features/entities/components/entity-avatar";
 import { cn } from "@/lib/utils";
 import { Filter, Share2 } from "lucide-react";
 import Link from "next/link";
@@ -29,14 +28,16 @@ function describe(entity: EntityListItem) {
 function EntityIcon({ entity, isLarge }: { entity: EntityListItem; isLarge?: boolean }) {
   const entityMeta = ENTITY_TYPE_META[entity.entityType];
   const meta = entity.selectorType ? SELECTOR_TYPE_META[entity.selectorType] : entityMeta;
-  const { data: avatars } = useEmblemAvatars(canHaveEmblem(entity.entityType) ? [entity.id] : []);
-  const emblemId = avatars?.[entity.id];
-  if (emblemId)
+  const picture = useEntityAvatars([entity])[entity.id];
+  if (picture)
     return (
-      <EmblemAvatar
-        emblemId={emblemId}
-        fallback={null}
-        className={cn("rounded-lg border border-border/60 p-0.5", isLarge ? "size-12" : "size-8")}
+      <EntityPictureImage
+        picture={picture}
+        className={cn(
+          "border border-border/60",
+          picture.kind === "emblem" && "rounded-lg p-0.5",
+          isLarge ? "size-12" : "size-8"
+        )}
       />
     );
   return (

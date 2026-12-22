@@ -27,7 +27,7 @@ parent, and pairs that would make a cycle, are skipped. Re-runnable: the candida
 drops repeats, including pairs a reviewer already rejected.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
@@ -40,7 +40,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.entity_match import PostgresEntityMatchRepository
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
-from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.postgres.utils import normalize_name, row_batches
 from cipher.places.gazetteer import Gazetteer, PlaceKind
 from cipher.schemas.graph.entity_match import EntityMatchCreate, EntityMatchMethod
 from cipher.schemas.graph.entity_relationship import RelationshipCandidateMethod
@@ -113,6 +113,26 @@ _REJECTED = text(
 _NAME_KEYS = text(
     "SELECT DISTINCT normalized_value FROM mention "
     "WHERE entity_id = :entity_id AND entity_attribute = 'name' AND normalized_value IS NOT NULL"
+)
+# unresolved one-word names, with how the recognizer tagged their mentions
+_SHORT_NAMES = text(
+    """
+    SELECT m.normalized_value AS word, m.entity_type, count(*) AS n
+    FROM mention m
+    WHERE m.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND m.entity_id IS NULL AND m.entity_attribute = 'name'
+      AND m.normalized_value IS NOT NULL AND position(' ' IN m.normalized_value) = 0
+      AND m.entity_type IN ('PERSON', 'ORGANIZATION', 'LOCATION')
+      AND NOT EXISTS (SELECT 1 FROM name_group g WHERE g.dataset_id = :dataset_id
+                      AND g.normalized_value = m.normalized_value AND g.is_ambiguous)
+    GROUP BY 1, 2
+    """
+)
+# words in the names of people an analyst verified (a bare word one of them carries may be that person)
+_VERIFIED_PERSON_WORDS = text(
+    """
+    SELECT DISTINCT w FROM entity e CROSS JOIN unnest(string_to_array(e.display_name_normalized, ' ')) AS w
+    WHERE e.entity_type = 'PERSON' AND e.is_verified AND e.dataset_ids @> ARRAY[CAST(:dataset_id AS text)]
+    """
 )
 _PARENTS = text("SELECT src_entity_id, dst_entity_id FROM entity_relationship WHERE relationship_type = 'SUB_ORG_OF'")
 
@@ -373,17 +393,124 @@ async def propose_org_structure(session: "AsyncSession", dataset_id: str) -> dic
             }
         )
     if values:
-        await session.execute(
-            pg_insert(EntityRelationshipCandidateTable)
-            .values(values)
-            .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
-        )
+        for batch in row_batches(EntityRelationshipCandidateTable, values):
+            await session.execute(
+                pg_insert(EntityRelationshipCandidateTable)
+                .values(batch)
+                .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
+            )
+    short_names = await suggest_short_names(session, dataset_id)
     await session.commit()
     logger.info(
-        f"Organization structure: {len(values)} sub-unit suggestions, {merges} merge proposals "
-        f"from {len(organizations)} organizations"
+        f"Organization structure: {len(values)} sub-unit suggestions, {merges} merge proposals, "
+        f"{short_names} short-name suggestions from {len(organizations)} organizations"
     )
-    return {"merged": merged, "sub_units": len(values), "same_organization": merges}
+    return {"merged": merged, "sub_units": len(values), "same_organization": merges, "short_names": short_names}
+
+
+SHORT_NAME_SCORE = 0.8
+# a bare word needs this many mentions before it is worth an analyst's look
+MIN_SHORT_NAME_MENTIONS = 3
+
+
+def _under_another(organization: Organization, candidates: list[Organization], parent_of: dict[str, str]) -> bool:
+    """Whether another of `candidates` is above it in the chart or its name starts it (`Rowan University Soccer`)."""
+    ids = {o.id for o in candidates} - {organization.id}
+    seen, parent = set(), parent_of.get(organization.id)
+    while parent and parent not in seen:
+        if parent in ids:
+            return True
+        seen.add(parent)
+        parent = parent_of.get(parent)
+    return any(organization.words[: len(o.words)] == o.words for o in candidates if o is not organization)
+
+
+def short_name_owners(
+    words: dict[str, Counter],
+    organizations: list[Organization],
+    *,
+    person_words: set[str],
+    parent_of: dict[str, str] | None = None,
+) -> dict[str, Organization]:
+    """`{word: organization}` for unresolved bare words that are how the data shortens one established organization.
+
+    `Rowan` alone, tagged person or place as often as organization, when Rowan University is the only established
+    (canonical) organization whose name starts with it -- sub-organizations named after it count as the same one --
+    and no verified person carries the word. A generic or institution word, or one too rarely seen, is left alone.
+    """
+    by_first: dict[str, list[Organization]] = defaultdict(list)
+    for organization in organizations:
+        if len(organization.words) > 1:
+            by_first[organization.words[0]].append(organization)
+    owners: dict[str, Organization] = {}
+    for word, tagged in words.items():
+        if (
+            sum(tagged.values()) < MIN_SHORT_NAME_MENTIONS
+            or len(word) < 3
+            or not word.isalpha()
+            or word in GENERIC_WORDS | INSTITUTION_WORDS | _FUNCTION_WORDS
+            or word in person_words
+        ):
+            continue
+        candidates = by_first.get(word, [])
+        roots = [o for o in candidates if not _under_another(o, candidates, parent_of or {})]
+        if len(roots) == 1:
+            owners[word] = roots[0]
+    return owners
+
+
+async def suggest_short_names(session: "AsyncSession", dataset_id: str) -> int:
+    """Suggest each bare word `short_name_owners` finds for its organization, in Resolve. Caller commits.
+
+    Accepting attaches every mention of the word, whatever type it was tagged, and retypes them. Returns
+    suggestions made.
+    """
+    words: dict[str, Counter] = defaultdict(Counter)
+    for row in (await session.execute(_SHORT_NAMES, {"dataset_id": dataset_id})).all():
+        words[row.word][row.entity_type] += row.n
+    if not words:
+        return 0
+    established = [
+        Organization(id=row.id, name=row.display_name, words=tuple(row.key.split(" ")), is_verified=row.is_verified)
+        for row in (await session.execute(_ORGANIZATIONS, {"dataset_id": dataset_id})).all()
+        if not row.is_provisional
+    ]
+    person_words = set((await session.execute(_VERIFIED_PERSON_WORDS, {"dataset_id": dataset_id})).scalars())
+    parent_of = dict((await session.execute(_PARENTS)).tuples().all())
+    owners = short_name_owners(words, established, person_words=person_words, parent_of=parent_of)
+    matches = PostgresEntityMatchRepository(session=session)
+    labels = {"ORGANIZATION": "organization", "PERSON": "person", "LOCATION": "place"}
+    for word, organization in owners.items():
+        tagged = ", ".join(f"{labels[kind]} {n}" for kind, n in words[word].most_common())
+        written = organization.name.split()[0]
+        detail = (
+            f"“{written}” alone is how the data shortens {organization.name}: the only established organization "
+            f"named “{written} …”, and no verified person is called {written}. Tagged {tagged}."
+        )
+        await matches.create_name_group_match(
+            EntityMatchCreate(
+                dataset_id=dataset_id,
+                entity_id=organization.id,
+                normalized_value=word,
+                similarity_score=SHORT_NAME_SCORE,
+                match_method=EntityMatchMethod.NAME_STRUCTURE,
+                explanation=ResolutionExplanation(
+                    score=SHORT_NAME_SCORE,
+                    band=ResolutionBand.REVIEW,
+                    features=[
+                        ResolutionFeature(
+                            name="name_structure",
+                            level=FeatureLevel.STRONG,
+                            weight=0.0,
+                            contribution=0.0,
+                            detail=detail,
+                        )
+                    ],
+                ).model_dump(mode="json"),
+            ),
+            commit=False,
+        )
+    return len(owners)
 
 
 async def merge_same_organizations(session: "AsyncSession", dataset_id: str) -> int:

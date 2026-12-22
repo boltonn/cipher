@@ -105,6 +105,12 @@ export const filesService = {
     return data;
   },
 
+  /** Merge OCR blocks (their places in `layout`) into one box; the file's text is unchanged. */
+  mergeBlocks: async (id: string, indexes: number[]): Promise<PageBlock> => {
+    const { data } = await apiClient.post<PageBlock>(`/files/${id}/text/blocks/merge`, { indexes });
+    return data;
+  },
+
   correctBlock: async (id: string, index: number, update: PageBlockUpdate): Promise<PageBlock> => {
     const { data } = await apiClient.put<PageBlock>(`/files/${id}/text/blocks/${index}`, update);
     return data;
@@ -261,6 +267,17 @@ export function useRemoveTextBlock(fileId: string) {
 }
 
 /** Correct where an OCR block sits or its label; refreshes the file's text and its English version. */
+export function useMergeBlocks(fileId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (indexes: number[]) => filesService.mergeBlocks(fileId, indexes),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["files", fileId] });
+      qc.invalidateQueries({ queryKey: ["translations", "file-preview", fileId] });
+    },
+  });
+}
+
 export function useCorrectBlock(fileId: string) {
   const qc = useQueryClient();
   return useMutation({

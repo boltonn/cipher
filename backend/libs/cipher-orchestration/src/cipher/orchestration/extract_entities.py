@@ -72,9 +72,18 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 _CONTEXT_WINDOW = 80
-_PERSISTED_TYPES = {EntityType.PERSON, EntityType.ORGANIZATION, EntityType.LOCATION}
+_PERSISTED_TYPES = {
+    EntityType.PERSON,
+    EntityType.ORGANIZATION,
+    EntityType.PRODUCT,
+    EntityType.GROUP,
+    EntityType.LOCATION,
+}
 _EXTRACTORS = ("llm", "gliner", "nerd")
 _CONTACT_SELECTORS = {SelectorType.PHONE, SelectorType.EMAIL, SelectorType.DOMAIN}
+_TRAILING_FIELD_LABEL = re.compile(
+    r"[\s,(]+(?:ph(?:one)?|tel(?:ephone)?|fax|cell|mobile|e-?mail|pager)\.?:?\)?$", re.IGNORECASE
+)
 
 # Default span-score floor per extractor, used when --threshold is not passed.
 # nerd is 88-99% precise at 0.5 on gold multilingual corpora, so 0.5 stays its floor
@@ -254,28 +263,107 @@ def _context(content: str, start: int, end: int) -> str:
 
 
 def address_length(surface: str) -> int:
-    """Length of an address span up to the first line of contact details (`Tel: …`, an email, a website)."""
+    """Length of an address span up to the first line of contact details (`Tel: …`, an email, a website).
+
+    A field label the span ran on into (`…77002⏎Phone`, `(phone`, `⏎Fax:`) is dropped too.
+    """
+    end = len(surface)
     offset = 0
     for line in surface.splitlines(keepends=True):
         if offset and extract_selectors(line, types=_CONTACT_SELECTORS):
-            return len(surface[:offset].rstrip())
+            end = offset
+            break
         offset += len(line)
+    surface = surface[:end].rstrip()
+    while label := _TRAILING_FIELD_LABEL.search(surface):
+        surface = surface[: label.start()].rstrip()
     return len(surface)
 
 
 _QUOTED_DISPLAY_NAME = re.compile(r'"([^"\n]{1,100})"\s*<[^<>\s@]+@[^<>\s]+>')
+_SPACED_DASH = re.compile(r"\s+[-\u2013\u2014]\s*|\s*[-\u2013\u2014]\s+")
+
+
+def _dash_part(content: str, *, lo: int, hi: int, start: int, end: int) -> tuple[int, int]:
+    """The ` - `-separated part of `content[lo:hi]` holding `[start, end)`; all of it when the span crosses a dash.
+
+    `"Wexley Greg - Hilltop Boys"` names a person and a team: each span keeps to its own side.
+    A hyphen without spaces (`Downey-Hall`) is part of the name.
+    """
+    cuts = [lo, *(i for m in _SPACED_DASH.finditer(content, lo, hi) for i in (m.start(), m.end())), hi]
+    for part_lo, part_hi in zip(cuts[::2], cuts[1::2], strict=True):
+        if part_lo <= start and end <= part_hi:
+            return part_lo, part_hi
+    return lo, hi
 
 
 def _quoted_display_name(content: str, start: int, end: int) -> tuple[int, int] | None:
-    """Offsets of the quoted display name (`"Bolton, Nicholas"<n@x.com>`) holding `content[start:end]`, if any."""
+    """Offsets of the quoted display name (`"Wexley, Greg"<g@x.com>`) holding `content[start:end]`, if any."""
     line_start = content.rfind("\n", 0, start) + 1
     line_end = content.find("\n", end)
     line = content[line_start : len(content) if line_end == -1 else line_end]
     for match in _QUOTED_DISPLAY_NAME.finditer(line):
         lo, hi = line_start + match.start(1), line_start + match.end(1)
         if lo <= start and end <= hi:
+            lo, hi = _dash_part(content, lo=lo, hi=hi, start=start, end=end)
             lead, trail = trim_name_span(content[lo:hi])
             return lo + lead, lo + trail
+    return None
+
+
+# `Greg Wexley/HOU/ECT@ECT`, `Greg Wexley\HOU\ECT`: a Lotus Notes address, the name then its routing
+_NOTES_ADDRESS = re.compile(
+    r"(?P<name>[A-Z][\w'’.-]*(?: (?:[A-Z][\w'’.-]*|de|del|la|van|von))*)"
+    r"(?P<route>(?:[/\\][A-Za-z][\w&.-]*(?: [A-Za-z][\w&.-]*)*)+@[\w.-]+(?: [A-Z][\w&.-]*)?"
+    r"|(?:[/\\][A-Z]{2,}){2,})"
+)
+# a quoted reply header line listing people: `To: Wexley, Greg; Palmer, Don A.`
+_HEADER_LIST_LINE = re.compile(
+    r"^[ \t>]*(?:From|To|Cc|Bcc|Sent by)[ \t]*:[ \t]*(?P<people>.+)$", re.IGNORECASE | re.MULTILINE
+)
+_LAST_FIRST = re.compile(
+    r"[A-Z][\w'’-]+(?:[ -][A-Z][\w'’-]+)*(?: (?:Jr|Sr|II|III|IV)\.?)?, [A-Z][\w'’-]*\.?(?: [A-Z][\w'’-]*\.?)*"
+)
+_FULL_NAME = re.compile(r"[A-Z][\w'’.-]*(?: [A-Z][\w'’.-]*)+(?<!Jr)(?<!Jr\.)(?<!Sr)(?<!Sr\.)(?<! [A-Z])(?<! [A-Z]\.)")
+_FUNCTION_WORDS = frozenset({"the", "a", "an", "of", "and", "to", "in", "on", "for", "at", "by", "with", "from"})
+_BASED_SUFFIX = re.compile(r"[- ]based$", re.IGNORECASE)
+
+
+def _line_bounds(content: str, start: int, end: int) -> tuple[int, int]:
+    line_start = content.rfind("\n", 0, start) + 1
+    line_end = content.find("\n", end)
+    return line_start, len(content) if line_end == -1 else line_end
+
+
+def _notes_address(content: str, start: int, end: int) -> tuple[int, int, bool] | None:
+    """The Lotus Notes address overlapping `[start, end)`: the name's offsets, and whether the span touches the name."""
+    lo, hi = _line_bounds(content, start, end)
+    for match in _NOTES_ADDRESS.finditer(content, lo, hi):
+        if start < match.end() and end > match.start():
+            return match.start("name"), match.end("name"), start < match.end("name")
+    return None
+
+
+def _header_list_entry(content: str, start: int, end: int) -> tuple[int, int] | None:
+    """The `Last, First` entry of a quoted From/To/Cc line holding `[start, end)`, if the line lists people that way."""
+    lo, hi = _line_bounds(content, start, end)
+    line = _HEADER_LIST_LINE.match(content, lo, hi)
+    if line is None:
+        return None
+    people = line.group("people")
+    # without `;` separators `Wexley, Greg, Palmer, Don` can't be told apart: only a single entry
+    if ";" not in people and people.count(",") > 1:
+        return None
+    offset = line.start("people")
+    for entry in people.split(";"):
+        match = _LAST_FIRST.match(entry.strip())
+        entry_start = offset + len(entry) - len(entry.lstrip())
+        offset += len(entry) + 1
+        if match is None:
+            continue
+        entry_lo, entry_hi = entry_start + match.start(), entry_start + match.end()
+        if entry_lo <= start and end <= entry_hi:
+            return entry_lo, entry_hi
     return None
 
 
@@ -302,11 +390,35 @@ def _to_mention(
     if target.attribute == "name" and end_offset - start_offset == len(span.surface_text):
         lead, trail = trim_name_span(span.surface_text)
         surface, start_offset, end_offset = span.surface_text[lead:trail], start_offset + lead, start_offset + trail
-    # `"Bolton, Nicholas"<n@x.com>` in a quoted reply header: the model stops at the comma, but the
+    # `"Wexley, Greg"<g@x.com>` in a quoted reply header: the model stops at the comma, but the
     # quoted display name before an address is the whole name as the sender wrote it
     if target.attribute == "name" and (quoted := _quoted_display_name(content, start_offset, end_offset)):
         start_offset, end_offset = quoted
         surface = content[start_offset:end_offset]
+    # `Greg Wexley/HOU/ECT@ECT`: the name is the part before the Notes routing, which names no entity
+    if target.attribute == "name" and (notes := _notes_address(content, start_offset, end_offset)):
+        name_lo, name_hi, touches_name = notes
+        if not touches_name or target.entity_type != EntityType.PERSON:
+            return None
+        start_offset, end_offset = name_lo, name_hi
+        surface = content[start_offset:end_offset]
+    # `To: Wexley, Greg; Palmer, Don`: the model often cuts a `Last, First` entry at its comma. A span that is
+    # already `First Last` stays: `Greg Wexley, Vice President` is a name and a title
+    if (
+        target.attribute == "name"
+        and target.entity_type == EntityType.PERSON
+        and not _FULL_NAME.fullmatch(surface)
+        and (entry := _header_list_entry(content, start_offset, end_offset))
+    ):
+        start_offset, end_offset = entry
+        surface = content[start_offset:end_offset]
+    # `Houston-based`: the place is Houston
+    if target.attribute == "name" and (based := _BASED_SUFFIX.search(surface)):
+        surface = surface[: based.start()]
+        end_offset = start_offset + len(surface)
+    # `1400` (a street number) or `the`: no name at all
+    if target.attribute == "name" and (not any(c.isalpha() for c in surface) or surface.lower() in _FUNCTION_WORDS):
+        return None
     # an address runs to its postal lines, not on into the phone / email lines under it
     if target.attribute == "address" and end_offset - start_offset == len(surface):
         surface = surface[: address_length(surface)]

@@ -8,14 +8,16 @@ import type { FacePublic } from "@/features/faces/types";
 import { FileImageDetails, useFileImageDetails } from "@/features/images/components/image-details";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
 import { cn } from "@/lib/utils";
-import { Check, CheckCheck, Loader2, PencilLine, ScanText } from "lucide-react";
+import { Loader2, PencilLine, ScanText } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { filesService, useFile, useFileText, useSetMentionsChecked } from "../api";
+import { filesService, useFile, useFileText } from "../api";
 import type { FileBrowserItem, FileLocationTarget } from "../types";
 import { FileSidePanel } from "./file-side-panel";
+import { MentionsCheckedButton } from "./mentions-checked-button";
 import { FileTextCorrection } from "./file-text-correction";
 import { FileViewerContent, useFileViewerData } from "./file-viewer-content";
 import { type PageBlocksControl, useTextRegions } from "./page-blocks";
+import { useEmblemRegions } from "@/features/emblems/components/emblem-regions";
 import { usePlateRegions } from "@/features/plates/components/plate-regions";
 
 const MODES = [
@@ -33,6 +35,8 @@ interface FileWorkspaceProps {
   locationTarget?: FileLocationTarget;
   /** Face to pre-select when the file is an analysed image. */
   focusFaceId?: string;
+  /** Emblem to show selected (emblems shown) when the file is an image. */
+  focusEmblemId?: string;
   onFindSimilarFace?: (faceId: string) => void;
   onCreatePersonFromFace?: (face: FacePublic) => void;
   /** Above the side panel (the dialog's title, id and file page link). */
@@ -53,6 +57,7 @@ export function FileWorkspace({
   focusOffset,
   locationTarget,
   focusFaceId,
+  focusEmblemId,
   onFindSimilarFace,
   onCreatePersonFromFace,
   panelHeader,
@@ -64,14 +69,20 @@ export function FileWorkspace({
     { focusFaceId, onFindSimilarFace }
   );
   const { data: fileText } = useFileText(file.id);
-  const setMentionsChecked = useSetMentionsChecked(file.id);
-  const isMentionsChecked = !!fileText?.dateMentionsChecked;
   const datasetId = useFile(file.id).data?.datasetId;
   const isAdmin = useIsAdmin();
   const canCorrect = isAdmin && (fileText?.ocrPages.length ?? 0) > 0;
   const [isCorrecting, setCorrecting] = useState(false);
-  const textRegions = useTextRegions(file.id);
+  // the box layer turned on last is drawn on top, so its boxes can be clicked where layers overlap
+  const [isTextOnTop, setTextOnTop] = useState(false);
+  const textRegions = useTextRegions(file.id, {
+    onShow: () => setTextOnTop(true),
+    isOnTop: isTextOnTop,
+    isImage: file.filetypeGroup === "image",
+    datasetId,
+  });
   const plates = usePlateRegions(file);
+  const emblems = useEmblemRegions(file, { focusEmblemId, onShow: () => setTextOnTop(false) });
   const [mode, setMode] = useState<FileMode>(focusOffset != null ? "text" : "view");
   const [lastFocus, setLastFocus] = useState(focusOffset);
   if (focusOffset !== lastFocus) {
@@ -105,10 +116,11 @@ export function FileWorkspace({
               </Button>
             ))}
           </ButtonGroup>
-          {mode === "view" && (textRegions.isAvailable || plates.isAvailable) && (
+          {mode === "view" && (textRegions.isAvailable || plates.isAvailable || emblems.isAvailable) && (
             <div className="ml-3 flex items-center gap-1">
               {textRegions.controls}
               {plates.controls}
+              {emblems.controls}
             </div>
           )}
           {mode === "text" && !!fileText?.imagePages.length && (
@@ -128,21 +140,7 @@ export function FileWorkspace({
           )}
           {mode === "text" && fileText && !isCorrecting && (
             <div className="ml-auto flex items-center gap-2">
-              <Button
-                variant={isMentionsChecked ? "secondary" : "outline"}
-                size="sm"
-                className="h-7 gap-1.5 text-xs"
-                disabled={setMentionsChecked.isPending}
-                title={
-                  isMentionsChecked
-                    ? "Every name, organization, place and address here is marked right; click to undo"
-                    : "Mark every highlight here as right (after fixing any), so retraining can use this text"
-                }
-                onClick={() => setMentionsChecked.mutate(!isMentionsChecked)}
-              >
-                {isMentionsChecked ? <CheckCheck size={12} /> : <Check size={12} />}
-                {isMentionsChecked ? "Mentions checked" : "Mark mentions checked"}
-              </Button>
+              <MentionsCheckedButton fileId={file.id} />
               {canCorrect && (
                 <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => setCorrecting(true)}>
                   <PencilLine size={12} /> Correct text
@@ -159,7 +157,14 @@ export function FileWorkspace({
               locationTarget={locationTarget}
               imageOverlayBoxes={selection.overlayBoxes}
               pageBlocks={textRegions.pageBlocks}
-              imageLayers={plates.layer}
+              imageLayers={
+                plates.layer || emblems.layer ? (
+                  <>
+                    {plates.layer}
+                    {emblems.layer}
+                  </>
+                ) : null
+              }
             />
           ) : isCorrecting && fileText ? (
             <FileTextCorrection fileId={file.id} text={fileText.text} onDone={() => setCorrecting(false)} />

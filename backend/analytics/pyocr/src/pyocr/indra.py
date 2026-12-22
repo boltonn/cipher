@@ -15,6 +15,7 @@ import multiprocessing
 import signal
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -73,6 +74,79 @@ def _inside(line_box: list[float], block_box: list[float]) -> bool:
     return block_box[0] <= cx <= block_box[2] and block_box[1] <= cy <= block_box[3]
 
 
+def _inside_share(box: dict[str, float], outer: dict[str, float]) -> float:
+    """Share of `box`'s area inside `outer` (normalized boxes)."""
+    width = min(box["xmax"], outer["xmax"]) - max(box["xmin"], outer["xmin"])
+    height = min(box["ymax"], outer["ymax"]) - max(box["ymin"], outer["ymin"])
+    area = (box["xmax"] - box["xmin"]) * (box["ymax"] - box["ymin"])
+    return max(width, 0) * max(height, 0) / area if area > 0 else 0.0
+
+
+def _area(box: dict[str, float]) -> float:
+    return (box["xmax"] - box["xmin"]) * (box["ymax"] - box["ymin"])
+
+
+def _is_echo(
+    block: dict, blocks: list[dict], *, max_chars: int, max_misread_chars: int, min_inside: float, min_height: float
+) -> bool:
+    """Whether `block` re-reads part of a bigger block it sits in (see `without_echoes`)."""
+    text = block["text"].replace(" ", "")
+    for other in blocks:
+        if (
+            other is block
+            or _area(other["box"]) <= _area(block["box"])
+            or _inside_share(block["box"], other["box"]) < min_inside
+        ):
+            continue
+        if len(text) <= max_chars and block["text"].lower() in other["text"].lower():
+            return True
+        line_boxes = [line["box"] for line in other.get("lines") or []] or [other["box"]]
+        height = block["box"]["ymax"] - block["box"]["ymin"]
+        if (len(text) == 1 or (len(text) <= max_misread_chars and text.isalpha())) and any(
+            _inside_share(block["box"], line) >= min_inside and height >= min_height * (line["ymax"] - line["ymin"])
+            for line in line_boxes
+        ):
+            return True
+    return False
+
+
+def without_echoes(
+    markdown: str,
+    blocks: list[dict],
+    *,
+    max_chars: int = 3,
+    max_misread_chars: int = 2,
+    min_inside: float = 0.6,
+    min_height: float = 0.6,
+) -> tuple[str, list[dict]]:
+    """Drop blocks that re-read a letter or two of a bigger block they sit in, and their text in the page.
+
+    Indra often reads large lettering (logos, banners, signatures) twice: the word ("DERMATOLOGY"), then some
+    of its letters again as blocks of their own inside it ("O", "M"), sometimes misread. A block is such an echo
+    when at least `min_inside` of it lies inside a bigger block and either its text (at most `max_chars`
+    characters) is in that block's text, or it is one character, or up to `max_misread_chars` letters ("lt" read as
+    "It"), as tall as (`min_height`) the line it sits in -- not two digits, which can be a real number in a list. Short real text inside a bigger block ("X No" in a form row) has
+    more characters and is kept. The kept blocks' own lines are cleaned the same way.
+    """
+    echo_of = partial(
+        _is_echo, max_chars=max_chars, max_misread_chars=max_misread_chars, min_inside=min_inside, min_height=min_height
+    )
+    is_echo = [echo_of(block, blocks) for block in blocks]
+    kept = [
+        {**block, "lines": [line for line in block["lines"] if not echo_of(line, block["lines"])]}
+        if block.get("lines")
+        else block
+        for block, echo in zip(blocks, is_echo, strict=True)
+        if not echo
+    ]
+    lines = markdown.split("\n")
+    for block, echo in zip(blocks, is_echo, strict=True):
+        index = next((n for n, line in enumerate(lines) if line.strip() == block["text"]), None) if echo else None
+        if index is not None:
+            del lines[index]
+    return "\n".join(lines), kept
+
+
 def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[dict]]:
     """Markdown of one page and its text blocks with their lines (boxes normalized), read in this worker.
 
@@ -105,7 +179,7 @@ def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[di
                 "lines": lines,
             }
         )
-    return markdown, blocks
+    return without_echoes(markdown, blocks)
 
 
 class IndraOcr:

@@ -133,6 +133,16 @@ export function useDismissNameGroup(onSuccess?: () => void) {
   });
 }
 
+export function useRenameNameGroup() {
+  const invalidate = useMentionInvalidation();
+  return useMutation({
+    meta: KNOWLEDGE_MUTATION,
+    mutationFn: (vars: { datasetId: string; normalizedValue: string; name: string }) =>
+      mentionsService.renameNameGroup(vars),
+    onSuccess: invalidate,
+  });
+}
+
 export function useSetNameGroupAmbiguous(onSuccess?: () => void) {
   const invalidate = useMentionInvalidation();
   return useMutation({
@@ -177,7 +187,8 @@ function useMentionInvalidation() {
       refetchType: "none",
     });
     qc.invalidateQueries({ queryKey: ["entities"] });
-    qc.invalidateQueries({ queryKey: ["search"] });
+    // Search results only go stale: refetching now would reshuffle the list and move the open preview mid-labelling.
+    qc.invalidateQueries({ queryKey: ["search"], refetchType: "none" });
   };
 }
 

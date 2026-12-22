@@ -26,7 +26,8 @@ m AS (
                  AND f.dataset_id = k.dataset_id AND NOT coalesce(f.source_tags ?| CAST(:hideable AS text[]), false)
            ) AS v
     FROM k
-    JOIN mention m ON m.normalized_value = k.normalized_value AND m.dataset_ids @> ARRAY[k.dataset_id]
+    -- `= ANY`, not `@>`: the GIN index on dataset_ids matches every unresolved mention of a large dataset per name
+    JOIN mention m ON m.normalized_value = k.normalized_value AND k.dataset_id = ANY(m.dataset_ids)
     WHERE m.entity_id IS NULL AND m.entity_attribute = 'name'
 ),
 agg AS (

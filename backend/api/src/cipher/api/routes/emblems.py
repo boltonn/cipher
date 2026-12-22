@@ -5,19 +5,25 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.connections import SessionDep
 from cipher.api.utils import PRIVATE_IMMUTABLE, download_uri
 from cipher.datastores.postgres.repositories.emblem import PostgresEmblemRepository
+from cipher.orchestration.emblems import crop, perceptual_hash
 from cipher.schemas.identity.emblem import (
     WHOLE_IMAGE,
     Emblem,
     EmblemAssignRequest,
+    EmblemBox,
+    EmblemBoxUpdate,
     EmblemClustersResponse,
+    EmblemDraw,
     EmblemIdsRequest,
     EmblemMatchSearchRequest,
+    EmblemRegroupRequest,
     EmblemReviewRequest,
     EmblemSearchRequest,
     PaginatedEmblemMatches,
@@ -43,6 +49,15 @@ async def _writable(repository: PostgresEmblemRepository, access: DatasetAccessD
         raise HTTPException(status_code=404, detail="Emblem not found")
     for emblem in emblems:
         access.require_any(emblem.dataset_ids)
+
+
+async def _crop_hash(repository: PostgresEmblemRepository, *, image_id: str, box: EmblemBox) -> str:
+    """The perceptual hash of `box` on the image, upright."""
+    uri = await repository.image_uri(image_id)
+    if uri is None:
+        raise HTTPException(status_code=404, detail=f"Image not found: {image_id}")
+    image = open_upright(await run_in_threadpool(download_uri, uri))
+    return perceptual_hash(crop(image, box.model_dump()))
 
 
 @router.get("", summary="List emblems", response_model=PaginatedEmblems, response_model_by_alias=True)
@@ -194,6 +209,28 @@ async def reject_emblems(
     return {"rejected": rejected}
 
 
+@router.post("/separate", summary="Take emblems out of their look-alike group")
+async def separate_emblems(
+    request: EmblemIdsRequest, access: DatasetAccessDep, repository: EmblemRepositoryDep
+) -> dict[str, int]:
+    """The chosen emblems become a group of their own: they no longer group with the rest."""
+    await _writable(repository, access, request.emblem_ids)
+    separated = await repository.separate(request.emblem_ids)
+    await repository.session.commit()
+    return {"separated": separated}
+
+
+@router.post("/regroup", summary="Undo separate")
+async def regroup_emblems(
+    request: EmblemRegroupRequest, access: DatasetAccessDep, repository: EmblemRepositoryDep
+) -> dict[str, int]:
+    """Back in the look-alike group they were separated from."""
+    await _writable(repository, access, request.emblem_ids)
+    regrouped = await repository.regroup(request.emblem_ids, look_alike_group=request.look_alike_group)
+    await repository.session.commit()
+    return {"regrouped": regrouped}
+
+
 @router.post("/unreject", summary="Undo not an emblem")
 async def unreject_emblems(
     request: EmblemIdsRequest, access: DatasetAccessDep, repository: EmblemRepositoryDep
@@ -205,12 +242,48 @@ async def unreject_emblems(
     return {"restored": restored}
 
 
+@router.post("", summary="Box an emblem the model missed", response_model=Emblem, response_model_by_alias=True)
+async def draw_emblem(body: EmblemDraw, access: DatasetAccessDep, repository: EmblemRepositoryDep) -> Emblem:
+    """An analyst's emblem in every dataset holding the image; `find-emblems` embeds it, `match-emblems` matches it.
+
+    The model's boxes inside it are parts of it, so they are marked not an emblem.
+    """
+    access.require_any(await repository.image_dataset_ids(body.image_id))
+    phash = await _crop_hash(repository, image_id=body.image_id, box=body.bounding_box)
+    try:
+        emblem_id = await repository.add_drawn(
+            image_id=body.image_id, box=body.bounding_box.model_dump(), perceptual_hash=phash
+        )
+    except IntegrityError as error:
+        raise HTTPException(status_code=409, detail="That box is already an emblem") from error
+    if emblem_id is None:
+        raise HTTPException(status_code=404, detail=f"Image not found: {body.image_id}")
+    await repository.reject_inside(emblem_id)
+    await repository.session.commit()
+    [emblem] = await repository.get([emblem_id])
+    return emblem
+
+
+@router.put("/{id}/box", summary="Redraw an emblem's box", response_model=Emblem, response_model_by_alias=True)
+async def set_box(id: str, body: EmblemBoxUpdate, access: DatasetAccessDep, repository: EmblemRepositoryDep) -> Emblem:
+    """Its crop, thumbnail and hash follow the new box; its embedding waits for the next `find-emblems`."""
+    await _writable(repository, access, [id])
+    [emblem] = await repository.get([id])
+    phash = await _crop_hash(repository, image_id=emblem.image_id, box=body.bounding_box)
+    try:
+        await repository.set_box(id, box=body.bounding_box.model_dump(), perceptual_hash=phash)
+    except IntegrityError as error:
+        raise HTTPException(status_code=409, detail="Another emblem in this image has that box") from error
+    await repository.reject_inside(id)
+    await repository.session.commit()
+    [emblem] = await repository.get([id])
+    return emblem
+
+
 @router.post(
     "/{id}/primary", summary="Make an emblem its owner's avatar", response_model=Emblem, response_model_by_alias=True
 )
-async def set_primary(
-    id: str, access: DatasetAccessDep, repository: EmblemRepositoryDep
-) -> Emblem:
+async def set_primary(id: str, access: DatasetAccessDep, repository: EmblemRepositoryDep) -> Emblem:
     """The owner's picture across the app."""
     await _writable(repository, access, [id])
     if not await repository.set_primary(id):

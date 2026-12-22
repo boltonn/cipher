@@ -34,7 +34,7 @@ from cipher.schemas.graph.selector import SelectorType
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-_ACTOR_TYPES = (EntityType.PERSON, EntityType.ORGANIZATION)
+_PARTICIPANT_TYPES = (EntityType.PERSON, EntityType.ORGANIZATION, EntityType.GROUP)
 
 
 def _normalize_email(value: str) -> str | None:
@@ -66,7 +66,7 @@ async def resolve_event_links_workflow(session: "AsyncSession", dataset_id: str)
             matched_by = "email"
         if entity is None and participant.raw_name:
             normalized_name = normalize_name(participant.raw_name)
-            for entity_type in _ACTOR_TYPES:
+            for entity_type in _PARTICIPANT_TYPES:
                 entity = await entity_repo.find_by_normalized_name(
                     dataset_id=dataset_id, entity_type=entity_type, normalized_value=normalized_name
                 )

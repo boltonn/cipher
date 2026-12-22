@@ -181,6 +181,17 @@ export function usePersonMergeCandidates(personId: string | undefined, enabled =
   });
 }
 
+/** Each person's avatar face id, one request for a whole list. */
+export function usePersonAvatars(personIds: string[]) {
+  const ids = [...new Set(personIds)].sort();
+  return useQuery({
+    queryKey: ["persons", "avatars", ids],
+    queryFn: () => personsService.getAvatars(ids),
+    enabled: ids.length > 0,
+    staleTime: 60_000,
+  });
+}
+
 export function usePersonRepresentativeFaces(personId: string | undefined) {
   return useQuery({
     queryKey: ["persons", personId, "representative-faces"],

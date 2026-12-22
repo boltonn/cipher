@@ -6,6 +6,12 @@ and each cluster keeps its first few. Texts of the gold sample dataset (``gold.p
 near-duplicates, are left out so the gold score stays a fair test.
 
     uv run --no-sync python analytics/nerd/scripts/corpus.py --dataset rag --out ~/data/ner/rag/texts.jsonl
+
+``--eml-dir`` reads a public email corpus from disk instead (EDRM Enron, ``*/native_*/*.eml``): ``--sample``
+bodies in a fixed shuffled order, each named by its file stem, ``--exclude`` stems left out (an eval set's)::
+
+    uv run --no-sync python analytics/nerd/scripts/corpus.py --eml-dir ~/data/enron --sample 6000 \
+        --exclude ~/data/ner/enron9/eval_docs.txt --out ~/data/ner/enron9/texts.jsonl
 """
 
 import argparse
@@ -89,14 +95,49 @@ async def export(*, dataset: str, out: Path, per_template: int, gold_dataset: st
     print(f"{len(rows)} texts, {len(clusters.hashes)} templates, {len(gold_ids)} gold left out -> {written} -> {out}")
 
 
+def export_eml(*, eml_dir: Path, out: Path, sample: int, per_template: int, exclude: set[str]) -> None:
+    """Write `{doc_id, text, sender_domain}` rows from `.eml` bodies, near-duplicates capped like `export`."""
+    from insert_fakes import email_body
+
+    paths = sorted(eml_dir.glob("*/native_*/*.eml"), key=lambda p: hashlib.md5(p.name.encode()).hexdigest())
+    clusters = Clusters()
+    kept: Counter[int] = Counter()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with out.open("w") as f:
+        for path in paths:
+            if written >= sample:
+                break
+            body = None if path.stem in exclude else email_body(path, min_chars=200, max_chars=6000)
+            if body is None:
+                continue
+            cluster = clusters.assign(simhash(body))
+            if kept[cluster] >= per_template:
+                continue
+            kept[cluster] += 1
+            f.write(json.dumps({"doc_id": path.stem, "text": body, "sender_domain": None}, ensure_ascii=False) + "\n")
+            written += 1
+    print(f"{written} emails ({len(exclude)} excluded stems) -> {out}")
+
+
 def main() -> None:
     """Parse arguments and export."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--dataset")
+    source.add_argument("--eml-dir", type=Path, help="public .eml corpus on disk (EDRM layout) instead of a dataset")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--per-template", type=int, default=3)
     parser.add_argument("--gold-dataset", default="nerd-gold", help="Sample dataset whose texts are never trained on")
+    parser.add_argument("--sample", type=int, default=6000, help="with --eml-dir: emails to write")
+    parser.add_argument("--exclude", type=Path, help="with --eml-dir: file of stems to leave out, one per line")
     args = parser.parse_args()
+    if args.eml_dir:
+        exclude = set(args.exclude.read_text().split()) if args.exclude else set()
+        export_eml(
+            eml_dir=args.eml_dir, out=args.out, sample=args.sample, per_template=args.per_template, exclude=exclude
+        )
+        return
     asyncio.run(
         export(dataset=args.dataset, out=args.out, per_template=args.per_template, gold_dataset=args.gold_dataset)
     )

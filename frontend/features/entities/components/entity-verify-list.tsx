@@ -24,14 +24,12 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { EntityPicker } from "@/features/entities/components/entity-picker";
+import { MergeEntitiesButton } from "@/features/entities/components/merge-entities-button";
 import { FeatureChip } from "@/features/entities/components/resolution-feature-chip";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useEntityList } from "@/features/entities/hooks/use-entities";
 import {
   useMarkEntityAmbiguous,
-  useMergeEntities,
   usePickEntityType,
   usePromoteEntities,
   usePromoteEntity,
@@ -325,21 +323,7 @@ function SelectionBar({
   onDone: () => void;
 }) {
   const verify = usePromoteEntities(onDone);
-  const merge = useMergeEntities(onDone);
-  const [mergeOpen, setMergeOpen] = useState(false);
-  const types = new Set(selected.map((e) => e.entityType));
-  const mergeType = types.size === 1 ? selected[0].entityType : undefined;
-  const busy = verify.isPending || merge.isPending;
-  const mergeInto = (targetId: string, targetName: string) => {
-    setMergeOpen(false);
-    merge.mutate(
-      {
-        targetId,
-        sourceIds: selected.map((e) => e.id).filter((id) => id !== targetId),
-      },
-      { onSuccess: () => toast.success(`Merged into ${targetName}`) }
-    );
-  };
+  const busy = verify.isPending;
 
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-popover px-3 py-1.5 text-[11px] shadow-lg">
@@ -348,56 +332,7 @@ function SelectionBar({
         <X size={11} /> Clear
       </Button>
       <div className="ml-auto flex items-center gap-1.5">
-        <Popover open={mergeOpen} onOpenChange={setMergeOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || !mergeType}
-              className="h-7 gap-1 text-[11px]"
-              title={mergeType ? "Fold the selected entities into one" : "Select entities of one type to merge"}
-            >
-              <GitMerge size={12} /> Merge {selected.length}…
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-80 space-y-2 border-border bg-popover p-3 text-xs" align="end">
-            <p className="text-[11px] text-muted-foreground">
-              Keep which one? The others fold into it — their mentions move over and their names become aliases.
-            </p>
-            <ul className="max-h-48 space-y-1 overflow-y-auto">
-              {[...selected]
-                .sort((a, b) => b.mentionCount - a.mentionCount)
-                .map((e) => (
-                  <li key={e.id}>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-muted"
-                      onClick={() => mergeInto(e.id, entityLabel(e.displayName))}
-                    >
-                      <span className="flex-1 truncate font-medium">{entityLabel(e.displayName)}</span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {e.mentionCount.toLocaleString()} mentions
-                      </span>
-                    </button>
-                  </li>
-                ))}
-            </ul>
-            {mergeType && (
-              <div className="space-y-1 border-t border-border/60 pt-2">
-                <p className="text-[11px] text-muted-foreground">Or merge all into an existing entity</p>
-                <EntityPicker
-                  datasetIds={datasetIds}
-                  entityTypes={[mergeType]}
-                  onSelect={(id, name) => mergeInto(id, name ?? "entity")}
-                  placeholder="Find an entity…"
-                  excludeIds={selected.map((e) => e.id)}
-                  className="rounded-md border border-border [&_[cmdk-list]]:max-h-48"
-                  inline
-                />
-              </div>
-            )}
-          </PopoverContent>
-        </Popover>
+        <MergeEntitiesButton entities={selected} datasetIds={datasetIds} disabled={busy} onDone={onDone} />
         <ChangeTypeMenu entities={selected} onDone={onDone}>
           <Button size="sm" variant="outline" disabled={busy} className="h-7 gap-1 text-[11px]">
             Change type <ChevronDown size={12} />
@@ -424,7 +359,7 @@ function SelectionBar({
   );
 }
 
-const RETYPE_TARGETS: EntityType[] = ["person", "organization", "location"];
+const RETYPE_TARGETS: EntityType[] = ["person", "organization", "product", "group", "location"];
 
 /** Retype auto-created entities -- e.g. `Maplecrest Towers` minted as a person, `DELAWARE` as an organization. */
 function ChangeTypeMenu({

@@ -28,8 +28,11 @@ class EntityType(StrEnum):
     SELECTOR = "selector"
     GROUP = "group"
     """People who belong together without being a formal organization: a mailing list, chat group,
-    channel, shared mailbox, a team or club, or a set an analyst saved. An organization is a kind of
+    channel, shared mailbox, a named team, club or committee, or a set an analyst saved. An organization is a kind of
     group, stored separately."""
+    PRODUCT = "product"
+    """A named product, service or offering beyond its maker's own name ("Google Cloud", "Amazon Alexa"). The
+    company's own name ("your Venmo account") is the organization."""
     VEHICLE = "vehicle"
     """A car, truck, boat or aircraft; identified by its plate (a selector) or VIN."""
     EVENT = "event"
@@ -111,6 +114,13 @@ class SelectorSubtype(StrEnum):
     BALE = "bale"
     RUBIKA = "rubika"
     EITAA = "eitaa"
+    SKYPE = "skype"
+    LINKEDIN = "linkedin"
+    YOUTUBE = "youtube"
+    SNAPCHAT = "snapchat"
+    DISCORD = "discord"
+    AIM = "aim"
+    ICQ = "icq"
 
     # crypto_address
     BTC_ADDRESS = "btc_address"
@@ -146,6 +156,13 @@ SELECTOR_SUBTYPES: dict[SelectorType, frozenset[SelectorSubtype]] = {
             SelectorSubtype.BALE,
             SelectorSubtype.RUBIKA,
             SelectorSubtype.EITAA,
+            SelectorSubtype.SKYPE,
+            SelectorSubtype.LINKEDIN,
+            SelectorSubtype.YOUTUBE,
+            SelectorSubtype.SNAPCHAT,
+            SelectorSubtype.DISCORD,
+            SelectorSubtype.AIM,
+            SelectorSubtype.ICQ,
         }
     ),
     SelectorType.CRYPTO_ADDRESS: frozenset(
@@ -462,6 +479,8 @@ _ACTOR_TYPES = frozenset({EntityType.PERSON, EntityType.ORGANIZATION})
 # Communication is observed between selectors (address -> address, number -> number);
 # the person view is a roll-up through `has_selector`, never a stored person -> person edge.
 _COMMS_ENDPOINT_TYPES = frozenset({EntityType.SELECTOR})
+# Who can take part in an event: people, organizations and groups (a team, club or mailing list).
+_EVENT_PARTICIPANT_TYPES = _ACTOR_TYPES | {EntityType.GROUP}
 _GROUP_TYPES = frozenset({EntityType.GROUP, EntityType.ORGANIZATION})
 """Things a person can be a member of: an organization is a kind of group."""
 _ALL_TYPES = frozenset(EntityType)
@@ -542,7 +561,7 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
         label_singular="group",
         label_plural="groups",
         found_by=(
-            "Mailing lists at least two people posted to, and addresses named like a distribution list (`dl-...@`), from email headers (`extract-relationships`)."
+            "Mailing lists at least two people posted to, and addresses named like a distribution list (`dl-...@`), from email headers (`extract-relationships`); named teams, clubs and committees in text (`extract-entities`)."
         ),
         description=(
             "People who belong together without being a formal organization: a mailing list, chat group or "
@@ -550,6 +569,18 @@ ONTOLOGY: dict[EntityType, TypeSpec] = {
             "addresses or handles of its own, or none."
         ),
         allowed_selector_types=frozenset({SelectorType.EMAIL, SelectorType.PHONE, SelectorType.SOCIAL_HANDLE}),
+        mention_attributes=frozenset({"name"}),
+    ),
+    EntityType.PRODUCT: TypeSpec(
+        entity_type=EntityType.PRODUCT,
+        label_singular="product",
+        label_plural="products",
+        found_by="Product names in text (`extract-entities`).",
+        description=(
+            'A named product, service or offering that is more than its maker\'s own name: "Google Cloud", '
+            '"Amazon Alexa", "Razer Blade". The company\'s own name is the organization, wherever it appears '
+            '("your Venmo account" names Venmo the organization).'
+        ),
         mention_attributes=frozenset({"name"}),
     ),
     EntityType.VEHICLE: TypeSpec(
@@ -768,7 +799,7 @@ RELATIONSHIPS: dict[RelationshipType, RelationshipSpec] = {
 # `entity_relationship` -- so it is not in `RELATIONSHIPS` (the add-connection registry).
 # It is drawn only to events an analyst added to the graph (`entity.event_id`).
 PARTICIPANT_IN_DESCRIPTION = (
-    "A person or organization takes part in an event an analyst added to the graph (a meeting, trip, call, ...). "
+    "A person, organization or group takes part in an event an analyst added to the graph (a meeting, trip, call, ...). "
     "The role is organizer, attendee, traveler, host or guest, the RSVP status is their answer to the invite, and "
     "the dates are the event's. Go person -> event -> person to see who met whom. Events nobody added to the graph "
     "have no link; find those in the events search."
@@ -839,6 +870,7 @@ ENTITY_EXAMPLES: dict[EntityType, tuple[str, ...]] = {
     EntityType.LOCATION: ("Acme HQ, Sheikh Zayed Rd", "Dubai", "25.197, 55.274"),
     EntityType.SELECTOR: ("gwexley04@gmail.com", "+971 50 123 4567", "DE89 3704 0044 0532 0130 00"),
     EntityType.GROUP: ("Acme Alumni mailing list", "Family WhatsApp group", "Tuesday night five-a-side team"),
+    EntityType.PRODUCT: ("Google Cloud", "Amazon Alexa", "Razer Blade 16"),
     EntityType.VEHICLE: ("White Toyota Hilux", "Sara's Range Rover"),
     EntityType.EVENT: ("Board meeting, 1 May 2024", "Flight DXB-LHR, 3 Jun 2024"),
 }
@@ -858,6 +890,8 @@ LABEL_TO_MENTION_TARGET: dict[str, MentionTarget] = {
     "person": MentionTarget(EntityType.PERSON, "name", ResolutionPolicy.BY_NAME_MATCH),
     "organization": MentionTarget(EntityType.ORGANIZATION, "name", ResolutionPolicy.BY_NAME_MATCH),
     "company": MentionTarget(EntityType.ORGANIZATION, "name", ResolutionPolicy.BY_NAME_MATCH),
+    "product": MentionTarget(EntityType.PRODUCT, "name", ResolutionPolicy.BY_NAME_MATCH),
+    "group": MentionTarget(EntityType.GROUP, "name", ResolutionPolicy.BY_NAME_MATCH),
     "location": MentionTarget(EntityType.LOCATION, "name", ResolutionPolicy.MANUAL_ONLY),
     "facility": MentionTarget(EntityType.LOCATION, "name", ResolutionPolicy.MANUAL_ONLY),
     "address": MentionTarget(EntityType.LOCATION, "address", ResolutionPolicy.BY_GEOCODE),
@@ -896,6 +930,8 @@ RESOLUTION_BY_TYPE_ATTR: dict[tuple[EntityType, str], ResolutionPolicy] = {
     (EntityType.PERSON, "date_of_birth"): ResolutionPolicy.BY_NAME_MATCH,
     (EntityType.PERSON, "nationality"): ResolutionPolicy.BY_NAME_MATCH,
     (EntityType.ORGANIZATION, "name"): ResolutionPolicy.BY_NAME_MATCH,
+    (EntityType.PRODUCT, "name"): ResolutionPolicy.BY_NAME_MATCH,
+    (EntityType.GROUP, "name"): ResolutionPolicy.BY_NAME_MATCH,
     (EntityType.LOCATION, "name"): ResolutionPolicy.MANUAL_ONLY,
     (EntityType.LOCATION, "address"): ResolutionPolicy.BY_GEOCODE,
 }
@@ -1338,7 +1374,7 @@ def build_ontology() -> Ontology:
         label=relationship_label(RelationshipType.PARTICIPANT_IN),
         directed=True,
         symmetric=False,
-        allowed_src=sorted(_ACTOR_TYPES),
+        allowed_src=sorted(_EVENT_PARTICIPANT_TYPES),
         allowed_dst=[EntityType.EVENT],
         description=PARTICIPANT_IN_DESCRIPTION,
         attributes=_edge_attributes(PARTICIPANT_IN_ATTRIBUTES),

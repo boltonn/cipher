@@ -142,7 +142,11 @@ def _cyrillic(lang: str, country: str, rng: random.Random) -> str:
     house_word = {"ukr": ["буд.", "буд. ", ""], "kaz": ["үй ", ""]}.get(lang, ["д.", "д. ", "дом ", ""])
     house = f"{rng.choice(house_word)}{_n(rng)}{rng.choice(['', '', 'А', '/2', ' к. 2', ' корп. 1', ' стр. 3'])}"
     flat_word = {"ukr": "кв.", "kaz": "пәтер"}.get(lang, "кв.")
-    flat = f"{flat_word} {_n(rng, 1, 300)}" if rng.random() < 0.5 else (f"оф. {_n(rng, 1, 900)}" if rng.random() < 0.3 else "")
+    flat = (
+        f"{flat_word} {_n(rng, 1, 300)}"
+        if rng.random() < 0.5
+        else (f"оф. {_n(rng, 1, 900)}" if rng.random() < 0.3 else "")
+    )
     town_word = {"ukr": "м.", "kaz": ""}.get(lang, "г.")
     town_part = f"{town} қ." if lang == "kaz" and rng.random() < 0.5 else f"{town_word} {town}".strip()
     if country == "KZ" and rng.random() < 0.4:
@@ -161,9 +165,21 @@ def _arabic(country: str, rng: random.Random) -> str:
     district = f"حي {rng.choice(_COMMON_STREETS['ara'].split('|'))}"
     digits = _AR_DIGITS if rng.random() < 0.5 else str.maketrans("", "")
     if country == "AE" or rng.random() < 0.2:
-        parts = [f"{rng.choice(['مكتب', 'شقة'])} {_n(rng, 1, 900)}", f"برج {_street_name('ara', rng)}", f"ص.ب {_n(rng, 100, 99999)}", town]
+        parts = [
+            f"{rng.choice(['مكتب', 'شقة'])} {_n(rng, 1, 900)}",
+            f"برج {_street_name('ara', rng)}",
+            f"ص.ب {_n(rng, 100, 99999)}",
+            town,
+        ]
     elif country == "SA":
-        parts = [town, district, street, f"مبنى {_digits(rng, 4)}", f"الرقم الإضافي {_digits(rng, 4)}", f"الرمز البريدي {_digits(rng, 5, first='1')}"]
+        parts = [
+            town,
+            district,
+            street,
+            f"مبنى {_digits(rng, 4)}",
+            f"الرقم الإضافي {_digits(rng, 4)}",
+            f"الرمز البريدي {_digits(rng, 5, first='1')}",
+        ]
     elif country == "IQ":
         parts = [town, district, f"محلة {_n(rng, 100, 999)}", f"زقاق {_n(rng, 1, 60)}", f"دار {_n(rng, 1, 90)}"]
     else:
@@ -204,10 +220,10 @@ def _chinese(rng: random.Random) -> str:
     return f"{town}{district}{road}{number}{building}{unit}{room}{postcode}"
 
 
-def fake_address(lang: str, rng: random.Random) -> str:
-    """One fake address of a country that writes `lang`, in one of that country's real forms."""
+def fake_address(lang: str, rng: random.Random, *, country: str | None = None) -> str:
+    """One fake address of `country` (else a random country that writes `lang`), in one of its real forms."""
     countries, _ = LANGUAGES[lang]
-    country = rng.choice(countries)
+    country = country or rng.choice(countries)
     if lang == "zho":
         return _chinese(rng)
     if lang == "fas":

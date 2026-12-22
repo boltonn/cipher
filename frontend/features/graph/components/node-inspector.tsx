@@ -127,7 +127,11 @@ export function NodeInspector({
               </h2>
               {entity.isVerified && <BadgeCheck size={14} className="mt-0.5 shrink-0 text-primary" />}
             </div>
-            <EntityTypeBadge type={entity.entityType} detail={selectorType} />
+            <EntityTypeBadge
+              type={entity.entityType}
+              detail={selectorType}
+              subtype={(profile?.detail?.selectorSubtype as string | undefined) ?? null}
+            />
             {selectorCount > 0 && !isUnrolled && (
               <p className="text-[11px] text-muted-foreground">
                 Drawn with its {selectorCount} {selectorCount === 1 ? "selector" : "selectors"} folded in.

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { FLOATING_OVER_DIALOG } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,7 +17,16 @@ import {
 import { ENTITY_TYPE_META, SELECTOR_TYPE_META } from "@/features/entities/components/entity-type-meta";
 import { useCreateMention, useDeleteMention, useUpdateMention } from "@/features/entities/hooks/use-mentions";
 import { lineBoxes } from "@/features/entities/lib/line-boxes";
-import { SELECTOR_TYPES, type EntityType, type Mention, type SelectorType } from "@/features/entities/types";
+import {
+  SELECTOR_SUBTYPE_LABELS,
+  SELECTOR_TYPES,
+  selectorLabel,
+  selectorSubtypesOf,
+  type EntityType,
+  type Mention,
+  type SelectorSubtype,
+  type SelectorType,
+} from "@/features/entities/types";
 import { cn } from "@/lib/utils";
 import { Check, HelpCircle, Link2Off, Loader2, X } from "lucide-react";
 import { forwardRef, Fragment, useEffect, type ReactNode } from "react";
@@ -46,6 +56,8 @@ export function labelText(text: string): ReactNode {
 export interface MentionLabel {
   entityType: EntityType;
   selectorType: SelectorType | null;
+  /** platform / network within the selector type (Instagram, Bitcoin); null when not known */
+  selectorSubtype?: SelectorSubtype | null;
 }
 
 const NAME_LABELS: {
@@ -55,13 +67,52 @@ const NAME_LABELS: {
   { entityType: "person", key: "1" },
   { entityType: "organization", key: "2" },
   { entityType: "location", key: "3" },
+  { entityType: "group", key: "4" },
+  { entityType: "product", key: "5" },
 ];
 
 function sameLabel(mention: Mention, label: MentionLabel) {
   return (
     mention.entityType === label.entityType &&
-    (label.entityType !== "selector" || mention.selectorType === label.selectorType)
+    (label.entityType !== "selector" ||
+      (mention.selectorType === label.selectorType &&
+        (mention.selectorSubtype ?? null) === (label.selectorSubtype ?? null)))
   );
+}
+
+/** Selector kinds as menu items; a kind with subtypes (social handle) opens its platforms. */
+function SelectorKindItems({ current, onPick }: { current?: Mention; onPick: (label: MentionLabel) => void }) {
+  return SELECTOR_TYPES.map((selectorType) => {
+    const meta = SELECTOR_TYPE_META[selectorType];
+    const subtypes = selectorSubtypesOf(selectorType);
+    const icon = <meta.Icon size={13} className={ENTITY_TYPE_META.selector.textClass} />;
+    const item = (subtype: SelectorSubtype | null, text: string) => {
+      const label = { entityType: "selector" as const, selectorType, selectorSubtype: subtype };
+      return (
+        <DropdownMenuItem key={subtype ?? selectorType} onSelect={() => onPick(label)} className="gap-2 text-xs">
+          {subtype ? null : icon}
+          {text}
+          {current && sameLabel(current, label) && <Check size={12} className="ml-auto" />}
+        </DropdownMenuItem>
+      );
+    };
+    if (!subtypes.length) return item(null, meta.label);
+    const isCurrent = current?.entityType === "selector" && current.selectorType === selectorType;
+    return (
+      <DropdownMenuSub key={selectorType}>
+        <DropdownMenuSubTrigger className="gap-2 text-xs">
+          {icon}
+          {meta.label}
+          {isCurrent && <Check size={12} className="ml-auto" />}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
+          {item(null, "Not known")}
+          <DropdownMenuSeparator />
+          {subtypes.map((subtype) => item(subtype, SELECTOR_SUBTYPE_LABELS[subtype]))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    );
+  });
 }
 
 /** The type menu: names first (with their 1-2-3 keys), selector kinds in a submenu. */
@@ -91,17 +142,7 @@ function LabelMenuItems({ current, onPick }: { current?: Mention; onPick: (label
           Selector
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
-          {SELECTOR_TYPES.map((selectorType) => {
-            const meta = SELECTOR_TYPE_META[selectorType];
-            const label = { entityType: "selector" as const, selectorType };
-            return (
-              <DropdownMenuItem key={selectorType} onSelect={() => onPick(label)} className="gap-2 text-xs">
-                <meta.Icon size={13} className={ENTITY_TYPE_META.selector.textClass} />
-                {meta.label}
-                {current && sameLabel(current, label) && <Check size={12} className="ml-auto" />}
-              </DropdownMenuItem>
-            );
-          })}
+          <SelectorKindItems current={current} onPick={onPick} />
         </DropdownMenuSubContent>
       </DropdownMenuSub>
     </>
@@ -142,6 +183,10 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
         ? ENTITY_TYPE_META[mention.entityType].Icon
         : HelpCircle;
   const busy = update.isPending || remove.isPending;
+  const typeLabel =
+    mention.entityType === "selector" && mention.selectorType
+      ? selectorLabel(mention.selectorType, mention.selectorSubtype)
+      : (meta?.label ?? "Unlabelled");
 
   const relabel = (label: MentionLabel) => {
     if (sameLabel(mention, label)) return;
@@ -151,6 +196,7 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
         payload: {
           entityType: label.entityType,
           selectorType: label.selectorType,
+          selectorSubtype: label.selectorSubtype ?? null,
         },
       });
     }
@@ -184,8 +230,8 @@ export const MentionChip = forwardRef<HTMLSpanElement, MentionChipProps>(functio
           <button
             type="button"
             disabled={busy}
-            aria-label={`${meta?.label ?? "Unlabelled"} -- change type`}
-            title="Change type"
+            aria-label={`${typeLabel} -- change type`}
+            title={`${typeLabel} -- change type`}
             onClick={(e) => e.stopPropagation()}
             className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm align-[-0.1em] opacity-80 hover:bg-foreground/10 hover:opacity-100"
           >
@@ -251,13 +297,14 @@ interface MentionLabelToolbarProps {
 /** Floats over a fresh text selection: label it in one click (or 1 / 2 / 3), resolve later. */
 export function MentionLabelToolbar({ rect, span, onMore, onClose }: MentionLabelToolbarProps) {
   const create = useCreateMention(onClose);
-  const label = ({ entityType, selectorType }: MentionLabel) =>
+  const label = ({ entityType, selectorType, selectorSubtype }: MentionLabel) =>
     create.mutate({
       mentionedType: "extractedText",
       mentionedId: span.textId,
       surfaceText: span.surfaceText,
       entityType,
       selectorType,
+      selectorSubtype: selectorSubtype ?? null,
       startOffset: span.startOffset,
       endOffset: span.endOffset,
     });
@@ -283,9 +330,11 @@ export function MentionLabelToolbar({ rect, span, onMore, onClose }: MentionLabe
     <div
       role="toolbar"
       aria-label="Label the selection"
+      {...FLOATING_OVER_DIALOG}
       onMouseDown={(e) => e.preventDefault()}
       style={{ position: "fixed", top: rect.bottom + 6, left: rect.left }}
-      className="z-50 flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-lg"
+      // an open dialog turns pointer events off on the body this is portaled to
+      className="pointer-events-auto z-[60] flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-lg"
     >
       {NAME_LABELS.map(({ entityType, key }) => {
         const meta = ENTITY_TYPE_META[entityType];
@@ -312,19 +361,7 @@ export function MentionLabelToolbar({ rect, span, onMore, onClose }: MentionLabe
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
-          {SELECTOR_TYPES.map((selectorType) => {
-            const meta = SELECTOR_TYPE_META[selectorType];
-            return (
-              <DropdownMenuItem
-                key={selectorType}
-                onSelect={() => label({ entityType: "selector", selectorType })}
-                className="gap-2 text-xs"
-              >
-                <meta.Icon size={13} className={ENTITY_TYPE_META.selector.textClass} />
-                {meta.label}
-              </DropdownMenuItem>
-            );
-          })}
+          <SelectorKindItems onPick={label} />
         </DropdownMenuContent>
       </DropdownMenu>
       <span className="mx-0.5 h-4 w-px bg-border" />

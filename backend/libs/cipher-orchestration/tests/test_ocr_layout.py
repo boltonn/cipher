@@ -164,3 +164,32 @@ def test_block_update_takes_text():
     assert PageBlockUpdate(text="UNITED STATES").text == "UNITED STATES"
     with pytest.raises(ValueError):
         PageBlockUpdate(text="")
+
+
+async def test_merged_blocks_become_one_box_in_reading_order(monkeypatch):
+    from cipher.orchestration import correct_text
+    from cipher.schemas.content.extraction import ExtractedText
+
+    def block(text: str, start: int | None, xmin: float) -> PageBlock:
+        box = BoundingBox(xmin=xmin, ymin=0.2, xmax=xmin + 0.1, ymax=0.3)
+        end = None if start is None else start + len(text)
+        return PageBlock(page=1, text=text, box=box, start_offset=start, end_offset=end)
+
+    layout = [block("Health", 6, 0.3), block("Other", 20, 0.8), block("Wexley", 0, 0.1), block("ONE", None, 0.5)]
+    text = ExtractedText.model_construct(id="t", content="Wexley Health ... Other", layout=layout)
+    saved: dict = {}
+
+    async def with_block(session, *, file_id, index):
+        return text
+
+    async def save_layout(session, *, text, blocks, corrected_by):
+        saved["blocks"] = blocks
+
+    monkeypatch.setattr(correct_text, "_text_with_block", with_block)
+    monkeypatch.setattr(correct_text, "_save_layout", save_layout)
+    merged = await correct_text.merge_blocks(None, file_id="f", indexes=[3, 0, 2], corrected_by="me")
+
+    assert merged.text == "Wexley\nHealth\nONE"
+    assert (merged.box.xmin, merged.box.xmax) == (0.1, 0.6)
+    assert (merged.start_offset, merged.end_offset) == (0, 12)
+    assert [b.text for b in saved["blocks"]] == ["Wexley\nHealth\nONE", "Other"]

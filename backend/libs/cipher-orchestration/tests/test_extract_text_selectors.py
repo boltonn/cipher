@@ -142,3 +142,19 @@ async def test_scanner_workers_match_inline_scan():
     ]
     with TextScanner(workers=0) as inline, TextScanner(workers=2) as pooled:
         assert await inline.scan(jobs) == await pooled.scan(jobs)
+
+
+def test_a_longer_read_replaces_the_stored_short_span():
+    from cipher.orchestration.extract_selectors import _superseded_spans
+    from cipher.schemas.graph.ontology import SelectorType
+    from pyselectors import extract_selectors
+
+    text = "Call 1-866-555-0142 today"
+    spans = [s for s in extract_selectors(text) if s.selector_type == SelectorType.PHONE]
+    start = text.index("866")
+    stored = [
+        ("short", SelectorType.PHONE, start, start + len("866-555-0142")),
+        ("same", SelectorType.PHONE, spans[0].start_offset, spans[0].end_offset),
+        ("other type", SelectorType.EMAIL, start, start + 3),
+    ]
+    assert _superseded_spans(spans, stored) == {"short"}

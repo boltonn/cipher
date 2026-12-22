@@ -181,7 +181,11 @@ function DeckRow({ entity, deckId, canEdit }: { entity: Entity; deckId: string; 
         </Link>
       </TableCell>
       <TableCell>
-        <EntityTypeBadge type={entity.entityType} detail={entity.selectorType ?? null} />
+        <EntityTypeBadge
+          type={entity.entityType}
+          detail={entity.selectorType ?? null}
+          subtype={entity.selectorSubtype ?? null}
+        />
       </TableCell>
       <TableCell className="text-xs text-muted-foreground">
         {others === 0 ? "Only here" : `${others} other dataset${others === 1 ? "" : "s"}`}

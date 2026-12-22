@@ -14,7 +14,7 @@ export function EmblemImage({
   className,
   isDimmed = false,
 }: {
-  emblem: Pick<Emblem, "id">;
+  emblem: Pick<Emblem, "id"> & Partial<Pick<Emblem, "dateUpdated">>;
   /** Open the file the emblem was found in. */
   onOpen?: () => void;
   className?: string;
@@ -23,7 +23,7 @@ export function EmblemImage({
   const image = (
     // eslint-disable-next-line @next/next/no-img-element -- authenticated API image, already resized server-side
     <img
-      src={emblemsService.getThumbnailUrl(emblem.id)}
+      src={emblemsService.getThumbnailUrl(emblem.id, undefined, emblem.dateUpdated)}
       alt=""
       loading="lazy"
       className={cn("h-full w-full object-contain p-2", isDimmed && "opacity-50 grayscale")}
@@ -47,6 +47,7 @@ export function EmblemFileViewer({ emblem, onClose }: { emblem: Emblem | null; o
     <FileViewerDialog
       file={emblem && shown ? { ...shown, type: "file" } : null}
       isOpen={!!emblem}
+      focusEmblemId={emblem?.id}
       onOpenChange={(open) => !open && onClose()}
     />
   );

@@ -45,6 +45,9 @@ class EmblemBase(BaseModel):
     detector_model: str | None = Field(default=None, description="What found it")
     detection_confidence: float | None = Field(default=None, ge=0, le=1)
     perceptual_hash: str | None = Field(default=None, description="dHash of the emblem, 64 bits as hex")
+    look_alike_group: str | None = Field(
+        default=None, description="Set when an analyst separated it: groups only with emblems of the same value"
+    )
     wordmark: str | None = Field(default=None, description="Words written in the emblem, as printed")
     suggested_owner: str | None = Field(
         default=None, description="What a model says the emblem identifies (a suggestion, never an assignment)"
@@ -72,13 +75,33 @@ class Emblem(EmblemBase):
     document_count: int = Field(default=0, description="Distinct documents and emails holding this image")
     pending_match_count: int = Field(default=0)
     date_created: datetime
+    date_updated: datetime | None = Field(default=None, description="Last change, e.g. its box redrawn")
 
 
 class EmblemSearchRequest(PageParams):
     datasets: list[str] | None = Field(default=None)
     status: EmblemStatus | None = Field(default=None)
     entity_id: str | None = Field(default=None)
+    image_id: str | None = Field(default=None, description="Only emblems in this image (sha256)")
     limit: int = Field(default=48, ge=1, le=200)
+
+
+class EmblemBox(BaseModel):
+    """A box an analyst drew, normalized to the upright image."""
+
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    width: float = Field(gt=0.005, le=1)
+    height: float = Field(gt=0.005, le=1)
+
+
+class EmblemBoxUpdate(BaseModel):
+    bounding_box: EmblemBox
+
+
+class EmblemDraw(BaseModel):
+    image_id: str = Field(description="sha256 of the image it is in")
+    bounding_box: EmblemBox
 
 
 class PaginatedEmblems(PaginatedResponse):
@@ -138,6 +161,10 @@ class EmblemIdsRequest(BaseModel):
     emblem_ids: list[str] = Field(min_length=1, max_length=500)
 
 
+class EmblemRegroupRequest(EmblemIdsRequest):
+    look_alike_group: str | None = Field(description="The group to put them back in (undo of separate); null = default")
+
+
 class EmblemSuggestion(BaseModel):
     """One proposed owner for a group of look-alike emblems: accept or reject them together."""
 
@@ -146,7 +173,7 @@ class EmblemSuggestion(BaseModel):
     entity_type: str = Field(description="organization, or group for a club")
     match_method: EmblemMatchMethod = Field(description="The strongest reason among the group's proposals")
     similarity_score: float
-    match_ids: list[str] = Field(description="Every proposal in the group (what accept / reject review)")
+    match_ids: list[str] = Field(description="Every proposal in the group, one per emblem in `emblems` order")
     emblems: list[Emblem]
     document_count: int
     owner_emblem_id: str | None = Field(default=None, description="The owner's avatar (or another of its emblems)")

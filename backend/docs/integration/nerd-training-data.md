@@ -31,7 +31,9 @@ unchecking leaves those. `is_mentions_corrected` alone flips on the first fix, s
   `ExtractedTextRepository.set_mentions_checked`; API `FileText.date_mentions_checked` and
   `PUT /files/{id}/text/mentions-checked {isChecked}`; frontend `FileText.dateMentionsChecked`,
   `filesService.setMentionsChecked` + `useSetMentionsChecked` (`features/files/api.ts`) and the "Mark mentions
-  checked" button in `file-workspace.tsx` (text mode). `gold.py select` copies files into a sample folder,
+  checked" button (`features/files/components/mentions-checked-button.tsx`), shown in `file-workspace.tsx`
+  (text mode) and, since 2026-12-21, in the Search/Text preview (`features/search/components/preview-pane.tsx`,
+  text view with entities on). `gold.py select` copies files into a sample folder,
   `gold.py export --dataset`; `corpus.py --gold-dataset` (default `nerd-gold`) replaces the checklist.
 - Checked filter (2026-12-20): `FileBrowserRequest.is_mentions_checked` (`GET /datasets/{id}/browse?isMentionsChecked=`,
   true = checked, false = text not yet checked, files without text left out) via `_mentions_checked` in postgres

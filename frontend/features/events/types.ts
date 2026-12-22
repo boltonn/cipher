@@ -5,6 +5,9 @@ import type { EntityType } from "@/features/entities/types";
 export const EVENT_TYPES = ["travel", "lodging", "reservation", "meeting", "gathering", "delivery", "other"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
+/** File tags (`EVENT_FILE_TAG` / `TRAVEL_FILE_TAG`) saying the text is about an event, and the type each implies. */
+export const EVENT_FILE_TAGS: Record<string, EventType> = { event: "meeting", travel: "travel" };
+
 export const EVENT_STATUSES = ["confirmed", "tentative", "cancelled", "completed"] as const;
 export type EventStatus = (typeof EVENT_STATUSES)[number];
 
@@ -179,6 +182,33 @@ export interface EventUpdatePayload {
   isVerified?: boolean;
   tags?: string[];
   notes?: string | null;
+}
+
+/** Body for `POST /events`; participants and places are attached afterwards. */
+export interface EventCreatePayload {
+  datasetIds: string[];
+  fileId?: string | null;
+  eventType: EventType;
+  title: string;
+  summary?: string | null;
+  dateStart: string;
+  dateEnd?: string | null;
+  timezone?: string | null;
+  isAllDay?: boolean;
+  datePrecision?: DatePrecision;
+  status?: EventStatus;
+  details?: EventDetails | null;
+  /** `llm` when a model read it from the file; omitted for one typed in by hand. */
+  extractor?: string | null;
+  extractionModel?: string | null;
+  confidence?: number | null;
+  isVerified?: boolean;
+}
+
+/** An event a model read from a file, not stored yet (`POST /files/{id}/events/suggestions`). */
+export interface EventSuggestion extends EventCreatePayload {
+  participants: EventParticipantCreatePayload[];
+  places: EventPlaceCreatePayload[];
 }
 
 /** Body for `POST /events/{id}/participants` (camelCase over the wire). */

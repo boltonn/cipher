@@ -192,6 +192,7 @@ function RelationshipCard({ rel }: { rel: OntologyRelationship }) {
 const ENTITY_SCHEMA: Record<EntityType, string> = {
   person: "Person",
   organization: "Organization",
+  product: "Product",
   location: "Location",
   selector: "Selector",
   group: "Group",

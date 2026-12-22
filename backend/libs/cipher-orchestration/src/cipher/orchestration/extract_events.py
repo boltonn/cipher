@@ -73,6 +73,7 @@ from cipher.schemas.graph.event import (
     EventCreate,
     EventSensitivity,
     EventStatus,
+    EventSuggestion,
     EventType,
 )
 from cipher.schemas.graph.event_participant import EventParticipantCreate, EventParticipantRole, RsvpStatus
@@ -86,6 +87,7 @@ from cipher.utils.uri import read_bytes
 
 if TYPE_CHECKING:
     from pyparse.parsers.calendar.ics import ParsedCalendarEvent, ParsedCalendarPerson
+    from pyprompt import PromptRunner
     from pyprompt.schemas import ParsedEvent
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -470,6 +472,34 @@ def _llm_event_to_create(
     )
 
 
+def llm_event_links(
+    parsed: "ParsedEvent", *, author: NamedParticipant | None
+) -> tuple[list[EventParticipantCreate], list[EventPlaceCreate]]:
+    """The participants and places of one LLM `ParsedEvent`, stand-in names resolved to `author` or dropped."""
+    participants: list[EventParticipantCreate] = []
+    for participant in parsed.participants:
+        name, email = _llm_participant_identity(participant.name, author)
+        if not name and not email:
+            continue
+        role = participant.role.strip().lower()
+        participants.append(
+            EventParticipantCreate(
+                raw_name=name,
+                raw_email=email,
+                role=role if role in _PARTICIPANT_ROLES else EventParticipantRole.ATTENDEE,
+            )
+        )
+    places = [
+        EventPlaceCreate(
+            raw_text=place.text.strip(),
+            role=role if (role := place.role.strip().lower()) in _PLACE_ROLES else EventPlaceRole.VENUE,
+        )
+        for place in parsed.places
+        if place.text.strip()
+    ]
+    return participants, places
+
+
 async def persist_llm_events(
     events: "list[ParsedEvent]",
     *,
@@ -504,33 +534,46 @@ async def persist_llm_events(
         seen |= keys
 
         event = await event_repo.add_event(create)
-        for participant in parsed.participants:
-            name, email = _llm_participant_identity(participant.name, author)
-            if not name and not email:
-                continue
-            role = participant.role.strip().lower()
-            await event_repo.add_participant(
-                event_id=event.id,
-                payload=EventParticipantCreate(
-                    raw_name=name,
-                    raw_email=email,
-                    role=role if role in _PARTICIPANT_ROLES else EventParticipantRole.ATTENDEE,
-                ),
-            )
-        for place in parsed.places:
-            text = place.text.strip()
-            if not text:
-                continue
-            role = place.role.strip().lower()
-            await event_repo.add_place(
-                event_id=event.id,
-                payload=EventPlaceCreate(
-                    raw_text=text,
-                    role=role if role in _PLACE_ROLES else EventPlaceRole.VENUE,
-                ),
-            )
+        participants, places = llm_event_links(parsed, author=author)
+        for participant in participants:
+            await event_repo.add_participant(event_id=event.id, payload=participant)
+        for place in places:
+            await event_repo.add_place(event_id=event.id, payload=place)
         written += 1
     return written
+
+
+async def suggest_file_events(
+    session: "AsyncSession", runner: "PromptRunner", file_id: str, *, dataset_id: str, travel_only: bool = False
+) -> list[EventSuggestion]:
+    """Read one file's text with the events prompt and return what it finds, without storing anything.
+
+    Returns:
+        The events found, each with its participants and places; empty when the file has no text.
+    """
+    extracted = await PostgresExtractedTextRepository(session=session).get_by_file_id(file_id)
+    if extracted is None or not (extracted.content or "").strip():
+        return []
+    author = _author(extracted)
+    result = await runner.extract_events(
+        extracted.content,
+        reference_date=_reference_date(extracted),
+        author=_author_label(author),
+        travel_only=travel_only,
+    )
+    from pyprompt.prompts.registry import EVENTS, TRAVEL_EVENTS
+
+    model = runner.pack_model_name(TRAVEL_EVENTS if travel_only else EVENTS)
+    suggestions: list[EventSuggestion] = []
+    for parsed in result.events:
+        create = _llm_event_to_create(parsed, dataset_id=dataset_id, file_id=file_id, model=model)
+        if create is None:
+            continue
+        participants, places = llm_event_links(parsed, author=author)
+        suggestions.append(
+            EventSuggestion(**create.model_dump(by_alias=False), participants=participants, places=places)
+        )
+    return suggestions
 
 
 # --------------------------------------------------------------------------- #

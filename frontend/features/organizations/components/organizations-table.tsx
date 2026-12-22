@@ -90,11 +90,14 @@ export function OrganizationsTable({
                     onClick={(event) => event.stopPropagation()}
                     className="flex items-center gap-2 font-medium text-foreground group-hover:text-primary"
                   >
-                    <EmblemAvatar
-                      emblemId={avatars?.[org.id]}
-                      fallback={<Building2 size={13} className="shrink-0 text-muted-foreground" />}
-                      className="h-4 w-4"
-                    />
+                    {/* a wide slot so wordmark logos stay legible and names line up */}
+                    <span className="flex h-5 w-8 shrink-0 items-center justify-center">
+                      <EmblemAvatar
+                        emblemId={avatars?.[org.id]}
+                        fallback={<Building2 size={13} className="text-muted-foreground" />}
+                        className="h-5 w-8"
+                      />
+                    </span>
                     <span className="truncate">{entityLabel(org.displayName)}</span>
                     {org.isVerified && <BadgeCheck size={13} className="shrink-0 text-primary" />}
                   </Link>

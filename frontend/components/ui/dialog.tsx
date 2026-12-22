@@ -36,11 +36,18 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   );
 }
 
+/**
+ * Marks a floating bar drawn outside a dialog (portaled to the body, e.g. the label-the-selection toolbar) as
+ * part of whatever dialog it was opened from: clicking it doesn't close the dialog.
+ */
+export const FLOATING_OVER_DIALOG = { "data-floating-over-dialog": "" } as const;
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
   overlayClassName,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
@@ -55,6 +62,10 @@ function DialogContent({
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
+        onInteractOutside={(event) => {
+          if ((event.target as Element | null)?.closest?.("[data-floating-over-dialog]")) event.preventDefault();
+          onInteractOutside?.(event);
+        }}
         {...props}
       >
         {children}

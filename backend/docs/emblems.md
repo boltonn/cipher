@@ -33,21 +33,40 @@ On `rag` (survey, hand-labelled): precision 0.82, recall 0.85 at 0.5 with the ru
 ## Review (`/organizations/emblems`, the **Emblems** button on Organizations)
 
 - **Suggestions**: pending proposals, one compact row per look-alike group (copies of one mark) and proposed
-  owner. **Accept** assigns every copy (and rejects their other proposals), **Reject** drops the proposal; the
-  row's menu has **Different owner…** and **Not an emblem**. Clicking the owner opens a side panel beside the
-  list (its emblems, other names, a link to its full page) with the same decisions.
-- **Unidentified**: unassigned emblems with no owner proposed, grouped into look-alike marks (CLIP ≥ 0.9 or dHash ≤ 6 bits),
-  most-seen first, with **Assign to…** (starting from the name read in the mark), **Create organization** (or club) and **Not an emblem**. There are no
+  owner, with all four decisions on the row: **Accept** assigns every copy (and rejects their other proposals),
+  **Wrong owner** drops the proposal, **Different owner…** (a dropdown of organizations and clubs, closest
+  names first) and **Not an emblem**. Clicking the owner (or "+N") opens a side panel beside the list (its
+  emblems, other names, a link to its full page) where the copies can be ticked: decisions apply to the
+  ticked copies, and **Separate** moves them out of the group. The amber "Reads …" line opens the source file.
+- **Unidentified**: unassigned emblems with no owner proposed, grouped into look-alike marks (CLIP ≥ 0.95 or dHash ≤ 6 bits; 0.9 chained unrelated small icons into one group),
+  most-seen first. "N look-alike images" opens the group beside the list to tick images, decide on just those,
+  or **Separate** them (undo in the toast): `emblem.look_alike_group` keeps separated emblems grouped only
+  with each other (migration 0127). Each row has **Assign to…** (starting from the name read in the mark), **Create organization** (or club) and **Not an emblem**. There are no
   unnamed organizations: a mark is named when someone creates its owner, which then belongs to every dataset
   the emblems were found in.
 - **Assigned** / rejected, with undo. An owner's page lists its emblems; its primary emblem is its avatar.
 
 API: `GET /emblems`, `/emblems/unidentified`, `/emblems/suggestions`, `/emblems/matches`, `/emblems/avatars`
 (`{owner: emblem id}`), `/emblems/{id}/thumbnail` (just the crop);
-`POST /emblems/assign | unassign | reject | unreject | matches/review | {id}/primary`.
+`POST /emblems/assign | unassign | reject | unreject | separate | regroup | matches/review | {id}/primary`.
 
 ## Not built
 
 Asking the model about every photo (not only CLIP candidates) for patches, flags and vehicle markings,
 and the patch-on-person membership suggestions it would feed. The vision model already boxes marks in the
 photos and pages it is shown; what is missing is choosing which photos to show it, at ~1-2 s each.
+
+## Fixing boxes in the file viewer
+
+An image's View has an **Emblems** toggle (beside text regions and license plates). It boxes each emblem found
+in the image, labelled with its owner or the words read in it (amber: the image model's box; primary: an
+analyst's). Click a box to **Adjust box** or say **Not an emblem**; **Draw emblem** boxes a mark the model
+missed. A redrawn or drawn box gets a new crop and hash at once (`PUT /emblems/{id}/box`, `POST /emblems`);
+its CLIP embedding is cleared and filled by the next `find-emblems`, after which `match-emblems` matches it.
+Opening an emblem's file from the Emblems page shows the layer with that emblem selected.
+
+Drawing or redrawing a box marks the model's unassigned boxes that lie inside it (80% of their area) as not
+an emblem: they were parts of the mark (one logo split into letter tiles). That rejection is the machine's,
+so it doesn't make `match-emblems` reject look-alikes. When text regions and emblems are both shown, the smaller box
+is on top wherever boxes overlap, whichever layer it belongs to: click the lettering for its text region, anywhere
+else in the mark for the emblem. Emblem boxes are dashed with a shield on their label; text regions are solid.

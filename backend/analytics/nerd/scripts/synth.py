@@ -46,11 +46,21 @@ from tqdm import tqdm
 PROCESSED = Path.home() / "data" / "ner" / "processed"
 
 
+def person_provider(locale: str) -> type:
+    """Faker's name lists for a locale, else its language's (Faker has no `en_AU` names; it uses `en`)."""
+    for name in (locale, locale.split("_")[0]):
+        try:
+            return importlib.import_module(f"faker.providers.person.{name}").Provider
+        except ModuleNotFoundError:
+            continue
+    raise ModuleNotFoundError(f"Faker has no person names for {locale}")
+
+
 def given_names() -> frozenset[str]:
     """Lower-cased given names of every locale the swap draws from."""
     names: set[str] = set()
     for locale in NAME_LOCALES:
-        provider = importlib.import_module(f"faker.providers.person.{locale}").Provider
+        provider = person_provider(locale)
         for attribute in ("first_names", "first_names_male", "first_names_female"):
             names.update(str(n).casefold() for n in getattr(provider, attribute, ()))
     return frozenset(names)

@@ -332,6 +332,22 @@ class DismissNameGroupRequest(BaseModel):
     )
 
 
+class RenameNameGroupRequest(BaseModel):
+    """Cut a whole name group down to the part that is the name (`Greg Wexley - Hilltop Boys` -> `Greg Wexley`)."""
+
+    dataset_id: str = Field(description="Dataset this belongs to")
+    normalized_value: str
+    name: str = Field(min_length=1, max_length=200, description="The name as written, a part of the group's name")
+
+
+class RenameNameGroupResult(BaseModel):
+    """How many of the group's mentions were cut down; the skipped ones don't contain the name."""
+
+    normalized_value: str = Field(description="The name group the mentions moved to")
+    renamed: int
+    skipped: int
+
+
 class NamedPerson(BaseModel):
     """A resolved person named in the same file whose given name or surname is this one-word name."""
 

@@ -110,7 +110,7 @@ export function EmblemAssigned({
             icon={Building2}
             summary={filters.entityId ? ownerLabel(owner?.displayName) : undefined}
             onClear={() => change({ ...filters, entityId: undefined })}
-            contentClassName="w-72 p-2"
+            contentClassName="w-72 p-0"
           >
             <OwnerPicker
               datasetIds={datasetIds}

@@ -39,6 +39,7 @@ from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.display_name import refresh_display_names
 from cipher.datastores.postgres.repositories.entity import NAME_TRGM_FLOOR, CandidateRequest
 from cipher.datastores.postgres.repositories.entity_evidence import refresh_entity_evidence
+from cipher.datastores.postgres.repositories.mention import in_dataset
 from cipher.datastores.postgres.repositories.name_group import refresh_name_groups
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
@@ -91,6 +92,7 @@ from cipher.schemas.graph.ontology import EntitySource, EntityType, Relationship
 from cipher.schemas.interaction.tag import TagTargetType
 
 _NAME_TYPES = [EntityType.PERSON, EntityType.ORGANIZATION]
+_NAMED_THING_TYPES = [EntityType.PRODUCT, EntityType.GROUP]
 _REVIEW_ROWS_PER_GROUP = 5
 _NAME_CHUNK = 100  # names or entities resolved together: one query per kind, one commit
 _KEY_PROBE_CHUNK = 10000  # single-column key values per IN clause
@@ -1793,6 +1795,66 @@ async def _run_units(
     return totals
 
 
+async def _resolve_named_things(session: AsyncSession, dataset_id: str) -> Counter:
+    """Products and named groups (a team, club or committee): one entity per type and name key.
+
+    Each unresolved name mention of these types links to the entity of its type whose name key it shares,
+    created (from its most common spelling) when none exists. Their names are distinctive enough that
+    the person / organization scoring isn't needed.
+    """
+    out: Counter = Counter()
+    rows = (
+        await session.execute(
+            select(
+                MentionTable.entity_type,
+                MentionTable.normalized_value,
+                func.array_agg(MentionTable.id),
+                func.mode().within_group(MentionTable.surface_text),
+            )
+            .where(
+                in_dataset(dataset_id),
+                MentionTable.entity_id.is_(None),
+                MentionTable.entity_type.in_(_NAMED_THING_TYPES),
+                MentionTable.entity_attribute == "name",
+                MentionTable.normalized_value.is_not(None),
+            )
+            .group_by(MentionTable.entity_type, MentionTable.normalized_value)
+        )
+    ).all()
+    mention_repo = PostgresMentionRepository(session=session)
+    entity_repo = PostgresEntityRepository(session=session)
+    for entity_type, key, mention_ids, spelling in rows:
+        entity_id = (
+            await session.execute(
+                select(EntityTable.id)
+                .where(
+                    EntityTable.entity_type == entity_type,
+                    EntityTable.display_name_normalized == key,
+                    resolvable_in(dataset_id),
+                )
+                .order_by(EntityTable.date_created)
+                .limit(1)
+            )
+        ).scalar()
+        if entity_id is None:
+            entity = await entity_repo.create_entity(
+                EntityCreate(
+                    dataset_ids=[dataset_id],
+                    entity_type=entity_type,
+                    display_name=spelling.strip()[:200],
+                    source=EntitySource.EXTRACTION,
+                ),
+                commit=False,
+            )
+            entity_id = entity.id
+            out[f"{entity_type.value}_entities_created"] += 1
+        out[f"{entity_type.value}_mentions_attached"] += await mention_repo.attach_many(
+            mention_ids, entity_id, commit=False
+        )
+    await session.commit()
+    return out
+
+
 async def resolve_entities_workflow(
     session: AsyncSession,
     dataset_id: str,
@@ -1951,6 +2013,7 @@ async def resolve_entities_workflow(
         size=len,
     )
 
+    named_things = await _resolve_named_things(session, dataset_id)
     await report("counts", 0, 5, detail="sure merges")
     entities_merged = await _apply_sure_merges(session, dataset_id, sure_merges)
     await report("counts", 1, 5, detail="display names")
@@ -1989,6 +2052,7 @@ async def resolve_entities_workflow(
         "display_names_repicked": names_repicked,
         "wrong_type_entities_dissolved": wrong_type_dissolved,
         "given_name_entities_dissolved": dissolved,
+        **named_things,
     }
     logger.success(f"Resolved entities for dataset {dataset_id}: {counts}")
     return counts

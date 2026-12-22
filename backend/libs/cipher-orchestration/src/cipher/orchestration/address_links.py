@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cipher.datastores.postgres.repositories import PostgresEntityRepository, PostgresGraphRepository
 from cipher.datastores.postgres.tables.entity_relationship_candidate import EntityRelationshipCandidateTable
 from cipher.datastores.postgres.tables.mention import MentionTable
+from cipher.datastores.postgres.utils import row_batches
 from cipher.places.address import ParsedAddress, parse_address, same_address
 from cipher.schemas.graph.entity import EntityCreate
 from cipher.schemas.graph.entity_relationship import EntityRelationshipCreate, RelationshipCandidateMethod
@@ -156,32 +157,32 @@ async def link_addresses(session: AsyncSession, dataset_id: str) -> dict[str, in
 
     blocks = (await session.execute(text(_ADDRESS_BLOCKS_SQL), {"ds": dataset_id})).all()
     if blocks:
-        await session.execute(
-            pg_insert(EntityRelationshipCandidateTable)
-            .values(
-                [
-                    {
-                        "dataset_id": dataset_id,
-                        "src_entity_id": block.person_id,
-                        "dst_entity_id": block.address_id,
-                        "relationship_type": RelationshipType.LIVES_AT,
-                        "confidence": 0.85 if block.texts > 1 else 0.7,
-                        "method": RelationshipCandidateMethod.ADDRESS_BLOCK,
-                        "evidence_mention_id": block.mention_id,
-                        "attributes": {},
-                        "explanation": {
-                            "texts": block.texts,
-                            "date_first": block.date_first.isoformat() if block.date_first else None,
-                            "date_last": block.date_last.isoformat() if block.date_last else None,
-                            "reason": "address printed under the name"
-                            + (f" in {block.texts} texts" if block.texts > 1 else ""),
-                        },
-                    }
-                    for block in blocks
-                ]
+        values = [
+            {
+                "dataset_id": dataset_id,
+                "src_entity_id": block.person_id,
+                "dst_entity_id": block.address_id,
+                "relationship_type": RelationshipType.LIVES_AT,
+                "confidence": 0.85 if block.texts > 1 else 0.7,
+                "method": RelationshipCandidateMethod.ADDRESS_BLOCK,
+                "evidence_mention_id": block.mention_id,
+                "attributes": {},
+                "explanation": {
+                    "texts": block.texts,
+                    "date_first": block.date_first.isoformat() if block.date_first else None,
+                    "date_last": block.date_last.isoformat() if block.date_last else None,
+                    "reason": "address printed under the name"
+                    + (f" in {block.texts} texts" if block.texts > 1 else ""),
+                },
+            }
+            for block in blocks
+        ]
+        for batch in row_batches(EntityRelationshipCandidateTable, values):
+            await session.execute(
+                pg_insert(EntityRelationshipCandidateTable)
+                .values(batch)
+                .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
             )
-            .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
-        )
         await session.commit()
     counts["address_block_suggestions"] = len(blocks)
     counts["address_places_created"] = places.created

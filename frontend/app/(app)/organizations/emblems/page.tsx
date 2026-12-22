@@ -13,7 +13,8 @@ import { EmblemUnidentified } from "@/features/emblems/components/emblem-unident
 import { useEmblemSuggestions, useUnidentifiedEmblems } from "@/features/emblems/hooks/use-emblems";
 import { usePageSearchParams, type PageSearchParams } from "@/hooks/use-page-search-params";
 import { formatCompactNumber } from "@/lib/utils";
-import { Database, HelpCircle, Shield, Sparkles } from "lucide-react";
+import { ChevronRight, Database, HelpCircle, Shield, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 type EmblemTab = "suggestions" | "unidentified" | "assigned";
@@ -45,12 +46,21 @@ export default function EmblemsPage({ searchParams }: { searchParams: PageSearch
     <div className="relative flex h-full flex-col">
       <PageFooterSlot>
         <div className="mx-auto flex min-h-0 w-full max-w-400 flex-1 flex-col px-6 pt-5">
-          <PageHeader
-            eyebrow="Emblems"
-            value={datasetIds.length === 0 ? "No dataset selected" : "Logos, crests, seals and flags"}
-            icon={<Shield />}
-            actions={<DatasetSelect datasetIds={datasetIds} onChange={setDatasetIds} />}
-          />
+          <PageHeader actions={<DatasetSelect datasetIds={datasetIds} onChange={setDatasetIds} />}>
+            <div className="flex min-w-0 flex-col leading-tight">
+              <h1 className="flex items-center gap-1 truncate text-sm font-semibold text-foreground">
+                <Link href="/organizations" className="font-medium text-muted-foreground hover:text-primary">
+                  Organizations
+                </Link>
+                <ChevronRight size={13} className="shrink-0 text-muted-foreground" />
+                Emblems
+              </h1>
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Shield size={12} className="shrink-0" />
+                {datasetIds.length === 0 ? "No dataset selected" : "Logos, crests, seals and flags"}
+              </span>
+            </div>
+          </PageHeader>
           {datasetIds.length === 0 ? (
             <EmptyState
               className="mt-6"

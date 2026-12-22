@@ -235,6 +235,8 @@ async def find_emblems(
     """
     from PIL import Image, UnidentifiedImageError
 
+    from cipher.utils.images import open_upright
+
     rows = (
         await session.execute(
             text(
@@ -282,29 +284,28 @@ async def find_emblems(
             )
 
         try:
-            with Image.open(path) as image:
-                image.load()
-                if not is_labelled and not has_colours(image):
-                    counts["two_colours"] += 1
-                    continue
-                if reader is None:
+            image = open_upright(path.read_bytes())  # boxes in the upright frame, as every image step
+            if not is_labelled and not has_colours(image):
+                counts["two_colours"] += 1
+                continue
+            if reader is None:
+                found = [emblem_row(WHOLE_IMAGE, image, None)]
+            else:
+                reading = await reader.find_emblems(data_url(image), fine_detail=max(image.size) > fine_detail_side)
+                found = []
+                for mark in merge_marks(reading.emblems):
+                    box = mark_box(mark)
+                    part = crop(image, box)
+                    if min(part.size) < min_side:
+                        counts["too_small"] += 1
+                        continue
+                    found.append(emblem_row(box, part, mark))
+                found = list({json.dumps(e.bounding_box, sort_keys=True): e for e in found}.values())
+                if not found:
                     found = [emblem_row(WHOLE_IMAGE, image, None)]
+                    is_rejected = not is_labelled
                 else:
-                    reading = await reader.find_emblems(data_url(image), fine_detail=max(image.size) > fine_detail_side)
-                    found = []
-                    for mark in merge_marks(reading.emblems):
-                        box = mark_box(mark)
-                        part = crop(image, box)
-                        if min(part.size) < min_side:
-                            counts["too_small"] += 1
-                            continue
-                        found.append(emblem_row(box, part, mark))
-                    found = list({json.dumps(e.bounding_box, sort_keys=True): e for e in found}.values())
-                    if not found:
-                        found = [emblem_row(WHOLE_IMAGE, image, None)]
-                        is_rejected = not is_labelled
-                    else:
-                        is_rejected = False
+                    is_rejected = False
         except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as error:
             logger.warning(f"Emblem candidate {row.id[:12]} not read: {error}")
             counts["unreadable"] += 1
@@ -317,11 +318,48 @@ async def find_emblems(
             counts["emblems"] += len(found)
             counts["cropped"] += sum(e.bounding_box != WHOLE_IMAGE for e in found)
         await session.commit()
+    counts["boxes_embedded"] = await embed_drawn_boxes(
+        session, dataset_id=dataset_id, clip=clip, model_name=clip_filter.model_name
+    )
     logger.success(
         f"Emblems: {counts['emblems']:,} new ({counts['cropped']:,} cropped from pages and photos) in "
         f"{len(candidates):,} new candidates of {len(rows):,} images; {counts['not_emblem']:,} with none"
     )
     return counts
+
+
+async def embed_drawn_boxes(session: "AsyncSession", *, dataset_id: str, clip: "CLIP", model_name: str) -> int:
+    """Embed the crops of emblems an analyst drew or redrew (their embedding is cleared). Returns how many."""
+    from cipher.utils.images import open_upright
+
+    rows = (
+        await session.execute(
+            text(
+                """SELECT em.id, em.bounding_box,
+                       (SELECT f.uri FROM file f WHERE f.sha256 = em.image_id ORDER BY f.parent_id IS NOT NULL, f.id
+                        LIMIT 1) AS uri
+                   FROM emblem em WHERE em.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND em.embedding IS NULL"""
+            ),
+            {"dataset_id": dataset_id},
+        )
+    ).all()
+    embedded = 0
+    for row in tqdm(rows, desc="Embedding drawn emblem boxes", disable=not rows):
+        if row.uri is None:
+            continue
+        try:
+            part = crop(open_upright(Path(unquote(urlparse(row.uri).path)).read_bytes()), row.bounding_box)
+        except OSError as error:
+            logger.warning(f"Emblem {row.id}: image unreadable ({error})")
+            continue
+        vector = list(clip.embed_imgs_batch(clip.preprocess_imgs([part.convert("RGB")]))[0])
+        await session.execute(
+            text("UPDATE emblem SET embedding = CAST(:vector AS vector), embedding_model = :model WHERE id = :id"),
+            {"id": row.id, "vector": str(vector), "model": model_name},
+        )
+        embedded += 1
+    await session.commit()
+    return embedded
 
 
 async def match_emblems(
