@@ -1,6 +1,5 @@
-"""Extracted-text reads the API serves, independent of the backend that stores them.
+"""Extracted-text reads and writes the API uses, independent of the backend that stores them.
 
-Writes and processing (upserts, batch lookups for extraction steps) stay on the Postgres class.
 See docs/datastores.md.
 """
 
@@ -42,3 +41,27 @@ class ExtractedTextRepository(ABC):
         self, subject_key: str, file_id: str, date_from: datetime, date_to: datetime, dataset_id: str
     ) -> list[ConversationEmailText]:
         """Emails in `dataset_id` sent between the dates whose subject contains `subject_key`, each with its text."""
+
+    @abstractmethod
+    async def get_by_id(self, text_id: str) -> ExtractedText | None:
+        """A text seen through its earliest copy the session can see."""
+
+    @abstractmethod
+    async def set_mentions_checked(self, *, text_id: str, is_checked: bool, reviewed_by: str) -> None:
+        """Mark (or unmark) every mention in a text as right -- a checked text is gold / retraining data.
+
+        Checking also counts as correcting (pipeline re-runs keep its mentions); unchecking leaves that alone.
+
+        Args:
+            text_id: The text, shared by every copy of it.
+            is_checked: True once its mentions are right, whether or not any needed fixing.
+            reviewed_by: The user marking it.
+        """
+
+    @abstractmethod
+    async def get_text_ids(self, file_ids: list[str]) -> dict[str, str]:
+        """`file_id -> text_id` for the subset of `file_ids` that have a text."""
+
+    @abstractmethod
+    async def get_copies(self, text_id: str, dataset_ids: frozenset[str] | None = None) -> list[str]:
+        """The files holding this text, oldest first, limited to `dataset_ids` (None: all)."""

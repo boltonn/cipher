@@ -2,12 +2,14 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
+from clir.api.deps import settings as text_model_settings
 from fastapi import APIRouter
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi_offline import FastAPIOffline
 from pydantic.json_schema import models_json_schema
+from setfitcv.api.deps import settings as image_model_settings
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -35,6 +37,7 @@ from cipher.api.routes import (
     persons,
     runs,
     search,
+    start,
     tables,
     tags,
     translations,
@@ -66,6 +69,9 @@ from cipher.utils.fastapi.middleware import (
 )
 
 service_info = get_package_info(name="cipher-api")
+# Search embeds one query at a time; the GPU is left to the pipeline and the LLM unless SEARCH_MODEL_DEVICE says so.
+text_model_settings.model_device = settings.search_model_device
+image_model_settings.device = settings.search_model_device
 # Every route, the docs and the static files live under /api (the frontend calls http://host:8000/api/...).
 API_PREFIX = "/api"
 
@@ -115,6 +121,7 @@ api = APIRouter(prefix=API_PREFIX)
 api.include_router(chat.router, dependencies=SCOPED)
 api.include_router(emails.router, dependencies=SCOPED)
 api.include_router(runs.router, dependencies=SCOPED)
+api.include_router(start.router, dependencies=SCOPED)
 api.include_router(datasets.router, dependencies=SCOPED)
 api.include_router(enrichments.router, dependencies=SCOPED)
 api.include_router(files.router, dependencies=SCOPED)

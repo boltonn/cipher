@@ -8,7 +8,9 @@ import numpy as np
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.emblem import LOOK_ALIKE_SIMILARITY, EmblemRepository
 from cipher.datastores.postgres.utils import affected_rows
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError
 from cipher.schemas.identity.emblem import (
     Emblem,
     EmblemAssignmentMethod,
@@ -58,10 +60,6 @@ def _emblem(row: Any) -> Emblem:
     return Emblem.model_validate(values)
 
 
-# 0.9 chained unrelated small icons (social buttons, plain shapes) into one group on rag; 0.95 keeps real copies together
-LOOK_ALIKE_SIMILARITY = 0.95
-
-
 def look_alike_groups(
     emblems: list[Emblem], vectors: list[str | None], *, min_similarity: float, max_hash_distance: int
 ) -> list[list[int]]:
@@ -104,7 +102,7 @@ def hamming(first: str, second: str) -> int:
     return (int(first, 16) ^ int(second, 16)).bit_count()
 
 
-class PostgresEmblemRepository:
+class PostgresEmblemRepository(EmblemRepository):
     """Reads and decisions on `emblem` and `emblem_match`."""
 
     def __init__(self, session: AsyncSession) -> None:
@@ -146,8 +144,17 @@ class PostgresEmblemRepository:
         """Redraw an emblem's box. Its embedding is cleared until `find-emblems` embeds the new crop. Caller commits.
 
         Raises:
-            IntegrityError: another emblem in the image already has this box.
+            EntityAlreadyExistsError: another emblem in the image already has this box.
         """
+        taken = await self.session.scalar(
+            text(
+                """SELECT other.id FROM emblem em JOIN emblem other ON other.image_id = em.image_id AND other.id <> em.id
+                   WHERE em.id = :id AND other.bounding_box = CAST(:box AS jsonb)"""
+            ),
+            {"id": emblem_id, "box": json.dumps(box, sort_keys=True)},
+        )
+        if taken:
+            raise EntityAlreadyExistsError("Emblem", "bounding_box", json.dumps(box))
         result = await self.session.execute(
             text(
                 """UPDATE emblem SET bounding_box = CAST(:box AS jsonb), perceptual_hash = :phash, embedding = NULL,
@@ -164,9 +171,9 @@ class PostgresEmblemRepository:
         Returns its id, or None when the reader can see no file with the image.
 
         Raises:
-            IntegrityError: another emblem in the image already has this box.
+            EntityAlreadyExistsError: another emblem in the image already has this box.
         """
-        return (
+        emblem_id = (
             await self.session.execute(
                 text(
                     """INSERT INTO emblem (id, image_id, dataset_ids, bounding_box, detector_model, detection_confidence,
@@ -175,11 +182,14 @@ class PostgresEmblemRepository:
                            ARRAY(SELECT DISTINCT f.dataset_id FROM file f WHERE f.sha256 = CAST(:image_id AS varchar)),
                            CAST(:box AS jsonb), 'analyst', 1, :phash, now()
                        WHERE EXISTS (SELECT 1 FROM file f WHERE f.sha256 = CAST(:image_id AS varchar))
-                       RETURNING id"""
+                       ON CONFLICT DO NOTHING RETURNING id"""
                 ),
                 {"image_id": image_id, "box": json.dumps(box, sort_keys=True), "phash": perceptual_hash},
             )
         ).scalar_one_or_none()
+        if emblem_id is None and await self.image_dataset_ids(image_id):
+            raise EntityAlreadyExistsError("Emblem", "bounding_box", json.dumps(box))
+        return emblem_id
 
     async def checked_image_ids(self, *, dataset_id: str) -> set[str]:
         """Images in the dataset already checked: kept as emblems or rejected (by a model or an analyst)."""

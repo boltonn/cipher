@@ -74,6 +74,7 @@ async def write_head_scores(
         model=heads.source_name,
         replaces=HEADS_SOURCE_PREFIX,
     )
+    await session.commit()
 
 
 async def score_image_heads_workflow(

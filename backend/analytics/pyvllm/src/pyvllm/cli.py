@@ -1,9 +1,10 @@
-"""`pyvllm up|down|status|logs <model>` -- manage the local vLLM models (`llm`, `ocr`, `translate`)."""
+"""`pyvllm up|down|status|logs <model>` -- manage the local vLLM models (`llm`, `translate`)."""
 
 from typing import Annotated
 
 import typer
 
+from pyvllm.install import VLLM_CUDA, install_vllm
 from pyvllm.models import MODELS
 from pyvllm.server import is_healthy, log_path, running_pid, served_models, start, stop
 
@@ -17,6 +18,12 @@ def _specs(names: list[str] | None):
     if unknown:
         raise typer.BadParameter(f"unknown model(s) {sorted(unknown)} -- choose from {list(MODELS)}")
     return [MODELS[name] for name in names or MODELS]
+
+
+@app.command()
+def install(cuda: Annotated[str, typer.Option(help="CUDA build of vLLM and torch")] = VLLM_CUDA) -> None:
+    """Install vLLM in its own venv: it pins its own torch, so it can't share the workspace's."""
+    install_vllm(cuda=cuda)
 
 
 @app.command()

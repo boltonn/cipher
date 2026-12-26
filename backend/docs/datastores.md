@@ -18,7 +18,7 @@ scale and cheap aggregations.
 
 ## 1. Repositories and the registry
 
-A **repository** is one read interface in `cipher.datastores.base` (`entity`, `mention`, `file`, …), one
+A **repository** is one interface, reads and writes, in `cipher.datastores.base` (`entity`, `mention`, `file`, …), one
 to one with a Postgres repository class. For each:
 
 - `base/{name}.py` holds the ABC with the **read** methods the API calls;
@@ -26,13 +26,22 @@ to one with a Postgres repository class. For each:
 - `ElasticsearchXRepository` / `Neo4jGraphRepository` implement the same reads and return the same
   `cipher-schemas` models.
 
-Read routes depend on the registry-selected repository (`*RepositoryDep`, `deps/datastores.py`); write
-routes and every pipeline step use the Postgres class, because processing must read what it just wrote.
+Routes read and write through the repository the registry selects (`*RepositoryDep`, `deps/datastores.py`), so
+switching a backend changes no route. Pipeline steps use the Postgres classes. Repositories only Postgres has
+(emblems, enrichments, groups, identity documents, translations, graph analytics) have an interface too, but are not
+registered yet.
 
-**Rules for a repository ABC:** each public method is an API read (on the ABC), an API write, or
-processing (both Postgres only); ABC methods take and return `cipher-schemas` models or primitives,
+**Elasticsearch writes are not built yet.** Each is marked `@planned`, so an edit on a repository set to Elasticsearch
+answers 501; nothing is quietly written to Postgres instead. When building one, write with `refresh="wait_for"` so the
+change is searchable when the call returns. Elasticsearch has no transaction over several documents, so there a
+request that makes several changes can be left half done.
+
+**Rules for a repository ABC:** each public method is one the API uses, read or write (on the ABC), or
+processing (Postgres only); ABC methods take and return `cipher-schemas` models or primitives,
 never tuples, ORM rows or dicts; no session or SQL in a signature; routes reach data only through
-repositories; schema management stays outside the ABC.
+repositories; schema management stays outside the ABC; a repository never commits: the
+request or pipeline step that called it does, once
+([one transaction per request](integration/fastapi-lifespan-dependencies.md#one-transaction-per-request)).
 
 **The registry** (`cipher-datastores/registry.py`) lists, per repository and backend, `implemented`,
 `planned` or `unsupported`. Class paths are strings imported only when selected, so a deployment without
@@ -63,10 +72,12 @@ settings; only `chunk_retrieval` matters there.
 
 ### Status
 
-Every API repository has an ABC, a Postgres implementation and an Elasticsearch implementation. The only
-reads Elasticsearch doesn't serve are graph traversal (`neighbors`, `traverse`, `top_connections`):
-deliberately unsupported, so put `graph` on `postgres` or `neo4j`. Not registered (processing internals):
-`enrichment`, `enrichment_run`, `entity_name_key`, `contact`, `database_metrics`.
+Every registered repository has an ABC, a Postgres implementation and an Elasticsearch implementation whose
+searches and lists are built. Its writes, and some reads only edit pages used (relationship evidence, for one), are
+still `@planned`. Graph traversal (`neighbors`, `traverse`, `top_connections`) is deliberately unsupported there, so
+put `graph` on `postgres` or `neo4j`. Not registered: `emblem`, `enrichment`, `graph_analytics`, `group`,
+`identity_document` and `translation` (interface, Postgres only); `enrichment_run`, `entity_name_key`, `contact` and
+`database_metrics` (no interface).
 
 ---
 

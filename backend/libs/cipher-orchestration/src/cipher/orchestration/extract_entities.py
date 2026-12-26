@@ -633,7 +633,7 @@ async def _write_batched_mentions(
     text leaves `processed`, so another copy of it is still read.
     """
     try:
-        return await mention_repo.add_mentions_batch([m for ms in batched.values() for m in ms], commit=False)
+        return await mention_repo.add_mentions_batch([m for ms in batched.values() for m in ms])
     except Exception as e:  # noqa: BLE001 -- retried per file below, so one bad text fails alone
         logger.warning(f"Batched mention insert failed, writing file by file: {e}")
         await session.rollback()
@@ -641,6 +641,7 @@ async def _write_batched_mentions(
     for enrichment_id, mentions in batched.items():
         try:
             written += await mention_repo.add_mentions_batch(mentions)
+            await session.commit()
         except Exception as e:
             logger.error(f"Writing mentions failed for enrichment {enrichment_id}: {e}")
             await session.rollback()
@@ -831,6 +832,7 @@ async def extract_entities_workflow(
                         entity_for=entity_for,
                         keep=both(keep, outside_spans(quoted_copies.covered(extracted))),
                     )
+                    await session.commit()
                     processed.add(extracted.id)
                     mention_count += written_mentions
                     relation_count += written_relations
@@ -859,6 +861,7 @@ async def extract_entities_workflow(
 
     if rescan:
         emptied = await PostgresEntityRepository(session=session).delete_empty_provisional(dataset_id)
+        await session.commit()
         logger.info(f"Dropped {emptied} auto-created entities left with no evidence")
     logger.success(
         f"Extracted {mention_count} name/address mentions and {relation_count} mention relations "

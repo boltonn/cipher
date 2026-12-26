@@ -20,7 +20,7 @@
             "program": "${workspaceFolder}/services/cli/src/cipher/cli/setfitcv.py",
             "args": [
                 "process",
-                "/home/boltonn/models/transformers/clip-vit-base-patch16",
+                "/home/boltonn/models/transformers/clip-vit-large-patch14",
                 "--batch-size", "2",
                 "--path", "/home/boltonn/mobile/backend/data/images",
                 "--dataset-name", "my_mobile"

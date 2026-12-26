@@ -1,4 +1,4 @@
-import { useAgentConfig } from "../api";
+import { useAgentConfig, useLocalModel } from "../api";
 import type { JudgedSource } from "../types";
 import { useChatStore } from "./use-chat-store";
 import { useModelOptions } from "./use-model-options";
@@ -8,6 +8,7 @@ export function useChatRequest() {
   const { keys, model: storedModel, autonomy } = useChatStore();
   const { effectiveModel } = useModelOptions();
   const { data: agentConfig } = useAgentConfig();
+  const { data: localModel } = useLocalModel();
   const model = effectiveModel(storedModel);
   const provider = model.split(":")[0];
   const isLocal = provider === "local"; // an unauthenticated on-machine server
@@ -31,5 +32,9 @@ export function useChatRequest() {
     };
   };
 
-  return { model, provider, needsClientKey: !isLocal && !hasServerKey && !apiKey, requestOptions };
+  const needsClientKey = !isLocal && !hasServerKey && !apiKey;
+  /** Why the local model can't answer now, if it can't. */
+  const localModelOff = isLocal && localModel && localModel.state !== "on" ? localModel.state : undefined;
+
+  return { model, provider, needsClientKey, localModelOff, canSend: !needsClientKey && !localModelOff, requestOptions };
 }

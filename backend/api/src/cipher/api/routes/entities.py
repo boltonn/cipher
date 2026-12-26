@@ -6,39 +6,29 @@ import phonenumbers
 from fastapi import APIRouter, HTTPException, Query
 from loguru import logger
 from pyselectors.normalize import normalize_selector
-from sqlalchemy.exc import IntegrityError
 
 from cipher.api.deps.access import DatasetAccessDep, match_discoverable
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.connections import DatastoresDep
+from cipher.api.deps.connections import DatastoresDep, RequestTransactionDep
 from cipher.api.deps.datastores import (
+    CommentRepositoryDep,
     EntityMatchRepositoryDep,
     EntityRepositoryDep,
+    GraphRepositoryDep,
     LocationRepositoryDep,
     MentionRelationshipRepositoryDep,
     MentionRepositoryDep,
     NameSuggestionRepositoryDep,
     RelationshipCandidateRepositoryDep,
 )
-from cipher.api.deps.postgres import (
-    CommentDatastoreDep,
-    EntityDatastoreDep,
-    EntityMatchDatastoreDep,
-    GraphDatastoreDep,
-    GroupDatastoreDep,
-    MentionDatastoreDep,
-    MentionRelationshipDatastoreDep,
-    NameSuggestionDatastoreDep,
-    RelationshipCandidateDatastoreDep,
-)
+from cipher.api.deps.postgres import GroupRepositoryDep
+from cipher.api.deps.services import EntityCuratorServiceDep
 from cipher.api.routes.locations import entity_selectors
 from cipher.api.utils import stored_country
 from cipher.datastores.postgres.utils import normalize_name
-from cipher.orchestration.ambiguous_names import take_apart
-from cipher.orchestration.resolve_locations import place_entities
 from cipher.places import Gazetteer
 from cipher.schemas._base.base import camelize_keys
-from cipher.schemas._base.exceptions import EntityNotFoundError
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.graph.entity import (
     Entity,
@@ -149,7 +139,7 @@ def _normalize_selector_value(
 
 @router.post("", summary="Create an entity node", response_model=Entity)
 async def create_entity(
-    entity: EntityCreate, user: CurrentUserDep, access: DatasetAccessDep, datastore: EntityDatastoreDep
+    entity: EntityCreate, user: CurrentUserDep, access: DatasetAccessDep, datastore: EntityRepositoryDep
 ) -> Entity:
     """Manually create an entity node in a dataset or deck you're a member of; its tags are yours."""
     access.require(*entity.dataset_ids)
@@ -158,7 +148,7 @@ async def create_entity(
 
 @router.post("/attach", summary="Add entities to a dataset or deck", response_model=EntityAttachResult)
 async def attach_entities(
-    request: EntityAttachRequest, access: DatasetAccessDep, datastore: EntityDatastoreDep
+    request: EntityAttachRequest, access: DatasetAccessDep, datastore: EntityRepositoryDep
 ) -> EntityAttachResult:
     """Add these entities to a dataset or deck you're a member of: its members can then see them."""
     access.require(request.dataset_id)
@@ -168,7 +158,7 @@ async def attach_entities(
 
 @router.delete("/{entity_id}/datasets/{dataset_id}", summary="Take an entity off a dataset or deck", status_code=204)
 async def detach_entity(
-    entity_id: str, dataset_id: str, access: DatasetAccessDep, datastore: EntityDatastoreDep
+    entity_id: str, dataset_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep
 ) -> None:
     """Remove a dataset or deck you're a member of from an entity, unless it has mentions there."""
     access.require(dataset_id)
@@ -183,8 +173,8 @@ async def create_group(
     request: GroupCreate,
     user: CurrentUserDep,
     access: DatasetAccessDep,
-    groups: GroupDatastoreDep,
-    entities: EntityDatastoreDep,
+    groups: GroupRepositoryDep,
+    entities: EntityRepositoryDep,
 ) -> GroupCreated:
     """A `group` entity of any kind (default `analyst_set`); members are the `memberIds` its kind takes.
 
@@ -210,7 +200,7 @@ async def create_group(
         entity, member_count = await groups.create_group(
             request, reviewed_by=user.id, key=key, platform=platform, selector_id=selector_id
         )
-    except IntegrityError as exc:
+    except EntityAlreadyExistsError as exc:
         raise HTTPException(
             status_code=409,
             detail=f"{with_article(group_kind_label(request.kind)).capitalize()} with that identifier already exists",
@@ -237,16 +227,17 @@ async def list_entities_discoverable(
     access: DatasetAccessDep,
     stores: DatastoresDep,
     datastore: EntityRepositoryDep,
+    transaction: RequestTransactionDep,
 ) -> DiscoverableMatches:
     """Only for a name search (`query`): without one, every dataset with any entity would match."""
     if not (params.query or "").strip():
         return DiscoverableMatches()
 
-    async def probe(dataset_id: str) -> bool:
+    async def has_match(dataset_id: str) -> bool:
         one = params.model_copy(update={"dataset_ids": [dataset_id], "page": 1, "limit": 1})
         return bool((await datastore.list_entities(one)).data)
 
-    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
+    return await match_discoverable(access=access, stores=stores, transaction=transaction, has_match=has_match)
 
 
 @router.get(
@@ -353,7 +344,7 @@ async def list_entity_match_groups(
 
 @router.post("/matches/{match_id}/resolve", summary="Resolve an entity match", response_model_by_alias=True)
 async def resolve_entity_match(
-    match_id: str, review: EntityMatchReview, user: CurrentUserDep, datastore: EntityMatchDatastoreDep
+    match_id: str, review: EntityMatchReview, user: CurrentUserDep, datastore: EntityMatchRepositoryDep
 ):
     """Confirm or reject a candidate resolution."""
     resolved = await datastore.resolve_match(match_id, review.model_copy(update={"reviewed_by": user.id}))
@@ -364,7 +355,7 @@ async def resolve_entity_match(
 
 @router.post("/matches/resolve-batch", summary="Bulk-resolve entity matches")
 async def resolve_entity_matches_batch(
-    body: EntityMatchBatchReview, user: CurrentUserDep, datastore: EntityMatchDatastoreDep
+    body: EntityMatchBatchReview, user: CurrentUserDep, datastore: EntityMatchRepositoryDep
 ) -> dict:
     """Apply many confirm/reject decisions in one transaction -- the fast bulk-annotation path."""
     return camelize_keys(await datastore.resolve_matches_batch(reviewed_by=user.id, decisions=body.decisions))
@@ -372,7 +363,7 @@ async def resolve_entity_matches_batch(
 
 @router.post("/matches/name-group/dismiss", summary="Dismiss a name group ('none of these')")
 async def dismiss_entity_match_name_group(
-    body: NameGroupDismissRequest, user: CurrentUserDep, datastore: EntityMatchDatastoreDep
+    body: NameGroupDismissRequest, user: CurrentUserDep, datastore: EntityMatchRepositoryDep
 ) -> dict:
     """Reject every pending candidate for a name group -- a captured negative for calibration."""
     rejected = await datastore.dismiss_name_group(
@@ -453,7 +444,7 @@ async def list_name_suggestion_evidence(
     response_model=NameSuggestionAccepted,
 )
 async def accept_name_suggestion(
-    body: NameSuggestionAccept, user: CurrentUserDep, access: DatasetAccessDep, names: NameSuggestionDatastoreDep
+    body: NameSuggestionAccept, user: CurrentUserDep, access: DatasetAccessDep, names: NameSuggestionRepositoryDep
 ) -> NameSuggestionAccepted:
     """Settle both names (attach the name group; create the entity if no id is given; confirm it) and add the edge."""
     access.require(body.dataset_id)
@@ -465,7 +456,7 @@ async def accept_name_suggestion(
 
 @router.post("/name-suggestions/dismiss", summary="Dismiss a name-level suggestion")
 async def dismiss_name_suggestion(
-    body: NameSuggestionDismiss, user: CurrentUserDep, names: NameSuggestionDatastoreDep
+    body: NameSuggestionDismiss, user: CurrentUserDep, names: NameSuggestionRepositoryDep
 ) -> dict:
     """Never offer it again; the names stay in the Resolve queue."""
     return camelize_keys({"dismissed": await names.dismiss(body.mention_relationship_ids, reviewed_by=user.id)})
@@ -477,7 +468,7 @@ async def dismiss_name_suggestion(
     response_model_by_alias=True,
 )
 async def resolve_relationship_candidate(
-    candidate_id: str, review: RelationshipReview, user: CurrentUserDep, datastore: RelationshipCandidateDatastoreDep
+    candidate_id: str, review: RelationshipReview, user: CurrentUserDep, datastore: RelationshipCandidateRepositoryDep
 ):
     """Confirm (promote to a real edge) or reject a proposed edge."""
     resolved = await datastore.resolve(candidate_id, review.model_copy(update={"reviewed_by": user.id}))
@@ -491,7 +482,7 @@ async def resolve_relationship_candidate(
     summary="Every value the data gives an entity's attributes, and conflicts",
     response_model=list[EntityAttributeValues],
 )
-async def get_entity_attributes(entity_id: str, datastore: EntityDatastoreDep) -> list[EntityAttributeValues]:
+async def get_entity_attributes(entity_id: str, datastore: EntityRepositoryDep) -> list[EntityAttributeValues]:
     """Date of birth, sex, nationality, place of birth...: each value with its files ("also seen")."""
     return await datastore.attribute_values(entity_id)
 
@@ -507,7 +498,7 @@ async def get_entity(entity_id: str, datastore: EntityRepositoryDep) -> Entity:
 
 @router.patch("/{entity_id}", summary="Update an entity", response_model=Entity)
 async def update_entity(
-    entity_id: str, data: EntityUpdate, user: CurrentUserDep, datastore: EntityDatastoreDep
+    entity_id: str, data: EntityUpdate, user: CurrentUserDep, datastore: EntityRepositoryDep
 ) -> Entity:
     """Patch an entity node; a tag list edit is recorded as yours."""
     entity = await datastore.update_entity(entity_id, data, user_id=user.id)
@@ -525,7 +516,7 @@ _DETAIL_UPDATE_MODEL = {
 
 
 @router.patch("/{entity_id}/detail", summary="Update an entity's type-specific detail")
-async def update_entity_detail(entity_id: str, body: dict, datastore: EntityDatastoreDep) -> dict:
+async def update_entity_detail(entity_id: str, body: dict, datastore: EntityRepositoryDep) -> dict:
     """Patch the organization/location/selector/vehicle detail row for an entity.
 
     Person detail (date of birth, sex, nationality) is edited through the persons API.
@@ -559,9 +550,9 @@ async def update_entity_detail(entity_id: str, body: dict, datastore: EntityData
 @router.delete("/{entity_id}", summary="Delete an entity")
 async def delete_entity(
     entity_id: str,
-    datastore: EntityDatastoreDep,
-    comment_datastore: CommentDatastoreDep,
-    mention_datastore: MentionDatastoreDep,
+    datastore: EntityRepositoryDep,
+    comment_datastore: CommentRepositoryDep,
+    mention_datastore: MentionRepositoryDep,
     discard_mentions: Annotated[
         bool, Query(alias="discardMentions", description="Also delete its mentions ('not an entity')")
     ] = False,
@@ -614,7 +605,7 @@ async def get_entity_profile(entity_id: str, access: DatasetAccessDep, datastore
     response_model=list[RestrictedEvidence],
 )
 async def get_restricted_evidence(
-    entity_id: str, access: DatasetAccessDep, datastore: EntityDatastoreDep
+    entity_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep
 ) -> list[RestrictedEvidence]:
     """How many mentions, faces and identity documents about the entity sit only in datasets you can't see.
 
@@ -628,7 +619,7 @@ async def get_restricted_evidence(
 
 
 @router.post("/{entity_id}/promote", summary="Promote a provisional entity", response_model=Entity)
-async def promote_entity(entity_id: str, user: CurrentUserDep, datastore: EntityDatastoreDep) -> Entity:
+async def promote_entity(entity_id: str, user: CurrentUserDep, datastore: EntityRepositoryDep) -> Entity:
     """Keep a provisional entity as a new canonical one (a person gets its own person page).
 
     Rejects its pending merge proposals -- the analyst has said it is none of them.
@@ -640,7 +631,9 @@ async def promote_entity(entity_id: str, user: CurrentUserDep, datastore: Entity
 
 
 @router.post("/promote-batch", summary="Verify many auto-created entities")
-async def promote_entities_batch(body: EntityBatchRequest, user: CurrentUserDep, datastore: EntityDatastoreDep) -> dict:
+async def promote_entities_batch(
+    body: EntityBatchRequest, user: CurrentUserDep, datastore: EntityRepositoryDep
+) -> dict:
     """Bulk Verify -- keep each auto-created entity as a real one (see `promote`)."""
     promoted = [await datastore.promote_entity(entity_id, reviewed_by=user.id) for entity_id in body.entity_ids]
     return {"promoted": sum(entity is not None for entity in promoted)}
@@ -653,13 +646,16 @@ def _gazetteer():
 
 
 @router.post("/retype", summary="Change the type of auto-created entities")
-async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreDep) -> dict:
+async def retype_entities(
+    body: EntityRetypeRequest, datastore: EntityRepositoryDep, curator: EntityCuratorServiceDep
+) -> dict:
     """Person / organization / location for auto-created entities (e.g. `Maplecrest Towers` minted as a person).
 
     Their name mentions follow; edges the new type can't have are removed. One that becomes a
     location the gazetteer knows (`DELAWARE`) is folded into that shared place entity. Verified
     entities are refused -- edit those by hand.
     """
+    gazetteer = await asyncio.to_thread(_gazetteer) if body.entity_type == EntityType.LOCATION else None
     totals = {"retyped": 0, "mentions": 0, "edges_removed": 0, "places_matched": 0}
     for entity_id in dict.fromkeys(body.entity_ids):
         entity = await datastore.get_entity(entity_id)
@@ -674,30 +670,31 @@ async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreD
         totals["retyped"] += 1
         totals["mentions"] += counts["mentions"]
         totals["edges_removed"] += counts["edges_removed"]
-        if body.entity_type == EntityType.LOCATION:
-            gazetteer = await asyncio.to_thread(_gazetteer)
-            if place := gazetteer.resolve(entity.display_name):
-                place_id = (await place_entities(datastore.session, [place], dataset_ids=entity.dataset_ids))[place.id]
-                await datastore.merge_entities(canonical_id=place_id, provisional_id=entity_id)
-                totals["places_matched"] += 1
+        if gazetteer and (place := gazetteer.resolve(entity.display_name)):
+            place_id = await curator.place_entity(place, dataset_ids=entity.dataset_ids)
+            await datastore.merge_entities(canonical_id=place_id, provisional_id=entity_id)
+            totals["places_matched"] += 1
     return camelize_keys(totals)
 
 
 @router.post("/{entity_id}/ambiguous", summary="Mark an auto-created entity's name ambiguous")
-async def mark_entity_ambiguous(entity_id: str, user: CurrentUserDep, datastore: EntityDatastoreDep) -> dict:
+async def mark_entity_ambiguous(entity_id: str, user: CurrentUserDep, curator: EntityCuratorServiceDep) -> dict:
     """Its name could be several entities (`Wexley`: two people), so it is taken apart.
 
     Its mentions go back to unresolved, its merge suggestions become suggestions for its name, and the name
     leaves the Resolve queue as ambiguous, so a mention can still be linked one at a time where the text
     makes it clear. Only auto-created, unverified entities.
     """
-    keys = await take_apart(datastore.session, entity_id=entity_id, reviewed_by=user.id)
+    keys = await curator.take_apart(entity_id, reviewed_by=user.id)
     return {"names": keys}
 
 
 @router.post("/{entity_id}/merge", summary="Merge entities into this one")
 async def merge_into_entity(
-    entity_id: str, body: EntityMergeRequest, datastore: EntityDatastoreDep, relations: MentionRelationshipDatastoreDep
+    entity_id: str,
+    body: EntityMergeRequest,
+    datastore: EntityRepositoryDep,
+    relations: MentionRelationshipRepositoryDep,
 ) -> dict:
     """Fold each source into the path entity: mentions, edges, faces and reviews move, its names become aliases.
 
@@ -728,7 +725,7 @@ async def merge_into_entity(
     summary="Unmerge a name group: take its mentions off the entity and back to the Resolve queue",
 )
 async def unresolve_entity_name(
-    entity_id: str, body: UnresolveNameRequest, user: CurrentUserDep, datastore: EntityMatchDatastoreDep
+    entity_id: str, body: UnresolveNameRequest, user: CurrentUserDep, datastore: EntityMatchRepositoryDep
 ) -> dict:
     """Undo a name-group resolution: its mentions detach and its resolution returns to pending.
 
@@ -805,9 +802,9 @@ async def attach_selector(
     entity_id: str,
     body: SelectorLinkRequest,
     user: CurrentUserDep,
-    datastore: EntityDatastoreDep,
-    graph: GraphDatastoreDep,
-    mentions: MentionDatastoreDep,
+    datastore: EntityRepositoryDep,
+    graph: GraphRepositoryDep,
+    mentions: MentionRepositoryDep,
 ) -> SelectorMention:
     """Link a selector to the entity and report how many mentions already carry its normalized value."""
     actor = await datastore.get_entity(entity_id)
@@ -936,7 +933,7 @@ async def entity_names(
     summary="The same phone number written differently (with or without its country code)",
     response_model=list[Entity],
 )
-async def same_phone(entity_id: str, datastore: EntityDatastoreDep) -> list[Entity]:
+async def same_phone(entity_id: str, datastore: EntityRepositoryDep) -> list[Entity]:
     """Phone selectors whose digits end with this one's (or this one's end with theirs), at least 7 digits."""
     return await datastore.same_phone(entity_id)
 
@@ -958,7 +955,7 @@ async def selector_evidence(
     summary="Link an existing selector node to an actor entity",
 )
 async def link_selector(
-    entity_id: str, selector_id: str, user: CurrentUserDep, datastore: EntityDatastoreDep, graph: GraphDatastoreDep
+    entity_id: str, selector_id: str, user: CurrentUserDep, datastore: EntityRepositoryDep, graph: GraphRepositoryDep
 ) -> dict:
     """Manual `has_selector` edge to this exact selector node (the one its mentions point at).
 
@@ -993,7 +990,7 @@ async def link_selector(
 
 
 @router.delete("/{entity_id}/selectors/{selector_id}", summary="Detach a selector from an entity")
-async def detach_selector(entity_id: str, selector_id: str, graph: GraphDatastoreDep) -> dict:
+async def detach_selector(entity_id: str, selector_id: str, graph: GraphRepositoryDep) -> dict:
     """Remove the has_selector edge. The selector node and its detail row are left intact."""
     removed = await graph.delete_relationship(
         src_entity_id=entity_id,
@@ -1064,7 +1061,7 @@ async def list_entity_sources(
 )
 async def list_entity_relationships(
     entity_id: str,
-    datastore: GraphDatastoreDep,
+    datastore: GraphRepositoryDep,
     direction: Annotated[TraversalDirection, Query()] = TraversalDirection.BOTH,
     relationship_type: Annotated[RelationshipType | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
@@ -1083,7 +1080,7 @@ async def list_entity_relationships(
 
 
 @router.post("/top-connections", summary="Rank strongest connections", response_model=TopConnectionsResponse)
-async def top_connections(request: TopConnectionsRequest, datastore: GraphDatastoreDep) -> TopConnectionsResponse:
+async def top_connections(request: TopConnectionsRequest, datastore: GraphRepositoryDep) -> TopConnectionsResponse:
     """Rank the seeds' neighbours by summed edge weight; seeds may be actors or bare selectors."""
     return await datastore.top_connections(request)
 
@@ -1091,7 +1088,7 @@ async def top_connections(request: TopConnectionsRequest, datastore: GraphDatast
 @router.get("/{entity_id}/graph", summary="Bounded graph traversal", response_model=GraphResponse)
 async def traverse_entity_graph(
     entity_id: str,
-    datastore: GraphDatastoreDep,
+    datastore: GraphRepositoryDep,
     depth: Annotated[int, Query(ge=1, le=3)] = 2,
     direction: Annotated[TraversalDirection, Query()] = TraversalDirection.BOTH,
     types: Annotated[str | None, Query(description="Comma-separated relationship types")] = None,
@@ -1142,9 +1139,9 @@ async def create_entity_relationship(
     entity_id: str,
     relationship: EntityRelationshipCreate,
     user: CurrentUserDep,
-    datastore: GraphDatastoreDep,
-    entities: EntityDatastoreDep,
-    groups: GroupDatastoreDep,
+    datastore: GraphRepositoryDep,
+    entities: EntityRepositoryDep,
+    groups: GroupRepositoryDep,
 ) -> EntityRelationship:
     """Manually assert a typed edge; validated against the ontology's endpoint rules and the group's kind."""
     if relationship.src_entity_id != entity_id:

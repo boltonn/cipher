@@ -94,3 +94,10 @@ def test_plan_step_validates_parameters():
         PlanStep(step_type="entity_extraction", parameters={"nope": 1})
     with pytest.raises(ValueError):
         PlanStep(step_type="not_a_step")
+
+
+def test_ocr_runs_on_cpu_and_ignores_retired_options():
+    """Runs stored when there was a choice of engine still show and re-run."""
+    stored = {"engine": "jina", "figures": True, "force": True}
+    assert step_requirements("ocr", stored).pool is StepPool.CPU
+    assert step_command("ocr", stored, dataset_id="d1") == ["ocr", "--dataset-id", "d1", "--force"]

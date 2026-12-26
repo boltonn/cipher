@@ -27,9 +27,14 @@ from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy import select
 
 from cipher.api.deps.authentication import CurrentUserDep, forget_users, settings
-from cipher.api.deps.connections import Datastores, DatastoresDep, get_session
+from cipher.api.deps.connections import (
+    Datastores,
+    DatastoresDep,
+    RequestTransaction,
+    RequestTransactionDep,
+    get_session,
+)
 from cipher.api.deps.datastores import MentionRepositoryDep, UserRepositoryDep
-from cipher.api.deps.postgres import end_transactions
 from cipher.datastores.base.file import FileRepository
 from cipher.datastores.postgres.scope import Scope, restrict_to
 from cipher.datastores.postgres.tables.dataset import DatasetTable
@@ -191,20 +196,28 @@ async def match_discoverable(
     *,
     access: DatasetAccess,
     stores: Datastores,
-    repositories: tuple[object, ...],
-    probe: Callable[[str], Awaitable[bool]],
+    transaction: RequestTransaction,
+    has_match: Callable[[str], Awaitable[bool]],
 ) -> DiscoverableMatches:
-    """Which discoverable datasets the reader can't open have something matching `probe`: names only.
+    """Names of the datasets this user can't open that also have results for their search.
 
-    Each probe runs under row-level security scoped to that one dataset, so it can only see that
-    dataset's rows; what it found never leaves the server, only the dataset's name. Every
-    discoverable dataset is checked, however long that takes. Empty for admins, who see everything.
+    Lets the page say "Harbor Files also has matches" so they can ask to join it, without showing what matched.
+    For example, a user in dataset A searches "Wexley"; B and C are discoverable but closed to them:
+
+        has_match(B) -> searches only B for "Wexley", finds a person -> True  -> B's name is returned
+        has_match(C) -> searches only C for "Wexley", finds nothing  -> False -> C is left out
+
+    Each route passes its own `has_match`, because "search" differs: entities, photos, faces or text. For that one
+    call the database lets the request see only that dataset; afterwards the user's own access is put back.
+    Every discoverable dataset is checked, however long that takes. Empty for admins, who see everything.
 
     Args:
-        access: The reader's access (restored after the probes).
+        access: The reader's access (restored afterwards).
         stores: Connections, to list discoverable datasets.
-        repositories: The repositories `probe` uses, so each probe starts a fresh transaction.
-        probe: Given one dataset id, whether that dataset has a match (pass the id as an explicit filter too).
+        transaction: The request's transaction. Committed before each dataset, because a transaction keeps the
+            access it began with: without that, every dataset would be checked with the first one's access.
+        has_match: Repeats the user's search in one dataset (given its id) and answers yes or no. It should also
+            filter by that id, so only that dataset is searched.
 
     Returns:
         The matching datasets, by name.
@@ -213,17 +226,19 @@ async def match_discoverable(
     matches: list[DiscoverableMatch] = []
     try:
         for dataset_id, name in sorted(candidates.items(), key=lambda item: item[1].lower()):
-            await end_transactions(*repositories)
+            await transaction.commit()
             restrict_to(Scope(readable=frozenset({dataset_id}), writable=frozenset()))
-            if await probe(dataset_id):
+            if await has_match(dataset_id):
                 matches.append(DiscoverableMatch(dataset_id=dataset_id, dataset_name=name))
     finally:
-        await end_transactions(*repositories)
+        await transaction.commit()
         access.restrict()
     return DiscoverableMatches(datasets=matches)
 
 
-async def get_dataset_access(user: CurrentUserDep, users: UserRepositoryDep, stores: DatastoresDep) -> DatasetAccess:
+async def get_dataset_access(
+    user: CurrentUserDep, users: UserRepositoryDep, stores: DatastoresDep, transaction: RequestTransactionDep
+) -> DatasetAccess:
     """The current user's dataset access (from the caches when warm), applied to the request's transactions."""
     if user.is_admin:
         access = DatasetAccess(user=user, dataset_ids=None)
@@ -232,6 +247,9 @@ async def get_dataset_access(user: CurrentUserDep, users: UserRepositoryDep, sto
         if dataset_ids is None:
             dataset_ids = _memberships.set(user.id, frozenset(await users.get_dataset_ids(user_id=user.id)))
         access = DatasetAccess(user=user, dataset_ids=dataset_ids, open_ids=await _get_open_dataset_ids(stores))
+    # A transaction keeps the access it began with, and reading the memberships began one without any: end it, so
+    # the route's own reads start a new one limited to this user's datasets.
+    await transaction.commit()
     access.restrict()
     return access
 

@@ -15,8 +15,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Response
 
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import EntityRepositoryDep, EventRepositoryDep
-from cipher.api.deps.postgres import CommentDatastoreDep, EntityDatastoreDep, EventDatastoreDep
+from cipher.api.deps.datastores import CommentRepositoryDep, EntityRepositoryDep, EventRepositoryDep
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.entity import Entity
 from cipher.schemas.graph.event import (
@@ -109,13 +108,15 @@ async def tag_values(
 
 
 @router.post("", summary="Create an event", response_model=Event)
-async def create_event(payload: EventCreate, user: CurrentUserDep, datastore: EventDatastoreDep) -> Event:
+async def create_event(payload: EventCreate, user: CurrentUserDep, datastore: EventRepositoryDep) -> Event:
     """Record an event (analyst-authored, or written by an extraction pass); its tags are the user's."""
     return await datastore.add_event(payload, source=TagSource.user(user.id))
 
 
 @router.post("/mark-invalid", summary="Mark events invalid", status_code=204)
-async def mark_events_invalid(payload: EventIdsRequest, user: CurrentUserDep, datastore: EventDatastoreDep) -> Response:
+async def mark_events_invalid(
+    payload: EventIdsRequest, user: CurrentUserDep, datastore: EventRepositoryDep
+) -> Response:
     """Delete events that are not real; a source file left with none is tagged `event` negative by you."""
     await datastore.delete_events(payload.event_ids, user_id=user.id)
     return Response(status_code=204)
@@ -131,7 +132,7 @@ async def get_event(event_id: str, datastore: EventRepositoryDep, entities: Enti
 
 
 @router.post("/{event_id}/graph", summary="Add an event to the graph", response_model=Entity)
-async def add_event_to_graph(event_id: str, entities: EntityDatastoreDep) -> Entity:
+async def add_event_to_graph(event_id: str, entities: EntityRepositoryDep) -> Entity:
     """Make the event a graph node: an `event` entity with the event's id.
 
     Its resolved participants join it by `participant_in`. Adding it again returns the same entity.
@@ -141,7 +142,7 @@ async def add_event_to_graph(event_id: str, entities: EntityDatastoreDep) -> Ent
 
 @router.delete("/{event_id}/graph", summary="Take an event out of the graph", status_code=204)
 async def remove_event_from_graph(
-    event_id: str, entities: EntityDatastoreDep, comments: CommentDatastoreDep
+    event_id: str, entities: EntityRepositoryDep, comments: CommentRepositoryDep
 ) -> Response:
     """Delete the event's entity node, with the comments on it; the event itself is kept.
 
@@ -156,7 +157,7 @@ async def remove_event_from_graph(
 
 
 @router.patch("/{event_id}", summary="Update an event", response_model=Event)
-async def update_event(event_id: str, data: EventUpdate, user: CurrentUserDep, datastore: EventDatastoreDep) -> Event:
+async def update_event(event_id: str, data: EventUpdate, user: CurrentUserDep, datastore: EventRepositoryDep) -> Event:
     """Patch an event's fields (time, status, details, verification, tags)."""
     event = await datastore.update_event(event_id, data, user_id=user.id)
     if event is None:
@@ -165,7 +166,7 @@ async def update_event(event_id: str, data: EventUpdate, user: CurrentUserDep, d
 
 
 @router.delete("/{event_id}", summary="Delete an event", status_code=204)
-async def delete_event(event_id: str, user: CurrentUserDep, datastore: EventDatastoreDep) -> Response:
+async def delete_event(event_id: str, user: CurrentUserDep, datastore: EventRepositoryDep) -> Response:
     """Delete an event and its participant/place rows."""
     if not await datastore.delete_event(event_id, user_id=user.id):
         raise EntityNotFoundError("Event", event_id)
@@ -188,7 +189,7 @@ async def list_participants(event_id: str, datastore: EventRepositoryDep) -> lis
     response_model=EventParticipant,
 )
 async def add_participant(
-    event_id: str, payload: EventParticipantCreate, datastore: EventDatastoreDep
+    event_id: str, payload: EventParticipantCreate, datastore: EventRepositoryDep
 ) -> EventParticipant:
     """Attach a person/organisation to the event (resolved entity or bare name)."""
     if await datastore.get_event(event_id) is None:
@@ -197,7 +198,7 @@ async def add_participant(
 
 
 @router.delete("/participants/{participant_id}", summary="Detach a participant", status_code=204)
-async def delete_participant(participant_id: str, datastore: EventDatastoreDep) -> Response:
+async def delete_participant(participant_id: str, datastore: EventRepositoryDep) -> Response:
     """Remove a participant row."""
     if not await datastore.delete_participant(participant_id):
         raise EntityNotFoundError("EventParticipant", participant_id)
@@ -211,7 +212,7 @@ async def list_places(event_id: str, datastore: EventRepositoryDep) -> list[Even
 
 
 @router.post("/{event_id}/places", summary="Attach a place", response_model=EventPlace)
-async def add_place(event_id: str, payload: EventPlaceCreate, datastore: EventDatastoreDep) -> EventPlace:
+async def add_place(event_id: str, payload: EventPlaceCreate, datastore: EventRepositoryDep) -> EventPlace:
     """Attach a place to the event (resolved location or bare text)."""
     if await datastore.get_event(event_id) is None:
         raise EntityNotFoundError("Event", event_id)
@@ -219,7 +220,7 @@ async def add_place(event_id: str, payload: EventPlaceCreate, datastore: EventDa
 
 
 @router.delete("/places/{place_id}", summary="Detach a place", status_code=204)
-async def delete_place(place_id: str, datastore: EventDatastoreDep) -> Response:
+async def delete_place(place_id: str, datastore: EventRepositoryDep) -> Response:
     """Remove a place row."""
     if not await datastore.delete_place(place_id):
         raise EntityNotFoundError("EventPlace", place_id)

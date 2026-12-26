@@ -248,13 +248,16 @@ def test_batched_mentions_fall_back_to_one_file_at_a_time():
     from cipher.orchestration.extract_entities import _write_batched_mentions
 
     class Session:
-        rollbacks = 0
+        commits = 0
+
+        async def commit(self):
+            Session.commits += 1
 
         async def rollback(self):
-            Session.rollbacks += 1
+            pass
 
     class Repo:
-        async def add_mentions_batch(self, mentions, commit=True):
+        async def add_mentions_batch(self, mentions):
             if len(mentions) > 1 or mentions[0].mentioned_id == "bad-text":
                 raise ValueError("insert failed")
             return len(mentions)
@@ -274,6 +277,7 @@ def test_batched_mentions_fall_back_to_one_file_at_a_time():
         )
     )
     assert written == 1 and list(failed) == ["e2"] and processed == {"good-text"}
+    assert Session.commits == 1  # the good file, on its own
 
 
 def _tagged(content: str, surface: str, label: str = "person", nth: int = 0):
@@ -347,7 +351,10 @@ def test_address_drops_a_trailing_field_label(tail):
 
 def test_to_mention_keeps_products_and_groups():
     content = "Moved our backups to Google Cloud before the Chess Club meeting."
-    for surface, label, entity_type in [("Google Cloud", "product.name", "product"), ("Chess Club", "group.name", "group")]:
+    for surface, label, entity_type in [
+        ("Google Cloud", "product.name", "product"),
+        ("Chess Club", "group.name", "group"),
+    ]:
         start = content.index(surface)
         mention = _to_mention(
             EntitySpan(surface_text=surface, label=label, start_offset=start, end_offset=start + len(surface)),

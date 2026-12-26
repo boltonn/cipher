@@ -9,11 +9,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from cipher.datastores.postgres.tables.base import Base
 from cipher.datastores.postgres.tables.columns import dataset_ids_column
 from cipher.datastores.postgres.vectors import quantized_index
+from cipher.schemas.content.image import IMAGE_EMBEDDING_DIMENSION
 
 if TYPE_CHECKING:
     from cipher.datastores.postgres.tables.face import FaceTable
-
-IMAGE_EMBEDDING_DIMENSION = 512
 
 
 class ImageTable(Base):

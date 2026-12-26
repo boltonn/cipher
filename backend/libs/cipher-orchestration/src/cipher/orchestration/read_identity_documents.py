@@ -225,6 +225,7 @@ async def find_candidates(
         await PostgresFileRepository(session=session).set_tag_scores(
             tag=TAG, scores=scores, model=clip_filter.model_name
         )
+        await session.commit()
         for file_id, score in scores.items():
             if score >= clip_filter.threshold:
                 reasons.setdefault(file_id, []).append("clip")
@@ -721,13 +722,13 @@ async def read_identity_documents(
                         counts.not_documents += 1
                     for created in reading.documents:
                         stored = await documents.save(created)
-                        await session.commit()
                         if stored is None:
                             logger.info(f"Document on {resource['id']} was corrected or rejected by an analyst; kept")
                             continue
                         counts.documents += 1
                         counts.selectors += await recorder.record(stored)
                         counts.specimens += stored.is_specimen
+                    await session.commit()
                     completed.append(item.enrichment.id)
                     counts.read += 1
                 except Exception as error:

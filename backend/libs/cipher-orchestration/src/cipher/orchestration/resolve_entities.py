@@ -832,9 +832,7 @@ async def _emit_decisions(
         group = units[key]
         runner_up = d.live[1].score if len(d.live) > 1 else None
         if d.plan == "auto" and d.top is not None:
-            out["mentions_attached"] += await mention_repo.attach_many(
-                group["mention_ids"], d.top.entity_id, commit=False
-            )
+            out["mentions_attached"] += await mention_repo.attach_many(group["mention_ids"], d.top.entity_id)
             match = _group_match(
                 group, d.top, dataset_id=dataset_id, considered=len(d.live), runner_up=runner_up, config=config
             )
@@ -842,7 +840,7 @@ async def _emit_decisions(
                 explanation = match.explanation.model_copy(update={"band": ResolutionBand.AUTO, "auto_rule": d.rule})
                 match = match.model_copy(update={"explanation": explanation})
                 out["names_attached_by_rule"] += 1
-            await ematch_repo.create_name_group_match(match, confirmed=True, commit=False)
+            await ematch_repo.create_name_group_match(match, confirmed=True)
             kept = {d.top.entity_id}
             out["names_auto_resolved"] += 1
         elif d.plan == "review":
@@ -852,7 +850,6 @@ async def _emit_decisions(
                     _group_match(
                         group, sc, dataset_id=dataset_id, considered=len(d.live), runner_up=runner_up, config=config
                     ),
-                    commit=False,
                 )
             kept = {s.entity_id for s in proposed}
             out["names_in_review"] += 1
@@ -867,7 +864,7 @@ async def _emit_decisions(
     await ematch_repo.prune_name_groups_pending(dataset_id=dataset_id, keep=keep)
     await session.commit()
 
-    # `create_entity` commits, so each new entity is its own step, as a failure must not leave it twice.
+    # each new entity commits with its mentions: a failure leaves neither, and a re-run retries the name
     entity_repo = PostgresEntityRepository(session=session)
     for key in to_create:
         try:
@@ -884,6 +881,7 @@ async def _emit_decisions(
                 await ematch_repo.prune_name_group_pending(
                     dataset_id=dataset_id, normalized_value=key, keep_entity_ids=set()
                 )
+            await session.commit()
             out["entities_created"] += 1
         except Exception as exc:  # noqa: BLE001 -- one bad name shouldn't fail the sweep; a re-run retries it
             await session.rollback()
@@ -1306,12 +1304,14 @@ async def _settle_same_names(
                     ),
                 )
             )
+            await session.commit()
             out["same_name_proposed"] += 1
         group = groups_by_key.get(key)
         # names attach to the auto-created entity of their own type; untyped ones only when one type is in play
         target = heads.get(group["entity_type"]) if group and group["entity_type"] else (keeper if not apart else None)
         if group and target is not None and not target.is_canonical:
             out["mentions_attached"] += await mention_repo.attach_many(group["mention_ids"], target.id)
+            await session.commit()
             out["names_attached"] += 1
             del groups_by_key[key]
         entity_units[key] = [keeper, *apart]
@@ -1465,6 +1465,7 @@ async def _apply_sure_merges(session: AsyncSession, dataset_id: str, merges: lis
         canonical = [e for e in members if weights[e][0]]
         if len(canonical) > 1:
             await _suggest_merges(ematch_repo, dataset_id, links)
+            await session.commit()
             continue
         survivor = canonical[0] if canonical else max(members, key=lambda e: (weights[e][1], e))
         touches = {
@@ -1525,7 +1526,7 @@ async def _apply_sure_merges(session: AsyncSession, dataset_id: str, merges: lis
 
 
 async def _suggest_merges(ematch_repo: PostgresEntityMatchRepository, dataset_id: str, links: list[_SureMerge]) -> None:
-    """File rule links that weren't merged (their group needs an analyst) as ordinary merge suggestions."""
+    """File rule links that weren't merged (their group needs an analyst) as ordinary merge suggestions; caller commits."""
     for m in links:
         await ematch_repo.create_merge_match(
             EntityMatchCreate(
@@ -1660,7 +1661,6 @@ async def _score_entities(session: AsyncSession, rows: list[_EntityRow], *, run:
                     match_method=dominant_method(sc),
                     explanation=explanation,
                 ),
-                commit=False,
             )
             if not row_survives:
                 keep[row.id].add(sc.entity_id)
@@ -1844,13 +1844,10 @@ async def _resolve_named_things(session: AsyncSession, dataset_id: str) -> Count
                     display_name=spelling.strip()[:200],
                     source=EntitySource.EXTRACTION,
                 ),
-                commit=False,
             )
             entity_id = entity.id
             out[f"{entity_type.value}_entities_created"] += 1
-        out[f"{entity_type.value}_mentions_attached"] += await mention_repo.attach_many(
-            mention_ids, entity_id, commit=False
-        )
+        out[f"{entity_type.value}_mentions_attached"] += await mention_repo.attach_many(mention_ids, entity_id)
     await session.commit()
     return out
 
@@ -2020,9 +2017,13 @@ async def resolve_entities_workflow(
     names_repicked = await refresh_display_names(session, dataset_id=dataset_id)
     await session.commit()
     await report("counts", 2, 5, detail="name counts")
-    name_groups_recounted = await refresh_name_groups(session, dataset_ids=[dataset_id])
+    name_groups_recounted = await refresh_name_groups(session, dataset_ids=[dataset_id], checkpoint=session.commit)
+    await session.commit()
     await report("counts", 3, 5, detail="entity evidence counts")
-    entity_counts_recounted = await refresh_entity_evidence(session, dataset_ids=[dataset_id])
+    entity_counts_recounted = await refresh_entity_evidence(
+        session, dataset_ids=[dataset_id], checkpoint=session.commit
+    )
+    await session.commit()
     await report("counts", 4, 5, detail="ambiguous names")
     names_ambiguous = await mark_ambiguous_names(session, dataset_id)
     await report("counts", 5, 5)

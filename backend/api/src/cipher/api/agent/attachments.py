@@ -35,6 +35,7 @@ from pytabular.reader import open_table
 from cipher.api.agent.deps import Attachment, ChatDeps
 from cipher.schemas.content.email import EmailBase
 from cipher.schemas.interaction.chat import AttachmentReading
+from cipher.utils.models import ModelFile, model_path
 
 # Up front, attached files share a fifth of the model's context window, capped (they are resent every turn;
 # providers cache them): whole documents for Claude, GPT and Gemini, the opening of each for local Gemma.
@@ -312,7 +313,9 @@ async def _ocr(source: bytes, *, suffix: str, pages: list[int] | None) -> tuple[
             if _ocr_engine is None:
                 from pyocr.indra import IndraOcr
 
-                _ocr_engine = IndraOcr(workers=min(OCR_WORKERS, os.cpu_count() or 1))
+                _ocr_engine = IndraOcr(
+                    workers=min(OCR_WORKERS, os.cpu_count() or 1), model_dir=model_path(ModelFile.INDRA_OCR)
+                )
         with tempfile.NamedTemporaryFile(suffix=suffix) as handle:
             handle.write(source)
             handle.flush()

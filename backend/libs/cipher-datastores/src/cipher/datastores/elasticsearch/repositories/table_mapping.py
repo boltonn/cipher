@@ -21,7 +21,9 @@ from cipher.datastores.elasticsearch.read_model import (
 )
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.repositories.table_mapping import PostgresTableMappingRepository
+from cipher.datastores.registry import planned
 from cipher.schemas.ingestion.table_mapping import (
+    TableMapping,
     TableMappingDetail,
     TableMappingFile,
     TableMappingFileStatus,
@@ -148,3 +150,18 @@ class ElasticsearchTableMappingRepository(TableMappingRepository):
             source_excludes=["search.files", "mapping", "sample"],
         )
         return [TableMappingSummary.model_validate(source["search"]["summary"]) for source in found.sources]
+
+    @override
+    @planned
+    async def get(self, mapping_id: str) -> TableMappingRecord | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def save(self, mapping_id: str, *, mapping: TableMapping) -> TableMappingRecord | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_verified(self, mapping_id: str, *, user_id: str | None) -> TableMappingRecord | None:
+        raise NotImplementedError

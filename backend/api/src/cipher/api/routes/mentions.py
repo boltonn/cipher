@@ -6,12 +6,13 @@ from pyselectors import normalize_selector
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdsQueryDep, MentionDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import EntityMatchRepositoryDep, FileRepositoryDep, MentionRepositoryDep
-from cipher.api.deps.postgres import (
-    EntityDatastoreDep,
-    ExtractedTextDatastoreDep,
-    GraphDatastoreDep,
-    MentionDatastoreDep,
+from cipher.api.deps.datastores import (
+    EntityMatchRepositoryDep,
+    EntityRepositoryDep,
+    ExtractedTextRepositoryDep,
+    FileRepositoryDep,
+    GraphRepositoryDep,
+    MentionRepositoryDep,
 )
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.orchestration.correct_text import normalized_value_for
@@ -80,10 +81,10 @@ async def list_mentions(
 async def create_mention(
     mention: MentionCreate,
     access: DatasetAccessDep,
-    datastore: MentionDatastoreDep,
-    texts: ExtractedTextDatastoreDep,
+    datastore: MentionRepositoryDep,
+    texts: ExtractedTextRepositoryDep,
     files: FileRepositoryDep,
-    entities: EntityDatastoreDep,
+    entities: EntityRepositoryDep,
 ) -> Mention:
     """Record an analyst-authored mention span, keyed into its name group / selector value.
 
@@ -121,7 +122,7 @@ async def create_mention(
 
 
 async def _link_image_selector(
-    mention: Mention, *, mentions: MentionDatastoreDep, entities: EntityDatastoreDep
+    mention: Mention, *, mentions: MentionRepositoryDep, entities: EntityRepositoryDep
 ) -> Mention:
     """An analyst's selector on an image (a plate they drew, read or confirmed) points at its selector entity.
 
@@ -154,7 +155,7 @@ async def list_unresolved_names(
     datastore: MentionRepositoryDep,
     dataset_ids: DatasetIdsQueryDep,
     matches: EntityMatchRepositoryDep,
-    entities: EntityDatastoreDep,
+    entities: EntityRepositoryDep,
     access: DatasetAccessDep,
     q: Annotated[str | None, Query(description="Filter by name substring")] = None,
     has_resolution: Annotated[
@@ -235,7 +236,7 @@ async def list_unresolved_names(
 
 @router.post("/unresolved-names/ambiguous", summary="Mark a name group ambiguous, or reopen it")
 async def set_unresolved_name_ambiguous(
-    body: NameGroupAmbiguityRequest, user: CurrentUserDep, datastore: MentionDatastoreDep
+    body: NameGroupAmbiguityRequest, user: CurrentUserDep, datastore: MentionRepositoryDep
 ) -> dict:
     """An ambiguous name (`Wexley`: two people) leaves the Resolve queue unresolved, keeping its suggestions.
 
@@ -258,7 +259,7 @@ async def set_unresolved_name_ambiguous(
     response_model=PaginatedNameGroupFilesResponse,
 )
 async def list_name_group_files(
-    mentions: MentionDatastoreDep,
+    mentions: MentionRepositoryDep,
     access: DatasetAccessDep,
     dataset_id: Annotated[str, Query(alias="datasetId")],
     normalized_value: Annotated[str, Query(alias="normalizedValue")],
@@ -290,7 +291,7 @@ async def list_name_group_files(
     response_model=list[NamedPersonFiles],
 )
 async def list_name_group_named_people(
-    mentions: MentionDatastoreDep,
+    mentions: MentionRepositoryDep,
     access: DatasetAccessDep,
     dataset_id: Annotated[str, Query(alias="datasetId")],
     normalized_value: Annotated[str, Query(alias="normalizedValue")],
@@ -300,7 +301,7 @@ async def list_name_group_named_people(
     return await mentions.name_group_named_people(dataset_id=dataset_id, normalized_value=normalized_value)
 
 
-async def _require_actor(*, entities: EntityDatastoreDep, entity_id: str | None) -> None:
+async def _require_actor(*, entities: EntityRepositoryDep, entity_id: str | None) -> None:
     """A name never resolves to a selector: `Ann Lee` is the person who owns an address, not the address."""
     if entity_id is None:
         return
@@ -318,9 +319,9 @@ async def _require_actor(*, entities: EntityDatastoreDep, entity_id: str | None)
 )
 async def resolve_name_group(
     body: ResolveNameGroupRequest,
-    mentions: MentionDatastoreDep,
-    entities: EntityDatastoreDep,
-    graph: GraphDatastoreDep,
+    mentions: MentionRepositoryDep,
+    entities: EntityRepositoryDep,
+    graph: GraphRepositoryDep,
     access: DatasetAccessDep,
 ) -> ResolveNameGroupResult:
     """Attach every unresolved `name` mention of one value to an entity, then link header selectors.
@@ -355,7 +356,7 @@ async def resolve_name_group(
 
 @router.post("/dismiss-names", summary="Discard a name group")
 async def dismiss_name_group(
-    body: DismissNameGroupRequest, access: DatasetAccessDep, mentions: MentionDatastoreDep
+    body: DismissNameGroupRequest, access: DatasetAccessDep, mentions: MentionRepositoryDep
 ) -> dict:
     """Delete every unresolved `name` mention of one value (in `fileIds`, if given) -- 'this isn't an entity'."""
     access.require(body.dataset_id)
@@ -367,7 +368,7 @@ async def dismiss_name_group(
 
 @router.post("/rename-names", summary="Cut a whole name group down to its name", response_model=RenameNameGroupResult)
 async def rename_name_group(
-    body: RenameNameGroupRequest, user: CurrentUserDep, access: DatasetAccessDep, mentions: MentionDatastoreDep
+    body: RenameNameGroupRequest, user: CurrentUserDep, access: DatasetAccessDep, mentions: MentionRepositoryDep
 ) -> RenameNameGroupResult:
     """Fix a span the extractor got wrong everywhere at once: `Greg Wexley - Hilltop Boys` -> `Greg Wexley`.
 
@@ -392,9 +393,9 @@ async def rename_name_group(
 )
 async def resolve_name_groups(
     body: ResolveNameGroupsRequest,
-    mentions: MentionDatastoreDep,
-    entities: EntityDatastoreDep,
-    graph: GraphDatastoreDep,
+    mentions: MentionRepositoryDep,
+    entities: EntityRepositoryDep,
+    graph: GraphRepositoryDep,
     access: DatasetAccessDep,
 ) -> ResolveNameGroupsResult:
     """Attach each name group to `entity_id`, or to a new entity of `entity_type` of its own; relink header selectors once per dataset."""
@@ -426,7 +427,7 @@ async def resolve_name_groups(
 
 @router.post("/dismiss-names/batch", summary="Discard several name groups")
 async def dismiss_name_groups(
-    body: DismissNameGroupsRequest, access: DatasetAccessDep, mentions: MentionDatastoreDep
+    body: DismissNameGroupsRequest, access: DatasetAccessDep, mentions: MentionRepositoryDep
 ) -> dict:
     """Delete every unresolved `name` mention of each group -- 'these aren't entities'."""
     for dataset_id in {g.dataset_id for g in body.groups}:
@@ -492,8 +493,8 @@ async def update_mention(
     mention_id: str,
     current: MentionDep,
     data: MentionUpdate,
-    datastore: MentionDatastoreDep,
-    entities: EntityDatastoreDep,
+    datastore: MentionRepositoryDep,
+    entities: EntityRepositoryDep,
     user: CurrentUserDep,
 ) -> Mention:
     """Relabel or correct a mention (predicted type, span, box, surface text, or resolved entity).
@@ -522,7 +523,7 @@ async def update_mention(
 
 
 @router.delete("/{mention_id}", summary="Delete a mention", dependencies=[MentionDep])
-async def delete_mention(mention_id: str, datastore: MentionDatastoreDep, user: CurrentUserDep) -> dict:
+async def delete_mention(mention_id: str, datastore: MentionRepositoryDep, user: CurrentUserDep) -> dict:
     """Delete a mention span."""
     deleted = await datastore.delete_mention(mention_id, reviewed_by=user.id)
     if not deleted:
@@ -539,8 +540,8 @@ async def delete_mention(mention_id: str, datastore: MentionDatastoreDep, user: 
 async def resolve_mention(
     mention_id: str,
     body: MentionResolve,
-    mentions: MentionDatastoreDep,
-    entities: EntityDatastoreDep,
+    mentions: MentionRepositoryDep,
+    entities: EntityRepositoryDep,
     user: CurrentUserDep,
 ) -> Mention:
     """Attach an unresolved mention to an existing entity, or create a new entity and attach it."""

@@ -3,16 +3,16 @@
 from io import BytesIO
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy.exc import IntegrityError
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.connections import SessionDep
+from cipher.api.deps.postgres import EmblemRepositoryDep
 from cipher.api.utils import PRIVATE_IMMUTABLE, download_uri
-from cipher.datastores.postgres.repositories.emblem import PostgresEmblemRepository
+from cipher.datastores.base.emblem import EmblemRepository
 from cipher.orchestration.emblems import crop, perceptual_hash
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError
 from cipher.schemas.identity.emblem import (
     WHOLE_IMAGE,
     Emblem,
@@ -35,14 +35,7 @@ from cipher.utils.images import open_upright
 router = APIRouter(prefix="/emblems", tags=["emblems"])
 
 
-def _repository(session: SessionDep) -> PostgresEmblemRepository:
-    return PostgresEmblemRepository(session=session)
-
-
-EmblemRepositoryDep = Annotated[PostgresEmblemRepository, Depends(_repository)]
-
-
-async def _writable(repository: PostgresEmblemRepository, access: DatasetAccessDep, emblem_ids: list[str]) -> None:
+async def _writable(repository: EmblemRepository, access: DatasetAccessDep, emblem_ids: list[str]) -> None:
     """404 unless every emblem is visible; 403 unless the user is a member of one of each one's datasets."""
     emblems = await repository.get(emblem_ids)
     if len(emblems) != len(set(emblem_ids)):
@@ -51,7 +44,7 @@ async def _writable(repository: PostgresEmblemRepository, access: DatasetAccessD
         access.require_any(emblem.dataset_ids)
 
 
-async def _crop_hash(repository: PostgresEmblemRepository, *, image_id: str, box: EmblemBox) -> str:
+async def _crop_hash(repository: EmblemRepository, *, image_id: str, box: EmblemBox) -> str:
     """The perceptual hash of `box` on the image, upright."""
     uri = await repository.image_uri(image_id)
     if uri is None:
@@ -156,7 +149,6 @@ async def review_matches(
 ) -> dict[str, int]:
     """Accepting assigns the emblem to that owner (and rejects its other proposals)."""
     reviewed = await repository.review(request.match_ids, is_accepted=request.is_accepted, user_id=user.id)
-    await repository.session.commit()
     return {"reviewed": reviewed}
 
 
@@ -180,7 +172,6 @@ async def assign_emblems(
     if not await repository.is_owner(request.entity_id):
         raise HTTPException(status_code=422, detail="Emblems belong to an organization or a club group")
     assigned = await repository.assign(request.emblem_ids, entity_id=request.entity_id, user_id=user.id)
-    await repository.session.commit()
     return {"assigned": assigned}
 
 
@@ -191,7 +182,6 @@ async def unassign_emblems(
     """Back to unidentified."""
     await _writable(repository, access, request.emblem_ids)
     unassigned = await repository.unassign(request.emblem_ids)
-    await repository.session.commit()
     return {"unassigned": unassigned}
 
 
@@ -205,7 +195,6 @@ async def reject_emblems(
     """Not an emblem (or a third-party mark such as an app-store badge); `match-emblems` rejects look-alikes."""
     await _writable(repository, access, request.emblem_ids)
     rejected = await repository.reject(request.emblem_ids, user_id=user.id)
-    await repository.session.commit()
     return {"rejected": rejected}
 
 
@@ -216,7 +205,6 @@ async def separate_emblems(
     """The chosen emblems become a group of their own: they no longer group with the rest."""
     await _writable(repository, access, request.emblem_ids)
     separated = await repository.separate(request.emblem_ids)
-    await repository.session.commit()
     return {"separated": separated}
 
 
@@ -227,7 +215,6 @@ async def regroup_emblems(
     """Back in the look-alike group they were separated from."""
     await _writable(repository, access, request.emblem_ids)
     regrouped = await repository.regroup(request.emblem_ids, look_alike_group=request.look_alike_group)
-    await repository.session.commit()
     return {"regrouped": regrouped}
 
 
@@ -238,7 +225,6 @@ async def unreject_emblems(
     """Back to unidentified."""
     await _writable(repository, access, request.emblem_ids)
     restored = await repository.unreject(request.emblem_ids)
-    await repository.session.commit()
     return {"restored": restored}
 
 
@@ -254,12 +240,11 @@ async def draw_emblem(body: EmblemDraw, access: DatasetAccessDep, repository: Em
         emblem_id = await repository.add_drawn(
             image_id=body.image_id, box=body.bounding_box.model_dump(), perceptual_hash=phash
         )
-    except IntegrityError as error:
+    except EntityAlreadyExistsError as error:
         raise HTTPException(status_code=409, detail="That box is already an emblem") from error
     if emblem_id is None:
         raise HTTPException(status_code=404, detail=f"Image not found: {body.image_id}")
     await repository.reject_inside(emblem_id)
-    await repository.session.commit()
     [emblem] = await repository.get([emblem_id])
     return emblem
 
@@ -272,10 +257,9 @@ async def set_box(id: str, body: EmblemBoxUpdate, access: DatasetAccessDep, repo
     phash = await _crop_hash(repository, image_id=emblem.image_id, box=body.bounding_box)
     try:
         await repository.set_box(id, box=body.bounding_box.model_dump(), perceptual_hash=phash)
-    except IntegrityError as error:
+    except EntityAlreadyExistsError as error:
         raise HTTPException(status_code=409, detail="Another emblem in this image has that box") from error
     await repository.reject_inside(id)
-    await repository.session.commit()
     [emblem] = await repository.get([id])
     return emblem
 
@@ -288,6 +272,5 @@ async def set_primary(id: str, access: DatasetAccessDep, repository: EmblemRepos
     await _writable(repository, access, [id])
     if not await repository.set_primary(id):
         raise HTTPException(status_code=422, detail="Assign the emblem to an owner first")
-    await repository.session.commit()
     [emblem] = await repository.get([id])
     return emblem

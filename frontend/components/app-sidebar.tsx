@@ -20,6 +20,7 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { useIsMenuHidden, useStartStatus } from "@/features/start/hooks/use-start";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
 import { NAV, type NavItem } from "@/lib/nav";
 import { cn } from "@/lib/utils";
@@ -148,6 +149,10 @@ const data = {
 export function AppSidebar() {
   const pathname = usePathname();
   const isAdmin = useIsAdmin();
+  const { data: startStatus } = useStartStatus();
+  const isMenuHidden = useIsMenuHidden();
+
+  if (isMenuHidden) return null;
 
   return (
     <Sidebar variant="inset" className="dark night-rail" collapsible="icon">
@@ -177,6 +182,7 @@ export function AppSidebar() {
             {data.main.map((item) => (
               <MenuItem key={item.title} item={item} pathname={pathname} />
             ))}
+            {startStatus?.isAvailable && <MenuItem item={NAV.start} pathname={pathname} />}
           </SidebarMenu>
         </SidebarGroup>
 

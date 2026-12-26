@@ -54,7 +54,7 @@ export function TranslatedFilePreview({ file, hasEmailHtml, focusOffset }: Trans
         <p className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-xs text-muted-foreground">
           <Info className="h-3.5 w-3.5 shrink-0" />
           {canBuild
-            ? "Where this file's text sits wasn't recorded (read with jina-ocr), so here is its text in English."
+            ? "Where this file's text sits wasn't recorded, so here is its text in English."
             : "This format has no English version of the file itself; here is its text in English."}
         </p>
         <div className="min-h-0 flex-1 overflow-auto">

@@ -52,9 +52,11 @@ async def list_users(session: AsyncSession) -> list[dict]:
 
 async def add_user(session: AsyncSession, *, email: str, name: str, is_admin: bool) -> User:
     """Create a user (or return the existing one with that email)."""
-    return await PostgresUserRepository(session=session).get_or_create(
+    user = await PostgresUserRepository(session=session).get_or_create(
         UserCreate(name=name, email=email, is_admin=is_admin)
     )
+    await session.commit()
+    return user
 
 
 async def grant(session: AsyncSession, *, email: str, dataset_names: list[str]) -> list[str]:
@@ -64,6 +66,7 @@ async def grant(session: AsyncSession, *, email: str, dataset_names: list[str]) 
     await PostgresUserRepository(session=session).grant_dataset_access(
         user_id=user.id, dataset_ids=[d.id for d in datasets]
     )
+    await session.commit()
     return [d.name for d in datasets]
 
 
@@ -71,9 +74,11 @@ async def revoke(session: AsyncSession, *, email: str, dataset_names: list[str])
     """Take the user out of these datasets or decks; False when they weren't a member of any."""
     user = await _user(session, email)
     datasets = [await _dataset(session, name) for name in dataset_names]
-    return await PostgresUserRepository(session=session).revoke_dataset_access(
+    was_member = await PostgresUserRepository(session=session).revoke_dataset_access(
         user_id=user.id, dataset_ids=[d.id for d in datasets]
     )
+    await session.commit()
+    return was_member
 
 
 async def show(session: AsyncSession, *, email: str) -> dict:
@@ -129,6 +134,7 @@ async def sync(session: AsyncSession, *, path: Path, dry_run: bool) -> dict[str,
             }
             if not dry_run:
                 await users.set_dataset_access(user_id=user.id, dataset_ids=sorted(target))
+    await session.commit()
     return changes
 
 
@@ -137,14 +143,18 @@ async def create_deck(session: AsyncSession, *, name: str, description: str | No
     datasets = PostgresDatasetRepository(session=session)
     if await datasets.get_by_name(name) is not None:
         raise ValueError(f"A dataset or deck named {name!r} already exists")
-    return await datasets.add_dataset(
+    deck = await datasets.add_dataset(
         DatasetCreate(name=name, description=description, kind=DatasetKind.DECK, is_open=is_open)
     )
+    await session.commit()
+    return deck
 
 
 async def attach(session: AsyncSession, *, deck_name: str, entity_ids: list[str]) -> int:
     """Add entities to a dataset or deck; returns how many weren't in it already."""
     dataset = await _dataset(session, deck_name)
-    return await PostgresEntityRepository(session=session).attach_to_dataset(
+    attached = await PostgresEntityRepository(session=session).attach_to_dataset(
         entity_ids=entity_ids, dataset_id=dataset.id
     )
+    await session.commit()
+    return attached

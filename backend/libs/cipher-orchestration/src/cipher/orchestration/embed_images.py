@@ -77,6 +77,7 @@ async def _store_blank_images(session: "AsyncSession", *, blank: list[tuple[dict
     await image_repo.upsert_image_batch(
         [ImageCreate(id=sha256, **meta) for sha256, meta in metadata.items() if sha256 not in embedded]
     )
+    await session.commit()
     if embedded:
         await content_datasets(session, sha256s=list(embedded))
     locations = [
@@ -86,6 +87,7 @@ async def _store_blank_images(session: "AsyncSession", *, blank: list[tuple[dict
     ]
     if locations:
         await PostgresLocationRepository(session=session).upsert_file_locations(rows=locations)
+        await session.commit()
     await PostgresTagRepository(session).refresh(target_type=TagTargetType.CONTENT, target_ids=list(metadata))
 
 
@@ -240,8 +242,10 @@ async def _flush_to_db(session: "AsyncSession", images, locations, data, heads=N
     # targets the same conflict key twice, so keep one ImageCreate per id.
     unique_images = list({img.id: img for img in images}.values())
     await img_repo.upsert_image_batch(images=unique_images)
+    await session.commit()
     if locations:
         await loc_repo.upsert_file_locations(rows=locations)
+        await session.commit()
     await enr_repo.mark_completed_batch(enrichment_ids=done)
     await session.commit()
     if heads is not None and scores:

@@ -38,10 +38,9 @@ from cipher.orchestration.session import get_async_engine_from_settings
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.run_plan import HEARTBEAT_SECONDS
 from cipher.schemas.interaction.llm import LlmUnreachableError
+from cipher.utils.computer import computer_name
 
 RUN_ID_ENV = "CIPHER_RUN_ID"
-GPU_ENV = "CIPHER_GPU"
-"""The physical GPU a worker gave this step (for steps that start their own model server)."""
 
 
 class RunStoppedError(RuntimeError):
@@ -76,6 +75,7 @@ def progress_writer(run_id: str) -> Callable[[dict], Awaitable[None]]:
     async def write(progress: dict) -> None:
         async with AsyncSession(engine) as session:
             await PostgresEnrichmentRunRepository(session=session).set_progress(run_id, progress)
+            await session.commit()
 
     return write
 
@@ -90,6 +90,7 @@ async def keep_alive(engine: AsyncEngine, run_id: str) -> AsyncIterator[None]:
             try:
                 async with AsyncSession(engine) as session:
                     await PostgresEnrichmentRunRepository(session=session).heartbeat([run_id])
+                    await session.commit()
             except Exception as exc:  # a missed beat is retried on the next tick
                 logger.warning(f"Heartbeat for run {run_id} failed: {exc}")
 
@@ -127,13 +128,19 @@ async def record_run(
             reset_count = await PostgresEnrichmentRepository(session=session).reset_stuck_enrichments(
                 enrichment_type=EnrichmentType(enrichment_type), dataset_id=dataset_id
             )
+            await session.commit()
         if reset_count:
             logger.info(f"Reset {reset_count} orphaned {enrichment_type} claim(s) from an interrupted run to pending")
         repo = PostgresEnrichmentRunRepository(session=session)
         await repo.close_interrupted_runs(enrichment_type=str(enrichment_type), dataset_id=dataset_id)
+        await session.commit()
         planned_id = os.environ.get(RUN_ID_ENV)
         if planned_id and await repo.adopt_run(
-            planned_id, enrichment_type=str(enrichment_type), device=str(device), unit=str(unit)
+            planned_id,
+            enrichment_type=str(enrichment_type),
+            device=str(device),
+            unit=str(unit),
+            computer=computer_name(),
         ):
             run_id = planned_id
         else:
@@ -143,7 +150,9 @@ async def record_run(
                 device=str(device),
                 unit=str(unit),
                 params=params or {},
+                computer=computer_name(),
             )
+        await session.commit()
         tally.run_id = run_id
         token = claiming_run_id.set(run_id)
         try:
@@ -151,16 +160,20 @@ async def record_run(
                 yield tally
         except RunStoppedError as exc:
             await repo.finish_run(run_id, unit_count=tally.units, status="stopped", error_message=str(exc)[:2000])
+            await session.commit()
             raise
         except (asyncio.CancelledError, KeyboardInterrupt):
             await repo.finish_run(run_id, unit_count=tally.units, status="stopped", error_message="interrupted")
+            await session.commit()
             raise
         except Exception as exc:
             await repo.finish_run(
                 run_id, unit_count=tally.units, status="failed", error_message=f"{type(exc).__name__}: {exc}"[:2000]
             )
+            await session.commit()
             raise
         finally:
             claiming_run_id.reset(token)
         await repo.finish_run(run_id, unit_count=tally.units, status="completed")
+        await session.commit()
         logger.debug(f"enrichment_run {run_id}: {enrichment_type} {tally.units} {unit}(s) on {device}")

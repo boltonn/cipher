@@ -1,6 +1,6 @@
 [project]
 name = "pyocr"
-description = "Page OCR for PDFs and images: jina-ocr-v1 (GPU, via pyvllm's local vLLM server) or Indra OCR (CPU, in-process)."
+description = "Page OCR for PDFs and images: Indra OCR on CPU, in-process."
 keywords = ["ocr", "multilingual", "cipher"]
 version = "0.0.1"
 readme = "README.md"
@@ -11,12 +11,10 @@ classifiers = [
 ]
 dependencies = [
   "cipher-schemas",
-  "httpx",
   "pillow",
   "pillow-heif",
   "pydantic>=2",
   "pypdfium2",
-  "pyvllm",
 ]
 
 [project.optional-dependencies]
@@ -25,7 +23,6 @@ indra = ["indra-ocr>=1.1.2"]
 
 [tool.uv.sources]
 cipher-schemas = { workspace = true }
-pyvllm = { workspace = true }
 
 [build-system]
 requires = [ "hatchling" ]

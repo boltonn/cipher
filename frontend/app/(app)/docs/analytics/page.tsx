@@ -88,8 +88,8 @@ function ServiceCard({ svc }: { svc: Service }) {
               ))}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Unsure? Run the default (Indra OCR) on a sample dataset and read a few OCR&apos;d files; if text is
-              garbled or tables are scrambled, use jina-ocr-v1 for that data. Details: docs/running-analytics.md, “OCR”.
+              Unsure? Run it on a sample dataset and read a few OCR&apos;d files. Details: docs/running-analytics.md,
+              “OCR”.
             </p>
           </div>
         )}

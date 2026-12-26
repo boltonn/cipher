@@ -44,12 +44,18 @@ class PlateFinder:
         self.settings = settings or AlprSettings()
         s = self.settings
         providers = ["CPUExecutionProvider"] if s.device == "cpu" else ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        self.vehicles = YOLO(str(s.vehicle_model))
+        folder = s.model_dir.expanduser()
+        self.vehicles = YOLO(str(folder / s.vehicle_model))
         self.plates = YoloV9Detector(
-            str(s.plate_detector), class_labels=["License Plate"], conf_thresh=s.plate_confidence, providers=providers
+            str(folder / s.plate_detector),
+            class_labels=["License Plate"],
+            conf_thresh=s.plate_confidence,
+            providers=providers,
         )
         self.ocr = LicensePlateRecognizer(
-            onnx_model_path=str(s.plate_ocr), plate_config_path=str(s.plate_ocr_config), providers=providers
+            onnx_model_path=str(folder / s.plate_ocr),
+            plate_config_path=str(folder / s.plate_ocr_config),
+            providers=providers,
         )
         logger.info(f"pyalpr models loaded on {s.device}")
 

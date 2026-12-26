@@ -7,7 +7,7 @@ layout for `cipher emit-tables`. See analytics/pytabular/README.md.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from pytabular.build import build_detectors
 from pytabular.decide import propose, sample_from_stored
@@ -16,9 +16,7 @@ from pytabular.fields import field_types
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.datastores import TableMappingRepositoryDep
-from cipher.api.deps.postgres import TableMappingDatastoreDep
-from cipher.datastores.postgres.repositories.table_mapping import PostgresTableMappingRepository
-from cipher.orchestration.extract_tables import requeue_mapping_files
+from cipher.api.deps.services import TableQueueServiceDep
 from cipher.schemas.graph.ontology import RELATIONSHIPS
 from cipher.schemas.ingestion.table_mapping import (
     FieldTypeOption,
@@ -33,12 +31,18 @@ from cipher.schemas.ingestion.table_mapping import (
 router = APIRouter(prefix="/tables", tags=["tables"])
 
 
-async def _accessible(datastore: PostgresTableMappingRepository, mapping_id: str, access) -> TableMappingRecord:  # noqa: ANN001
-    record = await datastore.get(mapping_id)
+async def require_mapping(
+    id: str, access: DatasetAccessDep, datastore: TableMappingRepositoryDep
+) -> TableMappingRecord:
+    """Route dependency: the `{id}` mapping, which must be in a dataset the user can access."""
+    record = await datastore.get(id)
     if record is None:
-        raise HTTPException(status_code=404, detail=f"Table mapping not found: {mapping_id}")
+        raise HTTPException(status_code=404, detail=f"Table mapping not found: {id}")
     access.require(record.dataset_id)
     return record
+
+
+AccessibleMappingDep = Annotated[TableMappingRecord, Depends(require_mapping)]
 
 
 @router.get("/field-types", summary="The column-type vocabulary", response_model=list[FieldTypeOption])
@@ -85,26 +89,29 @@ async def list_mappings(
     return await datastore.list_summaries(dataset_ids=access.scope(dataset_ids))
 
 
-@router.get("/mappings/{id}", summary="One table mapping with its files and sample", response_model=TableMappingDetail)
-async def get_mapping(id: str, access: DatasetAccessDep, datastore: TableMappingDatastoreDep):
+@router.get(
+    "/mappings/{id}",
+    summary="One table mapping with its files and sample",
+    response_model=TableMappingDetail,
+    dependencies=[AccessibleMappingDep],
+)
+async def get_mapping(id: str, datastore: TableMappingRepositoryDep):
     """The mapping, the sample rows it was proposed from, and the files that use it."""
-    await _accessible(datastore, id, access)
     return await datastore.detail(id)
 
 
 @router.put("/mappings/{id}", summary="Edit a table mapping", response_model=TableMappingDetail)
 async def update_mapping(
+    record: AccessibleMappingDep,
     id: str,
     data: Annotated[TableMappingUpdate, Body(...)],
-    access: DatasetAccessDep,
-    datastore: TableMappingDatastoreDep,
+    datastore: TableMappingRepositoryDep,
 ):
     """Save an edit and re-evaluate around it.
 
     Columns, slots and edges with `decisionSource = user` stay as sent; everything else
     is re-proposed on the stored sample. Any edit clears verification.
     """
-    record = await _accessible(datastore, id, access)
     if data.mapping.fingerprint != record.fingerprint:
         raise HTTPException(status_code=422, detail="A mapping's header layout (fingerprint) can't change")
     region = next(
@@ -118,15 +125,20 @@ async def update_mapping(
     return await datastore.detail(id)
 
 
-@router.post("/mappings/{id}/verify", summary="Verify a table mapping", response_model=TableMappingDetail)
-async def verify_mapping(id: str, access: DatasetAccessDep, datastore: TableMappingDatastoreDep):
+@router.post(
+    "/mappings/{id}/verify",
+    summary="Verify a table mapping",
+    response_model=TableMappingDetail,
+    dependencies=[AccessibleMappingDep],
+)
+async def verify_mapping(
+    id: str, access: DatasetAccessDep, datastore: TableMappingRepositoryDep, queue: TableQueueServiceDep
+):
     """Mark the mapping verified by you and queue its files for `cipher emit-tables` (replacing earlier output)."""
-    await _accessible(datastore, id, access)
     record = await datastore.set_verified(id, user_id=access.user.id)
     if record is None:
         raise HTTPException(status_code=404, detail=f"Table mapping not found: {id}")
-    await requeue_mapping_files(datastore.session, record)
-    await datastore.session.commit()
+    await queue.requeue(record)
     return await datastore.detail(id)
 
 

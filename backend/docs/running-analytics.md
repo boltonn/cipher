@@ -33,14 +33,13 @@ Each command installs the packages it needs on first use ([pipeline.md](pipeline
 | Needed by | Service | How |
 |---|---|---|
 | everything | Postgres (ParadeDB image: pgvector + pg_search + PostGIS) | `.env` `POSTGRES__*` |
-| `ocr` (default `--engine indra`) | Indra OCR weights (~76 MB, CPU) | runs inside `cipher ocr`; once: `make download-indra` in `analytics/pyvllm` |
-| `ocr --engine jina` | pyvllm's `ocr` model (jina-ocr-v1 on vLLM, :8010, GPU) | nothing to start: `cipher ocr` starts and stops it. Once: `make install && make download` in `analytics/pyvllm` |
+| `ocr` | Indra OCR weights (~76 MB, CPU) | runs inside `cipher ocr`; once: `cipher download-models --only indra-ocr` |
 | chat, `extract-llm`, `--extractor llm`, `extract-events --llm`, `extract-signatures`, `summarize` | an LLM endpoint | local: `pyvllm up llm` (Gemma 4 E4B, :8008), kept running; `LLM__PROVIDER=local`, `LLM__MODEL`, `LLM__API_KEY`. Hosted providers via `LLM__*` |
 | `translate`, and translation from search hits / the viewer | pyvllm's `translate` model (Gemma 4 E4B, :8012, GPU 0) | `cipher translate` starts and stops it; for on-request translation keep it up with `pyvllm up translate`. It needs most of GPU 0, so it and `ocr` take turns |
-| models | local checkpoints | `TEXT_EMBEDDING_MODEL_DIR`, `IMAGE_EMBEDDING_MODEL_DIR`, `FACE_MODEL_DIR`, `GLINER_MODEL_DIR`, `NERD_MODEL_DIR`, `EASYOCR_MODEL_DIR` |
+| models | local checkpoints | `MODEL_DIR` holds them all: `cipher download-models`. One kept elsewhere has its own setting (`FACE_MODEL_DIR`, …) |
 | `sync-search` | Elasticsearch | only if a repository is on it ([datastores.md](datastores.md)) |
 
-The API (`make start`) isn't needed to run the pipeline, only to review the results.
+The API (`cipher-serve`) isn't needed to run the pipeline, only to review the results.
 
 ## Order at a glance
 
@@ -107,8 +106,8 @@ run picks it up.
 |---|---|---|
 | 2a | `cipher extract-text --dataset-name rag` | Unpacks archives, parses emails (attachments become child files) and unpacks again until nothing new turns up, then documents (xberg). Records each PDF's **image-based pages** for 2b. |
 | 2b | `cipher ocr --dataset-name rag` (after 3a) | Reads image-based PDF pages and text-bearing images, merging page by page into the extracted text. |
-| 2c | `cipher embed-text --dataset-name rag --model-dir $TEXT_EMBEDDING_MODEL_DIR --device cuda` | Chunks for keyword, semantic and entity search ([search.md](search.md)). `--max-pages N` limits very long documents. |
-| 2d | `cipher detect-language --dataset-name rag` | Language per chunk (CPU, ~2 min for 75k chunks; needs `~/models/fasttext/lid.176.bin`): search's language filter, and what translation sends. |
+| 2c | `cipher embed-text --dataset-name rag --device cuda` | Chunks for keyword, semantic and entity search ([search.md](search.md)). `--max-pages N` limits very long documents. |
+| 2d | `cipher detect-language --dataset-name rag` | Language per chunk (CPU, ~2 min for 75k chunks; needs the fastText model): search's language filter, and what translation sends. |
 | 2e | `cipher translate --dataset-name rag` (optional) | Non-English text into English ahead of time; otherwise hits and files are translated when someone asks ([translation.md](translation.md)). |
 
 ### OCR
@@ -124,44 +123,34 @@ turns the gate off. Filtered-out images stay unqueued, so a later run can still 
 `has_text` label overrides the model: tagging an image `has_text` queues OCR for it at once (read on the
 next run, whatever its score), and labelling any file not `has_text` (or removing its last OCR block as
 "Not text") keeps OCR off it, `--all-images` included. Images tagged `blank` (one flat colour or fully
-transparent, found by `embed-images` and `detect-faces`) are left out unless labelled `has_text`. The gate
-matters: jina-ocr-v1 *describes* a photo with no text instead of returning nothing.
+transparent, found by `embed-images` and `detect-faces`) are left out unless labelled `has_text`.
 
 **Output.** One extracted text per file: PDF pages merged into the existing row, images get a new row.
-`DocumentMetadata.ocr_pages` / `ocr_model` record provenance; tables become structured tables; figures
-(`--figures`, jina only) get a box and a caption kept out of the text. Written files are re-queued for
+`DocumentMetadata.ocr_pages` / `ocr_model` record provenance; tables become structured tables. Written files are re-queued for
 `embed-text`; mention steps re-queue only files that had no text before. Content-identical files are
 OCR'd once. A page that makes the model loop is cut back to one copy and counted as "cut short".
 
-**Choosing an engine** (`--engine`, request form **OCR → Engine**):
+**The engine.** Indra OCR (line detection + small CTC recogniser + reading order, ONNX) runs in-process on
+CPU (`--workers`), ~5.5 pages/s with `--workers 8` on a 20-thread box. Translation eval, 2026-12-09: 3.2%
+character errors on Russian print; 94.5% / 96.6% of words right on Russian / Farsi articles. It keeps each block
+and line with its box (`extracted_text.layout`), so translated previews draw English in place and analysts can
+fix a block. Weak at handwriting, degraded scans, unruled tables and charts; Syriac, Tibetan, Mongolian. Code
+Apache-2.0; weights OpenRAIL-M (free under $20M funding/revenue).
 
-| | `indra` (default) | `jina` |
-|---|---|---|
-| Model | Indra OCR: line detection + small CTC recogniser + reading order, ONNX | jina-ocr-v1, a vision-language model writing markdown |
-| Runs | CPU, in-process (`--workers`); pool `cpu` | GPU, behind pyvllm's vLLM (:8010), started and stopped by the step; pool `gpu` |
-| Speed | ~5.5 pages/s with `--workers 8` on a 20-thread box | 5.6 pages/s on one RTX 3090, 10.5 on two (dense scans) |
-| Accuracy (translation eval, 2026-12-09) | Russian print 3.2% character errors; Russian / Farsi articles 94.5% / 96.6% words right | 1.6%; 97.3% / 96.6% |
-| Where text sits | yes: each block and line with its box (`extracted_text.layout`), so translated previews draw English in place and analysts can fix a block | no: text only |
-| Best at | clean printed scans and screenshots in Latin, Cyrillic, Greek, CJK, Arabic/Persian/Hebrew, Indic, Thai, Georgian, Armenian, Ethiopic | degraded scans, phone photos of paper, handwriting, complex tables, mixed layouts |
-| Weak at | handwriting, degraded scans, unruled tables, charts; Syriac, Tibetan, Mongolian | throughput with no free GPU; can loop on a page |
-| Licence | code Apache-2.0; weights OpenRAIL-M (free under $20M funding/revenue) | CC BY-NC 4.0 (non-commercial without a Jina agreement) |
-
-Most data → `indra` (the default). Poor scans, handwriting, tables you'll rely on, and no need for
-translated previews or box corrections → `jina`. A file already OCR'd is not read again by the
-other engine. Last resort without either: `extract-text --ocr-backend easyocr` OCRs image-based pages
-inline (much weaker on poor scans) and you skip `ocr`.
+Last resort: `extract-text --ocr-backend easyocr` OCRs image-based pages inline (much weaker on poor scans) and
+you skip `ocr`.
 
 ## 3. Image track
 
 | # | Command | Notes |
 |---|---|---|
 | 3 | `cipher extract-images --dataset-name rag` | The images inside PDFs, Office and OpenDocument files become child files (CPU, 8 processes; `rag`: 2,366 images from 317 of 558 documents in about 10 s, xberg text on the same documents about 17 s). A vector-only EMF / WMF needs LibreOffice (`soffice`). |
-| 3a | `cipher embed-images --dataset-name rag --model-dir $IMAGE_EMBEDDING_MODEL_DIR --device cuda` | CLIP embeddings for image search; also feeds the OCR gate. |
+| 3a | `cipher embed-images --dataset-name rag --device cuda` | CLIP embeddings for image search; also feeds the OCR gate. |
 | 3b | `cipher extract-locations --dataset-name rag` | EXIF GPS → map points. No model. |
-| 3c | `cipher detect-faces --dataset-name rag --model-dir $FACE_MODEL_DIR --device cuda` | Faces, embeddings, quality score. |
+| 3c | `cipher detect-faces --dataset-name rag --device cuda` | Faces, embeddings, quality score. |
 | 3d | `cipher match-faces --dataset-name rag` | Pending face → person matches. Useful once people exist. |
 | 3e | `cipher cluster-faces --dataset-name rag` | Groups the remaining faces into unnamed persons. |
-| 3f | `cipher detect-plates --dataset-name rag --device cuda --limit 200` (optional) | License plates on vehicles (models in `~/models/blackbox`, `PYALPR__*`). Review the sample, then drop `--limit`. |
+| 3f | `cipher detect-plates --dataset-name rag --device cuda --limit 200` (optional) | License plates on vehicles (models in `$MODEL_DIR/plates`, thresholds `PYALPR__*`). Review the sample, then drop `--limit`. |
 | 3h | `cipher find-emblems --dataset-name rag` | Logos, crests and seals among the images, read by the local vision model ([emblems.md](emblems.md)). Needs 3a and the `llm` server. |
 | 3i | `cipher match-emblems --dataset-name rag` | Owner proposals for emblems (by name and look); re-run after assigning some. |
 | 3g | `cipher read-identity-documents --dataset-name rag` | Identity documents (needs 2b OCR, 3a and the `llm` server; after 3c so portraits link). Looks again for portraits face detection missed. |
@@ -176,7 +165,7 @@ OCR'd text is only seen by steps that run after it.
 | Command | Produces |
 |---|---|
 | `cipher extract-selectors --dataset-name rag` | email header participants + phones, emails, IBANs, websites, … |
-| `cipher extract-entities --dataset-name rag --extractor gliner --gliner-model-dir $GLINER_MODEL_DIR --device cuda` | person / organization / location names + relations. Extractors: `nerd` (default), `gliner`, `llm` |
+| `cipher extract-entities --dataset-name rag --extractor gliner --device cuda` | person / organization / location names + relations. Extractors: `nerd` (default), `gliner`, `llm` |
 | `cipher extract-events --dataset-name rag` | `.ics` → events. `--llm` adds email bodies behind a GLiNER gate ([entities.md](entities.md) §5). Events are not graph nodes until an analyst adds one (**Add to graph** on the event) |
 | `cipher extract-contact-entities --dataset-name rag` | vCards → contacts → mentions |
 | `cipher extract-signatures --dataset-name rag` | each sender's email signature ([entities.md](entities.md) §7); run `extract-entities` first |
@@ -199,7 +188,7 @@ or after `extract-events`.
 
 ## 6. Review (the app)
 
-Start `make start` and the frontend. The dataset page shows progress per step. Then, on **Entities**:
+Start `cipher-serve` and the frontend. The dataset page shows progress per step. Then, on **Entities**:
 **Verify** (auto-created entities and their possible duplicates), then **Resolve** (names still without
 an entity), then the **Email signatures** tab. Then **Faces / Persons** and **Events**. After a batch of
 decisions, re-run `resolve-entities` (folded names send old spellings to the survivor) and
@@ -213,17 +202,17 @@ cipher create-dataset --name $D
 cipher load-files /data/$D --dataset-name $D
 cipher extract-text  --dataset-name $D
 cipher extract-images --dataset-name $D
-cipher embed-images  --dataset-name $D --model-dir $IMAGE_EMBEDDING_MODEL_DIR --device cuda
+cipher embed-images  --dataset-name $D --device cuda
 cipher ocr           --dataset-name $D
-cipher embed-text    --dataset-name $D --model-dir $TEXT_EMBEDDING_MODEL_DIR --device cuda
+cipher embed-text    --dataset-name $D --device cuda
 cipher extract-locations --dataset-name $D
-cipher detect-faces  --dataset-name $D --model-dir $FACE_MODEL_DIR --device cuda
+cipher detect-faces  --dataset-name $D --device cuda
 cipher match-faces   --dataset-name $D
 cipher cluster-faces --dataset-name $D
 cipher read-identity-documents --dataset-name $D
 cipher find-emblems  --dataset-name $D
 cipher extract-selectors --dataset-name $D
-cipher extract-entities  --dataset-name $D --extractor gliner --gliner-model-dir $GLINER_MODEL_DIR --device cuda
+cipher extract-entities  --dataset-name $D --extractor gliner --device cuda
 cipher extract-events    --dataset-name $D
 cipher extract-contact-entities --dataset-name $D
 cipher match-emblems --dataset-name $D

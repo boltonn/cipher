@@ -252,6 +252,7 @@ async def find_emblems(
     await PostgresImageRepository(session=session).set_tag_scores(
         tag=EMBLEM_TAG, scores=scores, model=clip_filter.model_name
     )
+    await session.commit()
 
     def is_candidate(row) -> bool:
         if row.id in labels:

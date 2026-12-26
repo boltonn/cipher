@@ -14,44 +14,22 @@ from fastapi import APIRouter, HTTPException, Query, status
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import AdminUserDep
 from cipher.api.deps.datastores import DatasetRepositoryDep, UserRepositoryDep
-from cipher.api.deps.postgres import EnrichmentRunDatastoreDep, UserDatastoreDep
+from cipher.api.deps.postgres import EnrichmentRunRepositoryDep
 from cipher.api.services.filetype_selection import check_filetype_selections
 from cipher.schemas.ingestion.run_plan import (
     CodeVersion,
     PlanRun,
-    PlanStep,
     RunPlan,
     RunPlanCreate,
     RunStatus,
     StepProcess,
-    plan_order,
     plan_status,
+    plan_step_rows,
     step_command,
-    step_dependencies,
-    step_requirements,
 )
 from cipher.utils.version import code_version
 
 router = APIRouter(prefix="/runs", tags=["runs"])
-
-
-def plan_step_rows(steps: list[PlanStep]) -> list[dict]:
-    """Steps in pipeline order with their pool, services and the planned steps each waits for."""
-    planned = {step.step_type for step in steps}
-    rows = []
-    for position, step in enumerate(sorted(steps, key=lambda step: plan_order(step.step_type))):
-        requirements = step_requirements(step.step_type, step.parameters)
-        rows.append(
-            {
-                "step_type": step.step_type,
-                "parameters": step.parameters,
-                "pool": requirements.pool.value,
-                "services": [service.value for service in requirements.services],
-                "depends_on": step_dependencies(step.step_type, planned),
-                "position": position,
-            }
-        )
-    return rows
 
 
 def _to_run(row) -> PlanRun:
@@ -115,9 +93,9 @@ async def _to_plans(rows, *, users: UserRepositoryDep) -> list[RunPlan]:
 async def create_plan(
     plan: RunPlanCreate,
     admin: AdminUserDep,
-    runs: EnrichmentRunDatastoreDep,
+    runs: EnrichmentRunRepositoryDep,
     datasets: DatasetRepositoryDep,
-    users: UserDatastoreDep,
+    users: UserRepositoryDep,
 ) -> RunPlan:
     """Queue the steps for the workers, in pipeline order, each waiting for the planned steps it needs."""
     if await datasets.get_dataset_by_id(dataset_id=plan.dataset_id) is None:
@@ -136,8 +114,8 @@ async def create_plan(
 @router.get("/plans", summary="Recent plans on a dataset", response_model=list[RunPlan])
 async def list_plans(
     access: DatasetAccessDep,
-    runs: EnrichmentRunDatastoreDep,
-    users: UserDatastoreDep,
+    runs: EnrichmentRunRepositoryDep,
+    users: UserRepositoryDep,
     dataset_id: Annotated[str, Query(alias="datasetId")],
     plan_status_filter: Annotated[list[RunStatus] | None, Query(alias="status")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
@@ -148,22 +126,22 @@ async def list_plans(
     return await _to_plans(rows, users=users)
 
 
-@router.post("/plans/{plan_id}/cancel", summary="Admin: cancel a plan", status_code=204)
-async def cancel_plan(plan_id: str, admin: AdminUserDep, runs: EnrichmentRunDatastoreDep) -> None:
+@router.post("/plans/{plan_id}/cancel", summary="Admin: cancel a plan", status_code=204, dependencies=[AdminUserDep])
+async def cancel_plan(plan_id: str, runs: EnrichmentRunRepositoryDep) -> None:
     """Queued steps end `cancelled`; running ones are stopped by their worker (files done so far are kept)."""
     if not await runs.cancel(plan_id=plan_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Nothing in that plan is queued or running")
 
 
-@router.post("/{run_id}/cancel", summary="Admin: cancel or stop one step", status_code=204)
-async def cancel_run(run_id: str, admin: AdminUserDep, runs: EnrichmentRunDatastoreDep) -> None:
+@router.post("/{run_id}/cancel", summary="Admin: cancel or stop one step", status_code=204, dependencies=[AdminUserDep])
+async def cancel_run(run_id: str, runs: EnrichmentRunRepositoryDep) -> None:
     """A queued step ends `cancelled`; a running one is stopped by its worker (files done so far are kept)."""
     if not await runs.cancel(run_id=run_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That step isn't queued or running")
 
 
 @router.post("/{run_id}/requeue", summary="Admin: run a finished step again", status_code=204)
-async def requeue_run(run_id: str, admin: AdminUserDep, runs: EnrichmentRunDatastoreDep) -> None:
+async def requeue_run(run_id: str, admin: AdminUserDep, runs: EnrichmentRunRepositoryDep) -> None:
     """Queue it again in place; its undone files are still pending."""
     if not await runs.requeue(run_id, queued_by=admin.id, approved_on=code_version()):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a finished step can run again")

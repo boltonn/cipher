@@ -149,6 +149,7 @@ class _RunProgress:
         snapshot = {**self.state, "current": dict(self.state["current"]) if self.state["current"] else None}
         async with AsyncSession(self.engine) as session:
             await PostgresEnrichmentRunRepository(session=session).set_progress(self.run_id, {"archives": snapshot})
+            await session.commit()
         self._written = snapshot
 
 
@@ -426,6 +427,7 @@ async def _extract_members(
                 _next_rows, members, file, prefix, file_typer, counts, encrypted
             )
             await file_repo.bulk_upsert_files(chunk)
+            await session.commit()
             written += len(chunk)
     except UnsupportedArchiveError as e:
         return ProcessingStatus.SKIPPED, f"unsupported: {e}"

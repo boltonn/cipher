@@ -122,7 +122,7 @@ enum names to 23 characters or fewer, the `enrichment.enrichment_type` column wi
   - schemas: `SelectorType.DRIVING_LICENCE` (PERSON may hold it; PERSON `mention_attributes` gains
     `sex`, `place_of_birth`), `DocumentFieldName`, `IdentityDocumentPublic`, `IdentityDocumentListParams`.
   - repository: `list_documents`, `get_public`, `correct`, `set_rejected`.
-  - backend: `routes/identity_documents.py`, `deps/postgres.py` `IdentityDocumentDatastoreDep`,
+  - backend: `routes/identity_documents.py`, `deps/postgres.py` `IdentityDocumentRepositoryDep`,
     `main.py` router.
   - pyselectors: `packs/data/driving_licence.json`, `normalize.py` (`normalize_driving_licence`,
     `passport_number_from_mrz`), `validate.py` (`_v_driving_licence`; `_v_passport_mrz` removed),

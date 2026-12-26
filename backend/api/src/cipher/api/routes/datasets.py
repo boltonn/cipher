@@ -2,6 +2,7 @@ import asyncio
 import shlex
 import shutil
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -11,25 +12,17 @@ from upath import UPath
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdDep, invalidate_access
 from cipher.api.deps.authentication import AdminUserDep, CurrentUserDep
+from cipher.api.deps.connections import RequestTransaction, RequestTransactionDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
+    CommentRepositoryDep,
     DatasetProfileRepositoryDep,
     DatasetRepositoryDep,
     FileRepositoryDep,
     UserRepositoryDep,
 )
 from cipher.api.deps.github import GithubClientDep, OptionalGithubClientDep
-from cipher.api.deps.postgres import (
-    CommentDatastoreDep,
-    DatasetDatastoreDep,
-    DatasetProfileDatastoreDep,
-    EnrichmentDatastoreDep,
-    EnrichmentRunDatastoreDep,
-    FileDatastoreDep,
-    UserDatastoreDep,
-    end_transactions,
-)
-from cipher.api.routes.runs import plan_step_rows
+from cipher.api.deps.postgres import EnrichmentRepositoryDep, EnrichmentRunRepositoryDep
 from cipher.api.services.enrichment_estimator import build_dataset_estimates
 from cipher.api.services.filetype_selection import check_filetype_selections
 from cipher.api.services.search_assist import brief as write_brief
@@ -67,7 +60,7 @@ from cipher.schemas.ingestion.estimation import (
     total_estimate_seconds,
 )
 from cipher.schemas.ingestion.file import FileBrowserRequest, FileBrowserResponse
-from cipher.schemas.ingestion.run_plan import STAGING_RUN, PlanStep, step_command
+from cipher.schemas.ingestion.run_plan import STAGING_RUN, PlanStep, plan_step_rows, step_command
 from cipher.schemas.ingestion.user import User
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.global_search import DatasetBrief
@@ -88,14 +81,18 @@ router = APIRouter(
     response_model_by_alias=True,
     dependencies=[AdminUserDep],
 )
-async def create_dataset(dataset: DatasetCreate, datastore: DatasetDatastoreDep) -> Dataset:
+async def create_dataset(dataset: DatasetCreate, datastore: DatasetRepositoryDep) -> Dataset:
     """Admin: create a new dataset (everyone else files a dataset request)."""
     return await datastore.add_dataset(dataset)
 
 
 @router.post("/decks", summary="Create a deck", response_model=Dataset, response_model_by_alias=True)
 async def create_deck(
-    deck: DeckCreate, user: CurrentUserDep, datastore: DatasetDatastoreDep, users: UserDatastoreDep
+    deck: DeckCreate,
+    user: CurrentUserDep,
+    datastore: DatasetRepositoryDep,
+    users: UserRepositoryDep,
+    transaction: RequestTransactionDep,
 ) -> Dataset:
     """Create a deck (a dataset of curated knowledge, no files); you become its first member."""
     if await datastore.get_by_name(deck.name) is not None:
@@ -104,7 +101,7 @@ async def create_deck(
         DatasetCreate(name=deck.name, description=deck.description, kind=DatasetKind.DECK)
     )
     await users.grant_dataset_access(user_id=user.id, dataset_ids=[created.id])
-    invalidate_access(user_id=user.id)
+    transaction.after_commit(partial(invalidate_access, user_id=user.id))
     return created
 
 
@@ -112,10 +109,11 @@ async def create_deck(
 async def upload_dataset(
     files: list[UploadFile],
     user: CurrentUserDep,
-    datastore: DatasetDatastoreDep,
-    users: UserDatastoreDep,
-    runs: EnrichmentRunDatastoreDep,
+    datastore: DatasetRepositoryDep,
+    users: UserRepositoryDep,
+    runs: EnrichmentRunRepositoryDep,
     name: Annotated[str, Form(min_length=1, max_length=255)],
+    transaction: RequestTransactionDep,
     description: Annotated[str | None, Form()] = None,
 ) -> DatasetUploadResult:
     """Store the files under `UPLOADS_URI/<dataset id>/`, make you the dataset's first member, and queue staging.
@@ -130,11 +128,15 @@ async def upload_dataset(
         )
     if await datastore.get_by_name(name) is not None:
         raise EntityAlreadyExistsError("Dataset", "name", name)
-    created = await datastore.add_dataset(DatasetCreate(name=name, description=description))
-    folder = to_uri(settings.uploads_uri) / created.id
+    await transaction.commit()  # copying can take minutes: hold no transaction meanwhile
+    dataset = DatasetCreate(name=name, description=description)
+    folder = to_uri(settings.uploads_uri) / dataset.id
     await asyncio.to_thread(_store_uploads, files, folder=folder)
+    created = await datastore.add_dataset(dataset)
+    if created.id != dataset.id:  # someone took the name while the files were copied
+        raise EntityAlreadyExistsError("Dataset", "name", name)
     await users.grant_dataset_access(user_id=user.id, dataset_ids=[created.id])
-    invalidate_access(user_id=user.id)
+    transaction.after_commit(partial(invalidate_access, user_id=user.id))
     uri = str(local_path(folder)) if is_local(folder) else f"{str(folder).rstrip('/')}/"
     plan_id = await runs.create_plan(
         dataset_id=created.id,
@@ -166,7 +168,9 @@ def _store_uploads(files: list[UploadFile], *, folder: UPath) -> None:
 _merged_briefs: dict[tuple[str, ...], DatasetBrief] = {}
 
 
-async def _brief(access, datastore, dataset_ids: list[str] | None, *, regenerate: bool) -> DatasetBrief:
+async def _brief(
+    access, datastore, dataset_ids: list[str] | None, transaction: RequestTransaction, *, regenerate: bool
+) -> DatasetBrief:
     profile = await datastore.get_merged(dataset_ids=access.scope(dataset_ids))
     if profile.file_count == 0:
         raise HTTPException(status_code=404, detail="No profiled files to summarize")
@@ -174,7 +178,7 @@ async def _brief(access, datastore, dataset_ids: list[str] | None, *, regenerate
     key = tuple(profile.dataset_ids)
     cached = (await datastore.get_brief(single) if single else _merged_briefs.get(key)) if not regenerate else None
     if cached is None:
-        await end_transactions(datastore)
+        await transaction.commit()
         try:
             cached = (await write_brief(profile)).model_copy(update={"date_generated": datetime.now(UTC)})
         except Exception as exc:  # noqa: BLE001 -- any model/provider failure is the same "AI unavailable" to the page
@@ -343,10 +347,10 @@ async def create_enrichment_request(
     request: EnrichmentRequest,
     access: DatasetAccessDep,
     client: OptionalGithubClientDep,
-    dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    enrichment_datastore: EnrichmentDatastoreDep,
-    run_datastore: EnrichmentRunDatastoreDep,
+    dataset_datastore: DatasetRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    enrichment_datastore: EnrichmentRepositoryDep,
+    run_datastore: EnrichmentRunRepositoryDep,
 ) -> EnrichmentRequestResult:
     """Render the request as a GitHub issue; file it when GitHub is configured, else return it to copy."""
     access.require(request.dataset_id)
@@ -381,11 +385,12 @@ async def create_enrichment_request(
 )
 async def get_dataset_brief(
     access: DatasetAccessDep,
-    datastore: DatasetProfileDatastoreDep,
+    datastore: DatasetProfileRepositoryDep,
+    transaction: RequestTransactionDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
 ) -> DatasetBrief:
     """From the precomputed profile only (no file contents); written once, then saved until regenerated."""
-    return await _brief(access, datastore, dataset_ids, regenerate=False)
+    return await _brief(access, datastore, dataset_ids, transaction, regenerate=False)
 
 
 @router.post(
@@ -396,11 +401,12 @@ async def get_dataset_brief(
 )
 async def regenerate_dataset_brief(
     access: DatasetAccessDep,
-    datastore: DatasetProfileDatastoreDep,
+    datastore: DatasetProfileRepositoryDep,
+    transaction: RequestTransactionDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
 ) -> DatasetBrief:
     """Re-read the current profile; the saved summary otherwise survives profile recomputes."""
-    return await _brief(access, datastore, dataset_ids, regenerate=True)
+    return await _brief(access, datastore, dataset_ids, transaction, regenerate=True)
 
 
 @router.get(
@@ -498,25 +504,25 @@ async def get_dataset_staging(id: DatasetIdDep, datastore: DatasetRepositoryDep)
 )
 async def get_dataset_enrichment_estimates(
     id: DatasetIdDep,
-    dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    enrichment_datastore: EnrichmentDatastoreDep,
-    run_datastore: EnrichmentRunDatastoreDep,
+    datasets: DatasetRepositoryDep,
+    files: FileRepositoryDep,
+    enrichments: EnrichmentRepositoryDep,
+    runs: EnrichmentRunRepositoryDep,
     accelerator: RunDevice = RunDevice.CUDA,
 ):
     """Per-enrichment ETA from the staged inventory + measured throughput, each on the device it runs on.
 
     `accelerator` only applies to analytics that accept `--device` (text/image embedding, face detection).
     """
-    if await dataset_datastore.get_dataset_by_id(dataset_id=id) is None:
+    if await datasets.get_dataset_by_id(dataset_id=id) is None:
         raise HTTPException(status_code=404, detail=f"Dataset not found: {id}")
     return await build_dataset_estimates(
         dataset_id=id,
         accelerator=accelerator,
-        dataset_repo=dataset_datastore,
-        file_repo=file_datastore,
-        enrichment_repo=enrichment_datastore,
-        run_repo=run_datastore,
+        dataset_repo=datasets,
+        file_repo=files,
+        enrichment_repo=enrichments,
+        run_repo=runs,
     )
 
 
@@ -547,9 +553,9 @@ async def browse_dataset_files(
 )
 async def delete_dataset(
     id: str,
-    datastore: DatasetDatastoreDep,
-    enrichment_datastore: EnrichmentDatastoreDep,
-    comment_datastore: CommentDatastoreDep,
+    datastore: DatasetRepositoryDep,
+    enrichment_datastore: EnrichmentRepositoryDep,
+    comment_datastore: CommentRepositoryDep,
     text_chunk_datastore: ChunkRetrievalRepositoryDep,
 ) -> bool:
     """Admin: delete a dataset and everything scoped to it.
@@ -574,7 +580,7 @@ async def delete_dataset(
 
 
 @router.put("/{id}", summary="Add or update a dataset", response_model=Dataset, dependencies=[AdminUserDep])
-async def update_dataset(id: str, data: DatasetUpdate, datastore: DatasetDatastoreDep) -> Dataset:
+async def update_dataset(id: str, data: DatasetUpdate, datastore: DatasetRepositoryDep) -> Dataset:
     """Admin: add or update a dataset."""
     logger.info(f"Updating dataset {id} with data: {data}")
     return await datastore.update_dataset(dataset_id=id, data=data)

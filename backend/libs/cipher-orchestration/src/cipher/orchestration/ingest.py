@@ -139,6 +139,7 @@ async def load_files(
     async def flush(batch: list[FoundFile]) -> None:
         creates = await asyncio.gather(*(type_one(found) for found in batch))
         await file_repo.bulk_upsert_files(list(creates))
+        await session.commit()
         progress["staged"] += len(creates)
         pbar.update(len(creates))
         if on_progress:
@@ -170,6 +171,7 @@ async def load_files(
 
     if progress["staged"]:
         await PostgresDatasetRepository(session=session).mark_staged(dataset_id=dataset_id)
+        await session.commit()
     logger.success(
         f"Staged {progress['staged']} files into dataset {dataset_id} "
         f"({progress['already_staged']} already staged, {progress['found']} found)"

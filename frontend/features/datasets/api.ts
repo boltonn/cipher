@@ -137,7 +137,7 @@ export function useDatasetStats(id: string | undefined, params: DatasetStatsRequ
 }
 
 /** Per-analytic enrichment progress for a dataset, in pipeline order. */
-export function useEnrichmentProgress(id: string | undefined) {
+export function useEnrichmentProgress(id: string | undefined, { isLive = false }: { isLive?: boolean } = {}) {
   return useQuery({
     queryKey: ["datasets", id, "enrichment-progress"],
     queryFn: async () => {
@@ -150,7 +150,7 @@ export function useEnrichmentProgress(id: string | undefined) {
     enabled: !!id,
     staleTime: 15_000,
     // Poll while a worker is on any step so the bars animate; stopped queues don't move.
-    refetchInterval: (query) => ((query.state.data ?? []).some((p) => p.isRunning) ? 4000 : false),
+    refetchInterval: (query) => (isLive || (query.state.data ?? []).some((p) => p.isRunning) ? 4000 : false),
   });
 }
 
@@ -172,7 +172,7 @@ export function useResolutionRun(id: string | undefined) {
 }
 
 /** Rough per-enrichment time estimates for a dataset, each on the device that analytic runs on. */
-export function useEnrichmentEstimates(datasetId: string | undefined) {
+export function useEnrichmentEstimates(datasetId: string | undefined, { isLive = false }: { isLive?: boolean } = {}) {
   return useQuery({
     queryKey: ["datasets", datasetId, "enrichment-estimates"],
     queryFn: async () => {
@@ -183,6 +183,7 @@ export function useEnrichmentEstimates(datasetId: string | undefined) {
     },
     enabled: !!datasetId && datasetId.trim().length > 0,
     staleTime: 30_000,
+    refetchInterval: isLive ? 10_000 : false,
     retry: false,
   });
 }

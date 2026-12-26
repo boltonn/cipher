@@ -6,26 +6,19 @@ OpenAI-compatible API on localhost; this analytic installs vLLM once and starts 
 | Model | Handle | Port | GPU | Used by |
 |---|---|---|---|---|
 | Gemma 4 E4B (`google/gemma-4-E4B-it`, Apache-2.0; the production model) | `llm` | 8008 | 1 | chat, pyprompt, `extract-llm`, identity-document reading |
-| jina-ocr-v1 (CC BY-NC 4.0: non-commercial without a Jina AI agreement) | `ocr` | 8010 | 0 | `cipher ocr --engine jina` via `analytics/pyocr` (started and stopped by the job) |
 | Gemma 4 E4B (`google/gemma-4-E4B-it`, Apache-2.0) | `translate` | 8012 | 0 | pyprompt's `translate` pack: search-result, file and `cipher translate` translation (started by the job, or `pyvllm up translate` for interactive use) |
 
-Specs live in `src/pyvllm/models.py`. jina-ocr-v1 brings its own architecture code inside
-the model snapshot; the `vllm.general_plugins` entry point (`pyvllm.plugins`) registers it,
-so it serves like any other model.
+Specs live in `src/pyvllm/models.py`. For another machine, set `MODEL_DIR` (or `PYVLLM_MODEL_DIR`, the Gemma folder itself),
+`PYVLLM_LLM_GPU`, `PYVLLM_TRANSLATE_GPU` (GPU indexes) and `PYVLLM_GPU_MEMORY` (share of the GPU, default 0.9).
 
 ## Run
 
 ```bash
-make install        # .venv-vllm with vLLM 0.30 (cu129) + this package
-make download       # both models
-make up             # or: .venv-vllm/bin/pyvllm up llm
-make status
-make down MODELS=llm
+uv run pyvllm install                              # .venv-vllm with vLLM 0.30 (cu129; --cuda for another)
+cipher download-models --only gemma-4-E4B-it       # the weights, into MODEL_DIR
+uv run pyvllm up llm
+uv run pyvllm status
+uv run pyvllm down llm
 ```
 
-Set `VLLM_API_KEY` to require a key (vLLM reads it; the OCR client sends it).
-
-## OCR
-
-The OCR side (page rendering, the jina-ocr-v1 client, Indra OCR on CPU, output parsing) is its
-own analytic, `analytics/pyocr`. This analytic only serves the `ocr` model it talks to.
+Set `VLLM_API_KEY` to require a key (vLLM reads it).

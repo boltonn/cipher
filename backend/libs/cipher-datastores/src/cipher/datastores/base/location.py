@@ -1,11 +1,11 @@
-"""Location reads the API serves (the map), independent of the backend that stores them.
+"""Location reads and writes the API uses (the map), independent of the backend that stores them.
 
-Recording, correcting and deleting points stay on the Postgres class. See docs/datastores.md.
+See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
 
-from cipher.schemas.graph.location import Location, LocationQuery
+from cipher.schemas.graph.location import Location, LocationQuery, LocationUpdate
 
 
 class LocationRepository(ABC):
@@ -30,3 +30,11 @@ class LocationRepository(ABC):
     @abstractmethod
     async def image_ids_for_files(self, file_ids: list[str]) -> dict[str, str]:
         """File id -> image id (sha256) for the files that are images."""
+
+    @abstractmethod
+    async def update_location(self, location_id: str, data: LocationUpdate) -> Location | None:
+        """Patch a location row."""
+
+    @abstractmethod
+    async def delete_location(self, location_id: str) -> bool:
+        """Delete a location row (`delete_or_detach` when shared)."""

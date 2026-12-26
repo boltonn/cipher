@@ -4,6 +4,8 @@ A trigger on `mention` marks touched (dataset, entity) rows stale (`tables/chang
 `refresh_entity_evidence` recounts them. As with `name_group`, a row marked after a recount started stays stale.
 """
 
+from collections.abc import Awaitable, Callable
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -72,9 +74,13 @@ async def stale_evidence_count(session: AsyncSession, *, dataset_ids: list[str] 
 
 
 async def refresh_entity_evidence(
-    session: AsyncSession, *, dataset_ids: list[str] | None, batch_size: int = 5000
+    session: AsyncSession,
+    *,
+    dataset_ids: list[str] | None,
+    batch_size: int = 5000,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> int:
-    """Recount every stale row in these datasets (all when None), committing per batch. Returns how many."""
+    """Recount every stale row in these datasets (all when None), `checkpoint` after each batch. Returns how many."""
     done = 0
     e = EntityEvidenceTable
     while True:
@@ -95,7 +101,8 @@ async def refresh_entity_evidence(
                 "hideable": list(HIDEABLE_SOURCE_TAGS),
             },
         )
-        await session.commit()
+        if checkpoint is not None:
+            await checkpoint()
         done += len(keys)
         if len(keys) < batch_size:
             return done

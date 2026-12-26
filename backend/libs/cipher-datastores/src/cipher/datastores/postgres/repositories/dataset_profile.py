@@ -158,7 +158,6 @@ class PostgresDatasetProfileRepository(DatasetProfileRepository):
             .values(dataset_id=dataset_id, **values)
             .on_conflict_do_update(index_elements=[DatasetProfileTable.dataset_id], set_=values)
         )
-        await self.session.commit()
         return await self.get_merged(dataset_ids=[dataset_id])
 
     async def get_merged(self, *, dataset_ids: list[str] | None) -> DatasetProfile:
@@ -182,7 +181,6 @@ class PostgresDatasetProfileRepository(DatasetProfileRepository):
         """Cache the AI brief on the profile row."""
         statement = update(DatasetProfileTable).where(DatasetProfileTable.dataset_id == dataset_id).values(brief=brief)
         await self.session.execute(statement)
-        await self.session.commit()
 
     async def _pairs(self, sql: str, params: dict) -> dict[str, int]:
         return {key: count for key, count in (await self.session.execute(text(sql), params)).all()}

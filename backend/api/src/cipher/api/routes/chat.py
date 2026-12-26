@@ -30,26 +30,14 @@ from cipher.api.agent import (
     resolve_llm_settings,
 )
 from cipher.api.agent.attachments import attachment_reading, typed_attachment
+from cipher.api.agent.deps import ChatRepositoriesDep
 from cipher.api.deps.access import DatasetAccessDep
-from cipher.api.deps.datastores import (
-    ChunkRetrievalRepositoryDep,
-    EntityRepositoryDep,
-    EventRepositoryDep,
-    ExtractedTextRepositoryDep,
-    FaceRepositoryDep,
-    FileRepositoryDep,
-    GraphRepositoryDep,
-    ImageRepositoryDep,
-    MentionRepositoryDep,
-)
-from cipher.api.deps.postgres import (
-    DatasetDatastoreDep,
-    DatasetProfileDatastoreDep,
-    EntityMatchDatastoreDep,
-)
+from cipher.api.deps.authentication import AdminUserDep, CurrentUserDep
+from cipher.api.deps.postgres import EnrichmentRunRepositoryDep
+from cipher.api.services.local_llm import local_llm_status, require_local_llm, switch_local_llm
 from cipher.api.settings import settings
 from cipher.schemas.interaction.chat import AttachmentReading, ChatAutonomy, RelevanceJudgments
-from cipher.schemas.interaction.llm import AgentConfig, LLMProvider, ModelOption
+from cipher.schemas.interaction.llm import AgentConfig, LLMProvider, LocalLlmStatus, LocalLlmSwitch, ModelOption
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -97,6 +85,28 @@ def chat_config() -> AgentConfig:
 
 # The browser sends each attachment again with every later message of the chat: keep them modest.
 MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
+
+
+@router.get(
+    "/local-model",
+    summary="Whether the local model is on",
+    response_model=LocalLlmStatus,
+    dependencies=[CurrentUserDep],
+)
+async def get_local_model(runs: EnrichmentRunRepositoryDep) -> LocalLlmStatus:
+    """On, starting, off, or off limits while steps are running."""
+    return await local_llm_status(runs)
+
+
+@router.put(
+    "/local-model",
+    summary="Admin: turn the local model on or off",
+    response_model=LocalLlmStatus,
+    dependencies=[AdminUserDep],
+)
+async def set_local_model(switch: LocalLlmSwitch, runs: EnrichmentRunRepositoryDep) -> LocalLlmStatus:
+    """Only where it shares a GPU with the pipeline (`LLM_SHARES_GPU`); 409 while steps are running."""
+    return await switch_local_llm(runs, is_on=switch.is_on)
 
 
 @router.post("/attachments/preview", summary="What chat will read from a file", response_model=AttachmentReading)
@@ -161,21 +171,11 @@ class _TracebackVercelAIAdapter(VercelAIAdapter[ChatDeps, str]):
 async def chat(
     request: Request,
     access: DatasetAccessDep,
-    chunks: ChunkRetrievalRepositoryDep,
+    repositories: ChatRepositoriesDep,
     embedding_model: TextEmbeddingModelDep,
     image_model: ImageEmbeddingModelDep,
-    datasets: DatasetDatastoreDep,
-    dataset_profiles: DatasetProfileDatastoreDep,
-    images: ImageRepositoryDep,
-    events: EventRepositoryDep,
-    entities: EntityRepositoryDep,
-    entity_matches: EntityMatchDatastoreDep,
-    mentions: MentionRepositoryDep,
-    graph: GraphRepositoryDep,
-    extracted_text: ExtractedTextRepositoryDep,
-    files: FileRepositoryDep,
-    faces: FaceRepositoryDep,
     face_model: FaceModelDep,
+    runs: EnrichmentRunRepositoryDep,
     x_api_key: str | None = Header(default=None),
 ) -> Response:
     """Stream a chat response, letting the agent call its tools to ground and cite its answer.
@@ -204,26 +204,17 @@ async def chat(
             status_code=401,
             detail=f"No API key configured for {llm_settings.provider}. Add one in the chat model settings.",
         )
+    if llm_settings.provider == LLMProvider.LOCAL:
+        await require_local_llm(runs)
     model = build_model(llm_settings)
 
     deps = ChatDeps(
         access=chat_access,
-        chunks=chunks,
+        **vars(repositories),
         embedding_model=embedding_model,
         image_model=image_model,
-        datasets=datasets,
-        dataset_profiles=dataset_profiles,
-        images=images,
-        events=events,
-        entities=entities,
-        entity_matches=entity_matches,
-        mentions=mentions,
-        graph=graph,
-        extracted_text=extracted_text,
-        files=files,
         autonomy=ChatAutonomy(body.get("autonomy") or ChatAutonomy.GUIDED),
         relevance=RelevanceJudgments.model_validate(body["relevance"]) if body.get("relevance") else None,
-        faces=faces,
         face_model=face_model,
         # pyvllm's `llm` server takes one image per request (`--limit-mm-per-prompt`).
         max_images=1 if llm_settings.provider == LLMProvider.LOCAL else None,

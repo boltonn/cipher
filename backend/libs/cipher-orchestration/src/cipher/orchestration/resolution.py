@@ -106,6 +106,7 @@ class StepProgress:
             await PostgresEnrichmentRunRepository(session=session).set_progress(
                 self.run_id, {"steps": list(self.steps.values())}
             )
+            await session.commit()
             self._written = monotonic()
 
 
@@ -141,6 +142,7 @@ async def _links(
     for done, (name, run) in enumerate(steps, start=1):
         await progress("links", done - 1, len(steps), detail=name.replace("_", " "))
         counts[name] = await run()
+        await session.commit()
         await progress("links", done, len(steps))
     return counts
 
@@ -171,6 +173,7 @@ async def resolution_workflow(
             else await runs.latest_run(dataset_id=dataset_id, enrichment_type=RESOLUTION_RUN, status="completed")
         )
         await runs.close_interrupted_runs(enrichment_type=RESOLUTION_RUN, dataset_id=dataset_id)
+        await run_session.commit()
         planned_id = os.environ.get(RUN_ID_ENV)
         if planned_id and await runs.adopt_run(
             planned_id, enrichment_type=RESOLUTION_RUN, device="na", unit=WorkUnit.NAME
@@ -184,6 +187,7 @@ async def resolution_workflow(
                 unit=WorkUnit.NAME,
                 params={"full": full, "concurrency": concurrency, "locations": locations, "config": settings},
             )
+        await run_session.commit()
         progress = StepProgress(engine, run_id)
         try:
             async with keep_alive(engine, run_id):
@@ -208,12 +212,15 @@ async def resolution_workflow(
                 counts.update(await _links(session, dataset_id, link_selectors=link_selectors, progress=progress))
         except (asyncio.CancelledError, KeyboardInterrupt):
             await runs.finish_run(run_id, unit_count=0, status="stopped", error_message="interrupted")
+            await run_session.commit()
             raise
         except Exception as exc:
             await runs.finish_run(
                 run_id, unit_count=0, status="failed", error_message=f"{type(exc).__name__}: {exc}"[:2000]
             )
+            await run_session.commit()
             raise
         await runs.finish_run(run_id, unit_count=counts["units"], status="completed")
+        await run_session.commit()
     logger.success(f"Resolution stage for dataset {dataset_id}: {counts}")
     return counts

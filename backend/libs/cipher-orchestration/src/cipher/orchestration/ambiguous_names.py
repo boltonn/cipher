@@ -74,7 +74,7 @@ async def _flag(session: AsyncSession, *, dataset_id: str, key: str, ambiguous: 
 
 
 async def take_apart(session: AsyncSession, *, entity_id: str, reviewed_by: str | None) -> list[str]:
-    """Take an auto-created entity apart as ambiguous: mentions back to unresolved, merge suggestions kept.
+    """Take an auto-created entity apart as ambiguous: mentions back to unresolved, merge suggestions kept. Caller commits.
 
     Returns its name group keys, now marked ambiguous.
 
@@ -116,7 +116,6 @@ async def take_apart(session: AsyncSession, *, entity_id: str, reviewed_by: str 
                     )
                 )
             await _flag(session, dataset_id=dataset_id, key=key, ambiguous=True, by=reviewed_by)
-    await session.commit()
     return keys
 
 
@@ -127,6 +126,7 @@ async def take_apart_shared_words(session: AsyncSession, dataset_id: str) -> int
     for row in rows:
         if _is_ambiguous(row.word, row.targets):
             await take_apart(session, entity_id=row.id, reviewed_by=None)
+            await session.commit()
             taken += 1
     return taken
 

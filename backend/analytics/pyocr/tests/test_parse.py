@@ -1,6 +1,5 @@
 from pyocr.parse import parse_page
 
-# Shapes observed from jina-ocr-v1 on real pages.
 TABLE_OUTPUT = """## Release History:
 
 <table>
@@ -11,12 +10,6 @@ TABLE_OUTPUT = """## Release History:
 </table>
 
 Done."""
-
-FIGURE_OUTPUT = """Annual Logistics Summary
-
-<|ref|>Bar chart showing shipments by quarter<|/ref|><|det|>[[246,160,750,400]]<|/det|>
-
-Volumes peaked in Q4."""
 
 
 def test_html_table_becomes_extracted_table_and_pipe_markdown():
@@ -39,30 +32,9 @@ def test_spans_are_expanded():
     assert page.tables[0].cells == [["A", ""], ["B", "1"], ["B", "2"]]
 
 
-def test_figure_becomes_region_and_caption_stays_out_of_text():
-    page = parse_page(FIGURE_OUTPUT, page_number=1)
-    assert page.markdown == "Annual Logistics Summary\n\nVolumes peaked in Q4."
-    (region,) = page.regions
-    assert region.text == "Bar chart showing shipments by quarter"
-    assert round(region.bounding_box.xmin, 3) == round(246 / 999, 3)
-    assert round(region.bounding_box.ymax, 3) == round(400 / 999, 3)
-
-
-def test_markdown_image_figure_form():
-    page = parse_page("Intro\n\n![A map](images/10_20_300_400.png)\n\nEnd", page_number=1)
-    assert page.markdown == "Intro\n\nEnd"
-    assert page.regions[0].text == "A map"
-
-
 def test_null_output_is_empty_page():
     assert parse_page("null", page_number=3).markdown == ""
     assert parse_page("  ", page_number=3).markdown == ""
-
-
-def test_unlocated_image_placeholder_and_special_tokens_are_dropped():
-    page = parse_page("Contact: J. Alvarez\n\n![image](image_placeholder)<｜end▁of▁sentence｜>", page_number=1)
-    assert page.markdown == "Contact: J. Alvarez"
-    assert page.regions == []
 
 
 def test_runaway_repetition_is_trimmed():
@@ -80,3 +52,7 @@ def test_ordinary_page_is_not_trimmed():
     page = parse_page("Yes.\n\nYes.\n\nYes.\n\n- item\n- item\n- item", 1)
     assert not page.is_truncated
     assert page.markdown.count("Yes.") == 3
+
+
+def test_image_reference_is_dropped():
+    assert parse_page("Before\n\n![image](image_placeholder)\n\nAfter", page_number=1).markdown == "Before\n\nAfter"

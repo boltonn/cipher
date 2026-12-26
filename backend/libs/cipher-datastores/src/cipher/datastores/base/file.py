@@ -1,23 +1,26 @@
-"""File reads the API serves, independent of the backend that stores them.
+"""File reads and writes the API uses, independent of the backend that stores them.
 
-Writes and processing (ingest upserts, tags, filetype corrections, dataset inventory) stay on the
-Postgres class. See docs/datastores.md.
+See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
 from datetime import datetime
 
+from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import FiletypeFacet, SourceFacets
+from cipher.schemas.ingestion.estimation import OcrPages, TextSize
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserItem,
     FileBrowserRequest,
     FileBrowserResponse,
     FileBrowserType,
+    FileCreate,
     FiletypeCoverage,
     FolderListing,
     PaginatedFileResponse,
 )
+from cipher.schemas.interaction.tag import TagSource
 
 
 def file_browser_item(file: File, *, member_count: int = 0) -> FileBrowserItem:
@@ -109,3 +112,46 @@ class FileRepository(ABC):
     @abstractmethod
     async def browse_directory(self, dataset_id: str, req: FileBrowserRequest) -> FileBrowserResponse:
         """One directory's folders and files, or every file in a dataset."""
+
+    @abstractmethod
+    async def upsert_file(self, file_data: FileCreate) -> File:
+        """Upsert a file.
+
+        Returns:
+            The upserted File object.
+        """
+
+    @abstractmethod
+    async def tag_files(
+        self,
+        *,
+        file_ids: list[str],
+        tag: str,
+        label: ModelTagType | None,
+        source: TagSource,
+    ) -> None:
+        """Label the files' content positive / negative for `tag` (None clears it); every copy of the bytes follows."""
+
+    @abstractmethod
+    async def set_tags(self, *, file_id: str, tags: list[str], user_id: str) -> File | None:
+        """Make the file content's positive tags exactly `tags`, as `user_id` (every copy follows)."""
+
+    @abstractmethod
+    async def toggle_tag(self, *, file_id: str, tag: str, tag_type: ModelTagType, user_id: str) -> File | None:
+        """Toggle a user's label on one file's content: set it, or clear it if that label is already there."""
+
+    @abstractmethod
+    async def set_filetype(self, *, sha256: str, filetype: str, filetype_group: str, mime_type: str) -> list[str]:
+        """Correct the filetype of every copy of this content; returns the corrected file ids."""
+
+    @abstractmethod
+    async def get_text_sizes(self, dataset_id: str) -> dict[str, TextSize]:
+        """How much extracted text each filetype group holds so far."""
+
+    @abstractmethod
+    async def get_ocr_pages(self, dataset_id: str) -> OcrPages:
+        """What OCR has to read, from the scanned pages text extraction recorded and the dataset's images."""
+
+    @abstractmethod
+    async def get_dataset_inventory(self, dataset_id: str) -> dict:
+        """Get a complete breakdown of the dataset by group and type."""

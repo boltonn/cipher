@@ -10,6 +10,9 @@ export const runService = {
     const { data } = await apiClient.post<RunPlan>("/runs/plans", plan);
     return data;
   },
+  cancelPlan: async (planId: string): Promise<void> => {
+    await apiClient.post(`/runs/plans/${planId}/cancel`);
+  },
   cancelRun: async (runId: string): Promise<void> => {
     await apiClient.post(`/runs/${runId}/cancel`);
   },

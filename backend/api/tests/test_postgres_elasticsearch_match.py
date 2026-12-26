@@ -246,7 +246,7 @@ async def test_entities(backends):
     assert sorted(await postgres.owned_selectors(owners), key=key) == sorted(
         await elasticsearch.owned_selectors(owners), key=key
     )
-    named = await _busiest_dataset(session)
+    named = await _dataset_with_most_mentions(session)
     surname = (await _top_person_name(session, named)).split()[-1]
     found = {r.id for r in await postgres.search_by_name(dataset_id=named, query=surname, limit=10)}
     assert (
@@ -762,7 +762,7 @@ async def test_global_search(backends):
         await _same(pair, "places_by_name", query=query, offset=3)
 
 
-async def _busiest_dataset(session) -> str:
+async def _dataset_with_most_mentions(session) -> str:
     """The dataset with the most mentions -- the one every comparison runs on."""
     (dataset_id,) = await _one(
         session, "SELECT unnest(dataset_ids) FROM mention GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
@@ -786,7 +786,7 @@ async def test_entity_dossier_and_organizations(backends):
     from cipher.schemas.graph.organization import OrganizationPeopleParameters, OrganizationPeopleSortField
 
     session, pair = backends["session"], backends["entity"]
-    dataset_id = await _busiest_dataset(session)
+    dataset_id = await _dataset_with_most_mentions(session)
     ids = (
         (
             await session.execute(
@@ -842,7 +842,7 @@ async def test_mention_evidence_and_email_counts(backends):
     from cipher.schemas.content.email import EmailCountGroupBy, EmailCountRequest
 
     session, pair = backends["session"], backends["mention"]
-    dataset_id = await _busiest_dataset(session)
+    dataset_id = await _dataset_with_most_mentions(session)
     selectors = (
         (
             await session.execute(
@@ -878,7 +878,7 @@ async def test_chunk_filters(backends):
     session = backends["session"]
     postgres = PostgresChunkRetrievalRepository(session=session)
     elasticsearch = ElasticsearchChunkRetrievalRepository(client=backends["client"], session=session)
-    dataset_id = await _busiest_dataset(session)
+    dataset_id = await _dataset_with_most_mentions(session)
     (entity_id,) = await _one(
         session,
         f"SELECT entity_id FROM mention WHERE dataset_ids @> ARRAY['{dataset_id}'] AND chunk_id IS NOT NULL "

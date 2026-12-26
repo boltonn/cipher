@@ -88,7 +88,7 @@ class PostgresEntityNameKeyRepository:
         self.session = session
 
     async def refresh_batch(self, items: Sequence[EntityKeyInput]) -> dict[str, int]:
-        """Recompute keys for a batch of entities. Commits per insert chunk."""
+        """Recompute keys for a batch of entities. Caller commits."""
         entity_ids = [it.entity_id for it in items]
         keyed = 0
         rows: list[dict[str, str]] = []
@@ -106,9 +106,6 @@ class PostgresEntityNameKeyRepository:
             batch = rows[start : start + _INSERT_CHUNK]
             await self.session.execute(pg_insert(EntityNameKeyTable).values(batch).on_conflict_do_nothing())
             written += len(batch)
-            await self.session.commit()
-        if not rows:
-            await self.session.commit()
         return {"entities_keyed": keyed, "keys_written": written}
 
     async def candidates(
@@ -201,5 +198,4 @@ class PostgresEntityNameKeyRepository:
     async def delete_all(self) -> int:
         """Drop every key row (used by `cipher rekey --name-keys --purge-name-keys`)."""
         result = await self.session.execute(delete(EntityNameKeyTable))
-        await self.session.commit()
         return affected_rows(result)

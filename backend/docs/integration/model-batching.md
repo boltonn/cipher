@@ -176,5 +176,5 @@ become `@batch()`.
   every index: 0.03 s committed). `ensure_schema` runs after every load with work, so an index an earlier
   run left dropped is rebuilt. 300 files, whole command on GPU: 27 s, down from 10+ minutes.
 - `cipher embed-text` defaults to `--device cpu` (`TEXT_EMBEDDING_MODEL_DEVICE`): ~2.5 chunks/s. Pass
-  `--device cuda` on a GPU box.
+  `--device cuda` on a GPU box. The API's search models have their own setting, `SEARCH_MODEL_DEVICE` (default `cpu`).
 - A batch function must return one result per item, in order; otherwise every caller gets a `ValueError`.

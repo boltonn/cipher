@@ -38,6 +38,7 @@ import {
 import { useIsAdmin } from "@/features/users/hooks/use-me";
 import {
   allPrerequisites,
+  hasWork,
   sumEstimates,
   type EnrichmentEstimate,
   type RunDevice,
@@ -109,8 +110,7 @@ function mergeRows(estimates: EnrichmentEstimate[], progress: EnrichmentProgress
 }
 
 /** The dataset has something for this analytic to process (or it isn't sized by the file inventory). */
-const isApplicable = (row: Row) =>
-  !!row.estimate && (!row.estimate.eligible.estimable || row.estimate.eligible.unitCount > 0);
+const isApplicable = (row: Row) => !!row.estimate && hasWork(row.estimate);
 
 /** Has work left that a request could ask for. */
 const isRequestable = (row: Row) => isApplicable(row) && deriveState(row.progress) !== "done";

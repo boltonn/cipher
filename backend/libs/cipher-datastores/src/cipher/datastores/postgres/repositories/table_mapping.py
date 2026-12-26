@@ -106,7 +106,6 @@ class PostgresTableMappingRepository(TableMappingRepository):
                 date_updated=datetime.now(UTC),
             )
         )
-        await self.session.commit()
         return await self.get(mapping_id)
 
     async def set_verified(self, mapping_id: str, *, user_id: str | None) -> TableMappingRecord | None:
@@ -117,7 +116,6 @@ class PostgresTableMappingRepository(TableMappingRepository):
             .where(TableMappingTable.id == mapping_id)
             .values(is_verified=True, verified_by=user_id, date_verified=now, date_updated=now)
         )
-        await self.session.commit()
         return await self.get(mapping_id)
 
     async def set_file_sheets(self, *, file_id: str, sheets: list[TableSheetLayout]) -> None:

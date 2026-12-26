@@ -115,18 +115,18 @@ def _lingua(languages: frozenset[str] | None = None) -> "LinguaDetector":
 
 
 @cache
-def _fasttext(model_path: Path) -> "_FastText":
+def _fasttext(model_path: Path | None) -> "_FastText":
     try:
         import fasttext
     except ImportError as exc:
         raise RuntimeError(
             "Language detection needs fastText: `uv sync --extra language-detection` in libs/cipher-orchestration"
         ) from exc
-    path = model_path.expanduser()
-    if not path.is_file():
+    path = model_path.expanduser() if model_path else None
+    if path is None or not path.is_file():
         raise RuntimeError(
-            f"No fastText language model at {path}: download "
-            "https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin there, or set LANGUAGE_MODEL_PATH"
+            f"No fastText language model{f' at {path}' if path else ''}: set MODEL_DIR and run "
+            "`cipher download-models`, or set LANGUAGE_MODEL_PATH"
         )
     vars(fasttext.FastText)["eprint"] = lambda *_: None
     return fasttext.load_model(str(path))
@@ -142,7 +142,7 @@ def _fasttext_code(label: str) -> str:
     return _FASTTEXT_ALIASES.get(code, code)
 
 
-def _detect_fasttext(texts: list[str], languages: frozenset[str], model_path: Path) -> list[str | None]:
+def _detect_fasttext(texts: list[str], languages: frozenset[str], model_path: Path | None) -> list[str | None]:
     lines = [" ".join(text.split()) for text in texts]
     all_labels, all_scores = _fasttext(model_path).f.multilinePredict(lines, FASTTEXT_TOP_K, 0.0, "strict")
     detected = []

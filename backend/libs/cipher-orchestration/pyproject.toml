@@ -10,6 +10,7 @@ dependencies = [
     "cipher-datastores[postgres,elasticsearch]",
     "cipher-places",
     "cipher-utils[aws,images]",
+    "huggingface-hub",
     "loguru",
     "pyprompt",
     "pyselectors",
@@ -89,7 +90,7 @@ extend = "../../pyproject.toml"
 # The root list plus everything outside the base install: a stage's extras load after `ensure_stage_env`,
 # so `cipher` starts without them. pyprompt is in the base install but pulls in openai (~0.4 s).
 banned-module-level-imports = [
-  "alembic", "bidi", "cssutils", "deepseek_ocr_mtp", "fasttext", "gliner2", "huggingface_hub", "indra_ocr",
+  "alembic", "bidi", "cssutils", "fasttext", "gliner2", "indra_ocr",
   "lingua", "neo4j", "pdfplumber", "peft", "polars", "pyarrow", "pymorphy3", "pypdf", "python_calamine",
   "reportlab", "s3fs", "sklearn", "ultralytics",
   "PIL", "clir", "cv2", "face", "filetyper", "kreuzberg", "nerd", "pyalpr", "pyarchive", "pygliner", "pygraph",

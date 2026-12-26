@@ -31,9 +31,10 @@ from cipher.datastores.elasticsearch.indices import (
     RELATIONSHIPS,
 )
 from cipher.datastores.elasticsearch.read_model import bool_query, terms
+from cipher.datastores.registry import planned
 from cipher.schemas.graph.mention import MentionedType
 from cipher.schemas.graph.ontology import EntityType, RelationshipSource, RelationshipType, SelectorType
-from cipher.schemas.graph.organization import NameSuggestion
+from cipher.schemas.graph.organization import NameSuggestion, NameSuggestionAccept, NameSuggestionAccepted
 from elasticsearch import AsyncElasticsearch
 
 _SCAN = 10_000
@@ -277,3 +278,13 @@ class ElasticsearchNameSuggestionRepository(NameSuggestionRepository):
             entities=await self._resolved(entity_ids),
             unit_ids=unit_ids,
         )
+
+    @override
+    @planned
+    async def accept(self, decision: NameSuggestionAccept, *, reviewed_by: str | None) -> NameSuggestionAccepted:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def dismiss(self, mention_relationship_ids: list[str], *, reviewed_by: str | None = None) -> int:
+        raise NotImplementedError

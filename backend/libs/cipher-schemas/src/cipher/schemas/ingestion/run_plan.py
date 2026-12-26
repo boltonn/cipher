@@ -14,7 +14,6 @@ from typing import Any
 from pydantic import Field, model_validator
 
 from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum
-from cipher.schemas.content.extraction import OcrEngine
 from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN
 from cipher.schemas.ingestion.dataset_request import (
     ANALYTIC_COMMANDS,
@@ -22,7 +21,6 @@ from cipher.schemas.ingestion.dataset_request import (
     AnalyticRequest,
     EntityExtractionParams,
     EventExtractionParams,
-    OcrParams,
     TableExtractionParams,
     _AnalyticParams,
 )
@@ -131,7 +129,6 @@ _GPU_STEPS: frozenset[str] = frozenset(
         EnrichmentType.IMAGE_EMBEDDING.value,
         EnrichmentType.FACE_DETECTION.value,
         EnrichmentType.PLATE_DETECTION.value,
-        EnrichmentType.OCR.value,  # jina: starts and stops pyvllm's `ocr` model on the GPU it is given
     }
 )
 
@@ -179,8 +176,6 @@ def step_requirements(step_type: str, parameters: dict[str, Any]) -> StepRequire
         case EnrichmentType.EVENT_EXTRACTION.value if isinstance(params, EventExtractionParams):
             uses_llm = params.llm
             is_gpu = params.llm and params.gate
-        case EnrichmentType.OCR.value if isinstance(params, OcrParams):
-            is_gpu = params.engine == OcrEngine.JINA
         case EnrichmentType.TABLE_EXTRACTION.value if isinstance(params, TableExtractionParams):
             detectors = {name.strip() for name in params.detectors.split(",")}
             uses_llm = "llm" in detectors
@@ -349,3 +344,22 @@ def plan_status(statuses: list[RunStatus]) -> RunStatus:
 def plan_order(step_type: str) -> int:
     """Position of a step type in pipeline order."""
     return STEP_ORDER.index(step_type) if step_type in STEP_ORDER else len(STEP_ORDER)
+
+
+def plan_step_rows(steps: list[PlanStep]) -> list[dict]:
+    """Steps in pipeline order with their pool, services and the planned steps each waits for."""
+    planned = {step.step_type for step in steps}
+    rows = []
+    for position, step in enumerate(sorted(steps, key=lambda step: plan_order(step.step_type))):
+        requirements = step_requirements(step.step_type, step.parameters)
+        rows.append(
+            {
+                "step_type": step.step_type,
+                "parameters": step.parameters,
+                "pool": requirements.pool.value,
+                "services": [service.value for service in requirements.services],
+                "depends_on": step_dependencies(step.step_type, planned),
+                "position": position,
+            }
+        )
+    return rows

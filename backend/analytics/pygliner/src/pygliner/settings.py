@@ -5,13 +5,14 @@ from pydantic_settings import SettingsConfigDict
 
 from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.settings import BaseServiceSettings
+from cipher.utils.models import ModelFile, required_model_path
 
 
 class Settings(BaseServiceSettings):
     """pygliner service settings."""
 
     model_dir: str = Field(
-        default="~/models/gliner/gliner2.5-multi-v1",
+        default_factory=lambda: str(required_model_path(ModelFile.GLINER)),
         description="Local GLiNER2.5 checkpoint directory (loaded offline, no hub access)",
         alias="GLINER_MODEL_DIR",
     )

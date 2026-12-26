@@ -20,7 +20,7 @@ Plates are reviewed and drawn on the photo: [region-boxes.md](region-boxes.md).
 - The enrichment framework (`EnrichmentType`, estimation, request params, `record_run`,
   `ensure_stage_env`), `image` rows keyed by sha256, `MentionedType.IMAGE` with `bounding_box`.
 - Model files: Ultralytics YOLO26 (`yolo26s.pt`), open-image-models `yolo-v9-t-384-license-plates-end2end.onnx`,
-  fast-plate-ocr `cct_s_v2_global.onnx` + config (here under `~/models/blackbox`, shared with blackbox).
+  fast-plate-ocr `cct_s_v2_global.onnx` + config (in `$MODEL_DIR/plates`).
   Download URLs are in the pyalpr README.
 
 ## Data model

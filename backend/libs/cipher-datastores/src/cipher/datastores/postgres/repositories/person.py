@@ -9,11 +9,12 @@ from uuid import uuid4
 from sqlalchemy import and_, asc, delete, desc, exists, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.entity import Removed
 from cipher.datastores.base.person import PersonRepository
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.entity_name_key import refresh_entity_name_keys
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
-from cipher.datastores.postgres.shared_rows import Removed, delete_or_detach
+from cipher.datastores.postgres.shared_rows import delete_or_detach
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.face_match import FaceMatchTable
@@ -131,7 +132,7 @@ class PostgresPersonRepository(PersonRepository):
             display_name=display_name,
             aliases=person.aliases,
         )
-        await self.session.commit()
+        await self.session.flush()
         if person.tags and source is not None:
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.ENTITY, target_id=person_id, tags=person.tags, source=source
@@ -179,7 +180,6 @@ class PostgresPersonRepository(PersonRepository):
                 display_name=entity.display_name,
                 aliases=entity.aliases or [],
             )
-        await self.session.commit()
         return await self.get_person_by_id(person_id)
 
     async def delete_person(self, person_id: str) -> Removed:
@@ -194,7 +194,6 @@ class PostgresPersonRepository(PersonRepository):
             self.session, EntityTable, EntityTable.id == person_id, EntityTable.entity_type == EntityType.PERSON
         )
         await self._release_faces(removed.deleted)
-        await self.session.commit()
         return removed
 
     async def _release_faces(self, person_ids: list[str]) -> int:
@@ -220,7 +219,7 @@ class PostgresPersonRepository(PersonRepository):
     async def merge_persons(
         self, *, target_id: str, source_id: str, choices: dict[str, object] | None = None
     ) -> PersonMergeResult:
-        """An analyst's merge: fold ``source_id`` into ``target_id`` (`fold_entity`) and commit.
+        """An analyst's merge: fold ``source_id`` into ``target_id`` (`fold_entity`).
 
         An analyst settled the survivor, so it is canonical, not provisional; its `source` (how it was
         first made) is kept.
@@ -231,7 +230,6 @@ class PostgresPersonRepository(PersonRepository):
         """
         moved = await fold_entity(self.session, source_id=source_id, target_id=target_id, choices=choices)
         await self.session.execute(update(EntityTable).where(EntityTable.id == target_id).values(is_provisional=False))
-        await self.session.commit()
         return PersonMergeResult(
             person_id=target_id,
             faces_moved=moved.get("faces", 0),
@@ -266,7 +264,6 @@ class PostgresPersonRepository(PersonRepository):
             return {"persons": 0, "faces": 0}
         faces_unlinked = await self._release_faces(person_ids)
         await self.session.execute(delete(EntityTable).where(EntityTable.id.in_(person_ids)))
-        await self.session.commit()
         return {"persons": len(person_ids), "faces": faces_unlinked}
 
     async def search_persons(self, request: PersonSearchParameters) -> PaginatedPersonsResponse:

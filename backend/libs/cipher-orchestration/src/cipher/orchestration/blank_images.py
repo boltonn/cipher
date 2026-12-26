@@ -77,6 +77,5 @@ async def tag_blank_images(session: "AsyncSession", *, flat: dict[str, bool]) ->
         tag=BLANK_TAG,
         label=ModelTagType.POSITIVE,
         source=PIXEL_CHECK,
-        commit=False,
     )
     return found | {sha256 for sha256, label in labels.items() if label == ModelTagType.POSITIVE}

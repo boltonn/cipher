@@ -16,6 +16,7 @@ import numpy as np
 from loguru import logger
 from pyselectors.extract import extract_selectors
 
+from cipher.api.deps.postgres import end_transactions
 from cipher.datastores.base.entity import EntityRepository
 from cipher.datastores.base.event import EventRepository
 from cipher.datastores.base.face import FaceRepository
@@ -320,7 +321,8 @@ class _EmbeddingCache:
 _embeddings = _EmbeddingCache()
 
 
-async def _timed[T](coro: Awaitable[Lane[T]], budget_s: float, name: LaneName) -> Lane[T]:
+async def _timed[T](coro: Awaitable[Lane[T]], budget_s: float, name: LaneName, *, repository: object) -> Lane[T]:
+    """The lane, or its timeout / error; either way `repository` gives its connection back for the next lane."""
     started = time.perf_counter()
     try:
         lane = await asyncio.wait_for(coro, timeout=budget_s)
@@ -329,6 +331,7 @@ async def _timed[T](coro: Awaitable[Lane[T]], budget_s: float, name: LaneName) -
     except Exception:  # noqa: BLE001 -- one lane failing must not fail the page
         logger.exception(f"overview lane {name} failed")
         lane = Lane(status=LaneStatus.ERROR)
+    await end_transactions(repository)
     if lane.status == LaneStatus.OK and not lane.items:
         lane.status = LaneStatus.EMPTY
     lane.took_ms = round((time.perf_counter() - started) * 1000)
@@ -451,28 +454,33 @@ async def run_overview(
                     ),
                     budget_s,
                     LaneName.FILES,
+                    repository=lookups,
                 )
             if LaneName.EVENTS in applying:
                 out[LaneName.EVENTS] = await _timed(
-                    _events(events, query, dataset_ids, filters), budget_s, LaneName.EVENTS
+                    _events(events, query, dataset_ids, filters), budget_s, LaneName.EVENTS, repository=events
                 )
             if LaneName.PLACES in applying:
-                out[LaneName.PLACES] = await _timed(lookups.places_by_name(query=query), budget_s, LaneName.PLACES)
+                out[LaneName.PLACES] = await _timed(
+                    lookups.places_by_name(query=query), budget_s, LaneName.PLACES, repository=lookups
+                )
         wants_faces = plan.kind != QueryKind.SELECTOR and LaneName.FACES in applying
         if len(entity_query) >= MIN_NAME_QUERY and applying & {LaneName.ENTITIES, LaneName.FACES, LaneName.IMAGES}:
-            matched = await _timed(_entities(entities, entity_query, dataset_ids), budget_s, LaneName.ENTITIES)
+            matched = await _timed(
+                _entities(entities, entity_query, dataset_ids), budget_s, LaneName.ENTITIES, repository=entities
+            )
             is_person = any(names_person(entity_query, entity) for entity in matched.items)
             if LaneName.ENTITIES in applying:
                 out[LaneName.ENTITIES] = matched
             if wants_faces:
                 out[LaneName.FACES] = await _timed(
-                    _faces(faces, entity_query, matched.items, dataset_ids), budget_s, LaneName.FACES
+                    _faces(faces, entity_query, matched.items, dataset_ids), budget_s, LaneName.FACES, repository=faces
                 )
         return out, is_person
 
     text, image, (names, is_person) = await asyncio.gather(
-        _timed(text_lane(), budget_s, LaneName.TEXT),
-        _timed(image_lane(), budget_s, LaneName.IMAGES),
+        _timed(text_lane(), budget_s, LaneName.TEXT, repository=chunks),
+        _timed(image_lane(), budget_s, LaneName.IMAGES, repository=images),
         name_lanes(),
     )
     if is_person:

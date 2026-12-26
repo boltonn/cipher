@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from tqdm import tqdm
 
+from cipher.datastores.base.enrichment import EnrichmentRepository
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.tables.face import FaceTable
@@ -83,7 +84,7 @@ def _file_enrichment(
     )
 
 
-class PostgresEnrichmentRepository:
+class PostgresEnrichmentRepository(EnrichmentRepository):
     """Repository for polymorphic enrichment queue operations."""
 
     def __init__(self, session: AsyncSession):
@@ -99,10 +100,8 @@ class PostgresEnrichmentRepository:
         enrichable_type: EnrichableType,
         enrichable_id: str,
         enrichment_types: list[EnrichmentType],
-        *,
-        commit: bool = True,
     ) -> list[Enrichment]:
-        """Queue enrichments for a resource; `commit=False` leaves committing to the caller (inside a savepoint)."""
+        """Queue enrichments for a resource."""
         enrichments = []
 
         for enrichment_type in enrichment_types:
@@ -128,8 +127,6 @@ class PostgresEnrichmentRepository:
             else:
                 enrichments.append(Enrichment.model_validate(existing))
 
-        if commit:
-            await self.session.commit()
         return enrichments
 
     async def get_pending_batch(
@@ -332,7 +329,6 @@ class PostgresEnrichmentRepository:
                 EnrichmentTable.enrichable_id.in_(select(FileTable.id).where(FileTable.dataset_id == dataset_id)),
             )
         result = await self.session.execute(statement)
-        await self.session.commit()
         return affected_rows(result)
 
     async def gated_stage_counts(
@@ -509,14 +505,12 @@ class PostgresEnrichmentRepository:
                 date_updated=datetime.now(UTC),
             )
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def delete_enrichments(self, enrichment_ids: list[str]) -> int:
         """Delete enrichments."""
         statement = delete(EnrichmentTable).where(any_of(EnrichmentTable.id, enrichment_ids))
         result = await self.session.execute(statement)
-        await self.session.commit()
         return affected_rows(result)
 
     async def delete_unfinished_for_files(self, file_ids: list[str]) -> int:
@@ -551,7 +545,6 @@ class PostgresEnrichmentRepository:
             EnrichmentTable.enrichable_id.in_(file_ids),
         )
         result = await self.session.execute(statement)
-        await self.session.commit()
         return affected_rows(result)
 
     async def delete_by_dataset_files(self, dataset_id: str) -> int:
@@ -567,7 +560,6 @@ class PostgresEnrichmentRepository:
             EnrichmentTable.enrichable_id.in_(file_ids),
         )
         result = await self.session.execute(statement)
-        await self.session.commit()
         return affected_rows(result)
 
     async def count_pending(

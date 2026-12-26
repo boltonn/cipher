@@ -142,9 +142,11 @@ async def cluster_faces_workflow(
         if fresh:
             best_id, *_ = max(meta, key=lambda m: ((m[2] or 0.0), (m[3] or 0.0)))
             await face_repo.set_primary_representative(best_id)
+        await session.commit()
 
     if rebuild_cooccurrence and (created or merged):
         await PostgresGraphRepository(session=session).rebuild_face_cooccurrence()
+        await session.commit()
 
     counts = {
         "edges": len(edges),
@@ -162,6 +164,8 @@ async def cluster_faces_workflow(
 async def reset_face_clusters(session: "AsyncSession", *, include_verified: bool = False) -> dict[str, int]:
     """Undo `cluster-faces`: drop auto `face_clustering` persons, unlink their faces."""
     counts = await PostgresPersonRepository(session=session).purge_face_clustering(only_unverified=not include_verified)
+    await session.commit()
     await PostgresGraphRepository(session=session).rebuild_face_cooccurrence()
+    await session.commit()
     logger.success(f"Reset face clusters: {counts}")
     return counts

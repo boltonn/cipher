@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { useIsMenuHidden } from "@/features/start/hooks/use-start";
 import { PAGE_CONTAINER } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +58,7 @@ export function PageHeaderProvider({ children }: { children: React.ReactNode }) 
  */
 export function PageHeaderSlot({ className }: { className?: string }) {
   const ctx = React.use(PageHeaderContext);
+  const isMenuHidden = useIsMenuHidden();
 
   return (
     <div
@@ -68,12 +70,14 @@ export function PageHeaderSlot({ className }: { className?: string }) {
     >
       <div className={cn(PAGE_CONTAINER, "flex items-center justify-between gap-4")}>
         <div className="flex min-w-0 items-center gap-3">
-          <SidebarTrigger
-            className={cn(
-              "h-8 w-8 shrink-0 text-muted-foreground",
-              ctx?.sidebarAccentClassName ?? "hover:text-primary"
-            )}
-          />
+          {!isMenuHidden && (
+            <SidebarTrigger
+              className={cn(
+                "h-8 w-8 shrink-0 text-muted-foreground",
+                ctx?.sidebarAccentClassName ?? "hover:text-primary"
+              )}
+            />
+          )}
           <div ref={ctx?.setLeftEl} className="flex min-w-0 items-center gap-3" />
         </div>
         {/* one control height for every page's header actions */}

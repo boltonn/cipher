@@ -2,7 +2,7 @@
 
 One worker per host and pool (docs/pipeline.md). A `cpu` worker runs up to `slots`
 steps at once; a `gpu` worker one step per GPU it is given, with `CUDA_VISIBLE_DEVICES`
-(and `CIPHER_GPU`, for steps that start a model server) set to that GPU.
+set to that GPU.
 
 The step's command finds its row in `CIPHER_RUN_ID` and records into it (`record_run`);
 the worker heartbeats the row every pass (~2 s), notices `cancelling` and interrupts the command, and
@@ -27,10 +27,12 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories import PostgresEnrichmentRunRepository
-from cipher.orchestration.run_recorder import GPU_ENV, RUN_ID_ENV
+from cipher.orchestration.run_recorder import RUN_ID_ENV
 from cipher.orchestration.session import get_async_engine_from_settings
-from cipher.schemas.ingestion.run_plan import RunStatus, StepPool, step_command
+from cipher.schemas.ingestion.run_plan import RunService, RunStatus, StepPool, step_command
 from cipher.utils.version import code_version
+
+_RUN_STEP = "from cipher.orchestration.cli import app; app()"
 
 CANCEL_GRACE_SECONDS = 120
 """After asking a step to stop (SIGINT), how long before it is terminated, then killed."""
@@ -69,6 +71,7 @@ class Worker:
         is_strict_version: bool,
         poll_seconds: float,
         log_dir: Path,
+        is_gpu_shared: bool = False,
     ) -> None:
         self.pool = pool
         self.gpus = gpus
@@ -78,6 +81,7 @@ class Worker:
         self.is_strict_version = is_strict_version
         self.poll_seconds = poll_seconds
         self.log_dir = log_dir
+        self.is_gpu_shared = is_gpu_shared
         self.name = f"{socket.gethostname()}:{os.getpid()}"
         self.engine = get_async_engine_from_settings()
         self.running: dict[str, _Step] = {}
@@ -89,21 +93,31 @@ class Worker:
 
     async def _claim(self):
         async with AsyncSession(self.engine, expire_on_commit=False) as session:
-            return await PostgresEnrichmentRunRepository(session=session).claim_next(
+            row = await PostgresEnrichmentRunRepository(session=session).claim_next(
                 pool=self.pool.value,
                 worker=self.name,
                 caps=self.caps,
                 ran_on=code_version(),
                 is_strict_version=self.is_strict_version,
                 max_hosts_per_step=self.max_hosts_per_step,
+                is_gpu_shared=self.is_gpu_shared,
             )
+            await session.commit()
+            return row
+
+    def _step_code(self, row) -> str:
+        """What the step's process runs: its command, after making room on a GPU it shares with the LLM."""
+        uses_llm = RunService.LLM.value in (row.services or [])
+        if not self.is_gpu_shared or not (uses_llm or row.pool == StepPool.GPU.value):
+            return _RUN_STEP
+        return f"from cipher.orchestration.shared_gpu import make_room; make_room(for_llm={uses_llm}); {_RUN_STEP}"
 
     async def _start(self, row) -> None:
         gpu = self._free_gpu() if self.pool is StepPool.GPU else None
         argv = step_command(row.enrichment_type, row.params, dataset_id=row.dataset_id)
         environment = {**os.environ, RUN_ID_ENV: row.id}
         if gpu is not None:
-            environment |= {"CUDA_VISIBLE_DEVICES": gpu, GPU_ENV: gpu}
+            environment |= {"CUDA_VISIBLE_DEVICES": gpu}
         log_path = self.log_dir / f"{row.id}.log"
         approved = ((row.code_version or {}).get("approved") or {}).get("sha")
         ran = ((row.code_version or {}).get("ran") or {}).get("sha")
@@ -113,7 +127,7 @@ class Worker:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-c",
-                "from cipher.orchestration.cli import app; app()",
+                self._step_code(row),
                 *argv,
                 stdout=log,
                 stderr=asyncio.subprocess.STDOUT,
@@ -131,6 +145,7 @@ class Worker:
                     "gpu": gpu,
                 },
             )
+            await session.commit()
         label = f"{row.enrichment_type} on {row.dataset_id}" + (f" (GPU {gpu})" if gpu is not None else "")
         self.running[row.id] = _Step(run_id=row.id, label=label, process=process, log_path=log_path, gpu=gpu)
         logger.info(f"Started {label}: cipher {' '.join(argv)} -- log {log_path}")
@@ -167,6 +182,7 @@ class Worker:
                 await PostgresEnrichmentRunRepository(session=session).finish_step(
                     run_id, exit_code=exit_code, error_message=tail or f"exit code {exit_code}", log_tail=tail
                 )
+                await session.commit()
             logger.info(f"Finished {step.label}: exit code {exit_code}")
 
     async def _heartbeat(self) -> None:
@@ -175,6 +191,7 @@ class Worker:
                 list(self.running),
                 log_tails={run_id: _log_tail(step.log_path) for run_id, step in self.running.items()},
             )
+            await session.commit()
         for run_id, step in self.running.items():
             if statuses.get(run_id) == RunStatus.CANCELLING.value or self.stop_requests > 1:
                 self._interrupt(step)

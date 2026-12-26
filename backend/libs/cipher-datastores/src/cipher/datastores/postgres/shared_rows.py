@@ -6,28 +6,16 @@ Deleting a dataset follows the same rule (`cipher_dataset_detach`, `tables/acces
 reset: `delete_or_detach_dataset`.
 """
 
-from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import TextClause, delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.entity import Removed
 from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.mention import MentionTable
-
-
-@dataclass
-class Removed:
-    """Ids of the rows deleted and of the shared ones that only left some datasets."""
-
-    deleted: list[str] = field(default_factory=list)
-    detached: list[str] = field(default_factory=list)
-
-    def __bool__(self) -> bool:
-        """Whether any row was deleted or detached."""
-        return bool(self.deleted or self.detached)
 
 
 def _without(datasets: list[str]) -> TextClause:

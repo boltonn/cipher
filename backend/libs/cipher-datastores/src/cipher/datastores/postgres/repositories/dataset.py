@@ -91,7 +91,6 @@ class PostgresDatasetRepository(DatasetRepository):
             images = await self.session.execute(delete(ImageTable).where(any_of(ImageTable.id, image_ids), ~still_held))
             logger.info(f"Deleted {affected_rows(images)} images no other dataset holds")
         await self._delete_orphan_tags(tag_targets)
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def _delete_orphan_tags(self, targets: dict[TagTargetType, list[str]]) -> None:
@@ -127,7 +126,7 @@ class PostgresDatasetRepository(DatasetRepository):
         dataset_table = DatasetTable(**data)
 
         self.session.add(dataset_table)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(dataset_table)
 
         return Dataset.model_validate(dataset_table)
@@ -138,7 +137,7 @@ class PostgresDatasetRepository(DatasetRepository):
         dataset_tables = [DatasetTable(**ds.model_dump()) for ds in datasets]
 
         self.session.add_all(dataset_tables)
-        await self.session.commit()
+        await self.session.flush()
 
         if refresh:
             dataset_ids = [ds.id for ds in dataset_tables]
@@ -323,7 +322,6 @@ class PostgresDatasetRepository(DatasetRepository):
             .where(DatasetTable.id == dataset_id, DatasetTable.date_staged.is_(None))
             .values(date_staged=datetime.now(UTC))
         )
-        await self.session.commit()
 
     async def get_staging_summary(self, dataset_id: str) -> DatasetStagingSummary:
         """Per-`filetype_group` counts + sizes and whether staging has completed.
@@ -372,7 +370,6 @@ class PostgresDatasetRepository(DatasetRepository):
         stmt = update(DatasetTable).where(DatasetTable.id == dataset_id).values(**update_dict).returning(DatasetTable)
 
         result = await self.session.execute(stmt)
-        await self.session.commit()
 
         dataset_table = result.scalar_one_or_none()
 

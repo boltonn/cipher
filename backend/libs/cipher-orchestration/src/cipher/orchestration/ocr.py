@@ -1,7 +1,6 @@
-"""OCR workflow: image-based PDF pages and images -> `ExtractedText`, via a pyocr engine.
+"""OCR workflow: image-based PDF pages and images -> `ExtractedText`, via Indra OCR.
 
-Indra OCR in-process on CPU by default (keeps each text block's box: `ExtractedText.layout`), or
-jina-ocr-v1 (pyvllm's `ocr` model, GPU, text only) with `--engine jina`.
+It runs in-process on CPU and keeps each text block's box (`ExtractedText.layout`).
 
 Runs after `extract-text`. PDFs keep their xberg extraction for pages with a real
 text layer; only pages pdfium finds (near) empty, or with right-to-left text stored backwards
@@ -41,7 +40,7 @@ from cipher.datastores.postgres.tables.tag import TagTable
 from cipher.orchestration.blank_images import blank_labels
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas.content.document import DocumentMetadata, DocumentStructureNode
+from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.extraction import (
     ExtractedText,
     ExtractedTextCreate,
@@ -56,7 +55,6 @@ from cipher.utils.uri import local_copy
 
 if TYPE_CHECKING:
     from pyocr.indra import IndraOcr
-    from pyocr.jina import JinaOcr
     from setfitcv.model import CLIP
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -184,6 +182,7 @@ async def queue_ocr_enrichments(
         await PostgresFileRepository(session=session).set_tag_scores(
             tag=HAS_TEXT_TAG, scores=scores, model=clip_filter.model_name
         )
+        await session.commit()
         kept = [
             c
             for c in images
@@ -281,22 +280,11 @@ def build_ocr_extracted_text(
 
     base = existing.metadata if existing and isinstance(existing.metadata, DocumentMetadata) else None
     base = base or DocumentMetadata(filename=file_resource["filename"])
-    figures = [
-        DocumentStructureNode(
-            id=f"ocr-p{page.page_number}-figure-{index}",
-            node_type="figure",
-            text=region.text,
-            page=page.page_number,
-            bounding_box=region.bounding_box,
-        )
-        for page in response.pages
-        for index, region in enumerate(page.regions)
-    ]
     tables = [
         *(t for t in base.tables or [] if t.page_number not in ocr_pages),
         *(t for page in response.pages for t in page.tables),
     ]
-    nodes = [*(n for n in base.document_structure or [] if n.page not in ocr_pages), *figures]
+    nodes = [*(n for n in base.document_structure or [] if n.page not in ocr_pages)]
     metadata = base.model_copy(
         update={
             "page_count": response.page_count,
@@ -318,7 +306,7 @@ def build_ocr_extracted_text(
 
 
 async def _ocr_file(
-    client: "JinaOcr | IndraOcr", file_resource: dict, min_chars: int, force: bool, figures: bool, min_image_side: int
+    client: "IndraOcr", file_resource: dict, min_chars: int, force: bool, min_image_side: int
 ) -> tuple[OcrResponse, dict[int, str]] | None:
     """Network + CPU only (no DB): pick pages, call the service, fetch native text for mixed PDFs."""
     with local_copy(file_resource["uri"]) as path:
@@ -329,7 +317,7 @@ async def _ocr_file(
             pages = await asyncio.to_thread(unreadable_pages, path, min_chars)
             if not pages:
                 return None
-        response = await client.ocr(path, OcrRequest(pages=pages, figures=figures))
+        response = await client.ocr(path, OcrRequest(pages=pages))
         native = {}
         if file_resource["filetype"] in PDF_FILETYPES and len(response.pages) < response.page_count:
             native = await asyncio.to_thread(_native_page_texts, path)
@@ -388,6 +376,7 @@ async def _write(
     extracted_text_repo = PostgresExtractedTextRepository(session=session)
     if text_id is None:
         await extracted_text_repo.upsert(extracted)
+        await session.commit()
     else:
         await extracted_text_repo.attach(copies=[(extracted.file_id, text_id, extracted.metadata)])
     file_ids = [extracted.file_id]
@@ -459,25 +448,23 @@ async def dedupe_pending_ocr(session: "AsyncSession", dataset_id: str, ocr_model
 
 async def ocr_workflow(
     session: "AsyncSession",
-    client: "JinaOcr | IndraOcr",
+    client: "IndraOcr",
     dataset_id: str,
     filetypes: list[str] | None = None,
     clip_filter: ClipTagFilter | None = None,
     concurrency: int = 32,
     min_chars: int = DEFAULT_MIN_CHARS,
     force: bool = False,
-    figures: bool = False,
     min_image_side: int = DEFAULT_MIN_IMAGE_SIDE,
 ) -> int:
-    """Queue, dedupe, then OCR a dataset's eligible files. Returns files whose text was written.
+    """Queue, dedupe, then OCR a dataset's eligible files. Returns the pages read.
 
     Files sharing a sha256 within the run are sent to the model once: later twins wait
     for the first and share its text.
     """
     if not await client.health():
         raise RuntimeError(
-            f"{client.model} is not available -- jina: `pyvllm up ocr` (analytics/pyvllm) or let `cipher ocr` start it; "
-            "indra: `make download-indra` (analytics/pyocr) or set INDRA_OCR_MODEL_DIR"
+            f"{client.model} is not available -- run `cipher download-models` with MODEL_DIR set, or set INDRA_OCR_MODEL_DIR"
         )
     await queue_ocr_enrichments(session=session, dataset_id=dataset_id, filetypes=filetypes, clip_filter=clip_filter)
     deduped, stale = await dedupe_pending_ocr(session=session, dataset_id=dataset_id, ocr_model=client.model)
@@ -494,7 +481,7 @@ async def ocr_workflow(
     written = skipped = failed = pages = truncated = 0
 
     def spawn(item, existing) -> None:
-        task = asyncio.create_task(_ocr_file(client, item.resource, min_chars, force, figures, min_image_side))
+        task = asyncio.create_task(_ocr_file(client, item.resource, min_chars, force, min_image_side))
         in_flight[task] = (item, existing)
 
     async def complete(item, extracted: ExtractedTextCreate | None, existing) -> None:
@@ -572,7 +559,7 @@ async def ocr_workflow(
         f"OCR wrote text for {written} files ({pages} pages, {truncated} cut short after the model looped), "
         f"{deduped} deduped, {skipped} with nothing to OCR, {failed} failed"
     )
-    return written + deduped
+    return pages
 
 
 async def get_ocr_stats(session: "AsyncSession", dataset_id: str | None = None) -> dict:

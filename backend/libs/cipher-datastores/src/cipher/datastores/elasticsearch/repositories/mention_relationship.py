@@ -36,12 +36,15 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas.graph.mention import Mention, MentionedType
 from cipher.schemas.graph.mention_relationship import (
     EmailSignature,
     EmailSignatureSearchParameters,
     EmailSignatureSummary,
     MentionRelationship,
+    MentionRelationshipDraft,
+    MentionRelationshipUpdate,
     MentionRelationshipView,
     PaginatedEmailSignaturesResponse,
     RelationshipEvidence,
@@ -449,3 +452,40 @@ class ElasticsearchMentionRelationshipRepository(MentionRelationshipRepository):
             end_offset=end,
             **email_fields(extracted["metadata"] if extracted else None),
         )
+
+    @override
+    @planned
+    async def promote_to_candidates(self, dataset_id: str | None = None, *, entity_ids: list[str] | None = None) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def create_manual(self, draft: MentionRelationshipDraft) -> MentionRelationshipView:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_relation(
+        self, relation_id: str, patch: MentionRelationshipUpdate
+    ) -> MentionRelationshipView | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def accept(self, relation_id: str, *, reviewed_by: str | None) -> MentionRelationshipView | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def reject(self, relation_id: str, *, reviewed_by: str | None) -> MentionRelationshipView | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def reopen(self, relation_id: str) -> MentionRelationshipView | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_manual(self, relation_id: str) -> bool:
+        raise NotImplementedError

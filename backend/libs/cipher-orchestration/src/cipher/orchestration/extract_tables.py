@@ -151,6 +151,7 @@ async def map_tables_workflow(
                     propose, stored, detectors=detectors, locked=record.mapping, config=config
                 )
                 await mapping_repo.save(record.id, mapping=fresh)
+                await session.commit()
                 reproposed.add(record.id)
                 counts["mappings_reproposed"] += 1
             layouts.append(layout_of(mapping, width=len(sample.guess.names)))

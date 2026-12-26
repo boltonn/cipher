@@ -23,20 +23,24 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.event import (
     Event,
+    EventCreate,
     EventMonthCount,
     EventParticipantOption,
     EventPlaceOption,
     EventSearchParameters,
     EventSortField,
+    EventUpdate,
     EventWithLinks,
     PaginatedEventsResponse,
 )
-from cipher.schemas.graph.event_participant import EventParticipant
-from cipher.schemas.graph.event_place import EventPlace
+from cipher.schemas.graph.event_participant import EventParticipant, EventParticipantCreate
+from cipher.schemas.graph.event_place import EventPlace, EventPlaceCreate
 from cipher.schemas.graph.ontology import EntityType
+from cipher.schemas.interaction.tag import TagSource
 from elasticsearch import AsyncElasticsearch
 
 _BUCKETS = 65_536
@@ -426,6 +430,46 @@ class ElasticsearchEventRepository(EventRepository):
             for b in response["aggregations"]["places"]["ids"]["buckets"]
             if b["label"]["buckets"]
         }
+
+    @override
+    @planned
+    async def add_event(self, payload: EventCreate, *, source: TagSource | None = None) -> Event:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_event(self, event_id: str, data: EventUpdate, *, user_id: str) -> Event | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_event(self, event_id: str, *, user_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_events(self, event_ids: list[str], *, user_id: str) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def add_participant(self, *, event_id: str, payload: EventParticipantCreate) -> EventParticipant:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_participant(self, participant_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def add_place(self, *, event_id: str, payload: EventPlaceCreate) -> EventPlace:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_place(self, place_id: str) -> bool:
+        raise NotImplementedError
 
 
 def _include_containing(q: str) -> str:

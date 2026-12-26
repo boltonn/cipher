@@ -1,3 +1,4 @@
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import Depends
@@ -9,11 +10,12 @@ from pyprompt.settings import Settings
 settings = Settings()
 
 
-async def prompt_runner() -> PromptRunner:
-    """Lifespan dependency: the shared `PromptRunner` (a stateless HTTP client), built once at startup."""
+async def prompt_runner() -> AsyncGenerator[PromptRunner]:
+    """Lifespan dependency: one `PromptRunner`, so every request shares its LLM connections; closed at shutdown."""
     runner = PromptRunner(settings)
-    logger.info("✅ pyprompt ready.")
-    return runner
+    yield runner
+    await runner.aclose()
+    logger.info("🛑 App shutdown. Closed the LLM connections.")
 
 
 PromptRunnerDep = Annotated[PromptRunner, Depends(prompt_runner, scope="lifespan")]

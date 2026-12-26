@@ -8,7 +8,7 @@ indra_ocr = pytest.importorskip("indra_ocr")
 try:
     indra_ocr.model_dir()
 except indra_ocr.ModelError:
-    pytest.skip("Indra OCR models not downloaded (`make download-indra`)", allow_module_level=True)
+    pytest.skip("Indra OCR models not downloaded (`cipher download-models`)", allow_module_level=True)
 
 from pyocr.indra import IndraOcr  # noqa: E402
 

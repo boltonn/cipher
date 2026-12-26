@@ -55,7 +55,7 @@ None (no migration).
 
 ## Config, services, dependencies
 - `UPLOADS_URI`: a folder or `s3://bucket/prefix` that **workers can read** (staging reads from it).
-- Indra OCR weights in the Hugging Face cache or `INDRA_OCR_MODEL_DIR` (`make download-indra` in analytics/pyocr).
+- Indra OCR weights in `MODEL_DIR` (`cipher download-models --only indra-ocr`).
 - Install `indra-ocr` into the API environment (`uv lock`, then for a mixed CPU/GPU venv
   `uv pip install --offline --no-deps indra-ocr==1.1.2` rather than a plain sync).
 

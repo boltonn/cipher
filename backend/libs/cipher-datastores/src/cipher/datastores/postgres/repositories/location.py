@@ -140,7 +140,7 @@ class PostgresLocationRepository(LocationRepository):
         """Insert a location and its parts (`children`)."""
         rows = [LocationTable(**values) for values in _tree_rows(payload)]
         self.session.add_all(rows)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(rows[0])
         return location_from_row(rows[0])
 
@@ -186,7 +186,7 @@ class PostgresLocationRepository(LocationRepository):
         ]
         if children:
             self.session.add_all(LocationTable(**values) for values in children)
-        await self.session.commit()
+        await self.session.flush()
         return len(deduped)
 
     async def query_locations(self, query: LocationQuery) -> list[Location]:
@@ -252,13 +252,11 @@ class PostgresLocationRepository(LocationRepository):
         patch = with_shape(strip_null_bytes(data.model_dump(exclude_unset=True, by_alias=False)))
         if patch:
             await self.session.execute(update(LocationTable).where(LocationTable.id == location_id).values(**patch))
-            await self.session.commit()
         return await self.get_location(location_id)
 
     async def delete_location(self, location_id: str) -> bool:
         """Delete a location row (`delete_or_detach` when shared)."""
         removed = await delete_or_detach(self.session, LocationTable, LocationTable.id == location_id)
-        await self.session.commit()
         return bool(removed)
 
     async def find_by_name(self, name: str, *, dataset_id: str | None = None) -> Location | None:

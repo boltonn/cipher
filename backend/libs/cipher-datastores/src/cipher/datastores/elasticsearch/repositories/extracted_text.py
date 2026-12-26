@@ -23,8 +23,9 @@ from cipher.datastores.elasticsearch.read_model import (
 )
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.repositories.correspondence import content_date_sql
+from cipher.datastores.registry import planned
 from cipher.schemas.content.email import ConversationEmail, ConversationEmailText
-from cipher.schemas.content.extraction import TEXT_COLUMNS, ExtractedText
+from cipher.schemas.content.extraction import FILE_PAGE_FIELDS, TEXT_COLUMNS, ExtractedText
 from cipher.schemas.graph.mention import MAX_COPIES
 from cipher.schemas.ingestion.file import FileCopy
 from elasticsearch import AsyncElasticsearch
@@ -56,7 +57,9 @@ async def _build(session: AsyncSession, ids: list[str]) -> list[tuple[str, dict]
         metadata = None
         if row["metadata"] is not None or row["file_metadata"] is not None:
             columns = {key: row[column] for key, column in TEXT_COLUMNS.items() if row[column] is not None}
-            metadata = {**(row["file_metadata"] or {}), **(row["metadata"] or {}), **columns}
+            own = row["file_metadata"] or {}
+            own_pages = {key: own[key] for key in FILE_PAGE_FIELDS if own.get(key) is not None}
+            metadata = {**own, **(row["metadata"] or {}), **columns, **own_pages}
         extracted = ExtractedText.model_validate({**row, "metadata": metadata})
         date_sent, date_created, date_content = row["date_sent"], row["file_date_created"], row["date_content"]
         docs.append(
@@ -232,3 +235,23 @@ class ElasticsearchExtractedTextRepository(ExtractedTextRepository):
         return sorted(
             emails, key=lambda member: (member.email.date_sent is None, member.email.date_sent or datetime.min)
         )
+
+    @override
+    @planned
+    async def get_by_id(self, text_id: str) -> ExtractedText | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_mentions_checked(self, *, text_id: str, is_checked: bool, reviewed_by: str) -> None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_text_ids(self, file_ids: list[str]) -> dict[str, str]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_copies(self, text_id: str, dataset_ids: frozenset[str] | None = None) -> list[str]:
+        raise NotImplementedError

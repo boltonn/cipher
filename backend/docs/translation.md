@@ -80,7 +80,7 @@ open builds it again.
 
 Where OCR'd text sits: `extracted_text.layout` (migration 0081), the blocks Indra OCR read (`PageBlock`:
 page, label, text, box normalized to the page, lines with boxes, offsets into `content`). Pages with a text
-layer get their blocks from the PDF itself when the file is built. jina-ocr reports no positions, so pages
+layer get their blocks from the PDF itself when the file is built. Older OCR results (jina-ocr) have no positions, so pages
 it read have no English layer. Re-runs (`cipher translate`, a new model) never overwrite a corrected row.
 
 `issues` are checks still failed after one retry: `formatting_lost` (tags or table rows), `too_short`
@@ -104,7 +104,7 @@ translated (~2 s rather than a minute for a 146-page report), the next page is p
 and Download builds every page. `cipher translate --all-pages` translates every page ahead of time
 instead, for a small dataset or idle GPUs. Text + English is the file's text with translated passages marked in amber; clicking one
 shows the original and lets an analyst correct it. Formats with no English version of their own, and
-images jina-ocr read, fall back to Text + English with a note. A diagram's short labels are translated
+images read by the retired jina-ocr, fall back to Text + English with a note. A diagram's short labels are translated
 together as one numbered list (a label per number) so the model sees the whole diagram and reads a label
 wrapped over two lines as one phrase ("Plan for / development"); the English is matched back by number,
 and a phrase the model repeats on both halves is kept on the first. **Text regions** (the View of any
@@ -161,7 +161,7 @@ algorithm). With Indra OCR
 | `detect-language` over `rag` (75k chunks) | 2 min, CPU (database-bound; the model itself ~15× faster per core than lingua) |
 | Language detection, 4,069 real chunks (gold: 5-of-6 detector agreement, Gemma 4 for the rest) | fastText: 1.6% of foreign chunks missed, 0.15% of English/textless chunks called another language; lingua: 0.9% / 4.8% (Tagalog, Latin, Catalan on lists, addresses, code) |
 | Language detection, short text (public 20-language set, first 4 / 8 words right) | fastText 85% / 95%, lingua 81% / 95%; fastText leaves Swahili unknown |
-| Gemma 4 as a page reader vs jina-ocr | 0.99 vs 1.85 pages/s, CER 8.2% vs 1.6%, dropped most of one page: OCR stays on jina-ocr |
+| Gemma 4 as a page reader vs jina-ocr | 0.99 vs 1.85 pages/s, CER 8.2% vs 1.6%, dropped most of one page: OCR stayed on jina-ocr (since replaced by Indra) |
 
 Models tried and rejected (NLLB, HY-MT, TranslateGemma) and the corpus are in the eval kit,
 `~/data/cipher/translation-eval/`.

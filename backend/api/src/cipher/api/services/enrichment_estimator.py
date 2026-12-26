@@ -8,10 +8,10 @@ endpoint and the dataset-request issue body so both quote the same numbers.
 
 from datetime import UTC, datetime
 
-from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
-from cipher.datastores.postgres.repositories.enrichment import PostgresEnrichmentRepository
+from cipher.datastores.base.dataset import DatasetRepository
+from cipher.datastores.base.enrichment import EnrichmentRepository
+from cipher.datastores.base.file import FileRepository
 from cipher.datastores.postgres.repositories.enrichment_run import PostgresEnrichmentRunRepository
-from cipher.datastores.postgres.repositories.file import PostgresFileRepository
 from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.estimation import (
     ESTIMATE_ORDER,
@@ -24,14 +24,15 @@ from cipher.schemas.ingestion.estimation import (
     resolve_rate,
     run_device,
 )
+from cipher.utils.computer import computer_name
 
 
 async def build_dataset_estimates(
     *,
     dataset_id: str,
-    dataset_repo: PostgresDatasetRepository,
-    file_repo: PostgresFileRepository,
-    enrichment_repo: PostgresEnrichmentRepository,
+    dataset_repo: DatasetRepository,
+    file_repo: FileRepository,
+    enrichment_repo: EnrichmentRepository,
     run_repo: PostgresEnrichmentRunRepository,
     only: list[EnrichmentType] | None = None,
     params_by_type: dict[EnrichmentType, dict] | None = None,
@@ -41,7 +42,9 @@ async def build_dataset_estimates(
     params_by_type = params_by_type or {}
     staging = await dataset_repo.get_staging_summary(dataset_id)
     inventory = await file_repo.get_dataset_inventory(dataset_id)
-    rates = await run_repo.get_rates()
+    text_sizes = await file_repo.get_text_sizes(dataset_id)
+    ocr_pages = await file_repo.get_ocr_pages(dataset_id)
+    rates = await run_repo.get_rates(computer=computer_name())
     stats = await enrichment_repo.get_enrichment_stats(dataset_id=dataset_id)
 
     wanted = list(only) if only else list(ESTIMATE_ORDER)
@@ -50,7 +53,13 @@ async def build_dataset_estimates(
         if enrichment_type not in wanted:
             continue
         params = params_by_type.get(enrichment_type, {})
-        workload = estimate_workload(enrichment_type=enrichment_type, inventory=inventory, params=params)
+        workload = estimate_workload(
+            enrichment_type=enrichment_type,
+            inventory=inventory,
+            params=params,
+            text_sizes=text_sizes,
+            ocr_pages=ocr_pages,
+        )
         rate = resolve_rate(
             enrichment_type=enrichment_type,
             device=run_device(enrichment_type, accelerator=accelerator, params=params),
@@ -61,6 +70,8 @@ async def build_dataset_estimates(
         total = sum(counts.values())
         workload = candidate_workload(workload, queued=total)
         progress = ((counts.get("completed", 0) + counts.get("skipped", 0)) / total) if total else 0.0
+        if enrichment_type is EnrichmentType.OCR and 0 < progress < 1 and ocr_pages.total:
+            progress = min(ocr_pages.read / ocr_pages.total, 1.0)  # a PDF without scans takes no time
         items.append(estimate_enrichment(workload=workload, rate=rate, progress=progress))
 
     return DatasetEnrichmentEstimates(

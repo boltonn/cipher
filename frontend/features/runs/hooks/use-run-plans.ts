@@ -12,12 +12,12 @@ const isActive = (plans: RunPlan[] | undefined) =>
   plans?.some((plan) => plan.steps.some((step) => LIVE.includes(step.status) || WAITING.includes(step.status))) ??
   false;
 
-/** A dataset's recent plans; polls every 5 s while a step is queued or running. */
+/** A dataset's recent plans; polls every 2 s while a step is queued or running. */
 export function useRunPlans(datasetId: string) {
   return useQuery({
     queryKey: runKeys.dataset(datasetId),
     queryFn: () => runService.listPlans(datasetId),
-    refetchInterval: (query) => (isActive(query.state.data) ? 5_000 : false),
+    refetchInterval: (query) => (isActive(query.state.data) ? 2_000 : false),
   });
 }
 
@@ -30,6 +30,7 @@ export function useRunPlanActions() {
   };
   return {
     create: useMutation({ mutationFn: (plan: RunPlanCreate) => runService.createPlan(plan), onSuccess: refresh }),
+    cancelPlan: useMutation({ mutationFn: runService.cancelPlan, onSuccess: refresh }),
     cancelRun: useMutation({ mutationFn: runService.cancelRun, onSuccess: refresh }),
     requeueRun: useMutation({ mutationFn: runService.requeueRun, onSuccess: refresh }),
   };

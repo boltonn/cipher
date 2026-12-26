@@ -1,6 +1,6 @@
 """Which backends implement each repository, and the configuration that picks one.
 
-Every repository the API reads from is listed here per backend as an implementation (a class path,
+Every repository the API can switch is listed here per backend as an implementation (a class path,
 imported only when selected), `planned` or `unsupported`. Asking for a combination that does not
 exist raises `BackendNotImplementedError`, never a silent fallback. Methods an implementation has not
 built yet are declared with `@planned` / `@unsupported`, so the gap is visible in code and in
@@ -41,7 +41,7 @@ class Unsupported:
 
 @dataclass(frozen=True)
 class RepositorySpec:
-    """One repository: its read interface (once extracted) and each backend's implementation."""
+    """One repository: its interface and each backend's implementation."""
 
     interface: str | None
     backends: dict[Backend, str | Support | Unsupported] = field(default_factory=dict)
@@ -223,7 +223,7 @@ _EXTRA = {Backend.POSTGRES: "postgres", Backend.ELASTICSEARCH: "elasticsearch", 
 
 
 class DatastoreConfig(BaseModel):
-    """Which backend serves each repository's reads. A `datastore` field on a settings class, so `DATASTORE__*`."""
+    """Which backend serves each repository, reads and writes. A `datastore` field on a settings class, so `DATASTORE__*`."""
 
     backend: Backend = Field(default=Backend.POSTGRES, description="Backend for every repository not overridden")
     overrides: dict[str, Backend] = Field(

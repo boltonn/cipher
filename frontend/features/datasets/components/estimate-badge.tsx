@@ -1,8 +1,8 @@
-import { formatDuration, type EnrichmentEstimate } from "@/features/datasets/request-types";
+import { formatRange, type EnrichmentEstimate } from "@/features/datasets/request-types";
 import { cn } from "@/lib/utils";
 import { Check } from "lucide-react";
 
-/** ETA pill for one enrichment: the remaining time measured from prior runs on this machine
+/** ETA pill for one enrichment: the remaining time measured from prior runs (on this computer if any)
  *  (amber, annotation), a check once done, or muted text when it hasn't run here yet. */
 export function EstimateBadge({ estimate, className }: { estimate?: EnrichmentEstimate; className?: string }) {
   // No size to time (faces, table rows): the dependency chip already says what it waits on.
@@ -35,7 +35,7 @@ export function EstimateBadge({ estimate, className }: { estimate?: EnrichmentEs
       )}
       title={`${estimate.basis} · ${estimate.eligible.unitCount} ${estimate.eligible.unit}`}
     >
-      {formatDuration(estimate.estimateSeconds)}
+      {formatRange(estimate.lowSeconds ?? estimate.estimateSeconds, estimate.highSeconds ?? estimate.estimateSeconds)}
     </span>
   );
 }

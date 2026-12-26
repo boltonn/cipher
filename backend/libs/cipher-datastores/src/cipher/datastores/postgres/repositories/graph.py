@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from cipher.datastores.base.graph import GraphRepository
+from cipher.datastores.base.graph import _DEFAULT_MIN_VERIFIED_PHOTOS, GraphRepository
 from cipher.datastores.postgres.repositories.relationship_evidence import relationship_evidence
 from cipher.datastores.postgres.repositories.selector_links import HeaderEvidence, decide_header_links
 from cipher.datastores.postgres.shared_rows import delete_or_detach
@@ -19,7 +19,7 @@ from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.utils import affected_rows, any_of, engine_of
 from cipher.names import is_role_address
-from cipher.schemas._base.exceptions import EntityNotFoundError
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.graph.entity import EntitySummary
 from cipher.schemas.graph.entity_relationship import (
@@ -92,12 +92,6 @@ JOIN mention m ON m.file_id = n.file_id AND m.field_path = n.field_path
     AND m.selector_type = 'EMAIL' AND m.entity_id IS NOT NULL
 WHERE n.dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND n.entity_id = ANY(:entity_ids) AND n.field_path LIKE 'header.%'
 """
-
-# A pair of already-identified people sharing a single photo is a weak signal;
-# an `appears_in_photo_with` edge between two verified faces is only kept once
-# they share at least this many photos. Edges backed by a *pending* face match
-# (a lead) are kept regardless of count. Set to 1 to keep every co-occurrence.
-_DEFAULT_MIN_VERIFIED_PHOTOS = 2
 
 
 def _directional_weight(
@@ -176,7 +170,6 @@ class PostgresGraphRepository(GraphRepository):
             ).scalar_one()
         )
         out = EntityRelationship.model_validate(row)
-        await self.session.commit()
         return out
 
     async def delete_relationship(
@@ -190,7 +183,6 @@ class PostgresGraphRepository(GraphRepository):
             EntityRelationshipTable.dst_entity_id == dst_entity_id,
             EntityRelationshipTable.relationship_type == relationship_type,
         )
-        await self.session.commit()
         return bool(removed)
 
     async def list_relationships(self, request: RelationshipSearchParameters) -> PaginatedRelationshipsResponse:
@@ -278,11 +270,24 @@ class PostgresGraphRepository(GraphRepository):
         """Change a stored relationship; it becomes the analyst's (`manual`).
 
         Type and weight change when given; dates and phone kind change when sent, null clearing them.
+
+        Raises:
+            EntityAlreadyExistsError: these two already have a relationship of the new type.
         """
         row = await self.session.get(EntityRelationshipTable, relationship_id)
         if row is None:
             raise EntityNotFoundError("Relationship", relationship_id)
         sent = update.model_fields_set
+        if update.relationship_type and update.relationship_type != row.relationship_type:
+            taken = await self.session.scalar(
+                select(EntityRelationshipTable.id).where(
+                    EntityRelationshipTable.src_entity_id == row.src_entity_id,
+                    EntityRelationshipTable.dst_entity_id == row.dst_entity_id,
+                    EntityRelationshipTable.relationship_type == update.relationship_type,
+                )
+            )
+            if taken:
+                raise EntityAlreadyExistsError("Relationship", "type", update.relationship_type.value)
         for field in ("relationship_type", "weight"):
             if getattr(update, field) is not None:
                 setattr(row, field, getattr(update, field))
@@ -294,7 +299,7 @@ class PostgresGraphRepository(GraphRepository):
             row.attributes = attributes | ({"phone_kind": update.phone_kind.value} if update.phone_kind else {})
         row.source = RelationshipSource.MANUAL
         row.reviewed_by, row.date_reviewed = reviewed_by, datetime.now(UTC)
-        await self.session.commit()
+        await self.session.flush()
         return EntityRelationship.model_validate(row)
 
     async def delete_relationship_by_id(self, relationship_id: str) -> bool:
@@ -302,7 +307,6 @@ class PostgresGraphRepository(GraphRepository):
         removed = await delete_or_detach(
             self.session, EntityRelationshipTable, EntityRelationshipTable.id == relationship_id
         )
-        await self.session.commit()
         return bool(removed)
 
     async def neighbors(
@@ -720,7 +724,6 @@ class PostgresGraphRepository(GraphRepository):
             .where(EntityRelationshipTable.dataset_ids.contains([dataset_id]))
             .values(dataset_ids=func.array_remove(EntityRelationshipTable.dataset_ids, dataset_id))
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def plan_header_selector_links(
@@ -875,7 +878,6 @@ class PostgresGraphRepository(GraphRepository):
                     EntityRelationshipTable.source == RelationshipSource.SELECTOR_INFERENCE,
                 )
             )
-        await self.session.commit()
         return len(to_link)
 
     # --- Face co-occurrence (`appears_in_photo_with`) --------------------------
@@ -1043,7 +1045,6 @@ class PostgresGraphRepository(GraphRepository):
             await self._drop_cooccurrence_edge(src, dst)
             removed += 1
 
-        await self.session.commit()
         return {
             "edges_written": len(kept),
             "edges_removed": removed,
@@ -1117,7 +1118,6 @@ class PostgresGraphRepository(GraphRepository):
                 await self._drop_cooccurrence_edge(pair[0], pair[1])
                 removed += 1
 
-        await self.session.commit()
         return {"edges_written": written, "edges_removed": removed, "images_touched": len(touched)}
 
     async def count_face_cooccurrence(self) -> dict[str, float]:

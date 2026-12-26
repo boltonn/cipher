@@ -316,7 +316,7 @@ class PostgresMentionRepository(MentionRepository):
             mentioned_type=mention.mentioned_type, mentioned_id=mention.mentioned_id, reviewed_by=reviewed_by
         )
         [result] = await self._with_copies([Mention.model_validate(row)])
-        await self.session.commit()
+        await self.session.flush()
         return result
 
     async def _delete_overlapping(
@@ -415,7 +415,6 @@ class PostgresMentionRepository(MentionRepository):
             ),
             {"ds": dataset_id},
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def file_ids_for_values(
@@ -464,8 +463,8 @@ class PostgresMentionRepository(MentionRepository):
         )
         return [(file_id, text_id) for file_id, text_id in rows.tuples()]
 
-    async def add_mentions_batch(self, mentions: list[MentionCreate], *, commit: bool = True) -> int:
-        """Bulk-insert mentions, returning the number written; ``commit=False`` leaves the commit to the caller."""
+    async def add_mentions_batch(self, mentions: list[MentionCreate]) -> int:
+        """Bulk-insert mentions, returning the number written."""
         if not mentions:
             return 0
         await self._assign_chunk_ids(mentions)
@@ -475,8 +474,6 @@ class PostgresMentionRepository(MentionRepository):
             insert(MentionTable).execution_options(render_nulls=True),
             [strip_null_bytes(m.model_dump(by_alias=False)) for m in mentions],
         )
-        if commit:
-            await self.session.commit()
         return len(mentions)
 
     async def add_mentions_returning(self, mentions: list[MentionCreate]) -> list[Mention]:
@@ -492,7 +489,7 @@ class PostgresMentionRepository(MentionRepository):
         self.session.add_all(rows)
         await self.session.flush()
         out = [Mention.model_validate(r) for r in rows]
-        await self.session.commit()
+        await self.session.flush()
         return out
 
     async def get_mention(self, mention_id: str) -> Mention | None:
@@ -621,9 +618,8 @@ class PostgresMentionRepository(MentionRepository):
             update(MentionTable).where(MentionTable.id == mention_id).values(entity_id=entity_id)
         )
         await drop_emptied_entities(self.session, [previous])
-        await self.session.commit()
 
-    async def attach_many(self, mention_ids: list[str], entity_id: str, *, commit: bool = True) -> int:
+    async def attach_many(self, mention_ids: list[str], entity_id: str) -> int:
         """Resolve a batch of mentions to one entity (any size: the ids go as one array). Returns rows updated."""
         if not mention_ids:
             return 0
@@ -633,8 +629,6 @@ class PostgresMentionRepository(MentionRepository):
             .values(entity_id=entity_id)
             .execution_options(synchronize_session=False)
         )
-        if commit:
-            await self.session.commit()
         return affected_rows(result)
 
     async def unresolved_name_groups(self, *, dataset_id: str, entity_types: list[EntityType]) -> list[dict]:
@@ -843,7 +837,6 @@ class PostgresMentionRepository(MentionRepository):
             .where(NameGroupTable.dataset_id == dataset_id, NameGroupTable.normalized_value == normalized_value)
             .values(is_ambiguous=is_ambiguous, ambiguity_reviewed_by=reviewed_by, date_updated=func.now())
         )
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def _counted_name_group_page(
@@ -932,7 +925,6 @@ class PostgresMentionRepository(MentionRepository):
             .where(*_name_group_filter(dataset_id, normalized_value, file_ids))
             .values(entity_id=entity_id)
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def delete_names(self, *, dataset_id: str, normalized_value: str, file_ids: list[str] | None = None) -> int:
@@ -940,7 +932,6 @@ class PostgresMentionRepository(MentionRepository):
         result = await self.session.execute(
             delete(MentionTable).where(*_name_group_filter(dataset_id, normalized_value, file_ids))
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def rename_names(
@@ -992,7 +983,6 @@ class PostgresMentionRepository(MentionRepository):
                     keep_mention_id=row.id,
                 )
         await drop_emptied_entities(self.session, left)
-        await self.session.commit()
         return renamed, skipped
 
     async def name_group_files(
@@ -1051,7 +1041,6 @@ class PostgresMentionRepository(MentionRepository):
     async def delete_by_entity(self, entity_id: str) -> int:
         """Discard every mention resolved to one entity (analyst marks the entity invalid)."""
         result = await self.session.execute(delete(MentionTable).where(MentionTable.entity_id == entity_id))
-        await self.session.commit()
         return affected_rows(result)
 
     async def with_extractor_mentions(
@@ -1192,7 +1181,6 @@ class PostgresMentionRepository(MentionRepository):
         row = result.scalar_one_or_none()
         mention = Mention.model_validate(row) if row else None
         await drop_emptied_entities(self.session, left)
-        await self.session.commit()
         return mention
 
     async def delete_mention(self, mention_id: str, *, reviewed_by: str | None = None) -> bool:
@@ -1205,7 +1193,6 @@ class PostgresMentionRepository(MentionRepository):
             mentioned_type=current.mentioned_type, mentioned_id=current.mentioned_id, reviewed_by=reviewed_by
         )
         await drop_emptied_entities(self.session, [current.entity_id])
-        await self.session.commit()
         return True
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
@@ -1213,7 +1200,6 @@ class PostgresMentionRepository(MentionRepository):
         result = await self.session.execute(
             delete(MentionTable).where(MentionTable.dataset_ids == cast([dataset_id], ARRAY(String)))
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def type_facets(self, *, dataset_ids: list[str] | None) -> list[MentionTypeFacet]:

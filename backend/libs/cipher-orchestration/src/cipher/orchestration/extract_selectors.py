@@ -351,7 +351,7 @@ async def _extract_batch(
     if superseded:
         await repos.session.execute(delete(MentionTable).where(MentionTable.id.in_(superseded)))
     mentions = await _resolve_selectors(pending, entity_repo=repos.entities, cache=selector_cache)
-    written = await repos.mentions.add_mentions_batch(mentions, commit=False)
+    written = await repos.mentions.add_mentions_batch(mentions)
     if completed:
         await repos.enrichments.mark_completed_batch(completed)
     await repos.enrichments.mark_failed(failed)

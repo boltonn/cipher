@@ -48,7 +48,6 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
             .returning(FaceMatchTable)
         )
         result = await self.session.execute(stmt)
-        await self.session.commit()
 
         match_table = result.scalar_one_or_none()
         if match_table:
@@ -72,7 +71,6 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
             .on_conflict_do_nothing(constraint="uq_face_match_face_person")
         )
         await self.session.execute(stmt)
-        await self.session.commit()
 
     async def get_match_by_id(self, match_id: str) -> FaceMatch | None:
         """Retrieve a candidate match by ID."""
@@ -141,7 +139,6 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
         result = await self.session.execute(stmt)
         match_table = result.scalar_one_or_none()
         if not match_table:
-            await self.session.commit()
             return None
 
         if review.status == FaceMatchStatus.CONFIRMED:
@@ -167,14 +164,12 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
                 .values(status=FaceMatchStatus.REJECTED)
             )
 
-        await self.session.commit()
         await self.session.refresh(match_table)
         return FaceMatch.model_validate(match_table)
 
     async def delete_match(self, match_id: str) -> bool:
         """Delete a candidate match by ID."""
         result = await self.session.execute(delete(FaceMatchTable).where(FaceMatchTable.id == match_id))
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def delete_automatic_pending(self, *, dataset_id: str | None = None) -> int:
@@ -199,5 +194,4 @@ class PostgresFaceMatchRepository(FaceMatchRepository):
                 )
             )
         result = await self.session.execute(delete(FaceMatchTable).where(*where))
-        await self.session.commit()
         return affected_rows(result)

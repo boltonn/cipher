@@ -103,6 +103,7 @@ async def benchmark_storage(
     extracted_text_repo = PostgresExtractedTextRepository(session=session)
 
     dataset = await dataset_repo.add_dataset(DatasetCreate(name=f"benchmark-storage-{int(perf_counter() * 1000)}"))
+    await session.commit()
 
     file_ids = []
     for i in range(n):
@@ -120,6 +121,7 @@ async def benchmark_storage(
                 dataset_id=dataset.id,
             )
         )
+        await session.commit()
         file_ids.append(file.id)
 
     write_times_ms = []
@@ -127,6 +129,7 @@ async def benchmark_storage(
         payload = _fake_extracted_text(file_id, content_chars=content_chars, n_tables=n_tables)
         start = perf_counter()
         await extracted_text_repo.upsert(payload)
+        await session.commit()
         write_times_ms.append((perf_counter() - start) * 1000)
 
     read_times_ms = []
@@ -185,6 +188,7 @@ async def benchmark_ingest(
     enrichment_repo = PostgresEnrichmentRepository(session=session)
 
     dataset = await dataset_repo.add_dataset(DatasetCreate(name=f"benchmark-ingest-{int(perf_counter() * 1000)}"))
+    await session.commit()
     result: dict = {"directory": str(directory)}
 
     start = perf_counter()
@@ -230,6 +234,8 @@ async def benchmark_ingest(
     result["dataset_id"] = dataset.id if not cleanup else None
     if cleanup:
         await enrichment_repo.delete_by_dataset_files(dataset.id)
+        await session.commit()
         await dataset_repo.delete_dataset(dataset.id)
+        await session.commit()
 
     return result

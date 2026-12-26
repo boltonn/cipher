@@ -256,5 +256,4 @@ class PostgresNameSuggestionRepository(NameSuggestionRepository):
             .where(MentionRelationshipTable.id.in_(ids), MentionRelationshipTable.extractor.in_(SUGGESTION_EXTRACTORS))
             .values(date_reviewed=datetime.now(UTC), is_accepted=is_accepted, reviewed_by=reviewed_by)
         )
-        await self.session.commit()
         return affected_rows(result)

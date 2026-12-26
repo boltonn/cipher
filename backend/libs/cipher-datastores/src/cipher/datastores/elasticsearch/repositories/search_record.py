@@ -17,7 +17,8 @@ from cipher.datastores.elasticsearch.read_model import (
     search_page,
 )
 from cipher.datastores.elasticsearch.sync import Projection
-from cipher.schemas.interaction.search_record import PaginatedSearchHistory, SearchRecord
+from cipher.datastores.registry import planned
+from cipher.schemas.interaction.search_record import PaginatedSearchHistory, SearchRecord, SearchRequest
 from elasticsearch import AsyncElasticsearch, NotFoundError
 
 
@@ -96,3 +97,18 @@ class ElasticsearchSearchRecordRepository(SearchRecordRepository):
             limit=limit,
             data=[from_source(source, SearchRecord) for source in found.sources],
         )
+
+    @override
+    @planned
+    async def record(self, *, user_id: str, request: SearchRequest) -> SearchRecord:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def save_ai(self, search_id: str, reading: dict) -> None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_saved(self, search_id: str, *, saved: bool, name: str | None = None) -> SearchRecord:
+        raise NotImplementedError

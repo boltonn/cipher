@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -253,7 +254,14 @@ async def test_asking_a_search_afresh_starts_a_new_trail():
     async with rolled_back_session() as session:
         session.sync_session.expire_on_commit = False  # like the API's sessions
         records = PostgresSearchRecordRepository(session=session)
-        user_id = (await session.execute(text('SELECT id FROM "user" LIMIT 1'))).scalar_one()
+        user_id = str(uuid4())
+        await session.execute(
+            text(
+                'INSERT INTO "user" (id, name, email, is_admin, date_created, date_updated) '
+                "VALUES (:id, 'Greg Wexley', :email, false, now(), now())"
+            ),
+            {"id": user_id, "email": f"{user_id}@example.test"},
+        )
         first = await records.record(user_id=user_id, request=SearchRequest(query="trail test one"))
         step = SearchRequest(query="trail test two", parent_id=first.id)
         second = await records.record(user_id=user_id, request=step)
@@ -295,14 +303,17 @@ async def test_entity_preview_is_the_entities_page():
     """The People lane lists what the Entities page lists for the same name and datasets, in the same order."""
     async with rolled_back_session() as session:
         repo = PostgresEntityRepository(session=session)
-        dataset_id, name = (
+        top_organization = (
             await session.execute(
                 text(
                     "SELECT ev.dataset_id, e.display_name FROM entity_evidence ev JOIN entity e ON e.id = ev.entity_id "
                     "WHERE e.entity_type = 'ORGANIZATION' ORDER BY ev.mention_count DESC LIMIT 1"
                 )
             )
-        ).one()
+        ).one_or_none()
+        if top_organization is None:
+            pytest.skip("no organization with mentions in this database")
+        dataset_id, name = top_organization
         lane = await _entities(repo, name, [dataset_id])
         page = await repo.list_entities(
             EntitySearchParameters(

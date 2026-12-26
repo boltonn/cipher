@@ -102,6 +102,7 @@ async def suggest_selector_owners(session: AsyncSession, *, dataset_id: str) -> 
     )
     await session.commit()
     await PostgresRelationshipCandidateRepository(session=session).create_batch(proposals)
+    await session.commit()
     logger.info(f"Shared contacts: {unowned} unowned addresses, {len(proposals)} owner suggestions")
     return {"candidates": unowned, "proposed": len(proposals)}
 

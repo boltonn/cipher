@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,6 +45,13 @@ class EnrichmentRunTable(Base):
     )
     date_completed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    computer: Mapped[str | None] = mapped_column(String, nullable=True)
+    """The hardware it ran on (`cipher.utils.computer`)."""
+    startup_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    """From claiming the plan step until its work began (loading models); not part of `duration_seconds`."""
+    text_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """Text read, for the steps whose time follows it (`TEXT_SIZED_STEPS`)."""
 
     plan_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

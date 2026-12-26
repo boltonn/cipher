@@ -288,15 +288,6 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     dependsOn: ["textExtraction"],
     params: [
       {
-        key: "engine",
-        label: "Engine",
-        kind: "select",
-        options: ["indra", "jina"],
-        optionLabels: { indra: "Indra OCR (CPU)", jina: "jina-ocr-v1 (GPU)" },
-        info: "Indra OCR runs on CPU with no GPU or model server and records where each block of text sits, so translated files keep their layout and text can be fixed on the page. jina-ocr-v1 runs on a GPU and is a little more accurate on poor scans, phone photos, handwriting and complex tables, but gives text only.",
-        defaultValue: "indra",
-      },
-      {
         key: "clipThreshold",
         label: "Text gate threshold",
         kind: "number",
@@ -327,13 +318,6 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         label: "OCR every PDF page",
         kind: "boolean",
         info: "Also OCR pages that already have a text layer, e.g. when that layer is garbled.",
-        defaultValue: false,
-      },
-      {
-        key: "figures",
-        label: "Caption figures",
-        kind: "boolean",
-        info: "Also locate charts, photos and diagrams on each page and write a short caption for them. jina-ocr-v1 only; Indra OCR ignores it.",
         defaultValue: false,
       },
     ],
@@ -817,12 +801,10 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
   }),
   imageExtraction: noParams,
   ocr: z.object({
-    engine: z.enum(["jina", "indra"]),
     clipThreshold: z.number().min(0).max(1),
     minChars: z.number().int().min(0),
     allImages: z.boolean(),
     force: z.boolean(),
-    figures: z.boolean(),
   }),
   textEmbedding: z.object({
     chunkSize: z.number().int().min(64).max(4096),
@@ -937,6 +919,8 @@ export interface EnrichmentWorkload {
   unit: string;
   unitCount: number;
   byteCount: number;
+  /** False while the work can't be counted yet; `note` says why. */
+  isCounted: boolean;
   estimable: boolean;
   note: string | null;
 }
@@ -981,6 +965,9 @@ export interface EnrichmentEstimate {
   progress: number;
 }
 
+/** The dataset has something for this analytic to process (or it isn't sized by the file inventory). */
+export const hasWork = ({ eligible }: EnrichmentEstimate) => !eligible.estimable || eligible.unitCount > 0;
+
 export interface DatasetEnrichmentEstimates {
   datasetId: string;
   isStaged: boolean;
@@ -1000,15 +987,22 @@ export function formatDuration(seconds: number | null | undefined): string {
   return `~${(hours / 24).toFixed(1)} d`;
 }
 
+/** `45s to 6 min`, or one time when both ends are about the same. */
+export function formatRange(low: number, high: number): string {
+  if (high <= low * 1.25 || high - low < 10) return formatDuration(high);
+  return `${formatDuration(low)} to ${formatDuration(high)}`.replaceAll("~", "");
+}
+
 /** Sequential total of the timed estimates, plus how many analytics with work left have no timing yet. */
 export function sumEstimates(items: EnrichmentEstimate[]): string {
-  const seconds = items.reduce((sum, it) => sum + (it.estimateSeconds ?? 0), 0);
+  const low = items.reduce((sum, it) => sum + (it.lowSeconds ?? 0), 0);
+  const high = items.reduce((sum, it) => sum + (it.highSeconds ?? 0), 0);
   const untimed = items.filter(
     (it) => it.estimateSeconds == null && it.eligible.estimable && it.eligible.unitCount > 0 && it.progress < 0.999
   ).length;
-  if (!untimed) return formatDuration(seconds);
+  if (!untimed) return formatRange(low, high);
   const note = `${untimed} not yet timed`;
-  return seconds > 0 ? `${formatDuration(seconds)} + ${note}` : note;
+  return high > 0 ? `${formatRange(low, high)} + ${note}` : note;
 }
 
 /* -------------------------------------------------------------------------- */

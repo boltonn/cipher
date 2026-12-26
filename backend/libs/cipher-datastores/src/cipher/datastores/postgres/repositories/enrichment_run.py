@@ -5,22 +5,27 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from loguru import logger
-from sqlalchemy import any_, func, literal, or_, select, text, update
+from sqlalchemy import ColumnElement, any_, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.tables.dataset import DatasetTable
+from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
+from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import affected_rows
-from cipher.schemas.ingestion.enrichment import EnrichmentType
-from cipher.schemas.ingestion.estimation import RateStat, RunDevice, work_unit
+from cipher.schemas.ingestion.enrichment import EnrichmentType, ProcessingStatus
+from cipher.schemas.ingestion.estimation import TEXT_SIZED_STEPS, RateStat, RunDevice, work_unit
 from cipher.schemas.ingestion.run_plan import (
     DATASET_WIDE_STEPS,
     FINISHED,
     HEARTBEAT_TIMEOUT_SECONDS,
     LIVE,
     NOT_STARTED,
+    STAGING_RUN,
     RunStatus,
 )
+from cipher.schemas.ingestion.start import FINDING_STEPS
 
 _LIVE = [status.value for status in LIVE]
 _NOT_STARTED = [status.value for status in NOT_STARTED]
@@ -43,21 +48,47 @@ AND (:strict = false OR r.code_version -> 'approved' ->> 'sha' IS NULL
      OR r.code_version -> 'approved' ->> 'sha' = :sha)
 """
 
+# On a GPU the local LLM shares, a step on the gpu pool and a step calling the LLM never overlap.
+_GPU_FREE = """
+(:gpu_shared = false OR NOT EXISTS (
+    SELECT 1 FROM enrichment_run x WHERE x.status IN ('running', 'cancelling')
+      AND ((r.pool = 'gpu' AND 'llm' = ANY(x.services)) OR ('llm' = ANY(r.services) AND x.pool = 'gpu'))
+))
+"""
+
+
+def _dependencies_done(step: str) -> str:
+    """Every step that `step` (a table alias) waits for completed, with no re-run of it outstanding."""
+    return f"""
+NOT EXISTS (
+    SELECT 1 FROM unnest({step}.depends_on) AS dep(step)
+    WHERE NOT EXISTS (SELECT 1 FROM enrichment_run d
+                      WHERE d.plan_id = {step}.plan_id AND d.enrichment_type = dep.step AND d.status = 'completed')
+       OR EXISTS (SELECT 1 FROM enrichment_run d
+                  WHERE d.plan_id = {step}.plan_id AND d.enrichment_type = dep.step
+                    AND d.status IN ('queued', 'running', 'cancelling'))
+)
+"""
+
+
+# Swapping the LLM in and out of a shared GPU takes minutes, so its steps wait while a gpu step is ready to start.
+_GPU_STEPS_FIRST = f"""
+(:gpu_shared = false OR NOT 'llm' = ANY(COALESCE(r.services, '{{}}')) OR NOT EXISTS (
+    SELECT 1 FROM enrichment_run g WHERE g.plan_id = r.plan_id AND g.status = 'queued' AND g.pool = 'gpu'
+      AND NOT 'llm' = ANY(COALESCE(g.services, '{{}}')) AND {_dependencies_done("g")}
+))
+"""
+
 _NEXT_QUEUED = f"""
 SELECT r.id FROM enrichment_run r
 WHERE r.status = 'queued' AND r.pool = :pool AND r.dataset_id IS NOT NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM unnest(r.depends_on) AS dep(step)
-      WHERE NOT EXISTS (SELECT 1 FROM enrichment_run d
-                        WHERE d.plan_id = r.plan_id AND d.enrichment_type = dep.step AND d.status = 'completed')
-         OR EXISTS (SELECT 1 FROM enrichment_run d
-                    WHERE d.plan_id = r.plan_id AND d.enrichment_type = dep.step
-                      AND d.status IN ('queued', 'running', 'cancelling'))
-  )
+  AND {_dependencies_done("r")}
   AND NOT (r.enrichment_type = ANY(:dataset_wide) AND EXISTS (
       SELECT 1 FROM enrichment_run x WHERE x.dataset_id = r.dataset_id AND x.enrichment_type = r.enrichment_type
         AND x.status IN ('running', 'cancelling')))
   AND {_CAPS_OK}
+  AND {_GPU_FREE}
+  AND {_GPU_STEPS_FIRST}
 ORDER BY r.date_approved, r.position
 LIMIT 1
 """
@@ -73,6 +104,7 @@ WHERE r.plan_id IS NOT NULL AND r.status = 'running' AND r.pool = :pool AND r.da
   AND EXISTS (SELECT 1 FROM enrichment e JOIN file f ON f.id = e.enrichable_id
               WHERE e.enrichment_type = upper(r.enrichment_type) AND e.status = 'PENDING' AND f.dataset_id = r.dataset_id)
   AND {_CAPS_OK}
+  AND {_GPU_FREE}
 ORDER BY r.date_started
 LIMIT 1
 """
@@ -92,6 +124,7 @@ class PostgresEnrichmentRunRepository:
         device: str,
         unit: str,
         params: dict | None = None,
+        computer: str | None = None,
     ) -> str:
         """Insert a `running` row and return its id."""
         now = datetime.now(UTC)
@@ -101,17 +134,24 @@ class PostgresEnrichmentRunRepository:
             device=str(device),
             unit=str(unit),
             params=params or {},
+            computer=computer,
             status="running",
             date_created=now,
             date_started=now,
             date_heartbeat=now,
         )
         self.session.add(row)
-        await self.session.commit()
+        await self.session.flush()
         return row.id
 
-    async def adopt_run(self, run_id: str, *, enrichment_type: str, device: str, unit: str) -> bool:
-        """Take over a plan step a worker claimed for this process, if it is this analytic and still live."""
+    async def adopt_run(
+        self, run_id: str, *, enrichment_type: str, device: str, unit: str, computer: str | None = None
+    ) -> bool:
+        """Take over a plan step a worker claimed for this process, if it is this analytic and still live.
+
+        Its work begins now: the time since the claim went into starting up (models, an LLM server).
+        """
+        now = datetime.now(UTC)
         result = await self.session.execute(
             update(EnrichmentRunTable)
             .where(
@@ -119,9 +159,15 @@ class PostgresEnrichmentRunRepository:
                 EnrichmentRunTable.enrichment_type == str(enrichment_type),
                 EnrichmentRunTable.status.in_(_LIVE),
             )
-            .values(device=str(device), unit=str(unit), date_heartbeat=datetime.now(UTC))
+            .values(
+                device=str(device),
+                unit=str(unit),
+                computer=computer,
+                startup_seconds=func.extract("epoch", literal(now) - EnrichmentRunTable.date_started),
+                date_started=now,
+                date_heartbeat=now,
+            )
         )
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def heartbeat(self, run_ids: list[str], *, log_tails: dict[str, str] | None = None) -> dict[str, str]:
@@ -145,7 +191,6 @@ class PostgresEnrichmentRunRepository:
                 await self.session.execute(
                     update(EnrichmentRunTable).where(EnrichmentRunTable.id == run_id).values(log_tail=tail)
                 )
-        await self.session.commit()
         return statuses
 
     async def close_interrupted_runs(self, *, enrichment_type: str | None = None, dataset_id: str | None = None) -> int:
@@ -184,7 +229,6 @@ class PostgresEnrichmentRunRepository:
         ):
             result = await self.session.execute(update(EnrichmentRunTable).where(*lost, *where).values(**values))
             closed += affected_rows(result)
-        await self.session.commit()
         return closed
 
     async def finish_run(
@@ -215,39 +259,81 @@ class PostgresEnrichmentRunRepository:
         row.error_message = error_message
         row.date_completed = now
         row.duration_seconds = (now - started).total_seconds() if started else None
+        if status == RunStatus.COMPLETED.value and row.enrichment_type in TEXT_SIZED_STEPS:
+            row.text_bytes = await self._text_bytes(run_id)
         if status == RunStatus.COMPLETED.value and row.unit_count and row.dataset_id:
             await self.session.execute(
                 update(DatasetTable).where(DatasetTable.id == row.dataset_id).values(date_last_updated=now)
             )
-        await self.session.commit()
+        await self.session.flush()
 
-    async def get_rates(self, *, min_samples: int = 1) -> dict[tuple[EnrichmentType, RunDevice], RateStat]:
+    async def _text_bytes(self, run_id: str) -> int:
+        """Size of the text in the files a run finished."""
+        stmt = (
+            select(func.coalesce(func.sum(func.octet_length(ExtractedTextTable.content)), 0))
+            .join(FileTable, FileTable.text_id == ExtractedTextTable.id)
+            .join(EnrichmentTable, EnrichmentTable.enrichable_id == FileTable.id)
+            .where(EnrichmentTable.run_id == run_id, EnrichmentTable.status == ProcessingStatus.COMPLETED)
+        )
+        return int((await self.session.execute(stmt)).scalar_one())
+
+    async def get_rates(
+        self, *, computer: str | None = None, min_samples: int = 1
+    ) -> dict[tuple[EnrichmentType, RunDevice], RateStat]:
         """Median / p25 / p75 seconds-per-unit per (enrichment_type, device).
 
         Only `completed` runs with a positive unit count, recorded in the analytic's own
         work unit, contribute. Groups with fewer than `min_samples` runs are dropped.
+
+        Args:
+            computer: Prefer runs on this hardware; a step that never ran on it falls back to runs anywhere.
+            min_samples: Fewest runs a rate is taken from.
         """
         per_unit = EnrichmentRunTable.duration_seconds / func.nullif(EnrichmentRunTable.unit_count, 0)
-        stmt = (
+        per_text_byte = EnrichmentRunTable.duration_seconds / func.nullif(EnrichmentRunTable.text_bytes, 0)
+        is_here = func.coalesce(EnrichmentRunTable.computer == computer, False)
+        ran_here = func.bool_or(is_here).over(
+            partition_by=(EnrichmentRunTable.enrichment_type, EnrichmentRunTable.device, EnrichmentRunTable.unit)
+        )
+        timed = (
             select(
                 EnrichmentRunTable.enrichment_type,
                 EnrichmentRunTable.device,
                 EnrichmentRunTable.unit,
-                func.percentile_cont(0.5).within_group(per_unit).label("p50"),
-                func.percentile_cont(0.25).within_group(per_unit).label("p25"),
-                func.percentile_cont(0.75).within_group(per_unit).label("p75"),
-                func.count().label("n"),
+                EnrichmentRunTable.startup_seconds,
+                per_unit.label("per_unit"),
+                per_text_byte.label("per_text_byte"),
+                is_here.label("is_here"),
+                ran_here.label("ran_here"),
             )
             .where(
                 EnrichmentRunTable.status == "completed",
                 EnrichmentRunTable.unit_count > 0,
                 EnrichmentRunTable.duration_seconds.is_not(None),
             )
-            .group_by(EnrichmentRunTable.enrichment_type, EnrichmentRunTable.device, EnrichmentRunTable.unit)
+            .subquery()
+        )
+        stmt = (
+            select(
+                timed.c.enrichment_type,
+                timed.c.device,
+                timed.c.unit,
+                func.percentile_cont(0.5).within_group(timed.c.per_unit),
+                func.percentile_cont(0.25).within_group(timed.c.per_unit),
+                func.percentile_cont(0.75).within_group(timed.c.per_unit),
+                func.percentile_cont(0.5).within_group(timed.c.per_text_byte),
+                func.percentile_cont(0.5).within_group(timed.c.startup_seconds),
+                timed.c.ran_here,
+                func.count(),
+            )
+            .where(or_(timed.c.is_here, ~timed.c.ran_here))
+            .group_by(timed.c.enrichment_type, timed.c.device, timed.c.unit, timed.c.ran_here)
         )
 
         rates: dict[tuple[EnrichmentType, RunDevice], RateStat] = {}
-        for enrichment_type, device, unit, p50, p25, p75, n in (await self.session.execute(stmt)).all():
+        for enrichment_type, device, unit, p50, p25, p75, text_p50, startup, is_this_computer, n in (
+            await self.session.execute(stmt)
+        ).all():
             if n < min_samples or p50 is None:
                 continue
             try:
@@ -263,6 +349,9 @@ class PostgresEnrichmentRunRepository:
                 seconds_per_unit=float(p50),
                 low_per_unit=float(p25 if p25 is not None else p50),
                 high_per_unit=float(p75 if p75 is not None else p50),
+                seconds_per_text_byte=float(text_p50) if text_p50 is not None else None,
+                startup_seconds=float(startup or 0),
+                is_this_computer=is_this_computer or computer is None,
                 sample_size=int(n),
             )
         return rates
@@ -298,7 +387,7 @@ class PostgresEnrichmentRunRepository:
         row = await self.session.get(EnrichmentRunTable, run_id)
         if row is not None:
             row.progress = progress
-            await self.session.commit()
+            await self.session.flush()
 
     async def pending_run(self, *, dataset_id: str, enrichment_type: str) -> EnrichmentRunTable | None:
         """A queued or running step of this type on the dataset, if any (the newest)."""
@@ -335,7 +424,7 @@ class PostgresEnrichmentRunRepository:
         dataset_id: str,
         steps: list[dict],
         note: str | None,
-        queued_by: str,
+        queued_by: str | None,
         approved_on: dict,
     ) -> str:
         """Queue one row per step, all sharing a new `plan_id`.
@@ -344,7 +433,7 @@ class PostgresEnrichmentRunRepository:
             dataset_id: The dataset.
             steps: Per step: `step_type`, `parameters`, `pool`, `services`, `depends_on`, `position`.
             note: Why.
-            queued_by: The admin who queued it.
+            queued_by: The admin who queued it (none: from a terminal).
             approved_on: Code version it was queued on.
         """
         plan_id = str(uuid4())
@@ -370,7 +459,7 @@ class PostgresEnrichmentRunRepository:
                     date_started=now,
                 )
             )
-        await self.session.commit()
+        await self.session.flush()
         return plan_id
 
     async def plan_rows(self, plan_id: str) -> list[EnrichmentRunTable]:
@@ -381,6 +470,57 @@ class PostgresEnrichmentRunRepository:
             .order_by(EnrichmentRunTable.position, EnrichmentRunTable.date_created)
         )
         return list(rows.scalars())
+
+    async def latest_plan_noted(self, note: str) -> list[EnrichmentRunTable]:
+        """The steps of the newest plan queued with this note, in order; empty when there is none."""
+        stmt = (
+            select(EnrichmentRunTable.plan_id)
+            .where(EnrichmentRunTable.note == note, EnrichmentRunTable.plan_id.is_not(None))
+            .order_by(EnrichmentRunTable.date_created.desc())
+            .limit(1)
+        )
+        plan_id = (await self.session.execute(stmt)).scalar()
+        return await self.plan_rows(plan_id) if plan_id else []
+
+    async def dataset_ids_noted(self, note: str) -> list[str]:
+        """Datasets that still exist and had a plan queued with this note."""
+        stmt = select(EnrichmentRunTable.dataset_id).where(
+            EnrichmentRunTable.note == note, EnrichmentRunTable.dataset_id.is_not(None)
+        )
+        return [found for found in (await self.session.execute(stmt.distinct())).scalars() if found]
+
+    async def is_timed(self, *, computer: str, note: str) -> bool:
+        """Whether a plan with this note ran to its end on this hardware (one stopped part-way doesn't count)."""
+
+        def any_step(condition: ColumnElement[bool]) -> ColumnElement[bool]:
+            return func.coalesce(func.bool_or(condition), False)
+
+        run = EnrichmentRunTable
+        stmt = (
+            select(run.plan_id)
+            .where(run.note == note, run.plan_id.is_not(None))
+            .group_by(run.plan_id)
+            .having(
+                any_step(run.computer == computer),
+                any_step((run.status == RunStatus.COMPLETED.value) & (run.enrichment_type != STAGING_RUN)),
+                ~any_step(run.status.not_in([status.value for status in FINISHED])),
+                # Steps behind a failed one are cancelled when the plan ends.
+                or_(~any_step(run.status == RunStatus.CANCELLED.value), any_step(run.status == RunStatus.FAILED.value)),
+            )
+            .limit(1)
+        )
+        return (await self.session.execute(stmt)).scalar() is not None
+
+    async def has_results(self, *, except_note: str) -> bool:
+        """Whether an analytic has finished on any dataset, plans with this note aside."""
+        run = EnrichmentRunTable
+        stmt = select(run.id).where(
+            run.dataset_id.is_not(None),
+            run.status == RunStatus.COMPLETED.value,
+            run.enrichment_type.not_in([STAGING_RUN, *FINDING_STEPS]),
+            run.note.is_distinct_from(except_note),
+        )
+        return (await self.session.execute(stmt.limit(1))).scalar() is not None
 
     async def list_plan_rows(
         self,
@@ -436,7 +576,6 @@ class PostgresEnrichmentRunRepository:
             .values(status=RunStatus.CANCELLING.value)
         )
         dependents = await self._cancel_dependents(run_id) if run_id else 0
-        await self.session.commit()
         return affected_rows(waiting) + affected_rows(running) + dependents
 
     async def _cancel_dependents(self, run_id: str) -> int:
@@ -491,7 +630,6 @@ class PostgresEnrichmentRunRepository:
                 code_version={"approved": approved_on},
             )
         )
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def claim_next(
@@ -503,6 +641,7 @@ class PostgresEnrichmentRunRepository:
         ran_on: dict,
         is_strict_version: bool = False,
         max_hosts_per_step: int = 4,
+        is_gpu_shared: bool = False,
     ) -> EnrichmentRunTable | None:
         """Claim the next runnable step for this pool, else join a running per-file step that still has work.
 
@@ -516,15 +655,17 @@ class PostgresEnrichmentRunRepository:
             ran_on: This host's code version.
             is_strict_version: Refuse steps approved on another commit.
             max_hosts_per_step: Most hosts sharing one per-file step.
+            is_gpu_shared: The local LLM is on the pipeline's GPU, so steps needing one wait for the other.
         """
-        await self.close_interrupted_runs()
         await self.session.execute(text(_CLAIM_LOCK))
+        await self.close_interrupted_runs()
         params = {
             "pool": pool,
             "caps": json.dumps(caps),
             "strict": is_strict_version,
             "sha": ran_on.get("sha"),
             "dataset_wide": sorted(DATASET_WIDE_STEPS),
+            "gpu_shared": is_gpu_shared,
         }
         now = datetime.now(UTC)
         run_id = (await self.session.execute(text(_NEXT_QUEUED), params)).scalar()
@@ -536,14 +677,14 @@ class PostgresEnrichmentRunRepository:
             row.date_heartbeat = now
             row.error_message = None
             row.code_version = {**(row.code_version or {}), "ran": ran_on}
-            await self.session.commit()
+            await self.session.flush()
             return row
         host = worker.split(":", 1)[0]
         joined_id = (
             await self.session.execute(text(_JOINABLE), {**params, "host": host, "max_hosts": max_hosts_per_step})
         ).scalar()
         if joined_id is None:
-            await self.session.commit()
+            await self.session.flush()
             return None
         source = await self.session.get_one(EnrichmentRunTable, joined_id)
         row = EnrichmentRunTable(
@@ -567,7 +708,7 @@ class PostgresEnrichmentRunRepository:
             date_heartbeat=now,
         )
         self.session.add(row)
-        await self.session.commit()
+        await self.session.flush()
         return row
 
     async def set_process(self, run_id: str, process: dict) -> None:
@@ -575,7 +716,6 @@ class PostgresEnrichmentRunRepository:
         await self.session.execute(
             update(EnrichmentRunTable).where(EnrichmentRunTable.id == run_id).values(process=process)
         )
-        await self.session.commit()
 
     async def live_steps(self, *, host: str | None = None) -> list[EnrichmentRunTable]:
         """Plan steps queued or running, oldest first; `host` limits to steps running there."""
@@ -586,6 +726,11 @@ class PostgresEnrichmentRunRepository:
         if host:
             stmt = stmt.where(EnrichmentRunTable.process["host"].astext == host)
         return list((await self.session.execute(stmt.order_by(EnrichmentRunTable.date_created))).scalars())
+
+    async def is_processing(self) -> bool:
+        """Whether any step is running, on any dataset."""
+        live = select(EnrichmentRunTable.id).where(EnrichmentRunTable.status.in_(_LIVE))
+        return bool((await self.session.execute(select(live.exists()))).scalar())
 
     async def finish_step(
         self, run_id: str, *, exit_code: int, error_message: str | None, log_tail: str | None = None
@@ -599,7 +744,7 @@ class PostgresEnrichmentRunRepository:
             return
         if log_tail is not None:
             row.log_tail = log_tail
-            await self.session.commit()
+            await self.session.flush()
         if row.status not in _LIVE:
             return
         if row.status == RunStatus.CANCELLING.value:

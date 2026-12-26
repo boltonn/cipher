@@ -823,6 +823,7 @@ async def extract_signatures_workflow(
                 found = ground(candidate, reading, sender_name=sender.name, sender_address=sender.value)
                 if found is not None:
                     await emitter.emit(found, text_id=extracted.id, file_id=file_id, sender_address=sender.value)
+                    await session.commit()  # a signature's mentions and relations are kept together
 
             await enrichments.mark_completed_batch(
                 [item.enrichment.id for item in batch if item.resource["id"] not in failed_files]

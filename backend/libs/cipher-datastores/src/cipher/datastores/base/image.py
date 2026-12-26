@@ -1,17 +1,18 @@
-"""Image reads the API serves, independent of the backend that stores them.
+"""Image reads and writes the API uses, independent of the backend that stores them.
 
-An image is content keyed by sha256, shared by every file with those bytes. Writes and processing
-(upserts, tags, embedding batches for training) stay on the Postgres class. See
-docs/datastores.md.
+An image is content keyed by sha256, shared by every file with those bytes. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
 
-from cipher.schemas._base.common import UriResponse
+from cipher.schemas._base.common import ModelTagType, UriResponse
 from cipher.schemas.content.image import (
     BaseImageSearchParameters,
     Image,
+    ImageCreate,
     ImageSimilaritySearchRequest,
+    ImageTagResult,
+    ImageUpdate,
     PaginatedImageSimilarityResponse,
     PaginatedImagesResponse,
 )
@@ -65,3 +66,36 @@ class ImageRepository(ABC):
     @abstractmethod
     async def search_similar_images(self, request: ImageSimilaritySearchRequest) -> PaginatedImageSimilarityResponse:
         """Images by inner-product similarity to an embedding, with the same filters."""
+
+    @abstractmethod
+    async def delete_image(self, image_id: str) -> bool:
+        """Delete image content by ID (sha256) -- removes it for every file that shares it.
+
+        A restricted caller deletes it only when every dataset holding it is one they are a member of.
+        """
+
+    @abstractmethod
+    async def update_image(self, image_id: str, data: ImageUpdate, *, user_id: str) -> Image | None:
+        """Partially update image content -- applies to every file that shares it.
+
+        A `tags` list sets the positive labels as `user_id` (recording only what changed).
+        """
+
+    @abstractmethod
+    async def tag_images(
+        self, *, image_ids: list[str], tag: str, tag_type: ModelTagType | None, user_id: str
+    ) -> ImageTagResult:
+        """Label images with `tag` as `user_id`: positive or negative (the latest label wins), None clears it."""
+
+    @abstractmethod
+    async def annotate_images(
+        self, *, tag: str, positive: list[str], negative: list[str], cleared: list[str], user_id: str
+    ) -> ImageTagResult:
+        """Save one tag's labels for a batch of images as `user_id` in a single transaction."""
+
+    @abstractmethod
+    async def upsert_image(self, image: ImageCreate, file_id: str) -> Image:
+        """Upsert image content -- insert or update if this sha256 already exists.
+
+        `file_id` is only used to shape the response, not stored.
+        """

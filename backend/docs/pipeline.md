@@ -86,16 +86,31 @@ to switch prerequisites and dependents on and off together.
 ## 3. Estimates
 
 Every command is wrapped in `record_run` (`orchestration/run_recorder.py`), which writes an
-`enrichment_run` row: type, dataset, device, unit (`image`, `file`, `llm_file`, …), unit count,
+`enrichment_run` row: type, dataset, device, unit (`image`, `file`, `page`, `llm_file`, …), unit count,
 params, duration, status, progress. `device` must be what `run_device()` (`schemas/ingestion/estimation.py`)
 expects, or the estimator ignores the run: the `--device` value for embedding, face and plate detection,
 `cuda` for OCR (`cpu` with Indra), and `na` for every other step, LLM steps included. From those rows:
 
 ```
-estimate = fixed_overhead + eligible_units × median(seconds per unit)   (low/high from p25/p75)
+estimate = startup + remaining_units × median(seconds per unit)   (low/high from p25/p75)
 ```
 
-Rates are per `(enrichment_type, device)` and measured on this deployment from the first real run;
+- **Startup** is the median time from claiming a plan step until its work begins (loading models), kept apart
+  so a short run doesn't make every file look slow. Only steps run by a worker record it.
+- **Text size** replaces units for `TEXT_SIZED_STEPS` (embedding, selectors, NER, language) once some text is
+  extracted: they take as long as the text is, not as many files as hold it.
+- **OCR** is timed by the page: the scanned pages text extraction recorded (`image_pages`), plus one per image. It has
+  no time until text extraction has read every PDF.
+- **Ranges:** where it isn't known yet how much needs work (images that may hold text or an ID, text OCR will add),
+  the low end counts only what is sure to, the high end all of it. Nothing assumes a typical share.
+- **This computer's** runs are used when it has any (`enrichment_run.computer`, its hardware); otherwise other
+  computers' runs, and the estimate says so.
+
+`cipher check-computer` gives a new computer its first rates: it runs the steps over the sample files
+(`SAMPLE_FILES_DIR`, the same on every computer; written on first use, and any files may be added) as a plan, then
+deletes the dataset and keeps the timings. Steps whose model isn't set up are left out.
+
+Rates are per `(enrichment_type, device)` and measured from the first run;
 **nothing is guessed**. An analytic with no history says "no run history yet", and totals say
 "+ N not yet timed". Estimates cover only the remaining share. Pure functions in
 `cipher/schemas/ingestion/estimation.py`.
@@ -123,8 +138,14 @@ again, Stop). Each step is an `enrichment_run` row with `status = queued`, a `pl
 **Pools and services.** A *pool* is the kind of host a step needs: `cpu` or `gpu`. The LLM is not a pool
 but a **service**: an OpenAI-compatible endpoint that CPU steps call over HTTP, capped per service
 (default one step at a time). `step_requirements` derives pool and services from the step's parameters
-(`--extractor gliner` → gpu, `--extractor llm` → cpu + llm). `ocr --engine jina` is a gpu step that
-starts its own model; `--engine indra` is cpu.
+(`--extractor gliner` → gpu, `--extractor llm` → cpu + llm). `ocr` is cpu.
+
+**One GPU for everything** (`LLM_SHARES_GPU=true`, for the workers and the API; off by default). The local LLM
+fills most of a GPU, so on a machine with only one, a gpu step and a step calling the LLM never overlap
+(`claim_next`), and each step starts or stops pyvllm's `llm` first (`shared_gpu.make_room`). LLM steps wait while a
+gpu step is ready, so the LLM loads once rather than once per switch. Chat gets an on/off
+switch: the assistant is off while any step runs, and an admin turns it on afterwards. Point translation at the
+same model (`PACK_LLMS__TRANSLATE__*`, see [`assets/bootable/cipher.env`](../../assets/bootable/cipher.env)).
 
 **The worker** (`cipher worker --pool cpu|gpu`, `orchestration/worker.py`):
 
@@ -149,6 +170,13 @@ the UI warns when that differs from the one it was queued on (`--strict-version`
 it runs it (`ensure_stage_env`): the first `detect-faces` installs `face`, the first `embed-text`
 installs `clir`. `CIPHER_STAGE_ENV_ISOLATED=1` uses a throwaway env per call; `CIPHER_AUTO_ENV=0` uses
 whatever env is active.
+
+### Guided start
+
+With `DRIVES_DIR` set, admins get a **Process files** page (`/start`): run the system check, pick a folder, choose
+analytics, go. Picking a folder also unpacks its archives and extracts its text (`FINDING_STEPS`), so the times shown next are
+counted from the real files. It is off by default, and can browse nothing outside that folder. It creates an ordinary dataset and
+run plans, so the dataset's processing page shows and controls the same steps.
 
 ## 5. Files: local or S3
 

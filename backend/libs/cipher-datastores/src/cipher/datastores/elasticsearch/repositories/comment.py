@@ -15,7 +15,8 @@ from cipher.datastores.elasticsearch.read_model import (
     search_page,
 )
 from cipher.datastores.elasticsearch.sync import Projection
-from cipher.schemas.interaction.comment import Comment, CommentableType, CommentPublic
+from cipher.datastores.registry import planned
+from cipher.schemas.interaction.comment import Comment, CommentableType, CommentCreate, CommentPublic, CommentUpdate
 from elasticsearch import AsyncElasticsearch
 
 _ROWS = """
@@ -94,3 +95,23 @@ class ElasticsearchCommentRepository(CommentRepository):
     async def get_comment_by_id(self, comment_id: str) -> Comment | None:
         source = await get_source(self.client, self.index, comment_id)
         return from_source(source, Comment) if source else None
+
+    @override
+    @planned
+    async def add_comment(self, comment: CommentCreate) -> Comment:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_comment(self, comment_id: str, data: CommentUpdate) -> Comment | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_comment(self, comment_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_by_commentable(self, commentable_type: CommentableType, commentable_id: str) -> int:
+        raise NotImplementedError

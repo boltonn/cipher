@@ -70,7 +70,7 @@ class PostgresFaceRepository(FaceRepository):
         datasets = await self._image_datasets([face.image_id])
         face_table = FaceTable(**face.model_dump(), dataset_ids=datasets.get(face.image_id, []))
         self.session.add(face_table)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(face_table)
         return Face.model_validate(face_table)
 
@@ -80,7 +80,7 @@ class PostgresFaceRepository(FaceRepository):
             return
         datasets = await self._image_datasets(list({f.image_id for f in faces}))
         self.session.add_all([FaceTable(**f.model_dump(), dataset_ids=datasets.get(f.image_id, [])) for f in faces])
-        await self.session.commit()
+        await self.session.flush()
 
     async def get_face_by_id(self, face_id: str) -> Face | None:
         """Retrieve a face by ID."""
@@ -202,12 +202,7 @@ class PostgresFaceRepository(FaceRepository):
         )
         result = await self.session.execute(stmt)
         face_table = result.scalar_one_or_none()
-        # Validate to the Pydantic model before commit() expires face_table's
-        # attributes -- reading them afterward would trigger a lazy load,
-        # which fails outside an awaited context (MissingGreenlet).
-        face = Face.model_validate(face_table) if face_table else None
-        await self.session.commit()
-        return face
+        return Face.model_validate(face_table) if face_table else None
 
     async def image_ids_for_person(self, person_id: str) -> list[str]:
         """Distinct source-image ids of every face assigned to a person."""
@@ -290,7 +285,6 @@ class PostgresFaceRepository(FaceRepository):
         result = await self.session.execute(stmt)
         face_table = result.scalar_one_or_none()
         face = Face.model_validate(face_table) if face_table else None
-        await self.session.commit()
         return face
 
     # --- Rejection ("not a face") -------------------------------------------
@@ -329,7 +323,6 @@ class PostgresFaceRepository(FaceRepository):
             )
         )
         await self._reject_pending_matches(face_ids, reviewed_by)
-        await self.session.commit()
         return affected_rows(result)
 
     async def unreject_faces(self, face_ids: list[str], *, min_similarity: float = DEFAULT_FACE_SIMILARITY) -> int:
@@ -339,7 +332,6 @@ class PostgresFaceRepository(FaceRepository):
             .where(FaceTable.id.in_(face_ids), FaceTable.date_rejected.is_not(None))
             .values(date_rejected=None, rejection_method=None, rejection_confidence=None)
         )
-        await self.session.commit()
         return affected_rows(result) + await self.release_unsupported_auto_rejections(min_similarity=min_similarity)
 
     @staticmethod
@@ -361,7 +353,6 @@ class PostgresFaceRepository(FaceRepository):
             .where(FaceTable.rejection_method == FaceAssignmentMethod.AUTOMATIC, ~supported)
             .values(date_rejected=None, rejection_method=None, rejection_confidence=None)
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def auto_reject_similar(
@@ -446,13 +437,11 @@ class PostgresFaceRepository(FaceRepository):
         )
         rejected_ids = [face_id for face_id, _ in hits]
         await self._reject_pending_matches(rejected_ids, reviewed_by=None)
-        await self.session.commit()
         return rejected_ids
 
     async def delete_face(self, face_id: str) -> bool:
         """Delete a face by ID."""
         result = await self.session.execute(delete(FaceTable).where(FaceTable.id == face_id))
-        await self.session.commit()
         return affected_rows(result) > 0
 
     @staticmethod
@@ -1022,7 +1011,6 @@ class PostgresFaceRepository(FaceRepository):
                 .values(person_id=person_id, assignment_method=method, assignment_confidence=confidence)
             )
             total += affected_rows(result)
-        await self.session.commit()
         return total
 
     async def set_primary_representative(self, face_id: str) -> None:
@@ -1034,4 +1022,3 @@ class PostgresFaceRepository(FaceRepository):
         await self.session.execute(
             update(FaceTable).where(FaceTable.id == face_id).values(is_representative=True, is_primary=True)
         )
-        await self.session.commit()

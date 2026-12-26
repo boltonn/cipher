@@ -5,6 +5,8 @@ A trigger on `mention` marks touched names stale (`tables/changes.py`);
 `date_mentions_changed`: a name marked after the recount started stays stale.
 """
 
+from collections.abc import Awaitable, Callable
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from tqdm import tqdm
@@ -79,8 +81,14 @@ async def stale_name_count(session: AsyncSession, *, dataset_ids: list[str]) -> 
     ).scalar_one()
 
 
-async def refresh_name_groups(session: AsyncSession, *, dataset_ids: list[str], batch_size: int = 2000) -> int:
-    """Recount every stale name in these datasets, committing per batch. Returns how many were recounted."""
+async def refresh_name_groups(
+    session: AsyncSession,
+    *,
+    dataset_ids: list[str],
+    batch_size: int = 2000,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
+) -> int:
+    """Recount every stale name in these datasets, `checkpoint` after each batch. Returns how many."""
     done = 0
     bar = tqdm(total=await stale_name_count(session, dataset_ids=dataset_ids), desc="Recounting names", unit=" name")
     while True:
@@ -102,7 +110,8 @@ async def refresh_name_groups(session: AsyncSession, *, dataset_ids: list[str], 
                 "hideable": list(HIDEABLE_SOURCE_TAGS),
             },
         )
-        await session.commit()
+        if checkpoint is not None:
+            await checkpoint()
         done += len(keys)
         bar.update(len(keys))
         if len(keys) < batch_size:

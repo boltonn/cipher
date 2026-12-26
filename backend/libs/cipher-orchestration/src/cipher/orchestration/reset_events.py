@@ -24,9 +24,11 @@ if TYPE_CHECKING:
 async def reset_events(session: "AsyncSession", dataset_id: str) -> dict[str, int]:
     """Delete a dataset's extraction-built events. Returns per-table counts."""
     events = await PostgresEventRepository(session=session).delete_extracted_by_dataset_id(dataset_id)
+    await session.commit()
     enrichments = await PostgresEnrichmentRepository(session=session).delete_by_type(
         dataset_id, EnrichmentType.EVENT_EXTRACTION
     )
+    await session.commit()
     counts = {"events": events, "enrichments_cleared": enrichments}
     logger.success(f"Reset event layer for dataset {dataset_id}: {counts}")
     return counts

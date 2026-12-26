@@ -49,13 +49,14 @@ Download (the same URLs each library fetches from; all checked 2026-12-06):
 - `cct_s_v2_global_plate_config.yaml`:
   https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_s_v2_global_plate_config.yaml
 
-`PYALPR__*` environment variables (local files only, no downloads):
+The models are in `PLATE_MODEL_DIR` (default `$MODEL_DIR/plates`, filled by `cipher download-models --only plates`).
+`PYALPR__*` environment variables set the rest:
 
 | Setting | Default |
 |---|---|
-| `VEHICLE_MODEL` | `~/models/blackbox/detect/yolo26s.pt` |
-| `PLATE_DETECTOR` | `~/models/blackbox/plate/yolo-v9-t-384-license-plates-end2end.onnx` |
-| `PLATE_OCR`, `PLATE_OCR_CONFIG` | `~/models/blackbox/plate/cct_s_v2_global.onnx` + `_plate_config.yaml` |
+| `VEHICLE_MODEL` | `yolo26s.pt` |
+| `PLATE_DETECTOR` | `yolo-v9-t-384-license-plates-end2end.onnx` |
+| `PLATE_OCR`, `PLATE_OCR_CONFIG` | `cct_s_v2_global.onnx` + `_plate_config.yaml` |
 | `DEVICE` | `cpu`; a CUDA index such as `0` for GPU |
 | `VEHICLE_CONFIDENCE`, `PLATE_CONFIDENCE` | 0.35, 0.4 |
 | `MIN_PLATE_WIDTH`, `MIN_ASPECT`, `MAX_ASPECT`, `LOWER_FRACTION` | 16, 1.3, 6.5, 0.35 |

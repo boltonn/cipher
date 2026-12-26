@@ -6,22 +6,25 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Install (CPU-only)
-make install-cpu
+uv sync --group dev --extra analytics-cpu --extra api
 
 # Install (CUDA/GPU)
-make install-cuda
+uv sync --group dev --extra all-cuda --extra api
 
 # Run backend API (http://localhost:8000)
-make start
+uv run --no-sync cipher-serve
+
+# Download every model into MODEL_DIR
+uv run --no-sync cipher download-models
 
 # Run tests
-make test
+uv run --no-sync pytest
 
 # Format and lint
-make style
+uvx ruff check --select I --fix && uvx ruff format
 
 # Run image embedding service
-make start-setfitcv
+uv run --package setfitcv --extra fastapi setfitcv-api
 ```
 
 Run a single test file: `uvx pytest api/tests/test_chat.py`
@@ -44,8 +47,8 @@ analytics/     # ML analytics services (each independently deployable)
   pykreuzberg/ # Rust-based text extraction & OCR
   pyparse/     # Email/document parsing (.eml, .msg, VCF, DOCX, PDF, etc.)
   setfitcv/    # Image embedding via CLIP
-  pyocr/       # Page OCR: jina-ocr-v1 (GPU, via pyvllm's server) or Indra OCR (CPU, in-process)
-  pyvllm/      # Local models on one vLLM install (LLM: Gemma 4 E4B; OCR: jina-ocr-v1)
+  pyocr/       # Page OCR: Indra OCR (CPU, in-process)
+  pyvllm/      # Local models on one vLLM install (LLM and translation: Gemma 4 E4B)
 api/           # FastAPI REST API (entry: cipher-serve)
 scripts/       # dev scripts; benchmarks/ = evals and timing runs (analytic-specific scripts live in analytics/<name>/scripts)
 libs/

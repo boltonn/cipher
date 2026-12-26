@@ -66,9 +66,11 @@ async def graph_analytics_workflow(
     stages.update()
     stages.set_postfix_str("saving metrics")
     written = await repository.replace_metrics(key=key, metrics=metrics)
+    await session.commit()
     if run_id:
         summary = await repository.community_summary(key)
         await PostgresEnrichmentRunRepository(session=session).set_progress(run_id, {"overview": summary})
+        await session.commit()
     stages.update()
     stages.set_postfix_str("address owner suggestions")
     owners = await suggest_selector_owners(session, dataset_id=key.dataset_id)

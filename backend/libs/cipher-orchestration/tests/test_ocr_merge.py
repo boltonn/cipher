@@ -1,14 +1,12 @@
 from datetime import UTC, datetime
 
-from pyocr.schemas import OcrPage, OcrRegion, OcrResponse
+from pyocr.schemas import OcrPage, OcrResponse
 
 from cipher.orchestration.ocr import build_ocr_extracted_text
-from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.content.document import DocumentMetadata, ExtractedTableInfo
 from cipher.schemas.content.extraction import ExtractedText, TextExtractor
 
 FILE = {"id": "f1", "filename": "mixed.pdf"}
-BOX = BoundingBox(xmin=0.1, ymin=0.1, xmax=0.5, ymax=0.4)
 
 
 def _existing() -> ExtractedText:
@@ -33,14 +31,13 @@ def _existing() -> ExtractedText:
 
 def test_ocr_pages_merge_over_native_text_with_page_spans():
     response = OcrResponse(
-        model="jinaai/jina-ocr-v1",
+        model="indra-ocr",
         page_count=3,
         pages=[
             OcrPage(
                 page_number=1,
                 markdown="# Scanned one",
                 tables=[ExtractedTableInfo(cells=[["new"]], markdown="| new |", page_number=1)],
-                regions=[OcrRegion(text="A chart", bounding_box=BOX)],
             ),
             OcrPage(page_number=2, markdown=""),
         ],
@@ -55,10 +52,8 @@ def test_ocr_pages_merge_over_native_text_with_page_spans():
     ]
     metadata = merged.metadata
     assert metadata.title == "Kept title"
-    assert metadata.ocr_pages == [1, 2] and metadata.ocr_model == "jinaai/jina-ocr-v1"
+    assert metadata.ocr_pages == [1, 2] and metadata.ocr_model == "indra-ocr"
     assert sorted(t.cells[0][0] for t in metadata.tables) == ["keep", "new"]
-    (figure,) = metadata.document_structure
-    assert (figure.node_type, figure.page, figure.text, figure.bounding_box) == ("figure", 1, "A chart", BOX)
 
 
 def test_image_without_text_writes_nothing():

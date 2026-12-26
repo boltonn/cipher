@@ -5,13 +5,14 @@ from pydantic_settings import SettingsConfigDict
 
 from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.settings import BaseServiceSettings
+from cipher.utils.models import ModelFile, required_model_path
 
 
 class Settings(BaseServiceSettings):
     """CLIR service settings model."""
 
     model_dir: Path = Field(
-        ...,
+        default_factory=lambda: required_model_path(ModelFile.TEXT_EMBEDDING),
         description="Path to HuggingFace text embedding model directory",
         alias="TEXT_EMBEDDING_MODEL_DIR",
     )

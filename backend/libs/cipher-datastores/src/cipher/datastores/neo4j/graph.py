@@ -11,12 +11,24 @@ Postgres adapter edge for edge.
 
 import json
 from datetime import datetime
+from typing import override
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.graph import _DEFAULT_MIN_VERIFIED_PHOTOS
 from cipher.datastores.postgres.repositories.graph import PostgresGraphRepository
 from cipher.datastores.postgres.scope import current_scope
-from cipher.schemas.graph.entity_relationship import EntityRelationship, TraversalDirection
+from cipher.datastores.registry import planned
+from cipher.schemas.graph.entity_relationship import (
+    EntityRelationship,
+    EntityRelationshipCreate,
+    PaginatedRelationshipEvidence,
+    PaginatedRelationshipRows,
+    RelationshipEvidenceParameters,
+    RelationshipTableSearch,
+    RelationshipUpdate,
+    TraversalDirection,
+)
 from cipher.schemas.graph.ontology import RelationshipSource, RelationshipType
 
 _MATCH = {
@@ -99,3 +111,58 @@ class Neo4jGraphRepository(PostgresGraphRepository):
             database_=self.database,
         )
         return [edge_from_record(record) for record in records]
+
+    @override
+    @planned
+    async def upsert_relationship(
+        self, relationship: EntityRelationshipCreate, *, reviewed_by: str | None = None
+    ) -> EntityRelationship:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_relationship(
+        self, *, src_entity_id: str, dst_entity_id: str, relationship_type: RelationshipType
+    ) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def search_relationship_rows(self, request: RelationshipTableSearch) -> PaginatedRelationshipRows:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def relationship_evidence(self, request: RelationshipEvidenceParameters) -> PaginatedRelationshipEvidence:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_relationship(
+        self, relationship_id: str, update: RelationshipUpdate, *, reviewed_by: str | None
+    ) -> EntityRelationship:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_relationship_by_id(self, relationship_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def link_header_selectors(self, dataset_id: str, *, entity_ids: list[str] | None = None) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def recompute_face_cooccurrence_for_faces(
+        self, face_ids: list[str], min_verified_photos: int = _DEFAULT_MIN_VERIFIED_PHOTOS
+    ) -> dict[str, int]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def recompute_face_cooccurrence_for_images(
+        self, image_ids: list[str], min_verified_photos: int = _DEFAULT_MIN_VERIFIED_PHOTOS
+    ) -> dict[str, int]:
+        raise NotImplementedError

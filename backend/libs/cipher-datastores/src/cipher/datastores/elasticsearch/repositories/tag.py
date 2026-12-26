@@ -20,8 +20,19 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas.interaction.tag import Tag, TagPublic, TagSourceType, TagStats, TagTargetType
+from cipher.schemas.interaction.tag import (
+    Tag,
+    TagDefinition,
+    TagDefinitionCreate,
+    TagDefinitionUpdate,
+    TagPublic,
+    TagSourceType,
+    TagStats,
+    TagStepStatus,
+    TagTargetType,
+)
 from elasticsearch import AsyncElasticsearch
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -201,3 +212,25 @@ class ElasticsearchTagRepository(TagRepository):
             after = page.get("after_key")
             if not page["buckets"] or after is None:
                 return counts
+
+    @override
+    @planned
+    async def step_status(
+        self, *, target_type: TagTargetType, target_id: str, dataset_ids: list[str] | None = None
+    ) -> list[TagStepStatus]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def definitions(self, *, target_type: TagTargetType) -> list[TagDefinition]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def define(self, definition: TagDefinitionCreate, *, user_id: str) -> TagDefinition:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_definition(self, change: TagDefinitionUpdate) -> None:
+        raise NotImplementedError

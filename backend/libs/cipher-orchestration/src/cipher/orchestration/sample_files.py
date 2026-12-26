@@ -1,0 +1,280 @@
+"""The sample files a computer is timed on (`cipher check-computer`): made up, and the same every time.
+
+The folder can hold any files: replace or add to them, and later checks time those instead.
+"""
+
+import csv
+import random
+import zipfile
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from email.utils import format_datetime
+from io import BytesIO
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
+
+EMAILS = 120
+DOCUMENTS = 24
+SCANS = 8
+PHOTOS = 60
+SCREENSHOTS = 12
+TABLES = 6
+CONTACTS = 12
+ARCHIVES = 2
+
+_SYLLABLES = ("bra", "del", "fen", "gor", "hul", "jas", "kip", "lom", "mur", "nev", "pol", "quin", "rost", "tav", "wex")
+_WORDS: list[str] = [
+    "account",
+    "agreement",
+    "analysis",
+    "approval",
+    "arrival",
+    "balance",
+    "budget",
+    "building",
+    "carrier",
+    "change",
+    "client",
+    "company",
+    "confirm",
+    "contract",
+    "copy",
+    "cost",
+    "customer",
+    "date",
+    "delay",
+    "delivery",
+    "department",
+    "design",
+    "discount",
+    "document",
+    "draft",
+    "engine",
+    "equipment",
+    "estimate",
+    "export",
+    "factory",
+    "final",
+    "freight",
+    "goods",
+    "group",
+    "import",
+    "increase",
+    "information",
+    "inspection",
+    "invoice",
+    "issue",
+    "item",
+    "letter",
+    "list",
+    "machine",
+    "maintenance",
+    "manager",
+    "market",
+    "material",
+    "meeting",
+    "message",
+    "network",
+    "number",
+    "office",
+    "order",
+    "package",
+    "payment",
+    "permit",
+    "plan",
+    "port",
+    "price",
+    "process",
+    "product",
+    "project",
+    "proposal",
+    "purchase",
+    "quality",
+    "quarter",
+    "question",
+    "rate",
+    "receipt",
+    "record",
+    "region",
+    "repair",
+    "report",
+    "request",
+    "review",
+    "route",
+    "sample",
+    "schedule",
+    "section",
+    "service",
+    "shipment",
+    "site",
+    "staff",
+    "stock",
+    "storage",
+    "supplier",
+    "supply",
+    "system",
+    "team",
+    "technical",
+    "test",
+    "ticket",
+    "total",
+    "trade",
+    "transport",
+    "travel",
+    "update",
+    "vehicle",
+    "visit",
+    "warehouse",
+    "week",
+    "work",
+]  # noqa: SIM905
+_FOREIGN = (
+    "Por favor confirme la entrega del pedido {number} antes del viernes, porque el almacén cierra temprano.",
+    "Просим подтвердить получение груза {number} и сообщить дату следующей поставки на склад.",
+    "Merci de vérifier la facture {number} et de nous envoyer le contrat signé avant la fin du mois.",
+)
+
+
+@dataclass(frozen=True)
+class _Writer:
+    """Writes made-up text."""
+
+    random: random.Random
+
+    def name(self) -> str:
+        first, last = ("".join(self.random.choices(_SYLLABLES, k=2)).capitalize() for _ in range(2))
+        return f"{first} {last}"
+
+    def address(self, name: str) -> str:
+        return f"{name.lower().replace(' ', '.')}@example.com"
+
+    def phone(self) -> str:
+        return f"+1 {self.random.randint(201, 989)}-555-01{self.random.randint(0, 99):02d}"
+
+    def sentence(self) -> str:
+        words: list[str] = self.random.choices(_WORDS, k=self.random.randint(7, 16))
+        ending = self.random.random()
+        if ending < 0.12:
+            words += ["for", self.name()]
+        elif ending < 0.18:
+            words += ["call", self.phone()]
+        return f"{' '.join(words).capitalize()}."
+
+    def paragraph(self) -> str:
+        return " ".join(self.sentence() for _ in range(self.random.randint(3, 7)))
+
+    def text(self, paragraphs: int) -> str:
+        return "\n\n".join(self.paragraph() for _ in range(paragraphs))
+
+    def foreign_text(self) -> str:
+        lines = [line.format(number=self.random.randint(10_000, 99_999)) for line in _FOREIGN]
+        return "\n\n".join(lines)
+
+
+def _email(writer: _Writer, *, index: int) -> bytes:
+    sender, recipient = writer.name(), writer.name()
+    message = EmailMessage()
+    message["From"] = f"{sender} <{writer.address(sender)}>"
+    message["To"] = f"{recipient} <{writer.address(recipient)}>"
+    message["Subject"] = writer.sentence().rstrip(".")
+    message["Date"] = format_datetime(datetime(2024, 1, 1, 9, tzinfo=UTC) + timedelta(hours=7 * index))
+    message["Message-ID"] = f"<{writer.random.getrandbits(64):x}@example.com>"
+    body = writer.text(writer.random.randint(1, 6))
+    if index % 8 == 0:
+        body += f"\n\n{writer.foreign_text()}"
+    message.set_content(f"{body}\n\nRegards,\n{sender}\n{writer.phone()}\n{writer.address(sender)}\n")
+    return message.as_bytes()
+
+
+def _document(writer: _Writer) -> bytes:
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate
+
+    buffer = BytesIO()
+    style = getSampleStyleSheet()["BodyText"]
+    paragraphs = writer.text(writer.random.randint(15, 45)).split("\n\n")
+    SimpleDocTemplate(buffer).build([Paragraph(paragraph, style) for paragraph in paragraphs])
+    return buffer.getvalue()
+
+
+def _page(writer: _Writer, *, width: int, height: int) -> "Image":
+    """A picture of a page of text."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    page = Image.new("RGB", (width, height), "white")
+    pen, font = ImageDraw.Draw(page), ImageFont.load_default(size=height // 60)
+    for line in range((height - 160) // (height // 40)):
+        words = " ".join(writer.random.choices(_WORDS, k=9))
+        pen.text((80, 80 + line * (height // 40)), words, fill="black", font=font)
+    return page
+
+
+def _scan(writer: _Writer) -> bytes:
+    buffer = BytesIO()
+    first, *rest = [_page(writer, width=1654, height=2339) for _ in range(3)]
+    first.save(buffer, format="PDF", save_all=True, append_images=rest, resolution=200)
+    return buffer.getvalue()
+
+
+def _photo(writer: _Writer) -> bytes:
+    """Soft random shapes at a phone photo's size."""
+    from PIL import Image
+
+    pixels = np.random.default_rng(writer.random.getrandbits(32)).integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    buffer = BytesIO()
+    Image.fromarray(pixels).resize((2048, 1536), Image.Resampling.BICUBIC).save(buffer, format="JPEG", quality=88)
+    return buffer.getvalue()
+
+
+def _screenshot(writer: _Writer) -> bytes:
+    buffer = BytesIO()
+    _page(writer, width=1280, height=800).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _contact(writer: _Writer) -> bytes:
+    name = writer.name()
+    first, last = name.split()
+    lines = ["BEGIN:VCARD", "VERSION:3.0", f"N:{last};{first};;;", f"FN:{name}", f"TEL:{writer.phone()}"]
+    return "\r\n".join([*lines, f"EMAIL:{writer.address(name)}", "END:VCARD", ""]).encode()
+
+
+def _write_table(writer: _Writer, path: Path) -> None:
+    with path.open("w", newline="") as handle:
+        rows = csv.writer(handle)
+        rows.writerow(["name", "email", "phone", "item", "amount"])
+        for _ in range(400):
+            name = writer.name()
+            item = writer.random.choice(_WORDS)
+            rows.writerow([name, writer.address(name), writer.phone(), item, writer.random.randint(10, 9_999)])
+
+
+def write_sample_files(folder: Path) -> int:
+    """Fill `folder` with the sample files; returns how many."""
+    writer = _Writer(random=random.Random(0))
+    folder.mkdir(parents=True, exist_ok=True)
+    for index in range(EMAILS):
+        (folder / f"email-{index:03d}.eml").write_bytes(_email(writer, index=index))
+    for index in range(DOCUMENTS):
+        (folder / f"document-{index:02d}.pdf").write_bytes(_document(writer))
+    for index in range(SCANS):
+        (folder / f"scan-{index:02d}.pdf").write_bytes(_scan(writer))
+    for index in range(PHOTOS):
+        (folder / f"photo-{index:02d}.jpg").write_bytes(_photo(writer))
+    for index in range(SCREENSHOTS):
+        (folder / f"screenshot-{index:02d}.png").write_bytes(_screenshot(writer))
+    for index in range(CONTACTS):
+        (folder / f"contact-{index:02d}.vcf").write_bytes(_contact(writer))
+    for index in range(TABLES):
+        _write_table(writer, folder / f"table-{index}.csv")
+    for index in range(ARCHIVES):
+        with zipfile.ZipFile(folder / f"archive-{index}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+            for member in range(10):
+                archive.writestr(f"message-{member}.eml", _email(writer, index=member))
+    return EMAILS + DOCUMENTS + SCANS + PHOTOS + SCREENSHOTS + CONTACTS + TABLES + ARCHIVES

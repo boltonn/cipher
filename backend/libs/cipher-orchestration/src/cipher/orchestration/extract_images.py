@@ -169,6 +169,7 @@ async def extract_images(
                         partial(_child_files, images, document=document, store=store)
                     )
                     await files.bulk_upsert_files(children)
+                    await session.commit()
                 except MissingToolError as error:
                     failed[item.enrichment.id] = f"{MISSING_TOOL}{error}"
                     counts["missing_tool"] += 1

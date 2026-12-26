@@ -52,7 +52,7 @@ doesn't embed it: `extract-text --filetype markdown` alone leaves markdown out o
 |---|---|---|
 | `extract-text` | Unpacks archives, then text and structure from each eligible file (emails and unpacking loop until nothing new turns up, then documents); records image-based pages for `ocr`. | `--filetype-group`, `--no-archives`, `--no-inline-images` (don't save images email bodies show), `--ocr-backend easyocr` (no GPU), `--chunker`, `--chunk-size` |
 | `extract-images` | **Embedded images**: the images inside PDF, Office (also `.doc` / `.ppt` / `.xls`) and OpenDocument files become files found in them (`parent_id` = the document, `path` = `<document path>/<part, page-N or stream>/<name>`, bytes in the output store), so the image steps read them. EMF / WMF become PNG (a vector-only one needs LibreOffice `soffice`: missing = the document fails naming it). Full-page scans, tiny, one-colour and 1-bit images are left out; a copy of a document already read is skipped. Run after `extract-text`, before `embed-images`; a re-run adds only what is new. | `--output-uri` |
-| `ocr` | Read image-based PDF pages and text-bearing images: `--engine indra` (default) uses Indra OCR in-process on CPU and keeps where each text block sits; `--engine jina` uses pyvllm's `ocr` model on a GPU (it starts and stops the model), text only. Images pass a CLIP "has text" gate first; an analyst's `has_text` label overrides it (labelled has text: read; not has text: never read). | `--engine`, `--workers` (indra), `--all-images`, `--clip-threshold`, `--force`, `--concurrency` |
+| `ocr` | Read image-based PDF pages and text-bearing images: Indra OCR, in-process on CPU; keeps where each text block sits. Images pass a CLIP "has text" gate first; an analyst's `has_text` label overrides it (labelled has text: read; not has text: never read). | `--workers`, `--all-images`, `--clip-threshold`, `--force`, `--concurrency` |
 | `embed-text` | Chunk and embed extracted text into the search store. A load adding 20%+ of the chunk table rebuilds the search indexes once at the end; a smaller one inserts into them. Finishes by anchoring mentions to their chunks (`mention.chunk_id`). Defaults to `--device cpu`. | `--chunk-size`, `--chunk-overlap`, `--max-pages`, `--skip-email-state`, `--device` |
 | `summarize` | Short AI summary per file (documents, emails, tables, code, and images read by the model itself; only the summary is stored). Opt-in: one LLM call per file. | `--filetype-group`, `--limit`, `--language` |
 | `detect-language` | Language of every chunk (`chunk.language`, fastText lid.176 on CPU; `--detector lingua` for lingua): the search language filter and what `translate` sends. Run after `embed-text`. | `--filetype-group`, `--redetect`, `--detector` |
@@ -156,8 +156,10 @@ keep running, and skips a repository served by Elasticsearch. `--dry-run` lists 
 | Command | What it does |
 |---|---|
 | `stats` | File inventory and enrichment status for a dataset. |
-| `estimate` | Remaining wall time per enrichment, from measured rates on this machine. |
+| `estimate` | Remaining wall time per enrichment, from measured rates (this computer's, else other computers'). |
 | `rates` | Measured throughput (median seconds per unit) and recent runs. |
+| `download-models` | Fetch every model into `MODEL_DIR` at once; re-run to resume. `--only <model>` (repeatable), `--model-dir` |
+| `check-computer` | Time every step on the sample files, so a new computer has estimates before its first dataset. Needs workers running. `--folder`, `--with-llm/--no-with-llm` |
 | `sync-search` | Bring the Elasticsearch read-model indices up to date with Postgres (rows changed since the last sync). Deleted rows are found by count (reconciled automatically) and deleted child rows by triggers that mark their parent changed. `--index`, `--dataset-id`, `--rebuild`, `--reconcile/--no-reconcile` |
 | `datastores` | Which backend implements each repository the API reads (implemented / planned / unsupported), the one configured by `DATASTORE__*`, and methods not built yet. |
 | `prune-search-history` | Delete unsaved search records not run recently (saved searches kept). `--days` |

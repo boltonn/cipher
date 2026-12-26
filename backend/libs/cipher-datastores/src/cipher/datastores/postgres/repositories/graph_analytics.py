@@ -8,6 +8,7 @@ from sqlalchemy import and_, delete, func, insert, literal, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.graph_analytics import GraphAnalyticsRepository
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_graph_metric import EntityGraphMetricTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
@@ -106,7 +107,7 @@ _COPIED_TOGETHER_SQL = text(
 )
 
 
-class PostgresGraphAnalyticsRepository:
+class PostgresGraphAnalyticsRepository(GraphAnalyticsRepository):
     """Reads projections for `pygraph` and files its results per `GraphMetricsKey`."""
 
     def __init__(self, session: AsyncSession):
@@ -217,7 +218,6 @@ class PostgresGraphAnalyticsRepository:
                     for entity_id, m in items[start : start + _WRITE_CHUNK]
                 ],
             )
-        await self.session.commit()
         return len(items)
 
     async def _nodes(  # noqa: ANN002

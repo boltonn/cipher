@@ -196,7 +196,6 @@ async def test_applied_tags_are_registered_and_can_be_described_later(session):
         tag=by_person,
         label=ModelTagType.POSITIVE,
         source=TagSource.user(user_id),
-        commit=False,
     )
     await tags.score(target_type=TagTargetType.CONTENT, tag=by_model, scores={sha256: 0.9}, model="test-model")
     rows = dict(

@@ -7,18 +7,20 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.group import GroupRepository
 from cipher.datastores.postgres.repositories.entity_name_key import refresh_entity_name_keys
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.entity_relationship import EntityRelationshipTable
 from cipher.datastores.postgres.tables.group import GroupTable
 from cipher.datastores.postgres.tables.selector import SelectorTable
 from cipher.datastores.postgres.utils import normalize_name
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError
 from cipher.schemas.graph.entity import Entity
 from cipher.schemas.graph.group import GroupCreate, GroupKind, check_member
 from cipher.schemas.graph.ontology import EntitySource, EntityType, RelationshipSource, RelationshipType
 
 
-class PostgresGroupRepository:
+class PostgresGroupRepository(GroupRepository):
     """Creates groups people save from the graph; mailing lists come from `extract-relationships`."""
 
     def __init__(self, session: AsyncSession):
@@ -61,7 +63,7 @@ class PostgresGroupRepository:
             The entity and how many members were added.
 
         Raises:
-            sqlalchemy.exc.IntegrityError: a group of this kind with this key already exists.
+            EntityAlreadyExistsError: a group of this kind with this key already exists.
         """
         row = EntityTable(
             dataset_ids=[request.dataset_id],
@@ -77,8 +79,9 @@ class PostgresGroupRepository:
         await refresh_entity_name_keys(
             self.session, entity_id=row.id, entity_type=EntityType.GROUP, display_name=row.display_name, aliases=[]
         )
-        self.session.add(
-            GroupTable(
+        created = await self.session.scalar(
+            pg_insert(GroupTable)
+            .values(
                 entity_id=row.id,
                 dataset_ids=[request.dataset_id],
                 kind=request.kind,
@@ -86,8 +89,11 @@ class PostgresGroupRepository:
                 platform=platform,
                 description=request.description,
             )
+            .on_conflict_do_nothing()
+            .returning(GroupTable.entity_id)
         )
-        await self.session.flush()
+        if created is None:
+            raise EntityAlreadyExistsError("Group", "key", key or request.name)
         candidates = (
             await self.session.execute(
                 select(EntityTable.id, EntityTable.entity_type, SelectorTable.selector_type)
@@ -130,5 +136,5 @@ class PostgresGroupRepository:
         if values:
             await self.session.execute(pg_insert(EntityRelationshipTable).values(values).on_conflict_do_nothing())
         entity = Entity.model_validate(row)
-        await self.session.commit()
+        await self.session.flush()
         return entity, len(member_ids)

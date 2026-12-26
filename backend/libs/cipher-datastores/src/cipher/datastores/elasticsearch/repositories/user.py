@@ -18,7 +18,8 @@ from cipher.datastores.elasticsearch.read_model import (
     search_page,
 )
 from cipher.datastores.elasticsearch.sync import Projection
-from cipher.schemas.ingestion.user import PaginatedUsersResponse, User, UsersRequest
+from cipher.datastores.registry import planned
+from cipher.schemas.ingestion.user import PaginatedUsersResponse, User, UserCreate, UsersRequest, UserUpdate
 from elasticsearch import AsyncElasticsearch
 
 _ROWS = """
@@ -125,3 +126,38 @@ class ElasticsearchUserRepository(UserRepository):
         existing = {doc["_id"] for doc in found["docs"] if doc.get("found")}
         allowed = existing if user.is_admin else existing & set(fields.get("dataset_ids", []))
         return [dataset_id for dataset_id in selected if dataset_id in allowed]
+
+    @override
+    @planned
+    async def create(self, user: UserCreate) -> User:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update(self, user_id: str, data: UserUpdate) -> User | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete(self, user_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_selected_dataset_ids(self, user: User, dataset_ids: list[str]) -> list[str]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def grant_dataset_access(self, user_id: str, dataset_ids: list[str]) -> None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def revoke_dataset_access(self, user_id: str, dataset_ids: list[str]) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_dataset_access(self, user_id: str, dataset_ids: list[str]) -> list[str]:
+        raise NotImplementedError

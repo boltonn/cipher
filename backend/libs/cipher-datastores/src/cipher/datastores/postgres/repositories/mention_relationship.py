@@ -106,7 +106,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 .values(batch)
                 .on_conflict_do_nothing(constraint="uq_mention_relationship_triple")
             )
-        await self.session.commit()
         return len(relations)
 
     async def list_by_dataset(self, dataset_id: str, *, limit: int = 500) -> list[MentionRelationship]:
@@ -218,7 +217,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 .values(batch)
                 .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
             )
-        await self.session.commit()
         return len(candidates)
 
     async def evidence_for(
@@ -406,7 +404,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             extractor=MANUAL_EXTRACTOR,
         )
         self.session.add(row)
-        await self.session.commit()
+        await self.session.flush()
         return required(await self.get_view(row.id), entity_name="Relationship", identifier=row.id)
 
     async def update_relation(
@@ -430,7 +428,7 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             row.attributes = {k: v for k, v in patch.attributes.items() if v not in (None, "")}
         src, dst = await self._ends(row.src_mention_id, row.dst_mention_id)
         _check_types(row.relationship_type, src, dst)
-        await self.session.commit()
+        await self.session.flush()
         return await self.get_view(relation_id)
 
     async def accept(self, relation_id: str, *, reviewed_by: str | None) -> MentionRelationshipView | None:
@@ -536,7 +534,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             .where(MentionRelationshipTable.id == relation_id)
             .values(date_reviewed=None, is_accepted=None, reviewed_by=None)
         )
-        await self.session.commit()
         return await self.get_view(relation_id)
 
     async def delete_manual(self, relation_id: str) -> bool:
@@ -546,7 +543,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 MentionRelationshipTable.id == relation_id, MentionRelationshipTable.extractor == MANUAL_EXTRACTOR
             )
         )
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def _review(self, ids: list[str], *, is_accepted: bool, reviewed_by: str | None) -> int:
@@ -555,7 +551,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
             .where(MentionRelationshipTable.id.in_(ids))
             .values(date_reviewed=datetime.now(UTC), is_accepted=is_accepted, reviewed_by=reviewed_by)
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def _ends(self, src_id: str, dst_id: str) -> tuple[MentionTable, MentionTable]:
@@ -654,7 +649,6 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
                 MentionRelationshipTable.dataset_ids == cast([dataset_id], ARRAY(Text))
             )
         )
-        await self.session.commit()
         return affected_rows(result)
 
 

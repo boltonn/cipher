@@ -5,6 +5,7 @@ from pydantic_settings import SettingsConfigDict
 
 from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.settings import BaseServiceSettings
+from cipher.utils.models import ModelFile, required_model_path
 from nerd.model import CudaDtype
 
 
@@ -12,7 +13,7 @@ class Settings(BaseServiceSettings):
     """nerd service settings."""
 
     model_dir: str = Field(
-        ...,
+        default_factory=lambda: str(required_model_path(ModelFile.NERD)),
         description="Local path or HuggingFace id of the token-classification model",
         alias="NERD_MODEL_DIR",
     )

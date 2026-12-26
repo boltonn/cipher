@@ -24,12 +24,18 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import SortOrder, UriResponse
 from cipher.schemas.identity.face import (
+    DEFAULT_FACE_SIMILARITY,
     BaseFaceSearchParameters,
     Face,
+    FaceAssignment,
+    FaceCreate,
     FaceIdKnnSearchRequest,
     FacePublic,
+    FaceRepresentativeSuggestions,
+    FaceRepresentativeUpdate,
     FaceSimilarityResult,
     FaceSimilaritySearchRequest,
     FaceSortField,
@@ -274,3 +280,68 @@ class ElasticsearchFaceRepository(FaceRepository):
                 for hit in response["hits"]["hits"]
             ],
         )
+
+    @override
+    @planned
+    async def add_face(self, face: FaceCreate) -> Face:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def assign_person(
+        self, face_id: str, assignment: FaceAssignment, *, reviewed_by: str | None = None
+    ) -> Face | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def image_ids_for_person(self, person_id: str) -> list[str]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_representative(self, face_id: str, data: FaceRepresentativeUpdate) -> Face | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def reject_faces(self, face_ids: list[str], *, reviewed_by: str | None = None) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def unreject_faces(self, face_ids: list[str], *, min_similarity: float = DEFAULT_FACE_SIMILARITY) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def auto_reject_similar(
+        self,
+        *,
+        exemplar_ids: list[str] | None = None,
+        image_ids: list[str] | None = None,
+        min_similarity: float = DEFAULT_FACE_SIMILARITY,
+    ) -> list[str]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_face(self, face_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def suggest_representatives(self, person_id: str) -> FaceRepresentativeSuggestions:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def potential_matches_for_person(
+        self,
+        person_id: str,
+        *,
+        min_similarity: float = DEFAULT_FACE_SIMILARITY,
+        limit: int = 10_000,
+        dataset_id: str | None = None,
+    ) -> list[tuple[str, float]]:
+        raise NotImplementedError

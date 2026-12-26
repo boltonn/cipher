@@ -628,7 +628,6 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         """Drop the HNSW / tsvector / BM25 indexes before a bulk embed (rebuilt by `ensure_schema`)."""
         for name in _SEARCH_INDEXES:
             await self.session.execute(sa_text(f"DROP INDEX IF EXISTS {name}"))
-        await self.session.commit()
 
     async def ensure_schema(self) -> None:
         """Create the vector / full-text search indexes on `chunk` if missing, and backfill `text_tsv` (idempotent)."""
@@ -752,22 +751,20 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         return affected_rows(res)
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
-        """Delete the text chunks of the texts only this dataset holds; summaries survive (commits)."""
+        """Delete the text chunks of the texts only this dataset holds; summaries survive."""
         res = await self.session.execute(
             sa_text("DELETE FROM chunk WHERE dataset_ids = ARRAY[cast(:d AS text)] AND NOT is_summary"),
             {"d": dataset_id},
         )
-        await self.session.commit()
         return affected_rows(res)
 
     async def delete_text_chunks(self) -> int:
-        """Delete every text chunk in every dataset; summaries survive (commits)."""
+        """Delete every text chunk in every dataset; summaries survive."""
         res = await self.session.execute(sa_text("DELETE FROM chunk WHERE NOT is_summary"))
-        await self.session.commit()
         return affected_rows(res)
 
     async def detach_dataset(self, dataset_id: str) -> int:
-        """Take a dataset off every chunk, deleting the ones it alone held (as the dataset-delete trigger does; commits)."""
+        """Take a dataset off every chunk, deleting the ones it alone held (as the dataset-delete trigger does)."""
         params = {"d": dataset_id}
         res = await self.session.execute(
             sa_text("DELETE FROM chunk WHERE dataset_ids = ARRAY[cast(:d AS text)]"), params
@@ -779,7 +776,6 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             ),
             params,
         )
-        await self.session.commit()
         return affected_rows(res)
 
     async def text_ids_with_chunks(self, text_ids: list[str]) -> set[str]:

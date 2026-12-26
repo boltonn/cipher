@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest_asyncio
 from sqlalchemy import text
 
+from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import EmailAddress, EmailMetadata
 from cipher.schemas.content.extraction import ExtractedTextCreate, TextExtractor, text_id_for
 
@@ -29,10 +30,17 @@ async def _email_file(session, *, dataset_id: str) -> str:
         text(
             """INSERT INTO file (id, dataset_id, filename, filetype_group, filetype, md5, mime_type, path,
                                  sha256, size, uri, date_loaded)
-               VALUES (:id, :dataset_id, 'lunch.eml', 'email', 'eml', :md5, 'message/rfc822', '/lunch.eml',
+               VALUES (:id, :dataset_id, 'lunch.eml', 'email', 'eml', :md5, 'message/rfc822', :path,
                        :sha256, 1, 'file:///lunch.eml', :now)"""
         ),
-        {"id": file_id, "dataset_id": dataset_id, "md5": sha256[:32], "sha256": sha256, "now": datetime.now(UTC)},
+        {
+            "id": file_id,
+            "path": f"/{file_id}.eml",
+            "dataset_id": dataset_id,
+            "md5": sha256[:32],
+            "sha256": sha256,
+            "now": datetime.now(UTC),
+        },
     )
     return file_id
 
@@ -116,3 +124,42 @@ async def test_reread_of_the_same_words_adds_the_missing_boxes(session):
         await session.execute(text("SELECT layout FROM extracted_text WHERE id = :id"), {"id": text_id_for(BODY)})
     ).scalar()
     assert [item["text"] for item in layout] == [BODY]
+
+
+async def test_scans_without_text_keep_their_own_page_counts(session):
+    """Every scan's text is empty before OCR, so they share one text; their pages must not be shared."""
+    from cipher.datastores.postgres.repositories.extracted_text import PostgresExtractedTextRepository
+    from cipher.datastores.postgres.repositories.file import PostgresFileRepository
+
+    dataset_id = await _dataset(session)
+    short, long = await _email_file(session, dataset_id=dataset_id), await _email_file(session, dataset_id=dataset_id)
+    await session.execute(
+        text("UPDATE file SET filetype = 'pdf', filetype_group = 'document' WHERE id = ANY(:ids)"),
+        {"ids": [short, long]},
+    )
+    files = PostgresFileRepository(session=session)
+    before = await files.get_ocr_pages(dataset_id)
+    assert (before.scanned, before.unread_pdfs) == (0, 2)
+
+    repo = PostgresExtractedTextRepository(session=session)
+    await repo.upsert_many(
+        [
+            ExtractedTextCreate(
+                file_id=file_id,
+                content="",
+                extractor=TextExtractor.KREUZBERG,
+                metadata=DocumentMetadata(filename="scan.pdf", page_count=pages, image_pages=list(range(1, pages + 1))),
+            )
+            for file_id, pages in ((long, 200), (short, 3))
+        ]
+    )
+    session.expire_all()
+    stored = await repo.get_by_file_ids([short, long])
+    counts = {
+        file_id: text.metadata.page_count
+        for file_id, text in stored.items()
+        if isinstance(text.metadata, DocumentMetadata)
+    }
+    assert counts == {short: 3, long: 200}
+    after = await files.get_ocr_pages(dataset_id)
+    assert (after.scanned, after.unread_pdfs, after.is_queued) == (203, 0, False)

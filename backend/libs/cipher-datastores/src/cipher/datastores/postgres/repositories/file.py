@@ -24,11 +24,14 @@ from cipher.datastores.base.file import FileRepository, file_browser_item, folde
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.chunk import ChunkTable
+from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import contains_pattern
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import FiletypeFacet, SourceFacets, SourceValueCount
+from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, ProcessingStatus
+from cipher.schemas.ingestion.estimation import OcrPages, TextSize
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserItem,
@@ -109,8 +112,8 @@ class PostgresFileRepository(FileRepository):
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def upsert_file(self, file_data: FileCreate, *, commit: bool = True) -> File:
-        """Upsert a file; `commit=False` leaves committing to the caller (inside a savepoint).
+    async def upsert_file(self, file_data: FileCreate) -> File:
+        """Upsert a file.
 
         Returns:
             The upserted File object.
@@ -128,8 +131,6 @@ class PostgresFileRepository(FileRepository):
         file_id = result.scalar_one_or_none()
         if file_id:
             await content_datasets(self.session, sha256s=[data["sha256"]])
-        if commit:
-            await self.session.commit()
 
         if file_id:
             # New file was inserted
@@ -151,7 +152,7 @@ class PostgresFileRepository(FileRepository):
         """Upsert many files in one round trip.
 
         Same conflict target as `upsert_file` (`dataset_id`, `path`), but a
-        single INSERT + commit + SELECT for the whole batch instead of one
+        single INSERT + SELECT for the whole batch instead of one
         of each per file -- that per-file round trip is the dominant cost
         when loading a large directory, not the file-typing/hashing itself.
         """
@@ -168,7 +169,6 @@ class PostgresFileRepository(FileRepository):
         added = (await self.session.scalars(stmt)).all()
         # Bytes already stored (an image, its faces, an identity document) are now in this dataset too.
         await content_datasets(self.session, sha256s=sorted({sha256 for sha256 in added if sha256}))
-        await self.session.commit()
 
         keys = [(row["dataset_id"], row["path"]) for row in rows]
         result = await self.session.execute(
@@ -643,6 +643,66 @@ class PostgresFileRepository(FileRepository):
             page=req.page,
             limit=req.limit,
             total=total,
+        )
+
+    async def get_text_sizes(self, dataset_id: str) -> dict[str, TextSize]:
+        """How much extracted text each filetype group holds so far."""
+        stmt = (
+            select(FileTable.filetype_group, func.count(), func.sum(func.octet_length(ExtractedTextTable.content)))
+            .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
+            .where(FileTable.dataset_id == dataset_id)
+            .group_by(FileTable.filetype_group)
+        )
+        rows = (await self.session.execute(stmt)).all()
+        return {group or "other": TextSize(files=files, bytes=int(size)) for group, files, size in rows}
+
+    async def get_ocr_pages(self, dataset_id: str) -> OcrPages:
+        """What OCR has to read, from the scanned pages text extraction recorded and the dataset's images."""
+        ocr, text_run = aliased(EnrichmentTable), aliased(EnrichmentTable)
+        unfinished = [ProcessingStatus.PENDING, ProcessingStatus.PROCESSING]
+        is_pdf, is_image = FileTable.filetype == "pdf", FileTable.filetype_group == "image"
+        own_scans = FileTable.metadata_["image_pages"]
+        scanned = case(
+            (func.jsonb_typeof(own_scans) == "array", func.jsonb_array_length(own_scans)),
+            else_=func.coalesce(func.cardinality(ExtractedTextTable.image_pages), 0),
+        )
+        is_read = func.cardinality(ExtractedTextTable.ocr_pages) > 0
+
+        def of_file(run: type[EnrichmentTable], enrichment_type: EnrichmentType) -> ColumnElement[bool]:
+            return and_(
+                run.enrichable_id == FileTable.id,
+                run.enrichable_type == EnrichableType.FILE,
+                run.enrichment_type == enrichment_type,
+            )
+
+        stmt = (
+            select(
+                func.coalesce(func.sum(scanned).filter(is_pdf), 0),
+                func.coalesce(func.sum(scanned).filter(is_pdf, is_read), 0),
+                func.count().filter(is_image),
+                func.count().filter(is_image, ocr.id.is_not(None)),
+                func.count().filter(is_image, ocr.id.is_not(None), ocr.status.not_in(unfinished)),
+                func.count().filter(
+                    is_pdf, FileTable.text_id.is_(None), or_(text_run.id.is_(None), text_run.status.in_(unfinished))
+                ),
+                func.count(ocr.id),
+                func.count(ocr.id).filter(ocr.status.in_(unfinished)),
+            )
+            .select_from(FileTable)
+            .outerjoin(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
+            .outerjoin(ocr, of_file(ocr, EnrichmentType.OCR))
+            .outerjoin(text_run, of_file(text_run, EnrichmentType.TEXT_EXTRACTION))
+            .where(FileTable.dataset_id == dataset_id)
+        )
+        row = (await self.session.execute(stmt)).one()
+        pages, pages_read, images, images_queued, images_read, unread_pdfs, queued, waiting = map(int, row)
+        return OcrPages(
+            scanned=pages,
+            images=images_queued if queued else images,
+            read=pages_read + images_read,
+            unread_pdfs=unread_pdfs,
+            is_queued=queued > 0,
+            is_over=queued > 0 and not waiting,
         )
 
     async def get_dataset_inventory(self, dataset_id: str) -> dict:

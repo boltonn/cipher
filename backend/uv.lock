@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'",
@@ -445,7 +445,7 @@ name = "cffi"
 version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "implementation_name != 'PyPy' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz", hash = "sha256:44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529", size = 523588, upload-time = "2025-09-08T23:24:04.541Z" }
 wheels = [
@@ -573,13 +573,13 @@ all-cuda = [
     { name = "clir", extra = ["cuda"], marker = "extra == 'extra-4-clir-cuda' or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "clir", extra = ["tables"] },
     { name = "face" },
-    { name = "face", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "face", extra = ["cuda"], marker = "extra == 'extra-4-face-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "filetyper", extra = ["lz4", "pdf", "zstd"] },
     { name = "nerd" },
-    { name = "nerd", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "nerd", extra = ["cuda"], marker = "extra == 'extra-4-nerd-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
     { name = "pygliner" },
-    { name = "pygliner", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "pygliner", extra = ["cuda"], marker = "extra == 'extra-8-pygliner-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "pygraph" },
     { name = "pyocr" },
     { name = "pyparse", extra = ["all"] },
@@ -589,7 +589,7 @@ all-cuda = [
     { name = "pyvllm" },
     { name = "pyxberg" },
     { name = "setfitcv" },
-    { name = "setfitcv", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra != 'extra-8-pygliner-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra != 'extra-8-pygliner-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "setfitcv", extra = ["cuda"], marker = "extra == 'extra-8-setfitcv-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda')" },
 ]
 analytics-cpu = [
     { name = "clir" },
@@ -612,13 +612,13 @@ analytics-cuda = [
     { name = "clir", extra = ["cuda"], marker = "extra == 'extra-4-clir-cuda' or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "clir", extra = ["tables"] },
     { name = "face" },
-    { name = "face", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "face", extra = ["cuda"], marker = "extra == 'extra-4-face-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "filetyper", extra = ["lz4", "pdf", "zstd"] },
     { name = "nerd" },
-    { name = "nerd", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "nerd", extra = ["cuda"], marker = "extra == 'extra-4-nerd-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
     { name = "pygliner" },
-    { name = "pygliner", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "pygliner", extra = ["cuda"], marker = "extra == 'extra-8-pygliner-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "pygraph" },
     { name = "pyocr" },
     { name = "pyparse", extra = ["all"] },
@@ -628,10 +628,35 @@ analytics-cuda = [
     { name = "pyvllm" },
     { name = "pyxberg" },
     { name = "setfitcv" },
-    { name = "setfitcv", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra != 'extra-8-pygliner-cuda' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra != 'extra-4-face-cpu' and extra != 'extra-4-nerd-cpu' and extra != 'extra-8-pygliner-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "setfitcv", extra = ["cuda"], marker = "extra == 'extra-8-setfitcv-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda')" },
 ]
 api = [
     { name = "cipher-api" },
+]
+bootable = [
+    { name = "cipher-api" },
+    { name = "cipher-datastores", extra = ["elasticsearch", "postgres"] },
+    { name = "cipher-orchestration", extra = ["cli", "gliner", "graph-analytics", "identity-documents", "image-heads", "nerd", "plate-detection", "table-mapping"] },
+    { name = "clir", extra = ["cuda"], marker = "extra == 'extra-4-clir-cuda' or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "clir", extra = ["tables"] },
+    { name = "face" },
+    { name = "face", extra = ["cuda"], marker = "extra == 'extra-4-face-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "filetyper", extra = ["lz4", "pdf", "zstd"] },
+    { name = "nerd" },
+    { name = "nerd", extra = ["cuda"], marker = "extra == 'extra-4-nerd-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
+    { name = "pygliner" },
+    { name = "pygliner", extra = ["cuda"], marker = "extra == 'extra-8-pygliner-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "pygraph" },
+    { name = "pyocr" },
+    { name = "pyparse", extra = ["all"] },
+    { name = "pyprompt" },
+    { name = "pyselectors" },
+    { name = "pytabular" },
+    { name = "pyvllm" },
+    { name = "pyxberg" },
+    { name = "setfitcv" },
+    { name = "setfitcv", extra = ["cuda"], marker = "extra == 'extra-8-setfitcv-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda')" },
 ]
 elasticsearch = [
     { name = "cipher-datastores", extra = ["elasticsearch"] },
@@ -668,6 +693,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cipher", extras = ["all-cuda"], marker = "extra == 'bootable'" },
     { name = "cipher", extras = ["analytics-cuda"], marker = "extra == 'all-cuda'" },
     { name = "cipher", extras = ["api"], marker = "extra == 'all-cuda'" },
     { name = "cipher", extras = ["elasticsearch"], marker = "extra == 'all-cuda'" },
@@ -679,6 +705,7 @@ requires-dist = [
     { name = "cipher-datastores", extras = ["postgres"], marker = "extra == 'postgres'", editable = "libs/cipher-datastores" },
     { name = "cipher-names", editable = "libs/cipher-names" },
     { name = "cipher-orchestration", extras = ["cli"], marker = "extra == 'orchestration'", editable = "libs/cipher-orchestration" },
+    { name = "cipher-orchestration", extras = ["plate-detection", "identity-documents", "image-heads", "gliner", "nerd", "table-mapping", "graph-analytics"], marker = "extra == 'bootable'", editable = "libs/cipher-orchestration" },
     { name = "cipher-places", editable = "libs/cipher-places" },
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
     { name = "cipher-utils", editable = "libs/cipher-utils" },
@@ -713,7 +740,7 @@ requires-dist = [
     { name = "setfitcv", marker = "extra == 'analytics-cpu'", editable = "analytics/setfitcv" },
     { name = "setfitcv", extras = ["cuda"], marker = "extra == 'analytics-cuda'", editable = "analytics/setfitcv" },
 ]
-provides-extras = ["analytics-cpu", "analytics-cuda", "elasticsearch", "neo4j", "postgres", "api", "orchestration", "all-cuda"]
+provides-extras = ["analytics-cpu", "analytics-cuda", "elasticsearch", "neo4j", "postgres", "api", "orchestration", "bootable", "all-cuda"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -753,6 +780,7 @@ dependencies = [
     { name = "pyparse", extra = ["email", "layout"] },
     { name = "pyselectors" },
     { name = "pytabular" },
+    { name = "pyvllm" },
     { name = "setfitcv" },
 ]
 
@@ -777,6 +805,7 @@ requires-dist = [
     { name = "pyparse", extras = ["email", "layout"], editable = "analytics/pyparse" },
     { name = "pyselectors", editable = "analytics/pyselectors" },
     { name = "pytabular", editable = "analytics/pytabular" },
+    { name = "pyvllm", editable = "analytics/pyvllm" },
     { name = "setfitcv", editable = "analytics/setfitcv" },
 ]
 provides-extras = ["neo4j"]
@@ -859,6 +888,7 @@ dependencies = [
     { name = "cipher-places" },
     { name = "cipher-schemas" },
     { name = "cipher-utils", extra = ["aws", "images"] },
+    { name = "huggingface-hub" },
     { name = "loguru" },
     { name = "pyprompt" },
     { name = "pyselectors" },
@@ -873,7 +903,7 @@ archive-extraction = [
 cli = [
     { name = "clir" },
     { name = "face" },
-    { name = "face", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "face", extra = ["cuda"], marker = "extra == 'extra-4-face-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
     { name = "fasttext-wheel" },
     { name = "filetyper", extra = ["lz4", "pdf", "zstd"] },
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
@@ -897,7 +927,7 @@ exif-location = [
 ]
 face-detection = [
     { name = "face" },
-    { name = "face", extra = ["cuda"], marker = "(extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-face-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cuda' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra != 'extra-4-clir-cpu' and extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "face", extra = ["cuda"], marker = "extra == 'extra-4-face-cuda' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
 ]
 gliner = [
     { name = "pygliner" },
@@ -978,6 +1008,7 @@ requires-dist = [
     { name = "fasttext-wheel", marker = "extra == 'language-detection'" },
     { name = "fasttext-wheel", marker = "extra == 'translation'" },
     { name = "filetyper", extras = ["zstd", "lz4", "pdf"], marker = "extra == 'staging'", editable = "analytics/filetyper" },
+    { name = "huggingface-hub" },
     { name = "lingua-language-detector", marker = "extra == 'language-detection-lingua'" },
     { name = "loguru" },
     { name = "nerd", marker = "extra == 'nerd'", editable = "analytics/nerd" },
@@ -1053,6 +1084,7 @@ version = "0.0.1"
 source = { editable = "libs/cipher-utils" }
 dependencies = [
     { name = "pydantic" },
+    { name = "pydantic-settings" },
     { name = "universal-pathlib" },
 ]
 
@@ -1081,6 +1113,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'images'" },
     { name = "pillow-heif", marker = "extra == 'images'" },
     { name = "pydantic" },
+    { name = "pydantic-settings", specifier = ">=2" },
     { name = "python-multipart", marker = "extra == 'fastapi'" },
     { name = "s3fs", marker = "extra == 'aws'", specifier = ">=2026.4.0" },
     { name = "universal-pathlib", specifier = ">=0.3.10" },
@@ -1259,7 +1292,7 @@ name = "cryptography"
 version = "49.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/1f/99/d1c90d6041656cc6ee229dc99cd67fd0cd5aec3c5f7d72fffc27cc750054/cryptography-49.0.0.tar.gz", hash = "sha256:f89660a348f4f78a92366240a61404e337586ef7f5909a2fef59ca88ef505493", size = 854345, upload-time = "2026-06-12T20:02:30.512Z" }
 wheels = [
@@ -1325,18 +1358,13 @@ name = "cuda-bindings"
 version = "12.9.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-pathfinder", marker = "platform_machine != 'aarch64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "cuda-pathfinder" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0c/c2/65bfd79292b8ff18be4dd7f7442cea37bcbc1a228c1886f1dea515c45b67/cuda_bindings-12.9.4-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:694ba35023846625ef471257e6b5a4bc8af690f961d197d77d34b1d1db393f56", size = 11760260, upload-time = "2025-10-21T14:51:40.79Z" },
     { url = "https://files.pythonhosted.org/packages/a9/c1/dabe88f52c3e3760d861401bb994df08f672ec893b8f7592dc91626adcf3/cuda_bindings-12.9.4-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fda147a344e8eaeca0c6ff113d2851ffca8f7dfc0a6c932374ee5c47caa649c8", size = 12151019, upload-time = "2025-10-21T14:51:43.167Z" },
-    { url = "https://files.pythonhosted.org/packages/05/8b/b4b2d1c7775fa403b64333e720cfcfccef8dcb9cdeb99947061ca5a77628/cuda_bindings-12.9.4-cp313-cp313-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cf8bfaedc238f3b115d957d1fd6562b7e8435ba57f6d0e2f87d0e7149ccb2da5", size = 11570071, upload-time = "2025-10-21T14:51:47.472Z" },
     { url = "https://files.pythonhosted.org/packages/63/56/e465c31dc9111be3441a9ba7df1941fe98f4aa6e71e8788a3fb4534ce24d/cuda_bindings-12.9.4-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:32bdc5a76906be4c61eb98f546a6786c5773a881f3b166486449b5d141e4a39f", size = 11906628, upload-time = "2025-10-21T14:51:49.905Z" },
-    { url = "https://files.pythonhosted.org/packages/ec/07/6aff13bc1e977e35aaa6b22f52b172e2890c608c6db22438cf7ed2bf43a6/cuda_bindings-12.9.4-cp313-cp313t-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3adf4958dcf68ae7801a59b73fb00a8b37f8d0595060d66ceae111b1002de38d", size = 11566797, upload-time = "2025-10-21T14:51:54.581Z" },
     { url = "https://files.pythonhosted.org/packages/a3/84/1e6be415e37478070aeeee5884c2022713c1ecc735e6d82d744de0252eee/cuda_bindings-12.9.4-cp313-cp313t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:56e0043c457a99ac473ddc926fe0dc4046694d99caef633e92601ab52cbe17eb", size = 11925991, upload-time = "2025-10-21T14:51:56.535Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/b5/96a6696e20c4ffd2b327f54c7d0fde2259bdb998d045c25d5dedbbe30290/cuda_bindings-12.9.4-cp314-cp314-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1f53a7f453d4b2643d8663d036bafe29b5ba89eb904c133180f295df6dc151e5", size = 11624530, upload-time = "2025-10-21T14:52:01.539Z" },
     { url = "https://files.pythonhosted.org/packages/d1/af/6dfd8f2ed90b1d4719bc053ff8940e494640fe4212dc3dd72f383e4992da/cuda_bindings-12.9.4-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8b72ee72a9cc1b531db31eebaaee5c69a8ec3500e32c6933f2d3b15297b53686", size = 11922703, upload-time = "2025-10-21T14:52:03.585Z" },
-    { url = "https://files.pythonhosted.org/packages/39/73/d2fc40c043bac699c3880bf88d3cebe9d88410cd043795382826c93a89f0/cuda_bindings-12.9.4-cp314-cp314t-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:20f2699d61d724de3eb3f3369d57e2b245f93085cab44fd37c3bea036cea1a6f", size = 11565056, upload-time = "2025-10-21T14:52:08.338Z" },
     { url = "https://files.pythonhosted.org/packages/6c/19/90ac264acc00f6df8a49378eedec9fd2db3061bf9263bf9f39fd3d8377c3/cuda_bindings-12.9.4-cp314-cp314t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d80bffc357df9988dca279734bc9674c3934a654cab10cadeed27ce17d8635ee", size = 11924658, upload-time = "2025-10-21T14:52:10.411Z" },
 ]
 
@@ -1562,7 +1590,7 @@ cpu = [
 cuda = [
     { name = "nvidia-cublas-cu12" },
     { name = "nvidia-cudnn-cu12" },
-    { name = "onnxruntime-gpu" },
+    { name = "onnxruntime-gpu", version = "1.26.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
 ]
 fastapi = [
     { name = "cipher-utils", extra = ["fastapi"] },
@@ -1579,7 +1607,7 @@ requires-dist = [
     { name = "nvidia-cublas-cu12", marker = "extra == 'cuda'" },
     { name = "nvidia-cudnn-cu12", marker = "extra == 'cuda'" },
     { name = "onnxruntime", marker = "extra == 'cpu'" },
-    { name = "onnxruntime-gpu", marker = "extra == 'cuda'", specifier = "==1.26.0" },
+    { name = "onnxruntime-gpu", marker = "platform_machine == 'x86_64' and extra == 'cuda'", specifier = "==1.26.0" },
     { name = "opencv-python-headless" },
     { name = "pillow" },
 ]
@@ -1615,12 +1643,13 @@ onnx = [
     { name = "onnxruntime" },
 ]
 onnx-gpu = [
-    { name = "onnxruntime-gpu" },
+    { name = "onnxruntime-gpu", version = "1.26.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'aarch64'" },
+    { name = "onnxruntime-gpu", version = "1.32.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'aarch64'" },
 ]
 
 [[package]]
 name = "fastapi"
-version = "0.168.1"
+version = "0.168.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -1631,9 +1660,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/de/dd/09a609d780b34e6d4350036f00422574139c3f242bba8436affae96d3f87/fastapi-0.168.1.tar.gz", hash = "sha256:d1fb01eb0cd91bb28f9363dd7b5f836e51d38df9d03361fe936d968354cb3d28", size = 567140, upload-time = "2026-12-14T18:08:47.448Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/af/d7/01905eb5767d515e69ba920cb0d498ec5d7d496840b16a6a9619caa042a2/fastapi-0.168.5.tar.gz", hash = "sha256:7d3b4f4377ac398b9e5ccb4bce7aa51f59151b871c6589cb09d5f6ec13e49706", size = 574327, upload-time = "2026-12-25T15:27:15.002Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/3a/6a75da06cb28e7e59588d6b856e5456b08a7cebf0e6009a7283b52e8e04d/fastapi-0.168.1-py3-none-any.whl", hash = "sha256:8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e", size = 164335, upload-time = "2026-12-14T18:08:46.096Z" },
+    { url = "https://files.pythonhosted.org/packages/53/a8/a3e5c64bf73a47ed5dcaebffa8f870e141cb764cc77315a99f88cf3e2962/fastapi-0.168.5-py3-none-any.whl", hash = "sha256:2abdef5085a70245d5e87ba742ef791abf14417879a9cd4471192712b967df64", size = 167103, upload-time = "2026-12-25T15:27:13.228Z" },
 ]
 
 [[package]]
@@ -2211,7 +2240,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "filelock" },
     { name = "fsspec" },
-    { name = "hf-xet", marker = "platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "hf-xet", marker = "platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'" },
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "requests" },
@@ -2669,7 +2698,7 @@ version = "0.8.18"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
-    { name = "orjson", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "orjson", marker = "platform_python_implementation != 'PyPy'" },
     { name = "packaging" },
     { name = "pydantic" },
     { name = "requests" },
@@ -3296,7 +3325,6 @@ name = "nvidia-cuda-cupti-cu12"
 version = "12.8.90"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/1f/b3bd73445e5cb342727fd24fe1f7b748f690b460acadc27ea22f904502c8/nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:4412396548808ddfed3f17a467b104ba7751e6b58678a4b840675c56d21cf7ed", size = 9533318, upload-time = "2025-03-07T01:40:10.421Z" },
     { url = "https://files.pythonhosted.org/packages/f8/02/2adcaa145158bf1a8295d83591d22e4103dbfd821bcaf6f3f53151ca4ffa/nvidia_cuda_cupti_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ea0cb07ebda26bb9b29ba82cda34849e73c166c18162d3913575b0c9db9a6182", size = 10248621, upload-time = "2025-03-07T01:40:21.213Z" },
 ]
 
@@ -3306,7 +3334,6 @@ version = "12.8.93"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/05/6b/32f747947df2da6994e999492ab306a903659555dddc0fbdeb9d71f75e52/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", hash = "sha256:a7756528852ef889772a84c6cd89d41dfa74667e24cca16bb31f8f061e3e9994", size = 88040029, upload-time = "2025-03-07T01:42:13.562Z" },
-    { url = "https://files.pythonhosted.org/packages/eb/d1/e50d0acaab360482034b84b6e27ee83c6738f7d32182b987f9c7a4e32962/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:fc1fec1e1637854b4c0a65fb9a8346b51dd9ee69e61ebaccc82058441f15bce8", size = 43106076, upload-time = "2025-03-07T01:41:59.817Z" },
 ]
 
 [[package]]
@@ -3335,10 +3362,9 @@ name = "nvidia-cufft-cu12"
 version = "11.3.3.83"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_machine != 'aarch64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "nvidia-nvjitlink-cu12" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/bc/7771846d3a0272026c416fbb7e5f4c1f146d6d80704534d0b187dd6f4800/nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:848ef7224d6305cdb2a4df928759dca7b1201874787083b6e7550dd6765ce69a", size = 193109211, upload-time = "2025-03-07T01:44:56.873Z" },
     { url = "https://files.pythonhosted.org/packages/1f/13/ee4e00f30e676b66ae65b4f08cb5bcbb8392c03f54f2d5413ea99a5d1c80/nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4d2dd21ec0b88cf61b62e6b43564355e5222e4a3fb394cac0db101f2dd0d4f74", size = 193118695, upload-time = "2025-03-07T01:45:27.821Z" },
 ]
 
@@ -3348,7 +3374,6 @@ version = "1.13.1.3"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bb/fe/1bcba1dfbfb8d01be8d93f07bfc502c93fa23afa6fd5ab3fc7c1df71038a/nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:1d069003be650e131b21c932ec3d8969c1715379251f8d23a1860554b1cb24fc", size = 1197834, upload-time = "2025-03-07T01:45:50.723Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/f5/5607710447a6fe9fd9b3283956fceeee8a06cda1d2f56ce31371f595db2a/nvidia_cufile_cu12-1.13.1.3-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:4beb6d4cce47c1a0f1013d72e02b0994730359e17801d395bdcbf20cfb3bb00a", size = 1120705, upload-time = "2025-03-07T01:45:41.434Z" },
 ]
 
 [[package]]
@@ -3356,7 +3381,6 @@ name = "nvidia-curand-cu12"
 version = "10.3.9.90"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/45/5e/92aa15eca622a388b80fbf8375d4760738df6285b1e92c43d37390a33a9a/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:dfab99248034673b779bc6decafdc3404a8a6f502462201f2f31f11354204acd", size = 63625754, upload-time = "2025-03-07T01:46:10.735Z" },
     { url = "https://files.pythonhosted.org/packages/fb/aa/6584b56dc84ebe9cf93226a5cde4d99080c8e90ab40f0c27bda7a0f29aa1/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:b32331d4f4df5d6eefa0554c565b626c7216f87a06a4f56fab27c3b68a830ec9", size = 63619976, upload-time = "2025-03-07T01:46:23.323Z" },
 ]
 
@@ -3365,12 +3389,11 @@ name = "nvidia-cusolver-cu12"
 version = "11.7.3.90"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas-cu12", marker = "platform_machine != 'aarch64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cusparse-cu12", marker = "platform_machine != 'aarch64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_machine != 'aarch64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "nvidia-cublas-cu12" },
+    { name = "nvidia-cusparse-cu12" },
+    { name = "nvidia-nvjitlink-cu12" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/32/f7cd6ce8a7690544d084ea21c26e910a97e077c9b7f07bf5de623ee19981/nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:db9ed69dbef9715071232caa9b69c52ac7de3a95773c2db65bdba85916e4e5c0", size = 267229841, upload-time = "2025-03-07T01:46:54.356Z" },
     { url = "https://files.pythonhosted.org/packages/85/48/9a13d2975803e8cf2777d5ed57b87a0b6ca2cc795f9a4f59796a910bfb80/nvidia_cusolver_cu12-11.7.3.90-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:4376c11ad263152bd50ea295c05370360776f8c3427b30991df774f9fb26c450", size = 267506905, upload-time = "2025-03-07T01:47:16.273Z" },
 ]
 
@@ -3379,10 +3402,9 @@ name = "nvidia-cusparse-cu12"
 version = "12.5.8.93"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_machine != 'aarch64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "nvidia-nvjitlink-cu12" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bc/f7/cd777c4109681367721b00a106f491e0d0d15cfa1fd59672ce580ce42a97/nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:9b6c161cb130be1a07a27ea6923df8141f3c295852f4b260c65f18f3e0a091dc", size = 288117129, upload-time = "2025-03-07T01:47:40.407Z" },
     { url = "https://files.pythonhosted.org/packages/c2/f5/e1854cb2f2bcd4280c44736c93550cc300ff4b8c95ebe370d0aa7d2b473d/nvidia_cusparse_cu12-12.5.8.93-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:1ec05d76bbbd8b61b06a80e1eaf8cf4959c3d4ce8e711b65ebd0443bb0ebb13b", size = 288216466, upload-time = "2025-03-07T01:48:13.779Z" },
 ]
 
@@ -3391,7 +3413,6 @@ name = "nvidia-cusparselt-cu12"
 version = "0.7.1"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/73/b9/598f6ff36faaece4b3c50d26f50e38661499ff34346f00e057760b35cc9d/nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_aarch64.whl", hash = "sha256:8878dce784d0fac90131b6817b607e803c36e629ba34dc5b433471382196b6a5", size = 283835557, upload-time = "2025-02-26T00:16:54.265Z" },
     { url = "https://files.pythonhosted.org/packages/56/79/12978b96bd44274fe38b5dde5cfb660b1d114f70a65ef962bcbbed99b549/nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014_x86_64.whl", hash = "sha256:f1bb701d6b930d5a7cea44c19ceb973311500847f81b634d802b7b539dc55623", size = 287193691, upload-time = "2025-02-26T00:15:44.104Z" },
 ]
 
@@ -3409,7 +3430,6 @@ name = "nvidia-nccl-cu12"
 version = "2.27.5"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/1c/857979db0ef194ca5e21478a0612bcdbbe59458d7694361882279947b349/nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:31432ad4d1fb1004eb0c56203dc9bc2178a1ba69d1d9e02d64a6938ab5e40e7a", size = 322400625, upload-time = "2025-06-26T04:11:04.496Z" },
     { url = "https://files.pythonhosted.org/packages/6e/89/f7a07dc961b60645dbbf42e80f2bc85ade7feb9a491b11a1e973aa00071f/nvidia_nccl_cu12-2.27.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ad730cf15cb5d25fe849c6e6ca9eb5b76db16a80f13f425ac68d8e2e55624457", size = 322348229, upload-time = "2025-06-26T04:11:28.385Z" },
 ]
 
@@ -3419,7 +3439,6 @@ version = "12.8.93"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f6/74/86a07f1d0f42998ca31312f998bd3b9a7eff7f52378f4f270c8679c77fb9/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", hash = "sha256:81ff63371a7ebd6e6451970684f916be2eab07321b73c9d244dc2b4da7f73b88", size = 39254836, upload-time = "2025-03-07T01:49:55.661Z" },
-    { url = "https://files.pythonhosted.org/packages/2a/a2/8cee5da30d13430e87bf99bb33455d2724d0a4a9cb5d7926d80ccb96d008/nvidia_nvjitlink_cu12-12.8.93-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:adccd7161ace7261e01bb91e44e88da350895c270d23f744f0820c818b7229e7", size = 38386204, upload-time = "2025-03-07T01:49:43.612Z" },
 ]
 
 [[package]]
@@ -3427,7 +3446,6 @@ name = "nvidia-nvshmem-cu12"
 version = "3.4.5"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/6a/03aa43cc9bd3ad91553a88b5f6fb25ed6a3752ae86ce2180221962bc2aa5/nvidia_nvshmem_cu12-3.4.5-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0b48363fc6964dede448029434c6abed6c5e37f823cb43c3bcde7ecfc0457e15", size = 138936938, upload-time = "2025-09-06T00:32:05.589Z" },
     { url = "https://files.pythonhosted.org/packages/b5/09/6ea3ea725f82e1e76684f0708bbedd871fc96da89945adeba65c3835a64c/nvidia_nvshmem_cu12-3.4.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:042f2500f24c021db8a06c5eec2539027d57460e1c1a762055a6554f72c369bd", size = 139103095, upload-time = "2025-09-06T00:32:31.266Z" },
 ]
 
@@ -3436,7 +3454,6 @@ name = "nvidia-nvtx-cu12"
 version = "12.8.90"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/c0/1b303feea90d296f6176f32a2a70b5ef230f9bdeb3a72bddb0dc922dc137/nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d7ad891da111ebafbf7e015d34879f7112832fc239ff0d7d776b6cb685274615", size = 91161, upload-time = "2025-03-07T01:42:23.922Z" },
     { url = "https://files.pythonhosted.org/packages/a2/eb/86626c1bbc2edb86323022371c39aa48df6fd8b0a1647bc274577f72e90b/nvidia_nvtx_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5b17e2001cc0d751a5bc2c6ec6d26ad95913324a4adb86788c944f8ce9ba441f", size = 89954, upload-time = "2025-03-07T01:42:44.131Z" },
 ]
 
@@ -3495,6 +3512,9 @@ wheels = [
 name = "onnxruntime-gpu"
 version = "1.26.0"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.13' and platform_machine != 'aarch64' and sys_platform == 'linux'",
+]
 dependencies = [
     { name = "flatbuffers" },
     { name = "numpy" },
@@ -3507,6 +3527,27 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/89/96/360328e3c463f7ea08e853c4239c397e83363dd0204de71a710dc1a544bd/onnxruntime_gpu-1.26.0-cp313-cp313t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:bcf6f347cad9f88a9a625c2b352cf9de927528aedb627ebbc089a201f1990b94", size = 276992052, upload-time = "2026-05-08T19:16:09.892Z" },
     { url = "https://files.pythonhosted.org/packages/fd/c8/aa2dc0e79bba577f37d5448bcb32fea79977e07506684d8138c19a0f1077/onnxruntime_gpu-1.26.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9e6e4fb1ec9ae1cf456534d9115f106ab2a1ae96fa513b4ed0f4795302b4a2c6", size = 276978254, upload-time = "2026-05-08T19:16:22.096Z" },
     { url = "https://files.pythonhosted.org/packages/97/91/93ffe5431d154989f5e04864a25a97eea480997d771232bcbbc538188241/onnxruntime_gpu-1.26.0-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:56dc7b73954ff4bdc71f5b8ab306b6f61be5d007881b6ef423a609e2b9cd088b", size = 276991545, upload-time = "2026-05-08T19:16:33.347Z" },
+]
+
+[[package]]
+name = "onnxruntime-gpu"
+version = "1.32.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+]
+dependencies = [
+    { name = "flatbuffers" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "protobuf" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/23/ae/49cf240c83e71385e482b37bfdf592d3c5da5d4736d8d27b4b551f3ca9d9/onnxruntime_gpu-1.32.0-cp312-cp312-manylinux_2_34_aarch64.whl", hash = "sha256:44c135429a1a24a5b7fa417dc0164164c34aadc1c6c03273a5b918a1339530f2", size = 311905052, upload-time = "2026-11-13T10:22:38.69Z" },
+    { url = "https://files.pythonhosted.org/packages/70/ba/004b5a8d8400fdfb4b01fe23d25bb746240bceb9f44c2db7fbce2107cfaa/onnxruntime_gpu-1.32.0-cp313-cp313-manylinux_2_34_aarch64.whl", hash = "sha256:6bfbb108c82889298cb1fa64a680ac773a52cb5426b16bf2e4a3cff846607a47", size = 311906099, upload-time = "2026-11-13T10:22:54.232Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/ad/647e4ca5aaf0f07a519020f4b348c8c7a28bf63e672e0c4ce2ffc06f5787/onnxruntime_gpu-1.32.0-cp313-cp313t-manylinux_2_34_aarch64.whl", hash = "sha256:ad48126f1203455260a4db750accec90aae601256b232d98948976eacc3b1c2b", size = 311912636, upload-time = "2026-11-13T10:23:08.232Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/45/91f27e255116938a0b3d53a8987f3758897a4d6dd8780f8cc9adee18e58c/onnxruntime_gpu-1.32.0-cp314-cp314-manylinux_2_34_aarch64.whl", hash = "sha256:0f1cf2ec565062f8b9713f0ef4ff5516cc32fc719c48d7fa7819235bf4996cd5", size = 311909481, upload-time = "2026-11-13T10:23:22.103Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/bb/633535c1701b4fb3f6c806250174f93d1963e966af06eca0f87ceddb258c/onnxruntime_gpu-1.32.0-cp314-cp314t-manylinux_2_34_aarch64.whl", hash = "sha256:e35ca7a748eadfdd4796cbacadc400cfeea777c9eec4a14f2b9c7226fe9ad160", size = 311910602, upload-time = "2026-11-13T10:23:37.592Z" },
 ]
 
 [[package]]
@@ -4124,6 +4165,7 @@ name = "pyalpr"
 version = "0.0.1"
 source = { editable = "analytics/pyalpr" }
 dependencies = [
+    { name = "cipher-utils" },
     { name = "fast-plate-ocr", extra = ["onnx"] },
     { name = "loguru" },
     { name = "numpy" },
@@ -4141,6 +4183,7 @@ cuda = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cipher-utils", editable = "libs/cipher-utils" },
     { name = "fast-plate-ocr", extras = ["onnx"], specifier = ">=1.1.0" },
     { name = "fast-plate-ocr", extras = ["onnx-gpu"], marker = "extra == 'cuda'", specifier = ">=1.1.0" },
     { name = "loguru" },
@@ -4623,12 +4666,10 @@ version = "0.0.1"
 source = { editable = "analytics/pyocr" }
 dependencies = [
     { name = "cipher-schemas" },
-    { name = "httpx" },
     { name = "pillow" },
     { name = "pillow-heif" },
     { name = "pydantic" },
     { name = "pypdfium2" },
-    { name = "pyvllm" },
 ]
 
 [package.optional-dependencies]
@@ -4639,13 +4680,11 @@ indra = [
 [package.metadata]
 requires-dist = [
     { name = "cipher-schemas", editable = "libs/cipher-schemas" },
-    { name = "httpx" },
     { name = "indra-ocr", marker = "extra == 'indra'", specifier = ">=1.1.2" },
     { name = "pillow" },
     { name = "pillow-heif" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pypdfium2" },
-    { name = "pyvllm", editable = "analytics/pyvllm" },
 ]
 provides-extras = ["indra"]
 
@@ -5750,7 +5789,7 @@ name = "sqlalchemy"
 version = "2.0.51"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "greenlet", marker = "platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "greenlet", marker = "platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'" },
     { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/02/f1/a7a892f18d4d224e6b26f706531eafccc41e37594d37d304786969ee13cb/sqlalchemy-2.0.51.tar.gz", hash = "sha256:804dccd8a4a6242c4e30ad961e540e18a588f6527202f2d6791b01845d59fdc9", size = 9912201, upload-time = "2026-06-15T15:41:20.012Z" }
@@ -5932,29 +5971,29 @@ name = "torch"
 version = "2.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-bindings", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "cuda-bindings", marker = "platform_machine == 'x86_64'" },
     { name = "filelock" },
     { name = "fsspec" },
     { name = "jinja2" },
     { name = "networkx" },
-    { name = "nvidia-cublas-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cuda-cupti-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cuda-nvrtc-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cuda-runtime-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cudnn-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cufft-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cufile-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-curand-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cusolver-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cusparse-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-cusparselt-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-nccl-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-nvshmem-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
-    { name = "nvidia-nvtx-cu12", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "nvidia-cublas-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cuda-cupti-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cuda-nvrtc-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cudnn-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cufft-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cufile-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-curand-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cusolver-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cusparse-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-cusparselt-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-nccl-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-nvjitlink-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-nvshmem-cu12", marker = "platform_machine == 'x86_64'" },
+    { name = "nvidia-nvtx-cu12", marker = "platform_machine == 'x86_64'" },
     { name = "setuptools" },
     { name = "sympy" },
-    { name = "triton", marker = "platform_machine == 'x86_64' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "triton", marker = "platform_machine == 'x86_64'" },
     { name = "typing-extensions" },
 ]
 wheels = [
@@ -6032,15 +6071,10 @@ name = "triton"
 version = "3.6.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/17/5d/08201db32823bdf77a0e2b9039540080b2e5c23a20706ddba942924ebcd6/triton-3.6.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:374f52c11a711fd062b4bfbb201fd9ac0a5febd28a96fb41b4a0f51dde3157f4", size = 176128243, upload-time = "2026-01-20T16:16:07.857Z" },
     { url = "https://files.pythonhosted.org/packages/ab/a8/cdf8b3e4c98132f965f88c2313a4b493266832ad47fb52f23d14d4f86bb5/triton-3.6.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:74caf5e34b66d9f3a429af689c1c7128daba1d8208df60e81106b115c00d6fca", size = 188266850, upload-time = "2026-01-20T16:00:43.041Z" },
-    { url = "https://files.pythonhosted.org/packages/3c/12/34d71b350e89a204c2c7777a9bba0dcf2f19a5bfdd70b57c4dbc5ffd7154/triton-3.6.0-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:448e02fe6dc898e9e5aa89cf0ee5c371e99df5aa5e8ad976a80b93334f3494fd", size = 176133521, upload-time = "2026-01-20T16:16:13.321Z" },
     { url = "https://files.pythonhosted.org/packages/f9/0b/37d991d8c130ce81a8728ae3c25b6e60935838e9be1b58791f5997b24a54/triton-3.6.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:10c7f76c6e72d2ef08df639e3d0d30729112f47a56b0c81672edc05ee5116ac9", size = 188289450, upload-time = "2026-01-20T16:00:49.136Z" },
-    { url = "https://files.pythonhosted.org/packages/ce/4e/41b0c8033b503fd3cfcd12392cdd256945026a91ff02452bef40ec34bee7/triton-3.6.0-cp313-cp313t-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1722e172d34e32abc3eb7711d0025bb69d7959ebea84e3b7f7a341cd7ed694d6", size = 176276087, upload-time = "2026-01-20T16:16:18.989Z" },
     { url = "https://files.pythonhosted.org/packages/35/f8/9c66bfc55361ec6d0e4040a0337fb5924ceb23de4648b8a81ae9d33b2b38/triton-3.6.0-cp313-cp313t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d002e07d7180fd65e622134fbd980c9a3d4211fb85224b56a0a0efbd422ab72f", size = 188400296, upload-time = "2026-01-20T16:00:56.042Z" },
-    { url = "https://files.pythonhosted.org/packages/49/55/5ecf0dcaa0f2fbbd4420f7ef227ee3cb172e91e5fede9d0ecaddc43363b4/triton-3.6.0-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ef5523241e7d1abca00f1d240949eebdd7c673b005edbbce0aca95b8191f1d43", size = 176138577, upload-time = "2026-01-20T16:16:25.426Z" },
     { url = "https://files.pythonhosted.org/packages/df/3d/9e7eee57b37c80cec63322c0231bb6da3cfe535a91d7a4d64896fcb89357/triton-3.6.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a17a5d5985f0ac494ed8a8e54568f092f7057ef60e1b0fa09d3fd1512064e803", size = 188273063, upload-time = "2026-01-20T16:01:07.278Z" },
-    { url = "https://files.pythonhosted.org/packages/48/db/56ee649cab5eaff4757541325aca81f52d02d4a7cd3506776cad2451e060/triton-3.6.0-cp314-cp314t-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:0b3a97e8ed304dfa9bd23bb41ca04cdf6b2e617d5e782a8653d616037a5d537d", size = 176274804, upload-time = "2026-01-20T16:16:31.528Z" },
     { url = "https://files.pythonhosted.org/packages/f6/56/6113c23ff46c00aae423333eb58b3e60bdfe9179d542781955a5e1514cb3/triton-3.6.0-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:46bd1c1af4b6704e554cad2eeb3b0a6513a980d470ccfa63189737340c7746a7", size = 188397994, upload-time = "2026-01-20T16:01:14.236Z" },
 ]
 
@@ -6278,7 +6312,7 @@ standard = [
     { name = "httptools" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
-    { name = "uvloop", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-4-clir-cpu' and extra == 'extra-4-clir-cuda') or (extra == 'extra-4-face-cpu' and extra == 'extra-4-face-cuda') or (extra == 'extra-4-nerd-cpu' and extra == 'extra-4-nerd-cuda') or (extra == 'extra-8-pygliner-cpu' and extra == 'extra-8-pygliner-cuda') or (extra == 'extra-8-setfitcv-cpu' and extra == 'extra-8-setfitcv-cuda')" },
+    { name = "uvloop", marker = "platform_python_implementation != 'PyPy'" },
     { name = "watchfiles" },
     { name = "websockets" },
 ]

@@ -22,15 +22,18 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.ingestion.dataset import (
     Dataset,
+    DatasetCreate,
     DatasetSortField,
     DatasetsRequest,
     DatasetStagingSummary,
     DatasetStatsRequest,
     DatasetStatsResponse,
     DatasetSummary,
+    DatasetUpdate,
     FiletypeBreakdownItem,
     FiletypeGroupInventory,
     LoadHistogramBucket,
@@ -239,3 +242,23 @@ class ElasticsearchDatasetRepository(DatasetRepository):
             total_size_bytes=sum(g.size_bytes for g in by_group),
             by_group=by_group,
         )
+
+    @override
+    @planned
+    async def delete_dataset(self, dataset_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def add_dataset(self, dataset: DatasetCreate) -> Dataset:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_dataset(self, dataset_id: str, data: DatasetUpdate) -> Dataset:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_by_name(self, name: str) -> Dataset | None:
+        raise NotImplementedError

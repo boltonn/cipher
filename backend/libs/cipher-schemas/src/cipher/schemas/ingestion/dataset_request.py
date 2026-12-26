@@ -14,7 +14,6 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 
 from cipher.schemas._base.base import BaseModel
-from cipher.schemas.content.extraction import OcrEngine
 from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType, FiletypeSelection
@@ -118,16 +117,16 @@ class TextExtractionParams(TextStepParams):
 class OcrParams(_AnalyticParams):
     """`cipher ocr`."""
 
-    engine: OcrEngine = Field(
-        OcrEngine.INDRA,
-        description="indra: Indra OCR on CPU, no server, and where each block sits (translated previews, "
-        "box corrections); jina: jina-ocr-v1 on a GPU, a little more accurate, text only",
-    )
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired(cls, data: Any) -> Any:
+        """Runs stored while there was a choice of OCR engine still load."""
+        return {k: v for k, v in data.items() if k not in ("engine", "figures")} if isinstance(data, dict) else data
+
     all_images: bool = Field(False, description="Skip the CLIP text gate and OCR every image")
     clip_threshold: float = Field(0.5, ge=0.0, le=1.0, description="Text-gate score an image needs to be OCR'd")
     min_chars: int = Field(20, ge=0, description="PDF pages with fewer text-layer chars are OCR'd")
     force: bool = Field(False, description="OCR every PDF page, not just image-based ones")
-    figures: bool = Field(False, description="jina only: also locate and caption figures")
 
 
 class TextEmbeddingParams(TextStepParams):

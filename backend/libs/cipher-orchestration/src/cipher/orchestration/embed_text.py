@@ -648,6 +648,7 @@ async def embed_text_workflow(
         )
     if pending_total and await _is_large_load(chunk_store, enrichment_repo, pending_files=pending_total):
         await chunk_store.drop_search_indexes()
+        await session.commit()
 
     # The chunker needs its own tokenizer instance: a fast (Rust) tokenizer is
     # a single mutably-borrowed object, and the consumer's model.encode()
@@ -724,6 +725,7 @@ async def embed_text_workflow(
     logger.success(f"Embedded text for {total_count} files into {total_chunks} chunks ({total_failed} failed)")
     if pending_total:
         await chunk_store.ensure_schema()  # rebuild whatever search index is missing (dropped above, or interrupted)
+        await session.commit()
     await sync_search_vector_indexes(engine, table="chunk", dataset_id=dataset_id)
     summaries = await embed_summary_chunks(session, chunk_store, dataset_id=dataset_id, model=model)
     if summaries:
@@ -731,6 +733,7 @@ async def embed_text_workflow(
     # mentions extracted before these chunks existed (or whose chunk a re-embed replaced)
 
     anchored = await PostgresMentionRepository(session=session).backfill_chunk_ids(dataset_id=dataset_id)
+    await session.commit()
     if anchored:
         logger.success(f"Anchored {anchored} mentions to their chunks")
     return total_count

@@ -26,13 +26,13 @@ Loads from a local directory only (`local_files_only`); the checkpoint bundles
 its mDeBERTa encoder config and tokenizer, so nothing else is fetched.
 
 ```
-huggingface-cli download fastino/gliner2.5-multi-v1 --local-dir ~/models/gliner/gliner2.5-multi-v1
+cipher download-models --only gliner2.5-multi-v1
 ```
 
 ## Endpoints
 
 ```
-GLINER_MODEL_DIR=~/models/gliner/gliner2.5-multi-v1   # default
+MODEL_DIR=/path/to/models   # or GLINER_MODEL_DIR=<its own folder>
 GLINER_MODEL_DEVICE=cpu
 pygliner-api
 

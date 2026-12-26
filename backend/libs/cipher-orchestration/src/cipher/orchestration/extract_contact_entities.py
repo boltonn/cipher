@@ -227,6 +227,7 @@ async def extract_contact_entities_workflow(session: "AsyncSession", dataset_id:
                     ]
                 )
                 counts["org_relations"] += 1
+        await session.commit()
 
     logger.success(f"Contacts -> mentions for dataset {dataset_id}: {counts}")
     return counts

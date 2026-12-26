@@ -78,4 +78,5 @@ async def link_domain_selectors(session: AsyncSession, dataset_id: str) -> int:
             )
         )
         linked += 1
+    await session.commit()
     return linked

@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- The first thing on screen after power-on: waits for the app, then opens it. Opened from disk, so it needs no server.
+     `?preview` keeps it up for a few seconds when the app is already running. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Cipher</title>
+    <style>
+      body {
+        margin: 0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        background: #0a0a0c;
+        color: #a1a1aa;
+        font: 16px/1.6 Inter, system-ui, sans-serif;
+        text-align: center;
+      }
+      img { width: 96px; height: 96px; object-fit: contain; }
+      h1 { margin: 0; color: #6366f1; font-size: 26px; font-weight: 600; letter-spacing: 0.18em; }
+      p { margin: 0; max-width: 30em; }
+      .bar { width: 220px; height: 3px; border-radius: 3px; background: #27272a; overflow: hidden; }
+      .bar::after {
+        content: "";
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: 3px;
+        background: #6366f1;
+        animation: slide 1.4s ease-in-out infinite;
+      }
+      @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      .stuck .bar { display: none; }
+    </style>
+  </head>
+  <body>
+    <img src="../../frontend/public/cipher-logo-256.png" alt="" />
+    <h1>CIPHER</h1>
+    <div class="bar"></div>
+    <p id="message" role="status">Starting up. This takes about a minute.</p>
+    <script>
+      const APP = "http://localhost:3000/start";
+      const API = "http://localhost:8000/api/start/status";
+      const STUCK_AFTER_MS = 5 * 60_000;
+      const began = Date.now();
+      const shownForMs = location.search === "?preview" ? 6_000 : 0;
+
+      const isUp = (url) => fetch(url, { mode: "no-cors", cache: "no-store" }).then(() => true, () => false);
+
+      async function check() {
+        const waited = Date.now() - began;
+        if ((await isUp(API)) && (await isUp(APP)) && waited >= shownForMs) return location.replace(APP);
+        if (waited > STUCK_AFTER_MS) {
+          document.body.className = "stuck";
+          document.getElementById("message").textContent =
+            "Cipher isn't starting. Hold the power button until the laptop turns off, then turn it on again. Your files and finished work are safe.";
+        }
+        setTimeout(check, 1_000);
+      }
+      check();
+    </script>
+  </body>
+</html>

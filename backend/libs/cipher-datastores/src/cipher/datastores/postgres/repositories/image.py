@@ -232,7 +232,6 @@ class PostgresImageRepository(ImageRepository):
         if (scope := current_scope()) is not None:
             where.append(ImageTable.dataset_ids.contained_by(sorted(scope.writable)))
         result = await self.session.execute(delete(ImageTable).where(*where))
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def add_image(self, image: ImageCreate, file_id: str) -> Image:
@@ -250,7 +249,6 @@ class PostgresImageRepository(ImageRepository):
         )
         result = await self.session.execute(stmt)
         image_table = result.scalar_one_or_none()
-        await self.session.commit()
 
         if image_table is not None:
             return Image.model_validate({**image_table.__dict__, "file_id": file_id})
@@ -286,7 +284,7 @@ class PostgresImageRepository(ImageRepository):
 
         for field, value in data.model_dump(exclude_unset=True, exclude={"tags"}).items():
             setattr(image_table, field, value)
-        await self.session.commit()
+        await self.session.flush()
         if data.tags is not None:
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.CONTENT,
@@ -323,9 +321,7 @@ class PostgresImageRepository(ImageRepository):
                 tag=tag,
                 label=label,
                 source=TagSource.user(user_id),
-                commit=False,
             )
-        await self.session.commit()
         return ImageTagResult(updated=len({*positive, *negative, *cleared}))
 
     async def set_tag_scores(self, *, tag: str, scores: dict[str, float], model: str) -> None:
@@ -396,7 +392,6 @@ class PostgresImageRepository(ImageRepository):
         )
 
         result = await self.session.execute(upsert_stmt)
-        await self.session.commit()
 
         image_table = result.scalar_one()
         return Image.model_validate({**image_table.__dict__, "file_id": file_id})
@@ -413,7 +408,6 @@ class PostgresImageRepository(ImageRepository):
         upsert_stmt = stmt.on_conflict_do_update(index_elements=["id"], set_=_upsert_set(stmt.excluded))
 
         await self.session.execute(upsert_stmt)
-        await self.session.commit()
 
         del rows
 
