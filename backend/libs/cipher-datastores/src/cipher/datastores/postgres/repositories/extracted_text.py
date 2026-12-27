@@ -123,7 +123,9 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         if not file_ids:
             return {}
         rows = await self.session.execute(
-            select(FileTable.id, FileTable.text_id).where(FileTable.id.in_(file_ids), FileTable.text_id.is_not(None))
+            select(FileTable.id, FileTable.text_id).where(
+                any_of(FileTable.id, file_ids), FileTable.text_id.is_not(None)
+            )
         )
         return {file_id: text_id for file_id, text_id in rows.all()}
 

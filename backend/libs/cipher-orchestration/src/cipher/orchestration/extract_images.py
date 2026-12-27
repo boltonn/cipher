@@ -11,6 +11,7 @@ copy, as archive members do. A re-run adds only images not yet recorded (`datase
 """
 
 import asyncio
+import math
 import os
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -27,6 +28,7 @@ from tqdm import tqdm
 from cipher.datastores.postgres.repositories import PostgresEnrichmentRepository, PostgresFileRepository
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.file import FileTable
+from cipher.datastores.postgres.utils import any_of
 from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, ProcessingStatus
 from cipher.schemas.ingestion.file import FileCreate
 from cipher.utils.output import OutputStore
@@ -61,7 +63,7 @@ async def _read_copies(session: "AsyncSession", *, dataset_id: str, sha256s: lis
         .join(EnrichmentTable, EnrichmentTable.enrichable_id == FileTable.id)
         .where(
             FileTable.dataset_id == dataset_id,
-            FileTable.sha256.in_(sha256s),
+            any_of(FileTable.sha256, sha256s),
             EnrichmentTable.enrichable_type == EnrichableType.FILE,
             EnrichmentTable.enrichment_type == EnrichmentType.IMAGE_EXTRACTION,
             EnrichmentTable.status == ProcessingStatus.COMPLETED,
@@ -125,6 +127,7 @@ async def extract_images(
     total = await enrichments.count_pending(
         enrichment_type=EnrichmentType.IMAGE_EXTRACTION, enrichable_type=EnrichableType.FILE, dataset_id=dataset_id
     )
+    batch_size = min(batch_size, math.ceil(total / 4) or 1)  # a small run shows its pace apart from its start-up too
     counts: Counter[str] = Counter()
     read_this_run: set[str] = set()
     pool = ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))

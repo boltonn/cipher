@@ -76,7 +76,7 @@ export function DataTableColumnHeader<T>({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{column.header}</span>
+        <span className="text-xs font-medium text-muted-foreground">{column.header}</span>
       )}
 
       {column.filterable && (

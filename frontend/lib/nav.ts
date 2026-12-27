@@ -7,7 +7,6 @@ import {
   CalendarDays,
   Database,
   FileText,
-  FolderInput,
   HelpCircle,
   Home,
   Image as ImageIcon,
@@ -53,14 +52,6 @@ export const NAV = {
     url: "/",
     icon: Home,
     blurb: "Where you left off — recent datasets and running enrichment.",
-  } as NavItem,
-
-  /** Shown to admins where data drives can be browsed from the app. */
-  start: {
-    title: "Process files",
-    url: "/start",
-    icon: FolderInput,
-    blurb: "Pick a folder on a plugged-in drive, choose analytics, and go.",
   } as NavItem,
 
   find: [

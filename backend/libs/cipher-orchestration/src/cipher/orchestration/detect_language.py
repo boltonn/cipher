@@ -8,6 +8,7 @@ a known language other than English, or unknown text in another script, are sent
 CPU only: fastText lid.176 by default, or lingua (`LanguageDetector`).
 """
 
+import math
 from collections import Counter
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -85,6 +86,7 @@ async def detect_language_workflow(
         enrichment_type=EnrichmentType.LANGUAGE_DETECTION, enrichable_type=EnrichableType.FILE, dataset_id=dataset_id
     )
     total = await enrichments.count_pending(**pending)
+    batch_size = min(batch_size, math.ceil(total / 4) or 1)  # a small run shows its pace apart from its start-up too
     counts = {"files": 0, "chunks": 0, "unknown": 0}
     languages: Counter[str] = Counter()
     with tqdm(total=total, desc="Detecting languages", unit=" file") as progress:

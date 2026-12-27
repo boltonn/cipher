@@ -1,5 +1,6 @@
 "use client";
 
+import { CipherWordmark } from "@/components/cipher-wordmark";
 import { SidebarAccountMenu } from "@/components/sidebar-account-menu";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -20,12 +21,11 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { useIsMenuHidden, useStartStatus } from "@/features/start/hooks/use-start";
+import { useIsMenuHidden } from "@/features/start/hooks/use-start";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
 import { NAV, type NavItem } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { ChevronRight } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -149,29 +149,17 @@ const data = {
 export function AppSidebar() {
   const pathname = usePathname();
   const isAdmin = useIsAdmin();
-  const { data: startStatus } = useStartStatus();
   const isMenuHidden = useIsMenuHidden();
 
-  if (isMenuHidden) return null;
+  // The page keeps its frame: `SidebarInset` takes it from the sidebar beside it.
+  if (isMenuHidden) return <div className="peer hidden" data-variant="inset" data-state="collapsed" />;
 
   return (
     <Sidebar variant="inset" className="dark night-rail" collapsible="icon">
       {/* Header */}
       <SidebarHeader className="h-14 justify-center px-3 bg-sidebar/85 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center">
-        <Link href="/" className="flex items-center gap-2.5 group transition-opacity hover:opacity-80">
-          <div className="relative h-8 w-8 shrink-0">
-            <Image
-              src="/cipher-logo-256.png"
-              alt="Cipher.ai logo"
-              fill
-              className="object-contain"
-              priority
-              sizes="32px"
-            />
-          </div>
-          <span className="text-[15px] font-semibold tracking-[0.18em] text-primary group-data-[collapsible=icon]:hidden">
-            CIPHER
-          </span>
+        <Link href="/" className="transition-opacity hover:opacity-80">
+          <CipherWordmark textClassName="group-data-[collapsible=icon]:hidden" />
         </Link>
       </SidebarHeader>
 
@@ -182,7 +170,6 @@ export function AppSidebar() {
             {data.main.map((item) => (
               <MenuItem key={item.title} item={item} pathname={pathname} />
             ))}
-            {startStatus?.isAvailable && <MenuItem item={NAV.start} pathname={pathname} />}
           </SidebarMenu>
         </SidebarGroup>
 

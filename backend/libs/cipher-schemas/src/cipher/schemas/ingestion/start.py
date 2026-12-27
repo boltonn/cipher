@@ -5,14 +5,15 @@ from datetime import datetime
 from pydantic import Field
 
 from cipher.schemas._base.base import BaseModel, EnumStr
+from cipher.schemas.ingestion.dataset import FiletypeBreakdownItem
 from cipher.schemas.ingestion.enrichment import EnrichmentType
-from cipher.schemas.ingestion.run_plan import RunStatus
+from cipher.schemas.ingestion.run_plan import STAGING_RUN, RunStatus
 
 COMPUTER_CHECK_NOTE = "System check"
 """The note on a system check's plan: how its runs are told from a dataset's."""
 
-FINDING_STEPS = (EnrichmentType.ARCHIVE_EXTRACTION, EnrichmentType.TEXT_EXTRACTION)
-"""What runs over a folder before its analytics are chosen, so their times are counted rather than guessed."""
+STAGING_STEPS = (STAGING_RUN, EnrichmentType.ARCHIVE_EXTRACTION.value)
+"""What staging a folder runs: listing and typing its files, then the ones inside archives."""
 
 
 class CheckedStep(BaseModel):
@@ -20,13 +21,16 @@ class CheckedStep(BaseModel):
 
     step_type: EnumStr
     status: RunStatus
+    unit: EnumStr = Field(default="file", description="What `unit_count` counts: files, images, pages")
+    unit_count: int = Field(default=0, description="How many it went through")
+    duration_seconds: float | None = Field(default=None, description="Time that took, loading its models left out")
     error_message: str | None = Field(default=None, description="Why it failed")
 
 
 class ComputerCheck(BaseModel):
-    """The latest check of this computer."""
+    """The latest check of this computer, or what the first one will run."""
 
-    date_created: datetime
+    date_created: datetime | None = Field(default=None, description="None while there hasn't been one")
     steps: list[CheckedStep] = Field(default_factory=list)
 
 
@@ -40,7 +44,7 @@ class StartStatus(BaseModel):
     is_timed: bool = Field(description="A computer check finished on this hardware, so estimates are its own")
     has_results: bool = Field(description="An analytic has finished on real files; until then the menu is hidden")
     is_checking: bool = Field(description="A computer check is running")
-    check: ComputerCheck | None = Field(default=None, description="None until the running check has queued its steps")
+    check: ComputerCheck
 
 
 class StartRequest(BaseModel):
@@ -55,13 +59,37 @@ class DriveFolder(BaseModel):
 
     name: str
     path: str
+    date_modified: datetime | None = Field(default=None)
+    total_bytes: int | None = Field(default=None, description="Size of the drive, when the folder is one")
+    free_bytes: int | None = Field(default=None, description="Space left on the drive, when the folder is one")
+
+
+class DriveFile(BaseModel):
+    """A file as its folder lists it; its type is taken from its name, nothing is read."""
+
+    name: str
+    filetype: str
+    filetype_group: str
+    size_bytes: int
+    date_modified: datetime | None = Field(default=None)
 
 
 class DriveListing(BaseModel):
-    """One folder's content: the folders in it, and how many files sit directly in it."""
+    """What sits directly in one folder."""
 
     path: str
     name: str
     parent: str | None = Field(default=None, description="The folder above; none at the list of drives")
     folders: list[DriveFolder] = Field(default_factory=list)
+    files: list[DriveFile] = Field(default_factory=list, description="By name; the first ones when there are many")
     file_count: int = Field(default=0, description="Files directly in this folder, not below it")
+
+
+class DriveSummary(BaseModel):
+    """Everything in a folder and below it, counted without reading any of it."""
+
+    file_count: int
+    size_bytes: int
+    by_filetype_group: list[FiletypeBreakdownItem] = Field(default_factory=list, description="Largest first")
+    is_complete: bool = Field(description="False when there was more than could be counted quickly")
+    dataset_id: str | None = Field(default=None, description="The dataset this folder was last processed into")

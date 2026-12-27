@@ -314,13 +314,16 @@ export function useOntology() {
   });
 }
 
-/** Entity / selector counts for these datasets -- the dataset-view breakdown chart. */
-export function useEntityBreakdown(datasetIds: string[]) {
+/** Entity / selector counts for these datasets -- the dataset-view breakdown chart; `isLive` keeps them current. */
+export function useEntityBreakdown(datasetIds: string[], { isLive = false }: { isLive?: boolean } = {}) {
   return useQuery({
-    queryKey: ["entities", "breakdown", datasetIds],
+    // `isLive` in the key: the counts are read once more when a run ends.
+    queryKey: ["entities", "breakdown", datasetIds, isLive],
+    placeholderData: (previous, query) => (String(query?.queryKey[2]) === String(datasetIds) ? previous : undefined),
     queryFn: () => entitiesService.getBreakdown(datasetIds),
     enabled: datasetIds.length > 0,
     staleTime: 60_000,
+    refetchInterval: isLive && 10_000,
   });
 }
 

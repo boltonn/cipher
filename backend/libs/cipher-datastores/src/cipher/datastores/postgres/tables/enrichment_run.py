@@ -49,7 +49,8 @@ class EnrichmentRunTable(Base):
     computer: Mapped[str | None] = mapped_column(String, nullable=True)
     """The hardware it ran on (`cipher.utils.computer`)."""
     startup_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
-    """From claiming the plan step until its work began (loading models); not part of `duration_seconds`."""
+    """Loading models, and what its first files took over the pace of the later ones; not part of
+    `duration_seconds`, which grows with the folder."""
     text_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """Text read, for the steps whose time follows it (`TEXT_SIZED_STEPS`)."""
 
@@ -61,6 +62,8 @@ class EnrichmentRunTable(Base):
     worker: Mapped[str | None] = mapped_column(String, nullable=True)
     process: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # {host, worker_pid, pid, log}
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    filetype_selection: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    """The files its whole plan was limited to (`FiletypeSelection`); null for every file."""
     requested_by: Mapped[str | None] = mapped_column(String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
     code_version: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # {"approved": {...}, "ran": {...}}

@@ -23,10 +23,10 @@ from cipher.api.deps.datastores import (
 )
 from cipher.api.deps.github import GithubClientDep, OptionalGithubClientDep
 from cipher.api.deps.postgres import EnrichmentRepositoryDep, EnrichmentRunRepositoryDep
-from cipher.api.services.enrichment_estimator import build_dataset_estimates
 from cipher.api.services.filetype_selection import check_filetype_selections
 from cipher.api.services.search_assist import brief as write_brief
 from cipher.api.settings import settings
+from cipher.orchestration.estimate_enrichments import build_dataset_estimates
 from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.ingestion.dataset import (
     Dataset,
@@ -52,6 +52,7 @@ from cipher.schemas.ingestion.dataset_request import (
     EnrichmentRequest,
     EnrichmentRequestResult,
 )
+from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.estimation import (
     ESTIMATE_ORDER,
     DatasetEnrichmentEstimates,
@@ -60,7 +61,7 @@ from cipher.schemas.ingestion.estimation import (
     total_estimate_seconds,
 )
 from cipher.schemas.ingestion.file import FileBrowserRequest, FileBrowserResponse
-from cipher.schemas.ingestion.run_plan import STAGING_RUN, PlanStep, plan_step_rows, step_command
+from cipher.schemas.ingestion.run_plan import STAGING_RUN, EstimateRequest, PlanStep, plan_step_rows, step_command
 from cipher.schemas.ingestion.user import User
 from cipher.schemas.interaction.comment import CommentableType
 from cipher.schemas.interaction.global_search import DatasetBrief
@@ -523,6 +524,50 @@ async def get_dataset_enrichment_estimates(
         file_repo=files,
         enrichment_repo=enrichments,
         run_repo=runs,
+    )
+
+
+@router.post(
+    "/{id}/enrichment-estimates",
+    summary="The same estimates, for steps with their own options",
+    response_model=DatasetEnrichmentEstimates,
+    response_model_by_alias=True,
+)
+async def estimate_steps(
+    id: DatasetIdDep,
+    request: EstimateRequest,
+    datasets: DatasetRepositoryDep,
+    files: FileRepositoryDep,
+    enrichments: EnrichmentRepositoryDep,
+    runs: EnrichmentRunRepositoryDep,
+):
+    """Every analytic's estimate, with the options given for `steps` (as `POST /runs/plans` takes them) and defaults.
+
+    Each reads what the plan's filter and the analytics it builds on leave it, as it would when run.
+    """
+    if await datasets.get_dataset_by_id(dataset_id=id) is None:
+        raise HTTPException(status_code=404, detail=f"Dataset not found: {id}")
+    check_filetype_selections(
+        ((step.step_type, step.parameters) for step in request.steps), plan_selection=request.filetype_selection
+    )
+    return await build_dataset_estimates(
+        dataset_id=id,
+        dataset_repo=datasets,
+        file_repo=files,
+        enrichment_repo=enrichments,
+        run_repo=runs,
+        params_by_type={
+            EnrichmentType(step.step_type): step.parameters
+            for step in request.steps
+            if step.step_type in EnrichmentType
+        },
+        assumed_shares={
+            EnrichmentType(step.step_type): step.assumed_share
+            for step in request.steps
+            if step.assumed_share is not None
+        },
+        filetype_selection=request.filetype_selection,
+        is_ocr_planned=request.is_ocr_planned,
     )
 
 

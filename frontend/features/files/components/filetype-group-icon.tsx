@@ -1,4 +1,5 @@
 import {
+  Contact,
   File as FileIcon,
   FileArchive,
   FileAudio,
@@ -16,6 +17,7 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
   archive: FileArchive,
   audio: FileAudio,
   code: FileCode,
+  contact: Contact,
   document: FileText,
   email: Mail,
   image: FileImage,

@@ -29,6 +29,9 @@ class Settings(BaseSettings):
         alias="PYVLLM_MODEL_DIR",
         description="Gemma 4 weights, served as both `llm` and `translate`",
     )
+    host: str | None = Field(
+        default=None, alias="PYVLLM_HOST", description="Address the models listen on (none: every network interface)"
+    )
     llm_gpu: int = Field(default=1, ge=0, alias="PYVLLM_LLM_GPU", description="GPU index `llm` runs on")
     translate_gpu: int = Field(
         default=0, ge=0, alias="PYVLLM_TRANSLATE_GPU", description="GPU index `translate` runs on"

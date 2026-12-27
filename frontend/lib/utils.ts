@@ -15,12 +15,15 @@ export function formatCalendarDate(value: string): string {
   return new Date(`${value.slice(0, 10)}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC" });
 }
 
-/** Human-readable file size, e.g. formatBytes(957466189) -> "957.5 MB" */
+/** Human-readable file size, e.g. formatBytes(957466189) -> "913.1 MB"; at most three digits, so 1005 KB is "1.0 MB". */
 export function formatBytes(bytes: number, decimals = 1): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
-  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / Math.pow(1024, exponent);
+  let [value, exponent] = [bytes, 0];
+  while (value >= 1000 && exponent < units.length - 1) {
+    value /= 1024;
+    exponent += 1;
+  }
   return `${value.toFixed(exponent === 0 ? 0 : decimals)} ${units[exponent]}`;
 }
 

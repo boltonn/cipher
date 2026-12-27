@@ -26,7 +26,7 @@ from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION, ImageTable
-from cipher.datastores.postgres.utils import affected_rows, engine_of
+from cipher.datastores.postgres.utils import affected_rows, any_of, engine_of
 from cipher.datastores.postgres.vectors import nearest
 from cipher.datastores.vector_search import IMAGE_OVERSAMPLE, WINDOW
 from cipher.schemas._base.common import ModelTagType, SortOrder, UriResponse
@@ -155,7 +155,7 @@ async def datasets_by_sha256(session: AsyncSession, sha256s: list[str]) -> dict[
         return {}
     rows = await session.execute(
         select(FileTable.sha256, func.array_agg(distinct(FileTable.dataset_id)))
-        .where(FileTable.sha256.in_(sha256s))
+        .where(any_of(FileTable.sha256, sha256s))
         .group_by(FileTable.sha256)
     )
     return {sha256: sorted(ids) for sha256, ids in rows.tuples().all()}
@@ -429,7 +429,7 @@ class PostgresImageRepository(ImageRepository):
             return {}
         result = await self.session.execute(
             select(ImageTable.id, ImageTable.embedding).where(
-                ImageTable.id.in_(image_ids), ImageTable.embedding.is_not(None)
+                any_of(ImageTable.id, image_ids), ImageTable.embedding.is_not(None)
             )
         )
         return {image_id: np.asarray(embedding).tolist() for image_id, embedding in result.all()}

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from cipher.utils.output import OutputStore
-from cipher.utils.uri import list_files, local_copy, local_path, matches, read_bytes
+from cipher.utils.uri import is_drive_connected, list_files, local_copy, local_path, matches, read_bytes
 
 
 def test_local_path_decodes_file_uris(tmp_path: Path) -> None:
@@ -69,3 +69,32 @@ def test_list_files_filters(tmp_path: Path) -> None:
     assert asyncio.run(found(exclude=["*.tmp"])) == ["b.pdf", "mail/a.eml"]
     assert asyncio.run(found(include=["mail/*"])) == ["mail/a.eml"]
     assert matches("x/y/z.pdf", include=["*.pdf"]) and not matches("a.pdf", exclude=["*.pdf"])
+
+
+def test_list_files_reports_what_it_cannot_read(tmp_path: Path, monkeypatch) -> None:
+    for name in ("a.txt", "bad.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    is_file = Path.is_file
+
+    def fail_on_bad(path: Path) -> bool:
+        if path.name == "bad.txt":
+            raise PermissionError(13, "Permission denied", str(path))
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", fail_on_bad)
+    left_out: list[str] = []
+
+    async def found(**options):
+        return [f.relative_path async for f in list_files(tmp_path, **options)]
+
+    assert asyncio.run(found(on_error=lambda exc: left_out.append(Path(exc.filename).name))) == ["a.txt"]
+    assert left_out == ["bad.txt"]
+    with pytest.raises(PermissionError):
+        asyncio.run(found())
+
+
+def test_an_empty_or_missing_folder_is_no_connected_drive(tmp_path: Path) -> None:
+    assert not is_drive_connected(tmp_path / "gone")
+    assert not is_drive_connected(tmp_path)
+    (tmp_path / "a.txt").write_bytes(b"x")
+    assert is_drive_connected(tmp_path)

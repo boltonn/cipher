@@ -13,7 +13,7 @@ import type {
   EnrichmentProgress,
   SweepRun,
 } from "@/features/datasets/types";
-import type { DatasetEnrichmentEstimates, EnrichmentConfig } from "@/features/datasets/request-types";
+import type { DatasetEnrichmentEstimates, EnrichmentConfig, EstimateRequest } from "@/features/datasets/request-types";
 import type { User } from "@/features/users/types";
 import { apiClient } from "@/lib/api-client";
 import type { PaginatedResponse } from "@/types/common";
@@ -41,8 +41,15 @@ const datasetService = {
     const { data } = await apiClient.get<Dataset>(`/datasets/${id}`, { suppressErrorToast: quiet });
     return data;
   },
-  getStats: async (id: string, params?: DatasetStatsRequest): Promise<DatasetStatsResponse> => {
-    const { data } = await apiClient.get<DatasetStatsResponse>(`/datasets/${id}/stats`, { params });
+  getStats: async (
+    id: string,
+    params?: DatasetStatsRequest,
+    { quiet = false }: { quiet?: boolean } = {}
+  ): Promise<DatasetStatsResponse> => {
+    const { data } = await apiClient.get<DatasetStatsResponse>(`/datasets/${id}/stats`, {
+      params,
+      suppressErrorToast: quiet,
+    });
     return data;
   },
   update: async (id: string, payload: DatasetUpdate): Promise<Dataset> => {
@@ -96,12 +103,16 @@ export function useDatasets(filters: DatasetRequest) {
   });
 }
 
-/** Paginated variant for the datasets table/card views (page is part of the request). */
-export function useDatasetsList(request: DatasetRequest, enabled = true) {
+/** Paginated variant for the datasets table/card views (page is part of the request); `isLive` keeps it up to date. */
+export function useDatasetsList(
+  request: DatasetRequest,
+  { enabled = true, isLive = false }: { enabled?: boolean; isLive?: boolean } = {}
+) {
   return useQuery({
     queryKey: queryKeys.datasets(request),
     queryFn: () => datasetService.searchDatasets(request, request.page ?? 1),
     staleTime: 2000,
+    refetchInterval: isLive && 4_000,
     enabled,
   });
 }
@@ -127,12 +138,28 @@ export function useDatasetUsers(id: string | undefined) {
   });
 }
 
-export function useDatasetStats(id: string | undefined, params: DatasetStatsRequest) {
+/** What a dataset holds; `quiet` leaves the page standing when it is gone, as for one of many in a list. */
+export function useDatasetStats(
+  id: string | undefined,
+  params: DatasetStatsRequest,
+  {
+    isLive = false,
+    quiet = false,
+    stepsDone,
+  }: {
+    isLive?: boolean;
+    quiet?: boolean;
+    /** Counted again after each finished step, as some add files. */
+    stepsDone?: number;
+  } = {}
+) {
   return useQuery({
-    queryKey: ["datasets", id, "stats", params],
-    queryFn: () => datasetService.getStats(id as string, params),
+    queryKey: ["datasets", id, "stats", params, stepsDone],
+    queryFn: () => datasetService.getStats(id as string, params, { quiet }),
     enabled: !!id,
     staleTime: 10_000,
+    placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
+    refetchInterval: isLive && 4_000,
   });
 }
 
@@ -150,7 +177,7 @@ export function useEnrichmentProgress(id: string | undefined, { isLive = false }
     enabled: !!id,
     staleTime: 15_000,
     // Poll while a worker is on any step so the bars animate; stopped queues don't move.
-    refetchInterval: (query) => (isLive || (query.state.data ?? []).some((p) => p.isRunning) ? 4000 : false),
+    refetchInterval: (query) => (isLive ? 2_000 : (query.state.data ?? []).some((p) => p.isRunning) ? 4_000 : false),
   });
 }
 
@@ -171,17 +198,20 @@ export function useResolutionRun(id: string | undefined) {
   });
 }
 
-/** Rough per-enrichment time estimates for a dataset, each on the device that analytic runs on. */
-export function useEnrichmentEstimates(datasetId: string | undefined, { isLive = false }: { isLive?: boolean } = {}) {
+/** Rough per-enrichment time estimates for a dataset, each on its own device. */
+export function useEnrichmentEstimates(
+  datasetId: string | undefined,
+  { isLive = false, ...request }: { isLive?: boolean } & EstimateRequest = {}
+) {
   return useQuery({
-    queryKey: ["datasets", datasetId, "enrichment-estimates"],
+    queryKey: ["datasets", datasetId, "enrichment-estimates", { isLive, ...request }],
     queryFn: async () => {
-      const { data } = await apiClient.get<DatasetEnrichmentEstimates>(`/datasets/${datasetId}/enrichment-estimates`, {
-        suppressErrorToast: true,
-      });
+      const url = `/datasets/${datasetId}/enrichment-estimates`;
+      const { data } = await apiClient.post<DatasetEnrichmentEstimates>(url, request, { suppressErrorToast: true });
       return data;
     },
     enabled: !!datasetId && datasetId.trim().length > 0,
+    placeholderData: (previous) => (previous?.datasetId === datasetId ? previous : undefined),
     staleTime: 30_000,
     refetchInterval: isLive ? 10_000 : false,
     retry: false,

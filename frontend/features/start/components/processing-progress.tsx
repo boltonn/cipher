@@ -1,131 +1,152 @@
 "use client";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Button } from "@/components/ui/button";
-import { useEnrichmentEstimates, useEnrichmentProgress } from "@/features/datasets/api";
-import { sumEstimates } from "@/features/datasets/request-types";
+import { useEnrichmentConfig, useEnrichmentProgress } from "@/features/datasets/api";
+import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
+import { useEntityBreakdown } from "@/features/entities/hooks/use-entities";
+import { entityTypePlural } from "@/features/entities/lib/entity-type-tree";
+import type { EntityType } from "@/features/entities/types";
 import { RUN_STATUS_ICON } from "@/features/runs/components/run-status-icon";
-import { useRunPlanActions } from "@/features/runs/hooks/use-run-plans";
-import type { RunPlan } from "@/features/runs/types";
+import type { PlanRun, RunPlan, RunStatus } from "@/features/runs/types";
 import { LIVE } from "@/features/runs/utils";
-import { blockedSteps, errorLine, latestSteps, stepLabel, timeLeft } from "@/features/start/utils";
+import { AnalyticInfo } from "@/features/start/components/analytic-info";
+import { AnalyticList, AnalyticRow, stepDescription } from "@/features/start/components/analytic-row";
+import { CARD, SectionLabel } from "@/features/start/components/start-page";
+import {
+  blockedSteps,
+  datasetState,
+  errorLine,
+  latestSteps,
+  runningWord,
+  stepProgress,
+  STAGING_STEPS,
+  timeText,
+} from "@/features/start/utils";
 import { cn } from "@/lib/utils";
-import { ArrowRight, RotateCw, Square } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
-/** The list of analytics it replaces is long, so the page may be scrolled far down. Stable, so it runs once. */
-const showTop = (element: HTMLElement | null) => element?.scrollIntoView({ block: "start" });
-
-/** The queued analytics: how far each is, time left, and where to go when it's over. */
-export function ProcessingProgress({ datasetId, plan }: { datasetId: string; plan: RunPlan }) {
-  const steps = latestSteps(plan);
-  const blocked = blockedSteps(steps);
-  const isOver = !steps.some(
-    (step) => LIVE.includes(step.status) || (step.status === "queued" && !blocked.has(step.stepType))
+/** How many people, organizations and so on have been found up to now, each opening its own list. */
+function FoundSoFar({ datasetId, isLive }: { datasetId: string; isLive: boolean }) {
+  const { data } = useEntityBreakdown([datasetId], { isLive });
+  if (!data?.byEntityType.length) return null;
+  return (
+    <section aria-label="Found" className={cn(CARD, "flex flex-wrap items-center gap-x-10 gap-y-4 px-6 py-5")}>
+      <SectionLabel>{isLive ? "Found so far" : "Found"}</SectionLabel>
+      {data.byEntityType.map(({ key, count }) => {
+        const { Icon, textClass } = ENTITY_TYPE_META[key as EntityType];
+        return (
+          <Link
+            key={key}
+            href={`/entities?${new URLSearchParams({ datasetId, entityType: key })}`}
+            className="group flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <Icon className={cn("size-4", textClass)} />
+            <span className="text-lg font-semibold text-foreground tabular-nums group-hover:text-primary">
+              {count.toLocaleString()}
+            </span>
+            {(count === 1 ? ENTITY_TYPE_META[key as EntityType].label : entityTypePlural(key)).toLowerCase()}
+          </Link>
+        );
+      })}
+    </section>
   );
-  const { data: progress } = useEnrichmentProgress(datasetId, { isLive: !isOver });
-  const { data: estimates } = useEnrichmentEstimates(datasetId, { isLive: !isOver });
-  const { cancelPlan, requeueRun } = useRunPlanActions();
-  const progressByType = new Map(progress?.map((entry) => [entry.enrichmentType, entry]));
-  const done = steps.filter((step) => step.status === "completed").length;
-  const left = timeLeft(steps, estimates?.items ?? []);
+}
+
+/** Queued, failed and so on, in the words of someone waiting for it. */
+const WORDS: Record<RunStatus, string> = {
+  queued: "Waiting",
+  running: "Working…",
+  cancelling: "Pausing…",
+  cancelled: "Paused",
+  stopped: "Paused",
+  completed: "Done",
+  failed: "Failed",
+};
+
+const isPaused = ({ status }: PlanRun) => status === "cancelled" || status === "stopped";
+
+/** How far a step is, or how long it took with loading its models. */
+function stateOf(step: PlanRun, share: number | undefined, isBlocked: boolean): string {
+  const percent = share && `${Math.floor(share * 100)}%`;
+  if (isBlocked) return "Not run";
+  if (step.status === "completed" && step.durationSeconds !== null) {
+    return timeText(Math.max(step.durationSeconds + (step.startupSeconds ?? 0), 1));
+  }
+  if (step.status === "running") return percent || runningWord(share);
+  if (isPaused(step) && !share) return WORDS.queued;
+  return isPaused(step) && percent && share < 1 ? `Paused at ${percent}` : WORDS[step.status];
+}
+
+/** Every analytic chosen for a dataset with how far it is, and what they have found. */
+export function ProcessingProgress({ datasetId, plans }: { datasetId: string; plans: RunPlan[] }) {
+  const { isRunning, steps } = datasetState(plans);
+  const { data: progress } = useEnrichmentProgress(datasetId, { isLive: isRunning });
+  const { data: config } = useEnrichmentConfig();
+  /** Across several plans, which each count their steps from zero. The ones that finish a run come last. */
+  const placeOf = ({ stepType }: PlanRun) => (config ? config.pipelineOrder.indexOf(stepType) + 1 || Infinity : 0);
+  const [infoOf, setInfoOf] = useState<string | null>(null);
+  const blocked = new Set(plans.flatMap((plan) => [...blockedSteps(latestSteps([plan]))]));
+  const rows = steps
+    .filter((step) => !STAGING_STEPS.has(step.stepType))
+    .sort((a, b) => (placeOf(a) === placeOf(b) ? a.position - b.position : placeOf(a) - placeOf(b)))
+    .map((step) => {
+      const { share, detail } = stepProgress(
+        step,
+        progress?.find((entry) => entry.enrichmentType === step.stepType)
+      );
+      return { step, share, detail, state: stateOf(step, share, blocked.has(step.id)) };
+    });
+  const open = rows.find(({ step }) => step.stepType === infoOf);
 
   return (
-    <section ref={showTop} className="scroll-mt-36 rounded-2xl border border-border bg-muted/40">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4">
-        <div>
-          <h2 className="text-sm font-medium text-foreground">
-            {!isOver ? "Processing" : done === steps.length ? "Done" : "Finished, but not everything ran"}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {done} of {steps.length} steps done
-            {!isOver && left.length > 0 && <span className="text-annotation"> · {sumEstimates(left)} left</span>}
-          </p>
-        </div>
-        {isOver ? (
-          <Button asChild>
-            <Link href={`/datasets/${datasetId}`}>
-              See the results <ArrowRight />
-            </Link>
-          </Button>
-        ) : (
-          <ConfirmDialog
-            trigger={
-              <Button variant="outline" size="sm">
-                <Square size={12} /> Stop
-              </Button>
-            }
-            title="Stop processing?"
-            description="What is already done is kept. You can run the rest later from the dataset's processing page."
-            confirmLabel="Stop"
-            onConfirm={() => cancelPlan.mutate(plan.planId)}
-            isPending={cancelPlan.isPending}
-          />
-        )}
-      </div>
-      <ul className="divide-y divide-border/60">
-        {steps.map((step) => {
-          const entry = progressByType.get(step.stepType);
-          const isBlocked = blocked.has(step.stepType);
-          const handled = entry ? entry.total - (entry.counts.pending ?? 0) - (entry.counts.processing ?? 0) : 0;
-          const percent = entry?.total ? Math.round((handled / entry.total) * 100) : 0;
+    <div className="mt-4 space-y-4">
+      <FoundSoFar datasetId={datasetId} isLive={isRunning} />
+      <AnalyticList label="Analytics" headings={["What it does", "Files", "Time"]}>
+        {rows.map(({ step, share, detail, state }) => {
+          const isBlocked = blocked.has(step.id);
+          const isWaiting = step.status === "queued" || (isPaused(step) && !share);
           return (
-            <li key={step.stepType} className="px-5 py-3">
-              <div className="flex items-center gap-3">
-                {RUN_STATUS_ICON[isBlocked ? "cancelled" : step.status]}
-                <span
-                  className={cn(
-                    "text-sm",
-                    step.status === "queued" || isBlocked ? "text-muted-foreground" : "text-foreground"
-                  )}
-                >
-                  {stepLabel(step.stepType)}
-                </span>
-                <span
-                  className={cn(
-                    "ml-auto text-xs tabular-nums",
-                    step.status === "failed" ? "text-destructive" : "text-muted-foreground"
-                  )}
-                >
-                  {isBlocked
-                    ? "Not run: an earlier step didn't finish"
-                    : step.status === "running"
-                      ? entry?.total
-                        ? `${percent}%`
-                        : "Starting"
-                      : step.status === "queued"
-                        ? "Waiting"
-                        : step.status === "cancelling"
-                          ? "Stopping"
-                          : step.status === "completed"
-                            ? ""
-                            : step.status === "failed"
-                              ? "Failed"
-                              : "Stopped"}
-                </span>
-                {step.status === "failed" && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => requeueRun.mutate(step.id)}
-                    disabled={requeueRun.isPending}
-                  >
-                    <RotateCw size={12} /> Try again
-                  </Button>
-                )}
-              </div>
-              {step.status === "running" && !!entry?.total && (
-                <div className="mt-2 ml-6 h-1 overflow-hidden rounded-full bg-border">
-                  <div className="h-full bg-primary transition-all" style={{ width: `${percent}%` }} />
-                </div>
-              )}
-              {step.status === "failed" && step.errorMessage && (
-                <p className="mt-1 ml-6 line-clamp-2 text-xs text-muted-foreground">{errorLine(step.errorMessage)}</p>
-              )}
-            </li>
+            <AnalyticRow
+              key={step.id}
+              type={step.stepType}
+              lead={
+                RUN_STATUS_ICON[
+                  isBlocked ? "cancelled" : isWaiting ? "queued" : isPaused(step) ? "stopped" : step.status
+                ]
+              }
+              isOn={LIVE.includes(step.status) || step.status === "completed"}
+              isLive={LIVE.includes(step.status)}
+              about={
+                step.status === "failed" && step.errorMessage ? (
+                  <span className="text-destructive">{errorLine(step.errorMessage)}</span>
+                ) : isBlocked ? (
+                  "It needs an analytic that didn't finish."
+                ) : (
+                  stepDescription(step.stepType)
+                )
+              }
+              amount={isWaiting ? undefined : detail}
+              time={state}
+              onInfo={() => setInfoOf(step.stepType)}
+            />
           );
         })}
-      </ul>
-    </section>
+      </AnalyticList>
+      {open && (
+        <AnalyticInfo
+          type={open.step.stepType}
+          order={rows.map(({ step }) => step.stepType)}
+          facts={[
+            {
+              label: "Status",
+              value: open.step.status === "completed" ? `Done, took ${open.state.toLowerCase()}` : open.state,
+            },
+            ...(open.detail ? [{ label: "In this dataset", value: open.detail }] : []),
+          ]}
+          onOpen={setInfoOf}
+          onClose={() => setInfoOf(null)}
+        />
+      )}
+    </div>
   );
 }

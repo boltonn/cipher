@@ -69,7 +69,7 @@ None (no migration).
 - `curl -F file=@scan.pdf localhost:8000/chat/attachments/preview` → `"scannedPageCount": 1`, `charCount` > 0.
 - Attach a scanned PDF, a CSV and a `.zip` in chat: chips read "1 scanned page", "N characters" (table icon), and
   "Archive · Add as dataset"; sending leaves the zip out with a toast.
-- Upload as a dataset → files under `UPLOADS_URI/<id>/`, a queued `staging` plan on `/datasets/<id>/processing`.
+- Upload as a dataset → files under `UPLOADS_URI/<id>/`, a queued `staging` plan on `/datasets/<id>/analytics`.
 
 ## Gotchas
 - Indra runs in spawned worker processes: any script that calls the reader needs an `if __name__ == "__main__"`

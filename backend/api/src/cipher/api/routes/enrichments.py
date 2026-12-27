@@ -20,10 +20,12 @@ from cipher.schemas.ingestion.enrichment import (
     EnrichmentStageProgress,
     EnrichmentType,
     FailedEnrichment,
+    FiletypeSelection,
     ProcessingStatus,
     SweepRun,
 )
-from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER
+from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER, files_to_read
+from cipher.schemas.ingestion.run_plan import StepPool, step_requirements
 
 router = APIRouter(prefix="/enrichments", tags=["enrichments"])
 
@@ -47,13 +49,15 @@ class EnrichmentRunRequest(BaseModel):
 class EnrichmentConfig(BaseModel):
     """Static pipeline metadata for clients.
 
-    Display order, hard prerequisites, run-after order (when both are chosen), and which analytics the API can
-    trigger directly.
+    Display order, hard prerequisites, run-after order (when both are chosen), the files each analytic reads
+    unless told otherwise, the kind of host it runs on, and which analytics the API can trigger directly.
     """
 
     pipeline_order: list[EnrichmentType]
     dependencies: dict[EnrichmentType, list[EnrichmentType]]
     runs_after: dict[EnrichmentType, list[EnrichmentType]]
+    default_files: dict[EnrichmentType, FiletypeSelection]
+    pools: dict[EnrichmentType, StepPool]
     runnable: list[EnrichmentType]
 
 
@@ -64,6 +68,8 @@ async def get_enrichment_config() -> EnrichmentConfig:
         pipeline_order=list(PIPELINE_ORDER),
         dependencies={etype: list(deps) for etype, deps in ENRICHMENT_DEPENDENCIES.items()},
         runs_after={etype: list(steps) for etype, steps in ENRICHMENT_RUNS_AFTER.items()},
+        default_files={etype: files_to_read(etype) for etype in PIPELINE_ORDER},
+        pools={etype: step_requirements(etype.value, {}).pool for etype in PIPELINE_ORDER},
         runnable=list(_RUNNABLE),
     )
 

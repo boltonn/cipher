@@ -673,6 +673,7 @@ async def extract_selectors_workflow(
     selector_cache: dict[_SelectorKey, str] = {}
     processed: set[str] = set()  # texts whose body a copy already scanned
 
+    batch_size = min(batch_size, math.ceil(total / 4) or 1)  # a small run shows its pace apart from its start-up too
     with (
         TextScanner(workers=scan_workers() if workers is None else workers) as scanner,
         tqdm(total=total, desc="Extracting selectors", unit=" file") as pbar,

@@ -664,7 +664,7 @@ async def extract_signatures_workflow(
     *,
     concurrency: int = DEFAULT_LLM_CONCURRENCY,
     model: str | None = None,
-    batch_size: int = 200,
+    batch_size: int = 50,
     limit: int | None = None,
     rebuild: bool = False,
     include_bulk: bool = False,

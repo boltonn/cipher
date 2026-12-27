@@ -12,6 +12,7 @@ from sqlalchemy import text
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import EmailAddress, EmailMetadata
 from cipher.schemas.content.extraction import ExtractedTextCreate, TextExtractor, text_id_for
+from cipher.schemas.ingestion.enrichment import FiletypeSelection
 
 BODY = "Lunch Friday? The usual place at noon."
 
@@ -139,7 +140,12 @@ async def test_scans_without_text_keep_their_own_page_counts(session):
     )
     files = PostgresFileRepository(session=session)
     before = await files.get_ocr_pages(dataset_id)
-    assert (before.scanned, before.unread_pdfs) == (0, 2)
+    assert (before.scanned, before.unread_pages, before.uncounted_pdfs) == (0, 0, 2)
+    await session.execute(
+        text("""UPDATE file SET metadata = '{"page_count": 40}' WHERE id = ANY(:ids)"""), {"ids": [short, long]}
+    )
+    staged = await files.get_ocr_pages(dataset_id)
+    assert (staged.scanned, staged.unread_pages, staged.uncounted_pdfs) == (0, 80, 0)
 
     repo = PostgresExtractedTextRepository(session=session)
     await repo.upsert_many(
@@ -162,4 +168,6 @@ async def test_scans_without_text_keep_their_own_page_counts(session):
     }
     assert counts == {short: 3, long: 200}
     after = await files.get_ocr_pages(dataset_id)
-    assert (after.scanned, after.unread_pdfs, after.is_queued) == (203, 0, False)
+    assert (after.scanned, after.pages, after.unread_pages, after.are_images_chosen) == (203, 203, 0, False)
+    photos = await files.get_ocr_pages(dataset_id, files=FiletypeSelection(filetype_groups=["image"]))
+    assert (photos.scanned, photos.pages) == (0, 0)

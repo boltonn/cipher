@@ -17,13 +17,18 @@ async def session():
         yield session
 
 
-async def _queue(session, *, gpu_waits_for: str) -> None:
-    """A summary step and a gpu step, first in line, after a completed and a failed step."""
+async def _dataset(session) -> str:
     dataset_id = str(uuid4())
     await session.execute(
         text("INSERT INTO dataset (id, name, date_created, date_last_updated) VALUES (:id, :name, now(), now())"),
         {"id": dataset_id, "name": f"claim-test-{dataset_id}"},
     )
+    return dataset_id
+
+
+async def _queue(session, *, gpu_waits_for: str) -> None:
+    """A summary step and a gpu step, first in line, after a completed and a failed step."""
+    dataset_id = await _dataset(session)
     steps = [
         ("text_extraction", "cpu", [], []),
         ("language_detection", "cpu", [], []),

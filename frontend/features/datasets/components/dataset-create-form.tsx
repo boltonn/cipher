@@ -18,7 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { InfoHint } from "@/components/ui/info-hint";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ANALYTICS,
@@ -31,9 +31,10 @@ import {
   type DatasetRequestResult,
   type EnrichmentType,
 } from "@/features/datasets/request-types";
+import { metaFor } from "@/features/datasets/enrichment-steps";
 import { useDatasetRequestConfig, useRequestDataset } from "@/features/datasets/hooks/use-request-dataset";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, Info, Lock, OctagonAlert, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, Lock, OctagonAlert, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 
 const detailsSchema = datasetRequestSchema.pick({
@@ -463,7 +464,9 @@ function AnalyticRow({ analytic, enabled, values, lockedBy, onToggle, onParamCha
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm text-foreground">{analytic.label}</p>
-          <p className="text-xs text-muted-foreground">{analytic.description}</p>
+          <p className="text-xs text-muted-foreground">
+            {(analytic.emits ?? [analytic.type]).map((type) => metaFor(type).description).join(" ")}
+          </p>
           {analytic.dependsOn && analytic.dependsOn.length > 0 && (
             <p className="mt-0.5 text-[11px] text-muted-foreground/70">
               Needs {analytic.dependsOn.map(analyticLabel).join(", ")} -- included automatically
@@ -545,23 +548,6 @@ function AnalyticRow({ analytic, enabled, values, lockedBy, onToggle, onParamCha
         </div>
       )}
     </div>
-  );
-}
-
-function InfoHint({ text }: { text: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label="What is this?"
-          className="text-muted-foreground/60 transition-colors hover:text-foreground"
-        >
-          <Info size={11} />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-64 text-xs leading-relaxed">{text}</TooltipContent>
-    </Tooltip>
   );
 }
 

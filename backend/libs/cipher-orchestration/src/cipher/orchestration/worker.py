@@ -27,8 +27,9 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.postgres.repositories import PostgresEnrichmentRunRepository
-from cipher.orchestration.run_recorder import RUN_ID_ENV
+from cipher.orchestration.run_recorder import RUN_CLOCK_ENV, RUN_ID_ENV
 from cipher.orchestration.session import get_async_engine_from_settings
+from cipher.schemas.ingestion.enrichment import EnrichmentType
 from cipher.schemas.ingestion.run_plan import RunService, RunStatus, StepPool, step_command
 from cipher.utils.version import code_version
 
@@ -106,16 +107,20 @@ class Worker:
             return row
 
     def _step_code(self, row) -> str:
-        """What the step's process runs: its command, after making room on a GPU it shares with the LLM."""
+        """What the step's process runs: its command, after making room on a GPU it shares with the LLM.
+
+        `find-emblems` and `read-identity-documents` start the LLM themselves, once they have found something to read.
+        """
         uses_llm = RunService.LLM.value in (row.services or [])
-        if not self.is_gpu_shared or not (uses_llm or row.pool == StepPool.GPU.value):
+        is_left_alone = row.enrichment_type in (EnrichmentType.EMBLEM_DETECTION, EnrichmentType.IDENTITY_DOCUMENT)
+        if not self.is_gpu_shared or is_left_alone or not (uses_llm or row.pool == StepPool.GPU.value):
             return _RUN_STEP
         return f"from cipher.orchestration.shared_gpu import make_room; make_room(for_llm={uses_llm}); {_RUN_STEP}"
 
     async def _start(self, row) -> None:
         gpu = self._free_gpu() if self.pool is StepPool.GPU else None
         argv = step_command(row.enrichment_type, row.params, dataset_id=row.dataset_id)
-        environment = {**os.environ, RUN_ID_ENV: row.id}
+        environment = {**os.environ, RUN_ID_ENV: row.id, RUN_CLOCK_ENV: str(monotonic())}
         if gpu is not None:
             environment |= {"CUDA_VISIBLE_DEVICES": gpu}
         log_path = self.log_dir / f"{row.id}.log"

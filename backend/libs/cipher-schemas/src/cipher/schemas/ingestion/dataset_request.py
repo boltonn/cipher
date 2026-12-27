@@ -61,6 +61,19 @@ class TextStepParams(_AnalyticParams):
         return self
 
 
+class FiletypeParams(_AnalyticParams):
+    """Params of a step that reads only certain filetypes (`READABLE_FILES`): which of them."""
+
+    filetypes: list[str] = Field(default=[], description="Only read these filetypes (default: every one it can)")
+    exclude_filetypes: list[str] = Field(default=[], description="Skip these filetypes (e.g. gif)")
+
+    @model_validator(mode="after")
+    def _consistent_files(self) -> "FiletypeParams":
+        if both := sorted(set(self.filetypes) & set(self.exclude_filetypes)):
+            raise ValueError(f"Filetype both included and excluded: {', '.join(both)}")
+        return self
+
+
 class ArchiveExtractionParams(_AnalyticParams):
     """`cipher extract-archives`."""
 
@@ -82,7 +95,7 @@ class ArchiveExtractionParams(_AnalyticParams):
     )
 
 
-class ImageExtractionParams(_AnalyticParams):
+class ImageExtractionParams(FiletypeParams):
     """`cipher extract-images`."""
 
     output_uri: str | None = Field(
@@ -114,7 +127,7 @@ class TextExtractionParams(TextStepParams):
     )
 
 
-class OcrParams(_AnalyticParams):
+class OcrParams(FiletypeParams):
     """`cipher ocr`."""
 
     @model_validator(mode="before")
@@ -127,6 +140,7 @@ class OcrParams(_AnalyticParams):
     clip_threshold: float = Field(0.5, ge=0.0, le=1.0, description="Text-gate score an image needs to be OCR'd")
     min_chars: int = Field(20, ge=0, description="PDF pages with fewer text-layer chars are OCR'd")
     force: bool = Field(False, description="OCR every PDF page, not just image-based ones")
+    min_image_side: int = Field(64, ge=1, description="Skip images smaller than this (px)")
 
 
 class TextEmbeddingParams(TextStepParams):
@@ -142,26 +156,30 @@ class TextEmbeddingParams(TextStepParams):
     )
 
 
-class ImageEmbeddingParams(_AnalyticParams):
+class ImageEmbeddingParams(FiletypeParams):
     """`cipher embed-images`."""
 
     classify: bool = Field(False, description="Also score every image with the trained tag heads")
     min_image_side: int = Field(64, ge=1, description="Skip images smaller than this (px)")
 
 
-class FaceDetectionParams(_AnalyticParams):
+class ExifLocationParams(FiletypeParams):
+    """`cipher extract-locations`."""
+
+
+class FaceDetectionParams(FiletypeParams):
     """`cipher detect-faces`."""
 
     min_image_side: int = Field(64, ge=1, description="Skip images smaller than this (px)")
 
 
-class PlateDetectionParams(_AnalyticParams):
+class PlateDetectionParams(FiletypeParams):
     """`cipher detect-plates`."""
 
     min_image_side: int = Field(64, ge=1, description="Skip images smaller than this (px)")
 
 
-class IdentityDocumentParams(_AnalyticParams):
+class IdentityDocumentParams(FiletypeParams):
     """`cipher read-identity-documents`."""
 
     clip_threshold: float = Field(
@@ -184,7 +202,7 @@ class FaceMatchingParams(_AnalyticParams):
     per_face_limit: int = Field(500, ge=1, description="Max candidate faces pulled per representative face")
 
 
-class EmblemDetectionParams(_AnalyticParams):
+class EmblemDetectionParams(FiletypeParams):
     """`cipher find-emblems`."""
 
     threshold: float = Field(0.5, ge=0.0, le=1.0, description="CLIP score that makes an image an emblem candidate")
@@ -255,7 +273,7 @@ class SignatureExtractionParams(_AnalyticParams):
     concurrency: int = Field(DEFAULT_LLM_CONCURRENCY, ge=1, le=64, description="LLM calls in flight at once")
 
 
-class TableExtractionParams(_AnalyticParams):
+class TableExtractionParams(FiletypeParams):
     """`cipher map-tables` (then review on /tables, then `cipher emit-tables`)."""
 
     detectors: str = Field("header,validators", description="Comma list of: header, validators, gliner, nerd, llm")
@@ -297,6 +315,7 @@ ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
     EnrichmentType.OCR: OcrParams,
     EnrichmentType.TEXT_EMBEDDING: TextEmbeddingParams,
     EnrichmentType.IMAGE_EMBEDDING: ImageEmbeddingParams,
+    EnrichmentType.EXIF_LOCATION: ExifLocationParams,
     EnrichmentType.FACE_DETECTION: FaceDetectionParams,
     EnrichmentType.FACE_MATCHING: FaceMatchingParams,
     EnrichmentType.FACE_CLUSTERING: FaceClusteringParams,
@@ -313,7 +332,7 @@ ANALYTIC_PARAM_MODELS: dict[EnrichmentType, type[_AnalyticParams]] = {
     EnrichmentType.LANGUAGE_DETECTION: LanguageDetectionParams,
     EnrichmentType.TRANSLATION: TranslationParams,
 }
-"""Analytics not listed here (exif_location, contact_extraction, relationship_extraction) take no parameters."""
+"""Analytics not listed here (contact_extraction, relationship_extraction) take no parameters."""
 
 ANALYTIC_COMMANDS: dict[EnrichmentType, str] = {
     EnrichmentType.ARCHIVE_EXTRACTION: "extract-archives",

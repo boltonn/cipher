@@ -2,11 +2,12 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 
 from loguru import logger
-from sqlalchemy import any_, asc, delete, desc, func, literal, or_, select, update
+from sqlalchemy import ColumnElement, any_, asc, delete, desc, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset import DatasetRepository
 from cipher.datastores.postgres.tables.dataset import DatasetTable
+from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -30,6 +31,7 @@ from cipher.schemas.ingestion.dataset import (
     PaginatedDatasetsResponse,
     SortOrder,
 )
+from cipher.schemas.ingestion.start import COMPUTER_CHECK_NOTE
 from cipher.schemas.interaction.tag import TagTargetType
 
 
@@ -162,7 +164,8 @@ class PostgresDatasetRepository(DatasetRepository):
         aggregated from `file`, via a LEFT JOIN so empty datasets still
         appear (with zero stats) rather than being dropped by an inner join.
         `accessible_ids` (None = everything, e.g. an admin) are the caller's datasets: the listing
-        is those plus any discoverable ones, each flagged with `has_access`.
+        is those plus any discoverable ones, each flagged with `has_access`. The sample files of a
+        system check are left out: they are deleted as soon as it ends.
         """
         if isinstance(request, dict):
             request = DatasetsRequest(**request)
@@ -189,7 +192,12 @@ class PostgresDatasetRepository(DatasetRepository):
         total_size_expr = func.coalesce(file_stats.c.total_size_bytes, 0)
         filetype_count_expr = func.coalesce(file_stats.c.filetype_count, 0)
 
-        where_clause = [DatasetTable.kind == request.kind] if request.kind else []
+        is_system_check = exists().where(
+            EnrichmentRunTable.dataset_id == DatasetTable.id, EnrichmentRunTable.note == COMPUTER_CHECK_NOTE
+        )
+        where_clause: list[ColumnElement[bool]] = [~is_system_check]
+        if request.kind:
+            where_clause.append(DatasetTable.kind == request.kind)
         has_access_expr = literal(True)
         if accessible_ids is not None:
             has_access_expr = DatasetTable.id.in_(list(accessible_ids))
@@ -210,17 +218,13 @@ class PostgresDatasetRepository(DatasetRepository):
         if request.date_last_updated_to:
             where_clause.append(DatasetTable.date_last_updated <= request.date_last_updated_to)
 
-        count_stmt = select(func.count(DatasetTable.id))
-        if where_clause:
-            count_stmt = count_stmt.where(*where_clause)
-        count_result = await self.session.execute(count_stmt)
+        count_result = await self.session.execute(select(func.count(DatasetTable.id)).where(*where_clause))
         total_count = count_result.scalar_one()
 
         data_stmt = select(
             DatasetTable, file_count_expr, total_size_expr, filetype_count_expr, member_count_expr, has_access_expr
         ).outerjoin(file_stats, DatasetTable.id == file_stats.c.dataset_id)
-        if where_clause:
-            data_stmt = data_stmt.where(*where_clause)
+        data_stmt = data_stmt.where(*where_clause)
 
         sort_column = {
             DatasetSortField.NAME: DatasetTable.name.collate("C"),
@@ -278,12 +282,15 @@ class PostgresDatasetRepository(DatasetRepository):
         ).one()
 
         filetype_rows = await self.session.execute(
-            select(FileTable.filetype, func.count(FileTable.id))
+            select(FileTable.filetype, FileTable.filetype_group, func.count(FileTable.id))
             .where(*where_clause)
-            .group_by(FileTable.filetype)
+            .group_by(FileTable.filetype, FileTable.filetype_group)
             .order_by(desc(func.count(FileTable.id)), FileTable.filetype.collate("C"))
         )
-        by_filetype = [FiletypeBreakdownItem(filetype=filetype, count=count) for filetype, count in filetype_rows.all()]
+        by_filetype = [
+            FiletypeBreakdownItem(filetype=filetype, filetype_group=filetype_group, count=count)
+            for filetype, filetype_group, count in filetype_rows.all()
+        ]
 
         filetype_group_rows = await self.session.execute(
             select(FileTable.filetype_group, func.count(FileTable.id))

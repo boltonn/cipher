@@ -6,56 +6,113 @@
     <meta charset="utf-8" />
     <title>Cipher</title>
     <style>
+      @font-face {
+        font-family: Inter;
+        font-weight: 100 900;
+        src:
+          local("Inter Variable"),
+          url("../../frontend/app/fonts/files/inter-latin-wght-normal.woff2");
+      }
+      :root {
+        --background: #0a0a0c;
+        --foreground: #fafafa;
+        --muted: #a1a1aa;
+        --primary: oklch(0.59 0.2 277);
+        --glow: oklch(0.76 0.14 258);
+      }
       body {
         margin: 0;
         height: 100vh;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 20px;
-        background: #0a0a0c;
-        color: #a1a1aa;
-        font: 16px/1.6 Inter, system-ui, sans-serif;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        overflow: hidden;
+        background: var(--background);
+        color: var(--muted);
+        font: 14px/1.6 Inter, system-ui, sans-serif;
         text-align: center;
+        cursor: none;
+        transition: opacity 0.3s ease-out;
       }
-      img { width: 96px; height: 96px; object-fit: contain; }
-      h1 { margin: 0; color: #6366f1; font-size: 26px; font-weight: 600; letter-spacing: 0.18em; }
-      p { margin: 0; max-width: 30em; }
-      .bar { width: 220px; height: 3px; border-radius: 3px; background: #27272a; overflow: hidden; }
-      .bar::after {
+      body.is-open { opacity: 0; }
+      .logo { position: relative; width: 128px; height: 128px; }
+      .logo::before {
         content: "";
-        display: block;
-        width: 40%;
-        height: 100%;
-        border-radius: 3px;
-        background: #6366f1;
-        animation: slide 1.4s ease-in-out infinite;
+        position: absolute;
+        inset: -120px -260px;
+        background: radial-gradient(
+          closest-side,
+          var(--primary),
+          oklch(0.59 0.2 277 / 0.5) 30%,
+          oklch(0.59 0.2 277 / 0.12) 65%,
+          transparent
+        );
+        opacity: 0.2;
+        animation: breathe 3.6s ease-in-out infinite;
       }
-      @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-      .stuck .bar { display: none; }
+      .logo img { position: relative; width: 100%; height: 100%; object-fit: contain; }
+      h1 {
+        margin: 20px 0 0;
+        padding-left: 0.34em;
+        color: var(--foreground);
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: 0.34em;
+      }
+      .beam {
+        position: relative;
+        width: 320px;
+        height: 2px;
+        margin: 32px 0 28px;
+        border-radius: 2px;
+        background: linear-gradient(90deg, transparent, rgb(99 102 241 / 0.22), transparent);
+      }
+      .beam::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background: linear-gradient(90deg, transparent, var(--primary), var(--glow), var(--primary), transparent);
+        box-shadow: 0 0 14px 0 var(--primary);
+        animation: spread 2.4s cubic-bezier(0.3, 0, 0.3, 1) infinite;
+      }
+      p { margin: 0; min-height: 3.2em; max-width: 30em; }
+      .is-stuck .beam { visibility: hidden; }
+      .is-stuck p { color: var(--foreground); }
+      @keyframes spread {
+        0% { transform: scaleX(0); opacity: 0; }
+        25% { opacity: 1; }
+        70% { transform: scaleX(1); opacity: 1; }
+        100% { transform: scaleX(1); opacity: 0; }
+      }
+      @keyframes breathe { 50% { opacity: 0.32; } }
     </style>
   </head>
   <body>
-    <img src="../../frontend/public/cipher-logo-256.png" alt="" />
+    <div class="logo"><img src="../../frontend/public/cipher-logo-256.png" alt="" /></div>
     <h1>CIPHER</h1>
-    <div class="bar"></div>
+    <div class="beam"></div>
     <p id="message" role="status">Starting up. This takes about a minute.</p>
     <script>
-      const APP = "http://localhost:3000/start";
+      const APP = "http://localhost:3000/";
       const API = "http://localhost:8000/api/start/status";
       const STUCK_AFTER_MS = 5 * 60_000;
+      const FADE_MS = 300;
       const began = Date.now();
       const shownForMs = location.search === "?preview" ? 6_000 : 0;
+      const message = document.getElementById("message");
 
       const isUp = (url) => fetch(url, { mode: "no-cors", cache: "no-store" }).then(() => true, () => false);
 
       async function check() {
         const waited = Date.now() - began;
-        if ((await isUp(API)) && (await isUp(APP)) && waited >= shownForMs) return location.replace(APP);
+        if ((await isUp(API)) && (await isUp(APP)) && waited >= shownForMs) {
+          document.body.className = "is-open";
+          return setTimeout(() => location.replace(APP), FADE_MS);
+        }
         if (waited > STUCK_AFTER_MS) {
-          document.body.className = "stuck";
-          document.getElementById("message").textContent =
+          document.body.className = "is-stuck";
+          message.textContent =
             "Cipher isn't starting. Hold the power button until the laptop turns off, then turn it on again. Your files and finished work are safe.";
         }
         setTimeout(check, 1_000);

@@ -20,11 +20,42 @@ def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def test_lists_folders_and_counts_files(drives: Path) -> None:
+def test_lists_folders_and_files(drives: Path) -> None:
     listing = start.list_drive_folder(str(drives / "Sample drive"))
     assert [folder.name for folder in listing.folders] == ["mail"]
+    assert [(file.name, file.filetype_group, file.size_bytes) for file in listing.files] == [("notes.txt", "text", 5)]
     assert listing.parent == str(drives)
-    assert start.list_drive_folder(None).parent is None
+    assert listing.folders[0].total_bytes is None
+
+
+def test_drives_show_their_space(drives: Path) -> None:
+    listing = start.list_drive_folder(None)
+    assert listing.parent is None
+    assert listing.folders[0].total_bytes and listing.folders[0].free_bytes is not None
+
+
+def test_long_folders_are_described_in_part_but_counted_whole(drives: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for number in range(5):
+        (drives / "Sample drive" / "mail" / f"{number}.eml").write_text("x")
+    monkeypatch.setattr(start, "LISTED_FILES", 2)
+    listing = start.list_drive_folder(str(drives / "Sample drive" / "mail"))
+    assert ([file.name for file in listing.files], listing.file_count) == (["0.eml", "1.eml"], 5)
+
+
+def test_summary_counts_everything_below(drives: Path) -> None:
+    (drives / "Sample drive" / "mail" / "inbox").mkdir()
+    for number in range(3):
+        (drives / "Sample drive" / "mail" / "inbox" / f"{number}.eml").write_text("1234")
+    summary = start.summarize_drive_folder(str(drives / "Sample drive"))
+    assert (summary.file_count, summary.size_bytes, summary.is_complete) == (4, 17, True)
+    assert [(item.filetype, item.count) for item in summary.by_filetype_group] == [("email", 3), ("text", 1)]
+    assert not start.summarize_drive_folder(str(drives / "Sample drive"), seconds=-1).is_complete
+
+
+def test_summary_of_an_unplugged_drive_is_not_found(drives: Path) -> None:
+    with pytest.raises(HTTPException) as missing:
+        start.summarize_drive_folder(str(drives / "unplugged"))
+    assert missing.value.status_code == 404
 
 
 @pytest.mark.parametrize("path", ["/etc", "{root}/../private", "{root}/Sample drive/way-out", "{root}-other"])

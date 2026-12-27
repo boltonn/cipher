@@ -8,6 +8,7 @@ in microseconds (aggregations on dates round to milliseconds; on a long they are
 
 import os
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import override
 
@@ -29,7 +30,8 @@ from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.registry import planned
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import FiletypeFacet, SourceFacets, SourceValueCount
-from cipher.schemas.ingestion.estimation import OcrPages, TextSize
+from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection
+from cipher.schemas.ingestion.estimation import CandidateCounts, OcrPages, TextSize
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserRequest,
@@ -458,7 +460,21 @@ class ElasticsearchFileRepository(FileRepository):
 
     @override
     @planned
-    async def get_ocr_pages(self, dataset_id: str) -> OcrPages:
+    async def get_ocr_pages(
+        self, dataset_id: str, *, files: FiletypeSelection | None = None, read_before: FiletypeSelection | None = None
+    ) -> OcrPages:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def count_candidates(
+        self,
+        dataset_id: str,
+        *,
+        min_scores: Mapping[str, float],
+        files: Mapping[EnrichmentType, FiletypeSelection] | None = None,
+        is_ocr_left: bool = True,
+    ) -> CandidateCounts:
         raise NotImplementedError
 
     @override

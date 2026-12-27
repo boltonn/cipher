@@ -4,8 +4,9 @@ Independent of the backend that stores them. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 
-from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, ProcessingStatus
+from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, FiletypeSelection, ProcessingStatus
 
 
 class EnrichmentRepository(ABC):
@@ -17,8 +18,9 @@ class EnrichmentRepository(ABC):
         enrichable_type: EnrichableType | None = None,
         dataset_id: str | None = None,
         enrichment_type: EnrichmentType | None = None,
+        files: Mapping[EnrichmentType, FiletypeSelection] | None = None,
     ) -> dict[EnrichmentType, dict[ProcessingStatus, int]]:
-        """Get statistics grouped by enrichment type and status."""
+        """Get statistics grouped by enrichment type and status; with `files`, of the files each type is set to read."""
 
     @abstractmethod
     async def get_failure_reason_summary(

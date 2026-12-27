@@ -34,7 +34,7 @@ from tqdm import tqdm
 
 from cipher.datastores.postgres.geo import point_to_geom
 from cipher.datastores.postgres.repositories import PostgresEnrichmentRepository, PostgresTableMappingRepository
-from cipher.datastores.postgres.repositories.enrichment import claiming_run_id
+from cipher.datastores.postgres.repositories.enrichment import claiming_run_id, in_scope
 from cipher.datastores.postgres.repositories.entity import add_entity_datasets
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.entity import EntityTable
@@ -114,7 +114,11 @@ async def map_tables_workflow(
     )
     await session.commit()
 
-    where = [FileTable.dataset_id == dataset_id, FileTable.filetype.in_(list(TABULAR_FILETYPES))]
+    where = [
+        FileTable.dataset_id == dataset_id,
+        FileTable.filetype.in_(list(TABULAR_FILETYPES)),
+        in_scope(EnrichmentType.TABLE_EXTRACTION),
+    ]
     if not reprofile:
         where.append(FileTable.table_sheets.is_(None))
     files = (await session.execute(select(FileTable.id, FileTable.uri, FileTable.filetype).where(*where))).all()

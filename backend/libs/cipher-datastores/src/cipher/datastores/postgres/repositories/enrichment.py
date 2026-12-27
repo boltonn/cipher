@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 
@@ -35,7 +35,7 @@ filetype_scope: ContextVar[tuple[EnrichmentType, FiletypeSelection] | None] = Co
 """The step this process runs and the files it reads: queueing and claiming of that type are narrowed to them."""
 
 
-def _in_scope(enrichment_type: EnrichmentType | None):
+def in_scope(enrichment_type: EnrichmentType | None):
     """`FileTable` condition for `filetype_scope` when it applies to `enrichment_type` (always true otherwise)."""
     scope = filetype_scope.get()
     if scope is None or scope[0] != enrichment_type:
@@ -180,7 +180,7 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
 
         # Add filters based on enrichable type
         if enrichable_type == EnrichableType.FILE:
-            statement = statement.where(_in_scope(enrichment_type))
+            statement = statement.where(in_scope(enrichment_type))
             if dataset_id:
                 statement = statement.where(FileTable.dataset_id == dataset_id)
             if filetype_filter:
@@ -290,6 +290,7 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
         stuck_threshold_minutes: int = 60,
         enrichment_type: EnrichmentType | None = None,
         dataset_id: str | None = None,
+        starting_run_id: str | None = None,
     ) -> int:
         """Return orphaned PROCESSING claims (from an interrupted run) to PENDING.
 
@@ -300,6 +301,8 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
             stuck_threshold_minutes: Age past which a claim with no run is reset.
             enrichment_type: Limit to one analytic.
             dataset_id: Limit to file enrichments in one dataset.
+            starting_run_id: The run about to start. It has claimed nothing yet, so claims with its id are left
+                from before it was paused or lost.
 
         Returns:
             Number of rows reset.
@@ -312,6 +315,7 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
                 or_(
                     and_(EnrichmentTable.run_id.is_(None), EnrichmentTable.date_started < threshold),
                     and_(EnrichmentTable.run_id.is_not(None), EnrichmentTable.run_id.not_in(live_run_ids())),
+                    EnrichmentTable.run_id == starting_run_id,
                 ),
             )
             .values(
@@ -384,13 +388,12 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
         enrichable_type: EnrichableType | None = None,
         dataset_id: str | None = None,
         enrichment_type: EnrichmentType | None = None,
+        files: Mapping[EnrichmentType, FiletypeSelection] | None = None,
     ) -> dict[EnrichmentType, dict[ProcessingStatus, int]]:
-        """Get statistics grouped by enrichment type and status."""
-        statement = select(
-            EnrichmentTable.enrichment_type,
-            EnrichmentTable.status,
-            func.count(EnrichmentTable.id),
-        ).group_by(EnrichmentTable.enrichment_type, EnrichmentTable.status)
+        """Get statistics grouped by enrichment type and status; with `files`, of the files each type is set to read."""
+        grouped = (EnrichmentTable.enrichment_type, EnrichmentTable.status)
+        by_filetype = (FileTable.filetype_group, FileTable.filetype) if dataset_id and files else ()
+        statement = select(*grouped, func.count(EnrichmentTable.id), *by_filetype).group_by(*grouped, *by_filetype)
 
         if enrichable_type:
             statement = statement.where(EnrichmentTable.enrichable_type == enrichable_type)
@@ -408,8 +411,11 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
         result = await self.session.execute(statement)
 
         stats: dict[EnrichmentType, dict[ProcessingStatus, int]] = defaultdict(lambda: defaultdict(int))
-        for enrich_type, status, count in result.all():
-            stats[EnrichmentType(enrich_type)][ProcessingStatus(status)] = count
+        for enrich_type, status, count, *file in result.all():
+            selection = (files or {}).get(EnrichmentType(enrich_type))
+            if file and selection and not selection.reads(file[1] or "none", group=file[0] or "other"):
+                continue
+            stats[EnrichmentType(enrich_type)][ProcessingStatus(status)] += count
         return dict(stats)
 
     async def get_failure_reason_summary(
@@ -583,7 +589,7 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
                 FileTable,
                 (EnrichmentTable.enrichable_id == FileTable.id)
                 & (EnrichmentTable.enrichable_type == EnrichableType.FILE),
-            ).where(_in_scope(enrichment_type))
+            ).where(in_scope(enrichment_type))
             if dataset_id:
                 statement = statement.where(FileTable.dataset_id == dataset_id)
             if filetype_group_filter:
@@ -611,7 +617,7 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
             .where(
                 EnrichmentTable.id.is_(None),  # No enrichment exists
                 FileTable.dataset_id == dataset_id,
-                _in_scope(enrichment_type),
+                in_scope(enrichment_type),
             )
         )
 
@@ -660,7 +666,7 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
                 FileTable.dataset_id == dataset_id,
                 FileTable.filetype_group == filetype_group,
                 can_have_text,
-                _in_scope(enrichment_type),
+                in_scope(enrichment_type),
             )
         )
         file_ids = [file_id for (file_id,) in (await self.session.execute(query)).all()]
@@ -682,7 +688,12 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
                 & (EnrichmentTable.enrichable_type == EnrichableType.FILE)
                 & (EnrichmentTable.enrichment_type == enrichment_type),
             )
-            .where(EnrichmentTable.id.is_(None), FileTable.dataset_id == dataset_id, FileTable.filetype.in_(filetypes))
+            .where(
+                EnrichmentTable.id.is_(None),
+                FileTable.dataset_id == dataset_id,
+                FileTable.filetype.in_(filetypes),
+                in_scope(enrichment_type),
+            )
         )
         return [dict(row._mapping) for row in (await self.session.execute(query)).all()]
 

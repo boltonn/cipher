@@ -2,8 +2,9 @@
 
 import asyncio
 import hashlib
+import time
 from collections.abc import Awaitable, Callable, Sequence
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 import anyio
@@ -19,11 +20,23 @@ from cipher.datastores.postgres.repositories import (
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.schemas.ingestion.dataset import Dataset, DatasetCreate
 from cipher.schemas.ingestion.file import FileCreate
-from cipher.utils.uri import MAX_IN_MEMORY_BYTES, FoundFile, is_local, list_files, local_copy, local_path, read_bytes
+from cipher.utils.uri import (
+    MAX_IN_MEMORY_BYTES,
+    FoundFile,
+    is_drive_connected,
+    is_local,
+    list_files,
+    local_copy,
+    local_path,
+    read_bytes,
+)
 
 if TYPE_CHECKING:
     from filetyper.models.main import FileTyper
     from sqlalchemy.ext.asyncio import AsyncSession
+
+MAX_UNREADABLE_PATHS = 20
+"""How many of the files staging had to leave out it names; the rest are only counted."""
 
 
 async def create_dataset(
@@ -84,6 +97,7 @@ def _file_create(file_typer: "FileTyper", found: FoundFile, *, dataset_id: str) 
         date_last_updated=found.date_modified,
         compression=info.get("compression"),
         is_encrypted=info["is_encrypted"],
+        page_count=info["page_count"],
     )
 
 
@@ -102,7 +116,8 @@ async def load_files(
 ) -> int:
     """Crawl a directory or `s3://bucket/prefix/` into `file` rows (typed and hashed, nothing copied).
 
-    Files already staged (same `path`) are skipped, so an interrupted crawl resumes.
+    Files already staged (same `path`) are skipped, so an interrupted crawl resumes. What can't be read in a local
+    folder (no permission, a bad sector) is left out and tried again by the next crawl.
 
     Args:
         session: Database session.
@@ -114,39 +129,82 @@ async def load_files(
         limit: Stop after this many new files.
         batch_size: Files typed (concurrently) and written per round trip.
         concurrency: Files typed at once (remote reads overlap).
-        on_progress: Awaited with `{found, staged, already_staged, is_listing_done}` after each batch.
+        on_progress: Awaited with `{found, staged, already_staged, unreadable, unreadable_paths, total, seconds,
+            is_listing_done}` once a local folder's files are counted (`total`, None for a bucket) and after each batch
+            (`seconds` spent on `staged`; `unreadable_paths` names the first few).
 
     Returns:
         The number of files staged by this run.
+
+    Raises:
+        FileNotFoundError: The folder can't be read any more, as when its drive is unplugged.
     """
     file_repo = PostgresFileRepository(session=session)
     staged_paths = set((await session.scalars(select(FileTable.path).where(FileTable.dataset_id == dataset_id))).all())
     limiter = anyio.CapacityLimiter(concurrency)
-    progress = {"found": 0, "staged": 0, "already_staged": 0, "is_listing_done": False}
     total = None  # a bucket is listed page by page: counting it first would list it twice
     if is_local(uri):
         with tqdm(desc="Finding files", unit=" file") as finding:
-            async for _ in list_files(uri, include=include, exclude=exclude):
+            async for _ in list_files(uri, include=include, exclude=exclude, on_error=lambda _: finding.update(1)):
                 finding.update(1)
         total = finding.n if limit is None else min(finding.n, limit)
+    progress: dict[str, Any] = {
+        "found": 0,
+        "staged": 0,
+        "already_staged": 0,
+        "unreadable": 0,
+        "unreadable_paths": [],
+        "total": total,
+        "seconds": 0.0,
+        "is_listing_done": False,
+    }
+    if on_progress and total is not None:
+        await on_progress(dict(progress))
+    began = time.monotonic()
     pbar = tqdm(total=total, desc="Loading files", unit=" file")
 
-    async def type_one(found: FoundFile) -> FileCreate:
-        return await anyio.to_thread.run_sync(
-            lambda: _file_create(file_typer, found, dataset_id=dataset_id), limiter=limiter
-        )
+    def check_connected(reason: OSError | None = None) -> None:
+        if is_local(uri) and not local_path(uri).is_file() and not is_drive_connected(uri):
+            raise FileNotFoundError(
+                f"{local_path(uri)} can't be read any more. Is its drive still connected?"
+            ) from reason
+
+    def leave_out(error: OSError, path: str) -> None:
+        check_connected(error)
+        progress["unreadable"] += 1
+        if len(progress["unreadable_paths"]) < MAX_UNREADABLE_PATHS:
+            progress["unreadable_paths"].append(path)
+        pbar.update(1)
+        logger.warning(f"Left out {path}: {error.strerror or error}")
+
+    async def type_one(found: FoundFile) -> FileCreate | None:
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: _file_create(file_typer, found, dataset_id=dataset_id), limiter=limiter
+            )
+        except OSError as exc:
+            if not is_local(found.uri):
+                raise
+            leave_out(exc, found.relative_path)
+            return None
 
     async def flush(batch: list[FoundFile]) -> None:
-        creates = await asyncio.gather(*(type_one(found) for found in batch))
-        await file_repo.bulk_upsert_files(list(creates))
+        creates = [create for create in await asyncio.gather(*(type_one(found) for found in batch)) if create]
+        await file_repo.bulk_upsert_files(creates)
         await session.commit()
         progress["staged"] += len(creates)
+        progress["seconds"] = round(time.monotonic() - began, 1)
         pbar.update(len(creates))
         if on_progress:
             await on_progress(dict(progress))
 
     batch: list[FoundFile] = []
-    async for found in list_files(uri, include=include, exclude=exclude):
+    async for found in list_files(
+        uri,
+        include=include,
+        exclude=exclude,
+        on_error=lambda exc: leave_out(exc, Path(exc.filename).relative_to(local_path(uri)).as_posix()),
+    ):
         progress["found"] += 1
         location = (
             local_path(found.uri).resolve().as_posix() if is_local(found.uri) else "/" + found.uri.removeprefix("s3://")
@@ -162,6 +220,8 @@ async def load_files(
         if len(batch) >= batch_size:
             await flush(batch)
             batch = []
+    if total:
+        check_connected()
     progress["is_listing_done"] = True
     if batch:
         await flush(batch)
@@ -174,6 +234,6 @@ async def load_files(
         await session.commit()
     logger.success(
         f"Staged {progress['staged']} files into dataset {dataset_id} "
-        f"({progress['already_staged']} already staged, {progress['found']} found)"
+        f"({progress['already_staged']} already staged, {progress['found']} found, {progress['unreadable']} unreadable)"
     )
     return progress["staged"]

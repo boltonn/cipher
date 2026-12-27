@@ -47,7 +47,7 @@ POLL_SECONDS = 2
 
 
 def steps_to_time(*, with_llm: bool) -> list[str]:
-    """The steps the sample files give work to, less the ones whose model isn't set up here."""
+    """The steps the sample files give work to, in the order they run, less the ones whose model isn't set up here."""
     models = {
         EnrichmentType.TEXT_EMBEDDING: settings.text_embedding_model_dir,
         EnrichmentType.IMAGE_EMBEDDING: settings.image_embedding_model_dir,
@@ -59,20 +59,20 @@ def steps_to_time(*, with_llm: bool) -> list[str]:
         EnrichmentType.ARCHIVE_EXTRACTION,
         EnrichmentType.TEXT_EXTRACTION,
         EnrichmentType.IMAGE_EXTRACTION,
+        EnrichmentType.IMAGE_EMBEDDING,
         EnrichmentType.OCR,
         EnrichmentType.TEXT_EMBEDDING,
-        EnrichmentType.IMAGE_EMBEDDING,
         EnrichmentType.EXIF_LOCATION,
         EnrichmentType.FACE_DETECTION,
         EnrichmentType.PLATE_DETECTION,
+        EnrichmentType.IDENTITY_DOCUMENT,
         EnrichmentType.CONTACT_EXTRACTION,
         EnrichmentType.SELECTOR_EXTRACTION,
         EnrichmentType.ENTITY_EXTRACTION,
-        EnrichmentType.LANGUAGE_DETECTION,
         EnrichmentType.SIGNATURE_EXTRACTION,
         EnrichmentType.TEXT_SUMMARIZATION,
+        EnrichmentType.LANGUAGE_DETECTION,
         EnrichmentType.TRANSLATION,
-        EnrichmentType.IDENTITY_DOCUMENT,
     ]
     return [
         step.value

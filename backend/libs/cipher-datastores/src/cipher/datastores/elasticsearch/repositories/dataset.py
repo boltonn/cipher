@@ -181,7 +181,10 @@ class ElasticsearchDatasetRepository(DatasetRepository):
             track_total_hits=True,
             aggs={
                 "size": {"sum": {"field": "size"}},
-                "types": {"terms": {"field": "filetype", "size": _BUCKETS, "order": order}},
+                "types": {
+                    "terms": {"field": "filetype", "size": _BUCKETS, "order": order},
+                    "aggs": {"group": {"terms": {"field": "filetype_group", "size": 1}}},
+                },
                 "groups": {"terms": {"field": "filetype_group", "size": _BUCKETS, "order": order}},
                 "loaded": {
                     "date_histogram": {
@@ -197,7 +200,10 @@ class ElasticsearchDatasetRepository(DatasetRepository):
             total_files=response["hits"]["total"]["value"],
             total_size_bytes=int(aggs["size"]["value"]),
             by_filetype=[
-                FiletypeBreakdownItem(filetype=b["key"], count=b["doc_count"]) for b in aggs["types"]["buckets"]
+                FiletypeBreakdownItem(
+                    filetype=b["key"], filetype_group=b["group"]["buckets"][0]["key"], count=b["doc_count"]
+                )
+                for b in aggs["types"]["buckets"]
             ],
             by_filetype_group=[
                 FiletypeBreakdownItem(filetype=b["key"], count=b["doc_count"]) for b in aggs["groups"]["buckets"]

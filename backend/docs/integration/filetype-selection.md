@@ -8,6 +8,12 @@ Every text step (`extract-text`, `embed-text`, `extract-selectors`, `extract-ent
 markdown without the whole `text` group, or skip `json` inside `document`. Conflicting choices fail before
 the step starts. No data model change.
 
+**Extended** 2026-12-26: the nine steps that can only read certain filetypes (OCR, the image steps, image and table
+extraction) take `filetypes` / `exclude_filetypes` within `READABLE_FILES`; a run plan can be limited as a whole
+(`enrichment_run.filetype_selection`, migration 0132); and what one step leaves out is left out by the steps that build
+on it (`step_files` in `ingestion/run_plan.py`). `GET /enrichments/config` returns `defaultFiles`, so a form offers
+only what an analytic reads.
+
 ## Requires in the target
 `DEFAULT_FILETYPE_GROUPS` and per-group text steps; the enrichment repository's `get_pending_batch` /
 `count_pending` / `queue_enrichments_by_filter` / `queue_text_readers`; request params that mirror CLI

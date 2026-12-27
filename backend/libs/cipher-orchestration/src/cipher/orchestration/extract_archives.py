@@ -491,6 +491,7 @@ def _next_rows(
                 mime_type=described["mime_type"] or "application/octet-stream",
                 compression=described["compression"],
                 is_encrypted=described["is_encrypted"],  # a decrypted member's bytes need no password
+                page_count=described["page_count"],
                 date_last_updated=member.date_last_updated,
                 date_created=member.date_created,
             )

@@ -37,13 +37,18 @@ excluded, excluding a group that isn't read, adding a filetype whose group is al
 one whose group isn't. A filetype the dataset has no files of is only a warning. Extracting a filetype
 doesn't embed it: `extract-text --filetype markdown` alone leaves markdown out of semantic search.
 
+**Steps that read certain filetypes only.** `extract-images`, `ocr`, `embed-images`, `extract-locations`,
+`detect-faces`, `detect-plates`, `read-identity-documents`, `find-emblems` and `map-tables` take
+`--filetype T` (read only these) and `--exclude-filetype T`, limited to what each can read (`READABLE_FILES`): OCR
+offers images and PDF, never emails. What a step was told to leave out is also left out by the steps that build on it.
+
 ### Stage
 
 | Command | What it does | Notable options |
 |---|---|---|
 | `create-tables` | Create every Postgres table (idempotent). On an empty database, stamp it at the latest migration. | `--stamp-head` |
 | `create-dataset` | Create an empty dataset. | `--description` |
-| `load-files <uri>` | Stage a directory or `s3://bucket/prefix/` into a dataset: crawl it, type and hash each file, write `file` rows pointing where the files already are (nothing copied). Skips files already staged, so it resumes. No analysis. | `--include`, `--exclude` (globs on the path below the uri), `--limit` |
+| `load-files <uri>` | Stage a directory or `s3://bucket/prefix/` into a dataset: crawl it, type and hash each file, write `file` rows pointing where the files already are (nothing copied). Skips files already staged, so it resumes, and leaves out (and names) files it can't read. No analysis. | `--include`, `--exclude` (globs on the path below the uri), `--limit` |
 | `extract-archives` | Unpack zip / tar (also `.tar.gz` `.xz` `.bz2` `.zst`), and 7z / rar / iso / cab when `7zz` is installed (sandboxed), into member files; encrypted members are tried with each password in the passwords file, and archives are retried when it changes (`parent_id` = the archive, bytes in the output store) and decode compressed files (`report.csv.gz`) into their rows. Nested archives pass by pass; duplicates, too-deep and self-containing archives skipped; resumes. `extract-text` runs it first. | `--max-depth`, `--max-total-gib`, `--max-ratio`, `--min-free-gib`, `--output-uri`, `--max-archive-gib`, `--sandbox best_effort|required|off`, `--passwords-file` |
 
 ### Text

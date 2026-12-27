@@ -1,16 +1,21 @@
 "use client";
 
 import type { DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
+import type { ListView } from "@/components/view-toggle";
 import { DatasetCard } from "@/features/datasets/components/dataset-card";
 import { DatasetsTable } from "@/features/datasets/components/datasets-table";
 import type { DatasetSummary } from "@/features/datasets/types";
+import type { RunPlan } from "@/features/runs/types";
+import { DatasetStatusCard, LiveDatasetCard } from "@/features/start/components/dataset-status-card";
+import { DatasetStatusTable } from "@/features/start/components/dataset-status-table";
+import { datasetState } from "@/features/start/utils";
 import { Database, Loader2 } from "lucide-react";
 
-export type DatasetsViewMode = "table" | "card";
-
 interface DatasetsContainerProps {
-  viewMode: DatasetsViewMode;
+  viewMode: ListView;
   datasets: DatasetSummary[];
+  /** On a laptop, the runs each dataset's status comes from, by dataset. */
+  plans?: ReadonlyMap<string, RunPlan[]>;
   total: number;
   page: number;
   limit: number;
@@ -28,6 +33,7 @@ interface DatasetsContainerProps {
 export function DatasetsContainer({
   viewMode,
   datasets,
+  plans,
   total,
   page,
   limit,
@@ -49,8 +55,20 @@ export function DatasetsContainer({
     );
   }
 
+  const rows = datasets.map((dataset) => ({ dataset, plans: plans?.get(dataset.id) ?? [] }));
+  const live = rows.filter((row) => datasetState(row.plans).isLive);
+  const others = rows.filter((row) => !live.includes(row));
+
   if (viewMode === "table") {
-    return (
+    return plans && datasets.length ? (
+      <DatasetStatusTable
+        rows={[...live, ...others]}
+        total={total}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortChange={onSortChange}
+      />
+    ) : (
       <DatasetsTable
         datasets={datasets}
         total={total}
@@ -76,10 +94,25 @@ export function DatasetsContainer({
   }
 
   return (
-    <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-      {datasets.map((dataset) => (
-        <DatasetCard key={dataset.id} dataset={dataset} />
-      ))}
+    <div className="@container space-y-6">
+      {live.length > 0 && (
+        <ul aria-label="In progress" className="space-y-4">
+          {live.map((row) => (
+            <LiveDatasetCard key={row.dataset.id} {...row} />
+          ))}
+        </ul>
+      )}
+      <ul className="grid gap-4" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+        {others.map((row) =>
+          plans?.has(row.dataset.id) ? (
+            <DatasetStatusCard key={row.dataset.id} {...row} />
+          ) : (
+            <li key={row.dataset.id}>
+              <DatasetCard dataset={row.dataset} />
+            </li>
+          )
+        )}
+      </ul>
     </div>
   );
 }

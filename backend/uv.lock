@@ -907,6 +907,7 @@ cli = [
     { name = "fasttext-wheel" },
     { name = "filetyper", extra = ["lz4", "pdf", "zstd"] },
     { name = "pyarchive", extra = ["lz4", "pdf", "zstd"] },
+    { name = "pyiddoc" },
     { name = "pyocr", extra = ["indra"] },
     { name = "pyparse", extra = ["contacts", "document", "email", "layout"] },
     { name = "pyvllm" },
@@ -944,6 +945,7 @@ identity-documents = [
     { name = "setfitcv" },
 ]
 image-embedding = [
+    { name = "pyiddoc" },
     { name = "setfitcv" },
 ]
 image-extraction = [
@@ -966,6 +968,7 @@ nerd = [
     { name = "nerd" },
 ]
 ocr = [
+    { name = "pyiddoc" },
     { name = "pyocr", extra = ["indra"] },
     { name = "pyxberg" },
     { name = "setfitcv" },
@@ -1017,6 +1020,8 @@ requires-dist = [
     { name = "pygliner", marker = "extra == 'gliner'", editable = "analytics/pygliner" },
     { name = "pygraph", marker = "extra == 'graph-analytics'", editable = "analytics/pygraph" },
     { name = "pyiddoc", marker = "extra == 'identity-documents'", editable = "analytics/pyiddoc" },
+    { name = "pyiddoc", marker = "extra == 'image-embedding'", editable = "analytics/pyiddoc" },
+    { name = "pyiddoc", marker = "extra == 'ocr'", editable = "analytics/pyiddoc" },
     { name = "pyocr", extras = ["indra"], marker = "extra == 'identity-documents'", editable = "analytics/pyocr" },
     { name = "pyocr", extras = ["indra"], marker = "extra == 'ocr'", editable = "analytics/pyocr" },
     { name = "pyparse", marker = "extra == 'event-extraction'", editable = "analytics/pyparse" },

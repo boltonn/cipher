@@ -6,8 +6,9 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
-from cipher.datastores.postgres.repositories.enrichment import PostgresEnrichmentRepository
-from cipher.schemas.ingestion.enrichment import EnrichmentType
+from cipher.datastores.postgres.repositories.enrichment import PostgresEnrichmentRepository, filetype_scope
+from cipher.datastores.postgres.repositories.enrichment_run import PostgresEnrichmentRunRepository
+from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection, ProcessingStatus
 
 FILES = 33_000
 
@@ -56,3 +57,50 @@ async def test_queues_every_file_once(session, dataset_id: str, method: str):
         {"id": dataset_id},
     )
     assert dict(statuses.tuples().all()) == {"PENDING": FILES - 1, "SKIPPED": 1}
+
+
+async def test_a_step_reads_and_counts_only_the_files_it_is_set_to(session, dataset_id: str):
+    step, queue = EnrichmentType.OCR, PostgresEnrichmentRepository(session=session)
+    await session.execute(
+        text("UPDATE file SET filetype_group = 'image', filetype = 'jpeg' WHERE dataset_id = :id AND path <= '/2'"),
+        {"id": dataset_id},
+    )
+    photos = FiletypeSelection(filetypes=["jpeg"])
+    unscoped = await queue.get_unqueued_files(dataset_id=dataset_id, enrichment_type=step, filetypes=["jpeg", "eml"])
+    token = filetype_scope.set((step, photos))
+    try:
+        scoped = await queue.get_unqueued_files(dataset_id=dataset_id, enrichment_type=step, filetypes=["jpeg", "eml"])
+    finally:
+        filetype_scope.reset(token)
+    assert len(unscoped) == FILES and 0 < len(scoped) < FILES
+
+    mail = {"dataset_id": dataset_id, "enrichment_type": step, "filetype_group": "email"}
+    await queue.queue_enrichments_by_filter(**mail)
+    everything = await queue.get_enrichment_stats(dataset_id=dataset_id)
+    assert everything[step][ProcessingStatus.PENDING] == FILES - len(scoped)
+    assert await queue.get_enrichment_stats(dataset_id=dataset_id, files={step: photos}) == {}
+
+
+async def test_the_files_an_analytic_read_are_those_of_all_its_runs(session, dataset_id: str):
+    runs, group_of = PostgresEnrichmentRunRepository(session=session), {"eml": "email", "pdf": "document"}
+
+    async def read(**options):
+        return await runs.filetypes_read(dataset_id=dataset_id, group_of=group_of, **options)
+
+    async def start(step: EnrichmentType, **params) -> None:
+        await runs.start_run(
+            enrichment_type=step.value, dataset_id=dataset_id, device="cpu", unit="file", params=params
+        )
+
+    assert await read() == {}
+    # From a terminal (snake case, with other settings) and from the app.
+    await start(
+        EnrichmentType.TEXT_EXTRACTION, filetype_groups=["email"], filetypes=[], exclude_filetypes=[], workers=2
+    )
+    assert (await read())[EnrichmentType.TEXT_EXTRACTION] == FiletypeSelection(filetype_groups=["email"])
+    await start(EnrichmentType.TEXT_EXTRACTION, filetypeGroups=["document"], excludeFiletypes=["pdf"])
+    await start(EnrichmentType.OCR, filetypes=["pdf"])
+    found = await read()
+    texts = found[EnrichmentType.TEXT_EXTRACTION]
+    assert (sorted(texts.filetype_groups), texts.exclude_filetypes) == (["document", "email"], ["pdf"])
+    assert found[EnrichmentType.OCR] == FiletypeSelection(filetypes=["pdf"])

@@ -12,10 +12,9 @@ import re
 import zipfile
 from email.parser import BytesHeaderParser
 from email.utils import collapse_rfc2231_value
-from functools import cache
 from typing import BinaryIO
 
-from loguru import logger
+from filetyper.pdf import needs_password
 
 SCAN_BYTES = 1 << 20
 CFB_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -53,7 +52,7 @@ def is_encrypted(raw: BinaryIO, filetype: str) -> bool:
             return OOXML_ENCRYPTED_STREAM in head
         if filetype == "pdf":
             raw.seek(max(raw.seek(0, 2) - SCAN_BYTES, 0))
-            return (b"/Encrypt" in head or b"/Encrypt" in raw.read()) and _pdf_needs_password(raw)
+            return (b"/Encrypt" in head or b"/Encrypt" in raw.read()) and needs_password(raw)
         return False
     except (zipfile.BadZipFile, OSError, ValueError):
         return False
@@ -97,26 +96,3 @@ def _is_binary_pgp_message(head: bytes) -> bool:
     if first & 0xC0 == 0xC0:
         return first & 0x3F in (1, 3)
     return first & 0x80 == 0x80 and (first >> 2) & 0x0F in (1, 3)
-
-
-def _pdf_needs_password(raw: BinaryIO) -> bool:
-    try:
-        import pypdfium2  # noqa: PLC0415
-    except ImportError:
-        _warn_no_pdfium()
-        return True
-    raw.seek(0)
-    try:
-        pypdfium2.PdfDocument(raw).close()
-    except pypdfium2.PdfiumError as e:
-        return getattr(e, "err_code", None) == pypdfium2.raw.FPDF_ERR_PASSWORD
-    return False
-
-
-@cache
-def _warn_no_pdfium() -> None:
-    logger.warning(
-        "Missing pypdfium2 (install filetyper's `pdf` extra): without it filetyper can't tell a PDF that needs "
-        "a password from one only locked against editing or printing, so every PDF with /Encrypt is flagged "
-        "is_encrypted, including ones that open freely"
-    )

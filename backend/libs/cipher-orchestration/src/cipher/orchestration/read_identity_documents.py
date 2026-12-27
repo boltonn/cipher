@@ -19,6 +19,7 @@ import io
 import itertools
 import tempfile
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from html import unescape
@@ -55,6 +56,7 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.orchestration.content_keys import images_done
 from cipher.orchestration.identity_document_checks import CHECKED_BY, mrz_values
 from cipher.orchestration.identity_document_records import EXTRACTOR, DocumentRecorder
+from cipher.orchestration.identity_document_texts import check_texts
 from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.content.layout import TextLine
 from cipher.schemas.identity.face import face_annotation_to_face_create
@@ -81,35 +83,12 @@ if TYPE_CHECKING:
     from pyprompt.schemas import LlmIdentityDocument
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from cipher.orchestration.ocr import ClipTagFilter
+    from cipher.orchestration.clip_tags import ClipTagFilter
 
 TAG = IDENTITY_DOCUMENT_TAG
 MAX_IMAGE_SIDE = 2048
 # Same model as detect-faces, so the faces match against everyone else's.
 PORTRAIT_DETECTOR = "insightface-buffalo_l"
-CLIP_TAGS = (
-    "a photo of a passport data page",
-    "a photo of an open passport with a portrait photo",
-    "a scan of a passport",
-    "a photo of a national identity card",
-    "a photo of a driver's license",
-    "a photo of a visa sticker in a passport",
-    "a photo of a residence permit card",
-)
-CLIP_NEGATIVE_TAGS = (
-    "a photo of a person",
-    "a photo of a group of people",
-    "a scan of a document page with text",
-    "a screenshot",
-    "a photo of a credit card",
-    "a photo of a boarding pass",
-    "a photo of a business card",
-    "a photo of a receipt",
-    "a photo of a landscape",
-    "a photo of a building",
-    "a logo",
-    "a photo of a car",
-)
 
 _MRZ_ONLY_WHEN_VALID = ("issuing_country", "nationality", "sex")
 _LLM_FIELDS = (
@@ -179,49 +158,46 @@ class Counts:
 
 
 async def find_candidates(
-    session: "AsyncSession", *, dataset_id: str, clip_filter: "ClipTagFilter | None"
+    session: "AsyncSession", *, dataset_id: str, clip_filter: "ClipTagFilter | None", filetypes: Iterable[str]
 ) -> dict[str, list[str]]:
-    """`file_id -> why it is a candidate` (`mrz`, `words`, `tag`, `clip`) for a dataset's images and PDFs.
+    """`file_id -> why it is a candidate` (`text`, `tag`, `clip`) for a dataset's files of these types.
 
-    `tag`: an analyst labelled the content `identity_document`.
+    `text`: it holds an MRZ or reads like a document. `tag`: an analyst labelled the content `identity_document`.
     """
+    await check_texts(session, dataset_id=dataset_id)
     reasons: dict[str, list[str]] = {}
-    rows = await session.execute(
-        text(
-            """SELECT f.id, f.filetype, t.content FROM file f JOIN extracted_text t ON t.id = f.text_id
-               WHERE f.dataset_id = :dataset_id AND f.filetype = ANY(:filetypes)"""
+    for reason, condition in (
+        ("text", "f.text_id IN (SELECT id FROM extracted_text WHERE is_identity_document_candidate)"),
+        (
+            "tag",
+            """f.sha256 IN (SELECT target_id FROM tag WHERE target_type = 'CONTENT' AND tag = :tag
+                            AND source_type = 'USER' AND label = 'POSITIVE')""",
         ),
-        {"dataset_id": dataset_id, "filetypes": sorted(IMAGE_FILETYPES | PDF_FILETYPES)},
-    )
-    for file_id, _, content in rows:
-        content = unescape(content or "")
-        if find(content):
-            reasons.setdefault(file_id, []).append("mrz")
-        elif looks_like_document(content):
-            reasons.setdefault(file_id, []).append("words")
-
-    labelled = await session.execute(
-        text(
-            """SELECT f.id FROM file f WHERE f.dataset_id = :dataset_id AND f.filetype = ANY(:filetypes)
-               AND f.sha256 IN (SELECT target_id FROM tag WHERE target_type = 'CONTENT' AND tag = :tag
-                                AND source_type = 'USER' AND label = 'POSITIVE')"""
-        ),
-        {"dataset_id": dataset_id, "filetypes": sorted(IMAGE_FILETYPES | PDF_FILETYPES), "tag": TAG},
-    )
-    for file_id in labelled.scalars():
-        reasons.setdefault(file_id, []).append("tag")
+    ):
+        files = await session.execute(
+            text(
+                f"SELECT f.id FROM file f WHERE f.dataset_id = :dataset_id AND f.filetype = ANY(:filetypes) "
+                f"AND {condition}"
+            ),
+            {"dataset_id": dataset_id, "filetypes": sorted(filetypes)} | ({"tag": TAG} if ":tag" in condition else {}),
+        )
+        for file_id in files.scalars():
+            reasons.setdefault(file_id, []).append(reason)
 
     if clip_filter is not None:
         images = (
             await session.execute(
                 text("SELECT id, sha256 FROM file WHERE dataset_id = :dataset_id AND filetype = ANY(:filetypes)"),
-                {"dataset_id": dataset_id, "filetypes": sorted(IMAGE_FILETYPES)},
+                {"dataset_id": dataset_id, "filetypes": sorted(IMAGE_FILETYPES.intersection(filetypes))},
             )
         ).all()
-        embeddings = await PostgresImageRepository(session=session).get_embeddings(list({sha for _, sha in images}))
-        if missing := sum(sha not in embeddings for _, sha in images):
+        image_repo = PostgresImageRepository(session=session)
+        scores: dict[str, float] = {}
+        for batch in itertools.batched(images, 1_000):  # all of them at once wouldn't fit in memory
+            embeddings = await image_repo.get_embeddings([sha for _, sha in batch])
+            scores |= {file_id: clip_filter.score(embeddings[sha]) for file_id, sha in batch if sha in embeddings}
+        if missing := len(images) - len(scores):
             logger.warning(f"{missing} images have no CLIP embedding -- run `embed-images` first for them")
-        scores = {file_id: clip_filter.score(embeddings[sha]) for file_id, sha in images if sha in embeddings}
         await PostgresFileRepository(session=session).set_tag_scores(
             tag=TAG, scores=scores, model=clip_filter.model_name
         )
@@ -282,10 +258,15 @@ async def rebuild_identity_documents(session: "AsyncSession", *, dataset_id: str
 
 
 async def queue_identity_documents(
-    session: "AsyncSession", *, dataset_id: str, clip_filter: "ClipTagFilter | None", rescan: bool = False
+    session: "AsyncSession",
+    *,
+    dataset_id: str,
+    clip_filter: "ClipTagFilter | None",
+    filetypes: Iterable[str] = IMAGE_FILETYPES | PDF_FILETYPES,
+    rescan: bool = False,
 ) -> int:
     """Queue candidates not yet read (all of them with `rescan`); returns how many were found."""
-    reasons = await find_candidates(session, dataset_id=dataset_id, clip_filter=clip_filter)
+    reasons = await find_candidates(session, dataset_id=dataset_id, clip_filter=clip_filter, filetypes=list(filetypes))
     by_reason: dict[str, int] = {}
     for found in reasons.values():
         for reason in found:

@@ -4,7 +4,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import { usePathname } from "next/navigation";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 
-/** Pages that want the room: search, graphs and single-record pages (`/files/<id>`, `/persons/<id>`, ...). */
+/** Pages that want the room: search, graphs and single-record pages (`/files/<id>`, ...). */
 const FOCUS_ROUTES = [
   /^\/search(\/|$)/,
   /^\/graph(\/|$)/,

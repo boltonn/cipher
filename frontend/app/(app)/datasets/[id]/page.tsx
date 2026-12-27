@@ -22,6 +22,7 @@ import { FiletypeBreakdownList } from "@/features/datasets/components/filetype-b
 import { LoadHistogramChart } from "@/features/datasets/components/load-histogram-chart";
 import { DatasetEntityBreakdown } from "@/features/entities/components/dataset-entity-breakdown";
 import type { Dataset, HistogramGranularityType, LoadHistogramBucket } from "@/features/datasets/types";
+import { useIsLaptop } from "@/features/start/hooks/use-start";
 import { useIsAdmin } from "@/features/users/hooks/use-me";
 import { formatBytes, formatCompactNumber } from "@/lib/utils";
 import { AnimatePresence, motion } from "motion/react";
@@ -88,6 +89,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
   const id = dataset.id;
   const router = useRouter();
   const isAdmin = useIsAdmin();
+  const isShared = useIsLaptop() === false;
   const runSearch = useRunSearch();
 
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -144,7 +146,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
             href="/datasets"
             className="text-xs font-medium text-muted-foreground hover:text-primary transition-colors"
           >
-            Registry
+            Datasets
           </Link>
           <span className="text-xs font-mono text-primary/80">{dataset.name}</span>
         </div>
@@ -218,7 +220,7 @@ function DatasetWorkspace({ dataset }: { dataset: Dataset }) {
 
       <ProcessingSummary datasetId={id} />
 
-      {isAdmin && (
+      {isAdmin && isShared && (
         <>
           <DatasetMembers datasetId={id} />
           <DatasetDatabaseUsagePanel datasetId={id} />

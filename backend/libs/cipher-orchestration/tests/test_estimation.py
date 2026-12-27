@@ -1,24 +1,27 @@
 """Pure-logic tests for enrichment time estimation (no DB)."""
 
-from cipher.schemas.ingestion.enrichment import EnrichmentType
+from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection
 from cipher.schemas.ingestion.estimation import (
     BYTES_PER_PAGE,
     MIN_SAMPLES_FOR_MEASURED,
+    CandidateCounts,
     EstimateConfidence,
     OcrPages,
     RateStat,
     RunDevice,
     TextSize,
+    WorkUnit,
     estimate_enrichment,
     estimate_workload,
     format_duration,
     resolve_rate,
     total_estimate_seconds,
+    work_unit,
 )
 
 INVENTORY = {
-    "image": {"count": 1000, "size_bytes": 800_000_000},
-    "document": {"count": 200, "size_bytes": 300_000_000},
+    "image": {"count": 1000, "size_bytes": 800_000_000, "extensions": {"jpeg": 1000}},
+    "document": {"count": 200, "size_bytes": 300_000_000, "extensions": {"pdf": 200}},
     "email": {"count": 4000, "size_bytes": 120_000_000},
     "contact": {"count": 30, "size_bytes": 50_000},
     "archive": {"count": 5, "size_bytes": 10_000},
@@ -39,16 +42,24 @@ def test_workload_maps_groups_to_eligible_units():
 def test_workload_not_estimable_for_face_matching():
     w = estimate_workload(enrichment_type=EnrichmentType.FACE_MATCHING, inventory=INVENTORY)
     assert w.estimable is False and w.unit_count == 0
+    assert w.has_files
+    assert not estimate_workload(enrichment_type=EnrichmentType.TABLE_EXTRACTION, inventory=INVENTORY).has_files
 
 
 def test_max_pages_caps_byte_count():
-    capped = estimate_workload(
-        enrichment_type=EnrichmentType.TEXT_EXTRACTION, inventory=INVENTORY, params={"maxPages": 2}
-    )
-    assert (
-        capped.byte_count
-        < estimate_workload(enrichment_type=EnrichmentType.TEXT_EXTRACTION, inventory=INVENTORY).byte_count
-    )
+    sizes = {"pdf": TextSize(files=200, bytes=200 * 100 * BYTES_PER_PAGE)}
+
+    def embedding(**params):
+        return estimate_workload(
+            enrichment_type=EnrichmentType.TEXT_EMBEDDING,
+            inventory=INVENTORY,
+            text_sizes=sizes,
+            params={"filetypeGroups": ["document"], **params},
+        )
+
+    assert embedding().text_bytes == 200 * 100 * BYTES_PER_PAGE
+    assert embedding(maxPages=2).text_bytes == 200 * 2 * BYTES_PER_PAGE
+    assert embedding(maxPages=2).byte_count < embedding().byte_count
 
 
 def _measured(enrichment_type: EnrichmentType, device: RunDevice, seconds_per_unit: float = 0.2) -> dict:
@@ -74,22 +85,86 @@ def test_resolve_rate_is_measured_only():
     )
 
 
-def test_resolve_rate_concurrency_speeds_up_llm_only():
-    llm = _measured(EnrichmentType.EVENT_EXTRACTION, RunDevice.NA, 3.0)
-    base = resolve_rate(enrichment_type=EnrichmentType.EVENT_EXTRACTION, device=RunDevice.NA, measured=llm)
-    fast = resolve_rate(
-        enrichment_type=EnrichmentType.EVENT_EXTRACTION, device=RunDevice.NA, measured=llm, params={"concurrency": 4}
-    )
-    assert fast is not None and base is not None
-    assert fast.seconds_per_unit < base.seconds_per_unit
+def test_fewer_model_calls_at_once_take_longer_but_more_are_not_faster():
+    def seconds(**params) -> float:
+        rate = resolve_rate(
+            enrichment_type=EnrichmentType.SIGNATURE_EXTRACTION,
+            device=RunDevice.NA,
+            measured=_measured(EnrichmentType.SIGNATURE_EXTRACTION, RunDevice.NA, 3.0),
+            params=params,
+        )
+        assert rate is not None
+        return rate.seconds_per_unit
 
-    img = _measured(EnrichmentType.IMAGE_EMBEDDING, RunDevice.CPU)
-    img_base = resolve_rate(enrichment_type=EnrichmentType.IMAGE_EMBEDDING, device=RunDevice.CPU, measured=img)
-    img_conc = resolve_rate(
-        enrichment_type=EnrichmentType.IMAGE_EMBEDDING, device=RunDevice.CPU, measured=img, params={"concurrency": 4}
+    assert seconds() == seconds(concurrency=16) == seconds(concurrency=64) == 3.0  # measured at the usual 16
+    assert seconds(concurrency=4) == 12.0
+
+
+TYPED = {
+    "document": {"count": 100, "size_bytes": 1000, "extensions": {"pdf": 60, "json": 40}},
+    "email": {"count": 10, "size_bytes": 100, "extensions": {"eml": 10}},
+    "image": {"count": 50, "size_bytes": 500, "extensions": {"jpeg": 50}},
+    "text": {"count": 7, "size_bytes": 70, "extensions": {"markdown": 5, "ini": 2}},
+    "application": {"count": 4, "size_bytes": 40, "extensions": {"ics": 3, "exe": 1}},
+}
+
+
+def _files(enrichment_type: EnrichmentType, sizes: dict[str, TextSize] | None = None, **params) -> int:
+    return estimate_workload(
+        enrichment_type=enrichment_type, inventory=TYPED, params=params, text_sizes=sizes
+    ).unit_count
+
+
+def test_file_types_left_out_are_not_timed():
+    step = EnrichmentType.SELECTOR_EXTRACTION
+    assert _files(step) == 110
+    assert _files(step, filetypeGroups=["document"]) == 100
+    assert _files(step, filetypeGroups=["document"], excludeFiletypes=["json"]) == 60
+    sizes = {"markdown": TextSize(files=5, bytes=50)}
+    assert _files(step, sizes, filetypeGroups=["email"], filetypes=["markdown"]) == 15
+    capped = estimate_workload(
+        enrichment_type=step, inventory=TYPED, params={"filetypeGroups": ["document"], "excludeFiletypes": ["json"]}
     )
-    assert img_base is not None and img_conc is not None
-    assert img_base.seconds_per_unit == img_conc.seconds_per_unit
+    assert capped.byte_count == 600
+
+
+def test_files_chosen_after_a_run_are_new_work():
+    mail = FiletypeSelection(filetype_groups=["email"])
+
+    def selectors(**params):
+        return estimate_workload(
+            enrichment_type=EnrichmentType.SELECTOR_EXTRACTION, inventory=INVENTORY, params=params, read_before=mail
+        )
+
+    assert selectors().new_units == 200
+    assert selectors(filetypeGroups=["email"]).new_units == 0
+
+
+def test_images_count_for_text_steps_once_they_have_text_but_always_for_summaries():
+    assert _files(EnrichmentType.TEXT_EMBEDDING) == 110
+    assert _files(EnrichmentType.TEXT_EMBEDDING, {"jpeg": TextSize(files=8, bytes=80)}) == 118
+    assert _files(EnrichmentType.TEXT_SUMMARIZATION) == 160
+
+
+def test_events_are_calendar_files_until_the_model_reads_mail():
+    step = EnrichmentType.EVENT_EXTRACTION
+    assert (_files(step), work_unit(step)) == (3, WorkUnit.FILE)
+    assert (_files(step, llm=True), work_unit(step, {"llm": True})) == (13, WorkUnit.LLM_FILE)
+    assert _files(step, llm=True, docs=True) == 113
+
+
+def test_ocr_options_change_what_it_is_sure_to_read():
+    def ocr(**params):
+        return estimate_workload(
+            enrichment_type=EnrichmentType.OCR,
+            inventory=TYPED,
+            params=params,
+            ocr_pages=OcrPages(scanned=24, pages=300, images=50),
+        )
+
+    assert (ocr().certain_units, ocr().unit_count) == (24, 74)
+    assert (ocr(allImages=True).certain_units, ocr(allImages=True).unit_count) == (None, 74)
+    assert (ocr(force=True).certain_units, ocr(force=True).unit_count) == (300, 350)
 
 
 def test_estimate_enrichment_states():
@@ -145,10 +220,13 @@ def test_format_duration_scales():
 
 
 def test_a_candidate_step_is_estimated_from_what_it_queued_not_every_file():
-    """2,068 images + documents but 156 candidates queued: 156 LLM files, bytes scaled to match."""
+    """2,068 images + PDFs but 156 candidates queued: 156 LLM files, bytes scaled to match."""
     from cipher.schemas.ingestion.estimation import candidate_workload
 
-    inventory = {"image": {"count": 1404, "size_bytes": 1404_000}, "document": {"count": 664, "size_bytes": 664_000}}
+    inventory = {
+        "image": {"count": 1404, "size_bytes": 1404_000, "extensions": {"jpeg": 1404}},
+        "document": {"count": 664, "size_bytes": 664_000, "extensions": {"pdf": 664}},
+    }
     upper = estimate_workload(enrichment_type=EnrichmentType.IDENTITY_DOCUMENT, inventory=inventory)
     assert upper.unit_count == 2068
     queued = candidate_workload(upper, queued=156)
@@ -193,10 +271,11 @@ def test_startup_is_added_once_and_only_while_work_is_left():
     half = estimate_enrichment(workload=workload, rate=rate, progress=0.5)
     assert half.estimate_seconds == 30 + 100
     assert "none on this computer" in half.basis
+    assert not half.is_this_computer
     assert estimate_enrichment(workload=workload, rate=rate, progress=1.0).estimate_seconds == 0
 
 
-def _ocr(pages: OcrPages, seconds_per_page: float = 1.0):
+def _ocr(pages: OcrPages, seconds_per_page: float = 1.0, *, with_text: int | None = None, **params):
     stat = _measured(EnrichmentType.OCR, RunDevice.CPU, seconds_per_page)[(EnrichmentType.OCR, RunDevice.CPU)]
     stat = stat.model_copy(update={"low_per_unit": seconds_per_page, "high_per_unit": seconds_per_page})
     rate = resolve_rate(
@@ -204,7 +283,13 @@ def _ocr(pages: OcrPages, seconds_per_page: float = 1.0):
         device=RunDevice.CPU,
         measured={(EnrichmentType.OCR, RunDevice.CPU): stat},
     )
-    workload = estimate_workload(enrichment_type=EnrichmentType.OCR, inventory=INVENTORY, ocr_pages=pages)
+    workload = estimate_workload(
+        enrichment_type=EnrichmentType.OCR,
+        inventory=INVENTORY,
+        ocr_pages=pages,
+        params=params,
+        candidates=CandidateCounts(images_with_text=with_text),
+    )
     return estimate_enrichment(workload=workload, rate=rate)
 
 
@@ -214,28 +299,102 @@ def test_ocr_is_timed_by_scanned_pages_not_files():
     assert (estimate.low_seconds, estimate.high_seconds) == (20_000, 20_000)
 
 
-def test_ocr_high_end_reads_every_image_until_it_has_chosen():
-    before = _ocr(OcrPages(scanned=24, images=72))
-    assert (before.low_seconds, before.high_seconds) == (24, 96)
-    chosen = _ocr(OcrPages(scanned=24, images=5, is_queued=True))
-    assert (chosen.low_seconds, chosen.high_seconds) == (29, 29)
+def test_ocr_high_end_reads_every_image_until_the_ones_to_read_are_known():
+    def ends(estimate):
+        return estimate.low_seconds, estimate.high_seconds
+
+    pages = OcrPages(scanned=24, images=72)
+    assert ends(_ocr(pages)) == (24, 96)
+    assert ends(_ocr(pages, with_text=5)) == (29, 29)
+    assert ends(_ocr(pages, with_text=5, allImages=True)) == (96, 96)
+    assert ends(_ocr(OcrPages(scanned=24, images=7, are_images_chosen=True), with_text=5)) == (31, 31)
 
 
-def test_ocr_has_no_time_before_scans_are_counted():
-    estimate = _ocr(OcrPages(images=3, unread_pdfs=100))
+def test_identity_documents_have_no_time_until_they_are_counted():
+    """The most it could be isn't shown as the time: 1,200 photos and documents may hold no ID at all."""
+    step = EnrichmentType.IDENTITY_DOCUMENT
+    rate = resolve_rate(enrichment_type=step, device=RunDevice.NA, measured=_measured(step, RunDevice.NA, 4.0))
+
+    def estimate(count: int | None, assumed_share: float | None = None):
+        workload = estimate_workload(
+            enrichment_type=step,
+            inventory=INVENTORY,
+            candidates=CandidateCounts(identity_documents=count),
+            assumed_share=assumed_share,
+        )
+        return estimate_enrichment(workload=workload, rate=rate)
+
+    unknown = estimate(None)
+    assert unknown.estimate_seconds is None and not unknown.eligible.is_counted
+    assert total_estimate_seconds([unknown]) == 0
+    assert "1,200 photos and documents" in unknown.basis
+
+    assumed = estimate(None, assumed_share=0.05)
+    assert (assumed.eligible.assumed_units, assumed.estimate_seconds) == (60, 60 * 4)
+    assert (assumed.low_seconds, assumed.high_seconds) == (60 * 2, 60 * 8)
+    assert not assumed.eligible.is_counted  # still the user's assumption, and shown as one
+
+    counted = estimate(12, assumed_share=0.05)
+    assert (counted.eligible.unit_count, counted.estimate_seconds) == (12, 12 * 4)
+    none = estimate(0)
+    assert none.estimate_seconds is None and none.basis == "0 photos and documents look like an ID"
+
+
+def test_ocr_allows_for_every_page_not_read_yet():
+    """Any of them may be a scan: until text extraction says which, the time ends at all of them."""
+    estimate = _ocr(OcrPages(images=3, unread_pages=400, are_images_chosen=True))
+    assert (estimate.eligible.certain_units, estimate.eligible.unit_count) == (3, 403)
+    assert estimate.low_seconds is not None and estimate.high_seconds is not None
+    assert estimate.low_seconds < estimate.high_seconds / 100
+    assert estimate.eligible.note == "up to 400 PDF pages, less those text extraction can read, plus 3 images"
+    everything = _ocr(OcrPages(pages=400, unread_pages=400, are_images_chosen=True), force=True)
+    assert (everything.eligible.certain_units, everything.eligible.unit_count) == (None, 400)
+
+
+def test_ocr_has_no_time_before_pages_are_counted():
+    estimate = _ocr(OcrPages(images=3, uncounted_pdfs=100))
     assert estimate.estimate_seconds is None
     assert "100 PDFs" in estimate.basis
 
 
 def test_text_steps_allow_for_the_text_ocr_will_add():
-    def workload(pages: OcrPages):
+    def workload(pages: OcrPages, **options):
         return estimate_workload(
             enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
-            inventory={"document": {"count": 1, "size_bytes": 1}},
-            text_sizes={"document": TextSize(files=1, bytes=1_000)},
+            inventory={
+                group: {"count": count, "size_bytes": 1}
+                for group, count in (("document", 1), ("email", 1), ("image", 5))
+            },
+            params=options,
+            text_sizes={group: TextSize(files=1, bytes=500) for group in ("document", "email")},
             ocr_pages=pages,
         )
 
     left = workload(OcrPages(scanned=10, read=4))
     assert (left.text_bytes, left.max_text_bytes) == (1_000, 1_000 + 6 * BYTES_PER_PAGE)
-    assert workload(OcrPages(scanned=10, is_queued=True, is_over=True)).max_text_bytes is None
+    assert workload(OcrPages(scanned=10, are_images_chosen=True, is_over=True)).max_text_bytes is None
+    pages = OcrPages(scanned=10, images=5, are_images_chosen=True)
+    assert workload(pages, filetype_groups=["email"]).max_text_bytes is None
+    assert workload(pages, filetype_groups=["document"]).max_text_bytes == 500 + 10 * BYTES_PER_PAGE
+    assert workload(pages, filetype_groups=["image", "email"]).max_text_bytes == 500 + 5 * BYTES_PER_PAGE
+
+
+def test_images_count_for_text_steps_once_ocr_may_add_text():
+    """A folder with nothing but photos still has text to search, unless OCR is left out."""
+
+    def workload(step: EnrichmentType, *, is_over: bool = False, read: int = 0):
+        return estimate_workload(
+            enrichment_type=step,
+            inventory={"image": {"count": 54, "size_bytes": 540, "extensions": {"jpeg": 54}}},
+            text_sizes={"jpeg": TextSize(files=read, bytes=read * 100)} if read else {},
+            ocr_pages=OcrPages(images=54, read=read, is_over=is_over),
+        )
+
+    for step in (EnrichmentType.TEXT_EMBEDDING, EnrichmentType.SELECTOR_EXTRACTION, EnrichmentType.TRANSLATION):
+        planned = workload(step)
+        assert (planned.certain_units, planned.unit_count, planned.has_files) == (0, 54, True)
+        assert not workload(step, is_over=True).has_files
+    selectors = workload(EnrichmentType.SELECTOR_EXTRACTION)
+    assert (selectors.text_bytes, selectors.max_text_bytes) == (0, 54 * BYTES_PER_PAGE)
+    halfway = workload(EnrichmentType.SELECTOR_EXTRACTION, read=20)
+    assert (halfway.certain_units, halfway.unit_count) == (20, 54)

@@ -26,9 +26,9 @@ staging = ["filetyper[zstd,lz4,pdf]"]
 archive-extraction = ["pyarchive[zstd,lz4,pdf]"]
 text-extraction = ["pyxberg", "pyparse[email]"]
 image-extraction = ["pyparse[document]"]
-ocr = ["pyocr[indra]", "pyxberg", "setfitcv"]
+ocr = ["pyocr[indra]", "pyxberg", "setfitcv", "pyiddoc"]
 text-embedding = ["clir"]
-image-embedding = ["setfitcv"]
+image-embedding = ["setfitcv", "pyiddoc"]
 image-heads = ["setfitcv[train]"]
 exif-location = ["setfitcv"]
 face-detection = ["face[cuda]"]
@@ -96,7 +96,8 @@ banned-module-level-imports = [
   "PIL", "clir", "cv2", "face", "filetyper", "kreuzberg", "nerd", "pyalpr", "pyarchive", "pygliner", "pygraph",
   "pyocr", "pyparse", "pypdfium2", "pytabular", "pyvllm", "pyxberg", "setfitcv", "torch", "transformers",
   "pyprompt",
-  "cipher.orchestration.ocr", "cipher.orchestration.read_identity_documents", "cipher.orchestration.translate",
+  "cipher.orchestration.identity_document_texts", "cipher.orchestration.ocr",
+  "cipher.orchestration.read_identity_documents", "cipher.orchestration.translate",
   "cipher.utils.images",
 ]
 

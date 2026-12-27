@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.tables.tag import TagTable
+from cipher.datastores.postgres.utils import any_of
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.interaction.tag import BLANK_TAG, TagSource, TagTargetType
 
@@ -52,7 +53,7 @@ async def blank_labels(session: "AsyncSession", *, sha256s: list[str]) -> dict[s
             TagTable.target_type == TagTargetType.CONTENT,
             TagTable.tag == BLANK_TAG,
             TagTable.label.is_not(None),
-            TagTable.target_id.in_(sha256s),
+            any_of(TagTable.target_id, sha256s),
         )
         .order_by(TagTable.date_updated)
     )

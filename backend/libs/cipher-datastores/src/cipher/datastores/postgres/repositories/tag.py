@@ -275,26 +275,26 @@ class PostgresTagRepository(TagRepository):
         if not scores:
             return
         now = datetime.now(UTC)
-        stmt = pg_insert(TagTable).values(
-            [
-                {
-                    "target_type": target_type,
-                    "target_id": target_id,
-                    "tag": tag,
-                    "score": score,
-                    "source_type": TagSourceType.MODEL,
-                    "source_name": model,
-                    "date_updated": now,
-                }
-                for target_id, score in scores.items()
-            ]
-        )
-        await self.session.execute(
-            stmt.on_conflict_do_update(
-                constraint="uq_tag",
-                set_={"score": stmt.excluded.score, "date_updated": stmt.excluded.date_updated},
+        rows = [
+            {
+                "target_type": target_type,
+                "target_id": target_id,
+                "tag": tag,
+                "score": score,
+                "source_type": TagSourceType.MODEL,
+                "source_name": model,
+                "date_updated": now,
+            }
+            for target_id, score in scores.items()
+        ]
+        for start in range(0, len(rows), _INSERT_CHUNK):  # stays under Postgres' bind-parameter limit
+            stmt = pg_insert(TagTable).values(rows[start : start + _INSERT_CHUNK])
+            await self.session.execute(
+                stmt.on_conflict_do_update(
+                    constraint="uq_tag",
+                    set_={"score": stmt.excluded.score, "date_updated": stmt.excluded.date_updated},
+                )
             )
-        )
         await self._register(target_type=target_type, names=[tag])
         await self.refresh(target_type=target_type, target_ids=list(scores))
 
@@ -318,7 +318,7 @@ class PostgresTagRepository(TagRepository):
         await self.session.execute(
             delete(TagTable).where(
                 TagTable.target_type == target_type,
-                TagTable.target_id.in_(target_ids),
+                any_of(TagTable.target_id, target_ids),
                 TagTable.tag.in_(list(scores)),
                 TagTable.source_type == TagSourceType.MODEL,
                 TagTable.source_name.startswith(replaces),
@@ -480,7 +480,7 @@ class PostgresTagRepository(TagRepository):
         await self.session.execute(
             delete(TagTable).where(
                 TagTable.target_type == target_type,
-                TagTable.target_id.in_(target_ids),
+                any_of(TagTable.target_id, target_ids),
                 TagTable.tag == tag,
                 TagTable.source_type == TagSourceType.MODEL,
             )

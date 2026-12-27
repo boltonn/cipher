@@ -95,6 +95,7 @@ def start(spec: ModelSpec, gpu: int | None = None, wait: bool = True) -> None:
         str(VLLM_BIN), "serve", spec.model,
         "--served-model-name", spec.served_name,
         "--port", str(spec.port),
+        *(["--host", settings.host] if settings.host else []),
         "--gpu-memory-utilization", str(spec.gpu_memory_utilization),
         *spec.args,
     ]  # fmt: skip

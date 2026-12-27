@@ -1,77 +1,338 @@
-import { metaFor } from "@/features/datasets/enrichment-steps";
-import { allPrerequisites, type EnrichmentEstimate } from "@/features/datasets/request-types";
+import { metaFor, unitNoun } from "@/features/datasets/enrichment-steps";
+import {
+  allPrerequisites,
+  formatRange,
+  hasWork,
+  type EnrichmentConfig,
+  type EnrichmentEstimate,
+  type EnrichmentWorkload,
+  type EstimateStep,
+  type FiletypeSelection,
+  type ParamValues,
+} from "@/features/datasets/request-types";
+import type { EnrichmentProgress, SweepStep } from "@/features/datasets/types";
 import { ENTITY_RESOLUTION, STAGING, type PlanRun, type PlanStepInput, type RunPlan } from "@/features/runs/types";
-import { LIVE } from "@/features/runs/utils";
+import { LIVE, stagingProgress } from "@/features/runs/utils";
+import type { CheckedStep, DriveFolder, DriveSummary } from "@/features/start/types";
+import { formatBytes } from "@/lib/utils";
+import { addSeconds, format, isSameDay, parseISO } from "date-fns";
 
 const DATASET_PROFILE = "datasetProfile";
 
+/** What staging runs: listing and identifying the files, then the ones inside archives. */
+export const STAGING_STEPS: ReadonlySet<string> = new Set([STAGING, "archiveExtraction"]);
+
+/** The steps added after the chosen analytics, which make their results browsable. */
+export const FINISHING_STEPS: ReadonlySet<string> = new Set([ENTITY_RESOLUTION, DATASET_PROFILE]);
+
 export const stepLabel = (stepType: string) =>
   stepType === STAGING
-    ? "Find files"
+    ? "Staging files"
     : stepType === ENTITY_RESOLUTION
-      ? "Match people and organizations"
+      ? "Entity resolution"
       : stepType === DATASET_PROFILE
         ? "Overview"
         : metaFor(stepType).label;
 
-/** The line of a step's output that says what went wrong: a traceback ends with it. */
-export const errorLine = (message: string) => message.trim().split("\n").at(-1)?.trim() ?? "";
+/** The parts of the backend's `NVIDIA GeForce RTX 5090 Laptop GPU 24 GB · Intel(R) Core(TM) Ultra 9 · 24 threads · 32 GB`. */
+export function describeComputer(computer: string): { gpu: string | null; processor: string; memory: string } {
+  const parts = computer
+    .split(" · ")
+    .map((part) =>
+      part.replace(/\((R|TM)\)/g, "").replace(/NVIDIA |GeForce |Intel |AMD | Laptop GPU| CPU| Processor/g, "")
+    );
+  const threads = parts.findIndex((part) => part.endsWith(" threads"));
+  const gpus = parts.slice(0, Math.max(threads - 1, 0));
+  return {
+    gpu: gpus.length && gpus[0] !== "no GPU" ? gpus.join(" + ") : null,
+    processor: parts[threads - 1] ?? computer,
+    memory: parts[threads + 1] ?? "",
+  };
+}
 
-/** The plan that lists the folder, unpacks its archives and reads its text; the analytics are a plan of their own. */
-export const isFindingPlan = (plan: RunPlan) => plan.steps.some((step) => step.stepType === STAGING);
+/** `931 GB`, `1.8 TB`: a drive's size, without decimals that say nothing. */
+export const formatCapacity = (bytes: number) => formatBytes(bytes, bytes >= 1024 ** 4 ? 1 : 0);
 
-/** The analytics to queue, plus the finishing steps that make their results browsable. */
-export function stepsToQueue(chosen: string[]): PlanStepInput[] {
+/** The folders open inside a connected drive; closes when it is unplugged. With none chosen, the only drive there is. */
+export function openTrailOf(trail: DriveFolder[], connected: DriveFolder[]): DriveFolder[] {
+  const open = trail.length || connected.length !== 1 ? trail : connected;
+  return connected.some((drive) => drive.path === open[0]?.path) ? open : [];
+}
+
+/** The folder to process: the chosen one, or everything in the open one. */
+export const folderToProcess = (open: DriveFolder[], chosen: DriveFolder | null): DriveFolder | undefined => {
+  const everything = open.at(-1);
+  return chosen && everything && chosen.path.startsWith(`${everything.path}/`) ? chosen : everything;
+};
+
+/** `name`, or `name 2`, `name 3`... when a dataset already has it. */
+export function freeName(name: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(name)) return name;
+  let number = 2;
+  while (taken.has(`${name} ${number}`)) number += 1;
+  return `${name} ${number}`;
+}
+
+/** One of the analytics the user chose, not a step that always runs before or after them. */
+export const isAnalytic = ({ stepType }: PlanRun) => !STAGING_STEPS.has(stepType) && !FINISHING_STEPS.has(stepType);
+
+export type DatasetStatus =
+  | "notStarted"
+  | "staging"
+  | "waiting"
+  | "running"
+  | "pausing"
+  | "paused"
+  | "failed"
+  | "complete";
+
+/** Where a dataset is: what runs on it now, or how everything ever run on it ended. */
+export function datasetState(plans: RunPlan[] = []) {
+  const active = plans.filter((plan) => unfinishedSteps(latestSteps([plan])).length > 0);
+  const toRun = active.flatMap((plan) => unfinishedSteps(latestSteps([plan])));
+  const steps = latestSteps(plans);
+  const chosen = steps.filter(isAnalytic);
+  const live = steps.filter((step) => LIVE.includes(step.status));
+  /** Between two steps nothing runs for a moment: the next one, about to start. */
+  const current = live.length ? live : toRun.slice(0, 1);
+  const incomplete = steps.filter((step) => step.status !== "completed");
+  const failed = active.length ? [] : incomplete.filter((step) => step.status === "failed");
+
+  const status = ((): DatasetStatus => {
+    if (active.length) {
+      if (active.every((plan) => plan.steps.every((step) => step.status === "queued"))) return "waiting";
+      if (live.length && live.every((step) => step.status === "cancelling")) return "pausing";
+      return current.every((step) => STAGING_STEPS.has(step.stepType)) ? "staging" : "running";
+    }
+    if (failed.length) return "failed";
+    if (incomplete.length) return "paused";
+    return steps.some((step) => !STAGING_STEPS.has(step.stepType)) ? "complete" : "notStarted";
+  })();
+
+  return {
+    status,
+    isRunning: active.length > 0,
+    /** Something runs on it at this moment, or is about to. */
+    isLive: active.length > 0 && status !== "waiting",
+    /** The plans with something left to run by itself, and that. */
+    active,
+    toRun,
+    /** The plans to queue again to finish what was paused or failed. */
+    resumable: active.length ? [] : plans.filter((plan) => plan.steps.some((step) => incomplete.includes(step))),
+    steps,
+    current,
+    failed,
+    /** How many are done of all steps, staging included. */
+    stepsDone: steps.length - incomplete.length,
+    /** How many of the chosen analytics are done. */
+    done: chosen.filter((step) => step.status === "completed").length,
+    total: chosen.length,
+  };
+}
+
+/** Staged, with nothing run on it yet: its analytics are the next thing to choose. */
+export const isReady = (plans: RunPlan[]) => plans.length > 0 && datasetState(plans).status === "notStarted";
+
+/** Where a dataset's analytics are chosen and followed. */
+export const analyticsHref = (datasetId: string) => `/datasets/${datasetId}/analytics`;
+
+/** What a click on a dataset opens: its results once complete, before that its analytics. */
+export const datasetHref = (datasetId: string, plans: RunPlan[]): string =>
+  !plans.length || datasetState(plans).status === "complete" ? `/datasets/${datasetId}` : analyticsHref(datasetId);
+
+export const fileCount = (count: number) => `${count.toLocaleString()} ${count === 1 ? "file" : "files"}`;
+
+/** `12 of 14 analytics`, or `14 analytics` once they are all done. */
+export function analyticCount(done: number, total: number): string {
+  const all = `${total} ${total === 1 ? "analytic" : "analytics"}`;
+  return done === total ? all : `${done} of ${all}`;
+}
+
+/** Seconds something was running, loading its models included: side by side counts once, pauses don't count. */
+export function timeSpent(steps: PlanRun[]): number {
+  const runs = steps
+    .flatMap(({ dateStarted, dateCompleted, startupSeconds }) =>
+      dateStarted && dateCompleted
+        ? [{ from: Date.parse(dateStarted) - (startupSeconds ?? 0) * 1000, to: Date.parse(dateCompleted) }]
+        : []
+    )
+    .sort((a, b) => a.from - b.from);
+  let [spent, until] = [0, 0];
+  for (const { from, to } of runs) {
+    spent += Math.max(0, to - Math.max(from, until));
+    until = Math.max(until, to);
+  }
+  return spent / 1000;
+}
+
+/** How fast a step was in the system check: `34 files/s`, or `2.3 s per image` for a slow one. */
+export function speedOf({ unit, unitCount, durationSeconds }: CheckedStep): string | undefined {
+  if (!unitCount || !durationSeconds) return undefined;
+  const perSecond = unitCount / durationSeconds;
+  if (perSecond < 1) return `${(1 / perSecond).toFixed(1)} s per ${unitNoun(unit, 1)}`;
+  const rounded = perSecond < 10 ? Math.round(perSecond * 10) / 10 : Math.round(perSecond);
+  return `${rounded.toLocaleString()} ${unitNoun(unit, 2)}/s`;
+}
+
+/** How a kind of drive slows staging down, which reads every file in full: how fast it reads, and finds each file. */
+const DRIVE_SPEEDS = [
+  { label: "On an SSD", bytesPerSecond: 1e9, secondsPerFile: 0 },
+  { label: "On a USB hard disk", bytesPerSecond: 1.2e8, secondsPerFile: 0.01 },
+];
+/** To work out what a file is, while the system check hasn't measured it. */
+const SECONDS_TO_IDENTIFY = 0.002;
+
+/** Roughly how long staging takes from a fast and from a slow drive. */
+export function stagingTimes({ fileCount, sizeBytes }: DriveSummary, checked: CheckedStep | undefined) {
+  const identify =
+    checked?.unitCount && checked.durationSeconds ? checked.durationSeconds / checked.unitCount : SECONDS_TO_IDENTIFY;
+  return DRIVE_SPEEDS.map(({ label, bytesPerSecond, secondsPerFile }) => ({
+    label,
+    seconds: fileCount * (identify + secondsPerFile) + sizeBytes / bytesPerSecond,
+  }));
+}
+
+/** Seconds until every file is staged, by how fast it has gone up to now. */
+export function stagingTimeLeft(step: PlanRun): number | undefined {
+  const { total, staged, alreadyStaged, unreadable, seconds } = stagingProgress(step);
+  return total && staged ? ((total - alreadyStaged - unreadable - staged) * seconds) / staged : undefined;
+}
+
+/** What went wrong, from a step's output: a traceback's last line, without the name of the exception. */
+export const errorLine = (message: string) =>
+  (message.trim().split("\n").at(-1) ?? "").trim().replace(/^[\w.]*(Error|Exception|Interrupt): /, "");
+
+export const isStagingPlan = (plan: RunPlan) => plan.steps.some((step) => step.stepType === STAGING);
+
+/** What the user changed: the ticks (null: none yet), options and expected shares, per analytic. */
+export interface Choices {
+  /** Those that need one that isn't ticked don't run (`runnable`). */
+  picked: ReadonlySet<string> | null;
+  options: Readonly<Record<string, ParamValues>>;
+  /** 0 to 1: the share of its files the user expects an analytic to read, until they can be counted. */
+  shares: Readonly<Record<string, number>>;
+  /** The only files any of them may read; null for all, undefined while the last choice stands. */
+  files?: FiletypeSelection | null;
+}
+
+export const NO_CHOICES: Choices = { picked: null, options: {}, shares: {} };
+
+/** The analytics with options or an expected share of their own, to estimate as set. */
+export const stepsToEstimate = ({ options, shares }: Choices): EstimateStep[] =>
+  [...new Set([...Object.keys(options), ...Object.keys(shares)])]
+    .sort()
+    .map((stepType) => ({ stepType, parameters: options[stepType], assumedShare: shares[stepType] }));
+
+/** The analytics to queue with their options, plus the finishing steps that make their results browsable. */
+export function stepsToQueue(chosen: string[], options: Choices["options"]): PlanStepInput[] {
   const finishing = chosen.includes("entityExtraction") ? [ENTITY_RESOLUTION, DATASET_PROFILE] : [DATASET_PROFILE];
-  return [...chosen, ...finishing].map((stepType) => ({ stepType }));
+  return [...chosen, ...finishing].map((stepType) => ({ stepType, parameters: options[stepType] }));
 }
 
-/** Ticked to begin with: whatever has a time here, or all of it on a computer that has timed nothing. */
-export function tickedAtFirst(offered: EnrichmentEstimate[], dependencies: Record<string, string[]>): Set<string> {
-  const untimed = new Set(
-    offered.filter((it) => it.eligible.estimable && it.estimateSeconds == null).map((it) => it.enrichmentType)
-  );
-  const isAnythingTimed = offered.some((it) => it.estimateSeconds != null);
-  return new Set(
-    offered
-      .map((it) => it.enrichmentType)
-      .filter(
-        (type) =>
-          !isAnythingTimed || ![type, ...allPrerequisites(dependencies, type)].some((needed) => untimed.has(needed))
-      )
-  );
+/** A time by itself, not "about": `45 sec`, `2 to 6 min`, `Up to 6 hours`. */
+export function timeText(low: number, high = low): string {
+  if (high < 1) return "Under 1 sec";
+  const text = formatRange(low, high).replace("~", "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** `chosen` with `type` switched: on brings what it needs, off takes what needs it. */
-export function toggleAnalytic({
-  chosen,
-  type,
-  offered,
-  dependencies,
-}: {
-  chosen: ReadonlySet<string>;
-  type: string;
+/** Its time can't be known yet: the files it reads are still to be picked out, by another analytic. */
+export const isUncounted = ({ eligible }: EnrichmentEstimate) =>
+  !eligible.estimable || (!eligible.isCounted && eligible.assumedUnits === null);
+
+/** It reads what another analytic finds, and that has nothing to read here. */
+export const isLeftEmpty = ({ eligible }: EnrichmentEstimate, needs: (EnrichmentEstimate | undefined)[]) =>
+  !eligible.estimable && needs.some((needed) => needed?.eligible.isCounted && !hasWork(needed));
+
+/** Ticked to begin with: everything but what is done on demand, one file at a time. */
+export const tickedAtFirst = (offered: EnrichmentEstimate[]): Set<string> =>
+  new Set(offered.map((it) => it.enrichmentType).filter((type) => !metaFor(type).isOnDemand));
+
+/**
+ * Seconds until the last of these is over. The processor and the graphics card each run one at a time, side by side;
+ * one that calls the language model takes both, as that fills the graphics card.
+ */
+function secondsToFinish(
+  estimates: EnrichmentEstimate[],
+  secondsOf: (estimate: EnrichmentEstimate) => number | null,
+  { pools, dependencies, runsAfter }: EnrichmentConfig
+): number {
+  const waiting = new Map(estimates.map((it) => [it.enrichmentType, it]));
+  const endOf = new Map<string, number>();
+  const freeFrom = { cpu: 0, gpu: 0 };
+  const poolsOf = ({ enrichmentType, eligible }: EnrichmentEstimate) =>
+    eligible.unit === "llmFile" ? (["cpu", "gpu"] as const) : [pools[enrichmentType]];
+  const startOf = (it: EnrichmentEstimate) => {
+    const before = [...(dependencies[it.enrichmentType] ?? []), ...(runsAfter[it.enrichmentType] ?? [])];
+    const ends = before.map((other) => (waiting.has(other) ? Infinity : (endOf.get(other) ?? 0)));
+    return Math.max(...poolsOf(it).map((pool) => freeFrom[pool]), ...ends);
+  };
+  while (waiting.size) {
+    const next = [...waiting.values()].reduce((first, other) => (startOf(other) < startOf(first) ? other : first));
+    const end = startOf(next) + (secondsOf(next) ?? 0);
+    waiting.delete(next.enrichmentType);
+    endOf.set(next.enrichmentType, end);
+    for (const pool of poolsOf(next)) freeFrom[pool] = end;
+  }
+  return Math.max(0, ...endOf.values());
+}
+
+/** The time these analytics take together; of those whose files can't be counted yet, only what they take to start. */
+export function totalTime(estimates: EnrichmentEstimate[], config: EnrichmentConfig) {
+  return {
+    low: secondsToFinish(estimates, (it) => it.lowSeconds ?? it.startupSeconds, config),
+    high: secondsToFinish(estimates, (it) => it.highSeconds ?? it.startupSeconds, config),
+    isKnown: estimates.some((it) => it.estimateSeconds !== null),
+    /** Resting on a share the user gave, not on a count. */
+    assumed: estimates.filter((it) => it.eligible.assumedUnits !== null),
+    uncounted: estimates.filter(isUncounted),
+    untimed: estimates.filter((it) => !isUncounted(it) && it.eligible.unitCount > 0 && it.estimateSeconds === null),
+  };
+}
+
+/** `72 images`, or `24 to 96 pages` while part of them may not need work. */
+export function amountToRead({ unit, unitCount, certainUnits, assumedUnits }: EnrichmentWorkload): string {
+  const many = unitNoun(unit, 2);
+  const most = unitCount.toLocaleString();
+  if (assumedUnits !== null) return `${assumedUnits.toLocaleString()} of ${most} ${many}`;
+  if (certainUnits === null || certainUnits >= unitCount) return `${most} ${unitNoun(unit, unitCount)}`;
+  return certainUnits ? `${certainUnits.toLocaleString()} to ${most} ${many}` : `Up to ${most} ${many}`;
+}
+
+/** When something that takes `seconds` from `from` is over: `2:35 PM`, with the day once it isn't today. */
+export function finishTime(from: string, seconds: number): string {
+  const end = addSeconds(parseISO(from), seconds);
+  return format(end, isSameDay(end, parseISO(from)) ? "h:mm a" : "EEE, MMM d, h:mm a");
+}
+
+/** Which analytics can be run here, and what each needs. */
+interface Offer {
   offered: ReadonlySet<string>;
   dependencies: Record<string, string[]>;
-}): Set<string> {
-  const next = new Set(chosen);
-  if (chosen.has(type)) {
-    next.delete(type);
-    for (const other of chosen) if (allPrerequisites(dependencies, other).includes(type)) next.delete(other);
-  } else {
-    next.add(type);
-    for (const needed of allPrerequisites(dependencies, type)) if (offered.has(needed)) next.add(needed);
-  }
-  return next;
 }
 
-/** The newest run of each step (a retry repeats the row it replaces), in step order. */
-export function latestSteps(plan: RunPlan | undefined): PlanRun[] {
-  const byType = new Map((plan?.steps ?? []).map((step) => [step.stepType, step]));
+const offeredNeeds = (type: string, { offered, dependencies }: Offer) =>
+  allPrerequisites(dependencies, type).filter((needed) => offered.has(needed));
+
+/** The ticked analytics that can run: without the ones that need one that isn't ticked. */
+export const runnable = (ticked: ReadonlySet<string>, offer: Offer): Set<string> =>
+  new Set([...ticked].filter((type) => offeredNeeds(type, offer).every((needed) => ticked.has(needed))));
+
+/** `ticked` with `type` switched: on brings what it needs. What needs it goes off with it, and comes back with it. */
+export function toggleAnalytic(ticked: ReadonlySet<string>, type: string, offer: Offer): Set<string> {
+  const chosen = runnable(ticked, offer);
+  if (chosen.has(type)) return new Set([...ticked].filter((other) => other !== type));
+  const needs = offeredNeeds(type, offer);
+  return new Set([...(needs.every((needed) => chosen.has(needed)) ? ticked : chosen), ...needs, type]);
+}
+
+/** The newest run of each step in these plans, which come newest first; a retry repeats the row it replaces. */
+export function latestSteps(plans: RunPlan[]): PlanRun[] {
+  const byType = new Map(plans.toReversed().flatMap((plan) => plan.steps.map((step) => [step.stepType, step])));
   return [...byType.values()].sort((a, b) => a.position - b.position);
 }
 
-/** Queued steps that can't start, because a step they wait for ended without completing. */
+/** The ids of a plan's queued steps that can't start, because a step they wait for ended without completing. */
 export function blockedSteps(steps: PlanRun[]): Set<string> {
   const byType = new Map(steps.map((step) => [step.stepType, step]));
   const isDead = (step: PlanRun): boolean =>
@@ -81,16 +342,44 @@ export function blockedSteps(steps: PlanRun[]): Set<string> {
           return !!before && isDead(before);
         })
       : step.status !== "completed" && !LIVE.includes(step.status);
-  return new Set(steps.filter((step) => step.status === "queued" && isDead(step)).map((step) => step.stepType));
+  return new Set(steps.filter((step) => step.status === "queued" && isDead(step)).map((step) => step.id));
 }
 
-/** Seconds left on the unfinished steps, and how many of them have no timing. */
-export function timeLeft(steps: PlanRun[], estimates: EnrichmentEstimate[]) {
+/** The steps that are running or still to run, without the ones that can't start any more. */
+export function unfinishedSteps(steps: PlanRun[]): PlanRun[] {
   const blocked = blockedSteps(steps);
-  const waiting = new Set(
-    steps
-      .filter((step) => LIVE.includes(step.status) || (step.status === "queued" && !blocked.has(step.stepType)))
-      .map((step) => step.stepType)
-  );
-  return estimates.filter((estimate) => waiting.has(estimate.enrichmentType));
+  return steps.filter((step) => LIVE.includes(step.status) || (step.status === "queued" && !blocked.has(step.id)));
 }
+
+/** How far a step is: 0 to 1 once what it goes through is counted, and in words. */
+export function stepProgress(step: PlanRun, progress: EnrichmentProgress | undefined) {
+  if (step.stepType === STAGING) {
+    const { total, staged, alreadyStaged, unreadable } = stagingProgress(step);
+    const done = staged + alreadyStaged + unreadable;
+    return total
+      ? { share: done / total, detail: `${done.toLocaleString()} of ${fileCount(total)}` }
+      : { share: undefined, detail: done ? `${fileCount(done)} so far` : "Counting the files" };
+  }
+  if (step.stepType === ENTITY_RESOLUTION) {
+    const parts = (step.progress?.steps ?? []) as SweepStep[];
+    const shareOf = ({ status, done, total }: SweepStep) => (status === "completed" ? 1 : total ? done / total : 0);
+    return {
+      share: parts.length ? parts.reduce((sum, part) => sum + shareOf(part), 0) / parts.length : undefined,
+      detail: parts.find((part) => part.status === "running")?.label,
+    };
+  }
+  if (!progress?.total) return { share: undefined, detail: undefined };
+  const handled = progress.total - (progress.counts.pending ?? 0) - (progress.counts.processing ?? 0);
+  return {
+    share: handled / progress.total,
+    detail:
+      handled === progress.total
+        ? fileCount(progress.total)
+        : handled
+          ? `${handled.toLocaleString()} of ${fileCount(progress.total)}`
+          : undefined,
+  };
+}
+
+/** For a step that runs but can't say how far it is: loading its models, or going through everything at once. */
+export const runningWord = (share: number | undefined) => (share === 0 ? "Starting…" : "Working…");

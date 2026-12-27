@@ -221,13 +221,14 @@ class IndraOcr:
         )
 
     async def health(self) -> bool:
-        """True when the model files are on disk (or downloadable)."""
+        """True once a worker has read the model, False when its files are missing."""
         import indra_ocr
 
         try:
             await asyncio.to_thread(indra_ocr.model_dir, self.model_dir)
         except indra_ocr.ModelError:
             return False
+        await asyncio.get_running_loop().run_in_executor(self._pool, abs, 0)
         return True
 
     async def ocr(self, path: Path, request: OcrRequest) -> OcrResponse:

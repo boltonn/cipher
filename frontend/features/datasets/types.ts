@@ -96,6 +96,8 @@ export interface DatasetRequest {
 export interface FiletypeBreakdownItem {
   filetype: string;
   count: number;
+  /** A filetype's group; null on a group's own count. */
+  filetypeGroup: string | null;
 }
 
 export interface LoadHistogramBucket {

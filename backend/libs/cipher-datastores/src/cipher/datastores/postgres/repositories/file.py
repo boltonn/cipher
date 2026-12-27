@@ -1,8 +1,11 @@
 import os
+from collections.abc import Mapping
 from datetime import datetime
 
 from sqlalchemy import (
     ColumnElement,
+    Float,
+    Row,
     and_,
     case,
     desc,
@@ -27,11 +30,17 @@ from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
-from cipher.datastores.postgres.utils import contains_pattern
+from cipher.datastores.postgres.utils import any_of, contains_pattern
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import FiletypeFacet, SourceFacets, SourceValueCount
-from cipher.schemas.ingestion.enrichment import EnrichableType, EnrichmentType, ProcessingStatus
-from cipher.schemas.ingestion.estimation import OcrPages, TextSize
+from cipher.schemas.identity.emblem import EMBLEM_TAG
+from cipher.schemas.ingestion.enrichment import (
+    EnrichableType,
+    EnrichmentType,
+    FiletypeSelection,
+    ProcessingStatus,
+)
+from cipher.schemas.ingestion.estimation import CandidateCounts, OcrPages, TextSize
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserItem,
@@ -45,13 +54,14 @@ from cipher.schemas.ingestion.file import (
     PaginatedFileResponse,
     SortOrder,
 )
-from cipher.schemas.interaction.tag import TagSource, TagTargetType
+from cipher.schemas.interaction.tag import HAS_TEXT_TAG, IDENTITY_DOCUMENT_TAG, TagSource, TagTargetType
 
 
 def _file_row(file: FileCreate) -> dict:
     """A `FileCreate` as an insert row (JSONB columns dumped JSON-safe)."""
-    row = file.model_dump(exclude={"compression"})
+    row = file.model_dump(exclude={"compression", "page_count"})
     row["compression"] = file.compression.model_dump(mode="json") if file.compression else None
+    row["metadata_"] = None if file.page_count is None else {"page_count": file.page_count}
     return row
 
 
@@ -205,7 +215,7 @@ class PostgresFileRepository(FileRepository):
         return set(result.scalars().all())
 
     async def _sha256s(self, file_ids: list[str]) -> dict[str, str]:
-        rows = await self.session.execute(select(FileTable.id, FileTable.sha256).where(FileTable.id.in_(file_ids)))
+        rows = await self.session.execute(select(FileTable.id, FileTable.sha256).where(any_of(FileTable.id, file_ids)))
         return dict(rows.tuples().all())
 
     async def tag_files(
@@ -274,7 +284,7 @@ class PostgresFileRepository(FileRepository):
             return {}
         rows = await self.session.execute(
             select(FileTable.sha256, FileTable.id)
-            .where(FileTable.sha256.in_(sha256s), FileTable.text_id.is_not(None))
+            .where(any_of(FileTable.sha256, sha256s), FileTable.text_id.is_not(None))
             .distinct(FileTable.sha256)
             .order_by(FileTable.sha256, FileTable.date_created)
         )
@@ -646,18 +656,27 @@ class PostgresFileRepository(FileRepository):
         )
 
     async def get_text_sizes(self, dataset_id: str) -> dict[str, TextSize]:
-        """How much extracted text each filetype group holds so far."""
+        """How much extracted text each filetype holds so far."""
         stmt = (
-            select(FileTable.filetype_group, func.count(), func.sum(func.octet_length(ExtractedTextTable.content)))
+            select(FileTable.filetype, func.count(), func.sum(func.octet_length(ExtractedTextTable.content)))
             .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
             .where(FileTable.dataset_id == dataset_id)
-            .group_by(FileTable.filetype_group)
+            .group_by(FileTable.filetype)
         )
         rows = (await self.session.execute(stmt)).all()
-        return {group or "other": TextSize(files=files, bytes=int(size)) for group, files, size in rows}
+        return {filetype or "none": TextSize(files=files, bytes=int(size)) for filetype, files, size in rows}
 
-    async def get_ocr_pages(self, dataset_id: str) -> OcrPages:
-        """What OCR has to read, from the scanned pages text extraction recorded and the dataset's images."""
+    async def get_ocr_pages(
+        self, dataset_id: str, *, files: FiletypeSelection | None = None, read_before: FiletypeSelection | None = None
+    ) -> OcrPages:
+        """What OCR has to read: the scanned pages text extraction recorded, those staging counted, and the images.
+
+        Args:
+            dataset_id: The dataset.
+            files: The files OCR is set to read (every PDF and image when omitted).
+            read_before: The files its earlier runs were set to read (all of them when omitted). They picked the
+                images worth reading among those; any other type's still have to be.
+        """
         ocr, text_run = aliased(EnrichmentTable), aliased(EnrichmentTable)
         unfinished = [ProcessingStatus.PENDING, ProcessingStatus.PROCESSING]
         is_pdf, is_image = FileTable.filetype == "pdf", FileTable.filetype_group == "image"
@@ -666,7 +685,11 @@ class PostgresFileRepository(FileRepository):
             (func.jsonb_typeof(own_scans) == "array", func.jsonb_array_length(own_scans)),
             else_=func.coalesce(func.cardinality(ExtractedTextTable.image_pages), 0),
         )
+        pages_in_pdf = func.coalesce(FileTable.metadata_["page_count"].as_integer(), ExtractedTextTable.page_count)
         is_read = func.cardinality(ExtractedTextTable.ocr_pages) > 0
+        is_unread_pdf = and_(
+            is_pdf, FileTable.text_id.is_(None), or_(text_run.id.is_(None), text_run.status.in_(unfinished))
+        )
 
         def of_file(run: type[EnrichmentTable], enrichment_type: EnrichmentType) -> ColumnElement[bool]:
             return and_(
@@ -677,32 +700,116 @@ class PostgresFileRepository(FileRepository):
 
         stmt = (
             select(
-                func.coalesce(func.sum(scanned).filter(is_pdf), 0),
-                func.coalesce(func.sum(scanned).filter(is_pdf, is_read), 0),
-                func.count().filter(is_image),
-                func.count().filter(is_image, ocr.id.is_not(None)),
-                func.count().filter(is_image, ocr.id.is_not(None), ocr.status.not_in(unfinished)),
-                func.count().filter(
-                    is_pdf, FileTable.text_id.is_(None), or_(text_run.id.is_(None), text_run.status.in_(unfinished))
-                ),
-                func.count(ocr.id),
-                func.count(ocr.id).filter(ocr.status.in_(unfinished)),
+                FileTable.filetype_group,
+                FileTable.filetype,
+                func.coalesce(func.sum(scanned).filter(is_pdf), 0).label("scans"),
+                func.coalesce(func.sum(scanned).filter(is_pdf, is_read), 0).label("scans_read"),
+                func.coalesce(func.sum(pages_in_pdf).filter(is_pdf), 0).label("pages"),
+                func.coalesce(func.sum(pages_in_pdf).filter(is_unread_pdf), 0).label("unread_pages"),
+                func.count().filter(is_unread_pdf, pages_in_pdf.is_(None)).label("uncounted_pdfs"),
+                func.count().filter(is_image).label("images"),
+                func.count().filter(is_image, ocr.id.is_not(None)).label("images_queued"),
+                func.count().filter(is_image, ocr.id.is_not(None), ocr.status.not_in(unfinished)).label("images_read"),
+                func.count(ocr.id).label("queued"),
+                func.count(ocr.id).filter(ocr.status.in_(unfinished)).label("waiting"),
             )
             .select_from(FileTable)
             .outerjoin(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
             .outerjoin(ocr, of_file(ocr, EnrichmentType.OCR))
             .outerjoin(text_run, of_file(text_run, EnrichmentType.TEXT_EXTRACTION))
-            .where(FileTable.dataset_id == dataset_id)
+            .where(FileTable.dataset_id == dataset_id, or_(is_image, is_pdf))
+            .group_by(FileTable.filetype_group, FileTable.filetype)
         )
-        row = (await self.session.execute(stmt)).one()
-        pages, pages_read, images, images_queued, images_read, unread_pdfs, queued, waiting = map(int, row)
+        filetypes = (await self.session.execute(stmt)).all()
+        has_started = any(row.queued for row in filetypes)
+
+        def is_among(row: Row, selection: FiletypeSelection | None) -> bool:
+            return selection is None or selection.reads(row.filetype or "none", group=row.filetype_group)
+
+        wanted = [row for row in filetypes if is_among(row, files)]
+        looked_at = [row for row in wanted if has_started and is_among(row, read_before)]
+        new = [row for row in wanted if row not in looked_at]
         return OcrPages(
-            scanned=pages,
-            images=images_queued if queued else images,
-            read=pages_read + images_read,
-            unread_pdfs=unread_pdfs,
-            is_queued=queued > 0,
-            is_over=queued > 0 and not waiting,
+            scanned=sum(int(row.scans) for row in wanted),
+            pages=sum(int(row.pages) for row in wanted),
+            images=sum(row.images_queued for row in looked_at) + sum(row.images for row in new),
+            read=sum(int(row.scans_read) + row.images_read for row in wanted),
+            unread_pages=sum(int(row.unread_pages) for row in wanted),
+            uncounted_pdfs=sum(row.uncounted_pdfs for row in wanted),
+            are_images_chosen=has_started and not any(row.images for row in new),
+            is_over=has_started and not new and not any(row.waiting for row in wanted),
+        )
+
+    async def count_candidates(
+        self,
+        dataset_id: str,
+        *,
+        min_scores: Mapping[str, float],
+        files: Mapping[EnrichmentType, FiletypeSelection] | None = None,
+        is_ocr_left: bool = True,
+    ) -> CandidateCounts:
+        """How many files look like what OCR, identity documents and emblems read, by the scores saved so far.
+
+        A count is known once every image has its score (blank, tiny and unreadable ones never get one) and, for
+        identity documents, every text is checked with none left for OCR to add.
+        """
+        embedding = aliased(EnrichmentTable)
+        is_image = FileTable.filetype_group == "image"
+        gets_no_score = func.coalesce(embedding.status.in_([ProcessingStatus.SKIPPED, ProcessingStatus.FAILED]), False)
+        reads_like_one = func.coalesce(ExtractedTextTable.is_identity_document_candidate, False)
+        is_unchecked = and_(
+            ExtractedTextTable.id.is_not(None), ExtractedTextTable.is_identity_document_candidate.is_(None)
+        )
+
+        def looks_like(tag: str) -> ColumnElement[bool]:
+            is_scored = and_(
+                FileTable.tag_scores[tag].astext.cast(Float) >= min_scores[tag], ~FileTable.negative_tags.has_key(tag)
+            )
+            return or_(FileTable.tags.has_key(tag), func.coalesce(is_scored, False))
+
+        def is_waiting(tag: str) -> ColumnElement[bool]:
+            return and_(is_image, ~FileTable.tag_scores.has_key(tag), ~gets_no_score)
+
+        stmt = (
+            select(
+                FileTable.filetype_group,
+                FileTable.filetype,
+                func.count().filter(is_image, looks_like(HAS_TEXT_TAG)),
+                func.count().filter(is_waiting(HAS_TEXT_TAG)),
+                func.count().filter(is_image, looks_like(EMBLEM_TAG)),
+                func.count().filter(is_waiting(EMBLEM_TAG)),
+                func.count().filter(or_(looks_like(IDENTITY_DOCUMENT_TAG), reads_like_one)),
+                func.count().filter(or_(is_waiting(IDENTITY_DOCUMENT_TAG), is_unchecked)),
+            )
+            .select_from(FileTable)
+            .outerjoin(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
+            .outerjoin(
+                embedding,
+                and_(
+                    embedding.enrichable_id == FileTable.id,
+                    embedding.enrichable_type == EnrichableType.FILE,
+                    embedding.enrichment_type == EnrichmentType.IMAGE_EMBEDDING,
+                ),
+            )
+            .where(FileTable.dataset_id == dataset_id, or_(is_image, FileTable.filetype == "pdf"))
+            .group_by(FileTable.filetype_group, FileTable.filetype)
+        )
+        rows = (await self.session.execute(stmt)).all()
+
+        def counted(step: EnrichmentType, position: int) -> int | None:
+            """The candidates of a step among the files it is set to read; None while some still wait for a score."""
+            selection = (files or {}).get(step)
+            read = [
+                counts[position : position + 2]
+                for group, filetype, *counts in rows
+                if selection is None or selection.reads(filetype or "none", group=group)
+            ]
+            return None if any(waiting for _, waiting in read) else sum(found for found, _ in read)
+
+        return CandidateCounts(
+            images_with_text=counted(EnrichmentType.OCR, 0),
+            emblems=counted(EnrichmentType.EMBLEM_DETECTION, 2),
+            identity_documents=None if is_ocr_left else counted(EnrichmentType.IDENTITY_DOCUMENT, 4),
         )
 
     async def get_dataset_inventory(self, dataset_id: str) -> dict:

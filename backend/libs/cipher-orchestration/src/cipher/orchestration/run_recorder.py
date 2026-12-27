@@ -1,8 +1,9 @@
 """Record each enrichment workflow invocation into `enrichment_run`.
 
 Before the run starts, PROCESSING claims left by a run that is no longer alive (no fresh
-heartbeat) are returned to PENDING so this run picks them up, and such runs' rows are
-closed. Runs still beating -- another host or terminal on the same step -- keep theirs.
+heartbeat), or by this one before it was paused or lost, are returned to PENDING so this run
+picks them up, and dead runs' rows are closed. Runs still beating -- another host or terminal
+on the same step -- keep theirs.
 
 While the block runs, its row's `date_heartbeat` is stamped every `HEARTBEAT_SECONDS`, and
 every claim made through `mark_processing` records this run's id (`enrichment.run_id`).
@@ -25,6 +26,7 @@ import asyncio
 import os
 import signal
 import threading
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -41,6 +43,9 @@ from cipher.schemas.interaction.llm import LlmUnreachableError
 from cipher.utils.computer import computer_name
 
 RUN_ID_ENV = "CIPHER_RUN_ID"
+RUN_CLOCK_ENV = "CIPHER_RUN_CLOCK"
+"""`time.monotonic()` when the worker started the step. Runs are timed with it, not with their dates: it stands
+still while the computer sleeps, so a closed lid doesn't look like slow work."""
 
 
 class RunStoppedError(RuntimeError):
@@ -122,11 +127,12 @@ async def record_run(
     """Reset orphaned claims, open (or adopt) an `enrichment_run` row, yield a tally, close it terminal on exit."""
     engine = get_async_engine_from_settings()
     tally = RunTally()
+    planned_id = os.environ.get(RUN_ID_ENV)
     async with AsyncSession(engine, expire_on_commit=False) as session:
         reset_count = 0
         if enrichment_type in EnrichmentType._value2member_map_:  # steps like staging claim no files
             reset_count = await PostgresEnrichmentRepository(session=session).reset_stuck_enrichments(
-                enrichment_type=EnrichmentType(enrichment_type), dataset_id=dataset_id
+                enrichment_type=EnrichmentType(enrichment_type), dataset_id=dataset_id, starting_run_id=planned_id
             )
             await session.commit()
         if reset_count:
@@ -134,13 +140,14 @@ async def record_run(
         repo = PostgresEnrichmentRunRepository(session=session)
         await repo.close_interrupted_runs(enrichment_type=str(enrichment_type), dataset_id=dataset_id)
         await session.commit()
-        planned_id = os.environ.get(RUN_ID_ENV)
+        claimed = os.environ.get(RUN_CLOCK_ENV)
         if planned_id and await repo.adopt_run(
             planned_id,
             enrichment_type=str(enrichment_type),
             device=str(device),
             unit=str(unit),
             computer=computer_name(),
+            startup_seconds=time.monotonic() - float(claimed) if claimed else None,
         ):
             run_id = planned_id
         else:
@@ -154,26 +161,32 @@ async def record_run(
             )
         await session.commit()
         tally.run_id = run_id
+        began = time.monotonic()
+
+        async def finish(status: str, error_message: str | None = None) -> None:
+            await repo.finish_run(
+                run_id,
+                unit_count=tally.units,
+                status=status,
+                error_message=error_message,
+                duration_seconds=time.monotonic() - began,
+            )
+            await session.commit()
+
         token = claiming_run_id.set(run_id)
         try:
             async with keep_alive(engine, run_id):
                 yield tally
         except RunStoppedError as exc:
-            await repo.finish_run(run_id, unit_count=tally.units, status="stopped", error_message=str(exc)[:2000])
-            await session.commit()
+            await finish("stopped", str(exc)[:2000])
             raise
         except (asyncio.CancelledError, KeyboardInterrupt):
-            await repo.finish_run(run_id, unit_count=tally.units, status="stopped", error_message="interrupted")
-            await session.commit()
+            await finish("stopped", "interrupted")
             raise
         except Exception as exc:
-            await repo.finish_run(
-                run_id, unit_count=tally.units, status="failed", error_message=f"{type(exc).__name__}: {exc}"[:2000]
-            )
-            await session.commit()
+            await finish("failed", f"{type(exc).__name__}: {exc}"[:2000])
             raise
         finally:
             claiming_run_id.reset(token)
-        await repo.finish_run(run_id, unit_count=tally.units, status="completed")
-        await session.commit()
+        await finish("completed")
         logger.debug(f"enrichment_run {run_id}: {enrichment_type} {tally.units} {unit}(s) on {device}")

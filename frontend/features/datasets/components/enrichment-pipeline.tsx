@@ -44,8 +44,8 @@ import {
   type RunDevice,
 } from "@/features/datasets/request-types";
 import type { EnrichmentProgress } from "@/features/datasets/types";
-import { deriveState, metaFor, type StepState } from "@/features/datasets/enrichment-steps";
-import { cn, formatCompactNumber, humanize } from "@/lib/utils";
+import { deriveState, metaFor, unitNoun, type StepState } from "@/features/datasets/enrichment-steps";
+import { cn, formatCompactNumber } from "@/lib/utils";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -214,9 +214,10 @@ function StagingRow({
       </div>
       {step && isPlannedActive && crawl && (
         <p className="mt-1 pl-14 text-[11px] text-muted-foreground">
-          {formatCompactNumber(crawl.staged)} staged of {formatCompactNumber(crawl.found)} found
+          {formatCompactNumber(crawl.staged)} staged of {formatCompactNumber(crawl.total ?? crawl.found)}{" "}
+          {crawl.total === null ? "found" : "files"}
           {crawl.alreadyStaged > 0 && ` · ${formatCompactNumber(crawl.alreadyStaged)} already staged`}
-          {!crawl.isListingDone && " · still listing"}
+          {crawl.total === null && !crawl.isListingDone && " · still listing"}
         </p>
       )}
     </li>
@@ -415,7 +416,8 @@ export function EnrichmentPipeline({ datasetId }: { datasetId: string }) {
                   )}
                   {estimate?.eligible.estimable && estimate.eligible.unitCount > 0 && (
                     <span className="shrink-0 text-[11px] text-muted-foreground">
-                      {formatCompactNumber(estimate.eligible.unitCount)} {humanize(estimate.eligible.unit)}
+                      {formatCompactNumber(estimate.eligible.unitCount)}{" "}
+                      {unitNoun(estimate.eligible.unit, estimate.eligible.unitCount)}
                     </span>
                   )}
                 </span>

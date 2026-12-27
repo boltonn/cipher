@@ -219,6 +219,7 @@ async def correct_text(
             prechunked=[span.model_dump(mode="json") for span in new_text.prechunked] if new_text.prechunked else None,
             layout=[block.model_dump(mode="json") for block in new_text.layout] if new_text.layout else None,
             is_content_corrected=True,
+            is_identity_document_candidate=None,
             content_corrected_by=corrected_by,
             corrected_ranges=[list(r) for r in new_text.corrected_ranges or []],
         )

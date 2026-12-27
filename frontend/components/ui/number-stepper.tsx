@@ -8,8 +8,8 @@ const COMMIT_DELAY_MS = 500;
 
 /**
  * A number with − / + buttons, typing, and Up / Down keys -- the app's replacement for sliders. Clicks and key presses
- * are batched: `onCommit` fires once the user pauses, and a typed value commits on Enter or blur, so a refetching
- * filter isn't hit on every tick. Bounds are enforced, not hinted: a button greys out at its bound, digits past `max`
+ * are batched: `onCommit` fires once the user pauses or leaves, and a typed value commits on Enter or on leaving, so a
+ * refetching filter isn't hit on every tick. Bounds are enforced, not hinted: a button greys out at its bound, digits past `max`
  * are refused, and a value typed under `min` shows red until it commits as `min`.
  */
 export function NumberStepper({
@@ -38,7 +38,7 @@ export function NumberStepper({
   const [draft, setDraft] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = draft ?? String(value);
-  const current = Number(shown) || 0;
+  const current = shown === "" ? value : Number(shown);
   const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
   const belowMin = draft !== null && draft !== "" && current < min;
   const range = `${min}–${max}${unit ?? ""}`;
@@ -51,16 +51,20 @@ export function NumberStepper({
   };
   const nudge = (direction: 1 | -1) => {
     const snapped = direction > 0 ? Math.floor(current / step + 1) * step : Math.ceil(current / step - 1) * step;
-    const next = String(clamp(snapped));
-    setDraft(next);
+    const next = clamp(snapped);
+    setDraft(String(next));
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => commit(next), COMMIT_DELAY_MS);
+    // A button that greys out at its bound never reports losing focus, so don't wait there.
+    timer.current = setTimeout(() => commit(String(next)), next === min || next === max ? 0 : COMMIT_DELAY_MS);
   };
 
   const button =
     "flex w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
   return (
     <div
+      onBlur={(event) => {
+        if (draft !== null && !event.currentTarget.contains(event.relatedTarget)) commit(shown);
+      }}
       title={belowMin ? `At least ${min}${unit ?? ""}` : range}
       className={cn(
         "flex h-7 shrink-0 items-stretch overflow-hidden rounded-md border border-border",
@@ -101,7 +105,6 @@ export function NumberStepper({
               nudge(e.key === "ArrowUp" ? 1 : -1);
             }
           }}
-          onBlur={() => draft !== null && commit(shown)}
           className="bg-transparent text-center outline-none"
         />
         {unit && <span className="text-muted-foreground">{unit}</span>}

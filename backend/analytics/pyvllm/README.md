@@ -1,7 +1,7 @@
 # pyvllm
 
 Every local model on one vLLM install. Each model is its own `vllm serve` process with an
-OpenAI-compatible API on localhost; this analytic installs vLLM once and starts and stops the models.
+OpenAI-compatible API; this analytic installs vLLM once and starts and stops the models.
 
 | Model | Handle | Port | GPU | Used by |
 |---|---|---|---|---|
@@ -21,4 +21,5 @@ uv run pyvllm status
 uv run pyvllm down llm
 ```
 
-Set `VLLM_API_KEY` to require a key (vLLM reads it).
+Set `VLLM_API_KEY` to require a key (vLLM reads it). The models listen on every network interface; `PYVLLM_HOST=127.0.0.1`
+keeps them to this computer.

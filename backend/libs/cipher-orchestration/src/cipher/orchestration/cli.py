@@ -44,6 +44,7 @@ from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.registry import REPOSITORIES, Backend, Support, method_support, support
 from cipher.orchestration import access
 from cipher.orchestration.benchmark import benchmark_ingest, benchmark_storage
+from cipher.orchestration.clip_tags import ClipTagFilter
 from cipher.orchestration.cluster_faces import cluster_faces_workflow, reset_face_clusters
 from cipher.orchestration.computer_check import check_computer
 from cipher.orchestration.detect_faces import detect_faces_workflow, get_face_detection_stats
@@ -52,13 +53,9 @@ from cipher.orchestration.detect_plates import detect_plates_workflow
 from cipher.orchestration.download_models import SOURCES, download_models
 from cipher.orchestration.embed_images import embed_images_workflow, get_embedding_stats
 from cipher.orchestration.embed_text import DEFAULT_SKIP_EMAIL_STATES, embed_text_workflow, get_text_embedding_stats
-from cipher.orchestration.emblems import (
-    CLIP_NEGATIVE_TAGS as EMBLEM_NEGATIVE_TAGS,
-    CLIP_TAGS as EMBLEM_TAGS,
-    find_emblems,
-    match_emblems,
-)
+from cipher.orchestration.emblems import emblem_candidates, find_emblems, match_emblems
 from cipher.orchestration.environments import ensure_stage_env
+from cipher.orchestration.estimate_enrichments import build_dataset_estimates
 from cipher.orchestration.extract_archives import (
     DEFAULT_MAX_DEPTH,
     GIB,
@@ -128,6 +125,7 @@ from cipher.orchestration.session import (
     get_session_context,
 )
 from cipher.orchestration.settings import output_store, settings
+from cipher.orchestration.shared_gpu import make_room
 from cipher.orchestration.summarize import summarize_workflow
 from cipher.orchestration.vector_indexes import VECTOR_REPOSITORIES, sync_search_vector_indexes
 from cipher.orchestration.worker import Worker
@@ -137,23 +135,26 @@ from cipher.schemas.content.translation import LanguageDetector
 from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN, GraphMetricsKey, GraphProjection
 from cipher.schemas.graph.entity_resolution import EntityResolutionConfig
 from cipher.schemas.graph.event import EVENT_FILE_TAG, TRAVEL_FILE_TAG
+from cipher.schemas.identity.emblem import EMBLEM_TAG
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
-from cipher.schemas.ingestion.enrichment import DEFAULT_FILETYPE_GROUPS, EnrichmentType, FiletypeSelection
+from cipher.schemas.ingestion.enrichment import (
+    DEFAULT_FILETYPE_GROUPS,
+    READABLE_FILES,
+    EnrichableType,
+    EnrichmentType,
+    FiletypeSelection,
+)
 from cipher.schemas.ingestion.estimation import (
-    ESTIMATE_ORDER,
     RunDevice,
     WorkUnit,
-    estimate_enrichment,
-    estimate_workload,
     format_duration,
-    resolve_rate,
-    run_device,
     total_estimate_seconds,
 )
 from cipher.schemas.ingestion.file import ArchiveSandbox
 from cipher.schemas.ingestion.run_plan import STAGING_RUN, StepPool
 from cipher.schemas.ingestion.table_mapping import TableMapping
 from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY, LLMProvider
+from cipher.schemas.interaction.tag import HAS_TEXT_TAG, IDENTITY_DOCUMENT_TAG
 from cipher.utils.computer import computer_name, is_on_battery
 from cipher.utils.models import ModelFile, model_root
 
@@ -207,6 +208,12 @@ ExcludeFiletypeOption = Annotated[
 ]
 
 
+OnlyFiletypeOption = Annotated[
+    list[str] | None, typer.Option(help="Only read this filetype, repeatable (default: every one it can)")
+]
+SkipFiletypeOption = Annotated[list[str] | None, typer.Option(help="Skip this filetype, repeatable (e.g. gif)")]
+
+
 def _filetype_selection(
     enrichment_type: EnrichmentType,
     *,
@@ -248,6 +255,22 @@ async def _scope_filetypes(
         raise typer.BadParameter(str(exc)) from exc
     filetype_scope.set((enrichment_type, selection))
     return selection.groups_to_read(group_of)
+
+
+async def _limit_filetypes(
+    session, dataset_id: str, enrichment_type: EnrichmentType, *, only: list[str] | None, skip: list[str] | None
+) -> FiletypeSelection:
+    """Narrow this run of a step that reads only certain filetypes (images, say) to some of them."""
+    group_of = await PostgresFileRepository(session=session).filetype_group_map(dataset_id=dataset_id)
+    readable = READABLE_FILES[enrichment_type]
+    try:
+        if unknown := readable.check_reads([*(only or ()), *(skip or ())], group_of=group_of):
+            logger.warning(f"No {', '.join(unknown)} files in this dataset")
+        selection = readable.limited_to(only or (), without=skip or ())
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    filetype_scope.set((enrichment_type, selection))
+    return selection
 
 
 MinImageSideOption = Annotated[
@@ -459,6 +482,8 @@ def embed_images_cmd(
         Path | None, typer.Option(help="Trained tag heads (from train-image-heads)")
     ] = settings.image_heads_dir,
     min_image_side: MinImageSideOption = settings.min_image_side,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Run CLIP image embedding over a dataset's image files.
 
@@ -470,6 +495,8 @@ def embed_images_cmd(
     from setfitcv.heads import TagHeads
     from setfitcv.model import CLIP
 
+    from cipher.orchestration.identity_document_texts import check_texts
+
     if classify and heads_dir is None:
         raise typer.BadParameter("--classify needs --heads-dir (or IMAGE_HEADS_DIR in .env)")
     heads = TagHeads.load(heads_dir) if classify and heads_dir is not None else None
@@ -477,16 +504,21 @@ def embed_images_cmd(
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            await _limit_filetypes(
+                session, resolved_id, EnrichmentType.IMAGE_EMBEDDING, only=filetype, skip=exclude_filetype
+            )
             model = CLIP(model_dir=model_dir, device=device)
             async with record_run(
                 enrichment_type=EnrichmentType.IMAGE_EMBEDDING,
                 dataset_id=resolved_id,
                 device=device.value,
                 unit=WorkUnit.IMAGE,
+                params={"filetypes": filetype or [], "exclude_filetypes": exclude_filetype or []},
             ) as run:
                 run.units = await embed_images_workflow(
                     session=session, model=model, dataset_id=resolved_id, heads=heads, min_image_side=min_image_side
                 )
+            await check_texts(session, dataset_id=resolved_id)  # with the scores, all it takes to count likely IDs
             logger.success(f"Embedded {run.units} images")
 
     asyncio.run(_run())
@@ -566,6 +598,8 @@ def score_image_heads_cmd(
 def extract_locations_cmd(
     dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Read EXIF GPS from a dataset's image files and write `location` rows (no model)."""
     ensure_stage_env("exif-location")
@@ -573,11 +607,15 @@ def extract_locations_cmd(
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            await _limit_filetypes(
+                session, resolved_id, EnrichmentType.EXIF_LOCATION, only=filetype, skip=exclude_filetype
+            )
             async with record_run(
                 enrichment_type=EnrichmentType.EXIF_LOCATION,
                 dataset_id=resolved_id,
                 device="na",
                 unit=WorkUnit.IMAGE,
+                params={"filetypes": filetype or [], "exclude_filetypes": exclude_filetype or []},
             ) as run:
                 run.units = await extract_exif_locations_workflow(session=session, dataset_id=resolved_id)
             stats = await get_exif_location_stats(session=session, dataset_id=resolved_id)
@@ -595,6 +633,8 @@ def detect_faces_cmd(
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
     device: Annotated[ModelDevice, typer.Option(help="Inference device")] = settings.face_model_device,
     min_image_side: MinImageSideOption = settings.min_image_side,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Run face detection over a dataset's image files."""
     model_dir = _required(model_dir, option="--model-dir", env="FACE_MODEL_DIR")
@@ -604,12 +644,16 @@ def detect_faces_cmd(
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            await _limit_filetypes(
+                session, resolved_id, EnrichmentType.FACE_DETECTION, only=filetype, skip=exclude_filetype
+            )
             model = AsyncInsightFaceModel(model_dir=model_dir, device=device)
             async with record_run(
                 enrichment_type=EnrichmentType.FACE_DETECTION,
                 dataset_id=resolved_id,
                 device=device.value,
                 unit=WorkUnit.IMAGE,
+                params={"filetypes": filetype or [], "exclude_filetypes": exclude_filetype or []},
             ) as run:
                 run.units = await detect_faces_workflow(
                     session=session, model=model, dataset_id=resolved_id, min_image_side=min_image_side
@@ -626,6 +670,8 @@ def detect_plates_cmd(
     device: Annotated[ModelDevice, typer.Option(help="Inference device")] = ModelDevice.CUDA,
     min_image_side: MinImageSideOption = settings.min_image_side,
     limit: Annotated[int | None, typer.Option(help="Stop after this many photos (a sample to check precision)")] = None,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Read license plates on vehicles in a dataset's photos (pyalpr; models from `PLATE_MODEL_DIR`)."""
     ensure_stage_env("plate-detection")
@@ -635,12 +681,16 @@ def detect_plates_cmd(
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            await _limit_filetypes(
+                session, resolved_id, EnrichmentType.PLATE_DETECTION, only=filetype, skip=exclude_filetype
+            )
             finder = PlateFinder(AlprSettings(device="0" if device == ModelDevice.CUDA else "cpu"))
             async with record_run(
                 enrichment_type=EnrichmentType.PLATE_DETECTION,
                 dataset_id=resolved_id,
                 device=device.value,
                 unit=WorkUnit.IMAGE,
+                params={"filetypes": filetype or [], "exclude_filetypes": exclude_filetype or []},
             ) as run:
                 run.units = await detect_plates_workflow(
                     session, finder, dataset_id=resolved_id, limit=limit, min_image_side=min_image_side
@@ -678,6 +728,8 @@ def read_identity_documents_cmd(
             help="Drop this step's documents, people, selectors and links first (analysts' work kept); implies --rescan"
         ),
     ] = False,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Find identity documents (passports, ID cards, permits, visas, licences) and read their fields.
 
@@ -697,8 +749,6 @@ def read_identity_documents_cmd(
     from pyprompt import PromptRunner, Settings
 
     from cipher.orchestration.read_identity_documents import (
-        CLIP_NEGATIVE_TAGS,
-        CLIP_TAGS,
         find_missing_portraits,
         queue_identity_documents,
         read_identity_documents,
@@ -711,19 +761,18 @@ def read_identity_documents_cmd(
     else:
         from setfitcv.model import CLIP
 
-        from cipher.orchestration.ocr import ClipTagFilter
-
         clip_filter = ClipTagFilter.from_model(
-            model=CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False),
-            model_name=f"clip:{Path(clip_model_dir).name}",
-            tags=list(CLIP_TAGS),
-            negative_tags=list(CLIP_NEGATIVE_TAGS),
+            CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False),
+            tag=IDENTITY_DOCUMENT_TAG,
             threshold=clip_threshold,
         )
 
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            selection = await _limit_filetypes(
+                session, resolved_id, EnrichmentType.IDENTITY_DOCUMENT, only=filetype, skip=exclude_filetype
+            )
             ocr = IndraOcr(workers=workers, model_dir=settings.indra_ocr_model_dir)
             try:
                 async with record_run(
@@ -731,12 +780,23 @@ def read_identity_documents_cmd(
                     dataset_id=resolved_id,
                     device="na",
                     unit=WorkUnit.LLM_FILE,
+                    params={"filetypes": filetype or [], "exclude_filetypes": exclude_filetype or []},
                 ) as run:
                     if rebuild:
                         await rebuild_identity_documents(session, dataset_id=resolved_id)
                     await queue_identity_documents(
-                        session, dataset_id=resolved_id, clip_filter=clip_filter, rescan=rescan or rebuild
+                        session,
+                        dataset_id=resolved_id,
+                        clip_filter=clip_filter,
+                        filetypes=selection.filetypes,
+                        rescan=rescan or rebuild,
                     )
+                    if settings.llm_shares_gpu and await PostgresEnrichmentRepository(session=session).count_pending(
+                        enrichment_type=EnrichmentType.IDENTITY_DOCUMENT,
+                        enrichable_type=EnrichableType.FILE,
+                        dataset_id=resolved_id,
+                    ):
+                        await asyncio.to_thread(make_room, for_llm=True)
                     counts = await read_identity_documents(
                         session,
                         ocr=ocr,
@@ -1004,6 +1064,8 @@ def extract_images_cmd(
     dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
     output_uri: Annotated[str | None, typer.Option(help=OUTPUT_URI_HELP)] = None,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Store the images embedded in PDF, Office and OpenDocument files (also doc/ppt/xls) as files found in them.
 
@@ -1018,11 +1080,15 @@ def extract_images_cmd(
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            await _limit_filetypes(
+                session, resolved_id, EnrichmentType.IMAGE_EXTRACTION, only=filetype, skip=exclude_filetype
+            )
             async with record_run(
                 enrichment_type=EnrichmentType.IMAGE_EXTRACTION,
                 dataset_id=resolved_id,
                 device="na",
                 unit=WorkUnit.FILE,
+                params={"filetypes": filetype or [], "exclude_filetypes": exclude_filetype or []},
             ) as run:
                 counts = await extract_images_workflow(
                     session, dataset_id=resolved_id, store=output_store(dataset_id=resolved_id, output_uri=output_uri)
@@ -1044,10 +1110,8 @@ def extract_images_cmd(
 def ocr_cmd(
     dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
     dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
-    filetype: Annotated[
-        list[str] | None,
-        typer.Option(help="Filetype(s) to OCR, repeatable (e.g. pdf, heif). Default: every PDF + supported image"),
-    ] = None,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
     workers: Annotated[
         int | None,
         typer.Option(help="CPU worker processes (default: every usable core, or as many as fit in free memory)"),
@@ -1080,13 +1144,8 @@ def ocr_cmd(
     ensure_stage_env("ocr")
     from pyocr.indra import IndraOcr
 
-    from cipher.orchestration.ocr import (
-        DEFAULT_CLIP_NEGATIVE_TAGS,
-        DEFAULT_CLIP_TAGS,
-        ClipTagFilter,
-        get_ocr_stats,
-        ocr_workflow,
-    )
+    from cipher.orchestration.identity_document_texts import check_texts
+    from cipher.orchestration.ocr import get_ocr_stats, ocr_workflow
 
     clip_filter = None
     if all_images:
@@ -1097,11 +1156,11 @@ def ocr_cmd(
         from setfitcv.model import CLIP
 
         clip_filter = ClipTagFilter.from_model(
-            model=CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False),
-            model_name=f"clip:{Path(clip_model_dir).name}",
-            tags=clip_tag or list(DEFAULT_CLIP_TAGS),
-            negative_tags=clip_negative_tag or list(DEFAULT_CLIP_NEGATIVE_TAGS),
+            CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False),
+            tag=HAS_TEXT_TAG,
             threshold=clip_threshold,
+            prompts=clip_tag,
+            negative_prompts=clip_negative_tag,
         )
 
     async def _run():
@@ -1110,13 +1169,17 @@ def ocr_cmd(
             stack.push_async_callback(client.aclose)
             async with get_session_context() as session:
                 resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+                selection = await _limit_filetypes(
+                    session, resolved_id, EnrichmentType.OCR, only=filetype, skip=exclude_filetype
+                )
                 async with record_run(
                     enrichment_type=EnrichmentType.OCR,
                     dataset_id=resolved_id,
                     device="cpu",
                     unit=WorkUnit.PAGE,
                     params={
-                        "filetypes": filetype,
+                        "filetypes": filetype or [],
+                        "exclude_filetypes": exclude_filetype or [],
                         "clip": clip_filter is not None,
                         "force": force,
                     },
@@ -1125,13 +1188,14 @@ def ocr_cmd(
                         session=session,
                         client=client,
                         dataset_id=resolved_id,
-                        filetypes=filetype,
+                        filetypes=selection.filetypes,
                         clip_filter=clip_filter,
                         concurrency=concurrency,
                         min_chars=min_chars,
                         force=force,
                         min_image_side=min_image_side,
                     )
+                await check_texts(session, dataset_id=resolved_id)  # not OCR, so not part of its timing
                 logger.success(f"OCR stats: {await get_ocr_stats(session=session, dataset_id=resolved_id)}")
 
     asyncio.run(_run())
@@ -1504,6 +1568,8 @@ def find_emblems_cmd(
             help="Have the local vision model find the marks in each candidate, read them and name their owners"
         ),
     ] = True,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Find logos, crests and seals among the dataset's images and read their text.
 
@@ -1518,16 +1584,8 @@ def find_emblems_cmd(
     ensure_stage_env("emblems")
     from setfitcv.model import CLIP
 
-    from cipher.orchestration.ocr import ClipTagFilter  # noqa: PLC0415
-
     clip = CLIP(model_dir=clip_model_dir, device=ModelDevice.CPU, warmup=False)
-    clip_filter = ClipTagFilter.from_model(
-        model=clip,
-        model_name=f"clip:{Path(clip_model_dir).name}",
-        tags=list(EMBLEM_TAGS),
-        negative_tags=list(EMBLEM_NEGATIVE_TAGS),
-        threshold=threshold,
-    )
+    clip_filter = ClipTagFilter.from_model(clip, tag=EMBLEM_TAG, threshold=threshold)
 
     async def _run():
         from pyprompt import PromptRunner, Settings
@@ -1535,16 +1593,32 @@ def find_emblems_cmd(
         reader = PromptRunner(Settings()) if read else None
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            await _limit_filetypes(
+                session, resolved_id, EnrichmentType.EMBLEM_DETECTION, only=filetype, skip=exclude_filetype
+            )
+            candidates = await emblem_candidates(session, dataset_id=resolved_id, clip_filter=clip_filter)
+            if candidates and read and settings.llm_shares_gpu:
+                await asyncio.to_thread(make_room, for_llm=True)
             async with record_run(
                 enrichment_type=EnrichmentType.EMBLEM_DETECTION,
                 dataset_id=resolved_id,
                 unit=WorkUnit.IMAGE,
-                params={"threshold": threshold, "read": read},
+                params={
+                    "threshold": threshold,
+                    "read": read,
+                    "filetypes": filetype or [],
+                    "exclude_filetypes": exclude_filetype or [],
+                },
             ) as run:
                 counts = await find_emblems(
-                    session, dataset_id=resolved_id, clip_filter=clip_filter, clip=clip, reader=reader
+                    session,
+                    dataset_id=resolved_id,
+                    candidates=candidates,
+                    clip_filter=clip_filter,
+                    clip=clip,
+                    reader=reader,
                 )
-                run.units = counts["candidates"]
+                run.units = len(candidates)
         typer.echo(json.dumps(counts, indent=2))
 
     asyncio.run(_run())
@@ -2461,38 +2535,19 @@ def estimate_cmd(
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
-            accelerator = RunDevice(device)
-
-            staging = await PostgresDatasetRepository(session=session).get_staging_summary(resolved_id)
-            if not staging.is_staged:
+            found = await build_dataset_estimates(
+                dataset_id=resolved_id,
+                dataset_repo=PostgresDatasetRepository(session=session),
+                file_repo=PostgresFileRepository(session=session),
+                enrichment_repo=PostgresEnrichmentRepository(session=session),
+                run_repo=PostgresEnrichmentRunRepository(session=session),
+                accelerator=RunDevice(device),
+            )
+            if not found.is_staged:
                 typer.echo("Dataset is not staged yet -- run load-files first.")
                 return
 
-            inventory = await PostgresFileRepository(session=session).get_dataset_inventory(resolved_id)
-            text_sizes = await PostgresFileRepository(session=session).get_text_sizes(resolved_id)
-            ocr_pages = await PostgresFileRepository(session=session).get_ocr_pages(resolved_id)
-            rates = await PostgresEnrichmentRunRepository(session=session).get_rates(computer=computer_name())
-            enr_repo = PostgresEnrichmentRepository(session=session)
-
-            estimates = []
-            for enrichment_type in ESTIMATE_ORDER:
-                workload = estimate_workload(
-                    enrichment_type=enrichment_type,
-                    inventory=inventory,
-                    text_sizes=text_sizes,
-                    ocr_pages=ocr_pages,
-                )
-                rate = resolve_rate(
-                    enrichment_type=enrichment_type,
-                    device=run_device(enrichment_type, accelerator=accelerator),
-                    measured=rates,
-                )
-                stats = await enr_repo.get_enrichment_stats(dataset_id=resolved_id, enrichment_type=enrichment_type)
-                counts = stats.get(enrichment_type, {})
-                done = sum(counts.values())
-                progress = ((counts.get("completed", 0) + counts.get("skipped", 0)) / done) if done else 0.0
-                estimates.append(estimate_enrichment(workload=workload, rate=rate, progress=progress))
-
+            estimates = found.items
             width = max(len(e.enrichment_type.value) for e in estimates)
             for e in estimates:
                 eta = format_duration(e.estimate_seconds) if e.estimate_seconds is not None else "n/a"
@@ -2844,6 +2899,8 @@ def map_tables_cmd(
     nerd_model_dir: _NerdDirOpt = settings.nerd_model_dir,
     llm_model: _LlmModelOpt = None,
     device: Annotated[ModelDevice, typer.Option(help="Device for in-process models")] = settings.gliner_model_device,
+    filetype: OnlyFiletypeOption = None,
+    exclude_filetype: SkipFiletypeOption = None,
 ):
     """Profile a dataset's tabular files and propose a column mapping per header layout (review them on /tables).
 
@@ -2865,6 +2922,9 @@ def map_tables_cmd(
     async def _run():
         async with get_session_context() as session:
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            await _limit_filetypes(
+                session, resolved_id, EnrichmentType.TABLE_EXTRACTION, only=filetype, skip=exclude_filetype
+            )
             counts = await map_tables_workflow(
                 session,
                 resolved_id,

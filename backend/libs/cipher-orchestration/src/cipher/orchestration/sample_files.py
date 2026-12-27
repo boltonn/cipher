@@ -4,6 +4,7 @@ The folder can hold any files: replace or add to them, and later checks time tho
 """
 
 import csv
+import itertools
 import random
 import zipfile
 from dataclasses import dataclass
@@ -21,8 +22,9 @@ if TYPE_CHECKING:
 
 EMAILS = 120
 DOCUMENTS = 24
-SCANS = 8
-PHOTOS = 60
+SCANS = 24
+PHOTOS = 54
+IDENTITY_DOCUMENTS = 16
 SCREENSHOTS = 12
 TABLES = 6
 CONTACTS = 12
@@ -126,7 +128,6 @@ _WORDS: list[str] = [
     "total",
     "trade",
     "transport",
-    "travel",
     "update",
     "vehicle",
     "visit",
@@ -223,12 +224,78 @@ def _scan(writer: _Writer) -> bytes:
 
 
 def _photo(writer: _Writer) -> bytes:
-    """Soft random shapes at a phone photo's size."""
+    """A landscape at a phone photo's size: hills under a sky."""
     from PIL import Image
 
-    pixels = np.random.default_rng(writer.random.getrandbits(32)).integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    noise = np.random.default_rng(writer.random.getrandbits(32))
+    height, width = 384, 512
+    down, across = np.mgrid[0:height, 0:width]
+    top, bottom = noise.integers((30, 80, 150), (90, 140, 220)), noise.integers((180, 190, 200), (250, 230, 240))
+    pixels = top + (bottom - top) * (down[..., None] / height)
+    for hill in range(3):
+        waves = zip(noise.uniform(60, 220, 3), noise.uniform(0, 7, 3), noise.uniform(4, 16, 3), strict=True)
+        ridge = height * (0.45 + 0.17 * hill) + sum(size * np.sin(across / span + at) for span, at, size in waves)
+        pixels[down > ridge] = noise.integers((40, 80, 40), (110, 140, 80)) * (1 - 0.22 * hill)
+    pixels = (pixels + noise.normal(0, 7, pixels.shape)).clip(0, 255).astype(np.uint8)
     buffer = BytesIO()
     Image.fromarray(pixels).resize((2048, 1536), Image.Resampling.BICUBIC).save(buffer, format="JPEG", quality=88)
+    return buffer.getvalue()
+
+
+def _check_digit(text: str) -> str:
+    """The check digit passports use (ICAO 9303)."""
+    values = (0 if letter == "<" else int(letter, 36) for letter in text)
+    return str(sum(value * weight for value, weight in zip(values, itertools.cycle((7, 3, 1)), strict=False)) % 10)
+
+
+def _passport_zone(
+    *, surname: str, given_name: str, number: str, born: datetime, sex: str, expires: datetime
+) -> list[str]:
+    """The two machine-readable lines at the foot of a passport."""
+    birth, expiry = (f"{day:%y%m%d}" + _check_digit(f"{day:%y%m%d}") for day in (born, expires))
+    line = f"{number}{_check_digit(number)}UTO{birth}{sex}{expiry}{'<' * 14}0"
+    line += _check_digit(line[:10] + line[13:20] + line[21:43])
+    return [f"P<UTO{surname}<<{given_name}".ljust(44, "<"), line]
+
+
+def _identity_document(writer: _Writer) -> bytes:
+    """A photo of a made-up person's passport from Utopia, the country on ICAO's specimens."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    given_name, surname = writer.name().upper().split()
+    sex, number = writer.random.choice("FM"), f"X{writer.random.randint(10**7, 10**8 - 1)}"
+    born = datetime(1960, 1, 1, tzinfo=UTC) + timedelta(days=writer.random.randint(0, 15_000))
+    expires = datetime(2031, 1, 1, tzinfo=UTC) + timedelta(days=writer.random.randint(0, 1_500))
+    zone = _passport_zone(surname=surname, given_name=given_name, number=number, born=born, sex=sex, expires=expires)
+
+    photo = Image.new("RGB", (1600, 1200), (96, 78, 62))
+    pen = ImageDraw.Draw(photo)
+    pen.rounded_rectangle((90, 90, 1510, 1110), radius=28, fill=(226, 232, 238))
+    pen.text((140, 120), "UTOPIA", fill=(40, 60, 110), font=ImageFont.load_default(size=54))
+    pen.text((880, 120), "PASSPORT  SPECIMEN", fill=(40, 60, 110), font=ImageFont.load_default(size=54))
+    pen.rectangle((140, 230, 520, 730), fill=(196, 206, 216))
+    pen.ellipse((230, 300, 430, 540), fill=(214, 176, 148))
+    pen.pieslice((160, 560, 500, 900), start=180, end=360, fill=(70, 82, 104))
+    captions, values = ImageFont.load_default(size=26), ImageFont.load_default(size=40)
+    fields = (
+        ("Passport No.", number),
+        ("Surname", surname),
+        ("Given names", given_name),
+        ("Nationality", "UTOPIAN"),
+        ("Date of birth", f"{born:%d %b %Y}".upper()),
+        ("Sex", sex),
+        ("Date of expiry", f"{expires:%d %b %Y}".upper()),
+    )
+    for line, (caption, value) in enumerate(fields):
+        pen.text((580, 226 + line * 96), caption, fill=(90, 100, 120), font=captions)
+        pen.text((580, 256 + line * 96), value, fill="black", font=values)
+    for line, text in enumerate(zone):
+        for column, letter in enumerate(text):
+            pen.text((140 + column * 30, 950 + line * 66), letter, fill="black", font=ImageFont.load_default(size=42))
+    buffer = BytesIO()
+    photo.rotate(writer.random.uniform(-3, 3), Image.Resampling.BICUBIC, fillcolor=(96, 78, 62)).save(
+        buffer, format="JPEG", quality=90
+    )
     return buffer.getvalue()
 
 
@@ -267,6 +334,8 @@ def write_sample_files(folder: Path) -> int:
         (folder / f"scan-{index:02d}.pdf").write_bytes(_scan(writer))
     for index in range(PHOTOS):
         (folder / f"photo-{index:02d}.jpg").write_bytes(_photo(writer))
+    for index in range(IDENTITY_DOCUMENTS):
+        (folder / f"identity-document-{index:02d}.jpg").write_bytes(_identity_document(writer))
     for index in range(SCREENSHOTS):
         (folder / f"screenshot-{index:02d}.png").write_bytes(_screenshot(writer))
     for index in range(CONTACTS):
@@ -277,4 +346,5 @@ def write_sample_files(folder: Path) -> int:
         with zipfile.ZipFile(folder / f"archive-{index}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
             for member in range(10):
                 archive.writestr(f"message-{member}.eml", _email(writer, index=member))
-    return EMAILS + DOCUMENTS + SCANS + PHOTOS + SCREENSHOTS + CONTACTS + TABLES + ARCHIVES
+    images = PHOTOS + IDENTITY_DOCUMENTS + SCREENSHOTS
+    return EMAILS + DOCUMENTS + SCANS + images + CONTACTS + TABLES + ARCHIVES

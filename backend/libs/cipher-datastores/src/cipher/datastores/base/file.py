@@ -4,11 +4,13 @@ See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from datetime import datetime
 
 from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import FiletypeFacet, SourceFacets
-from cipher.schemas.ingestion.estimation import OcrPages, TextSize
+from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection
+from cipher.schemas.ingestion.estimation import CandidateCounts, OcrPages, TextSize
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserItem,
@@ -146,11 +148,37 @@ class FileRepository(ABC):
 
     @abstractmethod
     async def get_text_sizes(self, dataset_id: str) -> dict[str, TextSize]:
-        """How much extracted text each filetype group holds so far."""
+        """How much extracted text each filetype holds so far."""
 
     @abstractmethod
-    async def get_ocr_pages(self, dataset_id: str) -> OcrPages:
-        """What OCR has to read, from the scanned pages text extraction recorded and the dataset's images."""
+    async def get_ocr_pages(
+        self, dataset_id: str, *, files: FiletypeSelection | None = None, read_before: FiletypeSelection | None = None
+    ) -> OcrPages:
+        """What OCR has to read, from the scanned pages text extraction recorded and the dataset's images.
+
+        Args:
+            dataset_id: The dataset.
+            files: The files OCR is set to read (every PDF and image when omitted).
+            read_before: The files its earlier runs were set to read (all of them when omitted).
+        """
+
+    @abstractmethod
+    async def count_candidates(
+        self,
+        dataset_id: str,
+        *,
+        min_scores: Mapping[str, float],
+        files: Mapping[EnrichmentType, FiletypeSelection] | None = None,
+        is_ocr_left: bool = True,
+    ) -> CandidateCounts:
+        """How many files look like what OCR, identity documents and emblems read, by the scores saved so far.
+
+        Args:
+            dataset_id: The dataset.
+            min_scores: The score an image needs, per tag (`candidate_scores`).
+            files: The files each of those steps is set to read (every PDF and image when omitted).
+            is_ocr_left: OCR still has pages to read, and the text it adds may hold more identity documents.
+        """
 
     @abstractmethod
     async def get_dataset_inventory(self, dataset_id: str) -> dict:

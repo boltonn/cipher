@@ -1,13 +1,13 @@
 "use client";
 
 import { EmptyState } from "@/components/empty-state";
+import { ViewToggle, type ListView } from "@/components/view-toggle";
 import { PageHeader } from "@/components/page-header";
 import { PageError, PageLoading } from "@/components/page-loading";
 import { FloatAboveFooter, PagedFooter } from "@/components/page-footer-bar";
 import { SearchBarShell } from "@/components/search-bar-shell";
 import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,22 +35,10 @@ import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { useGridSelection } from "@/hooks/use-grid-selection";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { cn } from "@/lib/utils";
-import {
-  ArrowDownWideNarrow,
-  BadgeCheck,
-  Building2,
-  Check,
-  LayoutGrid,
-  ListTree,
-  Search,
-  Shield,
-  Table2,
-} from "lucide-react";
+import { ArrowDownWideNarrow, BadgeCheck, Building2, Check, ListTree, Search, Shield } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { entityLabel } from "@/features/entities/lib/entity-label";
-
-type OrganizationsView = "grid" | "table";
 
 type OrganizationsParameters = Omit<EntitySearchParameters, "datasetIds" | "entityType" | "limit" | "page">;
 
@@ -74,7 +62,7 @@ export default function OrganizationsPage() {
   const scope = useDatasetScope();
   const { datasetIds } = scope;
   const [params, setParams] = useState<OrganizationsParameters>(DEFAULT_PARAMS);
-  const [view, setView] = useLocalStorageState<OrganizationsView>("organizations:view", "grid");
+  const [view, setView] = useLocalStorageState<ListView>("organizations:view", "grid");
   // table: 37px rows under a 40px header; cards: 66px tall
   const [fitRef, fit] = useFitPage(
     view === "table" ? { itemHeight: 37, reserved: 42 } : { minItemWidth: 280, itemHeight: 66, gap: 12 }
@@ -177,31 +165,7 @@ export default function OrganizationsPage() {
                   </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
-              <ButtonGroup>
-                {(
-                  [
-                    { mode: "grid", label: "Card view", Icon: LayoutGrid },
-                    { mode: "table", label: "Table view", Icon: Table2 },
-                  ] as const
-                ).map(({ mode, label, Icon }) => (
-                  <Button
-                    key={mode}
-                    variant="outline"
-                    size="icon"
-                    onClick={() => setView(mode)}
-                    aria-label={label}
-                    aria-pressed={view === mode}
-                    className={cn(
-                      "h-9 w-9 border-border bg-muted/40",
-                      view === mode
-                        ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <Icon size={14} />
-                  </Button>
-                ))}
-              </ButtonGroup>
+              <ViewToggle value={view} onChange={setView} />
             </>
           }
         />

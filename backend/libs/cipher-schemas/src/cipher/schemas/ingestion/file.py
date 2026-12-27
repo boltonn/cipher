@@ -141,6 +141,7 @@ class FileCreate(FileBase):
     """Schema for creating a file."""
 
     dataset_id: str = Field(description="Dataset this belongs to")
+    page_count: int | None = Field(default=None, description="A PDF's pages, 0 when it can't be opened")
 
     @computed_field
     @property
