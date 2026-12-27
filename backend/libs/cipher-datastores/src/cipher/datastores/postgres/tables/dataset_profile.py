@@ -31,6 +31,8 @@ class DatasetProfileTable(Base):
     top_correspondents: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     image_sample_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     brief: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # The search page's filter counts by `FacetKind` (see `search_facets`); NULL until profiled with them.
+    search_facets: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     date_computed: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

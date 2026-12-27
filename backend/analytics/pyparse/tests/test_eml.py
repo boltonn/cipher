@@ -267,3 +267,31 @@ def test_x_header_names_fill_exchange_exports():
     meta = extract_metadata(msg, return_raw_header=False)
     assert meta["from"]["name"] == "Heather Dunton"
     assert [p["name"] for p in meta["to"]] == ["Phillip K. Allen", "Ray Alvarez"]
+
+
+def test_x_header_names_replace_comma_split_fragments():
+    from email import message_from_string
+
+    from pyparse.parsers.email.eml import extract_metadata, x_header_names
+
+    assert x_header_names("Wexley, Greg A. (PR) </O=ENRON/CN=GWEXLEY>") == ["Greg A. Wexley"]
+    assert x_header_names("Wexley, Dana (Houston) </O=ENRON/CN=DWEXLEY>") == ["Dana Wexley"]
+    assert x_header_names("'Dana Wexley (E-mail)' <dwexley@example.com>") == ["Dana Wexley"]
+    msg = message_from_string(
+        "From: a@enron.com\n"
+        "To: skean@enron.com, pr <.wexley@enron.com>, e-mail <'.'dana@enron.com>\n"
+        "X-To: skean <skean@enron.com>, Wexley, Greg A. (PR) </O=ENRON/CN=GWEXLEY>, "
+        "'Dana Wexley (E-mail)' <dwexley@example.com>\n"
+        "Subject: x\n\nbody"
+    )
+    meta = extract_metadata(msg, return_raw_header=False)
+    assert [p["name"] for p in meta["to"]] == ["skean", "Greg A. Wexley", "Dana Wexley"]
+
+
+def test_comma_split_fragment_dropped_without_x_header():
+    from email import message_from_string
+
+    from pyparse.parsers.email.eml import extract_metadata
+
+    msg = message_from_string("From: a@enron.com\nTo: legal <.wexley@enron.com>, Dana <dana@enron.com>\nSubject: x\n\nbody")
+    assert [p["name"] for p in extract_metadata(msg, return_raw_header=False)["to"]] == [None, "Dana"]

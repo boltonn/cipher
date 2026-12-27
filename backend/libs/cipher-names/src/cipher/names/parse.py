@@ -8,6 +8,7 @@ small pure function; when a name doesn't fit its culture's shape the generic
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from cipher.names.culture import PARTICLES, PATRONYMIC_SUFFIXES, Culture, infer_culture
 from cipher.names.normalize import fold, split_tokens
@@ -323,6 +324,8 @@ def strip_qualifiers(raw: str) -> str:
     return stripped or raw
 
 
+# Pure (a frozen result) and called per scored pair, so the same names come back thousands of times in a resolution run.
+@lru_cache(maxsize=65_536)
 def parse_name(
     raw: str,
     *,

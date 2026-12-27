@@ -13,7 +13,6 @@ from sqlalchemy import (
     or_,
     select,
     text,
-    tuple_,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -23,6 +22,7 @@ from sqlalchemy.orm import aliased
 from cipher.datastores.base.file import FileRepository, file_browser_item, folder_browser_item
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+from cipher.datastores.postgres.search_facets import FacetKind, precounted_search_facets
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -80,6 +80,11 @@ WITH RECURSIVE child(name) AS (
 )
 SELECT name FROM child
 """
+
+
+def _by_count(name: str):  # noqa: ANN202 -- a sort key
+    """Most files first, then by `name` (the order the facet queries return)."""
+    return lambda facet: (-facet["file_count"], facet[name])
 
 
 def _has_chunks():  # noqa: ANN202 -- SQL expression
@@ -147,16 +152,13 @@ class PostgresFileRepository(FileRepository):
         file_orm = result.scalar_one()
         return File.model_validate(file_orm)
 
-    async def bulk_upsert_files(self, files: list[FileCreate]) -> list[File]:
-        """Upsert many files in one round trip.
+    async def bulk_upsert_files(self, files: list[FileCreate]) -> int:
+        """Insert many files in one statement and commit; a file already staged (same `dataset_id`, `path`) is kept.
 
-        Same conflict target as `upsert_file` (`dataset_id`, `path`), but a
-        single INSERT + commit + SELECT for the whole batch instead of one
-        of each per file -- that per-file round trip is the dominant cost
-        when loading a large directory, not the file-typing/hashing itself.
+        Returns the number of files added.
         """
         if not files:
-            return []
+            return 0
 
         rows = [_file_row(f) for f in files]
         stmt = (
@@ -169,13 +171,7 @@ class PostgresFileRepository(FileRepository):
         # Bytes already stored (an image, its faces, an identity document) are now in this dataset too.
         await content_datasets(self.session, sha256s=sorted({sha256 for sha256 in added if sha256}))
         await self.session.commit()
-
-        keys = [(row["dataset_id"], row["path"]) for row in rows]
-        result = await self.session.execute(
-            select(FileTable).where(tuple_(FileTable.dataset_id, FileTable.path).in_(keys))
-        )
-        by_key = {(orm.dataset_id, orm.path): orm for orm in result.scalars().all()}
-        return [File.model_validate(by_key[key]) for key in keys]
+        return len(added)
 
     async def get_file_by_id(self, file_id: str) -> File | None:
         """Retrieve a file by its ID."""
@@ -322,10 +318,20 @@ class PostgresFileRepository(FileRepository):
         result = await self.session.execute(stmt)
         return result.scalar_one()
 
-    async def source_facets(self, *, dataset_ids: list[str] | None) -> SourceFacets:
-        """Counts of each `source_tags` / `message_states` value over files with searchable chunks."""
+    async def source_facets(self, *, dataset_ids: list[str] | None, precounted: bool = True) -> SourceFacets:
+        """Counts of each `source_tags` / `message_states` value over files with searchable chunks.
+
+        `precounted`: the dataset profiles' counts when current (see `search_facets`), else counted here.
+        """
         facets: dict[str, list[SourceValueCount]] = {}
         for column in ("source_tags", "message_states"):
+            if precounted:
+                stored = await precounted_search_facets(
+                    self.session, dataset_ids=dataset_ids, kind=FacetKind(column), order=_by_count("value")
+                )
+                if stored is not None:
+                    facets[column] = [SourceValueCount(**facet) for facet in stored]
+                    continue
             value = func.jsonb_array_elements_text(getattr(FileTable, column)).table_valued("value").alias("v")
             stmt = (
                 select(value.c.value, func.count(distinct(FileTable.id)).label("file_count"))
@@ -341,8 +347,20 @@ class PostgresFileRepository(FileRepository):
             facets[column] = [SourceValueCount(value=v, file_count=n) for v, n in rows.tuples().all()]
         return SourceFacets(**facets)
 
-    async def filetype_facets(self, *, dataset_ids: list[str] | None, attachments: bool = False) -> list[FiletypeFacet]:
-        """Files per filetype (with its group), most first: files with searchable text, or email attachments."""
+    async def filetype_facets(
+        self, *, dataset_ids: list[str] | None, attachments: bool = False, precounted: bool = True
+    ) -> list[FiletypeFacet]:
+        """Files per filetype (with its group), most first: files with searchable text, or email attachments.
+
+        `precounted`: the dataset profiles' counts when current (see `search_facets`), else counted here.
+        """
+        if precounted:
+            kind = FacetKind.ATTACHMENT_FILETYPES if attachments else FacetKind.FILETYPES
+            stored = await precounted_search_facets(
+                self.session, dataset_ids=dataset_ids, kind=kind, order=_by_count("filetype")
+            )
+            if stored is not None:
+                return [FiletypeFacet(**facet) for facet in stored]
         file_count = func.count(FileTable.id).label("file_count")
         stmt = (
             select(FileTable.filetype_group, FileTable.filetype, file_count)

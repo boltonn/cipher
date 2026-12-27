@@ -7,7 +7,7 @@
   then press "Mark mentions checked".
 * ``export`` -- the sample dataset's checked texts -> JSONL
   ``{doc_id, dataset, stratum, text, spans: [{start, end, label}]}``. Real data: keep it under ``~/data``.
-* ``score`` -- run nerd over the gold texts the way the pipeline does (whole text) and report
+* ``score`` -- run nerd over the gold texts the way the pipeline does (whole text, addresses made whole) and report
   exact and overlapping-span precision/recall/F1 per label, or score another JSONL of predicted
   spans (an LLM labeller) with ``--predictions``.
 
@@ -36,6 +36,7 @@ GOLD_DIR = Path.home() / "data" / "ner" / "gold"
 LABELS = {
     ("PERSON", "name"): "person.name",
     ("ORGANIZATION", "name"): "organization.name",
+    ("PRODUCT", "name"): "product.name",
     ("LOCATION", "name"): "location.name",
     ("LOCATION", "address"): "location.address",
 }
@@ -68,7 +69,7 @@ _MENTIONS_SQL = """
 select f.id, m.start_offset, m.end_offset, m.entity_type, m.entity_attribute
 from file f join mention m on m.mentioned_id = f.text_id and (m.file_id is null or m.file_id = f.id)
 where f.id = any(:file_ids) and m.mentioned_type = 'EXTRACTED_TEXT' and m.start_offset is not null
-  and m.entity_type in ('PERSON', 'ORGANIZATION', 'LOCATION') and m.entity_attribute in ('name', 'address')
+  and m.entity_type in ('PERSON', 'ORGANIZATION', 'PRODUCT', 'LOCATION') and m.entity_attribute in ('name', 'address')
 """
 
 
@@ -119,9 +120,13 @@ async def export(*, dataset: str, out: Path) -> None:
     print(f"{len(texts)} texts, {sum(len(v) for v in spans.values())} spans -> {out}")
 
 
-def _read_spans(path: Path) -> dict[str, set[tuple[int, int, str]]]:
+_PRODUCT_AS_ORGANIZATION = {"product.name": "organization.name"}
+
+
+def _read_spans(path: Path, *, product_as_organization: bool = False) -> dict[str, set[tuple[int, int, str]]]:
+    fold = _PRODUCT_AS_ORGANIZATION if product_as_organization else {}
     rows = (json.loads(line) for line in path.read_text().split("\n") if line.strip())
-    return {r["doc_id"]: {(s["start"], s["end"], s["label"]) for s in r["spans"]} for r in rows}
+    return {r["doc_id"]: {(s["start"], s["end"], fold.get(s["label"], s["label"])) for s in r["spans"]} for r in rows}
 
 
 def _predict(
@@ -129,12 +134,16 @@ def _predict(
 ) -> dict[str, set[tuple[int, int, str]]]:
     from nerd.model import NerdModel
 
+    from cipher.orchestration.extract_entities import whole_addresses
     from cipher.schemas._base.common import ModelDevice
 
     rows = [json.loads(line) for line in gold.read_text().split("\n") if line.strip()]
     model = NerdModel(str(Path(model_dir).expanduser()), device=ModelDevice(device))
-    predicted = model.infer_batch([r["text"] for r in rows])
-    fold = {"product.name": "organization.name"} if product_as_organization else {}
+    predicted = [
+        whole_addresses(r["text"], spans)
+        for r, spans in zip(rows, model.infer_batch([r["text"] for r in rows]), strict=True)
+    ]
+    fold = _PRODUCT_AS_ORGANIZATION if product_as_organization else {}
     return {
         r["doc_id"]: {
             (s.start_offset, s.end_offset, fold.get(s.label, s.label))
@@ -150,10 +159,16 @@ def _f1(*, matched_pred: int, matched_gold: int, n_pred: int, n_gold: int) -> st
     return f"P {p:.3f}  R {r:.3f}  F1 {2 * p * r / (p + r) if p + r else 0.0:.3f}"
 
 
-def score(*, gold_path: Path, predicted: dict[str, set[tuple[int, int, str]]]) -> None:
-    """Exact and overlap P/R/F1 per label; boundary errors are spans that overlap but don't match."""
-    gold = _read_spans(gold_path)
-    for label in [*LABELS.values(), "all"]:
+def score(
+    *, gold_path: Path, predicted: dict[str, set[tuple[int, int, str]]], product_as_organization: bool = False
+) -> None:
+    """Exact and overlap P/R/F1 per label; boundary errors are spans that overlap but don't match.
+
+    With `product_as_organization`, gold products count as organizations too (as the predictions do).
+    """
+    gold = _read_spans(gold_path, product_as_organization=product_as_organization)
+    labels = [label for label in LABELS.values() if not (product_as_organization and label in _PRODUCT_AS_ORGANIZATION)]
+    for label in [*labels, "all"]:
         exact = overlap_p = overlap_g = n_pred = n_gold = 0
         for doc_id, g_all in gold.items():
             g = {s for s in g_all if label in ("all", s[2])}
@@ -206,7 +221,7 @@ def main() -> None:
         asyncio.run(export(dataset=args.dataset, out=args.out))
     else:
         predicted = (
-            _read_spans(args.predictions)
+            _read_spans(args.predictions, product_as_organization=args.product_as_organization)
             if args.predictions
             else _predict(
                 gold=args.gold,
@@ -215,7 +230,7 @@ def main() -> None:
                 product_as_organization=args.product_as_organization,
             )
         )
-        score(gold_path=args.gold, predicted=predicted)
+        score(gold_path=args.gold, predicted=predicted, product_as_organization=args.product_as_organization)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset_profile import IMAGE_SAMPLE_SIZE, TOP_N, DatasetProfileRepository, merge_profiles
+from cipher.datastores.postgres.repositories.chunk_retrieval import PostgresChunkRetrievalRepository
 from cipher.datastores.postgres.repositories.correspondence import content_date_sql
+from cipher.datastores.postgres.repositories.file import PostgresFileRepository
+from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
+from cipher.datastores.postgres.search_facets import FacetKind
 from cipher.datastores.postgres.tables.dataset_profile import DatasetProfileTable
 from cipher.schemas.ingestion.dataset_profile import (
     DEFAULT_BULK_MESSAGE_STATES,
@@ -103,6 +107,7 @@ class PostgresDatasetProfileRepository(DatasetProfileRepository):
         bulk_message_states: tuple[str, ...] = DEFAULT_BULK_MESSAGE_STATES,
     ) -> DatasetProfile:
         """Recompute and store `dataset_id`'s profile from scratch."""
+        date_started = datetime.now(UTC)  # anything a step changes after this shows at the next profile
         ds = {"ds": dataset_id}
         groups = await self._pairs("SELECT filetype_group, count(*) FROM file WHERE dataset_id = :ds GROUP BY 1", ds)
         languages = await self._pairs(
@@ -151,7 +156,8 @@ class PostgresDatasetProfileRepository(DatasetProfileRepository):
             **lists,
             "top_correspondents": correspondents,
             "image_sample_ids": await self._spread_image_sample(dataset_id),
-            "date_computed": datetime.now(UTC),
+            "search_facets": await self._search_facets(dataset_id),
+            "date_computed": date_started,
         }
         await self.session.execute(
             pg_insert(DatasetProfileTable)
@@ -160,6 +166,27 @@ class PostgresDatasetProfileRepository(DatasetProfileRepository):
         )
         await self.session.commit()
         return await self.get_merged(dataset_ids=[dataset_id])
+
+    async def _search_facets(self, dataset_id: str) -> dict[str, list[dict]]:
+        """The search page's filter counts for one dataset, counted as the facet queries count them."""
+        files = PostgresFileRepository(session=self.session)
+        ids = [dataset_id]
+        sources = await files.source_facets(dataset_ids=ids, precounted=False)
+        facets = {
+            FacetKind.SOURCE_TAGS: sources.source_tags,
+            FacetKind.MESSAGE_STATES: sources.message_states,
+            FacetKind.FILETYPES: await files.filetype_facets(dataset_ids=ids, precounted=False),
+            FacetKind.ATTACHMENT_FILETYPES: await files.filetype_facets(
+                dataset_ids=ids, attachments=True, precounted=False
+            ),
+            FacetKind.MENTION_TYPES: await PostgresMentionRepository(session=self.session).type_facets(
+                dataset_ids=ids, precounted=False
+            ),
+            FacetKind.LANGUAGES: await PostgresChunkRetrievalRepository(session=self.session).language_facets(
+                dataset_ids=ids, precounted=False
+            ),
+        }
+        return {str(kind): [facet.model_dump(mode="json") for facet in values] for kind, values in facets.items()}
 
     async def get_merged(self, *, dataset_ids: list[str] | None) -> DatasetProfile:
         """The profiles of `dataset_ids` (None = every dataset) combined: counts summed, top lists re-ranked."""

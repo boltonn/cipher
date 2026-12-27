@@ -13,8 +13,10 @@ from sqlalchemy import (
     delete,
     desc,
     distinct,
+    exists,
     func,
     literal,
+    literal_column,
     not_,
     or_,
     select,
@@ -25,7 +27,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, array, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import QueryableAttribute
+from sqlalchemy.orm import QueryableAttribute, aliased
 
 from cipher.datastores.base.entity import EntityRepository, scope_tree
 from cipher.datastores.postgres.geo import geom_to_geojson
@@ -792,8 +794,8 @@ class PostgresEntityRepository(EntityRepository):
             request.exclude_source_tags
             or request.sources
             or (request.min_mentions or 0) > 1
-            or request.sort_by == EntitySortField.FILE_COUNT
-            or (request.sort_by in (EntitySortField.MENTION_COUNT, EntitySortField.EVIDENCE) and not request.query)
+            or request.sort_by in (EntitySortField.FILE_COUNT, EntitySortField.EVIDENCE)
+            or (request.sort_by == EntitySortField.MENTION_COUNT and not request.query)
         ):
             evidence = await self._evidence_totals(
                 dataset_ids=request.dataset_ids,
@@ -819,36 +821,26 @@ class PostgresEntityRepository(EntityRepository):
         count_result = await self.session.execute(select(func.count(EntityTable.id)).where(*where))
         total = count_result.scalar_one()
 
-        stmt = (
-            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype, SelectorTable.region_hint)
-            .outerjoin(SelectorTable, SelectorTable.entity_id == EntityTable.id)
-            .where(*where)
-        )
+        descending = request.sort_order == SortOrder.DESC
+        name_key = (EntityTable.display_name_normalized.collate("C"), False)
+        joins: list[tuple[Any, Any]] = []
+        order: list[tuple[Any, bool]]
         if request.sort_by == EntitySortField.MENTION_COUNT and request.query:
             # typeahead: a name query leaves few rows, so count per match instead of totalling the dataset
-            sort_column = (
-                select(func.count()).where(MentionTable.entity_id == EntityTable.id, *mention_where).scalar_subquery()
-            )
+            mentions = select(func.count()).where(MentionTable.entity_id == EntityTable.id, *mention_where)
+            order = [(mentions.scalar_subquery(), descending), name_key, (EntityTable.id, False)]
         elif request.sort_by == EntitySortField.FILE_COUNT:
             # most files, then most mentions
             evidence = evidence if evidence is not None else _counted_mentions(mention_where)
-            stmt = stmt.outerjoin(evidence, evidence.c.entity_id == EntityTable.id)
-            direction = desc if request.sort_order == SortOrder.DESC else asc
-            result = await self.session.execute(
-                stmt.order_by(
-                    direction(func.coalesce(evidence.c.file_count, 0)),
-                    direction(func.coalesce(evidence.c.mention_count, 0)),
-                    EntityTable.display_name_normalized.collate("C"),
-                )
-                .offset((request.page - 1) * request.limit)
-                .limit(request.limit)
-            )
-            return await self._list_page(
-                request=request, total=total, rows=result.all(), mention_where=mention_where, evidence=evidence
-            )
+            joins.append((evidence, evidence.c.entity_id == EntityTable.id))
+            order = [
+                (func.coalesce(evidence.c.file_count, 0), descending),
+                (func.coalesce(evidence.c.mention_count, 0), descending),
+                name_key,
+            ]
         elif request.sort_by == EntitySortField.MENTION_COUNT and evidence is not None:
-            sort_column = func.coalesce(evidence.c.mention_count, 0)
-            stmt = stmt.outerjoin(evidence, evidence.c.entity_id == EntityTable.id)
+            joins.append((evidence, evidence.c.entity_id == EntityTable.id))
+            order = [(func.coalesce(evidence.c.mention_count, 0), descending), name_key, (EntityTable.id, False)]
         elif request.sort_by == EntitySortField.MENTION_COUNT:
             mention_totals = (
                 # count(*) not count(id): answerable from ix_mention_dataset_entity alone (index-only scan)
@@ -857,60 +849,78 @@ class PostgresEntityRepository(EntityRepository):
                 .group_by(MentionTable.entity_id)
                 .subquery()
             )
-            sort_column = func.coalesce(mention_totals.c.mention_count, 0)
-            stmt = stmt.outerjoin(mention_totals, mention_totals.c.entity_id == EntityTable.id)
+            joins.append((mention_totals, mention_totals.c.entity_id == EntityTable.id))
+            order = [(func.coalesce(mention_totals.c.mention_count, 0), descending), name_key, (EntityTable.id, False)]
         elif request.sort_by == EntitySortField.EVIDENCE:
             # correspondents (named in an email header) first, then most files, then most mentions
             evidence = evidence if evidence is not None else _counted_mentions(mention_where)
-            stmt = stmt.outerjoin(evidence, evidence.c.entity_id == EntityTable.id)
-            direction = desc if request.sort_order == SortOrder.DESC else asc
-            result = await self.session.execute(
-                stmt.order_by(
-                    direction(func.coalesce(evidence.c.is_correspondent, False)),
-                    direction(func.coalesce(evidence.c.file_count, 0)),
-                    direction(func.coalesce(evidence.c.mention_count, 0)),
-                    EntityTable.display_name_normalized.collate("C"),
-                )
-                .offset((request.page - 1) * request.limit)
-                .limit(request.limit)
-            )
-            return await self._list_page(
-                request=request, total=total, rows=result.all(), mention_where=mention_where, evidence=evidence
-            )
+            joins.append((evidence, evidence.c.entity_id == EntityTable.id))
+            order = [
+                (func.coalesce(evidence.c.is_correspondent, False), descending),
+                (func.coalesce(evidence.c.file_count, 0), descending),
+                (func.coalesce(evidence.c.mention_count, 0), descending),
+                name_key,
+            ]
         elif request.sort_by == EntitySortField.RELEVANCE and request.query:
             # typeahead: exact name, then prefix, then substring, then closest trigram (typo) match
             floor = normalize_name(request.query)
             name = EntityTable.display_name_normalized
-            result = await self.session.execute(
-                stmt.order_by(
-                    desc(name == floor),
-                    desc(name.startswith(floor, autoescape=True)),
-                    desc(name.contains(floor, autoescape=True)),
-                    desc(func.similarity(name, floor)),
-                    func.length(name),
-                )
-                .offset((request.page - 1) * request.limit)
-                .limit(request.limit)
-            )
-            return await self._list_page(
-                request=request, total=total, rows=result.all(), mention_where=mention_where, evidence=evidence
-            )
+            order = [
+                (name == floor, True),
+                (name.startswith(floor, autoescape=True), True),
+                (name.contains(floor, autoescape=True), True),
+                (func.similarity(name, floor), True),
+                (func.length(name), False),
+            ]
         else:
             sort_column = {
                 EntitySortField.DISPLAY_NAME: EntityTable.display_name_normalized.collate("C"),
                 EntitySortField.DATE_CREATED: EntityTable.date_created,
                 EntitySortField.DATE_UPDATED: EntityTable.date_updated,
             }[request.sort_by]
-        order = desc(sort_column) if request.sort_order == SortOrder.DESC else asc(sort_column)
+            order = [(sort_column, descending), name_key, (EntityTable.id, False)]
 
-        result = await self.session.execute(
-            stmt.order_by(order, EntityTable.display_name_normalized.collate("C"), EntityTable.id)
+        rows = await self._ranked_page(request=request, where=where, order=order, joins=joins)
+        return await self._list_page(
+            request=request, total=total, rows=rows, mention_where=mention_where, evidence=evidence
+        )
+
+    async def _ranked_page(
+        self,
+        *,
+        request: EntitySearchParameters,
+        where: list,
+        order: list[tuple[Any, bool]],
+        joins: list[tuple[Any, Any]],
+    ) -> Sequence[Any]:
+        """One page of entities with their selector columns, in `order` (`(key, descending)` pairs).
+
+        The page is ranked on entity ids and sort keys alone, and only its rows are joined to the full entity and
+        selector rows: sorting every full row of a large dataset took most of a second.
+        """
+        keys = [key.label(f"sort_{i}") for i, (key, _) in enumerate(order)]
+        ranked = select(EntityTable.id.label("entity_id"), *keys).select_from(EntityTable)
+        for joined, onclause in joins:
+            ranked = ranked.outerjoin(joined, onclause)
+        ranked = (
+            ranked.where(*where)
+            .order_by(*(desc(key) if descending else asc(key) for key, descending in order))
             .offset((request.page - 1) * request.limit)
             .limit(request.limit)
+            .subquery()
         )
-        return await self._list_page(
-            request=request, total=total, rows=result.all(), mention_where=mention_where, evidence=evidence
+        result = await self.session.execute(
+            select(EntityTable, SelectorTable.selector_type, SelectorTable.selector_subtype, SelectorTable.region_hint)
+            .join(ranked, ranked.c.entity_id == EntityTable.id)
+            .outerjoin(SelectorTable, SelectorTable.entity_id == EntityTable.id)
+            .order_by(
+                *(
+                    desc(ranked.c[f"sort_{i}"]) if descending else asc(ranked.c[f"sort_{i}"])
+                    for i, (_, descending) in enumerate(order)
+                )
+            )
         )
+        return result.all()
 
     async def _evidence_totals(  # noqa: ANN202
         self, *, dataset_ids: list[str] | None, visible: bool, sources: list[MentionSource] | None = None
@@ -923,6 +933,20 @@ class PostgresEntityRepository(EntityRepository):
             await refresh_entity_evidence(self.session, dataset_ids=dataset_ids)
         ev = EntityEvidenceTable
         prefix = "visible_" if visible else ""
+        if dataset_ids and len(dataset_ids) == 1:  # one row per entity already: no grouping to do
+            return (
+                select(
+                    ev.entity_id,
+                    getattr(ev, f"{prefix}mention_count").label("mention_count"),
+                    getattr(ev, f"{prefix}file_count").label("file_count"),
+                    getattr(ev, f"{prefix}is_correspondent").label("is_correspondent"),
+                    (ev.extractors.overlap([str(source) for source in sources]) if sources else literal(True)).label(
+                        "is_found"
+                    ),
+                )
+                .where(ev.dataset_id == dataset_ids[0])
+                .subquery()
+            )
         return (
             select(
                 ev.entity_id,
@@ -1317,35 +1341,33 @@ class PostgresEntityRepository(EntityRepository):
     async def _trigram_matches(
         self, queries: dict[str, tuple[str, EntityType | None]], *, dataset_id: str, limit: int
     ) -> list[tuple[str, str, float]]:
-        """`search_by_name` for many names in one query: `(query key, entity id, trigram score)`, its order and cut."""
-        if not queries:
-            return []
-        keys = list(queries)
-        wanted = (
-            func.unnest(
-                cast(keys, ARRAY(Text)),
-                cast([normalize_name(queries[key][0]) for key in keys], ARRAY(Text)),
-                cast([t.name if (t := queries[key][1]) else None for key in keys], ARRAY(Text)),
+        """`search_by_name` for many names: `(query key, entity id, trigram score)`, its order and cut.
+
+        One query per entity type, the type written into the SQL so the planner can take that type's own
+        trigram index (`TRIGRAM_INDEXED_TYPES`); a bound type would not let a generic plan use it.
+        """
+        by_type: dict[EntityType | None, list[str]] = {}
+        for key, (_, entity_type) in queries.items():
+            by_type.setdefault(entity_type, []).append(key)
+        out: list[tuple[str, str, float]] = []
+        for entity_type, keys in by_type.items():
+            wanted = (
+                func.unnest(
+                    cast(keys, ARRAY(Text)), cast([normalize_name(queries[key][0]) for key in keys], ARRAY(Text))
+                )
+                .table_valued("key", "normalized")
+                .render_derived(name="wanted")
             )
-            .table_valued("key", "normalized", "entity_type")
-            .render_derived(name="wanted")
-        )
-        name_match, rank, score = _name_search_terms(wanted.c.normalized)
-        hit = (
-            select(EntityTable.id, score.label("score"))
-            .where(
-                name_match,
-                resolvable_in(dataset_id),
-                or_(wanted.c.entity_type.is_(None), EntityTable.entity_type == wanted.c.entity_type),
+            name_match, rank, score = _name_search_terms(wanted.c.normalized)
+            hit = select(EntityTable.id, score.label("score")).where(name_match, resolvable_in(dataset_id))
+            if entity_type is not None:
+                hit = hit.where(EntityTable.entity_type == literal_column(f"'{entity_type.name}'"))
+            hit = hit.order_by(desc(is_canonical_entity()), desc(rank), desc(score)).limit(limit).lateral("hit")
+            rows = await self.session.execute(
+                select(wanted.c.key, hit.c.id, hit.c.score).select_from(wanted.join(hit, true()))
             )
-            .order_by(desc(is_canonical_entity()), desc(rank), desc(score))
-            .limit(limit)
-            .lateral("hit")
-        )
-        rows = await self.session.execute(
-            select(wanted.c.key, hit.c.id, hit.c.score).select_from(wanted.join(hit, true()))
-        )
-        return [(key, eid, value) for key, eid, value in rows.all()]
+            out += [(key, eid, value) for key, eid, value in rows.all()]
+        return out
 
     async def owned_selectors(self, entity_ids: list[str]) -> list[OwnedSelector]:
         """Every selector linked by `has_selector` out of `entity_ids`."""
@@ -1593,11 +1615,11 @@ class PostgresEntityRepository(EntityRepository):
         return entity
 
     async def retype_entity(self, entity_id: str, entity_type: EntityType) -> dict[str, int] | None:
-        """Change an auto-created entity's type (person / organization / location). None if it's missing.
+        """Change an auto-created entity's type, for good (`is_type_set`). None if it's missing.
 
         Its name mentions take the new type, its name keys are rebuilt, its detail row is swapped for
-        the new type's, and edges the new type can't have (a person's
-        `member_of` on an organization) are deleted.
+        the new type's, and edges and suggested edges the new type can't have (a person's
+        `member_of` on an organization) are deleted, as are pending merges with entities of another type.
 
         Raises:
             ValueError: if the entity isn't auto-created or the type is a selector.
@@ -1623,6 +1645,7 @@ class PostgresEntityRepository(EntityRepository):
             await self.session.flush()
             await self.session.execute(delete(PersonTable).where(PersonTable.id == entity_id))
         row.entity_type = entity_type
+        row.is_type_set = True
         if entity_type == EntityType.ORGANIZATION:
             self.session.add(OrganizationTable(entity_id=entity_id))
         elif entity_type == EntityType.PERSON:
@@ -1646,28 +1669,50 @@ class PostgresEntityRepository(EntityRepository):
             .values(entity_type=entity_type)
         )
 
-        other = EntityTable.__table__.alias("other")
-        edges = await self.session.execute(
-            select(
-                EntityRelationshipTable.id,
-                EntityRelationshipTable.relationship_type,
-                EntityRelationshipTable.src_entity_id,
-                other.c.entity_type,
-            )
-            .join(
-                other,
-                other.c.id
-                == case(
-                    (EntityRelationshipTable.src_entity_id == entity_id, EntityRelationshipTable.dst_entity_id),
-                    else_=EntityRelationshipTable.src_entity_id,
+        edges_removed = await self._delete_invalid_edges(entity_id, entity_type, EntityRelationshipTable)
+        await self._delete_invalid_edges(
+            entity_id,
+            entity_type,
+            EntityRelationshipCandidateTable,
+            EntityRelationshipCandidateTable.status == RelationshipCandidateStatus.PENDING,
+        )
+        other = aliased(EntityTable)
+        await self.session.execute(
+            delete(EntityMatchTable).where(
+                EntityMatchTable.status == EntityMatchStatus.PENDING,
+                or_(
+                    and_(
+                        EntityMatchTable.provisional_entity_id == entity_id,
+                        exists().where(other.id == EntityMatchTable.entity_id, other.entity_type != entity_type),
+                    ),
+                    and_(
+                        EntityMatchTable.entity_id == entity_id,
+                        exists().where(
+                            other.id == EntityMatchTable.provisional_entity_id, other.entity_type != entity_type
+                        ),
+                    ),
                 ),
             )
-            .where(
-                or_(
-                    EntityRelationshipTable.src_entity_id == entity_id,
-                    EntityRelationshipTable.dst_entity_id == entity_id,
-                )
+        )
+        await self.session.commit()
+        return {"mentions": affected_rows(mentions), "edges_removed": edges_removed}
+
+    async def _delete_invalid_edges(
+        self,
+        entity_id: str,
+        entity_type: EntityType,
+        table: type[EntityRelationshipTable] | type[EntityRelationshipCandidateTable],
+        *where: ColumnElement[bool],
+    ) -> int:
+        """Delete the entity's edges (or suggested edges) that one of `entity_type` can't have; no commit."""
+        other = aliased(EntityTable)
+        edges = await self.session.execute(
+            select(table.id, table.relationship_type, table.src_entity_id, other.entity_type)
+            .join(
+                other,
+                other.id == case((table.src_entity_id == entity_id, table.dst_entity_id), else_=table.src_entity_id),
             )
+            .where(or_(table.src_entity_id == entity_id, table.dst_entity_id == entity_id), *where)
         )
         invalid = []
         for edge_id, relationship_type, src_id, other_type in edges:
@@ -1677,9 +1722,8 @@ class PostgresEntityRepository(EntityRepository):
             except ValueError:
                 invalid.append(edge_id)
         if invalid:
-            await self.session.execute(delete(EntityRelationshipTable).where(EntityRelationshipTable.id.in_(invalid)))
-        await self.session.commit()
-        return {"mentions": affected_rows(mentions), "edges_removed": len(invalid)}
+            await self.session.execute(delete(table).where(table.id.in_(invalid)))
+        return len(invalid)
 
     async def merge_entities(
         self, *, canonical_id: str, provisional_id: str, choices: dict[str, object] | None = None
@@ -2239,11 +2283,12 @@ class PostgresEntityRepository(EntityRepository):
             entity_id,
             RelatedEntitySearchParameters(sort=RelatedEntitySort.WEIGHT, limit=8, page=1),
         )
-        selectors_preview = await self.list_related(
+        selectors_preview = await self._related(
             entity_id,
             RelatedEntitySearchParameters(
                 entity_type=EntityType.SELECTOR, sort=RelatedEntitySort.NAME, limit=12, page=1
             ),
+            with_selector_counts=False,  # counted in full just below
         )
         selectors = [n.entity for n in selectors_preview.data]
         selector_mentions = await self._selector_mention_counts(selectors)
@@ -2286,7 +2331,9 @@ class PostgresEntityRepository(EntityRepository):
             selector_mentions=await self._selector_mention_counts(selectors),
         )
 
-    async def _selector_mention_counts(self, selectors: list[EntitySummary]) -> list[SelectorMention]:
+    async def _selector_mention_counts(
+        self, selectors: list[EntitySummary], *, with_sources: bool = True
+    ) -> list[SelectorMention]:
         """For each linked selector, count mentions sharing its normalized value (any dataset, resolved or not)."""
         if not selectors:
             return []
@@ -2335,7 +2382,7 @@ class PostgresEntityRepository(EntityRepository):
                 }
                 for r in count_rows
             }
-            for source in await self._selector_sources(values):
+            for source in await self._selector_sources(values) if with_sources else []:
                 by_value[source.pop("value")]["sources"].append(SelectorSource.model_validate(source))
         return [
             SelectorMention(
@@ -2402,6 +2449,12 @@ class PostgresEntityRepository(EntityRepository):
 
     async def list_related(
         self, entity_id: str, params: RelatedEntitySearchParameters
+    ) -> PaginatedRelatedEntitiesResponse:
+        """Paginated neighbours of an entity, each with its connecting edge (see `_related`)."""
+        return await self._related(entity_id, params)
+
+    async def _related(
+        self, entity_id: str, params: RelatedEntitySearchParameters, *, with_selector_counts: bool = True
     ) -> PaginatedRelatedEntitiesResponse:
         """Paginated neighbours of an entity, each with its connecting edge.
 
@@ -2480,8 +2533,9 @@ class PostgresEntityRepository(EntityRepository):
         ]
 
         selector_neighbours = [n.entity for n in neighbours if n.entity.entity_type == EntityType.SELECTOR]
-        if selector_neighbours:
-            detail = {c.entity_id: c for c in await self._selector_mention_counts(selector_neighbours)}
+        if selector_neighbours and with_selector_counts:
+            counts = await self._selector_mention_counts(selector_neighbours, with_sources=False)
+            detail = {c.entity_id: c for c in counts}
             for n in neighbours:
                 match = detail.get(n.entity.id)
                 if match is not None:

@@ -79,6 +79,44 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         await self.session.commit()
         return len(matches)
 
+    async def create_name_group_matches(self, matches: list[EntityMatchCreate], *, confirmed: bool = False) -> None:
+        """`create_name_group_match` for many rows in one statement per thousand; no commit.
+
+        Each `(normalized_value, entity_id)` may appear once: one statement can't upsert a row twice.
+        """
+        for batch in row_batches(EntityMatchTable, [self._name_group_values(m, confirmed=confirmed) for m in matches]):
+            stmt = pg_insert(EntityMatchTable).values(batch)
+            refresh = ["similarity_score", "match_method", "explanation"]
+            if confirmed:
+                refresh += ["status", "reviewed_at", "decision_source"]
+            await self.session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["dataset_id", "normalized_value", "entity_id"],
+                    index_where=EntityMatchTable.mention_id.is_(None) & EntityMatchTable.normalized_value.is_not(None),
+                    set_={column: stmt.excluded[column] for column in refresh},
+                    where=EntityMatchTable.reviewed_by.is_(None) & self._name_group_keep(confirmed=confirmed),
+                )
+            )
+
+    @staticmethod
+    def _name_group_values(match: EntityMatchCreate, *, confirmed: bool) -> dict:
+        """A group-level row's columns; a `confirmed` row is stamped as the system's auto-resolve."""
+        values = match.model_dump(by_alias=False, mode="json")
+        if confirmed:
+            values |= {
+                "status": EntityMatchStatus.CONFIRMED.value,
+                "reviewed_at": datetime.now(UTC),
+                "decision_source": DecisionSource.SYSTEM_AUTO.value,
+            }
+        return values
+
+    @staticmethod
+    def _name_group_keep(*, confirmed: bool):  # noqa: ANN205
+        """Rows a re-run may overwrite: a confirm overrides anything but a rejection; a proposal only a proposal."""
+        if confirmed:
+            return EntityMatchTable.status != EntityMatchStatus.REJECTED.value
+        return EntityMatchTable.status == EntityMatchStatus.PENDING.value
+
     async def create_name_group_match(
         self, match: EntityMatchCreate, *, confirmed: bool = False, commit: bool = True
     ) -> None:

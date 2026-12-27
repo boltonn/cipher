@@ -86,6 +86,7 @@ async def events(request: EventRequest, runner: PromptRunnerDep) -> EventExtract
             request.text,
             reference_date=request.reference_date,
             author=request.author,
+            recipient=request.recipient,
             prompt=request.prompt,
             model=request.model,
         )
@@ -104,6 +105,7 @@ async def extract(request: ExtractRequest, runner: PromptRunnerDep) -> CombinedE
             relation_labels=request.relation_labels,
             reference_date=request.reference_date,
             author=request.author,
+            recipient=request.recipient,
             model=request.model,
         )
     except PromptError as exc:

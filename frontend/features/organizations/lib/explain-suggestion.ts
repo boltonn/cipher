@@ -28,10 +28,14 @@ export function explainSuggestion(s: OrganizationSuggestion): string {
     const others = e.otherOrganizations.length
       ? ` (${e.otherOrganizations.map((o) => `${o.name} ${o.signatures}`).join(", ")} otherwise)`
       : "";
+    const received = e.emailsReceived ?? 0;
+    const uses = e.emailsSent
+      ? `sends from @${e.domain} (${plural(e.emailsSent, "email")}${received ? `, ${received.toLocaleString()} received` : ""})`
+      : `receives mail at @${e.domain} (${plural(received, "email")})`;
     return (
-      `${who} sends from @${e.domain} (${plural(e.emailsSent, "email")}), and ` +
-      `${e.organizationSignatures} of ${plural(e.domainSignatures, "signature")} from @${e.domain} ` +
-      `name ${e.organization}${others}. Their own signature was never read.`
+      `${who} ${uses}, and ` +
+      `${e.organizationSignatures} of ${plural(e.domainSignatures, "email signature")} from @${e.domain} ` +
+      `name ${e.organization}${others}. Their own email signature was never read.`
     );
   }
   return `${s.role ? `${s.role} — ` : ""}read from ${who}'s ${METHOD_LABEL[s.method]}.`;

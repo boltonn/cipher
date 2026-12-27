@@ -45,6 +45,7 @@ from cipher.orchestration.extract_events import (
     _author,
     _author_label,
     _load_event_dedup_keys,
+    _recipient,
     _reference_date,
     persist_llm_events,
     tag_event_files,
@@ -216,6 +217,7 @@ async def extract_llm_workflow(
                                 tasks=tasks,
                                 reference_date=_reference_date(extracted),
                                 author=_author_label(_author(extracted)),
+                                recipient=_author_label(_recipient(extracted)),
                             )
                             return item, extracted, content, res, None
                         except LlmUnreachableError:
@@ -270,6 +272,7 @@ async def extract_llm_workflow(
                                 seen=seen,
                                 event_repo=event_repo,
                                 author=_author(extracted),
+                                recipient=_recipient(extracted),
                             )
                             await persist_memberships(
                                 session,

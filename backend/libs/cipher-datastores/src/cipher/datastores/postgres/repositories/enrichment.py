@@ -354,9 +354,9 @@ class PostgresEnrichmentRepository:
             select(is_calendar, EnrichmentTable.status, scored, reason, func.count())
             .join(FileTable, EnrichmentTable.enrichable_id == FileTable.id)
             .where(
+                EnrichmentTable.dataset_id == dataset_id,
                 EnrichmentTable.enrichable_type == EnrichableType.FILE,
                 EnrichmentTable.enrichment_type == enrichment_type,
-                FileTable.dataset_id == dataset_id,
             )
             .group_by(is_calendar, EnrichmentTable.status, scored, reason)
         )
@@ -370,12 +370,7 @@ class PostgresEnrichmentRepository:
                 func.coalesce(EnrichmentTable.error_message, "no reason recorded"),
                 func.count(),
             )
-            .join(FileTable, EnrichmentTable.enrichable_id == FileTable.id)
-            .where(
-                EnrichmentTable.enrichable_type == EnrichableType.FILE,
-                EnrichmentTable.status == ProcessingStatus.SKIPPED,
-                FileTable.dataset_id == dataset_id,
-            )
+            .where(EnrichmentTable.dataset_id == dataset_id, EnrichmentTable.status == ProcessingStatus.SKIPPED)
             .group_by(EnrichmentTable.enrichment_type, EnrichmentTable.error_message)
         )
         reasons: dict[EnrichmentType, dict[str, int]] = defaultdict(dict)
@@ -393,7 +388,7 @@ class PostgresEnrichmentRepository:
         statement = select(
             EnrichmentTable.enrichment_type,
             EnrichmentTable.status,
-            func.count(EnrichmentTable.id),
+            func.count(),  # not count(id): counting rows lets the dataset index answer alone
         ).group_by(EnrichmentTable.enrichment_type, EnrichmentTable.status)
 
         if enrichable_type:
@@ -402,12 +397,8 @@ class PostgresEnrichmentRepository:
         if enrichment_type:
             statement = statement.where(EnrichmentTable.enrichment_type == enrichment_type)
 
-        if dataset_id:
-            statement = statement.join(
-                FileTable,
-                (EnrichmentTable.enrichable_id == FileTable.id)
-                & (EnrichmentTable.enrichable_type == EnrichableType.FILE),
-            ).where(FileTable.dataset_id == dataset_id)
+        if dataset_id:  # set on file rows only
+            statement = statement.where(EnrichmentTable.dataset_id == dataset_id)
 
         result = await self.session.execute(statement)
 

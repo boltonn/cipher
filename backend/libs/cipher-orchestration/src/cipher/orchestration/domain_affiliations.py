@@ -3,9 +3,10 @@
 A company domain is evidence of employment, but only once the dataset itself says
 which organization the domain belongs to. That comes from signatures: when the
 people who sign from a domain overwhelmingly name one organization, the domain
-*is* that organization's. Every other resolved sender from the domain -- someone
-whose own signature was never read (short replies, mobile mail) -- is then
-suggested as `employed_by` that organization.
+*is* that organization's. Every other resolved person emailing from or at the
+domain -- a sender whose own signature was never read (short replies, mobile mail),
+or someone who only ever receives mail there -- is then suggested as `employed_by`
+that organization.
 
 The rule, kept deliberately small so a reviewer can follow it:
 
@@ -13,13 +14,13 @@ The rule, kept deliberately small so a reviewer can follow it:
    signature names, grouped by the sender address's domain. A domain maps when one
    organization has at least `min_signatures` of its signatures and at least
    `min_share` of all of them. Freemail domains never map.
-2. **Suggest** each header sender from a mapped domain -- the person their header name
-   resolved to, or who owns the sending address -- with no employment edge or suggestion
-   for that organization yet. Senders not resolved to a person yet are counted and
-   skipped; they are picked up on the next `resolve-entities` after review.
+2. **Suggest** each header participant (from, to, cc, bcc) at a mapped domain -- the
+   person their header name resolved to, or who owns the address -- with no employment
+   edge or suggestion for that organization yet. Addresses not resolved to a person yet
+   are counted and skipped; they are picked up on the next `resolve-entities` after review.
 
 Each suggestion stores an `explanation` with the numbers behind it (domain, the
-sender's addresses and email count, signatures for the organization vs. other
+person's addresses and emails sent / received there, signatures for the organization vs. other
 organizations, and a few colleagues who sign that way), which the organization page
 renders as a sentence. Re-runnable: the candidate triple constraint drops repeats,
 including suggestions a reviewer already rejected.
@@ -66,19 +67,31 @@ _SIGNATURES_BY_DOMAIN = text(
     GROUP BY 1, 2, 3
     """
 )
-# header senders -> address, emails sent; the person is the resolved header name, or whoever owns the
-# sending address (`has_selector`). `person_id` is NULL while neither is resolved yet.
-_SENDERS = text(
-    """
-    SELECT coalesce(p.id, owner.src_entity_id) AS person_id, lower(f.metadata->'sent_from'->>'value') AS address,
-           count(DISTINCT f.id) AS emails
-    FROM file f
-    LEFT JOIN mention n ON n.file_id = f.id AND n.field_path = 'header.from' AND n.selector_type IS NULL
-    LEFT JOIN entity p ON p.id = n.entity_id AND p.entity_type = 'PERSON'
-    LEFT JOIN mention addr ON addr.file_id = f.id AND addr.field_path = 'header.from' AND addr.selector_type = 'EMAIL'
-    LEFT JOIN entity_relationship owner ON owner.dst_entity_id = addr.entity_id AND owner.relationship_type = 'HAS_SELECTOR'
+# header participants (from/to/cc/bcc) at a mapped domain -> address, emails sent and received; the person
+# is the resolved header name beside the address, or whoever owns the address (`has_selector`), aggregated
+# per address before the owner lookup. `person_id` is NULL while neither is resolved yet.
+_PARTICIPANTS = text(
+    r"""
+    WITH by_name AS (
+        SELECT p.id AS named_id, addr.entity_id AS address_id, addr.normalized_value AS address,
+               count(DISTINCT addr.file_id) FILTER (WHERE addr.field_path = 'header.from') AS emails_sent,
+               count(DISTINCT addr.file_id) FILTER (WHERE addr.field_path <> 'header.from') AS emails_received
+        FROM mention addr
+        JOIN file f ON f.id = addr.file_id AND f.dataset_id = :dataset_id
+        LEFT JOIN mention n ON n.file_id = addr.file_id AND n.field_path = addr.field_path AND n.selector_type IS NULL
+        LEFT JOIN entity p ON p.id = n.entity_id AND p.entity_type = 'PERSON'
+        WHERE addr.selector_type = 'EMAIL'
+          AND (addr.field_path = 'header.from' OR addr.field_path ~ '^header\.(to|cc|bcc)\[\d+\]$')
+          AND split_part(addr.normalized_value, '@', 2) = ANY(:domains)
+        GROUP BY 1, 2, 3
+    )
+    SELECT coalesce(b.named_id, oe.id) AS person_id, b.address,
+           sum(b.emails_sent)::int AS emails_sent, sum(b.emails_received)::int AS emails_received
+    FROM by_name b
+    LEFT JOIN entity_relationship owner ON b.named_id IS NULL AND owner.dst_entity_id = b.address_id
+         AND owner.relationship_type = 'HAS_SELECTOR'
     LEFT JOIN entity oe ON oe.id = owner.src_entity_id AND oe.entity_type = 'PERSON'
-    WHERE f.dataset_id = :dataset_id AND f.metadata->'sent_from'->>'value' IS NOT NULL AND (owner.src_entity_id IS NULL OR oe.id IS NOT NULL)
+    WHERE owner.src_entity_id IS NULL OR oe.id IS NOT NULL
     GROUP BY 1, 2
     """
 )
@@ -128,7 +141,10 @@ async def propose_domain_affiliations(
     min_signatures: int = DEFAULT_MIN_SIGNATURES,
     min_share: float = DEFAULT_MIN_SHARE,
 ) -> int:
-    """Suggest `employed_by` for senders whose company domain signatures map to one organization. Returns rows offered."""
+    """Suggest `employed_by` for people emailing from or at a domain that signatures map to one organization.
+
+    Returns rows offered.
+    """
     params = {
         "dataset_id": dataset_id,
         "extractor": EXTRACTOR,
@@ -141,24 +157,24 @@ async def propose_domain_affiliations(
         return 0
     tied = {(r[0], r[1]) for r in (await session.execute(_ALREADY_TIED, {"dataset_id": dataset_id})).all()}
 
-    senders: dict[tuple[str, str], dict] = {}
+    participants: dict[tuple[str, str], dict] = {}
     unresolved: set[str] = set()
-    for person_id, address, emails in (await session.execute(_SENDERS, {"dataset_id": dataset_id})).all():
-        domain = (address or "").rpartition("@")[2]
-        mapping = domains.get(domain)
-        if mapping is None:
-            continue
+    rows = await session.execute(_PARTICIPANTS, {"dataset_id": dataset_id, "domains": list(domains)})
+    for person_id, address, emails_sent, emails_received in rows.all():
+        domain = address.rpartition("@")[2]
+        mapping = domains[domain]
         if person_id is None:
             unresolved.add(address)
             continue
         if person_id in mapping["signer_ids"] or (person_id, mapping["organization_id"]) in tied:
             continue
-        entry = senders.setdefault((person_id, domain), {"addresses": [], "emails": 0})
-        entry["addresses"].append(address)
-        entry["emails"] += emails
+        entry = participants.setdefault((person_id, domain), {"addresses": set(), "sent": 0, "received": 0})
+        entry["addresses"].add(address)
+        entry["sent"] += emails_sent
+        entry["received"] += emails_received
 
     values = []
-    for (person_id, domain), entry in senders.items():
+    for (person_id, domain), entry in participants.items():
         mapping = domains[domain]
         share = mapping["signatures"] / mapping["total"]
         values.append(
@@ -173,7 +189,8 @@ async def propose_domain_affiliations(
                 "explanation": {
                     "domain": domain,
                     "addresses": sorted(entry["addresses"]),
-                    "emails_sent": entry["emails"],
+                    "emails_sent": entry["sent"],
+                    "emails_received": entry["received"],
                     "organization": mapping["organization"],
                     "organization_signatures": mapping["signatures"],
                     "domain_signatures": mapping["total"],
@@ -191,7 +208,7 @@ async def propose_domain_affiliations(
             )
         await session.commit()
     logger.info(
-        f"Email-domain suggestions: {len(domains)} domains mapped, {len(values)} senders offered, "
-        f"{len(unresolved)} senders skipped until their name or address resolves to a person"
+        f"Email-domain suggestions: {len(domains)} domains mapped, {len(values)} people offered, "
+        f"{len(unresolved)} addresses skipped until their name or address resolves to a person"
     )
     return len(values)

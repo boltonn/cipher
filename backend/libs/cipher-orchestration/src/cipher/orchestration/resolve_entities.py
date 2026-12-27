@@ -42,6 +42,7 @@ from cipher.datastores.postgres.repositories.entity_evidence import refresh_enti
 from cipher.datastores.postgres.repositories.mention import in_dataset
 from cipher.datastores.postgres.repositories.name_group import refresh_name_groups
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
+from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
 from cipher.datastores.postgres.tables.entity_evidence import EntityEvidenceTable
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
@@ -544,8 +545,6 @@ async def _face_similarity(session: AsyncSession, entity_id: str, candidate_ids:
 
 
 # Built once: an alias makes a proxy for every `mention` column, ~1/4 of resolution's Python time when per unit.
-_M1 = MentionTable.__table__.alias("m1")
-_M2 = MentionTable.__table__.alias("m2")
 _NAME_MENTION = MentionTable.__table__.alias("nm")
 _ATTRIBUTE_MENTION = MentionTable.__table__.alias("am")
 _DST_MENTION = MentionTable.__table__.alias("dm")
@@ -560,32 +559,36 @@ async def _groups_neighbours(session: AsyncSession, mention_ids: dict[str, list[
     """Per name group: the 50 resolved name entities most often co-mentioned in its files (one query for all).
 
     Samples each group's first `_NEIGHBOUR_SAMPLE` mentions: joining every file of a
-    3,000-mention name took ~400 ms a group. Ties break by id, so the pick never depends on the plan.
+    3,000-mention name took ~400 ms a group. Counted and cut in SQL (a chunk's pairs run to hundreds of
+    thousands, which held the one Python process up); ties break by id, so the pick never depends on the plan.
     """
     owner = {mid: key for key, ids in mention_ids.items() for mid in ids[:_NEIGHBOUR_SAMPLE]}
     if not owner:
         return {}
     rows = await session.execute(
-        select(_M1.c.id, _M2.c.entity_id)
-        .select_from(
-            _M1.join(
-                _M2, (_M2.c.mentioned_id == _M1.c.mentioned_id) & _M2.c.file_id.is_not_distinct_from(_M1.c.file_id)
-            )
-        )
-        .where(
-            _M1.c.id == any_(cast(list(owner), ARRAY(String))),
-            _M2.c.entity_id.is_not(None),
-            _M2.c.entity_attribute == "name",
-        )
-        .distinct()
+        text(_NEIGHBOURS_SQL), {"ids": list(owner), "keys": list(owner.values()), "most": _NEIGHBOUR_LIMIT}
     )
-    found: dict[str, Counter] = defaultdict(Counter)
-    for mention_id, entity_id in rows.all():
-        found[owner[mention_id]][entity_id] += 1
-    return {
-        key: frozenset(sorted(counts, key=lambda eid: (-counts[eid], eid))[:_NEIGHBOUR_LIMIT])
-        for key, counts in found.items()
-    }
+    found: dict[str, set[str]] = defaultdict(set)
+    for key, entity_id in rows.tuples():
+        found[key].add(entity_id)
+    return {key: frozenset(ids) for key, ids in found.items()}
+
+
+_NEIGHBOURS_SQL = """
+WITH owner AS (SELECT * FROM unnest(CAST(:ids AS text[]), CAST(:keys AS text[])) AS o(id, key)),
+pairs AS (
+    SELECT DISTINCT owner.key, m1.id, m2.entity_id
+    FROM owner JOIN mention m1 ON m1.id = owner.id
+    JOIN mention m2 ON m2.mentioned_id = m1.mentioned_id AND m2.file_id IS NOT DISTINCT FROM m1.file_id
+    WHERE m2.entity_id IS NOT NULL AND m2.entity_attribute = 'name'
+),
+ranked AS (
+    SELECT key, entity_id,
+           row_number() OVER (PARTITION BY key ORDER BY count(*) DESC, entity_id COLLATE "C") AS rank
+    FROM pairs GROUP BY key, entity_id
+)
+SELECT key, entity_id FROM ranked WHERE rank <= :most
+"""
 
 
 _RECORD_ATTRIBUTES = ("date_of_birth", "nationality", "place_of_birth")
@@ -828,13 +831,14 @@ async def _emit_decisions(
     out: Counter = Counter()
     keep: dict[str, set[str]] = {}
     to_create: list[str] = []
+    attaches: list[tuple[str, str]] = []
+    confirmed: list[EntityMatchCreate] = []
+    proposals: list[EntityMatchCreate] = []
     for key, d in decisions.items():
         group = units[key]
         runner_up = d.live[1].score if len(d.live) > 1 else None
         if d.plan == "auto" and d.top is not None:
-            out["mentions_attached"] += await mention_repo.attach_many(
-                group["mention_ids"], d.top.entity_id, commit=False
-            )
+            attaches += [(mention_id, d.top.entity_id) for mention_id in group["mention_ids"]]
             match = _group_match(
                 group, d.top, dataset_id=dataset_id, considered=len(d.live), runner_up=runner_up, config=config
             )
@@ -842,18 +846,17 @@ async def _emit_decisions(
                 explanation = match.explanation.model_copy(update={"band": ResolutionBand.AUTO, "auto_rule": d.rule})
                 match = match.model_copy(update={"explanation": explanation})
                 out["names_attached_by_rule"] += 1
-            await ematch_repo.create_name_group_match(match, confirmed=True, commit=False)
+            confirmed.append(match)
             kept = {d.top.entity_id}
             out["names_auto_resolved"] += 1
         elif d.plan == "review":
             proposed = [s for s in d.live if s.band is ResolutionBand.REVIEW][:_REVIEW_ROWS_PER_GROUP]
-            for sc in proposed:
-                await ematch_repo.create_name_group_match(
-                    _group_match(
-                        group, sc, dataset_id=dataset_id, considered=len(d.live), runner_up=runner_up, config=config
-                    ),
-                    commit=False,
+            proposals += [
+                _group_match(
+                    group, sc, dataset_id=dataset_id, considered=len(d.live), runner_up=runner_up, config=config
                 )
+                for sc in proposed
+            ]
             kept = {s.entity_id for s in proposed}
             out["names_in_review"] += 1
         elif d.plan == "provisional":
@@ -864,6 +867,9 @@ async def _emit_decisions(
             out["names_left_for_review"] += 1
         if d.scored:
             keep[key] = kept
+    out["mentions_attached"] += await mention_repo.attach_pairs(attaches)
+    await ematch_repo.create_name_group_matches(confirmed, confirmed=True)
+    await ematch_repo.create_name_group_matches(proposals)
     await ematch_repo.prune_name_groups_pending(dataset_id=dataset_id, keep=keep)
     await session.commit()
 
@@ -1010,7 +1016,8 @@ WITH decided AS (
 UPDATE mention m
 SET entity_id = d.entity_id
 FROM decided d
-WHERE m.dataset_ids @> ARRAY[CAST(:ds AS text)] AND m.entity_id IS NULL AND m.entity_attribute = 'name'
+-- `= ANY`, not `@>`: per decided name, `@>` ANDs in the GIN index of every unresolved mention of the dataset
+WHERE CAST(:ds AS text) = ANY(m.dataset_ids) AND m.entity_id IS NULL AND m.entity_attribute = 'name'
   AND m.normalized_value = d.normalized_value
   AND (m.entity_type IS NULL OR m.entity_type = d.entity_type)
   AND NOT (m.normalized_value = ANY(:shared))
@@ -1121,27 +1128,33 @@ def _person_spellings(tags: list[_NameTags]) -> list[str]:
     return [t.spellings[0] for t in tags if t.person and t.person >= 2 * t.organization]
 
 
+_SURE_PERSON_RATIO = 20
+"""Person tags per organization tag (at least this many in all) that outweigh a legal form in the name."""
+
+
 def _decide_name_type(
     key: str,
     *,
     person: int,
     organization: int,
-    verified: EntityType | None,
+    settled: EntityType | None,
     given_names: frozenset[str],
     spellings: list[str] | None = None,
 ) -> EntityType | None:
     """One type for every mention of a name, whatever order they arrive in (None: leave it to an analyst).
 
-    A verified entity's type wins; then a legal form in any spelling (`Acme, Inc` -- the key drops
-    it) says organization, and a known given name beside another word (`Yoshua Bengio`, `Kevin Oduya`)
+    A type an analyst settled wins; then a legal form in any spelling (`Acme, Inc` -- the key drops
+    it) says organization, unless NER overwhelmingly tagged the name a person (one stray `Greg Wexley Inc`,
+    or `Greg Wexley/Corp/Acme` in an old mail system's addresses); a known given name beside another word (`Yoshua Bengio`, `Kevin Oduya`)
     says person when NER tagged it a person at least once (`Rowan University` never is); otherwise
     NER's tags over all the name's mentions decide when one type has at least twice the other.
     """
-    if verified is not None:
-        return verified
+    if settled is not None:
+        return settled
     if not person and not organization:
         return None
-    if any(has_legal_form(name) for name in [key, *(spellings or [])]):
+    is_surely_person = person >= _SURE_PERSON_RATIO * max(organization, 1)
+    if not is_surely_person and any(has_legal_form(name) for name in [key, *(spellings or [])]):
         return EntityType.ORGANIZATION
     words = key.split()
     if person and 2 <= len(words) <= 4 and {_word(words[0]), _word(words[-1])} & given_names:
@@ -1157,24 +1170,24 @@ async def _name_types(
     session: AsyncSession, dataset_id: str, tags: list[_NameTags], given_names: frozenset[str]
 ) -> tuple[dict[str, EntityType], frozenset[str]]:
     """`(name key -> decided type, keys whose NER tags are split too evenly to decide)` over all of a dataset's names."""
-    verified: dict[str, set[EntityType]] = defaultdict(set)
+    settled: dict[str, set[EntityType]] = defaultdict(set)
     for key, entity_type in await session.execute(
         select(EntityTable.display_name_normalized, EntityTable.entity_type).where(
             EntityTable.dataset_ids.contains([dataset_id]),
-            EntityTable.is_verified.is_(True),
+            EntityTable.is_verified | EntityTable.is_type_set,
             EntityTable.entity_type.in_(_NAME_TYPES),
         )
     ):
-        verified[key].add(entity_type)
+        settled[key].add(entity_type)
     decided: dict[str, EntityType] = {}
     split: set[str] = set()
     for key, spellings, person, organization in tags:
-        only = verified.get(key)
+        only = settled.get(key)
         entity_type = _decide_name_type(
             key,
             person=person,
             organization=organization,
-            verified=next(iter(only)) if only and len(only) == 1 else None,
+            settled=next(iter(only)) if only and len(only) == 1 else None,
             given_names=given_names,
             spellings=spellings,
         )
@@ -1188,8 +1201,8 @@ async def _name_types(
 async def _dissolve_wrong_type_entities(session: AsyncSession, dataset_id: str, decided: dict[str, EntityType]) -> int:
     """Delete auto-created entities whose name was decided to be the other type (`Yoshua Bengio` the organization).
 
-    Their mentions go back to unresolved and attach to the right-typed entity in this run. Verified and
-    analyst-named entities are never touched.
+    Their mentions go back to unresolved and attach to the right-typed entity in this run. Verified,
+    analyst-named and analyst-typed entities are never touched.
     """
     rows = await session.execute(
         select(EntityTable.id, EntityTable.display_name_normalized, EntityTable.entity_type).where(
@@ -1198,6 +1211,7 @@ async def _dissolve_wrong_type_entities(session: AsyncSession, dataset_id: str, 
             EntityTable.is_provisional.is_(True),
             EntityTable.is_verified.is_(False),
             EntityTable.is_display_name_set.is_(False),
+            EntityTable.is_type_set.is_(False),
         )
     )
     return await _delete_entities(
@@ -1279,6 +1293,7 @@ async def _settle_same_names(
     out: Counter = Counter()
     mention_repo = PostgresMentionRepository(session=session)
     ematch_repo = PostgresEntityMatchRepository(session=session)
+    attaches: list[tuple[str, str]] = []  # written together every 200 units: one statement fires the triggers once
     total = len(entity_units)
     for done, (key, rows) in enumerate(entity_units.items(), start=1):
         keeper = _keeper(rows)
@@ -1311,11 +1326,13 @@ async def _settle_same_names(
         # names attach to the auto-created entity of their own type; untyped ones only when one type is in play
         target = heads.get(group["entity_type"]) if group and group["entity_type"] else (keeper if not apart else None)
         if group and target is not None and not target.is_canonical:
-            out["mentions_attached"] += await mention_repo.attach_many(group["mention_ids"], target.id)
+            attaches += [(mention_id, target.id) for mention_id in group["mention_ids"]]
             out["names_attached"] += 1
             del groups_by_key[key]
         entity_units[key] = [keeper, *apart]
         if done % 200 == 0 or done == total:
+            out["mentions_attached"] += await mention_repo.attach_pairs(attaches)
+            attaches = []
             await session.commit()
             await report("same_names", done, total)
     return out
@@ -1668,6 +1685,40 @@ async def _score_entities(session: AsyncSession, rows: list[_EntityRow], *, run:
     await ematch_repo.prune_merges_pending(dataset_id=dataset_id, keep=keep)
     await session.commit()
     return out
+
+
+async def suggest_merges_for_entity(session: AsyncSession, entity_id: str) -> int:
+    """Score one auto-created person / organization now, as a run would, and file its merge suggestions.
+
+    For an entity an analyst just changed (its type), so its duplicates show without waiting for the next
+    run. Nothing is merged. Returns the suggestions filed.
+    """
+    entity = await session.get(EntityTable, entity_id)
+    if entity is None or not entity.is_provisional or not entity.display_name or entity.entity_type not in _NAME_TYPES:
+        return 0
+    key = entity.display_name_normalized
+    scope = current_scope()
+    dataset_ids = [d for d in entity.dataset_ids if scope is None or d in scope.writable]
+    _, mentions = (await _entity_weights(session, [entity_id])).get(entity_id, (False, 0))
+    row = _EntityRow(entity_id, entity.entity_type, entity.display_name, key, False, mentions, entity.date_created)
+    proposed = 0
+    for dataset_id in dataset_ids:
+        same_name = await session.scalar(
+            select(func.count()).where(
+                EntityTable.display_name_normalized == key,
+                EntityTable.dataset_ids.contains([dataset_id]),
+                EntityTable.entity_type.in_(_NAME_TYPES),
+            )
+        )
+        run = _EntityRun(
+            config=DEFAULT_RESOLUTION_CONFIG,
+            dataset_id=dataset_id,
+            name_df={key: same_name or 0},
+            surname_words=_name_words(await _person_names(session, dataset_id)).surnames,
+            sure_merges=None,
+        )
+        proposed += (await _score_entities(session, [row], run=run))["merges_proposed"]
+    return proposed
 
 
 async def _score_entity_chunk(session: AsyncSession, rows: list[_EntityRow], *, run: _EntityRun) -> Counter:

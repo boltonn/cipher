@@ -3,6 +3,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from typing import Any, cast
 
+import asyncpg
 from sqlalchemy import ColumnElement, CursorResult, Result, String, any_, literal
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -169,6 +170,47 @@ def row_batches(table: type[Base], rows: list[dict[str, Any]]) -> Iterator[list[
     size = 32_767 // len(table.__table__.columns)
     for start in range(0, len(rows), size):
         yield rows[start : start + size]
+
+
+async def copy_insert(session: AsyncSession, table: type[Base], rows: list[dict[str, Any]]) -> int:
+    """Insert `rows` into `table` with one COPY and one INSERT, in the session's transaction; returns rows written.
+
+    A multi-row INSERT takes at most 32767 parameters (about 1,000 rows of a wide table), so a big batch is many
+    statements, each firing the table's statement triggers and SQLAlchemy's per-row statement building. Here the
+    rows are copied into a temporary table and moved over in one statement. Values are encoded as SQLAlchemy would
+    (each column's own bind processor: enum names, JSON text) and columns missing from a row take their Python-side
+    default, so the rows match an ORM `insert()`.
+    """
+    if not rows:
+        return 0
+    connection = await session.connection()
+    dialect = connection.dialect
+    columns = list(table.__table__.columns)
+    encoders = [column.type.dialect_impl(dialect).bind_processor(dialect) for column in columns]
+    records = []
+    for row in rows:
+        record = []
+        for column, encode in zip(columns, encoders, strict=True):
+            if column.key in row:
+                value = row[column.key]
+            elif column.default is not None and column.default.is_callable:
+                value = column.default.arg(None)
+            elif column.default is not None and column.default.is_scalar:
+                value = column.default.arg
+            else:
+                value = None
+            record.append(encode(value) if encode is not None and value is not None else value)
+        records.append(tuple(record))
+    staging = f"cipher_copy_{table.__tablename__}"
+    names = ", ".join(f'"{column.name}"' for column in columns)
+    driver = cast(asyncpg.Connection, (await connection.get_raw_connection()).driver_connection)
+    await driver.execute(
+        f'CREATE TEMP TABLE IF NOT EXISTS "{staging}" (LIKE "{table.__tablename__}") ON COMMIT DELETE ROWS'
+    )
+    await driver.copy_records_to_table(staging, records=records, columns=[column.name for column in columns])
+    await driver.execute(f'INSERT INTO "{table.__tablename__}" ({names}) SELECT {names} FROM "{staging}"')
+    await driver.execute(f'TRUNCATE "{staging}"')
+    return len(records)
 
 
 def affected_rows(result: Result[Any]) -> int:

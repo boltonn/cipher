@@ -35,6 +35,7 @@ from cipher.api.routes.locations import entity_selectors
 from cipher.api.utils import stored_country
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.orchestration.ambiguous_names import take_apart
+from cipher.orchestration.resolve_entities import suggest_merges_for_entity
 from cipher.orchestration.resolve_locations import place_entities
 from cipher.places import Gazetteer
 from cipher.schemas._base.base import camelize_keys
@@ -654,13 +655,15 @@ def _gazetteer():
 
 @router.post("/retype", summary="Change the type of auto-created entities")
 async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreDep) -> dict:
-    """Person / organization / location for auto-created entities (e.g. `Maplecrest Towers` minted as a person).
+    """Person / organization / product / group / location for auto-created entities (e.g. `Maplecrest Towers` minted as a person).
 
-    Their name mentions follow; edges the new type can't have are removed. One that becomes a
+    Their name mentions follow; edges and suggestions the new type can't have are removed, possible
+    duplicates of the new type are suggested, and later resolution runs keep the type. One that becomes a
     location the gazetteer knows (`DELAWARE`) is folded into that shared place entity. Verified
     entities are refused -- edit those by hand.
     """
-    totals = {"retyped": 0, "mentions": 0, "edges_removed": 0, "places_matched": 0}
+    totals = {"retyped": 0, "mentions": 0, "edges_removed": 0, "places_matched": 0, "merges_suggested": 0}
+    entity_ids: list[str] = []
     for entity_id in dict.fromkeys(body.entity_ids):
         entity = await datastore.get_entity(entity_id)
         if entity is None:
@@ -674,13 +677,17 @@ async def retype_entities(body: EntityRetypeRequest, datastore: EntityDatastoreD
         totals["retyped"] += 1
         totals["mentions"] += counts["mentions"]
         totals["edges_removed"] += counts["edges_removed"]
+        totals["merges_suggested"] += await suggest_merges_for_entity(datastore.session, entity_id)
+        final_id = entity_id
         if body.entity_type == EntityType.LOCATION:
             gazetteer = await asyncio.to_thread(_gazetteer)
             if place := gazetteer.resolve(entity.display_name):
                 place_id = (await place_entities(datastore.session, [place], dataset_ids=entity.dataset_ids))[place.id]
                 await datastore.merge_entities(canonical_id=place_id, provisional_id=entity_id)
                 totals["places_matched"] += 1
-    return camelize_keys(totals)
+                final_id = place_id
+        entity_ids.append(final_id)
+    return camelize_keys({**totals, "entity_ids": entity_ids})
 
 
 @router.post("/{entity_id}/ambiguous", summary="Mark an auto-created entity's name ambiguous")

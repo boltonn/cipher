@@ -577,14 +577,27 @@ def _trim_address(text: str, span: Span) -> Span:
     return Span(span.start, end, span.label)
 
 
-def _stands_alone(text: str, start: int, end: int) -> bool:
-    """`text[start:end]` is a name on its own: not part of an email, URL, handle, word or longer capitalised name."""
+# capitalised words that follow a company's name without making a longer name (`Venmo Account`)
+_GENERIC_AFTER_ORG = re.compile(
+    r" (?:Account|Accounts|Privacy|Terms|User|Users|Customer|Customers|Support|Help|Agreement|Policy|Statement"
+    r"|Website|App|Community|Rewards|Member|Members)\b"
+)
+
+
+def _stands_alone(text: str, start: int, end: int, *, before_generic: bool = False) -> bool:
+    """`text[start:end]` is a name on its own: not part of an email, URL, handle, word or longer capitalised name.
+
+    With `before_generic`, a generic capitalised word after it (`Account`, `Privacy Statement`) doesn't make a
+    longer name: a company's name there is still the company.
+    """
     before = text[start - 1] if start else " "
     after = text[end : end + 3]
     if before.isalnum() or before in "@/._-#":
         return False
     if after[:1].isalnum() or after[:1] in "@/_-" or re.match(r"\.\w", after):
         return False
+    if before_generic and _GENERIC_AFTER_ORG.match(text, end):
+        return True
     return not re.match(r" [A-Z][a-z]", after)
 
 
@@ -625,7 +638,8 @@ def consistent_names(
     """`spans` plus `label` spans on free, standalone occurrences of known names of that label.
 
     Known: labelled `label` in this text or listed in `corpus` (labellers tag the same brand in one place and
-    skip it in the next).
+    skip it in the next). An organization's name counts before a generic capitalised word too (`your
+    Venmo Account`); longer known names (products) are labelled first, so `Venmo Debit Card` stays whole.
     """
     names = {text[s.start : s.end] for s in spans if s.label == label and s.end - s.start > 1}
     names |= {n for n in corpus if n in text}
@@ -634,7 +648,7 @@ def consistent_names(
     for name in sorted(names, key=len, reverse=True):
         for match in re.finditer(re.escape(name), text):
             start, end = match.span()
-            if not _stands_alone(text, start, end):
+            if not _stands_alone(text, start, end, before_generic=label == ORG):
                 continue
             if any(a < end and start < b for a, b in taken):
                 continue
@@ -649,12 +663,16 @@ KIND_LABEL = {"organization": ORG, "product": PRODUCT, "person": PERSON, "place"
 def relabel_orgs(text: str, spans: list[Span], *, kinds: dict[str, str]) -> list[Span]:
     """Organization spans relabelled by `kinds` (name -> `classify_orgs.py` kind); `not_a_name` ones dropped.
 
-    An email address is never a name, whatever the verdict.
+    An email address is never a name, whatever the verdict. A product span whose name is judged a company's own
+    name becomes an organization (`your Venmo account`): a company's name is an organization wherever it appears.
     """
     relabelled: list[Span] = []
     for span in spans:
         surface = text[span.start : span.end]
         if kinds and span.label == ORG and "@" in surface:
+            continue
+        if span.label == PRODUCT and kinds.get(surface) == "organization":
+            relabelled.append(Span(span.start, span.end, ORG))
             continue
         kind = kinds.get(surface) if span.label == ORG else None
         if kind is None or kind in KIND_LABEL:
@@ -670,12 +688,28 @@ _NOTES_ROUTE = re.compile(
 _COLUMN_BREAK = re.compile(r"\n|\t| {3,}")
 
 
+_DOT_RUN = re.compile(r"\.{3,}|…")
+_GLUED_DIGITS = re.compile(r"(?<=[^\W\d_])\d+$")
+
+
 def _name_parts(text: str, span: Span) -> list[Span]:
-    """A name span cut before Notes routing and split at column breaks; parts without letters dropped."""
-    end = span.end
-    if route := _NOTES_ROUTE.search(text, span.start, span.end):
+    """A name span cut before Notes routing and split at column breaks; parts without letters dropped.
+
+    A run of dots (`Greg....sorry`) ends a name, as in `extract_entities`: only the first piece with a
+    letter is kept. Digits glued to the end of a person's name (`Wexley2`, an address-book display name)
+    are not part of it.
+    """
+    start, end = span.start, span.end
+    for run in _DOT_RUN.finditer(text, start, end):
+        if any(c.isalpha() for c in text[start : run.start()]):
+            end = run.start()
+            break
+        start = run.end()
+    if route := _NOTES_ROUTE.search(text, start, end):
         end = route.start()
-    parts, start = [], span.start
+    if span.label == PERSON and (digits := _GLUED_DIGITS.search(text, start, end)):
+        end = digits.start()
+    parts = []
     for gap in [*_COLUMN_BREAK.finditer(text, span.start, end), None]:
         part_end = gap.start() if gap else end
         piece = text[start:part_end]
@@ -690,7 +724,8 @@ def clean_spans(text: str, spans: list[Span]) -> list[Span]:
     """Spans with overlaps resolved (longer wins) and addresses repaired.
 
     Address pieces split only by separators are joined into one span, and an address is cut before a `©`
-    line it ran into. A name is cut before Lotus Notes routing and split where it runs across a column gap.
+    line it ran into. A name is cut at a run of dots and before Lotus Notes routing, and split where it runs
+    across a column gap; a person's name loses digits glued to its end.
     """
     kept: list[Span] = []
     trimmed = [

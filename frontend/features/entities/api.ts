@@ -213,7 +213,7 @@ export const entitiesService = {
       }>(`${entitiesBaseURL}/promote-batch`, { entityIds })
       .then((res) => res.data),
 
-  /** Person / organization / location for auto-created entities; their name mentions follow, known places merge in. */
+  /** Change auto-created entities' type; their name mentions follow, known places merge in. */
   retype: (entityIds: string[], entityType: EntityType) =>
     apiClient
       .post<{
@@ -221,6 +221,9 @@ export const entitiesService = {
         mentions: number;
         edgesRemoved: number;
         placesMatched: number;
+        mergesSuggested: number;
+        /** Where each entity is now: one that became a known place has that place's id. */
+        entityIds: string[];
       }>(`${entitiesBaseURL}/retype`, {
         entityIds,
         entityType,

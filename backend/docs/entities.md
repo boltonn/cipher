@@ -387,7 +387,8 @@ about** (cheap, recall-first); the LLM decides **whether there is an email signa
    per-email workspace), the email viewer's email signature button, and suggestions on the organization
    page ("Names not settled yet" when a name still needs resolving; "Found in signatures" when the
    employer has no entity). `resolve-entities` also proposes **email-domain** employment when most
-   email signatures from a domain name one organization, and **sub-organizations by name**: an organization
+   email signatures from a domain name one organization (for everyone who sends from or receives mail at
+   that domain, with no email signature of their own read), and **sub-organizations by name**: an organization
    whose name starts with another's ("Rowan Athletics" under "Rowan University", through "Rowan"; the
    longest such name wins, a lone generic word like "American" never counts, a shared web domain raises
    the confidence) is suggested `sub_org_of` it (`org_structure.py`, method `name_prefix`). The parent's

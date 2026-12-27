@@ -28,6 +28,7 @@ import asyncio
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from loguru import logger
@@ -49,6 +50,7 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.utils import normalize_name, trim_name_span
 from cipher.orchestration.content_keys import texts_done
 from cipher.orchestration.quoted_copies import QuotedCopies, blank_spans
+from cipher.places.address_spans import LabelledSpan, complete_addresses
 from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.content.extraction import ExtractedText
 from cipher.schemas.content.text_correction import correction_filter
@@ -367,6 +369,23 @@ def _header_list_entry(content: str, start: int, end: int) -> tuple[int, int] | 
     return None
 
 
+# `Eric....sorry`, `Leah Cates........Darrouzett`: a run of dots (or `…`) ends a name -- the next word,
+# a dot leader's value or a price is never part of it
+_DOT_RUN = re.compile(r"\.{3,}|…")
+
+
+def _before_dot_run(surface: str) -> tuple[int, int] | None:
+    """`(start, end)` in `surface` of its first piece with a letter, cut at dot runs; None if it has no run."""
+    if not _DOT_RUN.search(surface):
+        return None
+    cuts = [0, *(edge for run in _DOT_RUN.finditer(surface) for edge in run.span()), len(surface)]
+    for lo, hi in zip(cuts[::2], cuts[1::2], strict=True):
+        piece = surface[lo:hi]
+        if any(c.isalpha() for c in piece):
+            return lo + len(piece) - len(piece.lstrip()), hi - len(piece) + len(piece.rstrip())
+    return 0, 0
+
+
 def _to_mention(
     span: EntitySpan,
     *,
@@ -390,6 +409,11 @@ def _to_mention(
     if target.attribute == "name" and end_offset - start_offset == len(span.surface_text):
         lead, trail = trim_name_span(span.surface_text)
         surface, start_offset, end_offset = span.surface_text[lead:trail], start_offset + lead, start_offset + trail
+    if target.attribute == "name" and (piece := _before_dot_run(surface)):
+        lo, hi = piece
+        if lo == hi:
+            return None
+        surface, start_offset, end_offset = surface[lo:hi], start_offset + lo, start_offset + hi
     # `"Wexley, Greg"<g@x.com>` in a quoted reply header: the model stops at the comma, but the
     # quoted display name before an address is the whole name as the sender wrote it
     if target.attribute == "name" and (quoted := _quoted_display_name(content, start_offset, end_offset)):
@@ -528,6 +552,45 @@ def _relations_for_file(
     return out
 
 
+def _location_kind(label: str) -> str | None:
+    target = mention_target(label)
+    if target is None or target.entity_type != EntityType.LOCATION or target.attribute not in ("address", "name"):
+        return None
+    return "address" if target.attribute == "address" else "place"
+
+
+def whole_addresses(content: str, spans: list[EntitySpan]) -> list[EntitySpan]:
+    """`spans` with each address made one span from house number to postcode and missed US addresses added.
+
+    Models cut addresses short, split them at line breaks, tag their town and state as places and run on into the
+    next word (`complete_addresses`); a repaired or found address takes the best score of the pieces it covers.
+    """
+    kinds = [_location_kind(span.label) for span in spans]
+    pieces = [LabelledSpan(s.start_offset, s.end_offset, k) for s, k in zip(spans, kinds, strict=True) if k]
+    done = complete_addresses(content, pieces, address="address", place="place")
+    if set(done) == set(pieces):
+        return spans
+    kept = {(s.start_offset, s.end_offset, k): s for s, k in zip(spans, kinds, strict=True) if k}
+    out = [span for span, kind in zip(spans, kinds, strict=True) if kind is None]
+    for start, end, kind in done:
+        if (start, end, kind) in kept:
+            out.append(kept[start, end, kind])
+            continue
+        covered = [
+            s.score for s, k in zip(spans, kinds, strict=True) if k and s.start_offset < end and start < s.end_offset
+        ]
+        out.append(
+            EntitySpan(
+                surface_text=content[start:end],
+                label="location.address",
+                start_offset=start,
+                end_offset=end,
+                score=max(covered, default=1.0),
+            )
+        )
+    return sorted(out, key=lambda s: (s.start_offset, s.end_offset))
+
+
 def file_mentions(
     *,
     spans: list[EntitySpan],
@@ -539,7 +602,8 @@ def file_mentions(
     entity_for: Callable[[MentionCreate], str | None] | None = None,
     keep: Callable[[int, int], bool] | None = None,
 ) -> list[MentionCreate]:
-    """One text's entity spans as `mention` rows to write (see `persist_file_entities`)."""
+    """One text's entity spans as `mention` rows to write (see `persist_file_entities`); addresses made whole first."""
+    spans = whole_addresses(content, spans)
     if keep is not None:
         spans = [span for span in spans if keep(span.start_offset, span.end_offset)]
     mentions = [
@@ -649,6 +713,27 @@ async def _write_batched_mentions(
     return written
 
 
+@dataclass(slots=True)
+class _Claimed:
+    """A claimed batch, its texts and masks, and its model pass running in the background (nerd only)."""
+
+    batch: list
+    texts: dict[str, ExtractedText]
+    selector_spans: dict[str, list[tuple[int, int]]]
+    inference: "asyncio.Task[dict[str, tuple[list[EntitySpan], list[RelationSpan]]]] | None"
+
+
+async def _infer_all(
+    engine: "_NerdExtractor", todo: dict[str, str]
+) -> dict[str, tuple[list[EntitySpan], list[RelationSpan]]]:
+    """Spans by text id from one batched pass; empty when the pass fails (each file is then read alone)."""
+    try:
+        return dict(zip(todo, await engine.extract_batch(list(todo.values())), strict=True))
+    except Exception as e:  # noqa: BLE001 -- the per-file path below reads each text again
+        logger.warning(f"Batched nerd pass failed, falling back to per-file: {e}")
+        return {}
+
+
 async def queue_entity_extraction_enrichments(
     session: "AsyncSession",
     dataset_id: str,
@@ -737,125 +822,140 @@ async def extract_entities_workflow(
     count = failed_count = mention_count = relation_count = 0
     processed: set[str] = set()  # texts done in this run
 
-    with tqdm(total=total, desc=f"Extracting entities ({engine.name})", unit=" file") as pbar:
-        while True:
-            batch = await enrichment_repo.get_pending_batch(
-                enrichment_type=EnrichmentType.ENTITY_EXTRACTION,
-                enrichable_type=EnrichableType.FILE,
-                batch_size=batch_size,
-                dataset_id=dataset_id,
-            )
-            if not batch:
-                break
+    async def claim_and_infer() -> _Claimed | None:
+        """Claim and read the next batch, and start its batched model pass in the background (nerd)."""
+        batch = await enrichment_repo.get_pending_batch(
+            enrichment_type=EnrichmentType.ENTITY_EXTRACTION,
+            enrichable_type=EnrichableType.FILE,
+            batch_size=batch_size,
+            dataset_id=dataset_id,
+        )
+        if not batch:
+            return None
+        await enrichment_repo.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
+        await session.commit()
 
-            await enrichment_repo.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
-            await session.commit()
-
-            texts = await extracted_text_repo.get_by_file_ids([item.resource["id"] for item in batch])
-            if not rescan:
-                processed |= await texts_done(
+        texts = await extracted_text_repo.get_by_file_ids([item.resource["id"] for item in batch])
+        if not rescan:
+            processed.update(
+                await texts_done(
                     session,
                     text_ids={t.id for t in texts.values()} - processed,
                     enrichment_type=EnrichmentType.ENTITY_EXTRACTION,
                 )
-            selector_spans = await mention_repo.selector_spans(
-                [t.id for t in texts.values()], selector_types=MASKED_SELECTORS
             )
+        selector_spans = await mention_repo.selector_spans(
+            [t.id for t in texts.values()], selector_types=MASKED_SELECTORS
+        )
+        inference = None
+        if isinstance(engine, _NerdExtractor):
+            todo = {
+                t.id: _masked(t, selector_spans=selector_spans)
+                for t in texts.values()
+                if t.content and t.content.strip() and t.id not in processed
+            }
+            inference = asyncio.create_task(_infer_all(engine, todo))
+        return _Claimed(batch=batch, texts=texts, selector_spans=selector_spans, inference=inference)
 
-            precomputed: dict[str, tuple[list[EntitySpan], list[RelationSpan]]] = {}
-            if isinstance(engine, _NerdExtractor):
-                todo = {
-                    t.id: _masked(t, selector_spans=selector_spans)
-                    for t in texts.values()
-                    if t.content and t.content.strip() and t.id not in processed
-                }
-                try:
-                    precomputed = dict(zip(todo, await engine.extract_batch(list(todo.values())), strict=True))
-                except Exception as e:
-                    logger.warning(f"Batched nerd pass failed, falling back to per-file: {e}")
+    following: _Claimed | None = None
+    with tqdm(total=total, desc=f"Extracting entities ({engine.name})", unit=" file") as pbar:
+        try:
+            following = await claim_and_infer()
+            while following is not None:
+                claimed = following
+                batch, texts, selector_spans = claimed.batch, claimed.texts, claimed.selector_spans
+                precomputed = await claimed.inference if claimed.inference is not None else {}
+                following = await claim_and_infer()
 
-            completed, failed = [], {}
-            # file enrichment id -> its mentions, written in one insert with the batch's completion
-            batched: dict[str, list[MentionCreate]] = {}
-            for item in batch:
-                file_id = item.resource["id"]
-                try:
-                    extracted = texts.get(file_id)
-                    content = (extracted.content or "") if extracted is not None else ""
-                    if (
-                        extracted is None
-                        or not content.strip()
-                        or extracted.id in processed
-                        or (rescan and extracted.is_mentions_corrected)
-                    ):
-                        completed.append(item.enrichment.id)
-                        continue
+                completed, failed = [], {}
+                # file enrichment id -> its mentions, written in one insert with the batch's completion
+                batched: dict[str, list[MentionCreate]] = {}
+                for item in batch:
+                    file_id = item.resource["id"]
+                    try:
+                        extracted = texts.get(file_id)
+                        content = (extracted.content or "") if extracted is not None else ""
+                        if (
+                            extracted is None
+                            or not content.strip()
+                            or extracted.id in processed
+                            or (rescan and extracted.is_mentions_corrected)
+                        ):
+                            completed.append(item.enrichment.id)
+                            continue
 
-                    entity_for = keep = None
-                    if extracted.is_content_corrected and not rescan:
-                        keep = correction_filter(
-                            corrected_ranges=extracted.corrected_ranges or [],
-                            taken=await mention_repo.text_spans(mentioned_id=extracted.id),
+                        entity_for = keep = None
+                        if extracted.is_content_corrected and not rescan:
+                            keep = correction_filter(
+                                corrected_ranges=extracted.corrected_ranges or [],
+                                taken=await mention_repo.text_spans(mentioned_id=extracted.id),
+                            )
+                        if rescan:
+                            old = await mention_repo.extractor_mentions(
+                                mentioned_id=extracted.id, extractor=engine.name
+                            )
+                            await mention_repo.delete_extractor_mentions(
+                                mentioned_id=extracted.id, extractor=engine.name
+                            )
+                            entity_for = entity_inheritance(old, dataset_names)
+
+                        spans, relations = precomputed.get(extracted.id) or await engine.extract(
+                            _masked(extracted, selector_spans=selector_spans)
                         )
-                    if rescan:
-                        old = await mention_repo.extractor_mentions(mentioned_id=extracted.id, extractor=engine.name)
-                        await mention_repo.delete_extractor_mentions(mentioned_id=extracted.id, extractor=engine.name)
-                        entity_for = entity_inheritance(old, dataset_names)
-
-                    spans, relations = precomputed.get(extracted.id) or await engine.extract(
-                        _masked(extracted, selector_spans=selector_spans)
-                    )
-                    if not rescan and not (persist_relations and relations):
-                        batched[item.enrichment.id] = file_mentions(
+                        if not rescan and not (persist_relations and relations):
+                            batched[item.enrichment.id] = file_mentions(
+                                spans=spans,
+                                dataset_ids=extracted.dataset_ids,
+                                extracted_id=extracted.id,
+                                content=content,
+                                extractor=engine.name,
+                                model=engine.model_label,
+                                keep=both(keep, outside_spans(quoted_copies.covered(extracted))),
+                            )
+                            processed.add(extracted.id)
+                            continue
+                        written_mentions, written_relations = await persist_file_entities(
                             spans=spans,
+                            relations=relations,
                             dataset_ids=extracted.dataset_ids,
                             extracted_id=extracted.id,
                             content=content,
                             extractor=engine.name,
                             model=engine.model_label,
+                            mention_repo=mention_repo,
+                            relation_repo=relation_repo,
+                            persist_relations=persist_relations,
+                            entity_for=entity_for,
                             keep=both(keep, outside_spans(quoted_copies.covered(extracted))),
                         )
                         processed.add(extracted.id)
-                        continue
-                    written_mentions, written_relations = await persist_file_entities(
-                        spans=spans,
-                        relations=relations,
-                        dataset_ids=extracted.dataset_ids,
-                        extracted_id=extracted.id,
-                        content=content,
-                        extractor=engine.name,
-                        model=engine.model_label,
-                        mention_repo=mention_repo,
-                        relation_repo=relation_repo,
-                        persist_relations=persist_relations,
-                        entity_for=entity_for,
-                        keep=both(keep, outside_spans(quoted_copies.covered(extracted))),
+                        mention_count += written_mentions
+                        relation_count += written_relations
+
+                        completed.append(item.enrichment.id)
+                    except Exception as e:
+                        logger.error(f"Entity extraction failed for file {file_id}: {e}")
+                        await session.rollback()
+                        failed[item.enrichment.id] = e
+
+                if batched:
+                    written = await _write_batched_mentions(
+                        session, mention_repo, batched=batched, failed=failed, processed=processed
                     )
-                    processed.add(extracted.id)
-                    mention_count += written_mentions
-                    relation_count += written_relations
+                    mention_count += written
+                    completed += [enrichment_id for enrichment_id in batched if enrichment_id not in failed]
+                if completed:
+                    await enrichment_repo.mark_completed_batch(completed)
+                await enrichment_repo.mark_failed(failed)
+                await session.commit()
 
-                    completed.append(item.enrichment.id)
-                except Exception as e:
-                    logger.error(f"Entity extraction failed for file {file_id}: {e}")
-                    await session.rollback()
-                    failed[item.enrichment.id] = e
-
-            if batched:
-                written = await _write_batched_mentions(
-                    session, mention_repo, batched=batched, failed=failed, processed=processed
-                )
-                mention_count += written
-                completed += [enrichment_id for enrichment_id in batched if enrichment_id not in failed]
-            if completed:
-                await enrichment_repo.mark_completed_batch(completed)
-            await enrichment_repo.mark_failed(failed)
-            await session.commit()
-
-            count += len(completed)
-            failed_count += len(failed)
-            pbar.set_postfix(failed=failed_count, mentions=mention_count, relations=relation_count)
-            pbar.update(len(completed) + len(failed))
+                count += len(completed)
+                failed_count += len(failed)
+                pbar.set_postfix(failed=failed_count, mentions=mention_count, relations=relation_count)
+                pbar.update(len(completed) + len(failed))
+        finally:
+            if following is not None and following.inference is not None:
+                following.inference.cancel()
 
     if rescan:
         emptied = await PostgresEntityRepository(session=session).delete_empty_provisional(dataset_id)

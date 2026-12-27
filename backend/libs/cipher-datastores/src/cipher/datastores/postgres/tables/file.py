@@ -125,6 +125,13 @@ class FileTable(Base):
             "ix_file_message_id", text("(metadata->>'message_id')"), postgresql_where=text("metadata ? 'message_id'")
         ),
         Index("ix_file_filename_trgm", "filename", postgresql_using="gin", postgresql_ops={"filename": "gin_trgm_ops"}),
+        # an email's same-subject neighbours (the conversation view links them by quoted text)
+        Index(
+            "ix_file_email_title_trgm",
+            text("lower(metadata->>'title') gin_trgm_ops"),
+            postgresql_using="gin",
+            postgresql_where=text("filetype_group = 'email'"),
+        ),
         Index("ix_file_attachment_parent", "parent_id", postgresql_where=text("is_attachment")),
         Index("ix_file_filetype", "filetype"),
     )

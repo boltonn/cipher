@@ -11,7 +11,7 @@ from cipher.datastores.postgres.repositories.correspondence import content_date_
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
-from cipher.datastores.postgres.utils import any_of, strip_null_bytes
+from cipher.datastores.postgres.utils import any_of, contains_pattern, strip_null_bytes
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import ConversationEmail, ConversationEmailText, EmailMetadata
 from cipher.schemas.content.extraction import (
@@ -196,9 +196,14 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         A loose pre-filter: callers compare the full subject key and check the quotes.
         """
         return await self._conversation_rows(
-            condition="f.filetype_group = 'email' AND strpos(lower(f.metadata->>'title'), :subject_key) > 0 "
+            condition="f.filetype_group = 'email' AND lower(f.metadata->>'title') LIKE :subject_pattern "
             "AND (f.metadata->>'date_sent')::timestamptz BETWEEN :date_from AND :date_to",
-            params={"subject_key": subject_key, "file_id": file_id, "date_from": date_from, "date_to": date_to},
+            params={
+                "subject_pattern": contains_pattern(subject_key),  # LIKE so the subject trigram index serves it
+                "file_id": file_id,
+                "date_from": date_from,
+                "date_to": date_to,
+            },
             dataset_ids=frozenset({dataset_id}),
         )
 

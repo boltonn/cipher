@@ -29,8 +29,10 @@ from pathlib import Path
 import pandas as pd
 from nerd.data.bio_rows import rows, split_of, words_with_tags
 from nerd.data.pii_swap import (
+    ADDRESS,
     NAME_LOCALES,
     ORG,
+    PLACE,
     PRODUCT,
     Span,
     clean_spans,
@@ -43,6 +45,8 @@ from nerd.data.pii_swap import (
 from nerd.model import _mask
 from tqdm import tqdm
 
+from cipher.places.address_spans import LabelledSpan, complete_addresses
+
 PROCESSED = Path.home() / "data" / "ner" / "processed"
 
 
@@ -54,6 +58,21 @@ def person_provider(locale: str) -> type:
         except ModuleNotFoundError:
             continue
     raise ModuleNotFoundError(f"Faker has no person names for {locale}")
+
+
+def labels_fit(text: str, spans: list[Span], *, max_off: float = 0.2) -> bool:
+    """Whether `spans` were made on this `text`: inside it and mostly starting and ending at word edges."""
+
+    def on_edges(span: Span) -> bool:
+        before = text[span.start - 1] if span.start else " "
+        after = text[span.end] if span.end < len(text) else " "
+        return not (before.isalnum() and text[span.start].isalnum()) and not (
+            after.isalnum() and text[span.end - 1].isalnum()
+        )
+
+    if any(span.end > len(text) or span.start >= span.end for span in spans):
+        return False
+    return sum(not on_edges(span) for span in spans) <= max_off * len(spans)
 
 
 def given_names() -> frozenset[str]:
@@ -134,10 +153,33 @@ def read_kinds(path: Path | None) -> dict[str, str]:
     return {r["name"]: r["kind"] for r in _jsonl(path)} if path else {}
 
 
+def judged_orgs(path: Path | None, *, min_mentions: int = 5) -> frozenset[str]:
+    """Names `classify_orgs.py` judged a company's own name, seen at least `min_mentions` times.
+
+    They join the corpus organizations even when every label had them inside a product (`Target Mastercard`),
+    so a bare `Mastercard` is labelled too.
+    """
+    if not path:
+        return frozenset()
+    return frozenset(
+        r["name"]
+        for r in _jsonl(path)
+        if r["kind"] == "organization" and r.get("mentions", 0) >= min_mentions and "@" not in r["name"]
+    )
+
+
 def consistent(text: str, spans: list[Span], *, orgs: frozenset[str], products: frozenset[str]) -> list[Span]:
     """Products, then organizations, labelled wherever a known name stands alone."""
     spans = consistent_names(text, spans, label=PRODUCT, corpus=products)
     return consistent_names(text, spans, label=ORG, corpus=orgs)
+
+
+def whole_addresses(text: str, spans: list[Span]) -> list[Span]:
+    """`spans` with every address whole and missed US addresses labelled (`complete_addresses`)."""
+    done = complete_addresses(
+        text, [LabelledSpan(s.start, s.end, s.label) for s in spans], address=ADDRESS, place=PLACE
+    )
+    return [Span(s.start, s.end, s.label) for s in done]
 
 
 def merged(primary: list[Span], extra: list[Span]) -> list[Span]:
@@ -157,11 +199,16 @@ def swap(
     orgs_out: Path | None = None,
     kinds_path: Path | None = None,
     products_out: Path | None = None,
+    max_stale: float = 0.05,
 ) -> None:
     """Write swapped texts for every labelled one, and the corpus-wide organization and product names.
 
+    Texts whose labels don't fit them (re-extracted since labelling) are left out; more than `max_stale` of them
+    stops the run, since the labels would land on the wrong words.
+
     With `kinds_path` (`classify_orgs.py`), organization spans become products, people or places, or are dropped,
-    before anything else; products keep their real names.
+    before anything else; products keep their real names. Addresses are made whole and missed US ones labelled
+    (`whole_addresses`) before the swap, so no real address is left in the text unlabelled.
     """
     kinds = read_kinds(kinds_path)
     labels = read_spans(labels_path)
@@ -170,17 +217,32 @@ def swap(
     texts = [
         r for line in texts_path.read_text().split("\n") if line.strip() and (r := json.loads(line))["doc_id"] in labels
     ]
+    stale = {r["doc_id"] for r in texts if not labels_fit(r["text"], labels[r["doc_id"]])}
+    if len(stale) > max_stale * len(texts):
+        raise SystemExit(
+            f"{len(stale)} of {len(texts)} texts are not the text {labels_path.name} labelled (labels off word"
+            f" boundaries or past the end, e.g. {next(iter(stale))}): export the texts the labels were made from"
+        )
+    texts = [r for r in texts if r["doc_id"] not in stale]
+    print(f"{len(stale)} texts left out: their labels don't fit the text")
     given, common = given_names(), common_words([r["text"] for r in texts])
     labelled = [
         (
             r["text"],
-            relabel_orgs(
-                r["text"], clean_spans(r["text"], merged(labels[r["doc_id"]], extra.get(r["doc_id"], []))), kinds=kinds
+            whole_addresses(
+                r["text"],
+                relabel_orgs(
+                    r["text"],
+                    clean_spans(r["text"], merged(labels[r["doc_id"]], extra.get(r["doc_id"], []))),
+                    kinds=kinds,
+                ),
             ),
         )
         for r in texts
     ]
-    orgs = corpus_names(labelled, common_words=common)
+    orgs = corpus_names(labelled, common_words=common) | {
+        n for n in judged_orgs(kinds_path) if n.casefold() not in common
+    }
     products = corpus_names(labelled, common_words=common, label=PRODUCT, min_labelled=5)
     if orgs_out:
         orgs_out.write_text(json.dumps(sorted(orgs), ensure_ascii=False, indent=0))

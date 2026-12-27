@@ -38,6 +38,7 @@ one (docs/entities.md §5).
 
 import asyncio
 import hashlib
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -178,9 +179,18 @@ def _to_event_create(parsed: "ParsedCalendarEvent", *, dataset_id: str, file_id:
     )
 
 
+_NAME_WITH_ADDRESS = re.compile(r"^(?P<name>.*?)\s*<(?P<address>[^<>\s]+@[^<>\s]+)>$")
+
+
 def _participant_identity(name: str | None, email: str | None) -> tuple[str | None, str | None]:
-    """(raw_name, raw_email): the address normalized as a selector; a bare address given as the name moves to email."""
+    """(raw_name, raw_email): the address normalized as a selector.
+
+    An address given as the name moves to email: bare, or `Name <address>` as the prompt's author / recipient line
+    writes it.
+    """
     name = (name or "").strip() or None
+    if not email and name and (written := _NAME_WITH_ADDRESS.match(name)):
+        name, email = written["name"].strip(" \"'") or None, written["address"]
     if not email and name and (span := resolve_cell(name, SelectorType.EMAIL)):
         return None, span.normalized_value
     if email and (span := resolve_cell(email, SelectorType.EMAIL)):
@@ -188,18 +198,25 @@ def _participant_identity(name: str | None, email: str | None) -> tuple[str | No
     return name, (email or "").strip().lower() or None
 
 
-# What a model writes when the passage names nobody: the author's own words for themselves, else nobody.
+# What a model writes when the passage names nobody: the author's or the reader's words for themselves.
 _AUTHOR_STAND_INS = frozenset({"sender", "author", "writer", "i", "me", "we", "us", "myself", "self"})
-_NOBODY_STAND_INS = frozenset({"recipient", "you", "reader", "unknown", "someone", "user", "n/a", "none"})
+_RECIPIENT_STAND_INS = frozenset({"recipient", "you", "your", "yourself", "reader"})
+_NOBODY_STAND_INS = frozenset({"unknown", "someone", "user", "n/a", "none"})
 
 
-def _llm_participant_identity(name: str, author: NamedParticipant | None) -> tuple[str | None, str | None]:
-    """(raw_name, raw_email) for a model-read participant; a stand-in for the author becomes the email's From."""
+def _llm_participant_identity(
+    name: str, *, author: NamedParticipant | None, recipient: NamedParticipant | None = None
+) -> tuple[str | None, str | None]:
+    """(raw_name, raw_email) for a model-read participant.
+
+    A stand-in for the author becomes the email's From, one for the reader its one To recipient; else dropped.
+    """
     key = name.strip().strip(".\"'").lower()
-    if key in _NOBODY_STAND_INS or (key in _AUTHOR_STAND_INS and author is None):
+    stand_in_for = author if key in _AUTHOR_STAND_INS else recipient if key in _RECIPIENT_STAND_INS else None
+    if stand_in_for is not None:
+        return _participant_identity(stand_in_for.name, stand_in_for.value)
+    if key in _NOBODY_STAND_INS | _AUTHOR_STAND_INS | _RECIPIENT_STAND_INS:
         return None, None
-    if key in _AUTHOR_STAND_INS and author is not None:
-        return _participant_identity(author.name, author.value)
     return _participant_identity(name, None)
 
 
@@ -473,12 +490,12 @@ def _llm_event_to_create(
 
 
 def llm_event_links(
-    parsed: "ParsedEvent", *, author: NamedParticipant | None
+    parsed: "ParsedEvent", *, author: NamedParticipant | None, recipient: NamedParticipant | None = None
 ) -> tuple[list[EventParticipantCreate], list[EventPlaceCreate]]:
-    """The participants and places of one LLM `ParsedEvent`, stand-in names resolved to `author` or dropped."""
+    """The participants and places of one LLM `ParsedEvent`, stand-ins resolved to `author` / `recipient` or dropped."""
     participants: list[EventParticipantCreate] = []
     for participant in parsed.participants:
-        name, email = _llm_participant_identity(participant.name, author)
+        name, email = _llm_participant_identity(participant.name, author=author, recipient=recipient)
         if not name and not email:
             continue
         role = participant.role.strip().lower()
@@ -509,11 +526,13 @@ async def persist_llm_events(
     seen: set[str],
     event_repo: PostgresEventRepository,
     author: NamedParticipant | None = None,
+    recipient: NamedParticipant | None = None,
 ) -> int:
     """Write one file's LLM `ParsedEvent`s as `event` (+ participant/place) rows.
 
     Skips an event whose dedup keys are already in `seen` (mutated in place).
-    `author` (the email's From) stands in for "Sender" / "me"; other stand-in names are dropped.
+    `author` (the email's From) stands in for "Sender" / "me", `recipient` (its one To) for "you";
+    other stand-in names are dropped.
     Returns events written. Shared by `extract_text_events_workflow` and the
     combined `extract_llm_workflow`.
     """
@@ -534,7 +553,7 @@ async def persist_llm_events(
         seen |= keys
 
         event = await event_repo.add_event(create)
-        participants, places = llm_event_links(parsed, author=author)
+        participants, places = llm_event_links(parsed, author=author, recipient=recipient)
         for participant in participants:
             await event_repo.add_participant(event_id=event.id, payload=participant)
         for place in places:
@@ -554,11 +573,12 @@ async def suggest_file_events(
     extracted = await PostgresExtractedTextRepository(session=session).get_by_file_id(file_id)
     if extracted is None or not (extracted.content or "").strip():
         return []
-    author = _author(extracted)
+    author, recipient = _author(extracted), _recipient(extracted)
     result = await runner.extract_events(
         extracted.content,
         reference_date=_reference_date(extracted),
         author=_author_label(author),
+        recipient=_author_label(recipient),
         travel_only=travel_only,
     )
     from pyprompt.prompts.registry import EVENTS, TRAVEL_EVENTS
@@ -569,7 +589,7 @@ async def suggest_file_events(
         create = _llm_event_to_create(parsed, dataset_id=dataset_id, file_id=file_id, model=model)
         if create is None:
             continue
-        participants, places = llm_event_links(parsed, author=author)
+        participants, places = llm_event_links(parsed, author=author, recipient=recipient)
         suggestions.append(
             EventSuggestion(**create.model_dump(by_alias=False), participants=participants, places=places)
         )
@@ -831,6 +851,12 @@ def _author(extracted) -> NamedParticipant | None:
     return getattr(metadata, "sent_from", None) if metadata is not None else None
 
 
+def _recipient(extracted) -> NamedParticipant | None:
+    """The email's one To recipient, so the LLM pass can name "you" (None with several To, or for non-email text)."""
+    sent_to = getattr(getattr(extracted, "metadata", None), "sent_to", None) or []
+    return sent_to[0] if len(sent_to) == 1 else None
+
+
 def _author_label(author: NamedParticipant | None) -> str | None:
     if author is None:
         return None
@@ -932,6 +958,7 @@ async def extract_text_events_workflow(
                     extracted.content,
                     reference_date=_reference_date(extracted),
                     author=_author_label(_author(extracted)),
+                    recipient=_author_label(_recipient(extracted)),
                     travel_only=travel_only,
                 )
             except LlmUnreachableError:
@@ -1001,6 +1028,7 @@ async def extract_text_events_workflow(
                             seen=seen,
                             event_repo=event_repo,
                             author=_author(extracted_by_file[file_id]),
+                            recipient=_recipient(extracted_by_file[file_id]),
                         )
                         await persist_memberships(
                             session,

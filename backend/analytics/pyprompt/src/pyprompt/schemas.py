@@ -393,6 +393,9 @@ class EventRequest(BaseModel):
     author: str | None = Field(
         default=None, description="Who wrote the text (an email's From), so 'I' / 'we' get a name"
     )
+    recipient: str | None = Field(
+        default=None, description="The email's one To recipient, so 'you' gets a name (none when several)"
+    )
     prompt: str | None = Field(default=None, description="Override the events prompt template")
     model: str | None = Field(default=None, description="Override the configured model id")
 
@@ -411,6 +414,9 @@ class ExtractRequest(BaseModel):
     )
     author: str | None = Field(
         default=None, description="Who wrote the text (an email's From), so 'I' / 'we' get a name"
+    )
+    recipient: str | None = Field(
+        default=None, description="The email's one To recipient, so 'you' gets a name (none when several)"
     )
     model: str | None = Field(default=None, description="Override the configured model id")
 

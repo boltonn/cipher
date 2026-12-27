@@ -153,15 +153,17 @@ whose owners' given names differ (a family mailbox) nothing with only a surname 
 
 **One type per name.** NER tags each mention on its own, so `Yoshua Bengio` can come back as a person in
 one email and an organization in another. Resolution decides one type per name from all of the name's
-mentions in the dataset, so the order they arrive in doesn't matter. A verified entity's type wins. A
-legal form in any spelling (`Acme, Inc` -- the name key drops it) means organization, and a known given
+mentions in the dataset, so the order they arrive in doesn't matter. The type of a
+verified entity, or one an analyst changed (**Change type**, `entity.is_type_set`), wins. A legal form in
+any spelling (`Acme, Inc` -- the name key drops it) means organization, unless NER tagged the name a
+person at least 20 times as often (one stray `Greg Wexley Inc` among thousands). A known given
 name next to another word (`Yoshua Bengio`, `Kevin Oduya`) means person, provided NER tagged the name a
 person at least once (`Rowan University` never is). The dataset's given names are learned only from
 names NER mostly tags as people and from verified people -- never from untyped email-header names or
 auto-created entities, or a sender called `Best Buy` would teach `best` and make itself a person.
 Otherwise the NER tags decide when one type has at least twice as
 many as the other. When the tags split more evenly, nothing is created and the name waits in Resolve.
-Each run deletes auto-created entities of the losing type (never verified or analyst-named ones), so
+Each run deletes auto-created entities of the losing type (never verified, analyst-named or analyst-typed ones), so
 their mentions join the right one. Names made only of function words (`The`, `of the`) are never
 resolved.
 

@@ -14,16 +14,10 @@ import {
   MentionSourceFilter,
   groupSources,
 } from "./mention-source-filter";
+import { ChangeTypeMenu } from "./change-type-menu";
 import { MentionThreshold } from "./mention-threshold";
 import { CorrespondentBadge } from "./correspondent-badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { MergeEntitiesButton } from "@/features/entities/components/merge-entities-button";
 import { FeatureChip } from "@/features/entities/components/resolution-feature-chip";
 import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
@@ -34,7 +28,6 @@ import {
   usePromoteEntities,
   usePromoteEntity,
   useResolveMatch,
-  useRetypeEntities,
 } from "@/features/entities/hooks/use-entity-matches";
 import type { EntityListItem, EntityType, MergeSuggestion } from "@/features/entities/types";
 import { cn } from "@/lib/utils";
@@ -356,62 +349,6 @@ function SelectionBar({
         </Button>
       </div>
     </div>
-  );
-}
-
-const RETYPE_TARGETS: EntityType[] = ["person", "organization", "product", "group", "location"];
-
-/** Retype auto-created entities -- e.g. `Maplecrest Towers` minted as a person, `DELAWARE` as an organization. */
-function ChangeTypeMenu({
-  entities,
-  onDone,
-  children,
-}: {
-  entities: EntityListItem[];
-  onDone?: () => void;
-  children: React.ReactNode;
-}) {
-  const retype = useRetypeEntities(onDone);
-  const current = new Set(entities.map((e) => e.entityType));
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild disabled={retype.isPending}>
-        {children}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="text-xs">
-        <DropdownMenuLabel className="text-[11px] text-muted-foreground">Change type to</DropdownMenuLabel>
-        {RETYPE_TARGETS.filter((type) => !(current.size === 1 && current.has(type))).map((type) => {
-          const { Icon, label, textClass } = ENTITY_TYPE_META[type];
-          return (
-            <DropdownMenuItem
-              key={type}
-              className="gap-2 text-xs"
-              onSelect={() =>
-                retype.mutate(
-                  { entityIds: entities.map((e) => e.id), entityType: type },
-                  {
-                    onSuccess: ({ retyped, placesMatched }) =>
-                      toast.success(
-                        retyped === 1
-                          ? `${entities[0].displayName} is now ${label.toLowerCase()}`
-                          : `Changed ${retyped} to ${label.toLowerCase()}`,
-                        placesMatched
-                          ? {
-                              description: `${placesMatched} matched a known place and merged into it`,
-                            }
-                          : undefined
-                      ),
-                  }
-                )
-              }
-            >
-              <Icon size={12} className={textClass} /> {label}
-            </DropdownMenuItem>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

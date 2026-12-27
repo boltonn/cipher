@@ -25,7 +25,7 @@ Current packs:
 | Pack | Used by | Returns |
 |---|---|---|
 | `entities` | `extract-entities --extractor llm` | NER + directed relations |
-| `events` | `extract-events --llm` | events with participants, places, typed `details`, `confidence` (pass `reference_date` to anchor relative dates) |
+| `events` | `extract-events --llm` | events with participants, places, typed `details`, `confidence` (pass `reference_date` to anchor relative dates, `author` so "I" / "we" get a name, `recipient` -- an email's one To -- so "you" does) |
 | `extract` | `extract-llm` | entities and events in one call per email |
 | `signature` | `extract-signatures` | the email signature, verbatim: person, organizations broadest first, role, contact details ([docs/entities.md](../../docs/entities.md) §7) |
 | `columns` | pytabular's `llm` detector | per-column field types, roles and row relationships |

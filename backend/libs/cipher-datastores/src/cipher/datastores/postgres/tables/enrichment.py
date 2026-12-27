@@ -20,6 +20,8 @@ class EnrichmentTable(Base):
         Enum(EnrichableType, native_enum=False), nullable=False, index=True
     )
     enrichable_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    # A file's dataset, set on insert by `changes.ENRICHMENT_DATASET_FUNCTION` so progress counts skip the file join
+    dataset_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     enrichment_type: Mapped[EnrichmentType] = mapped_column(
         Enum(EnrichmentType, native_enum=False), nullable=False, index=True
@@ -74,4 +76,5 @@ class EnrichmentTable(Base):
         ),
         Index("idx_enrichment_polymorphic", "enrichable_type", "enrichable_id"),
         Index("ix_enrichment_processing_run", "run_id", postgresql_where=text("status = 'PROCESSING'")),
+        Index("ix_enrichment_dataset_progress", "dataset_id", "enrichment_type", "status"),
     )

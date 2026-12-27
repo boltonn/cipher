@@ -8,6 +8,7 @@ transliterate — non-Latin scripts pass through unchanged so `translit` can dec
 
 import re
 import unicodedata
+from functools import lru_cache
 
 __all__ = ["fold", "tokens", "split_tokens", "strip_particles_ok"]
 
@@ -18,6 +19,8 @@ _SEP_RE = re.compile(r"[\s.,;:!?/\\_·•‧∙\-‐-―'’ʼʻ`\"“”()\[\]{
 _FORMAT_CATEGORIES = frozenset({"Cf", "Cc"})
 
 
+# Pure and called per scored pair, so the same names come back thousands of times in a resolution run.
+@lru_cache(maxsize=65_536)
 def fold(value: str) -> str:
     """Casefold for matching: NFKC, drop combining marks + format chars, collapse whitespace.
 

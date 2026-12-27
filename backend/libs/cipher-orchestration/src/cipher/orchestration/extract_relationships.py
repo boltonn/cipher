@@ -237,9 +237,10 @@ async def extract_relationships_workflow(
 
             batch_edges: dict[tuple[str, str], _EdgeAgg] = defaultdict(_EdgeAgg)
             completed, failed = [], {}
+            texts = await extracted_text_repo.get_by_file_ids([item.resource["id"] for item in batch])
             for item in batch:
                 try:
-                    extracted = await extracted_text_repo.get_by_file_id(item.resource["id"])
+                    extracted = texts.get(item.resource["id"])
                     if extracted is not None and isinstance(extracted.metadata, EmailMetadata):
                         pairs, date_sent, unmapped = _email_edges(extracted.metadata, selector_index)
                         unmapped_count += unmapped

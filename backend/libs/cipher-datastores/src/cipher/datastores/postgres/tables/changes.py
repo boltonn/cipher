@@ -127,6 +127,23 @@ END
 $$ LANGUAGE plpgsql
 """
 
+# An update marks the old parent only when the column really moved: an update that leaves it alone (resolution
+# setting a mention's entity_id) would otherwise rewrite every parent row -- a chunk rewrite touches 20+ indexes.
+TOUCH_MOVED_PARENTS_FUNCTION = """
+CREATE OR REPLACE FUNCTION cipher_touch_moved_parents() RETURNS trigger AS $$
+BEGIN
+    EXECUTE format(
+        'UPDATE %1$I SET %2$I = clock_timestamp() WHERE ctid IN ('
+        'SELECT ctid FROM %1$I WHERE %3$I IN ('
+        'SELECT o.%4$I FROM cipher_old o JOIN cipher_new n ON n.id = o.id WHERE o.%4$I IS DISTINCT FROM n.%4$I'
+        ') ORDER BY %3$I FOR UPDATE SKIP LOCKED)',
+        TG_ARGV[0], TG_ARGV[1], TG_ARGV[2], TG_ARGV[3]
+    );
+    RETURN NULL;
+END
+$$ LANGUAGE plpgsql
+"""
+
 TOUCH_NAME_GROUP_FUNCTION = """
 CREATE OR REPLACE FUNCTION cipher_touch_name_group() RETURNS trigger AS $$
 DECLARE
@@ -168,8 +185,9 @@ def parent_touch_sql(touch: ParentTouch) -> list[str]:
     if touch.on_update:
         statements += [
             f'DROP TRIGGER IF EXISTS {touch.name}_moved ON "{touch.child}"',
-            f'CREATE TRIGGER {touch.name}_moved AFTER UPDATE ON "{touch.child}" REFERENCING OLD TABLE AS cipher_old '
-            f"FOR EACH STATEMENT EXECUTE FUNCTION cipher_touch_parents({arguments})",
+            f'CREATE TRIGGER {touch.name}_moved AFTER UPDATE ON "{touch.child}" '
+            "REFERENCING OLD TABLE AS cipher_old NEW TABLE AS cipher_new "
+            f"FOR EACH STATEMENT EXECUTE FUNCTION cipher_touch_moved_parents({arguments})",
         ]
     return statements
 
@@ -301,6 +319,21 @@ ENTITY_EVIDENCE_STALE_TRIGGERS = [
 ]
 
 
+ENRICHMENT_DATASET_FUNCTION = """
+CREATE OR REPLACE FUNCTION cipher_enrichment_dataset() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.dataset_id IS NULL AND NEW.enrichable_type = 'FILE' THEN
+        SELECT dataset_id INTO NEW.dataset_id FROM file WHERE id = NEW.enrichable_id;
+    END IF;
+    RETURN NEW;
+END $$
+"""
+ENRICHMENT_DATASET_TRIGGER = (
+    "CREATE TRIGGER cipher_enrichment_dataset BEFORE INSERT ON enrichment "
+    "FOR EACH ROW EXECUTE FUNCTION cipher_enrichment_dataset()"
+)
+
+
 def install_touch_triggers(metadata: MetaData) -> None:
     """Create the trigger function and triggers whenever `metadata.create_all` builds the schema."""
 
@@ -311,6 +344,7 @@ def install_touch_triggers(metadata: MetaData) -> None:
         connection.execute(DDL(TOUCH_FUNCTION))
         # DDL() formats its text with `%`: escape the format() placeholders (`%1$I`)
         connection.execute(DDL(TOUCH_PARENTS_FUNCTION.replace("%", "%%")))
+        connection.execute(DDL(TOUCH_MOVED_PARENTS_FUNCTION.replace("%", "%%")))
         connection.execute(DDL(TOUCH_NAME_GROUP_FUNCTION))
         for table, column in CHANGE_COLUMNS.items():
             if table in target.tables and not _has_trigger(connection, table, "cipher_touch"):
@@ -320,6 +354,9 @@ def install_touch_triggers(metadata: MetaData) -> None:
             if touch.child in target.tables and not _has_trigger(connection, touch.child, touch.name):
                 for statement in parent_touch_sql(touch):
                     connection.execute(DDL(statement))
+        if "enrichment" in target.tables and not _has_trigger(connection, "enrichment", "cipher_enrichment_dataset"):
+            connection.execute(DDL(ENRICHMENT_DATASET_FUNCTION))
+            connection.execute(DDL(ENRICHMENT_DATASET_TRIGGER))
         if "mention" in target.tables and not _has_trigger(connection, "mention", "cipher_touch_name_group"):
             for statement in NAME_GROUP_TOUCH_SQL:
                 connection.execute(DDL(statement))

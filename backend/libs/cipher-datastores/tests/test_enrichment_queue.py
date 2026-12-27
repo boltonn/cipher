@@ -51,7 +51,7 @@ async def test_queues_every_file_once(session, dataset_id: str, method: str):
     statuses = await session.execute(
         text(
             """SELECT e.status, count(*) FROM enrichment e JOIN file f ON f.id = e.enrichable_id
-               WHERE f.dataset_id = :id GROUP BY 1"""
+               WHERE f.dataset_id = :id AND e.dataset_id = f.dataset_id GROUP BY 1"""
         ),
         {"id": dataset_id},
     )

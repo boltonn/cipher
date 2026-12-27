@@ -289,18 +289,23 @@ async def _file_mentions(
     return pending
 
 
-async def _extract_batch(
-    items: list[EnrichmentBatchItem],
-    *,
-    repos: _Repos,
-    scanner: TextScanner,
-    selector_cache: dict[_SelectorKey, str],
-    processed: set[str],
-) -> tuple[int, int, int]:
-    """Extract and record one batch in one commit: one read of each kind, one scan, one mention insert.
+@dataclass
+class _ReadBatch:
+    """One batch's reads, with its pattern scan running in the workers."""
 
-    Returns `(completed, failed, mentions written)`. A file whose passes raise fails alone; a database
-    error propagates, for the caller to roll the batch back.
+    items: list[EnrichmentBatchItem]
+    texts: dict[str, ExtractedText]
+    has_header_mentions: set[str]
+    stored_spans: dict[str, list[tuple[str, str | None, int, int]]]
+    scan: "asyncio.Task[dict[str, _Scan]]"
+
+
+async def _read_batch(
+    items: list[EnrichmentBatchItem], *, repos: _Repos, scanner: TextScanner, processed: set[str]
+) -> _ReadBatch:
+    """One read of each kind for a batch, and its pattern scan started.
+
+    The scan is not awaited: the caller writes the batch before this one while the workers scan.
     """
     texts = await repos.texts.get_by_file_ids([item.resource["id"] for item in items])
     has_header_mentions = await repos.mentions.with_extractor_mentions(
@@ -313,17 +318,31 @@ async def _extract_batch(
         mentioned_type=MentionedType.EXTRACTED_TEXT, mentioned_ids=sorted(unscanned), extractor=_TEXT_EXTRACTOR
     )
     unique_texts = {text.id: text for text in texts.values() if (text.content or "").strip()}
-    scans = await scanner.scan(
-        [
-            _ScanJob(
-                text_id=text.id,
-                content=text.content or "",
-                language=_language(text),
-                with_selectors=text.id in unscanned,
-            )
-            for text in unique_texts.values()
-        ]
+    jobs = [
+        _ScanJob(
+            text_id=text.id, content=text.content or "", language=_language(text), with_selectors=text.id in unscanned
+        )
+        for text in unique_texts.values()
+    ]
+    return _ReadBatch(
+        items=items,
+        texts=texts,
+        has_header_mentions=has_header_mentions,
+        stored_spans=stored_spans,
+        scan=asyncio.create_task(scanner.scan(jobs)),
     )
+
+
+async def _write_batch(
+    read: _ReadBatch, *, repos: _Repos, selector_cache: dict[_SelectorKey, str], processed: set[str]
+) -> tuple[int, int, int]:
+    """Record one read batch in one commit: its mentions in one insert.
+
+    Returns `(completed, failed, mentions written)`. A file whose passes raise fails alone; a database
+    error propagates, for the caller to roll the batch back.
+    """
+    items, texts, stored_spans = read.items, read.texts, read.stored_spans
+    scans = await read.scan
     pending: list[_Pending] = []
     superseded: list[str] = []
     completed: list[str] = []
@@ -337,7 +356,7 @@ async def _extract_batch(
                     extracted=extracted,
                     scan=scans.get(extracted.id, _Scan()),
                     repos=repos,
-                    has_header_mentions=file_id in has_header_mentions,
+                    has_header_mentions=file_id in read.has_header_mentions,
                     stored_spans=stored_spans.get(extracted.id, []),
                     superseded=superseded,
                     processed=processed,
@@ -366,13 +385,16 @@ async def _extract_or_split(
     scanner: TextScanner,
     selector_cache: dict[_SelectorKey, str],
     processed: set[str],
+    read: _ReadBatch | None = None,
 ) -> tuple[int, int, int]:
-    """`_extract_batch`, redone in halves after a database error until the bad file fails alone."""
+    """Write a batch (`read`: its reads done ahead), redone in halves after a database error.
+
+    The halves are read again, down to the one bad file, which fails alone.
+    """
     before = set(processed)
     try:
-        return await _extract_batch(
-            items, repos=repos, scanner=scanner, selector_cache=selector_cache, processed=processed
-        )
+        read = read or await _read_batch(items, repos=repos, scanner=scanner, processed=processed)
+        return await _write_batch(read, repos=repos, selector_cache=selector_cache, processed=processed)
     except SQLAlchemyError as e:
         await repos.session.rollback()
         selector_cache.clear()  # the rollback dropped uncommitted selectors the cache points at
@@ -677,30 +699,52 @@ async def extract_selectors_workflow(
         TextScanner(workers=scan_workers() if workers is None else workers) as scanner,
         tqdm(total=total, desc="Extracting selectors", unit=" file") as pbar,
     ):
-        while batch := await repos.enrichments.get_pending_batch(
-            enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
-            enrichable_type=EnrichableType.FILE,
-            batch_size=batch_size,
-            dataset_id=dataset_id,
-        ):
+
+        async def claim_and_read() -> _ReadBatch | None:
+            """Claim the next batch and read it; its scan runs while the batch before it is written."""
+            batch = await repos.enrichments.get_pending_batch(
+                enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
+                enrichable_type=EnrichableType.FILE,
+                batch_size=batch_size,
+                dataset_id=dataset_id,
+            )
+            if not batch:
+                return None
             await repos.enrichments.mark_processing(enrichment_ids=[item.enrichment.id for item in batch])
             await session.commit()
             if not rescan:
                 text_ids = await repos.texts.get_text_ids([item.resource["id"] for item in batch])
-                processed |= await texts_done(
-                    session,
-                    text_ids=set(text_ids.values()) - processed,
-                    enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
+                processed.update(
+                    await texts_done(
+                        session,
+                        text_ids=set(text_ids.values()) - processed,
+                        enrichment_type=EnrichmentType.SELECTOR_EXTRACTION,
+                    )
                 )
+            return await _read_batch(batch, repos=repos, scanner=scanner, processed=processed)
 
-            completed, failed, written = await _extract_or_split(
-                batch, repos=repos, scanner=scanner, selector_cache=selector_cache, processed=processed
-            )
-            count += completed
-            failed_count += failed
-            mention_count += written
-            pbar.set_postfix(failed=failed_count, mentions=mention_count)
-            pbar.update(completed + failed)
+        following: _ReadBatch | None = None
+        try:
+            current = await claim_and_read()
+            while current is not None:
+                following = await claim_and_read()
+                completed, failed, written = await _extract_or_split(
+                    current.items,
+                    repos=repos,
+                    scanner=scanner,
+                    selector_cache=selector_cache,
+                    processed=processed,
+                    read=current,
+                )
+                count += completed
+                failed_count += failed
+                mention_count += written
+                pbar.set_postfix(failed=failed_count, mentions=mention_count)
+                pbar.update(completed + failed)
+                current, following = following, None
+        finally:
+            if following is not None:
+                following.scan.cancel()
 
     linked = await link_domain_selectors(session, dataset_id)
     logger.success(

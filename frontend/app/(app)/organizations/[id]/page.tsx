@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
+import { ChangeTypeButton } from "@/features/entities/components/change-type-menu";
 import { CommentSection } from "@/features/comments/components/comment-section";
 import { EntityAvatar } from "@/features/entities/components/entity-avatar";
 import { EntityEmblems } from "@/features/emblems/components/entity-emblems";
@@ -240,6 +241,9 @@ export default function OrganizationPage({ params }: { params: Promise<{ id: str
               <Pencil size={14} />
               Edit
             </Button>
+            {entity && (
+              <ChangeTypeButton entity={entity} onDone={(entityId) => router.replace(`/entities/${entityId}`)} />
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="icon" aria-label="More actions" disabled={!entity} className="h-9 w-9">

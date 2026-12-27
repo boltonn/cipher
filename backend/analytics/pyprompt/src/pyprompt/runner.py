@@ -139,8 +139,7 @@ async def _complete(
             down_for = time.monotonic() - _down_since[server]
             if down_for >= outage_seconds:
                 raise LlmUnreachableError(
-                    f"LLM server {server} has not answered for {down_for:.0f} s ({exc}); "
-                    "local model: `pyvllm up llm`"
+                    f"LLM server {server} has not answered for {down_for:.0f} s ({exc}); local model: `pyvllm up llm`"
                 ) from exc
             pause = min(30.0, 2.0**attempt)
             if isinstance(exc, APIStatusError):
@@ -198,6 +197,7 @@ class PromptRunner:
         *,
         reference_date: str | None = None,
         author: str | None = None,
+        recipient: str | None = None,
         prompt: str | None = None,
         model: str | None = None,
         travel_only: bool = False,
@@ -209,7 +209,9 @@ class PromptRunner:
         clipped = text[: self._settings.max_input_chars]
 
         pack = get_pack(TRAVEL_EVENTS if travel_only else EVENTS)
-        system, user = pack.load().render(text=clipped, reference_date=reference_date, author=author)
+        system, user = pack.load().render(
+            text=clipped, reference_date=reference_date, author=author, recipient=recipient
+        )
         if prompt:
             user = render_custom(prompt, clipped)
 
@@ -242,6 +244,7 @@ class PromptRunner:
         relation_labels: list[str] | None = None,
         reference_date: str | None = None,
         author: str | None = None,
+        recipient: str | None = None,
         model: str | None = None,
     ) -> CombinedExtraction:
         """Run the combined `extract` pack -- entities/relations and/or events in one call.
@@ -263,6 +266,7 @@ class PromptRunner:
             relation_labels=relation_labels,
             reference_date=reference_date,
             author=author,
+            recipient=recipient,
         )
         # Entity/relation `label` fields are enum-locked to the ontology vocabulary
         # (same as `extract_entities`); `events` stays permissive and is coerced.

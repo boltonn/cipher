@@ -293,6 +293,7 @@ async def fold_entity(
             notes="\n\n".join(n for n in [target.notes, source.notes] if n) or None,
             is_verified=target.is_verified or source.is_verified,
             is_display_name_set=target.is_display_name_set or source.is_display_name_set,
+            is_type_set=target.is_type_set or source.is_type_set,
         )
     )
     if person_values:

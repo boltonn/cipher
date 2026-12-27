@@ -14,7 +14,6 @@ from sqlalchemy import (
     delete,
     desc,
     func,
-    insert,
     or_,
     select,
     text,
@@ -36,12 +35,13 @@ from cipher.datastores.postgres.repositories.correspondence import (
 )
 from cipher.datastores.postgres.repositories.emptied_entities import drop_emptied_entities
 from cipher.datastores.postgres.repositories.name_group import refresh_name_groups, stale_name_count
+from cipher.datastores.postgres.search_facets import FacetKind, precounted_search_facets
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.mention import MentionTable
 from cipher.datastores.postgres.tables.name_group import NameGroupTable
-from cipher.datastores.postgres.utils import affected_rows, normalize_name, strip_null_bytes
+from cipher.datastores.postgres.utils import affected_rows, copy_insert, normalize_name, strip_null_bytes
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountBucket, EmailCountGroupBy, EmailCountRequest, EmailCounts
@@ -469,11 +469,9 @@ class PostgresMentionRepository(MentionRepository):
         if not mentions:
             return 0
         await self._assign_chunk_ids(mentions)
-        # render_nulls: every row has the same keys, so it's one executemany; otherwise each run of rows with
-        # different null columns is its own INSERT, and `mention`'s statement triggers fire for each (5x slower).
-        await self.session.execute(
-            insert(MentionTable).execution_options(render_nulls=True),
-            [strip_null_bytes(m.model_dump(by_alias=False)) for m in mentions],
+        # One statement for the batch: `mention`'s statement triggers then fire once, not once per thousand rows.
+        await copy_insert(
+            self.session, MentionTable, [strip_null_bytes(m.model_dump(by_alias=False)) for m in mentions]
         )
         if commit:
             await self.session.commit()
@@ -635,6 +633,25 @@ class PostgresMentionRepository(MentionRepository):
         )
         if commit:
             await self.session.commit()
+        return affected_rows(result)
+
+    async def attach_pairs(self, pairs: list[tuple[str, str]]) -> int:
+        """Resolve many mentions, each to its own entity, in one statement: `(mention_id, entity_id)` pairs.
+
+        One statement fires the mention triggers once, where an update per entity fires them per entity.
+        Doesn't commit. Returns rows updated.
+        """
+        if not pairs:
+            return 0
+        mention_ids, entity_ids = map(list, zip(*pairs, strict=True))
+        result = await self.session.execute(
+            text(
+                "UPDATE mention m SET entity_id = v.entity_id "
+                "FROM unnest(cast(:mention_ids AS text[]), cast(:entity_ids AS text[])) AS v(id, entity_id) "
+                "WHERE m.id = v.id"
+            ),
+            {"mention_ids": mention_ids, "entity_ids": entity_ids},
+        )
         return affected_rows(result)
 
     async def unresolved_name_groups(self, *, dataset_id: str, entity_types: list[EntityType]) -> list[dict]:
@@ -1216,8 +1233,20 @@ class PostgresMentionRepository(MentionRepository):
         await self.session.commit()
         return affected_rows(result)
 
-    async def type_facets(self, *, dataset_ids: list[str] | None) -> list[MentionTypeFacet]:
-        """Entity types (and selector types) mentioned in text, with how many texts mention each."""
+    async def type_facets(self, *, dataset_ids: list[str] | None, precounted: bool = True) -> list[MentionTypeFacet]:
+        """Entity types (and selector types) mentioned in text, with how many texts mention each.
+
+        `precounted`: the dataset profiles' counts when current (see `search_facets`), else counted here.
+        """
+        if precounted:
+            stored = await precounted_search_facets(
+                self.session,
+                dataset_ids=dataset_ids,
+                kind=FacetKind.MENTION_TYPES,
+                order=lambda facet: -facet["text_count"],
+            )
+            if stored is not None:
+                return [MentionTypeFacet(**facet) for facet in stored]
         scope = "AND m.dataset_ids && cast(:ds AS text[])" if dataset_ids is not None else ""
         rows = await self.session.execute(
             text(

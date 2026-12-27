@@ -3,7 +3,7 @@
 Takes `synth.py swap` output. For each language a stable sample of texts is cut to about `--max-chars`
 (at a paragraph break, never inside a span). Person names become that language's names (Faker) and
 addresses become that country's addresses (``nerd.data.world_addresses``), then every span is wrapped in a
-tag (`<per>`, `<org>`, `<loc>`, `<adr>`) and the model translates the text around them. A translation is
+tag (`<per>`, `<org>`, `<prd>`, `<loc>`, `<adr>`) and the model translates the text around them. A translation is
 kept only if every tag comes back, in order, with person and address contents unchanged; spans are read
 from the tags. Rows go to `<out-dir>/<lang>.jsonl` (resumable) for `synth.py bio --lang <lang>`.
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from loguru import logger
-from nerd.data.pii_swap import ADDRESS, ORG, PERSON, PLACE, shape_like
+from nerd.data.pii_swap import ADDRESS, ORG, PERSON, PLACE, PRODUCT, shape_like
 from nerd.data.world_addresses import LANGUAGES, fake_address
 from openai import APIError, AsyncOpenAI
 from tqdm.asyncio import tqdm
@@ -34,15 +34,16 @@ from tqdm.asyncio import tqdm
 NAMES = {"rus": "Russian", "ukr": "Ukrainian", "bel": "Belarusian", "kaz": "Kazakh", "bul": "Bulgarian"}
 NAMES |= {"srp": "Serbian (Cyrillic script)", "mkd": "Macedonian", "ara": "Arabic", "fas": "Persian (Farsi)"}
 NAMES |= {"zho": "Simplified Chinese"}
-TAGS = {PERSON: "per", ORG: "org", PLACE: "loc", ADDRESS: "adr"}
+TAGS = {PERSON: "per", ORG: "org", PRODUCT: "prd", PLACE: "loc", ADDRESS: "adr"}
 LABEL_OF = {tag: label for label, tag in TAGS.items()}
-_TAG = re.compile(r"<(per|org|loc|adr)>(.*?)</\1>", re.S)
+_TAG = re.compile(r"<(per|org|prd|loc|adr)>(.*?)</\1>", re.S)
 INSTRUCTIONS = (
     "Translate the user's text into {language}, the way a native speaker would write this email or web page. "
-    "Names and places are wrapped in tags: <per> person, <org> organization, <loc> place, <adr> street address.\n"
+    "Names and places are wrapped in tags: <per> person, <org> organization, <prd> product, <loc> place, "
+    "<adr> street address.\n"
     "- Keep every tag pair, in the same order, around the same entity. Never add, drop or merge tags.\n"
     "- Copy the contents of <per> and <adr> tags exactly, character for character.\n"
-    "- Inside <org> and <loc>, write the name as {language} text would: the usual {language} name of a "
+    "- Inside <org>, <prd> and <loc>, write the name as {language} text would: the usual {language} name of a "
     "well-known place, a transliteration, or the original Latin spelling for brands usually left in Latin.\n"
     "- Keep line breaks, blank lines, list markers, separators, numbers, odd spacing and capitalisation habits.\n"
     "- Return only the translated text."
@@ -191,7 +192,7 @@ def unmark(translated: str, expected: list[tuple[str, str]], *, keep_persons: bo
         length += len(inner)
         pos = match.end()
     rest = translated[pos:]
-    if re.search(r"</?(per|org|loc|adr)>", rest) or any(re.search(r"</?(per|org|loc|adr)>", t) for t in text):
+    if re.search(r"</?(per|org|prd|loc|adr)>", rest) or any(re.search(r"</?(per|org|prd|loc|adr)>", t) for t in text):
         return None
     text.append(rest)
     return "".join(text), spans

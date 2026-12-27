@@ -2,7 +2,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 
 from loguru import logger
-from sqlalchemy import any_, asc, delete, desc, func, literal, or_, select, update
+from sqlalchemy import any_, asc, delete, desc, func, literal, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset import DatasetRepository
@@ -31,6 +31,14 @@ from cipher.schemas.ingestion.dataset import (
     SortOrder,
 )
 from cipher.schemas.interaction.tag import TagTargetType
+
+# `grouping(filetype, filetype_group, bucket)` of each grouping set in `get_dataset_stats`: a bit per column left out
+_BY_FILETYPE, _BY_GROUP, _BY_BUCKET, _TOTAL = 0b011, 0b101, 0b110, 0b111
+
+
+def _most_first(items: list[FiletypeBreakdownItem]) -> list[FiletypeBreakdownItem]:
+    """Most files first, then by name (byte order, unnamed last), as `ORDER BY count DESC, name COLLATE "C"`."""
+    return sorted(items, key=lambda item: (-item.count, item.filetype is None, item.filetype or ""))
 
 
 class PostgresDatasetRepository(DatasetRepository):
@@ -269,43 +277,37 @@ class PostgresDatasetRepository(DatasetRepository):
         if request.filetype_group:
             where_clause.append(FileTable.filetype_group == request.filetype_group)
 
-        total_files, total_size_bytes = (
-            await self.session.execute(
-                select(
-                    func.count(FileTable.id),
-                    func.coalesce(func.sum(FileTable.size), 0),
-                ).where(*where_clause)
+        # one pass over the files for all four breakdowns (each its own scan took ~0.3 s on Enron)
+        bucket = func.date_trunc(request.granularity, FileTable.date_loaded)
+        rows = await self.session.execute(
+            select(
+                func.grouping(FileTable.filetype, FileTable.filetype_group, bucket),
+                FileTable.filetype,
+                FileTable.filetype_group,
+                bucket,
+                func.count(),
+                func.coalesce(func.sum(FileTable.size), 0),
             )
-        ).one()
-
-        filetype_rows = await self.session.execute(
-            select(FileTable.filetype, func.count(FileTable.id))
             .where(*where_clause)
-            .group_by(FileTable.filetype)
-            .order_by(desc(func.count(FileTable.id)), FileTable.filetype.collate("C"))
+            .group_by(
+                func.grouping_sets(
+                    tuple_(FileTable.filetype), tuple_(FileTable.filetype_group), tuple_(bucket), tuple_()
+                )
+            )
         )
-        by_filetype = [FiletypeBreakdownItem(filetype=filetype, count=count) for filetype, count in filetype_rows.all()]
-
-        filetype_group_rows = await self.session.execute(
-            select(FileTable.filetype_group, func.count(FileTable.id))
-            .where(*where_clause)
-            .group_by(FileTable.filetype_group)
-            .order_by(desc(func.count(FileTable.id)), FileTable.filetype_group.collate("C"))
+        by_set: dict[int, list] = {_BY_FILETYPE: [], _BY_GROUP: [], _BY_BUCKET: [], _TOTAL: []}
+        for grouping, *row in rows.all():
+            by_set[grouping].append(row)
+        _, _, _, total_files, total_size_bytes = by_set[_TOTAL][0] if by_set[_TOTAL] else (None, None, None, 0, 0)
+        by_filetype = _most_first(
+            [FiletypeBreakdownItem(filetype=row[0], count=row[3]) for row in by_set[_BY_FILETYPE]]
         )
-        by_filetype_group = [
-            FiletypeBreakdownItem(filetype=filetype_group, count=count)
-            for filetype_group, count in filetype_group_rows.all()
-        ]
-
-        bucket_expr = func.date_trunc(request.granularity, FileTable.date_loaded)
-        histogram_rows = await self.session.execute(
-            select(bucket_expr.label("bucket"), func.count(FileTable.id))
-            .where(*where_clause)
-            .group_by(bucket_expr)
-            .order_by(bucket_expr)
+        by_filetype_group = _most_first(
+            [FiletypeBreakdownItem(filetype=row[1], count=row[3]) for row in by_set[_BY_GROUP]]
         )
         loaded_over_time = [
-            LoadHistogramBucket(date_bucket=bucket, count=count) for bucket, count in histogram_rows.all()
+            LoadHistogramBucket(date_bucket=row[2], count=row[3])
+            for row in sorted(by_set[_BY_BUCKET], key=lambda row: (row[2] is None, row[2] or datetime.min))
         ]
 
         return DatasetStatsResponse(

@@ -153,7 +153,7 @@ def test_one_type_per_name():
     given = frozenset({"yoshua", "kevin", "greg"})
 
     def decide(key: str, p: int, o: int, v: EntityType | None = None) -> EntityType | None:
-        return _decide_name_type(key, person=p, organization=o, verified=v, given_names=given)
+        return _decide_name_type(key, person=p, organization=o, settled=v, given_names=given)
 
     assert decide("yoshua bengio", 1, 3) == EntityType.PERSON
     assert decide("kevin oduya", 1, 1) == EntityType.PERSON
@@ -170,12 +170,16 @@ def test_one_type_per_name():
             "quillfield airways",
             person=3,
             organization=1,
-            verified=None,
+            settled=None,
             given_names=given,
             spellings=["Quillfield Airways", "Quillfield Airways, Inc"],
         )
         == EntityType.ORGANIZATION
     )
+    # a legal form loses to overwhelming person tags: a stray `Wexley Inc`, or `/Corp/` in every spelling
+    assert decide("ida wexley inc", 8000, 4) == EntityType.PERSON
+    assert decide("ida wexley corp acme", 500, 0) == EntityType.PERSON
+    assert decide("ida wexley inc", 8000, 4, EntityType.ORGANIZATION) == EntityType.ORGANIZATION
     group = _group(normalized_value="harris", mention_ids=["m"] * 50, type_undecided=True)
     assert not _can_create(group, CFG)
 

@@ -217,10 +217,11 @@ $$
 """,
     # Shared content's datasets are those of the files holding it: recompute them for these texts and
     # bytes (call once per batch after writing files or content). Rows already right aren't rewritten,
-    # since rewriting a row re-inserts it into every index.
+    # since rewriting a row re-inserts it into every index. Generic plans: plans made for each call's
+    # arrays took 1.5 s a batch of 200 texts on Enron, the generic ones 30-70 ms.
     """
 CREATE OR REPLACE FUNCTION cipher_content_datasets(text_ids text[], sha256s text[]) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public SET plan_cache_mode = force_generic_plan AS $$
 BEGIN
     UPDATE extracted_text t SET dataset_ids = d.ids
     FROM (

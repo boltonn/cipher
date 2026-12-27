@@ -10,6 +10,7 @@ from sqlalchemy import text
 # Importing the tables package registers every table class on the shared
 # Base.metadata, in FK-dependency order, as a side effect.
 import cipher.datastores.postgres.tables as tables  # noqa: F401
+from cipher.datastores.postgres.repositories.chunk_retrieval import BM25_INDEX_SQL
 from cipher.datastores.postgres.tables.base import Base
 from cipher.datastores.postgres.utils import engine_of
 
@@ -20,9 +21,7 @@ EXTENSIONS = ["vector", "pg_trgm", "postgis", "unaccent"]
 # Optional (ParadeDB): without it keyword search downgrades to core full-text. docs/search.md
 BM25 = [
     "CREATE EXTENSION IF NOT EXISTS pg_search",
-    """CREATE INDEX IF NOT EXISTS ix_chunk_text_bm25 ON chunk
-       USING bm25 (id, text, dataset_id, filetype_group, file_id, language)
-       WITH (key_field=id, text_fields='{"text": {"tokenizer": {"type": "icu"}}}')""",
+    BM25_INDEX_SQL.replace("CREATE INDEX", "CREATE INDEX IF NOT EXISTS", 1),
 ]
 # Objects the table models don't declare (migrations add them on upgraded databases).
 EXTRAS = [

@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CommentSection } from "@/features/comments/components/comment-section";
 import { EntityDatasets } from "@/features/datasets/components/entity-datasets";
+import { ChangeTypeButton } from "@/features/entities/components/change-type-menu";
 import { EditEntityDialog } from "@/features/entities/components/edit-entity-dialog";
 import { EntityGraph } from "@/features/entities/components/entity-graph";
 import { EntityMergePanel } from "@/features/entities/components/entity-merge-list";
@@ -147,6 +148,10 @@ export default function EntityDetailPage({ params }: { params: Promise<{ id: str
               >
                 <Pencil size={14} /> Edit
               </Button>
+              <ChangeTypeButton
+                entity={entity}
+                onDone={(entityId) => entityId !== id && router.replace(`/entities/${entityId}`)}
+              />
               {(entity.entityType !== "person" || entity.isProvisional) && (
                 <>
                   <Button

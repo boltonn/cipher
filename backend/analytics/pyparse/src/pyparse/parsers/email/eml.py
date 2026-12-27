@@ -373,11 +373,15 @@ def _winmail_attachments(winmail: WinmailContent, *, sink: ChildSink) -> list[Fi
 
 
 _X_ENTRY_RE = re.compile(r"\s*(.*?)\s*<[^>]*>\s*(?:,|$)")
+_DIRECTORY_TAG_RE = re.compile(r"\s*\([A-Za-z][\w&.\-]{1,14}\)$")
 
 
 def _x_display_name(entry: str) -> str | None:
-    """`Dunton, Heather` -> `Heather Dunton`; `Mark Whitt/DEN/ECT@ENRON` -> `Mark Whitt`; a bare address -> None."""
-    entry = entry.strip().strip("'\"").strip()
+    """`Dunton, Heather` -> `Heather Dunton`; `Mark Whitt/DEN/ECT@ENRON` -> `Mark Whitt`; a bare address -> None.
+
+    A trailing one-word directory tag (`(PR)`, `(Houston)`, `(E-mail)`) is dropped.
+    """
+    entry = _DIRECTORY_TAG_RE.sub("", entry.strip().strip("'\"").strip())
     if "/" in entry and "@" in entry:
         entry = entry.split("/", 1)[0].strip()
     if not entry or "@" in entry:
@@ -397,16 +401,26 @@ def x_header_names(value: str) -> list[str | None]:
     return [_x_display_name(entry) for entry in entries]
 
 
+def _is_split_address(address: str) -> bool:
+    """An export that split `Last, First (TAG)` at its comma leaves `tag <.last@host>`: a local part starting with a dot."""
+    return address.lstrip("'\"").startswith(".")
+
+
 def _fill_missing_names(participants: list[NamedParticipantDict], x_value: str | None) -> None:
-    """Name address-only participants from the matching X- header, only when the two lists line up."""
-    if not x_value or all(p.get("name") for p in participants):
-        return
-    names = x_header_names(x_value)
-    if len(names) != len(participants):
-        return
-    for participant, name in zip(participants, names, strict=True):
-        if name and not participant.get("name"):
-            participant["name"] = name
+    """Name participants from the matching X- header, only when the two lists line up.
+
+    Fills address-only participants, and replaces the fragment name an export's comma split left behind
+    (dropped when the lists don't line up: `legal` or `e-mail` is a directory tag, never a name).
+    """
+    split = [_is_split_address(p.get("value") or "") for p in participants]
+    needs_name = [is_split or not p.get("name") for p, is_split in zip(participants, split, strict=True)]
+    names = x_header_names(x_value) if x_value and any(needs_name) else []
+    aligned = len(names) == len(participants)
+    for index, participant in enumerate(participants):
+        if aligned and names[index] and needs_name[index]:
+            participant["name"] = names[index]
+        elif split[index]:
+            participant["name"] = None
 
 
 def extract_metadata(msg: Message, *, return_raw_header: bool) -> dict[str, Any]:

@@ -32,6 +32,7 @@ from cipher.datastores.postgres.index_progress import execute_with_index_progres
 from cipher.datastores.postgres.repositories.correspondence import ROLE_PATHS, copy_conditions, identity_sql
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.mention import PostgresMentionRepository
+from cipher.datastores.postgres.search_facets import FacetKind, precounted_search_facets
 from cipher.datastores.postgres.tables.chunk import CHUNK_EMBEDDING_DIMENSION
 from cipher.datastores.postgres.utils import affected_rows, normalize_name
 from cipher.datastores.postgres.vector_indexes import VectorPath, text_array_literal, vector_path
@@ -56,6 +57,15 @@ from cipher.schemas.content.search import (
 )
 
 _BM25_INDEX = "ix_chunk_text_bm25"
+# Content dates are in the index so a date range is a range query inside it: outside it, pg_search checks
+# each keyword match's table row per bound, which ran "gas" in six months of Enron for over ten minutes.
+BM25_INDEX_SQL = (
+    f"CREATE INDEX {_BM25_INDEX} ON chunk USING bm25 "
+    "(id, text, text_translated, text_id, dataset_ids, filetype_groups, language, date_content_min, date_content_max) "
+    "WITH (key_field='id', text_fields='"
+    '{"text": {"tokenizer": {"type": "icu"}}, "text_translated": {"tokenizer": {"type": "icu"}}, '
+    '"dataset_ids": {"tokenizer": {"type": "keyword"}, "fast": true}}\')'
+)
 _HNSW_INDEX = "ix_chunk_embedding_bq"
 _TSV_INDEX = "ix_chunk_text_tsv"
 # Search indexes are dropped before a bulk embed and rebuilt after -- HNSW and
@@ -663,11 +673,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             try:
                 await execute_with_index_progress(
                     await self.session.connection(),
-                    f"CREATE INDEX {_BM25_INDEX} ON chunk USING bm25 "
-                    "(id, text, text_translated, text_id, dataset_ids, filetype_groups, language) "
-                    "WITH (key_field='id', text_fields='"
-                    '{"text": {"tokenizer": {"type": "icu"}}, "text_translated": {"tokenizer": {"type": "icu"}}, '
-                    '"dataset_ids": {"tokenizer": {"type": "keyword"}, "fast": true}}\')',
+                    BM25_INDEX_SQL,
                     desc="Building keyword index",
                 )
                 await self.session.commit()
@@ -931,8 +937,22 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
                 {"ids": list(languages), "languages": list(languages.values())},
             )
 
-    async def language_facets(self, *, dataset_ids: list[str] | None) -> list[SourceValueCount]:
-        """Each detected passage language with the number of texts in it, most first."""
+    async def language_facets(
+        self, *, dataset_ids: list[str] | None, precounted: bool = True
+    ) -> list[SourceValueCount]:
+        """Each detected passage language with the number of texts in it, most first.
+
+        `precounted`: the dataset profiles' counts when current (see `search_facets`), else counted here.
+        """
+        if precounted:
+            stored = await precounted_search_facets(
+                self.session,
+                dataset_ids=dataset_ids,
+                kind=FacetKind.LANGUAGES,
+                order=lambda facet: (-facet["file_count"], facet["value"]),
+            )
+            if stored is not None:
+                return [SourceValueCount(**facet) for facet in stored]
         rows = await self.session.execute(
             sa_text(
                 "SELECT language, count(DISTINCT text_id) AS file_count FROM chunk "
@@ -1412,7 +1432,9 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         await self._resolve_ranker()
         await self._resolve_expand(query)
         await self._resolve_mention_filters(query)
-        if self._checked_texts == []:  # "checked" with none checked yet: nothing to search (and no empty array)
+        # a filter whose texts were looked up and none qualify (e.g. "with attachments" on a dataset without any,
+        # or "checked" with none checked yet): nothing can match, and searching anyway scans every hit
+        if any(texts == [] for _, texts in self._text_lists(query)):
             return PaginatedFileSearchResponse(
                 total=0, total_is_exact=True, page=query.page, limit=query.limit, data=[], shape=None
             )

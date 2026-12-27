@@ -26,6 +26,10 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
+# Local files smaller than this are typed one at a time (see `load_files`).
+SMALL_LOCAL_BYTES = 256_000
+
+
 async def create_dataset(
     session: "AsyncSession",
     name: str,
@@ -97,7 +101,7 @@ async def load_files(
     exclude: Sequence[str] = (),
     limit: int | None = None,
     batch_size: int = 100,
-    concurrency: int = 16,
+    concurrency: int | None = None,
     on_progress: Callable[[dict], Awaitable[None]] | None = None,
 ) -> int:
     """Crawl a directory or `s3://bucket/prefix/` into `file` rows (typed and hashed, nothing copied).
@@ -113,7 +117,9 @@ async def load_files(
         exclude: Globs that drop a file.
         limit: Stop after this many new files.
         batch_size: Files typed (concurrently) and written per round trip.
-        concurrency: Files typed at once (remote reads overlap).
+        concurrency: Files typed at once. Default: 16 for remote files (their reads overlap); for local ones,
+            one at a time under `SMALL_LOCAL_BYTES` (their typing holds the GIL, so threads were slower) and
+            four at a time above it (hashing big files releases it).
         on_progress: Awaited with `{found, staged, already_staged, is_listing_done}` after each batch.
 
     Returns:
@@ -121,7 +127,10 @@ async def load_files(
     """
     file_repo = PostgresFileRepository(session=session)
     staged_paths = set((await session.scalars(select(FileTable.path).where(FileTable.dataset_id == dataset_id))).all())
-    limiter = anyio.CapacityLimiter(concurrency)
+    if concurrency or not is_local(uri):
+        small_limiter = large_limiter = anyio.CapacityLimiter(concurrency or 16)
+    else:
+        small_limiter, large_limiter = anyio.CapacityLimiter(1), anyio.CapacityLimiter(4)
     progress = {"found": 0, "staged": 0, "already_staged": 0, "is_listing_done": False}
     total = None  # a bucket is listed page by page: counting it first would list it twice
     if is_local(uri):
@@ -133,16 +142,26 @@ async def load_files(
 
     async def type_one(found: FoundFile) -> FileCreate:
         return await anyio.to_thread.run_sync(
-            lambda: _file_create(file_typer, found, dataset_id=dataset_id), limiter=limiter
+            lambda: _file_create(file_typer, found, dataset_id=dataset_id),
+            limiter=small_limiter if found.size < SMALL_LOCAL_BYTES else large_limiter,
         )
 
-    async def flush(batch: list[FoundFile]) -> None:
-        creates = await asyncio.gather(*(type_one(found) for found in batch))
-        await file_repo.bulk_upsert_files(list(creates))
+    writing: asyncio.Task[None] | None = None
+
+    async def write(creates: list[FileCreate]) -> None:
+        await file_repo.bulk_upsert_files(creates)
         progress["staged"] += len(creates)
         pbar.update(len(creates))
         if on_progress:
             await on_progress(dict(progress))
+
+    async def flush(batch: list[FoundFile]) -> None:
+        """Type a batch, then write it while the next batch is typed (one write in flight)."""
+        nonlocal writing
+        creates = list(await asyncio.gather(*(type_one(found) for found in batch)))
+        if writing is not None:
+            await writing
+        writing = asyncio.create_task(write(creates))
 
     batch: list[FoundFile] = []
     async for found in list_files(uri, include=include, exclude=exclude):
@@ -164,7 +183,9 @@ async def load_files(
     progress["is_listing_done"] = True
     if batch:
         await flush(batch)
-    elif on_progress:
+    if writing is not None:
+        await writing
+    if on_progress and not batch:  # the last write reported before the listing was done
         await on_progress(dict(progress))
     pbar.close()
 

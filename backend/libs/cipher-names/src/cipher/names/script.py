@@ -5,6 +5,7 @@ pick a transliteration path and to seed culture inference.
 """
 
 from enum import StrEnum
+from functools import lru_cache
 
 __all__ = ["Script", "script_histogram", "dominant_script"]
 
@@ -76,6 +77,8 @@ def script_histogram(text: str) -> dict[Script, int]:
     return counts
 
 
+# Pure and called per scored pair, so the same names come back thousands of times in a resolution run.
+@lru_cache(maxsize=65_536)
 def dominant_script(text: str) -> Script:
     """The script most of the string's letters belong to. `OTHER` when there are none."""
     counts = script_histogram(text)

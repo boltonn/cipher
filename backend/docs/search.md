@@ -232,6 +232,12 @@ correspondents, an image sample spread over CLIP space, and the cached AI brief.
 so it is access-gated. Several datasets merge in the API (counts sum, top lists merge over each one's top
 200).
 
+It also stores the search page's filter counts (`search_facets`: from-the-data tags, message states, file
+types, attachment types, entity types, languages), which take seconds to count on a large dataset. The
+filter menus read them while no pipeline step has run on the dataset since the profile; otherwise they
+count live. Analyst edits show at the next profile, and several datasets' counts sum (a text two of them
+hold counts twice).
+
 **Salience, not frequency.** Counted over raw files, bulk mail dominates "key people" (Medium, Quora,
 Google). So people and organizations are counted over **non-bulk files only**: files without
 `promotions` / `updates` / `social` / `forums` source tags or the `spam` state. A dataset with no source

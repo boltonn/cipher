@@ -28,6 +28,10 @@ if TYPE_CHECKING:
     from cipher.datastores.postgres.tables.person import PersonTable
 
 
+TRIGRAM_INDEXED_TYPES = (EntityType.PERSON.name, EntityType.ORGANIZATION.name)
+"""Entity types (stored names) with a trigram name index of their own: `ix_entity_name_trgm_<type>`."""
+
+
 class EntityTable(Base):
     """The thin supertype node of the knowledge graph.
 
@@ -59,6 +63,9 @@ class EntityTable(Base):
     """Auto-created by the resolver, not yet merged into another entity or promoted."""
     is_display_name_set: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     """An analyst set the display name; resolution never re-picks it (`cipher.names.pick_display_name`)."""
+
+    is_type_set: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    """An analyst changed the type; resolution keeps it for every mention of the name."""
 
     """`graph-analytics` results per `<projection>:<dataset_id>` (`NodeMetrics`), replaced on each run."""
 
@@ -94,6 +101,18 @@ class EntityTable(Base):
             "display_name_normalized",
             postgresql_using="gin",
             postgresql_ops={"display_name_normalized": "gin_trgm_ops"},
+        ),
+        # One per type name resolution scores: a name's candidates are of its own type, and selectors
+        # (most entities, addresses mostly) would otherwise fill the trigram scan (5x slower on Enron).
+        *(
+            Index(
+                f"ix_entity_name_trgm_{entity_type.lower()}",
+                "display_name_normalized",
+                postgresql_using="gin",
+                postgresql_ops={"display_name_normalized": "gin_trgm_ops"},
+                postgresql_where=text(f"entity_type = '{entity_type}'"),
+            )
+            for entity_type in TRIGRAM_INDEXED_TYPES
         ),
         Index("ix_entity_dataset_ids", "dataset_ids", postgresql_using="gin"),
         Index("ix_entity_tags_gin", "tags", postgresql_using="gin"),

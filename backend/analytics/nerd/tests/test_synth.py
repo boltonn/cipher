@@ -174,3 +174,51 @@ def test_names_are_cut_at_notes_routing_and_split_at_column_gaps():
         "WEXLEY, GREG",
         "ZOE WEXLEY",
     ]
+
+
+def test_a_company_name_labelled_as_a_product_becomes_an_organization() -> None:
+    from nerd.data.pii_swap import ORG, PRODUCT, Span, relabel_orgs
+
+    text = "Pay with your Quillpay account or Quillpay Cloud."
+    spans = [Span(14, 22, PRODUCT), Span(34, 48, PRODUCT)]
+    kinds = {"Quillpay": "organization", "Quillpay Cloud": "product"}
+    assert [(text[s.start : s.end], s.label) for s in relabel_orgs(text, spans, kinds=kinds)] == [
+        ("Quillpay", ORG),
+        ("Quillpay Cloud", PRODUCT),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("surface", "label", "kept"),
+    [
+        ("Greg....sorry", PERSON, "Greg"),
+        ("Greg Wexley.......Millbrook", PERSON, "Greg Wexley"),
+        ("Wexley…we", PERSON, "Wexley"),
+        ("....Wexley", PERSON, "Wexley"),
+        ("Hilltop Suites...$77.00", ORG, "Hilltop Suites"),
+        ("Greg Wexley2", PERSON, "Greg Wexley"),
+        ("Fennow3", ORG, "Fennow3"),
+        ("G. W. Wexley", PERSON, "G. W. Wexley"),
+    ],
+)
+def test_names_end_at_dot_runs_and_lose_glued_digits(surface, label, kept):
+    text = f"Hey {surface} and more"
+    start = text.index(surface)
+    spans = clean_spans(text, [Span(start, start + len(surface), label)])
+    assert [text[s.start : s.end] for s in spans] == [kept]
+
+
+def test_a_known_company_name_is_labelled_before_capitalised_words_but_products_stay_whole(monkeypatch):
+    from pathlib import Path
+
+    from nerd.data.pii_swap import PRODUCT
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from synth import consistent  # ty: ignore[unresolved-import]
+
+    text = "Read the Quillpay Privacy Statement, then order a Quillpay Debit Card."
+    spans = consistent(text, [], orgs=frozenset({"Quillpay"}), products=frozenset({"Quillpay Debit Card"}))
+    assert sorted((text[s.start : s.end], s.label) for s in spans) == [
+        ("Quillpay", ORG),
+        ("Quillpay Debit Card", PRODUCT),
+    ]

@@ -100,7 +100,7 @@ class EntityAttachResult(BaseModel):
 
 
 class EntityRetypeRequest(EntityBatchRequest):
-    """Auto-created entities to change to another type (person / organization / location)."""
+    """Auto-created entities to change to another type (person / organization / product / group / location)."""
 
     entity_type: EntityType
 

@@ -332,6 +332,25 @@ def test_junk_names_are_dropped_or_trimmed(surface, label, kept):
     assert (m.surface_text if m else None) == kept
 
 
+@pytest.mark.parametrize(
+    ("surface", "label", "kept"),
+    [
+        ("Greg....sorry", "person", "Greg"),
+        ("Greg Wexley.................Millbrook", "person", "Greg Wexley"),
+        ("Hilltop Suites Pittsburgh..........$77.00", "organization", "Hilltop Suites Pittsburgh"),
+        ("....Wexley", "person", "Wexley"),
+        ("Wexley…we", "person", "Wexley"),
+        ("..........127", "organization", None),
+        ("G. W. Wexley", "person", "G. W. Wexley"),
+    ],
+)
+def test_a_run_of_dots_ends_a_name(surface, label, kept):
+    m = _tagged(f"Hey {surface} and more", surface, label)
+    assert (m.surface_text if m else None) == kept
+    if m:
+        assert m.end_offset - m.start_offset == len(kept)
+
+
 def test_a_full_name_before_a_title_is_not_widened():
     content = "From: Greg Wexley, Executive Vice President\n"
     assert _tagged(content, "Greg Wexley").surface_text == "Greg Wexley"
@@ -347,7 +366,10 @@ def test_address_drops_a_trailing_field_label(tail):
 
 def test_to_mention_keeps_products_and_groups():
     content = "Moved our backups to Google Cloud before the Chess Club meeting."
-    for surface, label, entity_type in [("Google Cloud", "product.name", "product"), ("Chess Club", "group.name", "group")]:
+    for surface, label, entity_type in [
+        ("Google Cloud", "product.name", "product"),
+        ("Chess Club", "group.name", "group"),
+    ]:
         start = content.index(surface)
         mention = _to_mention(
             EntitySpan(surface_text=surface, label=label, start_offset=start, end_offset=start + len(surface)),

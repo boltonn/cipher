@@ -11,6 +11,7 @@ Which tier ran is reported by `backend()` for diagnostics.
 """
 
 import unicodedata
+from functools import lru_cache
 
 __all__ = ["to_latin", "backend"]
 
@@ -122,6 +123,8 @@ def _builtin_latin(text: str) -> str:
     return "".join(out)
 
 
+# Pure and called per scored pair, so the same names come back thousands of times in a resolution run.
+@lru_cache(maxsize=65_536)
 def to_latin(text: str) -> str:
     """Return `text` as lowercase ASCII Latin, or ``""`` if nothing romanizable remains."""
     if not text:

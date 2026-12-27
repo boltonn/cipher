@@ -92,6 +92,8 @@ export interface EmailDomainExplanation {
   domain: string;
   addresses: string[];
   emailsSent: number;
+  /** Absent on suggestions made before recipients counted. */
+  emailsReceived?: number;
   organization: string;
   organizationSignatures: number;
   domainSignatures: number;
