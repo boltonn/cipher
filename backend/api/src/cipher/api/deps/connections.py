@@ -29,6 +29,7 @@ from cipher.datastores.neo4j.config import neo4j_driver
 from cipher.datastores.postgres.request_session import RequestSession
 from cipher.datastores.postgres.scope import scoped
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.utils import wait_for_schema_setup
 from cipher.datastores.registry import Backend
 from cipher.schemas._base.exceptions import ConfigurationError
 
@@ -96,6 +97,10 @@ def get_async_engine_from_settings() -> AsyncEngine:
         pool_size=postgres.pool_size,
         max_overflow=postgres.max_overflow,
         pool_pre_ping=True,
+        # Compiling a page's query costs more than it saves (20-25% of the slowest pages on Enron). And plan each query
+        # for its values: after five runs on a connection Postgres may keep one plan for any values, which for lists
+        # of names read whole tables (0.25 s became 2.6 s).
+        connect_args={"server_settings": {"jit": "off", "plan_cache_mode": "force_custom_plan"}},
     )
 
 
@@ -110,6 +115,7 @@ async def init_db_from_settings() -> None:
     """
     ranker_ext = _RANKER_EXTENSION.get(settings.retrieval.text_ranker)
     async with get_async_engine_from_settings().begin() as conn:
+        await wait_for_schema_setup(conn)
         for ext in ("vector", "pg_trgm", "postgis", "unaccent"):
             await conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {ext}"))
         if ranker_ext is not None:

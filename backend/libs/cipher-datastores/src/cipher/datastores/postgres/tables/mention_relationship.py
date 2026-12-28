@@ -77,4 +77,5 @@ class MentionRelationshipTable(Base):
             name="uq_mention_relationship_triple",
         ),
         Index("ix_mention_relationship_dataset_ids", "dataset_ids", postgresql_using="gin"),
+        Index("ix_mention_relationship_file_id", "file_id", postgresql_where=text("file_id IS NOT NULL")),
     )

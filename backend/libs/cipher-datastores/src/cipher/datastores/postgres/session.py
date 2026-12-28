@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from cipher.datastores.postgres.config import PostgresConfig
 from cipher.datastores.postgres.tables.base import Base
+from cipher.datastores.postgres.utils import wait_for_schema_setup
 
 # Extensions the app hard-requires (fail loudly if missing) vs. optional ones
 # that upgrade multilingual full-text ranking. The keyword-ranker extension
@@ -40,6 +41,7 @@ async def init_db(config: PostgresConfig):
     and logged; their absence only degrades non-Latin full-text ranking.
     """
     async with get_async_engine(config).begin() as conn:
+        await wait_for_schema_setup(conn)
         for ext in _REQUIRED_EXTENSIONS:
             await conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {ext}"))
         for ext in _OPTIONAL_EXTENSIONS:

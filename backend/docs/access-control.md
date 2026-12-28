@@ -160,6 +160,19 @@ Admins and pipelines (`cipher ...`) run as the owning role, which row-level secu
 to. In production, the API's database user must be able to `SET ROLE cipher_member` (the
 migration runs `GRANT cipher_member TO CURRENT_USER`; a separate API user needs the same grant).
 
+**Speed.** Postgres checks the policy before any condition whose function isn't marked `LEAKPROOF`, and such a
+condition can't use an index: a non-admin opening an email read the whole `file` table. The functions behind
+email, name and title lookups are marked (`LEAKPROOF_FUNCTIONS`, `tables/access.py`; checked at every API start,
+since a dump doesn't carry the marks). Add one only if neither its result nor its errors can tell a reader
+about a hidden row. Casts from text never qualify: `'…'::timestamptz` fails with the value in the message.
+Marking needs a Postgres superuser, which RDS doesn't give. So the everyday lookups (an email's copies and
+conversation, file names, entity names) don't rely on it: a restricted request runs them through
+`cipher_find_files` / `cipher_find_entities` (`LOOKUP_FUNCTIONS`, called by `postgres/lookups.py`). These run as the
+tables' owner, so each limits itself to `cipher_scope()` and returns ids only; the query then reads the rows under
+the policies. A new lookup by JSON field, `LIKE` or `%` goes there. `cipher_selector_counts`
+is there for another reason: the policy on `selector` looks up every selector's entity one at a time. Time every new query as a non-admin on the
+largest dataset too, not only as an admin.
+
 An entity outside the viewer's datasets returns **404**, not 403, so its existence isn't
 confirmed.
 

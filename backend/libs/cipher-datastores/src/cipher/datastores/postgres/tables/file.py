@@ -80,7 +80,7 @@ class FileTable(Base):
     # A true email attachment (not an image the body shows inline); `parent_id` is the email.
     is_attachment: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     text_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("extracted_text.id", ondelete="SET NULL"), nullable=True, index=True
+        String, ForeignKey("extracted_text.id", ondelete="SET NULL"), nullable=True
     )
     """The file's extracted text, shared by every copy with the same text."""
     metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB(none_as_null=True), nullable=True)
@@ -134,6 +134,16 @@ class FileTable(Base):
         ),
         Index("ix_file_attachment_parent", "parent_id", postgresql_where=text("is_attachment")),
         Index("ix_file_filetype", "filetype"),
+        # a text's earliest copy (optionally in some datasets) without reading the files
+        Index("ix_file_text_copies", "text_id", "date_created", "id", postgresql_include=["dataset_id"]),
+        Index("ix_file_dataset_filename", "dataset_id", text('filename COLLATE "C"')),
+        Index(
+            "ix_file_dataset_filetype",
+            "dataset_id",
+            "filetype_group",
+            "filetype",
+            postgresql_include=["size", "text_id"],
+        ),
     )
 
 

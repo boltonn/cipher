@@ -76,7 +76,7 @@ class MentionTable(Base):
 
     __table_args__ = (
         Index("ix_mention_dataset_ids", "dataset_ids", postgresql_using="gin"),
-        Index("ix_mention_entity", "entity_id"),
+        Index("ix_mention_entity_date", "entity_id", "date_created"),
         Index("ix_mention_entity_attribute", "entity_id", "entity_attribute"),
         Index("ix_mention_file", "file_id"),
         Index("ix_mention_mentioned", "mentioned_type", "mentioned_id"),

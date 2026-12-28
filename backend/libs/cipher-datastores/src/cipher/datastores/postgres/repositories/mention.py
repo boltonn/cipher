@@ -575,31 +575,40 @@ class PostgresMentionRepository(MentionRepository):
             copy_scope = "AND f1.dataset_id = ANY(cast(:dataset_ids AS text[]))"
         # Each source (a text, or a copy for header/document evidence) is shown through its earliest copy;
         # a file's text and its own header evidence land on the same copy, so rows merge per file.
+        # Only the page's files are counted up: the entity can be in tens of thousands.
         sql = f"""
-            WITH ms AS (
-                SELECT {source_sql()} AS source, m.extractor, m.start_offset, m.mentioned_type
+            WITH ms AS MATERIALIZED (
+                SELECT {source_sql()} AS source, m.file_id IS NULL AS is_text, m.extractor, m.start_offset,
+                       m.mentioned_type
                 FROM mention m
                 WHERE m.entity_id = :entity_id {mention_scope}
-            ), sf AS (
+            ), sf AS MATERIALIZED (
                 SELECT s.source, f.id AS file_id
-                FROM (SELECT DISTINCT source FROM ms) s JOIN LATERAL (
-                    SELECT f1.id FROM file f1 WHERE (f1.id = s.source OR f1.text_id = s.source) {copy_scope}
+                FROM (SELECT DISTINCT source FROM ms WHERE is_text) s JOIN LATERAL (
+                    SELECT f1.id FROM file f1 WHERE f1.text_id = s.source {copy_scope}
                     ORDER BY f1.date_created, f1.id LIMIT 1
                 ) f ON true
-            ), per_file AS (
+                UNION ALL
+                SELECT s.source, f1.id
+                FROM (SELECT DISTINCT source FROM ms WHERE NOT is_text) s JOIN file f1 ON f1.id = s.source {copy_scope}
+            ), page AS MATERIALIZED (
+                SELECT f.id AS file_id, {content_date_sql("f")} AS date_content
+                FROM (SELECT DISTINCT file_id FROM sf) p JOIN file f ON f.id = p.file_id
+                ORDER BY date_content DESC NULLS LAST, f.id
+                LIMIT :limit OFFSET :offset
+            )
+            SELECT page.*, f.dataset_id, f.filename, f.filetype_group, f.metadata->>'title' AS title,
+                   found.extractors, found.mention_count, found.focus_offset,
+                   (SELECT count(*) FROM (SELECT DISTINCT file_id FROM sf) d) AS total
+            FROM page JOIN file f ON f.id = page.file_id JOIN (
                 SELECT sf.file_id,
                        array_agg(DISTINCT ms.extractor) FILTER (WHERE ms.extractor IS NOT NULL) AS extractors,
                        count(*) AS mention_count,
                        min(ms.start_offset) FILTER (WHERE ms.mentioned_type = 'EXTRACTED_TEXT') AS focus_offset
-                FROM ms JOIN sf USING (source)
+                FROM (SELECT * FROM sf WHERE file_id IN (SELECT file_id FROM page)) sf JOIN ms USING (source)
                 GROUP BY sf.file_id
-            )
-            SELECT p.extractors, p.mention_count, p.focus_offset, f.id AS file_id, f.dataset_id, f.filename,
-                   f.filetype_group, f.metadata->>'title' AS title, {content_date_sql("f")} AS date_content,
-                   count(*) OVER () AS total
-            FROM per_file p JOIN file f ON f.id = p.file_id
-            ORDER BY date_content DESC NULLS LAST, f.id
-            LIMIT :limit OFFSET :offset
+            ) found ON found.file_id = page.file_id
+            ORDER BY page.date_content DESC NULLS LAST, page.file_id
         """
         rows = (await self.session.execute(text(sql), params)).mappings().all()
         return PaginatedEntitySourceFilesResponse(

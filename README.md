@@ -58,10 +58,11 @@ Postgres 18 you manage with the extensions in [assets/README.md](assets/README.m
 ```bash
 # 1. Postgres 18 with pgvector, pg_search and PostGIS (the ParadeDB image has them all).
 #    shm >= 1 GB, or HNSW index builds fail. shared_buffers big enough to hold the chunk search
-#    indexes (the 128 MB default re-reads them on every search); ~1/8 of RAM.
+#    indexes (the 128 MB default re-reads them on every search); ~1/8 of RAM. pg_prewarm reloads what was
+#    in it after a restart (without it the first visit to a page can take over 10 s).
 docker run -d --name cipher-postgres --shm-size=1g -p 5432:5432 \
   -e POSTGRES_USER=cipher -e POSTGRES_PASSWORD=cipher -e POSTGRES_DB=cipher paradedb/paradedb \
-  -c shared_buffers=8GB
+  -c shared_buffers=8GB -c shared_preload_libraries=pg_search,pg_cron,pg_prewarm
 
 # 2. Python workspace
 cd backend

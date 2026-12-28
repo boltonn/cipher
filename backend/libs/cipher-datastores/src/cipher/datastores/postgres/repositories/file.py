@@ -16,7 +16,6 @@ from sqlalchemy import (
     or_,
     select,
     text,
-    true,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -24,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from cipher.datastores.base.file import FileRepository, file_browser_item, folder_browser_item
+from cipher.datastores.postgres.lookups import MIN_INDEXED_LENGTH, files_where
 from cipher.datastores.postgres.repositories.extracted_text import content_datasets
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.search_facets import FacetKind, precounted_search_facets
@@ -115,6 +115,15 @@ def _is_file_at(dataset_id: str, path):  # noqa: ANN001, ANN202 -- SQL expressio
     """A file sits at exactly `path` (so a "folder" there is really an archive holding members)."""
     archive = aliased(FileTable)
     return select(archive.id).where(archive.dataset_id == dataset_id, archive.path == path).exists()
+
+
+def _named(query: str) -> ColumnElement[bool]:
+    """File name contains `query`."""
+    pattern = contains_pattern(query)
+    condition = FileTable.filename.ilike(pattern)
+    if len(query) < MIN_INDEXED_LENGTH:
+        return condition
+    return files_where(condition, lookup="filename_like", wanted=pattern)
 
 
 def _mentions_checked(*, is_checked: bool) -> ColumnElement[bool]:
@@ -314,13 +323,13 @@ class PostgresFileRepository(FileRepository):
         is_mentions_checked: bool | None = None,
     ) -> int:
         """Count files in a dataset with optional path filtering and search."""
-        stmt = select(func.count(FileTable.id)).where(FileTable.dataset_id == dataset_id)
+        stmt = select(func.count()).select_from(FileTable).where(FileTable.dataset_id == dataset_id)
 
         if path is not None:
             stmt = stmt.where(FileTable.folder_path == _folder(path))
 
         if query:
-            stmt = stmt.where(FileTable.filename.ilike(contains_pattern(query)))
+            stmt = stmt.where(_named(query))
 
         if filetype:
             stmt = stmt.where(FileTable.filetype == filetype)
@@ -544,7 +553,7 @@ class PostgresFileRepository(FileRepository):
             stmt = stmt.where(FileTable.folder_path == _folder(path))
 
         if query:
-            stmt = stmt.where(FileTable.filename.ilike(contains_pattern(query)))
+            stmt = stmt.where(_named(query))
 
         if filetype:
             stmt = stmt.where(FileTable.filetype == filetype)
@@ -560,12 +569,10 @@ class PostgresFileRepository(FileRepository):
             FileInstanceSortField.SIZE: FileTable.size,
         }[sort_by]
 
-        stmt = stmt.order_by(
-            sort_column.desc().nulls_last() if sort_order == SortOrder.DESC else sort_column.asc().nulls_last(),
-            FileTable.id,
-        )
-
-        stmt = stmt.offset(offset).limit(limit)
+        order = sort_column.desc() if sort_order == SortOrder.DESC else sort_column.asc()
+        if sort_by != FileInstanceSortField.FILENAME:  # never null; NULLS LAST would rule out its index
+            order = order.nulls_last()
+        stmt = stmt.order_by(order, FileTable.id).offset(offset).limit(limit)
 
         result = await self.session.execute(stmt)
         return [File.model_validate(orm) for orm in result.scalars().all()]
@@ -690,24 +697,22 @@ class PostgresFileRepository(FileRepository):
         files = dict(held.tuples().all())
         if not files:
             return {}
-        in_sample = or_(
-            *(
-                and_(
-                    FileTable.filetype.is_not_distinct_from(filetype),
-                    FileTable.text_id < f"{int(0xFFFFFFFF * TEXT_SIZE_SAMPLE / count):08x}"
-                    if count > TEXT_SIZE_SAMPLE
-                    else true(),
-                )
-                for filetype, count in files.items()
+        sample_ends = {
+            filetype: f"{int(0xFFFFFFFF * TEXT_SIZE_SAMPLE / count):08x}" if count > TEXT_SIZE_SAMPLE else None
+            for filetype, count in files.items()
+        }
+        measured = select(FileTable.filetype, func.avg(func.octet_length(ExtractedTextTable.content))).join(
+            ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id
+        )
+        average: dict[str, float] = {}
+        for end in set(sample_ends.values()):
+            wanted = or_(*(FileTable.filetype.is_not_distinct_from(t) for t, e in sample_ends.items() if e == end))
+            # on both sides: Postgres doesn't carry the limit over the join, and would read every text there is
+            in_sample = () if end is None else (FileTable.text_id < end, ExtractedTextTable.id < end)
+            rows = await self.session.execute(
+                measured.where(*has_text, wanted, *in_sample).group_by(FileTable.filetype)
             )
-        )
-        rows = await self.session.execute(
-            select(FileTable.filetype, func.avg(func.octet_length(ExtractedTextTable.content)))
-            .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
-            .where(*has_text, in_sample)
-            .group_by(FileTable.filetype)
-        )
-        average = dict(rows.tuples().all())
+            average.update(rows.tuples().all())
         return {
             filetype or "none": TextSize(files=count, bytes=round(count * average.get(filetype, 0)))
             for filetype, count in files.items()

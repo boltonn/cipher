@@ -256,6 +256,7 @@ def swap(
             added += len(spans) - len(found)
             rng = random.Random(f"{seed}:{row['doc_id']}")
             swapped, moved = swap_text(text, spans, rng=rng, given_names=given, common_words=common, public_orgs=public)
+            moved = [s for s in moved if swapped[s.start : s.end].strip()]
             counts.update(s.label for s in moved)
             out_spans = [{"start": s.start, "end": s.end, "label": s.label} for s in moved]
             f.write(

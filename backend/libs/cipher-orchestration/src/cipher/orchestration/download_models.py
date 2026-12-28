@@ -15,7 +15,7 @@ from huggingface_hub.utils import filter_repo_objects
 from cipher.utils.models import ModelFile
 
 _CHUNK = 1 << 20
-_WEIGHTS = (".safetensors", ".onnx", ".bin")
+_WEIGHTS = (".safetensors", ".onnx")
 _GITHUB = "https://github.com"
 _PLATE_OCR = f"{_GITHUB}/ankandrew/fast-plate-ocr/releases/download/arg-plates"
 
@@ -94,7 +94,11 @@ class WebFolder:
 
 SOURCES: dict[ModelFile, HubModel | WebFile | WebFolder] = {
     ModelFile.TEXT_EMBEDDING: HubModel("jinaai/jina-embeddings-v5-text-small"),
-    ModelFile.IMAGE_EMBEDDING: HubModel("openai/clip-vit-base-patch16", ignore=("*.h5", "*.msgpack")),
+    ModelFile.IMAGE_EMBEDDING: HubModel(
+        # the safetensors conversion, never merged into the repository's main branch; same weights as its .bin
+        "openai/clip-vit-base-patch16",
+        revision="d815394a77ca2fa40f758cdda91e237c710bacfe",
+    ),
     ModelFile.NERD: HubModel("nazgul44/nerd-canon-v3"),
     ModelFile.GLINER: HubModel("fastino/gliner2.5-multi-v1"),
     ModelFile.INDRA_OCR: HubModel("datalab-to/indra-ocr", revision="v1.1.0", ignore=()),

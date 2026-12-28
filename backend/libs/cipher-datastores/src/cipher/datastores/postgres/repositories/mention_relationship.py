@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Text, and_, cast, delete, func, or_, select, text, true, update
+from sqlalchemy import DateTime, Text, and_, cast, delete, func, or_, select, text, true, union, update
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -319,11 +319,17 @@ class PostgresMentionRelationshipRepository(MentionRelationshipRepository):
     async def list_for_file(self, file_id: str) -> list[MentionRelationshipView]:
         """Every relationship drawn between two mentions of a file (its own, or its text's), with both mentions."""
         text_id = select(FileTable.text_id).where(FileTable.id == file_id).scalar_subquery()
+        found = select(MentionRelationshipTable.id)
+        # a union, not an OR: the last condition is on another table, so an OR reads every relationship
         return await self._views(
-            or_(
-                MentionRelationshipTable.file_id == file_id,
-                MentionRelationshipTable.text_id == text_id,
-                _SRC.file_id == file_id,
+            MentionRelationshipTable.id.in_(
+                union(
+                    found.where(MentionRelationshipTable.file_id == file_id),
+                    found.where(MentionRelationshipTable.text_id == text_id),
+                    found.join(MentionTable, MentionTable.id == MentionRelationshipTable.src_mention_id).where(
+                        MentionTable.file_id == file_id
+                    ),
+                )
             )
         )
 

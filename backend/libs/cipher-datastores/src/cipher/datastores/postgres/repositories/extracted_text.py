@@ -2,12 +2,14 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import delete, exists, select, text, update
+from sqlalchemy import and_, delete, exists, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.extracted_text import ExtractedTextRepository
+from cipher.datastores.postgres.lookups import files_where
 from cipher.datastores.postgres.repositories.correspondence import content_date_sql
+from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.extracted_text import ExtractedTextTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -169,8 +171,14 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         query = (
             select(FileTable.id)
             .where(
-                FileTable.metadata_.has_key("meaningful_hash"),
-                FileTable.metadata_["meaningful_hash"].astext == meaningful_hash,
+                files_where(
+                    and_(
+                        FileTable.metadata_.has_key("meaningful_hash"),
+                        FileTable.metadata_["meaningful_hash"].astext == meaningful_hash,
+                    ),
+                    lookup="meaningful_hash",
+                    wanted=meaningful_hash,
+                ),
                 FileTable.id != exclude_file_id,
             )
             .order_by(FileTable.id)
@@ -187,7 +195,9 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
         One per message: copies (same meaningful hash or Message-ID) are listed once, preferring `file_id`.
         """
         return await self._conversation_rows(
-            condition="f.metadata ? 'conversation_id' AND f.metadata->>'conversation_id' = :conversation_id",
+            condition="f.metadata ? 'conversation_id' AND f.metadata->>'conversation_id' = :conversation_id"
+            if current_scope() is None
+            else "f.id IN (SELECT cipher_find_files('conversation_id', :conversation_id))",
             params={"conversation_id": conversation_id, "file_id": file_id},
             dataset_ids=dataset_ids,
         )
@@ -199,9 +209,13 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
 
         A loose pre-filter: callers compare the full subject key and check the quotes.
         """
+        subject = (
+            "f.filetype_group = 'email' AND lower(f.metadata->>'title') LIKE :subject_pattern"
+            if current_scope() is None
+            else "f.id IN (SELECT cipher_find_files('subject_like', :subject_pattern))"
+        )
         return await self._conversation_rows(
-            condition="f.filetype_group = 'email' AND lower(f.metadata->>'title') LIKE :subject_pattern "
-            "AND (f.metadata->>'date_sent')::timestamptz BETWEEN :date_from AND :date_to",
+            condition=f"{subject} AND (f.metadata->>'date_sent')::timestamptz BETWEEN :date_from AND :date_to",
             params={
                 "subject_pattern": contains_pattern(subject_key),  # LIKE so the subject trigram index serves it
                 "file_id": file_id,

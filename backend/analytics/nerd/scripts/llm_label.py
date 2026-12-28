@@ -25,7 +25,7 @@ from pyprompt.offsets import OffsetResolver
 from tqdm.asyncio import tqdm
 
 GUIDE = Path(__file__).resolve().parent.parent / "labeling-guide.md"
-LABELS = ["person.name", "organization.name", "location.name", "location.address"]
+LABELS = ["person.name", "organization.name", "product.name", "location.name", "location.address"]
 SCHEMA = {
     "type": "object",
     "properties": {

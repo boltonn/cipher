@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -31,6 +32,7 @@ from sqlalchemy.orm import QueryableAttribute, aliased
 
 from cipher.datastores.base.entity import EntityRepository, Removed, scope_tree
 from cipher.datastores.postgres.geo import geom_to_geojson
+from cipher.datastores.postgres.lookups import entities_where, selector_counts_query
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.entity_evidence import (
     INLINE_RECOUNT_LIMIT,
@@ -716,9 +718,14 @@ class PostgresEntityRepository(EntityRepository):
         if request.query:
             floor = normalize_name(request.query)
             where.append(
-                or_(
-                    EntityTable.display_name_normalized.ilike(f"%{floor}%"),
-                    _trigram_name_match(floor),
+                entities_where(
+                    or_(
+                        EntityTable.display_name_normalized.ilike(f"%{floor}%"),
+                        _trigram_name_match(floor),
+                    ),
+                    name=floor,
+                    name_like=f"%{floor}%",
+                    min_similarity=NAME_TRGM_FLOOR,
                 )
             )
         if request.selector_type:
@@ -734,17 +741,18 @@ class PostgresEntityRepository(EntityRepository):
                 )
             )
         if request.country:
+            country = request.country.lower()
+            located = aliased(EntityTable)
+            # a union, not an OR of three lists: the OR checks every entity in scope against each
             where.append(
-                or_(
-                    EntityTable.id.in_(
-                        select(OrganizationTable.entity_id).where(OrganizationTable.country.ilike(request.country))
-                    ),
-                    EntityTable.location_id.in_(
-                        select(LocationTable.id).where(LocationTable.country.ilike(request.country))
-                    ),
-                    EntityTable.id.in_(
-                        select(SelectorTable.entity_id).where(SelectorTable.region_hint.ilike(request.country))
-                    ),
+                EntityTable.id.in_(
+                    union_all(
+                        select(OrganizationTable.entity_id).where(func.lower(OrganizationTable.country) == country),
+                        select(located.id)
+                        .join(LocationTable, LocationTable.id == located.location_id)
+                        .where(func.lower(LocationTable.country) == country),
+                        select(SelectorTable.entity_id).where(func.lower(SelectorTable.region_hint) == country),
+                    )
                 )
             )
         if request.has_country is not None:
@@ -993,14 +1001,18 @@ class PostgresEntityRepository(EntityRepository):
             return []
         rows = await self.session.execute(
             text(
-                f"""SELECT m.entity_attribute, m.normalized_value, count(*) AS mentions,
-                          count(DISTINCT {source_sql()}) AS files,
-                          (array_agg(DISTINCT {first_copy_sql(source_sql())}))[1:5] AS file_ids,
-                          array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL) AS extractors
-                   FROM mention m
-                   WHERE m.entity_id = :entity_id AND m.entity_attribute = ANY(:attributes)
-                     AND m.normalized_value IS NOT NULL
-                   GROUP BY 1, 2 ORDER BY 1, count(DISTINCT {source_sql()}) DESC, count(*) DESC, 2"""
+                f"""SELECT v.entity_attribute, v.normalized_value, v.mentions, v.files,
+                          ARRAY(SELECT DISTINCT {first_copy_sql("s.source")} FROM unnest(v.sources[1:5]) s(source)),
+                          v.extractors
+                   FROM (SELECT m.entity_attribute, m.normalized_value, count(*) AS mentions,
+                                count(DISTINCT {source_sql()}) AS files,
+                                array_agg(DISTINCT {source_sql()}) AS sources,
+                                array_agg(DISTINCT m.extractor) FILTER (WHERE m.extractor IS NOT NULL) AS extractors
+                         FROM mention m
+                         WHERE m.entity_id = :entity_id AND m.entity_attribute = ANY(:attributes)
+                           AND m.normalized_value IS NOT NULL
+                         GROUP BY 1, 2) v
+                   ORDER BY v.entity_attribute, v.files DESC, v.mentions DESC, v.normalized_value"""
             ),
             {"entity_id": entity_id, "attributes": attributes},
         )
@@ -1092,7 +1104,6 @@ class PostgresEntityRepository(EntityRepository):
     async def entity_breakdown(self, *, dataset_ids: list[str] | None = None) -> EntityBreakdown:
         """Counts of these datasets' entities (all, if none) by type / selector type / selector subtype."""
         ent_where = [_in_datasets(dataset_ids)] if dataset_ids else []
-        sel_where = [SelectorTable.dataset_ids.overlap(dataset_ids)] if dataset_ids else []
 
         by_type = (
             await self.session.execute(
@@ -1102,28 +1113,22 @@ class PostgresEntityRepository(EntityRepository):
                 .order_by(func.count(EntityTable.id).desc(), EntityTable.entity_type)
             )
         ).all()
-        by_sel_type = (
-            await self.session.execute(
-                select(SelectorTable.selector_type, func.count(SelectorTable.id))
-                .where(*sel_where)
-                .group_by(SelectorTable.selector_type)
-                .order_by(func.count(SelectorTable.id).desc(), SelectorTable.selector_type)
-            )
-        ).all()
-        by_sel_subtype = (
-            await self.session.execute(
-                select(SelectorTable.selector_subtype, func.count(SelectorTable.id))
-                .where(*sel_where, SelectorTable.selector_subtype.is_not(None))
-                .group_by(SelectorTable.selector_subtype)
-                .order_by(func.count(SelectorTable.id).desc(), SelectorTable.selector_subtype)
-            )
-        ).all()
+        selector_counts = (await self.session.execute(selector_counts_query(dataset_ids))).all()
+        by_sel_type: Counter[str] = Counter()
+        by_sel_subtype: Counter[str] = Counter()
+        for selector_type, selector_subtype, count in selector_counts:
+            by_sel_type[selector_type] += count
+            if selector_subtype is not None:
+                by_sel_subtype[selector_subtype] += count
+
+        def most_first(counts: Counter[str]) -> list[BreakdownItem]:
+            return [BreakdownItem(key=str(k), count=n) for k, n in sorted(counts.items(), key=lambda i: (-i[1], i[0]))]
 
         return EntityBreakdown(
             total=sum(n for _, n in by_type),
             by_entity_type=[BreakdownItem(key=str(k), count=n) for k, n in by_type],
-            by_selector_type=[BreakdownItem(key=str(k), count=n) for k, n in by_sel_type],
-            by_selector_subtype=[BreakdownItem(key=str(k), count=n) for k, n in by_sel_subtype],
+            by_selector_type=most_first(by_sel_type),
+            by_selector_subtype=most_first(by_sel_subtype),
         )
 
     async def find_by_normalized_name(
@@ -1166,8 +1171,16 @@ class PostgresEntityRepository(EntityRepository):
         prefixes matching long values like email selectors, where trigram
         similarity stays under the floor until most of the string is typed.
         """
-        name_match, rank, score = _name_search_terms(normalize_name(query))
-        where = [name_match]
+        name = normalize_name(query)
+        name_match, rank, score = _name_search_terms(name)
+        where = [
+            entities_where(
+                name_match,
+                name=name,
+                name_like=f"%{name}%" if len(name) >= 2 else None,
+                min_similarity=NAME_TRGM_FLOOR,
+            )
+        ]
         if dataset_id is not None:
             where.append(resolvable_in(dataset_id))
         if entity_type:
@@ -1181,7 +1194,7 @@ class PostgresEntityRepository(EntityRepository):
         stmt = (
             select(EntityTable, score.label("score"))
             .where(*where)
-            .order_by(desc(is_canonical_entity()), desc(rank), desc("score"))
+            .order_by(desc(is_canonical_entity()), desc(rank), desc("score"), EntityTable.id)
             .limit(limit)
         )
         result = await self.session.execute(stmt)
@@ -2235,25 +2248,27 @@ class PostgresEntityRepository(EntityRepository):
 
         detail = await self._detail_dict(entity)
 
-        prov_case = provenance_case().label("provenance")
-        counts_result = await self.session.execute(
-            select(prov_case, func.count(MentionTable.id))
+        found = (
+            select(provenance_case().label("provenance"), mention_source().label("source"))
             .where(MentionTable.entity_id == entity_id)
-            .group_by(prov_case)
+            .subquery()
         )
-        mention_counts = {str(k): v for k, v in counts_result.all()}
-
+        counts = (
+            (
+                await self.session.execute(
+                    select(found.c.provenance, func.count(), func.count(distinct(found.c.source))).group_by(
+                        found.c.provenance
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        mention_counts = {str(provenance): mentions for provenance, mentions, _ in counts}
         # The headline "Mentions" number: distinct files where the entity is
         # named in document text (NER). Header From/To/Cc are relationships, not
         # mentions; selector hits show under Selectors.
-        file_count = (
-            await self.session.execute(
-                select(func.count(distinct(mention_source()))).where(
-                    MentionTable.entity_id == entity_id,
-                    provenance_case() == MentionProvenance.TEXT.value,
-                )
-            )
-        ).scalar_one()
+        file_count = next((files for provenance, _, files in counts if provenance == MentionProvenance.TEXT.value), 0)
 
         top_mentions_result = await self.session.execute(
             select(MentionTable)
@@ -2301,11 +2316,12 @@ class PostgresEntityRepository(EntityRepository):
 
     async def list_selectors(self, entity_id: str, *, page: int, limit: int) -> PaginatedLinkedSelectorsResponse:
         """One page of the selectors linked to an entity, by name, with each one's usage counts."""
-        found = await self.list_related(
+        found = await self._related(
             entity_id,
             RelatedEntitySearchParameters(
                 entity_type=EntityType.SELECTOR, sort=RelatedEntitySort.NAME, limit=limit, page=page
             ),
+            with_selector_counts=False,  # counted in full just below
         )
         selectors = [n.entity for n in found.data]
         return PaginatedLinkedSelectorsResponse(

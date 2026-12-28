@@ -12,6 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.global_search import COUNT_CAP, GlobalSearchRepository
+from cipher.datastores.postgres.lookups import files_where
 from cipher.datastores.postgres.repositories.location import location_from_row
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.location import LocationTable
@@ -55,7 +56,13 @@ class PostgresGlobalSearchRepository(GlobalSearchRepository):
         cap: int = COUNT_CAP,
     ) -> Lane[File]:
         """Files whose filename contains `query`, newest content first."""
-        statement = select(FileTable).where(FileTable.filename.ilike(contains_pattern(query)))
+        statement = select(FileTable).where(
+            files_where(
+                FileTable.filename.ilike(contains_pattern(query)),
+                lookup="filename_like",
+                wanted=contains_pattern(query),
+            )
+        )
         if dataset_ids is not None:
             statement = statement.where(FileTable.dataset_id.in_(dataset_ids))
         if filetype_groups:

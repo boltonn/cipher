@@ -12,7 +12,7 @@ from sqlalchemy import text
 import cipher.datastores.postgres.tables as tables  # noqa: F401
 from cipher.datastores.postgres.repositories.chunk_retrieval import BM25_INDEX_SQL
 from cipher.datastores.postgres.tables.base import Base
-from cipher.datastores.postgres.utils import engine_of
+from cipher.datastores.postgres.utils import engine_of, wait_for_schema_setup
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +40,7 @@ ALEMBIC_DIR = Path(__file__).resolve().parents[5] / "libs" / "cipher-datastores"
 async def create_tables(session: "AsyncSession") -> None:
     """Create every registered table plus the extensions and extras the models need (idempotent)."""
     async with engine_of(session).begin() as conn:
+        await wait_for_schema_setup(conn)
         for extension in EXTENSIONS:
             await conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {extension}"))
         await conn.run_sync(Base.metadata.create_all)

@@ -4,9 +4,9 @@ from collections.abc import Iterable, Iterator
 from typing import Any, cast
 
 import asyncpg
-from sqlalchemy import ColumnElement, CursorResult, Result, String, any_, literal
+from sqlalchemy import ColumnElement, CursorResult, Result, String, any_, literal, text
 from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.orm import QueryableAttribute
 
 from cipher.datastores.postgres.tables.base import Base
@@ -228,3 +228,12 @@ def required[T](value: T | None, *, entity_name: str, identifier: str) -> T:
     if value is None:
         raise EntityNotFoundError(entity_name, identifier)
     return value
+
+
+async def wait_for_schema_setup(connection: AsyncConnection) -> None:
+    """Let one process at a time create tables and functions; call first in the transaction that does.
+
+    Every API start re-creates its functions, and Postgres fails one of two servers doing that together
+    ("tuple concurrently updated"). The others wait here until the first commits.
+    """
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('cipher-schema-setup'))"))

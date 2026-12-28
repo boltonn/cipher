@@ -606,6 +606,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         self._scope_groups: list[str] = []
         self._addresses: dict[str, list[str]] = {}
         self._scope_ids: list[str] = []
+        self._is_whole_datasets = False
         self._wide_pool = False
 
     # ---- lifecycle -------------------------------------------------------
@@ -1027,6 +1028,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             parts.append("c.dataset_ids && cast(:dataset_ids AS text[])")
             p["dataset_ids"] = list(f.dataset_ids)
             self._scope_ids = list(f.dataset_ids)
+        dataset_parts = len(parts)
         if self._scope_groups:
             parts.append("c.filetype_groups && cast(:ftgs AS varchar[])")
             p["ftgs"] = self._scope_groups
@@ -1078,6 +1080,7 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         if dropped and not kept:
             p["dropped_texts"] = self._dropped_texts
             parts.append("NOT (coalesce(c.text_id, c.sha256) = ANY(cast(:dropped_texts AS text[])))")
+        self._is_whole_datasets = len(parts) == dataset_parts
         return " AND ".join(parts)
 
     def _text_lists(self, q: RetrievalQuery) -> list[tuple[str, list[str] | None]]:
@@ -1408,6 +1411,10 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
         if path == VectorPath.PARTIAL:
             # One walk per dataset's own index: each scope repeats that index's predicate as a literal.
             scopes = [f"{scope} AND c.dataset_ids @> {text_array_literal([d])}" for d in self._scope_ids]
+            if self._is_whole_datasets:
+                # Postgres underrates the cost of comparing vectors, and on a mid-sized dataset (76k chunks) compares
+                # every one instead of walking its index: 580 ms, 160 ms this way. Undone after the statement.
+                await self.session.execute(sa_text("SET LOCAL enable_bitmapscan = off"))
         shortlist = " UNION ALL ".join(
             "("
             + candidates_sql(
@@ -1467,13 +1474,17 @@ class PostgresChunkRetrievalRepository(ChunkRetrievalRepository):
             # Already applied directly for browse.
             mention_parts = [] if browse else self._mention_sql(query, p)
             refine_where = (" WHERE " + " AND ".join(mention_parts)) if mention_parts else ""
+            # MATERIALIZED: hybrid's id is a COALESCE, and under row-level security a join on an expression can't
+            # use the primary key (two full scans of `chunk`, 10 s for a non-admin on 700k chunks).
             sql = (
-                f"WITH cand AS ({cand}), "
+                f"WITH cand AS MATERIALIZED ({cand}), "
                 f"refined AS (SELECT cand.id, cand.score FROM cand JOIN chunk c ON c.id = cand.id{refine_where}) "
                 f"SELECT {_CHUNK_COLUMNS}, refined.score AS score "
                 "FROM refined JOIN chunk c ON c.id = refined.id ORDER BY refined.score DESC"
             )
             rows = (await self.session.execute(sa_text(sql), p)).mappings().all()
+            if has_vec:
+                await self.session.execute(sa_text("SET LOCAL enable_bitmapscan = on"))
             by_text: dict[str, list[dict]] = {}
             for r in rows:
                 by_text.setdefault(r["content_key"], []).append(dict(r))

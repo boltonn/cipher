@@ -16,6 +16,8 @@ Follows ParadeDB's [self-hosted extension guide](https://www.paradedb.com/docs/d
   `libopenblas.so.0`, and without it **Postgres will not start** once pg_search is preloaded.
 
 Requirements on each node: Postgres from the PGDG RPMs (`postgresql18-server`), plus `pgvector` (`pgvector_18`).
+`pg_prewarm` (reloads Postgres's cache after a restart) and `pg_trgm` come with `postgresql18-contrib`; Postgres will not
+start if `pg_prewarm` is preloaded without it.
 pg_search 0.25+ needs pgvector.
 
 ### Multi-node (primary + streaming replicas)
@@ -24,7 +26,7 @@ pg_search 0.25+ needs pgvector.
    `yum install` with every repo disabled, so it works offline.
 2. **Every node**: add it to `postgresql.conf`, keeping whatever is already in the list:
    ```ini
-   shared_preload_libraries = 'pg_search'        # e.g. 'pg_stat_statements,pg_search'
+   shared_preload_libraries = 'pg_search,pg_prewarm'   # e.g. 'pg_stat_statements,pg_search,pg_prewarm'
    ```
    On the **replicas**, ParadeDB also requires:
    ```ini

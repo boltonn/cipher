@@ -49,6 +49,80 @@ ROLE_SQL = [
     f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO {MEMBER_ROLE}",
 ]
 
+# Under row-level security Postgres checks the policy before any condition whose function isn't marked LEAKPROOF,
+# so such a condition can't be looked up in an index: a non-admin's email or name lookup read whole tables.
+# A function belongs here only if neither its result nor an error it raises can tell a reader about a hidden row.
+# Never list casts from text (`::timestamptz`, `::int`): their errors quote the value ("invalid input syntax ...").
+# LIKE / ILIKE raise only on a pattern ending in a backslash: build patterns with `contains_pattern`.
+LEAKPROOF_FUNCTIONS = (
+    "jsonb_exists(jsonb, text)",  # metadata ? 'message_id'
+    "jsonb_object_field_text(jsonb, text)",  # metadata ->> 'message_id'
+    "lower(text)",
+    "textlike(text, text)",  # LIKE
+    "texticlike(text, text)",  # ILIKE
+    "similarity_op(text, text)",  # % (pg_trgm)
+)
+
+# Marks what isn't yet. A dump doesn't carry the marks, so every API start checks them. Only a superuser may set
+# them: without one (managed Postgres) everything still works, slower for non-admins.
+LEAKPROOF_SQL = f"""
+DO $$
+DECLARE signature text;
+BEGIN
+    FOREACH signature IN ARRAY ARRAY[{", ".join(f"'{function}'" for function in LEAKPROOF_FUNCTIONS)}] LOOP
+        IF EXISTS (SELECT FROM pg_proc WHERE oid = to_regprocedure(signature) AND NOT proleakproof) THEN
+            EXECUTE format('ALTER FUNCTION %s LEAKPROOF', to_regprocedure(signature));
+        END IF;
+    END LOOP;
+EXCEPTION WHEN insufficient_privilege THEN
+    RAISE WARNING 'Searches by non-admins will be slow: marking functions LEAKPROOF needs a Postgres superuser (%)', SQLERRM;
+END $$
+"""
+
+# The lookups a non-admin's everyday pages need, fast without the marks above (RDS has no superuser). Each runs as the
+# tables' owner, past the policies, so it must limit itself to `cipher_scope()` and return ids only: the caller reads
+# the rows under the policies again. Outside a restricted request the scope is empty and so is the answer.
+LOOKUP_FUNCTIONS = [
+    """
+CREATE OR REPLACE FUNCTION cipher_find_files(lookup text, wanted text) RETURNS SETOF varchar
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public SET plan_cache_mode = force_custom_plan ROWS 100 AS $$
+BEGIN
+    CASE lookup
+    WHEN 'meaningful_hash' THEN RETURN QUERY SELECT f.id FROM file f WHERE f.dataset_id = ANY (cipher_scope())
+        AND f.metadata ? 'meaningful_hash' AND f.metadata->>'meaningful_hash' = wanted;
+    WHEN 'conversation_id' THEN RETURN QUERY SELECT f.id FROM file f WHERE f.dataset_id = ANY (cipher_scope())
+        AND f.metadata ? 'conversation_id' AND f.metadata->>'conversation_id' = wanted;
+    WHEN 'subject_like' THEN RETURN QUERY SELECT f.id FROM file f WHERE f.dataset_id = ANY (cipher_scope())
+        AND f.filetype_group = 'email' AND lower(f.metadata->>'title') LIKE wanted;
+    WHEN 'filename_like' THEN RETURN QUERY SELECT f.id FROM file f WHERE f.dataset_id = ANY (cipher_scope())
+        AND f.filename ILIKE wanted;
+    END CASE;
+END
+$$
+""",
+    """
+CREATE OR REPLACE FUNCTION cipher_find_entities(name text, name_like text, min_similarity double precision) RETURNS SETOF varchar
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public SET plan_cache_mode = force_custom_plan ROWS 1000 AS $$
+BEGIN
+    RETURN QUERY SELECT e.id FROM entity e WHERE e.dataset_ids && cipher_scope()
+        AND (e.display_name_normalized ILIKE name_like
+             OR (e.display_name_normalized % name AND similarity(e.display_name_normalized, name) >= min_similarity));
+END
+$$
+""",
+    # Counts, not ids: the policy on `selector` looks up each one's entity in turn, this joins them once.
+    """
+CREATE OR REPLACE FUNCTION cipher_selector_counts(wanted text[])
+RETURNS TABLE (selector_type varchar, selector_subtype varchar, selector_count bigint)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public SET plan_cache_mode = force_custom_plan ROWS 50 AS $$
+BEGIN
+    RETURN QUERY SELECT s.selector_type, s.selector_subtype, count(*) FROM selector s JOIN entity e ON e.id = s.entity_id
+        WHERE e.dataset_ids && cipher_scope() AND (wanted IS NULL OR s.dataset_ids && wanted) GROUP BY 1, 2;
+END
+$$
+""",
+]
+
 _IN_DATASETS = "dataset_ids && cipher_scope()"
 _IN_DATASET = "dataset_id = ANY (cipher_scope())"
 
@@ -416,6 +490,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     WITH hidden AS (
         SELECT 'mention' AS kind, m.dataset_ids FROM mention m
         WHERE m.entity_id = target AND NOT m.dataset_ids && readable
+          -- every dataset holding a mention has a row here, so usually no mention needs reading
+          AND EXISTS (SELECT 1 FROM entity_evidence ev WHERE ev.entity_id = target AND NOT ev.dataset_id = ANY (readable))
         UNION ALL
         SELECT 'face', f.dataset_ids FROM face f
         WHERE f.person_id = (SELECT e.person_id FROM entity e WHERE e.id = target) AND f.date_rejected IS NULL
@@ -494,7 +570,7 @@ TRIGGER_SQL: dict[tuple[str, str], list[str]] = (
 
 def access_sql() -> list[str]:
     """Every statement setting up dataset access, in order (idempotent)."""
-    statements = [*SCOPE_FUNCTIONS, *ROLE_SQL, *TRIGGER_FUNCTIONS, RESTRICTED_EVIDENCE_FUNCTION]
+    statements = [*SCOPE_FUNCTIONS, *ROLE_SQL, *TRIGGER_FUNCTIONS, RESTRICTED_EVIDENCE_FUNCTION, *LOOKUP_FUNCTIONS]
     for table, (visible, check_insert) in VISIBILITY.items():
         statements += policy_sql(table, visible, check_insert=check_insert)
     for trigger_statements in TRIGGER_SQL.values():
@@ -511,6 +587,7 @@ def install_access(metadata: MetaData) -> None:
 
     @event.listens_for(metadata, "after_create")
     def _create(target, connection, **kw) -> None:  # noqa: ANN001
+        connection.execute(DDL(LEAKPROOF_SQL.replace("%", "%%")))
         if connection.execute(text("SELECT to_regprocedure('cipher_scope()')")).scalar() is not None:
             return
         for statement in access_sql():
