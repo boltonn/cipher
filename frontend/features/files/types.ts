@@ -77,7 +77,7 @@ export interface FileText {
   /** When an analyst marked every mention in the text right (gold / retraining data); null = not checked. */
   dateMentionsChecked: string | null;
   mentionsReviewedBy: string | null;
-  /** OCR'd pages' text blocks with their boxes (Indra OCR; jina-ocr records none). */
+  /** OCR'd pages' text blocks with their boxes (none on files read before positions were kept). */
   layout: PageBlock[];
   /** Other files you can see holding this same text. */
   copyFileIds: string[];

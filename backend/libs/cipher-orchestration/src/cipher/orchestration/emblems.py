@@ -1,11 +1,11 @@
 """Emblems: find logos, crests and seals among a dataset's images, read their wordmarks and propose owners.
 
-`find_emblems` scores every embedded image with a zero-shot CLIP prompt set (kept as the image's
+`emblem_candidates` scores every embedded image with a zero-shot CLIP prompt set (kept as the image's
 `tag_scores["emblem"]`) plus three rules: shortest side, aspect and more than two colours. An analyst's
-`emblem` label overrides both ways. The local vision model then finds the marks in each candidate with their
-boxes, words and the organization they name: a logo file becomes one `emblem` row (the whole image), a page,
-screenshot or photo one row per mark (a crop with its own hash and CLIP embedding). A candidate with none is
-stored rejected (automatically, undoable).
+`emblem` label overrides both ways. In `find_emblems` the local vision model then finds the marks in each
+candidate with their boxes, words and the organization they name: a logo file becomes one `emblem` row (the
+whole image), a page, screenshot or photo one row per mark (a crop with its own hash and CLIP embedding). A
+candidate with none is stored rejected (automatically, undoable).
 
 `match_emblems` proposes owners (organizations and club groups) for unassigned emblems, never assigning
 except where an analyst already decided: an emblem whose perceptual hash is within a few bits of one
@@ -15,8 +15,10 @@ appearance (CLIP similarity to an owner's reference emblems).
 """
 
 import base64
+import itertools
 import json
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,11 +26,13 @@ from urllib.parse import unquote, urlparse
 
 import numpy as np
 from loguru import logger
-from sqlalchemy import text
+from sqlalchemy import select, text
 from tqdm import tqdm
 
 from cipher.datastores.postgres.repositories.emblem import OWNER_SQL, PostgresEmblemRepository, hamming
+from cipher.datastores.postgres.repositories.enrichment import in_scope
 from cipher.datastores.postgres.repositories.image import PostgresImageRepository
+from cipher.datastores.postgres.tables.file import FileTable
 from cipher.names.normalize import fold, split_tokens
 from cipher.orchestration.org_structure import INSTITUTION_WORDS
 from cipher.schemas.identity.emblem import (
@@ -40,35 +44,18 @@ from cipher.schemas.identity.emblem import (
     EmblemMatchCreate,
     EmblemMatchMethod,
 )
+from cipher.schemas.ingestion.enrichment import EnrichmentType
 
 if TYPE_CHECKING:
     from PIL.Image import Image
     from pyprompt import PromptRunner
     from pyprompt.schemas import LlmEmblem
     from setfitcv.model import CLIP
+    from sqlalchemy import Row
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from cipher.orchestration.ocr import ClipTagFilter
+    from cipher.orchestration.clip_tags import ClipTagFilter
 
-CLIP_TAGS = (
-    "a logo",
-    "a company logo",
-    "an emblem or crest",
-    "a brand logo on a white background",
-    "a seal or badge of an organization",
-)
-CLIP_NEGATIVE_TAGS = (
-    "a chart or graph",
-    "a table of numbers",
-    "a scanned page of text",
-    "a photo of a person",
-    "a photo",
-    "a small icon",
-    "a fragment of text",
-    "a handwritten signature",
-    "a map or diagram",
-    "a blank strip",
-)
 MAX_NAME_TOKENS = 6
 MIN_NAME_SCORE = 0.7
 """A name covering under 40% of the wordmark (`0.5 + 0.5 * share`) is too weak to propose."""
@@ -186,6 +173,7 @@ def crop(image: "Image", box: dict) -> "Image":
 def _emblem_row(
     row,
     *,
+    embedding: list[float],
     box: dict,
     part: "Image",
     mark: "LlmEmblem | None",
@@ -195,7 +183,6 @@ def _emblem_row(
     confidence: float,
 ) -> EmblemCreate:
     """An emblem in `row`'s image: the whole image reuses its embedding, a crop gets its own."""
-    embedding = np.fromstring(row.embedding.strip("[]"), sep=",").tolist()
     model_name = row.embedding_model
     if box != WHOLE_IMAGE:
         embedding = list(clip.embed_imgs_batch(clip.preprocess_imgs([part.convert("RGB")]))[0])
@@ -214,18 +201,62 @@ def _emblem_row(
     )
 
 
-async def find_emblems(
+async def emblem_candidates(
     session: "AsyncSession",
     *,
     dataset_id: str,
     clip_filter: "ClipTagFilter",
+    min_side: int = 32,
+    max_aspect: float = 6.0,
+) -> list["Row"]:
+    """Score the dataset's embedded images; returns the likely emblems among them that weren't checked before."""
+    rows = (
+        await session.execute(
+            text(
+                """SELECT id, width, height, dataset_ids, embedding_model FROM image
+                   WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND embedding IS NOT NULL"""
+            ),
+            {"dataset_id": dataset_id},
+        )
+    ).all()
+    in_files = select(FileTable.sha256).where(
+        FileTable.dataset_id == dataset_id, in_scope(EnrichmentType.EMBLEM_DETECTION)
+    )
+    read = set(await session.scalars(in_files.distinct()))
+    rows = [row for row in rows if row.id in read]
+    labels = await _labels(session, image_ids=[row.id for row in rows])
+    images = PostgresImageRepository(session=session)
+    scores: dict[str, float] = {}
+    for batch in itertools.batched(rows, 1_000):  # all of them at once wouldn't fit in memory
+        embeddings = await images.get_embeddings([row.id for row in batch])
+        scores |= {image_id: clip_filter.score(embedding) for image_id, embedding in embeddings.items()}
+    await images.set_tag_scores(tag=EMBLEM_TAG, scores=scores, model=clip_filter.model_name)
+    await session.commit()
+
+    def is_candidate(row) -> bool:
+        if row.id in labels:
+            return labels[row.id]
+        short, long = sorted((row.width or 0, row.height or 0))
+        return scores[row.id] >= clip_filter.threshold and short >= min_side and long <= max_aspect * short
+
+    checked = await PostgresEmblemRepository(session=session).checked_image_ids(dataset_id=dataset_id)
+    candidates = [row for row in rows if is_candidate(row) and row.id not in checked]
+    logger.info(f"Emblem candidates: {len(candidates):,} new ones among {len(rows):,} images")
+    return candidates
+
+
+async def find_emblems(
+    session: "AsyncSession",
+    *,
+    dataset_id: str,
+    candidates: Sequence["Row"],
+    clip_filter: "ClipTagFilter",
     clip: "CLIP",
     reader: "PromptRunner | None" = None,
     min_side: int = 32,
-    max_aspect: float = 6.0,
     fine_detail_side: int = 600,
 ) -> Counter[str]:
-    """Score the dataset's embedded images, find the emblems in the likely ones and read them. Returns counts.
+    """Find the emblems in the `emblem_candidates` and read them. Returns counts.
 
     With a `reader` (the local vision model) each candidate is checked: every mark it finds becomes an emblem
     with its box (the whole image for a logo file, a crop of a page, screenshot or photo otherwise), the words
@@ -237,32 +268,10 @@ async def find_emblems(
 
     from cipher.utils.images import open_upright
 
-    rows = (
-        await session.execute(
-            text(
-                """SELECT id, width, height, dataset_ids, embedding::text, embedding_model FROM image
-                   WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND embedding IS NOT NULL"""
-            ),
-            {"dataset_id": dataset_id},
-        )
-    ).all()
-    counts: Counter[str] = Counter(images=len(rows))
-    labels = await _labels(session, image_ids=[row.id for row in rows])
-    scores = {row.id: clip_filter.score(np.fromstring(row.embedding.strip("[]"), sep=",").tolist()) for row in rows}
-    await PostgresImageRepository(session=session).set_tag_scores(
-        tag=EMBLEM_TAG, scores=scores, model=clip_filter.model_name
-    )
-
-    def is_candidate(row) -> bool:
-        if row.id in labels:
-            return labels[row.id]
-        short, long = sorted((row.width or 0, row.height or 0))
-        return scores[row.id] >= clip_filter.threshold and short >= min_side and long <= max_aspect * short
-
+    counts: Counter[str] = Counter(candidates=len(candidates))
+    images = PostgresImageRepository(session=session)
     emblems = PostgresEmblemRepository(session=session)
-    checked = await emblems.checked_image_ids(dataset_id=dataset_id)
-    candidates = [row for row in rows if is_candidate(row) and row.id not in checked]
-    counts["candidates"] = len(candidates)
+    labels = await _labels(session, image_ids=[row.id for row in candidates])
     paths = await _file_paths(session, dataset_id=dataset_id, image_ids=[row.id for row in candidates])
     for row in tqdm(candidates, desc="Emblems", unit=" image"):
         path = paths.get(row.id)
@@ -270,17 +279,21 @@ async def find_emblems(
             counts["no_file"] += 1
             continue
         is_labelled = bool(labels.get(row.id))
+        embedding = (await images.get_embeddings([row.id]))[row.id]
 
-        def emblem_row(box: dict, part: "Image.Image", mark: "LlmEmblem | None", *, row=row) -> EmblemCreate:
+        def emblem_row(
+            box: dict, part: "Image.Image", mark: "LlmEmblem | None", *, row=row, embedding=embedding
+        ) -> EmblemCreate:
             return _emblem_row(
                 row,
+                embedding=embedding,
                 box=box,
                 part=part,
                 mark=mark,
                 clip=clip,
                 clip_model=clip_filter.model_name,
                 detector="analyst" if labels.get(row.id) else (reader.model_name if reader else EMBLEM_DETECTOR),
-                confidence=scores[row.id],
+                confidence=clip_filter.score(embedding),
             )
 
         try:
@@ -323,7 +336,7 @@ async def find_emblems(
     )
     logger.success(
         f"Emblems: {counts['emblems']:,} new ({counts['cropped']:,} cropped from pages and photos) in "
-        f"{len(candidates):,} new candidates of {len(rows):,} images; {counts['not_emblem']:,} with none"
+        f"{len(candidates):,} new candidates; {counts['not_emblem']:,} with none"
     )
     return counts
 

@@ -1,7 +1,6 @@
-"""OCR workflow: image-based PDF pages and images -> `ExtractedText`, via a pyocr engine.
+"""OCR workflow: image-based PDF pages and images -> `ExtractedText`, via Indra OCR.
 
-Indra OCR in-process on CPU by default (keeps each text block's box: `ExtractedText.layout`), or
-jina-ocr-v1 (pyvllm's `ocr` model, GPU, text only) with `--engine jina`.
+It runs in-process on CPU and keeps each text block's box (`ExtractedText.layout`).
 
 Runs after `extract-text`. PDFs keep their xberg extraction for pages with a real
 text layer; only pages pdfium finds (near) empty, or with right-to-left text stored backwards
@@ -18,12 +17,11 @@ kept as the file's `tag_scores["has_text"]`, so the cut-off can be reviewed and 
 """
 
 import asyncio
+import itertools
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import numpy as np
 from loguru import logger
 from pyocr.capabilities import IMAGE_FILETYPES, PDF_FILETYPES, SUPPORTED_FILETYPES
 from pyocr.pages import DEFAULT_MIN_CHARS, PDFIUM_LOCK, unreadable_pages
@@ -38,10 +36,12 @@ from cipher.datastores.postgres.repositories import (
     PostgresImageRepository,
 )
 from cipher.datastores.postgres.tables.tag import TagTable
+from cipher.datastores.postgres.utils import any_of
 from cipher.orchestration.blank_images import blank_labels
+from cipher.orchestration.clip_tags import ClipTagFilter
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
 from cipher.schemas._base.common import ModelTagType
-from cipher.schemas.content.document import DocumentMetadata, DocumentStructureNode
+from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.extraction import (
     ExtractedText,
     ExtractedTextCreate,
@@ -56,30 +56,8 @@ from cipher.utils.uri import local_copy
 
 if TYPE_CHECKING:
     from pyocr.indra import IndraOcr
-    from pyocr.jina import JinaOcr
-    from setfitcv.model import CLIP
     from sqlalchemy.ext.asyncio import AsyncSession
 
-DEFAULT_CLIP_TAGS = (
-    "a screenshot",
-    "a scanned document",
-    "a photo of a document",
-    "a receipt",
-    "a handwritten note",
-    "a sign with text",
-    "a presentation slide",
-    "a chart or diagram",
-    "a map",
-)
-DEFAULT_CLIP_NEGATIVE_TAGS = (
-    "a photo of a person",
-    "a photo of a group of people",
-    "a landscape photo",
-    "a photo of an animal",
-    "a photo of food",
-    "a photo of a building",
-    "a photo of an object",
-)
 # Enrichments that read `ExtractedText.content` and append rows (not idempotent per file).
 _TEXT_CONSUMERS = (
     EnrichmentType.SELECTOR_EXTRACTION,
@@ -92,37 +70,6 @@ _TEXT_CONSUMERS = (
 _RERUNNABLE_TEXT_CONSUMERS = (EnrichmentType.LANGUAGE_DETECTION, EnrichmentType.TRANSLATION)
 
 
-@dataclass
-class ClipTagFilter:
-    """Zero-shot CLIP gate: keep an image when its probability mass on `tags` clears `threshold`."""
-
-    tag_embeddings: np.ndarray
-    positive_count: int
-    threshold: float
-    model_name: str
-
-    @classmethod
-    def from_model(
-        cls, model: "CLIP", model_name: str, tags: list[str], negative_tags: list[str], threshold: float = 0.5
-    ) -> "ClipTagFilter":
-        """Embed the tag prompts once with the CLIP text tower; `model_name` is recorded on the scores."""
-        input_ids = model.preprocess_txt([*tags, *negative_tags])["input_ids"]
-        return cls(
-            tag_embeddings=np.asarray(model.embed_txt_batch(input_ids), dtype=np.float32),
-            positive_count=len(tags),
-            threshold=threshold,
-            model_name=model_name,
-        )
-
-    def score(self, embedding: list[float]) -> float:
-        """Softmax over all tags (CLIP logit scale 100); the probability mass on the text-bearing ones."""
-        vector = np.asarray(embedding, dtype=np.float32)
-        logits = 100.0 * self.tag_embeddings @ (vector / np.linalg.norm(vector))
-        probabilities = np.exp(logits - logits.max())
-        probabilities /= probabilities.sum()
-        return float(probabilities[: self.positive_count].sum())
-
-
 async def analyst_has_text_labels(session: "AsyncSession", *, sha256s: list[str]) -> dict[str, ModelTagType]:
     """The latest analyst `has_text` label on each of this content, where one was given."""
     rows = await session.execute(
@@ -132,7 +79,7 @@ async def analyst_has_text_labels(session: "AsyncSession", *, sha256s: list[str]
             TagTable.tag == HAS_TEXT_TAG,
             TagTable.source_type == TagSourceType.USER,
             TagTable.label.is_not(None),
-            TagTable.target_id.in_(sha256s),
+            any_of(TagTable.target_id, sha256s),
         )
         .order_by(TagTable.date_updated)
     )
@@ -177,13 +124,17 @@ async def queue_ocr_enrichments(
         if blank.get(c["sha256"]) != ModelTagType.POSITIVE or labels.get(c["sha256"]) == ModelTagType.POSITIVE
     ]
     if clip_filter and images:
-        embeddings = await PostgresImageRepository(session=session).get_embeddings(list({c["sha256"] for c in images}))
-        if unembedded := sum(c["sha256"] not in embeddings for c in images):
+        image_repo = PostgresImageRepository(session=session)
+        scores: dict[str, float] = {}
+        for batch in itertools.batched(images, 1_000):  # all of them at once wouldn't fit in memory
+            embeddings = await image_repo.get_embeddings([c["sha256"] for c in batch])
+            scores |= {c["id"]: clip_filter.score(embeddings[c["sha256"]]) for c in batch if c["sha256"] in embeddings}
+        if unembedded := len(images) - len(scores):
             logger.warning(f"{unembedded} images have no CLIP embedding -- run `embed-images` first; skipping them")
-        scores = {c["id"]: clip_filter.score(embeddings[c["sha256"]]) for c in images if c["sha256"] in embeddings}
         await PostgresFileRepository(session=session).set_tag_scores(
             tag=HAS_TEXT_TAG, scores=scores, model=clip_filter.model_name
         )
+        await session.commit()
         kept = [
             c
             for c in images
@@ -281,22 +232,11 @@ def build_ocr_extracted_text(
 
     base = existing.metadata if existing and isinstance(existing.metadata, DocumentMetadata) else None
     base = base or DocumentMetadata(filename=file_resource["filename"])
-    figures = [
-        DocumentStructureNode(
-            id=f"ocr-p{page.page_number}-figure-{index}",
-            node_type="figure",
-            text=region.text,
-            page=page.page_number,
-            bounding_box=region.bounding_box,
-        )
-        for page in response.pages
-        for index, region in enumerate(page.regions)
-    ]
     tables = [
         *(t for t in base.tables or [] if t.page_number not in ocr_pages),
         *(t for page in response.pages for t in page.tables),
     ]
-    nodes = [*(n for n in base.document_structure or [] if n.page not in ocr_pages), *figures]
+    nodes = [*(n for n in base.document_structure or [] if n.page not in ocr_pages)]
     metadata = base.model_copy(
         update={
             "page_count": response.page_count,
@@ -318,7 +258,7 @@ def build_ocr_extracted_text(
 
 
 async def _ocr_file(
-    client: "JinaOcr | IndraOcr", file_resource: dict, min_chars: int, force: bool, figures: bool, min_image_side: int
+    client: "IndraOcr", file_resource: dict, min_chars: int, force: bool, min_image_side: int
 ) -> tuple[OcrResponse, dict[int, str]] | None:
     """Network + CPU only (no DB): pick pages, call the service, fetch native text for mixed PDFs."""
     with local_copy(file_resource["uri"]) as path:
@@ -329,7 +269,7 @@ async def _ocr_file(
             pages = await asyncio.to_thread(unreadable_pages, path, min_chars)
             if not pages:
                 return None
-        response = await client.ocr(path, OcrRequest(pages=pages, figures=figures))
+        response = await client.ocr(path, OcrRequest(pages=pages))
         native = {}
         if file_resource["filetype"] in PDF_FILETYPES and len(response.pages) < response.page_count:
             native = await asyncio.to_thread(_native_page_texts, path)
@@ -388,6 +328,7 @@ async def _write(
     extracted_text_repo = PostgresExtractedTextRepository(session=session)
     if text_id is None:
         await extracted_text_repo.upsert(extracted)
+        await session.commit()
     else:
         await extracted_text_repo.attach(copies=[(extracted.file_id, text_id, extracted.metadata)])
     file_ids = [extracted.file_id]
@@ -459,25 +400,23 @@ async def dedupe_pending_ocr(session: "AsyncSession", dataset_id: str, ocr_model
 
 async def ocr_workflow(
     session: "AsyncSession",
-    client: "JinaOcr | IndraOcr",
+    client: "IndraOcr",
     dataset_id: str,
     filetypes: list[str] | None = None,
     clip_filter: ClipTagFilter | None = None,
     concurrency: int = 32,
     min_chars: int = DEFAULT_MIN_CHARS,
     force: bool = False,
-    figures: bool = False,
     min_image_side: int = DEFAULT_MIN_IMAGE_SIDE,
 ) -> int:
-    """Queue, dedupe, then OCR a dataset's eligible files. Returns files whose text was written.
+    """Queue, dedupe, then OCR a dataset's eligible files. Returns the pages read.
 
     Files sharing a sha256 within the run are sent to the model once: later twins wait
     for the first and share its text.
     """
     if not await client.health():
         raise RuntimeError(
-            f"{client.model} is not available -- jina: `pyvllm up ocr` (analytics/pyvllm) or let `cipher ocr` start it; "
-            "indra: `make download-indra` (analytics/pyocr) or set INDRA_OCR_MODEL_DIR"
+            f"{client.model} is not available -- run `cipher download-models` with MODEL_DIR set, or set INDRA_OCR_MODEL_DIR"
         )
     await queue_ocr_enrichments(session=session, dataset_id=dataset_id, filetypes=filetypes, clip_filter=clip_filter)
     deduped, stale = await dedupe_pending_ocr(session=session, dataset_id=dataset_id, ocr_model=client.model)
@@ -494,7 +433,7 @@ async def ocr_workflow(
     written = skipped = failed = pages = truncated = 0
 
     def spawn(item, existing) -> None:
-        task = asyncio.create_task(_ocr_file(client, item.resource, min_chars, force, figures, min_image_side))
+        task = asyncio.create_task(_ocr_file(client, item.resource, min_chars, force, min_image_side))
         in_flight[task] = (item, existing)
 
     async def complete(item, extracted: ExtractedTextCreate | None, existing) -> None:
@@ -572,7 +511,7 @@ async def ocr_workflow(
         f"OCR wrote text for {written} files ({pages} pages, {truncated} cut short after the model looped), "
         f"{deduped} deduped, {skipped} with nothing to OCR, {failed} failed"
     )
-    return written + deduped
+    return pages
 
 
 async def get_ocr_stats(session: "AsyncSession", dataset_id: str | None = None) -> dict:

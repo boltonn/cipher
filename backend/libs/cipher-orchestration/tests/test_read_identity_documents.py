@@ -123,3 +123,52 @@ def test_claims_are_attribute_values():
     }
     without_mrz = _document(_reading(nationality="United States of America"), text="")
     assert without_mrz.nationality == "USA"
+
+
+async def test_each_text_is_checked_once():
+    """What the check finds is kept on the text, so counting likely documents reads no text."""
+    from sqlalchemy import text
+
+    from cipher.datastores.postgres.testing import rolled_back_session
+    from cipher.orchestration.identity_document_texts import check_texts
+
+    texts = {"zone": TD3, "words": "UTOPIA\nPASSPORT", "letter": "Thanks for the invoice, see you on Monday."}
+    async with rolled_back_session() as session:
+        await session.execute(
+            text(
+                "INSERT INTO dataset (id, name, date_created, date_last_updated) VALUES ('t', 'id-texts', now(), now())"
+            )
+        )
+        for name, content in texts.items():
+            values = {"id": f"id-text-{name}", "content": content}
+            await session.execute(
+                text(
+                    """INSERT INTO extracted_text (id, content, content_format, extractor, dataset_ids, date_created,
+                                                   date_last_updated)
+                       VALUES (:id, :content, 'plain', 'pyocr', ARRAY['t'], now(), now())"""
+                ),
+                values,
+            )
+            await session.execute(
+                text(
+                    """INSERT INTO file (id, dataset_id, filename, filetype_group, filetype, md5, mime_type, path,
+                                         sha256, size, uri, date_loaded, text_id)
+                       VALUES (:id, 't', :id, 'image', 'jpeg', :id, 'x', :id, :id, 1, :id, now(), :id)"""
+                ),
+                {"id": values["id"]},
+            )
+
+        async def marks() -> dict[str, bool | None]:
+            rows = await session.execute(
+                text("SELECT id, is_identity_document_candidate FROM extracted_text WHERE id LIKE 'id-text-%'")
+            )
+            return {text_id.removeprefix("id-text-"): mark for text_id, mark in rows.tuples()}
+
+        await check_texts(session, dataset_id="t")
+        assert await marks() == {"zone": True, "words": True, "letter": False}
+
+        await session.execute(
+            text("UPDATE extracted_text SET is_identity_document_candidate = false WHERE id = 'id-text-zone'")
+        )
+        await check_texts(session, dataset_id="t")
+        assert (await marks())["zone"] is False

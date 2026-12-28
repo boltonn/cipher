@@ -260,11 +260,10 @@ async def extract_llm_workflow(
                                 relation_repo=relation_repo,
                                 keep=keep,
                             )
-                            entities_done.add(extracted.id)
-                            mention_count += written_mentions
-                            relation_count += written_relations
+                        else:
+                            written_mentions = written_relations = 0
                         if do_events:
-                            event_count += await persist_llm_events(
+                            written_events = await persist_llm_events(
                                 res.events.events,
                                 dataset_id=dataset_id,
                                 file_id=file_id,
@@ -281,7 +280,16 @@ async def extract_llm_workflow(
                                 dataset_id=dataset_id,
                                 file_id=file_id,
                             )
+                        else:
+                            written_events = 0
+                        await session.commit()
+                        if do_entities:
+                            entities_done.add(extracted.id)
+                        if do_events:
                             (with_events if res.events.events else without_events).append(file_id)
+                        mention_count += written_mentions
+                        relation_count += written_relations
+                        event_count += written_events
                         completed.append(item.enrichment.id)
                         files_done.append(file_id)
                     except Exception as exc:  # noqa: BLE001

@@ -6,7 +6,7 @@ reads Elasticsearch, whose commits re-project what they wrote there.
 """
 
 from collections import defaultdict
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -26,6 +26,7 @@ from cipher.datastores.base.retrieval import ChunkRetrievalRepository
 from cipher.datastores.elasticsearch.projections import PROJECTIONS
 from cipher.datastores.elasticsearch.write_through import project_changes, track_changes
 from cipher.datastores.neo4j.config import neo4j_driver
+from cipher.datastores.postgres.request_session import RequestSession
 from cipher.datastores.postgres.scope import scoped
 from cipher.datastores.postgres.tables.base import Base
 from cipher.datastores.registry import Backend
@@ -127,8 +128,17 @@ async def init_db_from_settings() -> None:
         await conn.run_sync(Base.metadata.create_all)
 
 
-PostgresReadyDep = Annotated[None, Depends(init_db_from_settings, scope="lifespan")]
-"""Lifespan dependency: the database's extensions and tables exist before the first request."""
+async def postgres_engine() -> AsyncGenerator[AsyncEngine]:
+    """Lifespan dependency: extensions and tables exist before the first request; the pool closes at shutdown."""
+    engine = get_async_engine_from_settings()
+    try:
+        await init_db_from_settings()
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+PostgresEngineDep = Annotated[AsyncEngine, Depends(postgres_engine, scope="lifespan")]
 
 
 def _projected() -> list:
@@ -140,7 +150,7 @@ class _ProjectingSession(AsyncSession):
     """A session whose commits also bring the Elasticsearch read model up to date with what they wrote."""
 
     def __init__(self, engine: AsyncEngine, *, es_client: AsyncElasticsearch) -> None:
-        super().__init__(engine, expire_on_commit=False)
+        super().__init__(engine, expire_on_commit=False, sync_session_class=RequestSession)
         self.es_client = es_client
 
     async def commit(self) -> None:
@@ -155,7 +165,7 @@ def projected_session(engine: AsyncEngine, *, es_client: AsyncElasticsearch | No
     Either way its transactions are limited to the request's datasets (`postgres/scope.py`).
     """
     if es_client is None or not _projected():
-        return scoped(AsyncSession(engine, expire_on_commit=False))
+        return scoped(AsyncSession(engine, expire_on_commit=False, sync_session_class=RequestSession))
 
     session = _ProjectingSession(engine, es_client=es_client)
     track_changes(session)
@@ -164,19 +174,17 @@ def projected_session(engine: AsyncEngine, *, es_client: AsyncElasticsearch | No
 
 @asynccontextmanager
 async def get_session(stores: Datastores | None = None) -> AsyncGenerator[AsyncSession]:
-    """A session outside request injection (startup, background tasks, scripts).
+    """A session outside request injection (startup, background tasks, scripts); the caller commits.
 
-    expire_on_commit=False: repository methods that commit and then return
-    the just-written ORM object (via .returning() or similar) would otherwise
-    trigger a lazy-load on attribute access post-commit, which fails outside
-    an awaited context (MissingGreenlet). Without `stores` nothing is projected to Elasticsearch.
+    expire_on_commit=False: rows read before a commit stay readable after it (a lazy load would fail outside an
+    awaited context: MissingGreenlet). Without `stores` nothing is projected to Elasticsearch.
     """
     es_client = stores.es_client if stores else None
     async with projected_session(get_async_engine_from_settings(), es_client=es_client) as session:
         yield session
 
 
-async def datastores(es_client: ElasticsearchClientDep, _postgres: PostgresReadyDep) -> AsyncGenerator[Datastores]:
+async def datastores(es_client: ElasticsearchClientDep, _postgres: PostgresEngineDep) -> AsyncGenerator[Datastores]:
     """Lifespan dependency: refuse to start on a backend with no implementation, open Neo4j if used, prepare the chunk store."""
     problems = registry.check(settings.datastore)
     if problems:
@@ -210,11 +218,83 @@ async def datastores(es_client: ElasticsearchClientDep, _postgres: PostgresReady
 DatastoresDep = Annotated[Datastores, Depends(datastores, scope="lifespan")]
 
 
-async def new_session(stores: DatastoresDep) -> AsyncGenerator[AsyncSession]:
-    """Request dependency: a session of its own for each repository that asks (`use_cache=False`)."""
+class RequestTransaction:
+    """Everything one request writes to Postgres, saved together or not at all.
+
+    Why: a route often writes through several repositories (deleting a dataset removes its enrichments, comments,
+    chunks and then itself). If each saved its own part, an error halfway would leave a half-deleted dataset. So
+    repositories never commit; this does, once, when the route returns.
+
+    Most routes don't mention it. A route asks for `RequestTransactionDep` only to save early (`commit`) or to do
+    something once the save has succeeded (`after_commit`).
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self._after_commit: list[Callable[[], None]] = []
+
+    def after_commit(self, action: Callable[[], None]) -> None:
+        """Run `action` right after the next commit; never if the request fails and nothing is saved.
+
+        Why: some things must not happen before the data is really saved. Clear a user's cached dataset access
+        too early, and another request can re-read the old access and cache it again; clear it and then fail,
+        and it was cleared for nothing.
+        """
+        self._after_commit.append(action)
+
+    async def commit(self) -> None:
+        """Save what was written so far now, instead of when the route returns; the next query starts a new transaction.
+
+        Not needed for a normal write: that is saved when the route returns. Call it before something slow (an LLM
+        call, copying files). An open transaction holds one of the few pooled database connections, and locks on
+        the rows it wrote, so waiting inside one makes other requests queue behind this one.
+
+        The cost: what was saved here stays saved even if the rest of the route fails.
+        """
+        if self.session.in_transaction():
+            await self.session.commit()
+        actions, self._after_commit = self._after_commit, []
+        for action in actions:
+            action()
+
+
+async def request_transaction(stores: DatastoresDep) -> AsyncGenerator[RequestTransaction]:
+    """Request dependency: commits when the route returns, or saves nothing if it raises.
+
+    `scope="function"` below makes FastAPI commit before it sends the response. By default it would commit after,
+    and a failed commit would already have been reported to the user as saved.
+    """
+    async with get_session(stores) as session:
+        transaction = RequestTransaction(session)
+        yield transaction
+        await transaction.commit()
+
+
+RequestTransactionDep = Annotated[RequestTransaction, Depends(request_transaction, scope="function")]
+
+
+async def request_session(transaction: RequestTransactionDep) -> AsyncSession:
+    """The session all of a request's repositories share.
+
+    Why shared: a session is one connection and one transaction. With one per repository, a request could hold
+    several connections while waiting for another, and enough of those at once left every request stuck.
+    """
+    return transaction.session
+
+
+SessionDep = Annotated[AsyncSession, Depends(request_session)]
+"""Runs one query at a time, so reads that run side by side need a `ParallelSessionDep` each."""
+
+
+async def own_session(stores: DatastoresDep) -> AsyncGenerator[AsyncSession]:
+    """Request dependency: a session apart from the request's own, for reads only (nothing commits it)."""
     async with get_session(stores) as session:
         yield session
 
 
-SessionDep = Annotated[AsyncSession, Depends(new_session, use_cache=False)]
-"""A fresh session per use, so one repository's commit never ends another's transaction."""
+ParallelSessionDep = Annotated[AsyncSession, Depends(own_session, use_cache=False, scope="function")]
+"""A new session each time it is used. A session runs one query at a time, so searches side by side need one each."""
+
+StreamSessionDep = Annotated[AsyncSession, Depends(own_session, scope="request")]
+"""Open until a streamed answer ends. The request's own session closes before the first byte is sent, which is too soon
+for chat: its tools query the database while the answer streams."""

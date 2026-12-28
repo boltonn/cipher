@@ -23,7 +23,8 @@ from cipher.datastores.elasticsearch.read_model import (
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.repositories.location import location_from_row
 from cipher.datastores.postgres.tables.location import LocationTable
-from cipher.schemas.graph.location import Location, LocationQuery
+from cipher.datastores.registry import planned
+from cipher.schemas.graph.location import Location, LocationQuery, LocationUpdate
 from cipher.schemas.graph.ontology import LocationSource
 from elasticsearch import AsyncElasticsearch
 
@@ -152,3 +153,13 @@ class ElasticsearchLocationRepository(LocationRepository):
         images = await self.client.mget(index=IMAGES.alias, ids=sorted(set(hashes.values())), source=False)
         found = {doc["_id"] for doc in images["docs"] if doc.get("found")}
         return {file_id: sha256 for file_id, sha256 in hashes.items() if sha256 in found}
+
+    @override
+    @planned
+    async def update_location(self, location_id: str, data: LocationUpdate) -> Location | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_location(self, location_id: str) -> bool:
+        raise NotImplementedError

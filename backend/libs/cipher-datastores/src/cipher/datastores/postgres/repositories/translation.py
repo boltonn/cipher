@@ -6,6 +6,7 @@ from sqlalchemy import func, select, text as sa_text
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.translation import TranslationRepository
 from cipher.datastores.postgres.tables.chunk import ChunkTable
 from cipher.datastores.postgres.tables.translation import TranslationTable
 from cipher.schemas.content.translation import Translation, TranslationReviewItem
@@ -27,7 +28,7 @@ def _to_schema(row: TranslationTable) -> Translation:
     )
 
 
-class PostgresTranslationRepository:
+class PostgresTranslationRepository(TranslationRepository):
     """Segment translations shared by every file that contains the same text."""
 
     def __init__(self, session: AsyncSession):

@@ -20,6 +20,8 @@ neo4j = [ "cipher-datastores[neo4j]" ]
 postgres = [ "cipher-datastores[postgres]" ]
 api = [ "cipher-api" ]
 orchestration = [ "cipher-orchestration[cli]" ]
+# Every step's packages at once, for a machine that never installs anything itself (../assets/bootable).
+bootable = [ "cipher[all-cuda]", "cipher-orchestration[plate-detection,identity-documents,image-heads,gliner,nerd,table-mapping,graph-analytics]" ]
 all-cuda = [
     "cipher[analytics-cuda]",
     "cipher[api]",
@@ -143,7 +145,7 @@ fixable = ["ALL"]
 # them at the top). Heavy model / document libraries, optional backends, and the optional LLM providers.
 # Anything else imported inside a function needs `# noqa: PLC0415`; cipher-orchestration adds its stage extras.
 banned-module-level-imports = [
-  "alembic", "bidi", "cssutils", "deepseek_ocr_mtp", "fasttext", "gliner2", "huggingface_hub", "indra_ocr",
+  "alembic", "bidi", "cssutils", "fasttext", "gliner2", "huggingface_hub", "indra_ocr",
   "lingua", "neo4j", "pdfplumber", "peft", "polars", "pyarrow", "pymorphy3", "pypdf", "python_calamine",
   "reportlab", "s3fs", "sklearn.linear_model", "sklearn.metrics", "sklearn.model_selection", "ultralytics",
   "pydantic_ai.models.anthropic", "pydantic_ai.models.google", "pydantic_ai.models.openai",
@@ -182,9 +184,9 @@ exclude = [
 ]
 
 [tool.ty.analysis]
-# Type-checked against `make install-cpu`; these come only from GPU or opt-in extras (or a model snapshot).
+# Type-checked against the CPU install; these come only from GPU or opt-in extras (or a model snapshot).
 allowed-unresolved-imports = [
-    "deepseek_ocr_mtp",
+   
     "fast_plate_ocr",
     "lingua",
     "open_image_models.**",

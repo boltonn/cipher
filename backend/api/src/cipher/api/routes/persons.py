@@ -7,20 +7,19 @@ from filetyper.models.magic import MagicNumberFilterTyper
 from loguru import logger
 
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import FaceRepositoryDep, PersonRepositoryDep
-from cipher.api.deps.postgres import (
-    CommentDatastoreDep,
-    DatasetDatastoreDep,
-    FaceDatastoreDep,
-    FaceMatchDatastoreDep,
-    FileDatastoreDep,
-    GraphDatastoreDep,
-    ImageDatastoreDep,
-    PersonDatastoreDep,
+from cipher.api.deps.datastores import (
+    CommentRepositoryDep,
+    DatasetRepositoryDep,
+    FaceMatchRepositoryDep,
+    FaceRepositoryDep,
+    FileRepositoryDep,
+    GraphRepositoryDep,
+    ImageRepositoryDep,
+    PersonRepositoryDep,
 )
+from cipher.api.deps.services import EntityCuratorServiceDep
 from cipher.api.settings import settings
 from cipher.api.utils import stored_country
-from cipher.orchestration.identity_document_links import birth_date_matches
 from cipher.schemas._base.exceptions import ValidationError
 from cipher.schemas.content.image import ImageCreate
 from cipher.schemas.identity.face import (
@@ -73,7 +72,7 @@ router = APIRouter(
 REFERENCE_DATASET_NAME = "Person References"
 
 
-async def _get_or_create_reference_dataset(dataset_datastore: DatasetDatastoreDep) -> str:
+async def _get_or_create_reference_dataset(dataset_datastore: DatasetRepositoryDep) -> str:
     """Get or create the dataset that holds uploaded person reference photos."""
     dataset = await dataset_datastore.get_by_name(REFERENCE_DATASET_NAME)
     if dataset:
@@ -91,7 +90,7 @@ async def _get_or_create_reference_dataset(dataset_datastore: DatasetDatastoreDe
 async def create_person(
     person: PersonCreate,
     user: CurrentUserDep,
-    datastore: PersonDatastoreDep,
+    datastore: PersonRepositoryDep,
 ) -> Person:
     """Create a new person; its tags are recorded as yours.
 
@@ -134,10 +133,10 @@ async def _create_reference_face(
     file: UploadFile,
     face_index: int,
     model: FaceModelDep,
-    dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    image_datastore: ImageDatastoreDep,
-    face_datastore: FaceDatastoreDep,
+    dataset_datastore: DatasetRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    image_datastore: ImageRepositoryDep,
+    face_datastore: FaceRepositoryDep,
 ) -> Face:
     """Detect faces in an uploaded reference photo and persist the chosen one."""
     img_bytes = await file.read()
@@ -199,8 +198,8 @@ async def _create_reference_face(
 
 async def _propose_potential_matches(
     person_id: str,
-    face_datastore: FaceDatastoreDep,
-    face_match_datastore: FaceMatchDatastoreDep,
+    face_datastore: FaceRepositoryDep,
+    face_match_datastore: FaceMatchRepositoryDep,
 ) -> list[str]:
     """Propose candidate matches after a person gains a reference or verified face.
 
@@ -245,10 +244,10 @@ class PersonFromFaceRequest(PersonCreate):
 )
 async def create_person_from_face(
     request: PersonFromFaceRequest,
-    person_datastore: PersonDatastoreDep,
-    face_datastore: FaceDatastoreDep,
-    face_match_datastore: FaceMatchDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    person_datastore: PersonRepositoryDep,
+    face_datastore: FaceRepositoryDep,
+    face_match_datastore: FaceMatchRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
 ):
     """Create a person from a face that's already been detected and persisted.
 
@@ -297,13 +296,13 @@ async def create_person_from_face(
 )
 async def create_person_from_image(
     file: UploadFile,
-    person_datastore: PersonDatastoreDep,
-    face_datastore: FaceDatastoreDep,
-    face_match_datastore: FaceMatchDatastoreDep,
-    dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    image_datastore: ImageDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    person_datastore: PersonRepositoryDep,
+    face_datastore: FaceRepositoryDep,
+    face_match_datastore: FaceMatchRepositoryDep,
+    dataset_datastore: DatasetRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    image_datastore: ImageRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
     model: FaceModelDep,
     name: Annotated[str | None, Form()] = None,
     sex: Annotated[str | None, Form()] = None,
@@ -362,12 +361,12 @@ async def add_person_example(
     id: str,
     file: UploadFile,
     person_datastore: PersonRepositoryDep,
-    face_datastore: FaceDatastoreDep,
-    face_match_datastore: FaceMatchDatastoreDep,
-    dataset_datastore: DatasetDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    image_datastore: ImageDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    face_datastore: FaceRepositoryDep,
+    face_match_datastore: FaceMatchRepositoryDep,
+    dataset_datastore: DatasetRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    image_datastore: ImageRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
     model: FaceModelDep,
     face_index: Annotated[
         int, Form(alias="faceIndex", ge=0, description="Which detected face to use, ranked by descending confidence")
@@ -426,7 +425,7 @@ async def get_person_representative_faces(id: str, datastore: FaceRepositoryDep)
 async def get_merge_candidates(
     id: str,
     datastore: PersonRepositoryDep,
-    person_datastore: PersonDatastoreDep,
+    curator: EntityCuratorServiceDep,
     min_similarity: Annotated[float, Query(alias="minSimilarity")] = 0.5,
     limit: int = 8,
 ) -> list[PersonMergeSuggestion]:
@@ -439,7 +438,7 @@ async def get_merge_candidates(
         for s in await datastore.suggest_merge_candidates(person_id=id, min_similarity=min_similarity, limit=limit)
     }
     by_birth_date = []
-    for other_id in await birth_date_matches(person_datastore.session, id):
+    for other_id in await curator.birth_date_matches(id):
         if other_id in by_face:
             face = by_face.pop(other_id)
             by_birth_date.append(face.model_copy(update={"reasons": [MergeReason.SAME_DATE_OF_BIRTH, *face.reasons]}))
@@ -457,9 +456,9 @@ async def get_merge_candidates(
 async def merge_person(
     id: str,
     data: PersonMerge,
-    person_datastore: PersonDatastoreDep,
-    face_datastore: FaceDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    person_datastore: PersonRepositoryDep,
+    face_datastore: FaceRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
 ) -> PersonMergeResult:
     """Fold `source_id` into the person at `{id}`, then delete the source.
 
@@ -498,7 +497,7 @@ async def update_person(
     id: str,
     data: PersonUpdate,
     user: CurrentUserDep,
-    datastore: PersonDatastoreDep,
+    datastore: PersonRepositoryDep,
 ):
     """Update a person by their ID; a tag list edit is recorded as yours. Nationalities are stored as alpha-2 codes."""
     if data.nationalities is not None:
@@ -512,8 +511,8 @@ async def update_person(
 @router.delete("/{id}", summary="Delete person by ID")
 async def delete_person(
     id: str,
-    datastore: PersonDatastoreDep,
-    comment_datastore: CommentDatastoreDep,
+    datastore: PersonRepositoryDep,
+    comment_datastore: CommentRepositoryDep,
 ) -> bool:
     """Delete a person and their bridged entity node.
 
@@ -540,6 +539,6 @@ async def delete_person(
     response_model=FaceRepresentativeSuggestions,
     response_model_by_alias=True,
 )
-async def get_person_suggested_representatives(id: str, face_datastore: FaceDatastoreDep):
+async def get_person_suggested_representatives(id: str, face_datastore: FaceRepositoryDep):
     """Varied verified faces not yet reference photos, most typical first; `primaryFaceId` when it beats the current primary."""
     return await face_datastore.suggest_representatives(person_id=id)

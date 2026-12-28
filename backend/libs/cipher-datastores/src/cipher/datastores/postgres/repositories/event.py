@@ -66,7 +66,7 @@ class PostgresEventRepository(EventRepository):
         """Insert a single event row; any `tags` are recorded as `source`'s decision (required with tags)."""
         row = EventTable(**strip_null_bytes(payload.model_dump(by_alias=False, exclude={"tags"})))
         self.session.add(row)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(row)
         if payload.tags:
             if source is None:
@@ -282,7 +282,6 @@ class PostgresEventRepository(EventRepository):
                     .where(EntityTable.event_id == event_id)
                     .values(display_name=title[:512], display_name_normalized=normalize_name(title[:512]))
                 )
-            await self.session.commit()
         if data.tags is not None and await self.get_event(event_id) is not None:
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.EVENT, target_id=event_id, tags=data.tags, source=TagSource.user(user_id)
@@ -335,7 +334,6 @@ class PostgresEventRepository(EventRepository):
             label=ModelTagType.NEGATIVE,
             source=TagSource.user(user_id),
         )
-        await self.session.commit()
         return len(removed.deleted) + len(removed.detached)
 
     async def delete_extracted_by_dataset_id(self, dataset_id: str) -> int:
@@ -353,14 +351,13 @@ class PostgresEventRepository(EventRepository):
             ~in_graph,
             dataset_id=dataset_id,
         )
-        await self.session.commit()
         return len(removed.deleted)
 
     async def add_participant(self, *, event_id: str, payload: EventParticipantCreate) -> EventParticipant:
         """Attach a person/organisation to an event."""
         row = EventParticipantTable(event_id=event_id, **strip_null_bytes(payload.model_dump(by_alias=False)))
         self.session.add(row)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(row)
         return EventParticipant.model_validate(row)
 
@@ -384,7 +381,6 @@ class PostgresEventRepository(EventRepository):
         result = await self.session.execute(
             delete(EventParticipantTable).where(EventParticipantTable.id == participant_id)
         )
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def unresolved_participants(self, dataset_id: str) -> list[EventParticipant]:
@@ -437,7 +433,7 @@ class PostgresEventRepository(EventRepository):
         """Attach a place to an event."""
         row = EventPlaceTable(event_id=event_id, **strip_null_bytes(payload.model_dump(by_alias=False)))
         self.session.add(row)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(row)
         return EventPlace.model_validate(row)
 
@@ -459,7 +455,6 @@ class PostgresEventRepository(EventRepository):
     async def delete_place(self, place_id: str) -> bool:
         """Remove a place row."""
         result = await self.session.execute(delete(EventPlaceTable).where(EventPlaceTable.id == place_id))
-        await self.session.commit()
         return affected_rows(result) > 0
 
     @staticmethod

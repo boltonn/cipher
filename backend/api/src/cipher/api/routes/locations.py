@@ -11,7 +11,6 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from cipher.api.deps.datastores import EntityRepositoryDep, LocationRepositoryDep
-from cipher.api.deps.postgres import LocationDatastoreDep
 from cipher.api.utils import stored_country
 from cipher.datastores.base.entity import EntityRepository
 from cipher.places import countries
@@ -134,7 +133,7 @@ async def get_location(location_id: str, datastore: LocationRepositoryDep) -> Lo
 
 
 @router.patch("/{location_id}", summary="Update a location", response_model=Location)
-async def update_location(location_id: str, data: LocationUpdate, datastore: LocationDatastoreDep) -> Location:
+async def update_location(location_id: str, data: LocationUpdate, datastore: LocationRepositoryDep) -> Location:
     """Patch a location's name, category, address, country or coordinates."""
     if "country" in data.model_fields_set:
         data = data.model_copy(update={"country": stored_country(data.country)})
@@ -145,7 +144,7 @@ async def update_location(location_id: str, data: LocationUpdate, datastore: Loc
 
 
 @router.delete("/{location_id}", summary="Delete a location", status_code=204)
-async def delete_location(location_id: str, datastore: LocationDatastoreDep) -> Response:
+async def delete_location(location_id: str, datastore: LocationRepositoryDep) -> Response:
     """Delete a location row."""
     if not await datastore.delete_location(location_id):
         raise EntityNotFoundError("Location", location_id)

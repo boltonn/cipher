@@ -50,6 +50,7 @@ async def reset_entities(session: "AsyncSession", dataset_id: str) -> dict[str, 
     for enrichment_type in _ENRICHMENT_TYPES:
         enrichments += await enrichment_repo.delete_by_type(dataset_id, enrichment_type)
 
+    await session.commit()
     counts = {
         "mention_relations": mention_relations,
         "mentions": mentions,

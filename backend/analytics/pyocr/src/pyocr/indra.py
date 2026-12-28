@@ -1,12 +1,10 @@
 """In-process OCR with Datalab's Indra OCR (`indra-ocr`): CPU-only ONNX models, no server, no HTTP.
 
-Same interface as `pyocr.jina.JinaOcr` (`model`, `health`, `ocr`, `aclose`), so `cipher ocr --engine indra` swaps
-it in. Each page is rendered and read inside a pool of worker processes, one single-threaded Indra
+Each page is rendered and read inside a pool of worker processes, one single-threaded Indra
 converter per process -- Indra's own scaling recipe (`indra_ocr.convert_many`). Its markdown
-(tables as HTML) goes through the same `parse_page` as jina-ocr-v1's, so tables come out the same; unlike
-jina-ocr it also reports where each text block and line sits (`OcrPage.blocks`).
+(tables as HTML) goes through `parse_page`; where each text block and line sits is in `OcrPage.blocks`.
 
-Weights come from `INDRA_OCR_MODEL_DIR`, else the Hugging Face cache (`make download-indra` in analytics/pyocr).
+Weights come from `INDRA_OCR_MODEL_DIR`, else the Hugging Face cache (downloaded on first use).
 """
 
 import asyncio
@@ -28,6 +26,8 @@ from pyocr.schemas import OcrRequest, OcrResponse
 INDRA_MODEL = "datalab-to/indra-ocr"
 # Indra reads PDFs at 200 dpi: about 2200 px on the long side of a Letter / A4 page.
 INDRA_MAX_SIDE = 2200
+_WORKER_GB = 0.7  # measured: about 0.6 per process
+_SPARE_GB = 4.0
 
 _converter = None
 _PR_SET_PDEATHSIG = 1
@@ -39,7 +39,23 @@ def _die_with_parent() -> None:
         ctypes.CDLL("libc.so.6", use_errno=True).prctl(_PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
-def _start_worker(model_dir: str | None) -> None:
+def _free_gb() -> float | None:
+    """Memory programs can still take without swapping; None where Linux's `/proc/meminfo` isn't there."""
+    try:
+        lines = Path("/proc/meminfo").read_text().splitlines()
+    except OSError:
+        return None
+    return next((int(line.split()[1]) / 1024**2 for line in lines if line.startswith("MemAvailable:")), None)
+
+
+def workers_that_fit(*, cores: int, free_gb: float | None) -> int:
+    """One worker per core, or fewer when memory would run out (24 of them take about 15 GB)."""
+    if free_gb is None:
+        return cores
+    return max(1, min(cores, int((free_gb - _SPARE_GB) / _WORKER_GB)))
+
+
+def _start_worker(model_dir: Path | None) -> None:
     global _converter
     _die_with_parent()
     import cv2  # noqa: PLC0415
@@ -185,7 +201,7 @@ def _read_page(path: str, page_number: int, max_side: int) -> tuple[str, list[di
 class IndraOcr:
     """Reads pages on this machine's CPU cores with Indra OCR."""
 
-    def __init__(self, *, workers: int | None = None, model_dir: str | None = None, max_side: int = INDRA_MAX_SIDE):
+    def __init__(self, *, workers: int | None = None, model_dir: Path | None = None, max_side: int = INDRA_MAX_SIDE):
         try:
             import indra_ocr
         except ImportError as e:
@@ -195,7 +211,7 @@ class IndraOcr:
         self.model = INDRA_MODEL
         self.max_side = max_side
         self.model_dir = model_dir
-        self.workers = workers or indra_ocr.usable_cores()
+        self.workers = workers or workers_that_fit(cores=indra_ocr.usable_cores(), free_gb=_free_gb())
         # spawn, not fork: the parent holds an event loop, DB connections and threads
         self._pool = ProcessPoolExecutor(
             max_workers=self.workers,
@@ -205,17 +221,18 @@ class IndraOcr:
         )
 
     async def health(self) -> bool:
-        """True when the model files are on disk (or downloadable)."""
+        """True once a worker has read the model, False when its files are missing."""
         import indra_ocr
 
         try:
             await asyncio.to_thread(indra_ocr.model_dir, self.model_dir)
         except indra_ocr.ModelError:
             return False
+        await asyncio.get_running_loop().run_in_executor(self._pool, abs, 0)
         return True
 
     async def ocr(self, path: Path, request: OcrRequest) -> OcrResponse:
-        """Transcribe the requested pages of a PDF or image. `request.figures` is ignored (no captions)."""
+        """Transcribe the requested pages of a PDF or image."""
         total, pages = await asyncio.to_thread(pages_to_read, path, request.pages, request.scanned_only)
         numbers = [page for page in (range(1, total + 1) if pages is None else pages) if 1 <= page <= total]
         loop = asyncio.get_running_loop()

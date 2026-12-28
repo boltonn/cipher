@@ -1,5 +1,7 @@
 /** Run plans: steps an admin queues for `cipher worker`. Mirrors `cipher.schemas.ingestion.run_plan`. */
 
+import type { FiletypeSelection } from "@/features/datasets/request-types";
+
 export type RunStatus = "queued" | "running" | "cancelling" | "cancelled" | "completed" | "failed" | "stopped";
 
 export type StepPool = "cpu" | "gpu";
@@ -18,6 +20,8 @@ export interface PlanStepInput {
 export interface RunPlanCreate {
   datasetId: string;
   note?: string;
+  /** Limit every step to these files, on top of its own options. */
+  filetypeSelection?: FiletypeSelection | null;
   steps: PlanStepInput[];
 }
 
@@ -58,6 +62,8 @@ export interface PlanRun {
   dateStarted: string | null;
   dateCompleted: string | null;
   durationSeconds: number | null;
+  /** Loading its models before `dateStarted`, not part of `durationSeconds`. */
+  startupSeconds: number | null;
   ranOn: CodeVersion | null;
   isVersionMismatch: boolean;
 }
@@ -67,6 +73,8 @@ export interface RunPlan {
   datasetId: string;
   status: RunStatus;
   note: string | null;
+  /** The files its newest steps were limited to; null for every file. */
+  filetypeSelection: FiletypeSelection | null;
   queuedByName: string | null;
   approvedOn: CodeVersion | null;
   dateCreated: string;

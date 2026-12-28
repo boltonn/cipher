@@ -145,9 +145,10 @@ async def test_scanner_workers_match_inline_scan():
 
 
 def test_a_longer_read_replaces_the_stored_short_span():
+    from pyselectors import extract_selectors
+
     from cipher.orchestration.extract_selectors import _superseded_spans
     from cipher.schemas.graph.ontology import SelectorType
-    from pyselectors import extract_selectors
 
     text = "Call 1-866-555-0142 today"
     spans = [s for s in extract_selectors(text) if s.selector_type == SelectorType.PHONE]

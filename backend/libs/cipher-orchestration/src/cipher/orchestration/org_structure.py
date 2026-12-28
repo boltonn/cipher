@@ -375,7 +375,7 @@ async def propose_org_structure(session: "AsyncSession", dataset_id: str) -> dic
     for unit, parent, explanation, is_same in suggestions:
         if is_same:
             if unit.id in provisional and unit.words != parent.words:
-                await matches.create_merge_match(_merge_proposal(dataset_id, unit, parent), commit=False)
+                await matches.create_merge_match(_merge_proposal(dataset_id, unit, parent))
                 merges += 1
             continue
         if unit.id in parent_of or parent_of.get(parent.id) == unit.id:
@@ -508,7 +508,6 @@ async def suggest_short_names(session: "AsyncSession", dataset_id: str) -> int:
                     ],
                 ).model_dump(mode="json"),
             ),
-            commit=False,
         )
     return len(owners)
 
@@ -563,7 +562,6 @@ async def merge_same_organizations(session: "AsyncSession", dataset_id: str) -> 
                         explanation=explanation.model_dump(mode="json"),
                     ),
                     confirmed=True,
-                    commit=False,
                 )
             merged += 1
     await session.commit()

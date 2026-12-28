@@ -29,7 +29,7 @@ class PostgresCommentRepository(CommentRepository):
         """Add a new comment."""
         comment_table = CommentTable(**comment.model_dump())
         self.session.add(comment_table)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(comment_table)
         return Comment.model_validate(comment_table)
 
@@ -61,13 +61,11 @@ class PostgresCommentRepository(CommentRepository):
         result = await self.session.execute(stmt)
         comment_table = result.scalar_one_or_none()
         comment = Comment.model_validate(comment_table) if comment_table else None
-        await self.session.commit()
         return comment
 
     async def delete_comment(self, comment_id: str) -> bool:
         """Delete a comment by ID."""
         result = await self.session.execute(delete(CommentTable).where(CommentTable.id == comment_id))
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def delete_by_commentable(self, commentable_type: CommentableType, commentable_id: str) -> int:
@@ -82,5 +80,4 @@ class PostgresCommentRepository(CommentRepository):
             CommentTable.commentable_id == commentable_id,
         )
         result = await self.session.execute(stmt)
-        await self.session.commit()
         return affected_rows(result)

@@ -1,23 +1,13 @@
 from pydantic import BaseModel, Field
 
-from cipher.schemas._base.detection import BoundingBox
 from cipher.schemas.content.document import ExtractedTableInfo
 from cipher.schemas.content.layout import PageBlock
-
-
-class OcrRegion(BaseModel):
-    """A located region on a page -- currently figures, when requested with `figures=True`."""
-
-    label: str = Field(default="figure")
-    text: str | None = Field(default=None, description="Model-written caption (AI description, not document text)")
-    bounding_box: BoundingBox
 
 
 class OcrPage(BaseModel):
     page_number: int = Field(description="1-indexed page (PDF page or image frame)")
     markdown: str = Field(description="Transcribed page text as markdown; empty when the page has no text")
     tables: list[ExtractedTableInfo] = Field(default_factory=list, description="Tables, also inlined as pipe tables")
-    regions: list[OcrRegion] = Field(default_factory=list)
     blocks: list[PageBlock] = Field(
         default_factory=list, description="Text blocks with their boxes, from engines that report positions (Indra)"
     )
@@ -33,11 +23,6 @@ class OcrRequest(BaseModel):
     pages: list[int] | None = Field(default=None, description="1-indexed pages to OCR; None means every page")
     scanned_only: bool = Field(
         default=False, description="PDFs only: restrict to pages with no usable text layer (image-based pages)"
-    )
-    figures: bool = Field(
-        default=False,
-        description="Use the grounding prompt so figures come back located + captioned. "
-        "Trades some markdown structure (headings) for figure regions",
     )
 
 

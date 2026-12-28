@@ -3,18 +3,12 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy.exc import IntegrityError
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, DatasetIdQueryDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.postgres import (
-    EnrichmentRunDatastoreDep,
-    EntityDatastoreDep,
-    GraphAnalyticsDatastoreDep,
-    GraphDatastoreDep,
-    GroupDatastoreDep,
-)
-from cipher.schemas._base.exceptions import EntityNotFoundError
+from cipher.api.deps.datastores import EntityRepositoryDep, GraphRepositoryDep
+from cipher.api.deps.postgres import EnrichmentRunRepositoryDep, GraphAnalyticsRepositoryDep, GroupRepositoryDep
+from cipher.schemas._base.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from cipher.schemas.graph.analytics import (
     GRAPH_ANALYTICS_RUN,
     GraphOverview,
@@ -42,8 +36,8 @@ router = APIRouter(prefix="/graph", tags=["graph"])
 )
 async def graph_overview(
     dataset_id: DatasetIdQueryDep,
-    datastore: GraphAnalyticsDatastoreDep,
-    run_datastore: EnrichmentRunDatastoreDep,
+    datastore: GraphAnalyticsRepositoryDep,
+    run_datastore: EnrichmentRunRepositoryDep,
     projection: GraphProjection = GraphProjection.COMMUNICATION,
     community: int | None = None,
     include_peripheral: Annotated[bool, Query(alias="includePeripheral")] = False,
@@ -79,7 +73,7 @@ async def graph_overview(
     response_model_by_alias=True,
 )
 async def search_relationships(
-    request: RelationshipTableSearch, access: DatasetAccessDep, graph: GraphDatastoreDep
+    request: RelationshipTableSearch, access: DatasetAccessDep, graph: GraphRepositoryDep
 ) -> PaginatedRelationshipRows:
     """Both ends named, sortable by weight / most recent / type, filterable by type and either end's name."""
     access.require(request.dataset_id)
@@ -93,7 +87,7 @@ async def search_relationships(
     response_model_by_alias=True,
 )
 async def relationship_evidence(
-    params: Annotated[RelationshipEvidenceParameters, Query()], graph: GraphDatastoreDep
+    params: Annotated[RelationshipEvidenceParameters, Query()], graph: GraphRepositoryDep
 ) -> PaginatedRelationshipEvidence:
     """Newest first. Ends are as drawn: a person stands for the addresses they own on communication edges.
 
@@ -106,7 +100,7 @@ async def _editable_relationship(relationship_id: str, access: DatasetAccess, gr
     relationship = await graph.get_relationship(relationship_id)
     if relationship is None:
         raise EntityNotFoundError("Relationship", relationship_id)
-    access.require(relationship.dataset_id)
+    access.require_any(relationship.dataset_ids)
     return relationship
 
 
@@ -121,9 +115,9 @@ async def update_relationship(
     update: RelationshipUpdate,
     user: CurrentUserDep,
     access: DatasetAccessDep,
-    graph: GraphDatastoreDep,
-    entities: EntityDatastoreDep,
-    groups: GroupDatastoreDep,
+    graph: GraphRepositoryDep,
+    entities: EntityRepositoryDep,
+    groups: GroupRepositoryDep,
 ) -> EntityRelationship:
     """A new type must be allowed between the two ends (ontology, group kind); the edge becomes the analyst's."""
     relationship = await _editable_relationship(relationship_id, access, graph)
@@ -141,12 +135,12 @@ async def update_relationship(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         return await graph.update_relationship(relationship_id, update, reviewed_by=user.id)
-    except IntegrityError as exc:
+    except EntityAlreadyExistsError as exc:
         raise HTTPException(status_code=409, detail="These two already have a relationship of that type") from exc
 
 
 @router.delete("/relationships/{relationship_id}", summary="Delete a relationship", status_code=204)
-async def delete_relationship(relationship_id: str, access: DatasetAccessDep, graph: GraphDatastoreDep) -> None:
+async def delete_relationship(relationship_id: str, access: DatasetAccessDep, graph: GraphRepositoryDep) -> None:
     """Removes the stored edge; extraction may add it again if the evidence is still there."""
     await _editable_relationship(relationship_id, access, graph)
     await graph.delete_relationship_by_id(relationship_id)

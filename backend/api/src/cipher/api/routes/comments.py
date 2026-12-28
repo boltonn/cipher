@@ -3,12 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, require_content_access
-from cipher.api.deps.datastores import (
-    CommentRepositoryDep,
-    EntityRepositoryDep,
-    FileRepositoryDep,
-)
-from cipher.api.deps.postgres import CommentDatastoreDep, EntityDatastoreDep, FileDatastoreDep
+from cipher.api.deps.datastores import CommentRepositoryDep, EntityRepositoryDep, FileRepositoryDep
 from cipher.datastores.base.entity import EntityRepository
 from cipher.datastores.base.file import FileRepository
 from cipher.schemas._base.base import BaseModel
@@ -76,9 +71,9 @@ OwnCommentDep = Annotated[Comment, Depends(_own_comment)]
 async def create_comment(
     payload: CommentBase,
     access: DatasetAccessDep,
-    datastore: CommentDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    entity_datastore: EntityDatastoreDep,
+    datastore: CommentRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    entity_datastore: EntityRepositoryDep,
 ):
     """Add a comment to a dataset, file, image, or any entity (person, organization, location, ...)."""
     await _require_commentable(
@@ -123,12 +118,12 @@ async def get_comments(
     response_model_by_alias=True,
     dependencies=[OwnCommentDep],
 )
-async def update_comment(id: str, data: CommentUpdate, datastore: CommentDatastoreDep):
+async def update_comment(id: str, data: CommentUpdate, datastore: CommentRepositoryDep):
     """Update your comment's content."""
     return await datastore.update_comment(comment_id=id, data=data)
 
 
 @router.delete("/{id}", summary="Delete comment by ID", dependencies=[OwnCommentDep])
-async def delete_comment(id: str, datastore: CommentDatastoreDep) -> bool:
+async def delete_comment(id: str, datastore: CommentRepositoryDep) -> bool:
     """Delete your comment."""
     return await datastore.delete_comment(comment_id=id)

@@ -5,6 +5,7 @@ import { PageLoading } from "@/components/page-loading";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ApiKeyDialog } from "@/features/chat/components/api-key-dialog";
 import AIStackTrace from "@/components/kokonutui/ai-stack-trace";
+import { LocalModelSwitch } from "@/features/chat/components/local-model-switch";
 import { ChatInput } from "@/features/chat/components/chat-input";
 import { parsePythonTraceback } from "@/features/chat/lib/traceback";
 import type { AskUserAnswer } from "@/features/chat/components/ask-user-card";
@@ -31,6 +32,12 @@ import { useState } from "react";
 // Matches the backend's TRACE_MARKER in api/routes/chat.py -- splits a message's short
 // summary from the full traceback appended after it, so the trace can render collapsed.
 const TRACE_MARKER = "---TRACEBACK---";
+
+const LOCAL_MODEL_OFF = {
+  off: "The assistant is off. Turn it on at the top of the page to chat.",
+  starting: "The assistant is starting. This can take a few minutes.",
+  processing: "The assistant is off while files are being processed.",
+};
 
 function splitErrorTrace(message: string): { summary: string; trace?: string } {
   const index = message.indexOf(TRACE_MARKER);
@@ -94,7 +101,7 @@ export default function ChatPage() {
 
   // The server runs the agent with its own configured key (LLM__* env vars); a key kept in the browser is
   // needed only when the server has none for the selected model.
-  const { model, provider: currentProvider, needsClientKey, requestOptions } = useChatRequest();
+  const { model, provider: currentProvider, needsClientKey, localModelOff, canSend, requestOptions } = useChatRequest();
 
   // This tab's conversation (kept when the page is left); "Continue in chat" from search starts a new
   // one from the question and its AI answer.
@@ -118,14 +125,14 @@ export default function ChatPage() {
   };
 
   const handleSubmit = (message: PromptInputMessage) => {
-    if (needsClientKey) return;
+    if (!canSend) return;
     clearError();
 
     sendMessage({ text: message.text, files: message.files }, requestOptions(datasetIds, judged));
   };
 
   const handleRegenerate = () => {
-    if (needsClientKey) return;
+    if (!canSend) return;
 
     const lastUserIndex = [...messages].reverse().findIndex((m) => m.role === "user");
     if (lastUserIndex === -1) return;
@@ -166,15 +173,18 @@ export default function ChatPage() {
             {datasetIds.length > 0 && <span className="text-muted-foreground">· scoped</span>}
           </span>
         </div>
-        {messages.length > 0 && (
-          <button
-            type="button"
-            onClick={handleClear}
-            className="ml-auto rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-          >
-            New chat
-          </button>
-        )}
+        <div className="ml-auto flex items-center gap-3">
+          <LocalModelSwitch />
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+            >
+              New chat
+            </button>
+          )}
+        </div>
       </header>
 
       {/* ChatMessages' StickToBottom is the scroller (keeps the stream pinned to the bottom). */}
@@ -212,6 +222,12 @@ export default function ChatPage() {
                 Add key
               </button>
             </AlertDescription>
+          </Alert>
+        )}
+
+        {localModelOff && (
+          <Alert className="mb-2 mt-4">
+            <AlertDescription>{LOCAL_MODEL_OFF[localModelOff]}</AlertDescription>
           </Alert>
         )}
 

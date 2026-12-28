@@ -2,11 +2,12 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 
 from loguru import logger
-from sqlalchemy import any_, asc, delete, desc, func, literal, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, any_, asc, delete, desc, exists, func, literal, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.datastores.base.dataset import DatasetRepository
 from cipher.datastores.postgres.tables.dataset import DatasetTable
+from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 from cipher.datastores.postgres.tables.entity import EntityTable
 from cipher.datastores.postgres.tables.event import EventTable
 from cipher.datastores.postgres.tables.file import FileTable
@@ -30,10 +31,11 @@ from cipher.schemas.ingestion.dataset import (
     PaginatedDatasetsResponse,
     SortOrder,
 )
+from cipher.schemas.ingestion.start import COMPUTER_CHECK_NOTE
 from cipher.schemas.interaction.tag import TagTargetType
 
 # `grouping(filetype, filetype_group, bucket)` of each grouping set in `get_dataset_stats`: a bit per column left out
-_BY_FILETYPE, _BY_GROUP, _BY_BUCKET, _TOTAL = 0b011, 0b101, 0b110, 0b111
+_BY_FILETYPE, _BY_GROUP, _BY_BUCKET, _TOTAL = 0b001, 0b101, 0b110, 0b111
 
 
 def _most_first(items: list[FiletypeBreakdownItem]) -> list[FiletypeBreakdownItem]:
@@ -99,7 +101,6 @@ class PostgresDatasetRepository(DatasetRepository):
             images = await self.session.execute(delete(ImageTable).where(any_of(ImageTable.id, image_ids), ~still_held))
             logger.info(f"Deleted {affected_rows(images)} images no other dataset holds")
         await self._delete_orphan_tags(tag_targets)
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def _delete_orphan_tags(self, targets: dict[TagTargetType, list[str]]) -> None:
@@ -135,7 +136,7 @@ class PostgresDatasetRepository(DatasetRepository):
         dataset_table = DatasetTable(**data)
 
         self.session.add(dataset_table)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(dataset_table)
 
         return Dataset.model_validate(dataset_table)
@@ -146,7 +147,7 @@ class PostgresDatasetRepository(DatasetRepository):
         dataset_tables = [DatasetTable(**ds.model_dump()) for ds in datasets]
 
         self.session.add_all(dataset_tables)
-        await self.session.commit()
+        await self.session.flush()
 
         if refresh:
             dataset_ids = [ds.id for ds in dataset_tables]
@@ -171,7 +172,8 @@ class PostgresDatasetRepository(DatasetRepository):
         aggregated from `file`, via a LEFT JOIN so empty datasets still
         appear (with zero stats) rather than being dropped by an inner join.
         `accessible_ids` (None = everything, e.g. an admin) are the caller's datasets: the listing
-        is those plus any discoverable ones, each flagged with `has_access`.
+        is those plus any discoverable ones, each flagged with `has_access`. The sample files of a
+        system check are left out: they are deleted as soon as it ends.
         """
         if isinstance(request, dict):
             request = DatasetsRequest(**request)
@@ -198,7 +200,12 @@ class PostgresDatasetRepository(DatasetRepository):
         total_size_expr = func.coalesce(file_stats.c.total_size_bytes, 0)
         filetype_count_expr = func.coalesce(file_stats.c.filetype_count, 0)
 
-        where_clause = [DatasetTable.kind == request.kind] if request.kind else []
+        is_system_check = exists().where(
+            EnrichmentRunTable.dataset_id == DatasetTable.id, EnrichmentRunTable.note == COMPUTER_CHECK_NOTE
+        )
+        where_clause: list[ColumnElement[bool]] = [~is_system_check]
+        if request.kind:
+            where_clause.append(DatasetTable.kind == request.kind)
         has_access_expr = literal(True)
         if accessible_ids is not None:
             has_access_expr = DatasetTable.id.in_(list(accessible_ids))
@@ -219,17 +226,13 @@ class PostgresDatasetRepository(DatasetRepository):
         if request.date_last_updated_to:
             where_clause.append(DatasetTable.date_last_updated <= request.date_last_updated_to)
 
-        count_stmt = select(func.count(DatasetTable.id))
-        if where_clause:
-            count_stmt = count_stmt.where(*where_clause)
-        count_result = await self.session.execute(count_stmt)
+        count_result = await self.session.execute(select(func.count(DatasetTable.id)).where(*where_clause))
         total_count = count_result.scalar_one()
 
         data_stmt = select(
             DatasetTable, file_count_expr, total_size_expr, filetype_count_expr, member_count_expr, has_access_expr
         ).outerjoin(file_stats, DatasetTable.id == file_stats.c.dataset_id)
-        if where_clause:
-            data_stmt = data_stmt.where(*where_clause)
+        data_stmt = data_stmt.where(*where_clause)
 
         sort_column = {
             DatasetSortField.NAME: DatasetTable.name.collate("C"),
@@ -291,7 +294,10 @@ class PostgresDatasetRepository(DatasetRepository):
             .where(*where_clause)
             .group_by(
                 func.grouping_sets(
-                    tuple_(FileTable.filetype), tuple_(FileTable.filetype_group), tuple_(bucket), tuple_()
+                    tuple_(FileTable.filetype, FileTable.filetype_group),
+                    tuple_(FileTable.filetype_group),
+                    tuple_(bucket),
+                    tuple_(),
                 )
             )
         )
@@ -300,7 +306,10 @@ class PostgresDatasetRepository(DatasetRepository):
             by_set[grouping].append(row)
         _, _, _, total_files, total_size_bytes = by_set[_TOTAL][0] if by_set[_TOTAL] else (None, None, None, 0, 0)
         by_filetype = _most_first(
-            [FiletypeBreakdownItem(filetype=row[0], count=row[3]) for row in by_set[_BY_FILETYPE]]
+            [
+                FiletypeBreakdownItem(filetype=row[0], filetype_group=row[1], count=row[3])
+                for row in by_set[_BY_FILETYPE]
+            ]
         )
         by_filetype_group = _most_first(
             [FiletypeBreakdownItem(filetype=row[1], count=row[3]) for row in by_set[_BY_GROUP]]
@@ -325,7 +334,6 @@ class PostgresDatasetRepository(DatasetRepository):
             .where(DatasetTable.id == dataset_id, DatasetTable.date_staged.is_(None))
             .values(date_staged=datetime.now(UTC))
         )
-        await self.session.commit()
 
     async def get_staging_summary(self, dataset_id: str) -> DatasetStagingSummary:
         """Per-`filetype_group` counts + sizes and whether staging has completed.
@@ -374,7 +382,6 @@ class PostgresDatasetRepository(DatasetRepository):
         stmt = update(DatasetTable).where(DatasetTable.id == dataset_id).values(**update_dict).returning(DatasetTable)
 
         result = await self.session.execute(stmt)
-        await self.session.commit()
 
         dataset_table = result.scalar_one_or_none()
 

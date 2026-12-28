@@ -21,7 +21,7 @@ cipher profile-table path/to/file.xlsx --summary               # mapping JSON
 cipher profile-table file.csv --mapping edited.json            # re-evaluate around user edits
 cipher eval-table-typing                                        # synthetic messy tables
 cipher eval-table-typing --labels labels.yaml --combos "header,validators;header,validators,llm"
-make start                                                     # POST /profile
+uv run pytabular-api                                              # POST /profile
 ```
 
 `labels.yaml`:

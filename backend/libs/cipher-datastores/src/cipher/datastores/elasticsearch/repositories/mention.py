@@ -49,6 +49,7 @@ from cipher.datastores.elasticsearch.repositories.entity_match import pending_gr
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.registry import planned
 from cipher.names import is_role_address
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.content.email import EmailCountRequest, EmailCounts
@@ -58,12 +59,16 @@ from cipher.schemas.graph.mention import (
     MAX_COPIES,
     EntitySourceFile,
     Mention,
+    MentionCreate,
     MentionedType,
     MentionSearchParameters,
+    MentionUpdate,
+    NamedPersonFiles,
     NameGroupCandidate,
     NameGroupSummary,
     PaginatedEntitySourceFilesResponse,
     PaginatedMentionsResponse,
+    PaginatedNameGroupFilesResponse,
     PaginatedUnresolvedNamesResponse,
     ResolvedName,
     UnresolvedNameGroup,
@@ -775,3 +780,75 @@ class ElasticsearchMentionRepository(MentionRepository):
             unresolved_mentions=response["aggregations"]["unresolved"]["doc_count"],
             pending_candidates=[NameGroupCandidate(name=display, score=_round2(score)) for display, score in ranked],
         )
+
+    @override
+    @planned
+    async def add_mention(self, mention: MentionCreate, *, reviewed_by: str | None = None) -> Mention:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def attach_to_entity(self, mention_id: str, entity_id: str) -> None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_name_group_ambiguous(
+        self, *, dataset_id: str, normalized_value: str, is_ambiguous: bool, reviewed_by: str
+    ) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def attach_names(
+        self, *, dataset_id: str, normalized_value: str, entity_id: str, file_ids: list[str] | None = None
+    ) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_names(self, *, dataset_id: str, normalized_value: str, file_ids: list[str] | None = None) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def rename_names(
+        self, *, dataset_id: str, normalized_value: str, name: str, reviewed_by: str | None = None
+    ) -> tuple[int, int]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def name_group_files(
+        self,
+        *,
+        dataset_id: str,
+        normalized_value: str,
+        unclaimed: bool = False,
+        named_entity_id: str | None = None,
+        limit: int = 10,
+        page: int = 1,
+    ) -> PaginatedNameGroupFilesResponse:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def name_group_named_people(self, *, dataset_id: str, normalized_value: str) -> list[NamedPersonFiles]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_by_entity(self, entity_id: str) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_mention(
+        self, mention_id: str, data: MentionUpdate, *, reviewed_by: str | None = None
+    ) -> Mention | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_mention(self, mention_id: str, *, reviewed_by: str | None = None) -> bool:
+        raise NotImplementedError

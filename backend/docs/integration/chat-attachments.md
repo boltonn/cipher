@@ -55,7 +55,7 @@ None (no migration).
 
 ## Config, services, dependencies
 - `UPLOADS_URI`: a folder or `s3://bucket/prefix` that **workers can read** (staging reads from it).
-- Indra OCR weights in the Hugging Face cache or `INDRA_OCR_MODEL_DIR` (`make download-indra` in analytics/pyocr).
+- Indra OCR weights in `MODEL_DIR` (`cipher download-models --only indra-ocr`).
 - Install `indra-ocr` into the API environment (`uv lock`, then for a mixed CPU/GPU venv
   `uv pip install --offline --no-deps indra-ocr==1.1.2` rather than a plain sync).
 
@@ -69,7 +69,7 @@ None (no migration).
 - `curl -F file=@scan.pdf localhost:8000/chat/attachments/preview` → `"scannedPageCount": 1`, `charCount` > 0.
 - Attach a scanned PDF, a CSV and a `.zip` in chat: chips read "1 scanned page", "N characters" (table icon), and
   "Archive · Add as dataset"; sending leaves the zip out with a toast.
-- Upload as a dataset → files under `UPLOADS_URI/<id>/`, a queued `staging` plan on `/datasets/<id>/processing`.
+- Upload as a dataset → files under `UPLOADS_URI/<id>/`, a queued `staging` plan on `/datasets/<id>/analytics`.
 
 ## Gotchas
 - Indra runs in spawned worker processes: any script that calls the reader needs an `if __name__ == "__main__"`

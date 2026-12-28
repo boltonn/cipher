@@ -14,6 +14,7 @@ export const ENRICHMENT_TYPES = [
   "faceMatching",
   "faceClustering",
   "plateDetection",
+  "identityDocument",
   "emblemDetection",
   "emblemMatching",
   "contactExtraction",
@@ -56,13 +57,18 @@ export interface AnalyticParamDef {
   csv?: boolean;
   /** Which emitted enrichment this param belongs to. Defaults to the def's `type`. */
   owner?: EnrichmentType;
+  /** Changes how the work is split up more than what is found: left out of the guided start. */
+  isTuning?: boolean;
+  /** What an empty optional number means, e.g. "Every page". */
+  emptyLabel?: string;
+  /** Another switch of the same analytic: this one changes nothing while it is off. */
+  onlyWith?: string;
 }
 
 export interface AnalyticDef {
   /** UI identity + the default emitted enrichment type. */
   type: EnrichmentType;
   label: string;
-  description: string;
   params: readonly AnalyticParamDef[];
   /**
    * Enrichment payload entries this one toggle expands to on submit. Defaults
@@ -84,7 +90,7 @@ export interface AnalyticDef {
  */
 const minImageSide = (owner?: EnrichmentType): AnalyticParamDef => ({
   key: "minImageSide",
-  label: "Min image side (px)",
+  label: "Smallest image (px)",
   info: "Images whose shorter side is under this many pixels are skipped: spacers, tracking pixels, small icons. They stay in the dataset, they just aren't analysed.",
   kind: "number",
   min: 1,
@@ -102,6 +108,7 @@ const llmConcurrency: AnalyticParamDef = {
   max: 64,
   step: 1,
   defaultValue: 16,
+  isTuning: true,
 };
 
 /** Single filetypes in or out on top of the groups (`--filetype` / `--exclude-filetype`); names as the filetyper gives them. */
@@ -126,6 +133,18 @@ const FILETYPE_PARAMS: AnalyticParamDef[] = [
   },
 ];
 
+/** For an analytic that reads only certain files: which of those (`--filetype`). */
+const onlyFiletypes = (owner?: EnrichmentType): AnalyticParamDef => ({
+  key: "filetypes",
+  label: "Only filetypes",
+  kind: "filetypes",
+  optional: true,
+  placeholder: "e.g. pdf, png",
+  info: "Read only these filetypes, comma-separated. Blank reads every one this analytic can. One it can't read is refused.",
+  defaultValue: "",
+  owner,
+});
+
 const textGroups = (defaultValue: string): AnalyticParamDef => ({
   key: "filetypeGroups",
   label: "Filetype groups",
@@ -139,8 +158,6 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "archiveExtraction",
     label: "Archive extraction",
-    description:
-      "Unpack zip, tar (also .tar.gz, .xz, .zst), 7z, rar and iso archives into their files, flag encrypted ones, and decode compressed files such as report.csv.gz. Runs before everything that reads files.",
     params: [
       {
         key: "maxDepth",
@@ -225,7 +242,6 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "textExtraction",
     label: "Text extraction",
-    description: "Pull text out of emails and documents. Scanned pages are left to OCR.",
     dependsOn: ["archiveExtraction"],
     params: [
       {
@@ -283,65 +299,48 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "ocr",
     label: "OCR",
-    description:
-      "Read scanned PDF pages and text-bearing images with a local OCR engine. Images pass a CLIP text gate first.",
     dependsOn: ["textExtraction"],
     params: [
       {
-        key: "engine",
-        label: "Engine",
-        kind: "select",
-        options: ["indra", "jina"],
-        optionLabels: { indra: "Indra OCR (CPU)", jina: "jina-ocr-v1 (GPU)" },
-        info: "Indra OCR runs on CPU with no GPU or model server and records where each block of text sits, so translated files keep their layout and text can be fixed on the page. jina-ocr-v1 runs on a GPU and is a little more accurate on poor scans, phone photos, handwriting and complex tables, but gives text only.",
-        defaultValue: "indra",
-      },
-      {
         key: "clipThreshold",
-        label: "Text gate threshold",
+        label: "How sure an image has text",
         kind: "number",
         min: 0,
         max: 1,
         step: 0.01,
-        info: "Images are scored 0-1 by CLIP for looking like they contain text (screenshots, scans, receipts, signs) rather than photos. Only images at or above this are OCR'd: lower reads more, higher reads fewer. Uses Image embedding's vectors.",
+        info: "Image embedding scores how much each image looks like it holds text (screenshots, scans, receipts, signs). Only images at or above this are read: lower reads more of them, higher reads fewer.",
         defaultValue: 0.5,
       },
       {
         key: "minChars",
-        label: "Min text-layer chars / page",
+        label: "Most characters on a scanned page",
         kind: "number",
         min: 0,
         step: 1,
-        info: "Not every PDF page is OCR'd: only pages whose own text layer has fewer than this many characters, i.e. scanned or image-only pages. Pages that already have text are left alone.",
+        info: "A PDF page with fewer characters of its own text than this counts as scanned and is read. Pages that already have text are left alone.",
         defaultValue: 20,
       },
       {
         key: "allImages",
-        label: "OCR every image",
+        label: "Read every image",
         kind: "boolean",
-        info: "Turn the text gate off and send every image to OCR, photos included. Much slower; use it when the gate misses text-bearing images.",
+        info: "Read all images, photos included, without checking first whether they hold text. Much slower; for when images with text are missed.",
         defaultValue: false,
       },
       {
         key: "force",
-        label: "OCR every PDF page",
+        label: "Read every PDF page",
         kind: "boolean",
-        info: "Also OCR pages that already have a text layer, e.g. when that layer is garbled.",
+        info: "Also read pages that already have text, for example when that text is garbled.",
         defaultValue: false,
       },
-      {
-        key: "figures",
-        label: "Caption figures",
-        kind: "boolean",
-        info: "Also locate charts, photos and diagrams on each page and write a short caption for them. jina-ocr-v1 only; Indra OCR ignores it.",
-        defaultValue: false,
-      },
+      minImageSide(),
+      onlyFiletypes(),
     ],
   },
   {
     type: "textEmbedding",
     label: "Text embedding",
-    description: "Chunk and embed extracted text for semantic search.",
     dependsOn: ["textExtraction"],
     params: [
       {
@@ -353,6 +352,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         step: 32,
         info: "Passage length in tokens (roughly 3/4 of a word each). Keep equal to Text extraction's chunk size.",
         defaultValue: 256,
+        isTuning: true,
       },
       {
         key: "chunkOverlap",
@@ -363,16 +363,18 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         step: 1,
         info: "Tokens repeated between neighbouring passages so a sentence split across a boundary is still found.",
         defaultValue: 0,
+        isTuning: true,
       },
       {
         key: "maxPages",
-        label: "Max pages / doc",
+        label: "Pages per document",
         kind: "number",
         min: 1,
         step: 1,
         defaultValue: "",
-        info: "Only embed the first N pages of each document so very long files don't flood search. Blank embeds every page.",
+        info: "Only the first pages of each document, so very long files don't flood search. Blank reads every page.",
         optional: true,
+        emptyLabel: "Every page",
       },
       textGroups("document,email,image"),
       ...FILETYPE_PARAMS,
@@ -381,51 +383,49 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "imageExtraction",
     label: "Images in documents",
-    description:
-      "Save the images inside PDF, Word, PowerPoint, Excel and OpenDocument files (old .doc, .ppt and .xls too) as files found in them. Image search, faces and plates run after it when chosen together. Full-page scans, images under 32 px and one-colour images are left out.",
     dependsOn: ["textExtraction"],
-    params: [],
+    params: [onlyFiletypes()],
   },
   {
     type: "imageEmbedding",
     label: "Image embedding",
-    description: "CLIP embeddings for image search and clustering.",
     dependsOn: ["archiveExtraction"],
     params: [
       minImageSide(),
+      onlyFiletypes(),
       {
         key: "classify",
         label: "Score with tag heads",
         kind: "boolean",
         info: "While embedding, also predict image tags with the tag classifiers trained on your labels (Admin > Tag training).",
         defaultValue: false,
+        isTuning: true,
       },
     ],
   },
   {
     type: "exifLocation",
     label: "Photo locations",
-    description: "Read GPS coordinates from photo EXIF onto the map. No model.",
     dependsOn: ["archiveExtraction"],
-    params: [],
+    params: [onlyFiletypes()],
   },
   {
     type: "faceDetection",
     label: "Face recognition",
-    description: "Detect faces in images and propose matches against known persons for review.",
     dependsOn: ["archiveExtraction"],
     emits: ["faceDetection", "faceMatching"],
     params: [
       minImageSide("faceDetection"),
+      onlyFiletypes("faceDetection"),
       {
         key: "similarity",
-        label: "Match threshold",
+        label: "How alike two faces must look",
         kind: "number",
         min: 0,
         max: 1,
         step: 0.01,
         defaultValue: 0.61,
-        info: "Cosine similarity 0-1 between two faces. At or above it a face is proposed as that person for review; nothing is assigned automatically. 0.61 is the app-wide face default.",
+        info: "A face at least this similar to a known person's is suggested as that person. Nothing is assigned until someone confirms it. Lower suggests more, with more wrong ones.",
         owner: "faceMatching",
       },
       {
@@ -437,13 +437,14 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         defaultValue: 500,
         info: "For each person's reference faces, how many of the most similar unassigned faces are checked against the threshold.",
         owner: "faceMatching",
+        isTuning: true,
       },
       {
         key: "verifiedOnly",
-        label: "Match verified people only",
+        label: "Verified people only",
         kind: "boolean",
         defaultValue: false,
-        info: "Only propose matches to people an analyst has verified, not to unnamed people created by face clustering.",
+        info: "Only suggest people someone has verified, not the unnamed ones made by grouping faces.",
         owner: "faceMatching",
       },
     ],
@@ -451,53 +452,76 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "plateDetection",
     label: "License plates",
-    description:
-      "Read license plates on vehicles in photos. Confident reads become plate selectors; the rest are suggestions for review.",
     dependsOn: ["archiveExtraction"],
-    params: [minImageSide("plateDetection")],
+    params: [minImageSide("plateDetection"), onlyFiletypes()],
   },
   {
-    type: "emblemDetection",
-    label: "Emblems",
-    description:
-      "Find logos, crests, seals, patches and flags among the images, mostly ones saved from inside documents, and read any name written in them.",
+    type: "identityDocument",
+    label: "Identity documents",
     dependsOn: ["imageEmbedding"],
     params: [
       {
-        key: "threshold",
-        label: "Emblem score",
+        key: "clipThreshold",
+        label: "How sure an image shows an ID",
         kind: "number",
         min: 0,
         max: 1,
         step: 0.01,
         defaultValue: 0.5,
-        info: "How sure the image model must be (0-1) that an image is an emblem. Lower finds more, with more false finds.",
+        info: "Image embedding scores how much each image looks like an ID. Images with passport lines or ID wording in their text are read whatever their score.",
       },
       {
-        key: "ocr",
+        key: "maxPages",
+        label: "Pages per PDF",
+        kind: "number",
+        min: 1,
+        step: 1,
+        defaultValue: 10,
+        info: "Only the first pages of each PDF that looks like it holds an ID.",
+      },
+      onlyFiletypes(),
+      { ...llmConcurrency, defaultValue: 4 },
+    ],
+  },
+  {
+    type: "emblemDetection",
+    label: "Emblems",
+    dependsOn: ["imageEmbedding"],
+    params: [
+      {
+        key: "threshold",
+        label: "How sure an image shows an emblem",
+        kind: "number",
+        min: 0,
+        max: 1,
+        step: 0.01,
+        defaultValue: 0.5,
+        info: "Image embedding scores how much each image looks like an emblem. Lower finds more, with more false finds.",
+      },
+      {
+        key: "read",
         label: "Read names in emblems",
         kind: "boolean",
         defaultValue: true,
-        info: "Read the text in each emblem (its wordmark) so an organization with that name can be proposed as its owner.",
+        info: "Outline each emblem and read the name in it, so an organization with that name can be suggested as its owner.",
       },
+      onlyFiletypes(),
     ],
   },
   {
     type: "emblemMatching",
     label: "Emblem owners",
-    description:
-      "Propose an owner (an organization or club) for each emblem, by the name read in it or by looking like emblems already assigned. Proposals wait for review; nothing is assigned automatically.",
     dependsOn: ["emblemDetection"],
     params: [
       {
         key: "minSimilarity",
-        label: "Min similarity",
+        label: "How alike two emblems must look",
         kind: "number",
         min: 0,
         max: 1,
         step: 0.01,
         defaultValue: 0.9,
-        info: "How alike (0-1) an emblem must look to an owner's assigned emblems to propose that owner.",
+        info: "An emblem at least this similar to one an organization already has is suggested as theirs.",
       },
       {
         key: "maxHashDistance",
@@ -508,43 +532,43 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         step: 1,
         defaultValue: 4,
         info: "How many of 64 picture-fingerprint bits two emblems may differ by and still count as the same mark. 0 = identical copies only.",
+        isTuning: true,
       },
     ],
   },
   {
     type: "faceClustering",
     label: "Face clustering",
-    description: "Group unassigned faces into unnamed person identities. Small clusters stay unassigned.",
     dependsOn: ["faceDetection"],
     params: [
       {
         key: "similarity",
-        label: "Cluster similarity",
+        label: "How alike two faces must look",
         kind: "number",
         min: 0,
         max: 1,
         step: 0.01,
-        info: "Cosine similarity 0-1 two faces need to be linked into the same cluster. 0.61 is the app-wide face default.",
+        info: "Faces at least this similar are grouped as one person. Lower makes bigger groups, which may mix people up.",
         defaultValue: 0.61,
       },
       {
         key: "minImages",
-        label: "Min images per person",
+        label: "Images needed per person",
         kind: "number",
         min: 1,
         max: 1000,
         step: 1,
-        info: "A cluster becomes a person only if its faces come from at least this many different images.",
+        info: "A group becomes a person only if its faces come from at least this many different images.",
         defaultValue: 3,
       },
       {
         key: "minFaces",
-        label: "Min faces per person",
+        label: "Faces needed per person",
         kind: "number",
         min: 2,
         max: 1000,
         step: 1,
-        info: "...and only if it holds at least this many faces.",
+        info: "A group becomes a person only if it holds at least this many faces.",
         defaultValue: 2,
       },
       {
@@ -556,12 +580,13 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         step: 1,
         info: "How many nearest faces each face is compared with when building clusters. Higher finds more links but is slower.",
         defaultValue: 20,
+        isTuning: true,
       },
       {
         key: "noMerge",
-        label: "Never merge into existing",
+        label: "Always make new people",
         kind: "boolean",
-        info: "Always create a new person for each cluster instead of adding it to a nearby person an earlier clustering run created.",
+        info: "Make a new person for every group, instead of adding it to a similar one found in an earlier run.",
         defaultValue: false,
       },
     ],
@@ -569,21 +594,18 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "contactExtraction",
     label: "Contact extraction",
-    description: "Turn vCard contacts into names, emails and phone numbers for entity resolution.",
     dependsOn: ["archiveExtraction"],
     params: [],
   },
   {
     type: "selectorExtraction",
     label: "Selector extraction",
-    description: "Find emails, phones, IPs, IBANs, handles and other identifiers in text and headers.",
     dependsOn: ["textExtraction"],
     params: [textGroups("document,email,image"), ...FILETYPE_PARAMS],
   },
   {
     type: "entityExtraction",
     label: "Entity extraction",
-    description: "Find people, organizations and places in text, with the relations between them.",
     dependsOn: ["textExtraction"],
     params: [
       {
@@ -591,19 +613,21 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         label: "Engine",
         kind: "select",
         options: ["nerd", "gliner", "llm"],
-        info: "nerd: fast GPU tagger, names only. gliner: also finds relations between names. llm: the local LLM, best quality but by far the slowest.",
+        optionLabels: { nerd: "NERD, fastest", gliner: "GLiNER, also relations", llm: "Local LLM, slowest" },
+        info: "NERD finds names only. GLiNER also finds how they relate to each other. The local LLM is the most accurate and by far the slowest.",
         defaultValue: "nerd",
       },
       {
         key: "threshold",
-        label: "Confidence threshold",
+        label: "How sure a name must be",
         kind: "number",
         min: 0,
         max: 1,
         step: 0.01,
         defaultValue: "",
-        info: "The model scores each name it finds 0-1. Names below this are dropped: higher means fewer but more reliable names. Blank uses the engine's default (nerd 0.5, gliner 0.65); ignored by llm.",
+        info: "Names the engine is less sure of are dropped: higher gives fewer but more reliable names. Blank uses the engine's own (NERD 50%, GLiNER 65%); the local LLM ignores it.",
         optional: true,
+        emptyLabel: "Engine's own",
       },
       textGroups("document,email,image"),
       ...FILETYPE_PARAMS,
@@ -612,21 +636,18 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "relationshipExtraction",
     label: "Relationship extraction",
-    description: "Build who-emailed-whom edges between email addresses.",
-    dependsOn: ["entityExtraction", "selectorExtraction"],
+    dependsOn: ["selectorExtraction"],
     params: [],
   },
   {
     type: "eventExtraction",
     label: "Event extraction",
-    description:
-      "Calendar files into events; optionally an LLM read of email bodies, gated so only likely events reach it.",
     params: [
       {
         key: "llm",
         label: "Find events in email text",
         kind: "boolean",
-        info: "Off: only calendar files (.ics) become events. On: the local LLM also reads email bodies for bookings, itineraries, meetings and memberships.",
+        info: "Off: only calendar files (.ics) become events. On: the local LLM also reads emails for bookings, itineraries, meetings and memberships.",
         defaultValue: false,
       },
       {
@@ -635,6 +656,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         kind: "boolean",
         info: "With email text on, also read documents (PDF, Word) for events.",
         defaultValue: false,
+        onlyWith: "llm",
       },
       {
         key: "travelOnly",
@@ -642,6 +664,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         kind: "boolean",
         info: "With email text on, look only for trips and stays (flights, trains, car rentals, hotels). For mail full of meetings, where reading every likely event takes days: on a random sample of Enron the pre-filter passed 5.5% of emails instead of 73%. Files read are labelled travel, not event.",
         defaultValue: false,
+        onlyWith: "llm",
       },
       {
         key: "gate",
@@ -649,6 +672,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         kind: "boolean",
         info: "Before the slow LLM read, a fast GLiNER model scores each email and only likely events go on. Spam and promotions are skipped either way.",
         defaultValue: true,
+        isTuning: true,
       },
       {
         key: "gateThreshold",
@@ -660,6 +684,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         info: "GLiNER scores each email 0-1 for 'a booking, itinerary or plan to meet' and for 'a membership', and keeps the higher (travel only: for 'a travel booking, itinerary or arrangements'). Emails at or above this go to the LLM. A small sample below it (5%) is read anyway to measure what the filter misses. Blank uses the default (0.4, travel only 0.5).",
         defaultValue: "",
         optional: true,
+        isTuning: true,
       },
       llmConcurrency,
     ],
@@ -667,8 +692,6 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "signatureExtraction",
     label: "Email signature extraction",
-    description:
-      "Read the sign-off block at the bottom of emails: name, title, employer, department, phone. Not handwritten signatures.",
     dependsOn: ["textExtraction"],
     params: [
       {
@@ -684,8 +707,6 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "tableExtraction",
     label: "Table extraction",
-    description:
-      "Propose a column mapping per spreadsheet layout. Rows reach the graph once a mapping is verified on Tables.",
     dependsOn: ["archiveExtraction"],
     params: [
       {
@@ -696,22 +717,23 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         options: ["header", "validators", "gliner", "nerd", "llm"],
         info: "How each column's meaning is guessed. header: from the column name. validators: from values that look like emails, phones or dates. gliner / nerd / llm: a model reads sample values; slower, but catches unlabeled name or place columns.",
         defaultValue: "header,validators",
+        isTuning: true,
       },
       {
         key: "region",
-        label: "Phone region (ISO-2)",
+        label: "Country for phone numbers",
         kind: "text",
         defaultValue: "",
-        info: "Country code (e.g. US, GB) used to read phone numbers written without a + prefix.",
+        placeholder: "e.g. US",
+        info: "Two-letter country code (US, GB) for reading phone numbers written without a + and a country in front.",
         optional: true,
       },
+      onlyFiletypes(),
     ],
   },
   {
     type: "textSummarization",
     label: "Summaries",
-    description:
-      "A short AI summary of each file. One LLM call per file, so slow on large datasets; files can also be summarized one at a time from the viewer.",
     params: [
       textGroups("document,email,image,table,code"),
       ...FILETYPE_PARAMS,
@@ -728,16 +750,12 @@ export const ANALYTICS: readonly AnalyticDef[] = [
   {
     type: "languageDetection",
     label: "Language detection",
-    description:
-      "Find the language of each passage, so search can filter by language and translation only sends text that isn't English. Fast, on CPU.",
     dependsOn: ["textEmbedding"],
     params: [textGroups("document,email,image"), ...FILETYPE_PARAMS],
   },
   {
     type: "translation",
     label: "Translation",
-    description:
-      "Translate every non-English passage into English ahead of time. Optional: passages are also translated on request from search results and the file viewer, and nothing is translated twice.",
     dependsOn: ["languageDetection"],
     params: [
       textGroups("document,email,image"),
@@ -751,12 +769,37 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         max: 256,
         step: 1,
         defaultValue: 64,
+        isTuning: true,
       },
     ],
   },
 ] as const;
 
 const ANALYTIC_BY_TYPE: Record<string, AnalyticDef> = Object.fromEntries(ANALYTICS.map((a) => [a.type, a]));
+
+/** The options of one pipeline step, whichever analytic lists them (face matching's are under Face recognition). */
+export const paramsFor = (type: string): AnalyticParamDef[] =>
+  ANALYTICS.flatMap((analytic) => analytic.params.filter((param) => (param.owner ?? analytic.type) === type));
+
+/** An analytic's options by backend key: only the ones that differ from their defaults. */
+export type ParamValues = Readonly<Record<string, unknown>>;
+
+/** A list option's entries: the backend's comma-separated default, or what the user picked. */
+export const listOf = (value: unknown): string[] =>
+  Array.isArray(value) ? value : typeof value === "string" && value ? value.split(",") : [];
+
+/** Whether an analytic is set to read PDFs or images, the only files OCR adds text to. */
+export function readsScans(type: string, values: ParamValues = {}): boolean {
+  const param = paramsFor(type).find((it) => it.key === "filetypeGroups");
+  if (!param) return type === "eventExtraction" && !!values.llm && !!values.docs;
+  const groups = listOf(values.filetypeGroups ?? param.defaultValue);
+  const readsPdfs = groups.includes("document") && !listOf(values.excludeFiletypes).includes("pdf");
+  return readsPdfs || groups.includes("image") || listOf(values.filetypes).length > 0;
+}
+
+/** Whether an analytic has any option a user would change, besides which files it reads. */
+export const hasSettings = (type: string) =>
+  paramsFor(type).some((param) => !param.isTuning && param.kind !== "filetypes");
 
 /** `type` plus every analytic it (transitively) `dependsOn`. */
 export function withPrerequisites(type: EnrichmentType): EnrichmentType[] {
@@ -815,14 +858,14 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
     archives: z.boolean(),
     inlineImages: z.boolean(),
   }),
-  imageExtraction: noParams,
+  imageExtraction: z.object(fileSelection),
   ocr: z.object({
-    engine: z.enum(["jina", "indra"]),
     clipThreshold: z.number().min(0).max(1),
     minChars: z.number().int().min(0),
     allImages: z.boolean(),
     force: z.boolean(),
-    figures: z.boolean(),
+    minImageSide: minImageSideSchema,
+    ...fileSelection,
   }),
   textEmbedding: z.object({
     chunkSize: z.number().int().min(64).max(4096),
@@ -834,16 +877,23 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
   imageEmbedding: z.object({
     minImageSide: minImageSideSchema,
     classify: z.boolean(),
+    ...fileSelection,
   }),
-  exifLocation: noParams,
-  faceDetection: z.object({ minImageSide: minImageSideSchema }),
-  plateDetection: z.object({ minImageSide: minImageSideSchema }),
+  exifLocation: z.object(fileSelection),
+  faceDetection: z.object({ minImageSide: minImageSideSchema, ...fileSelection }),
+  plateDetection: z.object({ minImageSide: minImageSideSchema, ...fileSelection }),
   faceMatching: z.object({
     similarity: z.number().min(0).max(1),
     perFaceLimit: z.number().int().min(1),
     verifiedOnly: z.boolean(),
   }),
-  emblemDetection: z.object({ threshold: z.number().min(0).max(1), read: z.boolean() }),
+  identityDocument: z.object({
+    clipThreshold: z.number().min(0).max(1),
+    maxPages: z.number().int().min(1),
+    concurrency: concurrencySchema,
+    ...fileSelection,
+  }),
+  emblemDetection: z.object({ threshold: z.number().min(0).max(1), read: z.boolean(), ...fileSelection }),
   emblemMatching: z.object({
     minSimilarity: z.number().min(0).max(1),
     maxHashDistance: z.number().int().min(0).max(16),
@@ -881,6 +931,7 @@ export const paramSchemas: Record<EnrichmentType, z.ZodType> = {
       message: "Comma list of: header, validators, gliner, nerd, llm",
     }),
     region: z.string().length(2).optional(),
+    ...fileSelection,
   }),
   textSummarization: z.object({
     filetypeGroups: groupsSchema,
@@ -937,6 +988,14 @@ export interface EnrichmentWorkload {
   unit: string;
   unitCount: number;
   byteCount: number;
+  /** Units sure to be processed, when `unitCount` is only the most it can be. */
+  certainUnits: number | null;
+  /** False while the work can't be counted yet; `note` says why. */
+  isCounted: boolean;
+  /** Units the user expects while they can't be counted: an assumption, not a count. */
+  assumedUnits: number | null;
+  /** False when the dataset holds nothing this could work on. */
+  hasFiles: boolean;
   estimable: boolean;
   note: string | null;
 }
@@ -949,6 +1008,10 @@ export interface EnrichmentConfig {
   pipelineOrder: string[];
   dependencies: Record<string, string[]>;
   runsAfter: Record<string, string[]>;
+  /** The files each analytic reads unless told otherwise. */
+  defaultFiles: Record<string, FiletypeSelection>;
+  /** Where each runs: one at a time on the processor, and one on the graphics card. */
+  pools: Record<string, "cpu" | "gpu">;
   runnable: string[];
 }
 
@@ -966,6 +1029,13 @@ export function allPrerequisites(dependencies: Record<string, string[]>, type: s
   return [...out];
 }
 
+/** Which files are read: whole groups, without some filetypes, plus filetypes of other groups. */
+export interface FiletypeSelection {
+  filetypeGroups: string[];
+  filetypes: string[];
+  excludeFiletypes: string[];
+}
+
 export interface EnrichmentEstimate {
   enrichmentType: string;
   /** Device class the analytic runs on; `na` = no local model (CPU parsing or a served LLM). */
@@ -974,12 +1044,41 @@ export interface EnrichmentEstimate {
   estimateSeconds: number | null;
   lowSeconds: number | null;
   highSeconds: number | null;
+  /** Of these, loading its models: it takes this long however little there is to read. Known before the files are. */
+  startupSeconds: number | null;
   confidence: EstimateConfidence;
+  /** False when its speed comes from another computer. */
+  isThisComputer: boolean;
   basis: string;
   prerequisites: string[];
   /** 0..1, share already complete. */
   progress: number;
+  /** The files it reads with these options; null when nothing is left for it. */
+  filetypeSelection: FiletypeSelection | null;
+  /** Analytics it builds on that don't read some of the files it is set to. */
+  leftOutBy: string[];
 }
+
+/** One step's options to estimate with; mirrors backend `EstimateStep`. */
+export interface EstimateStep {
+  stepType: string;
+  parameters?: Record<string, unknown>;
+  /** 0..1: the share of its files the user expects a step to read, used until they are counted. */
+  assumedShare?: number;
+}
+
+/** What to estimate a dataset's analytics with, where it differs from their defaults; mirrors backend `EstimateRequest`. */
+export interface EstimateRequest {
+  steps?: EstimateStep[];
+  /** Limit every analytic to these files. */
+  filetypeSelection?: FiletypeSelection | null;
+  /** False leaves out the time to read the text OCR would add. */
+  isOcrPlanned?: boolean;
+}
+
+/** The dataset has something for this analytic to process. */
+export const hasWork = ({ eligible }: EnrichmentEstimate) =>
+  eligible.hasFiles && (!eligible.estimable || eligible.unitCount > 0);
 
 export interface DatasetEnrichmentEstimates {
   datasetId: string;
@@ -989,26 +1088,48 @@ export interface DatasetEnrichmentEstimates {
   items: EnrichmentEstimate[];
 }
 
-/** Compact human duration: `~45s`, `~12 min`, `~2.5 h`, `~1.4 d`. */
+/** Longest first: a time is told in the first unit it holds at least 1.5 of. */
+const TIME_UNITS = [
+  { name: "days", seconds: 86_400 },
+  { name: "hours", seconds: 3_600 },
+  { name: "min", seconds: 60 },
+  { name: "sec", seconds: 1 },
+];
+
+const timeUnit = (seconds: number) => TIME_UNITS.find((unit) => seconds >= unit.seconds * 1.5) ?? TIME_UNITS[3];
+
+/** Days and hours keep a decimal below ten; nothing is timed closely enough for more. */
+function inUnit(seconds: number, unit: (typeof TIME_UNITS)[number]): string {
+  const amount = seconds / unit.seconds;
+  return String(unit.seconds >= 3_600 && amount < 10 ? Math.round(amount * 10) / 10 : Math.round(amount));
+}
+
+/** About how long: `~45 sec`, `~12 min`, `~2.5 hours`, `~1.6 days`. */
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null) return "n/a";
-  if (seconds < 90) return `~${Math.round(seconds)}s`;
-  const minutes = seconds / 60;
-  if (minutes < 90) return `~${Math.round(minutes)} min`;
-  const hours = minutes / 60;
-  if (hours < 36) return `~${hours.toFixed(1)} h`;
-  return `~${(hours / 24).toFixed(1)} d`;
+  const unit = timeUnit(seconds);
+  return `~${inUnit(seconds, unit)} ${unit.name}`;
+}
+
+/** `2 to 6 min`; `up to 6 hours` when it may also take next to nothing; one time when both ends are about the same. */
+export function formatRange(low: number, high: number): string {
+  if (high <= low * 1.25 || high - low < 10) return formatDuration(high);
+  const unit = timeUnit(high);
+  const [from, to] = [inUnit(low, unit), inUnit(high, unit)];
+  if (from === to) return formatDuration(high);
+  return `${low < high * 0.2 ? "up" : from} to ${to} ${unit.name}`;
 }
 
 /** Sequential total of the timed estimates, plus how many analytics with work left have no timing yet. */
 export function sumEstimates(items: EnrichmentEstimate[]): string {
-  const seconds = items.reduce((sum, it) => sum + (it.estimateSeconds ?? 0), 0);
+  const low = items.reduce((sum, it) => sum + (it.lowSeconds ?? 0), 0);
+  const high = items.reduce((sum, it) => sum + (it.highSeconds ?? 0), 0);
   const untimed = items.filter(
     (it) => it.estimateSeconds == null && it.eligible.estimable && it.eligible.unitCount > 0 && it.progress < 0.999
   ).length;
-  if (!untimed) return formatDuration(seconds);
+  if (!untimed) return formatRange(low, high);
   const note = `${untimed} not yet timed`;
-  return seconds > 0 ? `${formatDuration(seconds)} + ${note}` : note;
+  return high > 0 ? `${formatRange(low, high)} + ${note}` : note;
 }
 
 /* -------------------------------------------------------------------------- */

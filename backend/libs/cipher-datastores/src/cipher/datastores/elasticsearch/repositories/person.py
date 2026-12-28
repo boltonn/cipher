@@ -11,6 +11,7 @@ from typing import override
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.entity import Removed
 from cipher.datastores.base.person import PersonRepository
 from cipher.datastores.elasticsearch.indices import FACES, PERSONS
 from cipher.datastores.elasticsearch.read_model import (
@@ -26,14 +27,19 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.identity.person import (
     PaginatedPersonsResponse,
     Person,
+    PersonCreate,
+    PersonMergeResult,
     PersonMergeSuggestion,
     PersonSearchParameters,
     PersonSortField,
+    PersonUpdate,
 )
+from cipher.schemas.interaction.tag import TagSource
 from elasticsearch import AsyncElasticsearch
 
 _ROWS = """
@@ -196,3 +202,25 @@ class ElasticsearchPersonRepository(PersonRepository):
             for bucket in buckets
             if bucket["key"] in persons
         ]
+
+    @override
+    @planned
+    async def add_person(self, person: PersonCreate, *, source: TagSource | None = None) -> Person:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_person(self, person_id: str, data: PersonUpdate, *, user_id: str) -> Person | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_person(self, person_id: str) -> Removed:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def merge_persons(
+        self, *, target_id: str, source_id: str, choices: dict[str, object] | None = None
+    ) -> PersonMergeResult:
+        raise NotImplementedError

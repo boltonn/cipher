@@ -29,7 +29,8 @@ shared vocabulary across datasets, like `tag`.
   `definitions()`, `define()` (409 via `EntityAlreadyExistsError`), `step_status()` (copies pending / already
   done for each step-starting tag on the content). `repositories/identity_document.py`:
   `list_documents` filters on `sha256`.
-- **Pipelines** `read_identity_documents.py`: `find_candidates` adds reason `tag` (user-labelled content);
+- **Pipelines** `read_identity_documents.py`: `find_candidates` gives each file its reasons: `text` (an MRZ or the
+  wording of a document, kept on `extracted_text.is_identity_document_candidate`), `tag` (user-labelled content), `clip`;
   `read_file(..., is_labelled=)` keeps an image's page as a document even when the model says no.
   `ocr.py` imports `HAS_TEXT_TAG`.
 - **API** `routes/tags.py`: `GET /tags/definitions?targetType=`, `POST /tags/definitions`,

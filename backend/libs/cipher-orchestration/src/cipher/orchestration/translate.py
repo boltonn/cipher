@@ -40,6 +40,7 @@ from cipher.orchestration.language import (
     needs_translation,
     reads_as_prose,
 )
+from cipher.orchestration.settings import settings
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.layout import DocumentLayout
 from cipher.schemas.content.translation import (
@@ -77,6 +78,8 @@ def _unavailable_message(runner: "PromptRunner", exc: Exception) -> str:
     from pyprompt.prompts.registry import TRANSLATE
 
     llm = runner.pack_llm(TRANSLATE)
+    if llm.provider == LLMProvider.LOCAL and settings.llm_shares_gpu:
+        return "Translation needs the assistant, which is off. Turn it on in Chat once processing has finished"
     if llm.provider == LLMProvider.LOCAL:
         return "The translation model isn't running -- start it with `pyvllm up translate` (analytics/pyvllm)"
     where = llm.base_url or llm.provider.value
@@ -166,7 +169,7 @@ async def translate_texts(
     """Translations of (text, detected language) pairs by `translation_id`, calling the model only for uncached text.
 
     Each translation also records its source text and `dataset_id` (the dataset the text came from), which
-    the review list reads.
+    the review list reads. Commits what the caller wrote before calling the model; the caller commits the rest.
 
     Returns:
         The translations by id, and how many model calls were made.
@@ -204,6 +207,7 @@ async def translate_texts(
             issues=issues,
         )
 
+    await session.commit()  # hold no transaction while the model works
     made = await asyncio.gather(*(one(key, text, language) for key, (text, language) in missing.items()))
     await repository.store(made)
     await repository.record({key: text for key, (text, _) in wanted.items()}, dataset_id=dataset_id)
@@ -356,7 +360,6 @@ async def translate_chunks(
         english.append((row.id, chunk.text_translated if used else None, used))
     # A copy on the chunk, so keyword search finds it by its English (the passages stay the source).
     await repository.write_chunk_english(english)
-    await session.commit()
     order = {chunk_id: index for index, chunk_id in enumerate(chunk_ids)}
     return sorted(out, key=lambda chunk: order.get(chunk.chunk_id, len(order)))
 
@@ -446,7 +449,6 @@ async def _segment_replacements(
         concurrency=concurrency,
         dataset_id=dataset_id,
     )
-    await session.commit()
     return {
         segment_id: translations[key].text_translated
         for segment_id, (text, _) in wanted.items()
@@ -531,7 +533,6 @@ async def _layout_replacements(
     translations, _ = await translate_texts(
         session, runner, [(text, language) for _, text, language in wanted], **options
     )
-    await session.commit()
     leftovers = []
     for group, text, _ in wanted:
         found = translations.get(translation_id(text, target_language=target_language))

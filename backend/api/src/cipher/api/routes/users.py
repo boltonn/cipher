@@ -2,7 +2,6 @@ from fastapi import APIRouter
 
 from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.datastores import UserRepositoryDep
-from cipher.api.deps.postgres import UserDatastoreDep
 from cipher.schemas.ingestion.user import SelectedDatasetsUpdate, User
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -30,7 +29,7 @@ async def get_my_selected_datasets(current_user: CurrentUserDep, datastore: User
     "/me/selected-datasets", summary="Set the datasets the current user is working in", response_model=list[str]
 )
 async def set_my_selected_datasets(
-    body: SelectedDatasetsUpdate, current_user: CurrentUserDep, datastore: UserDatastoreDep
+    body: SelectedDatasetsUpdate, current_user: CurrentUserDep, datastore: UserRepositoryDep
 ) -> list[str]:
     """Replaces the selection; missing or inaccessible datasets are dropped. Returns what was stored."""
     return await datastore.set_selected_dataset_ids(user=current_user, dataset_ids=body.dataset_ids)

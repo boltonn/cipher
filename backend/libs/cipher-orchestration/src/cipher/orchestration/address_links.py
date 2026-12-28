@@ -154,6 +154,7 @@ async def link_addresses(session: AsyncSession, dataset_id: str) -> dict[str, in
                 )
             )
             counts["document_addresses_linked"] += 1
+    await session.commit()
 
     blocks = (await session.execute(text(_ADDRESS_BLOCKS_SQL), {"ds": dataset_id})).all()
     if blocks:

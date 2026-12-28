@@ -1,21 +1,22 @@
 "use client";
 
 import type { DataTableFilters, DataTableSortOrder } from "@/components/data-table/types";
+import { ViewToggle, type ListView } from "@/components/view-toggle";
 import { PageHeader } from "@/components/page-header";
 import { PagedFooter } from "@/components/page-footer-bar";
 import { useFitPage, usePageNumber } from "@/hooks/use-fit-page";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { useDatasetsList } from "@/features/datasets/api";
 import { NewDatasetButton } from "@/features/datasets/components/dataset-admin-actions";
 import { DatasetRequestForm } from "@/features/datasets/components/dataset-create-form";
 import { NewDeckButton } from "@/features/datasets/components/new-deck-button";
-import { DatasetsContainer, type DatasetsViewMode } from "@/features/datasets/components/datasets-container";
+import { DatasetsContainer } from "@/features/datasets/components/datasets-container";
 import { DatasetsSearchBar } from "@/features/datasets/components/datasets-search-bar";
 import type { DatasetRequest } from "@/features/datasets/types";
-import { cn } from "@/lib/utils";
-import { Database, LayoutGrid, Plus, Table2 } from "lucide-react";
+import { ProcessFolderButton } from "@/features/start/components/process-folder-button";
+import { useDatasetsWithRuns, useIsLaptop } from "@/features/start/hooks/use-start";
+import { useLocalStorageState } from "@/hooks/use-local-storage-state";
+import { Database, Plus } from "lucide-react";
 import { useState } from "react";
 
 /** Maps the DataTable's generic per-column filters onto the backend's DatasetRequest shape. */
@@ -33,20 +34,59 @@ function toDatasetRequest(filters: DataTableFilters): Partial<DatasetRequest> {
   };
 }
 
-export default function DatasetSearchPage() {
-  const [createOpen, setCreateOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<DatasetsViewMode>("card");
-  // table: 44px rows under a 77px toolbar + header; cards: 214px tall
-  const [fitRef, fit] = useFitPage(
-    viewMode === "table" ? { itemHeight: 44, reserved: 77 } : { minItemWidth: 300, itemHeight: 214, gap: 16 }
+const BY_NAME = { sortBy: "name", sortOrder: "asc" } as const;
+const LAST_WORKED_ON = { sortBy: "dateLastUpdated", sortOrder: "desc" } as const;
+
+/** Row and card heights, to fill the window with whole rows; a table also has a toolbar and a header. */
+const FIT = {
+  table: { itemHeight: 44, reserved: 77 },
+  grid: { minItemWidth: 300, itemHeight: 214, gap: 16 },
+};
+/** The same with a status on every dataset. */
+const FIT_WITH_STATUS = {
+  table: { itemHeight: 60, reserved: 40 },
+  grid: { minItemWidth: 330, itemHeight: 186, gap: 16 },
+};
+
+/** Datasets you ask an admin for, where files are loaded by someone else. */
+function RequestDatasetButton() {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <Dialog open={isOpen} onOpenChange={setIsOpen}>
+      <DialogTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-9 border-border bg-muted/40 text-muted-foreground hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+        >
+          <Plus size={14} className="mr-1.5" />
+          Request Dataset
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        className="border-border bg-transparent p-0 ring-0 sm:max-w-2xl"
+        onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+      >
+        <DialogTitle className="sr-only">Request Dataset</DialogTitle>
+        <DatasetRequestForm onClose={() => setIsOpen(false)} />
+      </DialogContent>
+    </Dialog>
   );
+}
+
+/** Every dataset, as cards or a table. On a laptop, which processes them itself, each with its status. */
+export default function DatasetsPage() {
+  const isLaptop = useIsLaptop();
+  const [viewMode, setViewMode] = useLocalStorageState<ListView>("datasets:view", "grid");
+  const [fitRef, fit] = useFitPage((isLaptop ? FIT_WITH_STATUS : FIT)[viewMode]);
   const [page, setPage] = usePageNumber(fit.pageSize);
   const limit = fit.pageSize ?? 0;
-  const [sortBy, setSortBy] = useState<string>("name");
-  const [sortOrder, setSortOrder] = useState<DataTableSortOrder>("asc");
+  const [sort, setSort] = useState<{ sortBy: string; sortOrder: DataTableSortOrder }>();
   const [filters, setFilters] = useState<DataTableFilters>({});
+  const { sortBy, sortOrder } = sort ?? (isLaptop ? LAST_WORKED_ON : BY_NAME);
 
-  const { data, isLoading, isFetching } = useDatasetsList(
+  const { datasets, total, plans, isPending, isFetching } = useDatasetsWithRuns(
     {
       ...toDatasetRequest(filters),
       sortBy: sortBy as DatasetRequest["sortBy"],
@@ -54,25 +94,17 @@ export default function DatasetSearchPage() {
       limit,
       page,
     },
-    fit.pageSize !== undefined
+    { enabled: isLaptop !== undefined && fit.pageSize !== undefined }
   );
 
-  const datasets = data?.data ?? [];
-  const total = data?.total ?? 0;
-
   const handleSortChange = (field: string, order: DataTableSortOrder) => {
-    setSortBy(field);
-    setSortOrder(order);
+    setSort({ sortBy: field, sortOrder: order });
     setPage(1);
   };
 
   const handleFilterChange = (key: string, value: DataTableFilters[string]) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
     setPage(1);
-  };
-
-  const handleSearch = (query: string) => {
-    handleFilterChange("name", query || undefined);
   };
 
   const clearAllFilters = () => {
@@ -89,79 +121,42 @@ export default function DatasetSearchPage() {
           value={`${total.toLocaleString()} ${total === 1 ? "dataset" : "datasets"}`}
           actions={
             <>
-              <ButtonGroup>
-                {(
-                  [
-                    { mode: "card", label: "Card view", Icon: LayoutGrid },
-                    { mode: "table", label: "Table view", Icon: Table2 },
-                  ] as const
-                ).map(({ mode, label, Icon }) => (
-                  <Button
-                    key={mode}
-                    variant="outline"
-                    size="icon"
-                    onClick={() => setViewMode(mode)}
-                    aria-label={label}
-                    aria-pressed={viewMode === mode}
-                    className={cn(
-                      "h-9 w-9 border-border bg-muted/40",
-                      viewMode === mode
-                        ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <Icon size={14} />
-                  </Button>
-                ))}
-              </ButtonGroup>
-
-              <NewDatasetButton />
-              <NewDeckButton />
-
-              <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-                <DialogTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-9 bg-muted/40 border-border text-muted-foreground hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
-                  >
-                    <Plus size={14} className="mr-1.5" />
-                    Request Dataset
-                  </Button>
-                </DialogTrigger>
-                <DialogContent
-                  className="border-border bg-transparent p-0 ring-0 sm:max-w-2xl"
-                  onInteractOutside={(event) => event.preventDefault()}
-                  onEscapeKeyDown={(event) => event.preventDefault()}
-                >
-                  <DialogTitle className="sr-only">Request Dataset</DialogTitle>
-                  <DatasetRequestForm onClose={() => setCreateOpen(false)} />
-                </DialogContent>
-              </Dialog>
+              <ViewToggle value={viewMode} onChange={setViewMode} />
+              {isLaptop ? (
+                <>
+                  <NewDeckButton />
+                  <ProcessFolderButton />
+                </>
+              ) : (
+                <>
+                  <NewDatasetButton />
+                  <NewDeckButton />
+                  <RequestDatasetButton />
+                </>
+              )}
             </>
           }
         />
 
-        {/* 2. Search bar */}
         <div className="mt-4">
           <DatasetsSearchBar
             query={filters.name as string | undefined}
-            onSearch={handleSearch}
+            onSearch={(query) => handleFilterChange("name", query || undefined)}
             onClearFilters={clearAllFilters}
-            isSearching={isFetching}
+            isSearching={isFetching && isPending}
           />
         </div>
 
-        {/* 3. Content Area */}
-        <div ref={fitRef} className="relative z-10 mt-4 mb-6 min-h-0 flex-1 overflow-y-auto">
+        <div ref={fitRef} data-page-scroll className="relative z-10 mt-4 mb-6 min-h-0 flex-1 overflow-y-auto">
           <DatasetsContainer
             viewMode={viewMode}
             datasets={datasets}
+            plans={plans}
             total={total}
             page={page}
             limit={limit}
             columns={fit.columns}
-            isLoading={isLoading || !fit.pageSize}
+            isLoading={isPending || !fit.pageSize}
             sortBy={sortBy}
             sortOrder={sortOrder}
             filters={filters}
@@ -177,7 +172,7 @@ export default function DatasetSearchPage() {
         totalItems={total}
         itemsPerPage={fit.pageSize}
         onPageChange={setPage}
-        isLoading={isFetching}
+        isLoading={isFetching && isPending}
       />
     </div>
   );

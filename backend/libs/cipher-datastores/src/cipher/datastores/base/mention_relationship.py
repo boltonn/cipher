@@ -1,9 +1,8 @@
-"""Mention-relationship reads the API serves, independent of the backend that stores them.
+"""Mention-relationship reads and writes the API uses, independent of the backend that stores them.
 
-The relationships drawn between two mentions (email signatures, memberships, an analyst's own), the
-evidence behind an entity edge, and the email-signature review list. Drawing, editing and reviewing
-relationships stays on the Postgres class. The helpers here turn fetched rows into the response
-models, so every backend shapes them identically. See docs/datastores.md.
+The relationships drawn between two mentions (email signatures, memberships, an analyst's own), the evidence
+behind an entity edge, and the email-signature review list. The helpers here turn fetched rows into the
+response models, so every backend shapes them identically. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
@@ -14,6 +13,8 @@ from cipher.schemas.graph.mention_relationship import (
     EmailSignature,
     EmailSignatureSearchParameters,
     EvidenceSpan,
+    MentionRelationshipDraft,
+    MentionRelationshipUpdate,
     MentionRelationshipView,
     PaginatedEmailSignaturesResponse,
     RelationshipEvidence,
@@ -195,3 +196,57 @@ class MentionRelationshipRepository(ABC):
     @abstractmethod
     async def get_email_signature(self, file_id: str) -> EmailSignature | None:
         """Where the email signature sits in a file's text: the lines its mentions cover."""
+
+    @abstractmethod
+    async def promote_to_candidates(self, dataset_id: str | None = None, *, entity_ids: list[str] | None = None) -> int:
+        """Emit a `RelationshipCandidate` for every mention relation whose endpoints both resolved.
+
+        `entity_ids` limits it to relations touching those entities, in every dataset they are in: run
+        right after an analyst settles a name, so a link waiting on that name shows as a suggestion at once.
+
+        Reads mention relations where both the src and dst mention now carry an
+        `entity_id`, validates the endpoint entity types against the ontology
+        (flipping a symmetric edge if that is what makes it legal), and inserts
+        the resulting candidates. Idempotent -- the candidate triple constraint
+        drops repeats, so this is safe to run after every resolution sweep.
+        Returns the number of candidate rows offered for insert.
+        """
+
+    @abstractmethod
+    async def create_manual(self, draft: MentionRelationshipDraft) -> MentionRelationshipView:
+        """Record an analyst-drawn relationship between two mentions of one text.
+
+        Raises:
+            ValueError: an end is missing, the mentions are in different texts, the ontology
+                forbids the type between them, or the relationship already exists.
+        """
+
+    @abstractmethod
+    async def update_relation(
+        self, relation_id: str, patch: MentionRelationshipUpdate
+    ) -> MentionRelationshipView | None:
+        """Correct a pending relationship's type, attributes or direction.
+
+        Raises:
+            ValueError: it was already reviewed, or the ontology forbids the result.
+        """
+
+    @abstractmethod
+    async def accept(self, relation_id: str, *, reviewed_by: str | None) -> MentionRelationshipView | None:
+        """Turn a relationship into an entity edge (both ends must be resolved) and mark it accepted.
+
+        Raises:
+            ValueError: an end is not resolved to an entity yet, or the ontology forbids the edge.
+        """
+
+    @abstractmethod
+    async def reject(self, relation_id: str, *, reviewed_by: str | None) -> MentionRelationshipView | None:
+        """Mark a relationship rejected; it is never offered again."""
+
+    @abstractmethod
+    async def reopen(self, relation_id: str) -> MentionRelationshipView | None:
+        """Back to pending; an accepted one's edge comes out again (an analyst-made one only)."""
+
+    @abstractmethod
+    async def delete_manual(self, relation_id: str) -> bool:
+        """Delete an analyst-drawn relationship (extracted ones are rejected instead)."""

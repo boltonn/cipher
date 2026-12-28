@@ -345,6 +345,20 @@ BEGIN
 END
 $$
 """,
+    # A face or emblem that loses its owner is unassigned altogether, however it lost it. Deleting a person or
+    # organization clears only the owner (`ON DELETE SET NULL`), and a representative must have one, so without
+    # this the delete fails.
+    """
+CREATE OR REPLACE FUNCTION cipher_unassign() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.assignment_method := NULL;
+    NEW.assignment_confidence := NULL;
+    NEW.is_representative := false;
+    NEW.is_primary := false;
+    RETURN NEW;
+END
+$$
+""",
     # Deleting a dataset takes it out of everything it was attached to; what still belongs to
     # another dataset survives; anything left in none goes.
     # Shared content and its evidence left in no dataset go too (texts take their chunks, images their faces).
@@ -459,6 +473,14 @@ TRIGGER_SQL: dict[tuple[str, str], list[str]] = (
             "FOR EACH ROW EXECUTE FUNCTION cipher_seed_detail_dataset_ids()",
         ]
         for table in ("selector", "entity_group")
+    }
+    | {
+        (table, "cipher_unassign"): [
+            f'DROP TRIGGER IF EXISTS cipher_unassign ON "{table}"',
+            f'CREATE TRIGGER cipher_unassign BEFORE UPDATE OF {owner} ON "{table}" '
+            f"FOR EACH ROW WHEN (OLD.{owner} IS NOT NULL AND NEW.{owner} IS NULL) EXECUTE FUNCTION cipher_unassign()",
+        ]
+        for table, owner in (("face", "person_id"), ("emblem", "entity_id"))
     }
     | {
         ("dataset", "cipher_dataset_detach"): [

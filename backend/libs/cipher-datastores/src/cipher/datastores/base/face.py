@@ -1,6 +1,5 @@
-"""Face reads the API serves, independent of the backend that stores them.
+"""Face reads and writes the API uses, independent of the backend that stores them.
 
-Writes and processing (detection, assignment, rejection, clustering) stay on the Postgres class.
 See docs/datastores.md.
 """
 
@@ -8,11 +7,16 @@ from abc import ABC, abstractmethod
 
 from cipher.schemas._base.common import UriResponse
 from cipher.schemas.identity.face import (
+    DEFAULT_FACE_SIMILARITY,
     BaseFaceSearchParameters,
     Face,
+    FaceAssignment,
     FaceAssignmentMethod,
+    FaceCreate,
     FaceIdKnnSearchRequest,
     FacePublic,
+    FaceRepresentativeSuggestions,
+    FaceRepresentativeUpdate,
     FaceSimilaritySearchRequest,
     FaceStatus,
     PaginatedFaceSimilarityResponse,
@@ -85,3 +89,82 @@ class FaceRepository(ABC):
         self, request: FaceSimilaritySearchRequest | FaceIdKnnSearchRequest
     ) -> PaginatedFaceSimilarityResponse:
         """Faces by inner-product similarity to an embedding or to another face, with the same filters."""
+
+    @abstractmethod
+    async def add_face(self, face: FaceCreate) -> Face:
+        """Add a single detected face (in its image's datasets)."""
+
+    @abstractmethod
+    async def assign_person(
+        self, face_id: str, assignment: FaceAssignment, *, reviewed_by: str | None = None
+    ) -> Face | None:
+        """Link (or unlink) a face to a person.
+
+        Reassigning always clears representative/primary status, since
+        that curation is specific to the previously assigned person and
+        must be re-applied deliberately via `set_representative`. A manual
+        change is kept as `face_match` decisions (see `_record_assignment_decision`).
+        """
+
+    @abstractmethod
+    async def image_ids_for_person(self, person_id: str) -> list[str]:
+        """Distinct source-image ids of every face assigned to a person."""
+
+    @abstractmethod
+    async def set_representative(self, face_id: str, data: FaceRepresentativeUpdate) -> Face | None:
+        """Mark or unmark a face as representative (or primary) for its person.
+
+        A face must already be assigned to a person. Setting `is_primary`
+        clears any other primary face for that person first, since only
+        one face per person may be primary. Newly marking a face
+        representative is capped at `MAX_REPRESENTATIVE_FACES_PER_PERSON`
+        per person.
+        """
+
+    @abstractmethod
+    async def reject_faces(self, face_ids: list[str], *, reviewed_by: str | None = None) -> int:
+        """Mark faces not-a-face by hand: unassigns them and rejects their pending matches."""
+
+    @abstractmethod
+    async def unreject_faces(self, face_ids: list[str], *, min_similarity: float = DEFAULT_FACE_SIMILARITY) -> int:
+        """Clear not-a-face on these faces, then release auto-rejections nothing supports any more."""
+
+    @abstractmethod
+    async def auto_reject_similar(
+        self,
+        *,
+        exemplar_ids: list[str] | None = None,
+        image_ids: list[str] | None = None,
+        min_similarity: float = DEFAULT_FACE_SIMILARITY,
+    ) -> list[str]:
+        """Auto-reject unassigned faces within `min_similarity` of a manually rejected face.
+
+        `image_ids` checks just the faces in those images against every exemplar
+        (brute force -- new detections vs. a small exemplar set). Otherwise each
+        exemplar (`exemplar_ids`, or all of them) walks the HNSW index for its
+        neighbours. Never touches assigned or already-rejected faces. Returns
+        the ids of the faces rejected.
+        """
+
+    @abstractmethod
+    async def delete_face(self, face_id: str) -> bool:
+        """Delete a face by ID."""
+
+    @abstractmethod
+    async def suggest_representatives(self, person_id: str) -> FaceRepresentativeSuggestions:
+        """Varied verified faces to offer as reference photos, and a better primary when there is one.
+
+        The primary suggestion is the most typical verified face, offered only when it sits at
+        least `PRIMARY_SUGGESTION_MARGIN` closer to the average than the current primary does.
+        """
+
+    @abstractmethod
+    async def potential_matches_for_person(
+        self,
+        person_id: str,
+        *,
+        min_similarity: float = DEFAULT_FACE_SIMILARITY,
+        limit: int = 10_000,
+        dataset_id: str | None = None,
+    ) -> list[tuple[str, float]]:
+        """Unassigned faces close to any of the person's `match_anchors`, best score per face, best first."""

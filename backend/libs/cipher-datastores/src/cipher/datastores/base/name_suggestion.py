@@ -1,10 +1,9 @@
-"""Name-suggestion reads the API serves, independent of the backend that stores them.
+"""Name-suggestion reads and writes the API uses, independent of the backend that stores them.
 
-A signature says "Nina Abbott-Reyes works at Lambda Labs Inc." long before either name is resolved
-to an entity. The relationship is offered per *name pair*, with what each name might be: the entity
-it resolved to, the resolver's best guess, or the person who owns the sending address. Each backend
-fetches the rows; `assemble_suggestions` turns them into suggestions, so both shape them identically.
-Accepting and dismissing stay on the Postgres class. See docs/datastores.md.
+A signature says "Nina Abbott-Reyes works at Lambda Labs Inc." long before either name is resolved to an
+entity. The relationship is offered per *name pair*, with what each name might be: the entity it resolved to,
+the resolver's best guess, or the person who owns the sending address. Each backend fetches the rows;
+`assemble_suggestions` turns them into suggestions, so both shape them identically. See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
@@ -14,7 +13,12 @@ from cipher.datastores.base.mention_relationship import SIGNATURE_EXTRACTOR
 from cipher.datastores.postgres.utils import normalize_name
 from cipher.schemas.graph.entity import EntitySummary
 from cipher.schemas.graph.ontology import EntityType, RelationshipType
-from cipher.schemas.graph.organization import NameSuggestion, NameSuggestionSide
+from cipher.schemas.graph.organization import (
+    NameSuggestion,
+    NameSuggestionAccept,
+    NameSuggestionAccepted,
+    NameSuggestionSide,
+)
 
 SUGGESTION_EXTRACTORS = ("signature", "membership")
 """Producers of the person -> organization edges offered: signatures (employed_by, sub_org_of), memberships."""
@@ -200,3 +204,11 @@ class NameSuggestionRepository(ABC):
         self, *, unit_ids: set[str] | None = None, dataset_ids: list[str] | None = None
     ) -> list[NameSuggestion]:
         """Suggestions whose organization end is (or is guessed to be) one of `unit_ids` (None: no organization yet)."""
+
+    @abstractmethod
+    async def accept(self, decision: NameSuggestionAccept, *, reviewed_by: str | None) -> NameSuggestionAccepted:
+        """Settle both names (attach, create if asked, confirm), add the edge, and retire the suggestion."""
+
+    @abstractmethod
+    async def dismiss(self, mention_relationship_ids: list[str], *, reviewed_by: str | None = None) -> int:
+        """Never offer these again; the names themselves stay in the Resolve queue."""

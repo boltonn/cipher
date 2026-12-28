@@ -12,7 +12,7 @@ from pydantic_core import to_jsonable_python
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.entity import EntityRepository, Removed
 from cipher.datastores.elasticsearch.indices import ENTITIES, FACES, MENTIONS, RELATIONSHIPS
 from cipher.datastores.elasticsearch.read_model import (
     bool_query,
@@ -33,18 +33,22 @@ from cipher.datastores.elasticsearch.repositories.organization import sub_org_li
 from cipher.datastores.elasticsearch.sync import Projection
 from cipher.datastores.postgres.repositories.entity import PostgresEntityRepository
 from cipher.datastores.postgres.utils import normalize_name
+from cipher.datastores.registry import planned
 from cipher.schemas._base.base import StrEnum, camelize_value
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.graph.entity import (
     BreakdownItem,
     Entity,
+    EntityAttributeValues,
     EntityBreakdown,
+    EntityCreate,
     EntityListItem,
     EntityProfile,
     EntitySearchParameters,
     EntitySearchResult,
     EntitySortField,
     EntitySummary,
+    EntityUpdate,
     MergeSuggestion,
     PaginatedEntitiesResponse,
     PaginatedLinkedSelectorsResponse,
@@ -52,19 +56,33 @@ from cipher.schemas.graph.entity import (
     RelatedEntity,
     RelatedEntitySearchParameters,
     RelatedEntitySort,
+    RestrictedEvidence,
     SelectorMention,
     SelectorSource,
 )
+from cipher.schemas.graph.entity_match import NameElsewhere
+from cipher.schemas.graph.location import LocationCreate, LocationUpdate
 from cipher.schemas.graph.mention import Mention, MentionedType, MentionProvenance
-from cipher.schemas.graph.ontology import LOW_SIGNAL_RELATIONSHIPS, EntityType, RelationshipType, SelectorType
+from cipher.schemas.graph.ontology import (
+    LOW_SIGNAL_RELATIONSHIPS,
+    EntityType,
+    RelationshipType,
+    SelectorSubtype,
+    SelectorType,
+)
 from cipher.schemas.graph.organization import (
+    MovePeopleResult,
+    OrganizationCreate,
     OrganizationPeopleParameters,
     OrganizationStructure,
     OrganizationSuggestion,
     OrganizationTree,
+    OrganizationUpdate,
     PaginatedOrganizationPeople,
 )
-from cipher.schemas.graph.selector import OwnedSelector
+from cipher.schemas.graph.selector import OwnedSelector, SelectorCreate, SelectorUpdate
+from cipher.schemas.graph.vehicle import VehicleUpdate
+from cipher.schemas.interaction.tag import TagSource
 from elasticsearch import AsyncElasticsearch
 
 _ROWS = """
@@ -744,3 +762,127 @@ class ElasticsearchEntityRepository(EntityRepository):
     ) -> list[OrganizationSuggestion]:
 
         return await organization.suggestions(self.client, entity_id, dataset_ids=dataset_ids, limit=limit)
+
+    @override
+    @planned
+    async def same_name_elsewhere(
+        self, *, dataset_id: str, names: list[str], readable: list[str] | None, limit: int = 3
+    ) -> dict[str, list[NameElsewhere]]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def restricted_evidence(self, entity_id: str, *, readable: list[str]) -> list[RestrictedEvidence]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def create_entity(
+        self,
+        entity: EntityCreate,
+        detail: OrganizationCreate | LocationCreate | SelectorCreate | None = None,
+        *,
+        source: TagSource | None = None,
+    ) -> Entity:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_entity(self, entity_id: str, data: EntityUpdate, *, user_id: str) -> Entity | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def add_event(self, event_id: str) -> Entity:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def remove_event(self, event_id: str) -> Removed:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def delete_entity(self, entity_id: str) -> Removed:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def attach_to_dataset(self, *, entity_ids: list[str], dataset_id: str) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def detach_from_dataset(self, entity_id: str, *, dataset_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def attribute_values(self, entity_id: str) -> list[EntityAttributeValues]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def same_phone(self, entity_id: str, *, min_digits: int = 7) -> list[Entity]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_or_create_selector(
+        self,
+        *,
+        dataset_ids: list[str],
+        selector_type: SelectorType,
+        raw_value: str,
+        normalized_value: str,
+        selector_subtype: SelectorSubtype | None = None,
+        region_hint: str | None = None,
+        display_name: str | None = None,
+        attributes: dict[str, str] | None = None,
+    ) -> tuple[Entity, bool]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def promote_entity(self, entity_id: str, *, reviewed_by: str | None = None) -> Entity | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def retype_entity(self, entity_id: str, entity_type: EntityType) -> dict[str, int] | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def merge_entities(
+        self, *, canonical_id: str, provisional_id: str, choices: dict[str, object] | None = None
+    ) -> dict[str, int]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_detail(
+        self,
+        entity_id: str,
+        data: OrganizationUpdate | LocationUpdate | SelectorUpdate | VehicleUpdate,
+    ) -> dict | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_organization_parent(
+        self, entity_id: str, parent_id: str | None, *, reviewed_by: str | None = None
+    ) -> None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def move_people(
+        self, relationship_ids: list[str], *, organization_id: str, reviewed_by: str | None
+    ) -> MovePeopleResult:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def settle_parent_suggestions(self, entity_id: str, parent_id: str | None, *, reviewed_by: str) -> None:
+        raise NotImplementedError

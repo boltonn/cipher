@@ -103,3 +103,25 @@ class AgentConfig(CamelModel):
     has_server_key: bool = Field(description="Whether the server can run its default model without a client key")
     models: list[ModelOption] = Field(description="Selectable models for the picker")
     default_model_id: str = Field(description="`provider:model` the server is configured for")
+
+
+class LocalLlmState(StrEnum):
+    """Whether the local LLM can answer, when it shares its GPU with the pipeline."""
+
+    ON = "on"
+    STARTING = "starting"
+    OFF = "off"
+    PROCESSING = "processing"
+
+
+class LocalLlmStatus(CamelModel):
+    """The local LLM's on/off switch. Without a shared GPU it isn't switchable and is assumed on."""
+
+    is_switchable: bool = Field(description="The LLM shares the pipeline's GPU, so it is turned on and off by hand")
+    state: LocalLlmState = Field(description="`processing`: off limits until the running steps finish")
+
+
+class LocalLlmSwitch(CamelModel):
+    """Turn the local LLM on or off."""
+
+    is_on: bool

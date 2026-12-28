@@ -1,18 +1,14 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 from setfitcv.api.deps import ImageEmbeddingModelDep
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, match_discoverable, require_content_access
-from cipher.api.deps.connections import Datastores, DatastoresDep
+from cipher.api.deps.connections import Datastores, DatastoresDep, RequestTransaction, RequestTransactionDep
 from cipher.api.deps.datastores import FileRepositoryDep, ImageRepositoryDep
-from cipher.api.deps.postgres import (
-    FileDatastoreDep,
-    ImageDatastoreDep,
-    ImageSimilaritySearchFormParametersDep,
-)
+from cipher.api.deps.postgres import ImageSimilaritySearchFormParametersDep
 from cipher.api.utils import PRIVATE_IMMUTABLE, download_uri, resized_image_response
 from cipher.datastores.base.image import ImageRepository
 from cipher.schemas._base.common import SortOrder
@@ -58,12 +54,17 @@ async def get_image_tags(access: DatasetAccessDep, datastore: ImageRepositoryDep
     return await datastore.get_tags(datasets=access.scope(None))
 
 
-@router.get("/{id}", summary="Get image by ID", response_model=Image)
-async def get_image_by_id(
-    id: str, access: DatasetAccessDep, file_datastore: FileRepositoryDep, datastore: ImageRepositoryDep
-):
-    """Get a single image by its ID."""
+async def require_image(id: str, access: DatasetAccessDep, file_datastore: FileRepositoryDep) -> None:
+    """Route dependency: the `{id}` image (a sha256) must be in a dataset the user can see."""
     await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
+
+
+ImageAccessDep = Annotated[None, Depends(require_image)]
+
+
+@router.get("/{id}", summary="Get image by ID", response_model=Image, dependencies=[ImageAccessDep])
+async def get_image_by_id(id: str, datastore: ImageRepositoryDep):
+    """Get a single image by its ID."""
     image = await datastore.get_image_by_id(image_id=id)
     if image is None:
         raise HTTPException(status_code=404, detail=f"Image not found: {id}")
@@ -84,11 +85,9 @@ async def get_image_files(id: str, access: DatasetAccessDep, datastore: ImageRep
     return files
 
 
-@router.get("/{id}/view", summary="Download image by ID")
+@router.get("/{id}/view", summary="Download image by ID", dependencies=[ImageAccessDep])
 async def download_image_by_id(
     id: str,
-    access: DatasetAccessDep,
-    file_datastore: FileRepositoryDep,
     datastore: ImageRepositoryDep,
     max_side: Annotated[
         int | None,
@@ -96,7 +95,6 @@ async def download_image_by_id(
     ] = None,
 ):
     """An image by its ID (sha256): the original, or with `maxSide` a resized upright JPEG for viewing."""
-    await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
     uri_info = await datastore.get_image_uri(image_id=id)
     if uri_info is None:
         raise HTTPException(status_code=404, detail=f"Image not found: {id}")
@@ -114,6 +112,7 @@ async def download_image_by_id(
     summary="Perform image similarity search by image ID",
     response_model=PaginatedImageSimilarityResponse,
     response_model_by_alias=True,
+    dependencies=[ImageAccessDep],
 )
 async def similarity_search_images_by_id(
     id: str,
@@ -121,11 +120,9 @@ async def similarity_search_images_by_id(
     # parsed from repeated query params -- Depends() silently drops them.
     params: Annotated[ImageSimilaritySearchParameters, Query()],
     access: DatasetAccessDep,
-    file_datastore: FileRepositoryDep,
     datastore: ImageRepositoryDep,
 ):
     """Get all images, optionally filtered by a search query, with pagination."""
-    await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
     params.datasets = access.scope(params.datasets)
     embedding = await datastore.get_embedding_by_image_id(image_id=id)
     if embedding is None:
@@ -171,11 +168,12 @@ async def _match_discoverable_images(
     access: DatasetAccess,
     stores: Datastores,
     datastore: ImageRepository,
+    transaction: RequestTransaction,
 ) -> DiscoverableMatches:
     min_similarity = max(params.min_similarity or 0.0, DISCOVERABLE_IMAGE_SIMILARITY)
     base = params.model_dump(exclude={"image_id", "datasets", "page", "limit", "min_similarity"}, exclude_none=True)
 
-    async def probe(dataset_id: str) -> bool:
+    async def has_match(dataset_id: str) -> bool:
         one = ImageSimilaritySearchRequest.model_validate(
             {
                 **base,
@@ -188,7 +186,7 @@ async def _match_discoverable_images(
         )
         return bool((await datastore.search_similar_images(request=one)).data)
 
-    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
+    return await match_discoverable(access=access, stores=stores, transaction=transaction, has_match=has_match)
 
 
 @router.post(
@@ -203,6 +201,7 @@ async def similarity_search_images_discoverable(
     stores: DatastoresDep,
     file_datastore: FileRepositoryDep,
     datastore: ImageRepositoryDep,
+    transaction: RequestTransactionDep,
 ) -> DiscoverableMatches:
     """Nothing about the image found -- thumbnail, score, count -- leaves the server."""
     await require_content_access(sha256s=[request.image_id], access=access, file_datastore=file_datastore)
@@ -210,7 +209,7 @@ async def similarity_search_images_discoverable(
     if embedding is None:
         return DiscoverableMatches()
     return await _match_discoverable_images(
-        embedding=embedding, params=request, access=access, stores=stores, datastore=datastore
+        embedding=embedding, params=request, access=access, stores=stores, datastore=datastore, transaction=transaction
     )
 
 
@@ -227,13 +226,14 @@ async def similarity_search_images_discoverable_by_upload(
     stores: DatastoresDep,
     datastore: ImageRepositoryDep,
     model: ImageEmbeddingModelDep,
+    transaction: RequestTransactionDep,
 ) -> DiscoverableMatches:
     """Like `/search/discoverable`, for a photo the reader uploaded."""
     embedding = await model.infer_image(image_bytes=await file.read())
     if embedding is None:
         return DiscoverableMatches()
     return await _match_discoverable_images(
-        embedding=embedding, params=params, access=access, stores=stores, datastore=datastore
+        embedding=embedding, params=params, access=access, stores=stores, datastore=datastore, transaction=transaction
     )
 
 
@@ -287,7 +287,7 @@ async def similarity_search_images_by_upload(
     response_model_by_alias=True,
 )
 async def tag_images(
-    body: ImageTagRequest, access: DatasetAccessDep, file_datastore: FileDatastoreDep, datastore: ImageDatastoreDep
+    body: ImageTagRequest, access: DatasetAccessDep, file_datastore: FileRepositoryDep, datastore: ImageRepositoryDep
 ):
     """Bulk label: `positive` goes in `tags`, `negative` in `negativeTags`; no `type` clears the label.
 
@@ -308,8 +308,8 @@ async def tag_images(
 async def annotate_images(
     body: ImageAnnotateRequest,
     access: DatasetAccessDep,
-    file_datastore: FileDatastoreDep,
-    datastore: ImageDatastoreDep,
+    file_datastore: FileRepositoryDep,
+    datastore: ImageRepositoryDep,
 ):
     """A bulk annotation pass in one transaction -- the save step of a label-many-then-save workflow."""
     image_ids = [*body.positive, *body.negative, *body.cleared]
@@ -326,24 +326,19 @@ async def annotate_images(
     summary="Update an image (e.g. tags)",
     response_model=ImagePublic,
     response_model_by_alias=True,
+    dependencies=[ImageAccessDep],
 )
-async def update_image(
-    id: str, data: ImageUpdate, access: DatasetAccessDep, file_datastore: FileDatastoreDep, datastore: ImageDatastoreDep
-):
+async def update_image(id: str, data: ImageUpdate, access: DatasetAccessDep, datastore: ImageRepositoryDep):
     """Partially update an image (e.g. tags)."""
-    await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
     image = await datastore.update_image(image_id=id, data=data, user_id=access.user.id)
     if image is None:
         raise HTTPException(status_code=404, detail=f"Image not found: {id}")
     return image
 
 
-@router.delete("/{id}", summary="Delete image by ID")
-async def delete_image(
-    id: str, access: DatasetAccessDep, file_datastore: FileDatastoreDep, datastore: ImageDatastoreDep
-) -> bool:
+@router.delete("/{id}", summary="Delete image by ID", dependencies=[ImageAccessDep])
+async def delete_image(id: str, datastore: ImageRepositoryDep) -> bool:
     """Delete an image by its ID; only an admin or a member of every dataset holding it can."""
-    await require_content_access(sha256s=[id], access=access, file_datastore=file_datastore)
     if await datastore.delete_image(image_id=id):
         return True
     if await datastore.get_image_by_id(image_id=id) is None:

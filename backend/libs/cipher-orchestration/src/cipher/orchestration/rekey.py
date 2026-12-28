@@ -240,6 +240,7 @@ async def rekey_name_keys(
 
     if purge and dataset_id is None:
         removed = await repo.delete_all()
+        await session.commit()
         logger.info(f"Purged {removed} existing key rows")
 
     scanned = keyed = written = 0
@@ -268,6 +269,7 @@ async def rekey_name_keys(
                 for r in rows
             ]
             result = await repo.refresh_batch(items)
+            await session.commit()
             scanned += len(items)
             keyed += result["entities_keyed"]
             written += result["keys_written"]
@@ -503,8 +505,10 @@ async def rekey_name_groups(
     )
     await session.commit()
     return {
-        "name_groups": await refresh_name_groups(session, dataset_ids=dataset_ids),
-        "entity_counts": await refresh_entity_evidence(session, dataset_ids=[dataset_id] if dataset_id else None),
+        "name_groups": await refresh_name_groups(session, dataset_ids=dataset_ids, checkpoint=session.commit),
+        "entity_counts": await refresh_entity_evidence(
+            session, dataset_ids=[dataset_id] if dataset_id else None, checkpoint=session.commit
+        ),
     }
 
 

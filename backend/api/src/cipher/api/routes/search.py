@@ -13,7 +13,7 @@ from loguru import logger
 from setfitcv.api.deps import ImageEmbeddingModelDep
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, match_discoverable
-from cipher.api.deps.connections import Datastores, DatastoresDep
+from cipher.api.deps.connections import Datastores, DatastoresDep, RequestTransaction, RequestTransactionDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     EntityRepositoryDep,
@@ -21,16 +21,13 @@ from cipher.api.deps.datastores import (
     FaceRepositoryDep,
     FileRepositoryDep,
     GlobalSearchRepositoryDep,
-    ImageRepositoryDep,
     MentionRepositoryDep,
+    ParallelChunkRetrievalRepositoryDep,
+    ParallelImageRepositoryDep,
     SearchRecordRepositoryDep,
     backend_for,
 )
-from cipher.api.deps.postgres import (
-    DatabaseMetricsDatastoreDep,
-    SearchRecordDatastoreDep,
-    end_transactions,
-)
+from cipher.api.deps.postgres import DatabaseMetricsRepositoryDep
 from cipher.api.services.global_search import lanes_applying, run_overview, run_text_search
 from cipher.api.services.search import search_chunks
 from cipher.api.services.search_assist import PASSAGES, SearchReading, assist, read_search
@@ -74,7 +71,7 @@ _FTS_EXTENSIONS = ("unaccent", "pg_trgm", "pg_bigm", "pgroonga", "pg_search")
     summary="Which store and keyword ranker back chunk search right now",
     response_model_by_alias=True,
 )
-async def search_config(database: DatabaseMetricsDatastoreDep) -> RetrievalConfigInfo:
+async def search_config(database: DatabaseMetricsRepositoryDep) -> RetrievalConfigInfo:
     """Report the active retrieval backend and full-text ranker.
 
     Returns the configured vs. effective keyword ranker and which full-text
@@ -185,15 +182,18 @@ async def search_text_discoverable(
     access: DatasetAccessDep,
     stores: DatastoresDep,
     datastore: ChunkRetrievalRepositoryDep,
+    transaction: RequestTransactionDep,
 ) -> DiscoverableMatches:
-    """Probe each discoverable dataset outside the reader's access for one keyword match.
+    """Check each discoverable dataset outside the reader's access for one keyword match.
 
-    Each probe runs under row-level security scoped to that one dataset (and the same explicit
+    Each check runs under row-level security scoped to that one dataset (and the same explicit
     `dataset_ids` filter, which is what Elasticsearch applies), and is reduced here to the dataset's
     name: no result, count or snippet leaves the server. Called after the results render; it
     checks every discoverable dataset, however long that takes. Empty for admins, who already see everything.
     """
-    return await _match_discoverable(params=params, access=access, stores=stores, datastore=datastore)
+    return await _match_discoverable(
+        params=params, access=access, stores=stores, datastore=datastore, transaction=transaction
+    )
 
 
 async def _match_discoverable(
@@ -202,17 +202,18 @@ async def _match_discoverable(
     access: DatasetAccess,
     stores: Datastores,
     datastore: ChunkRetrievalRepository,
+    transaction: RequestTransaction,
 ) -> DiscoverableMatches:
     if not (params.query.strip() or params.filters.entity_ids or params.filters.mention_values):
         return DiscoverableMatches()
 
-    async def probe(dataset_id: str) -> bool:
+    async def has_match(dataset_id: str) -> bool:
         one = params.model_copy(
             update={"page": 1, "limit": 1, "filters": params.filters.model_copy(update={"dataset_ids": [dataset_id]})}
         )
         return bool((await datastore.search_text(request=one)).data)
 
-    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
+    return await match_discoverable(access=access, stores=stores, transaction=transaction, has_match=has_match)
 
 
 @router.post(
@@ -276,15 +277,16 @@ async def search_hybrid(
 async def search_overview(
     request: SearchRequest,
     access: DatasetAccessDep,
-    chunks: ChunkRetrievalRepositoryDep,
-    images: ImageRepositoryDep,
+    chunks: ParallelChunkRetrievalRepositoryDep,
+    images: ParallelImageRepositoryDep,
     lookups: GlobalSearchRepositoryDep,
     entities: EntityRepositoryDep,
     events: EventRepositoryDep,
     faces: FaceRepositoryDep,
-    records: SearchRecordDatastoreDep,
+    records: SearchRecordRepositoryDep,
     text_model: TextEmbeddingModelDep,
     image_model: ImageEmbeddingModelDep,
+    transaction: RequestTransactionDep,
 ) -> OverviewResponse:
     """Run every lane in parallel, each under `SEARCH__LANE_BUDGET_MS`, and store the question.
 
@@ -304,6 +306,7 @@ async def search_overview(
         text_model,
         image_model,
         records,
+        transaction,
     )
 
 
@@ -316,15 +319,16 @@ async def search_overview(
 async def rerun_search(
     search_id: str,
     access: DatasetAccessDep,
-    chunks: ChunkRetrievalRepositoryDep,
-    images: ImageRepositoryDep,
+    chunks: ParallelChunkRetrievalRepositoryDep,
+    images: ParallelImageRepositoryDep,
     lookups: GlobalSearchRepositoryDep,
     entities: EntityRepositoryDep,
     events: EventRepositoryDep,
     faces: FaceRepositoryDep,
-    records: SearchRecordDatastoreDep,
+    records: SearchRecordRepositoryDep,
     text_model: TextEmbeddingModelDep,
     image_model: ImageEmbeddingModelDep,
+    transaction: RequestTransactionDep,
 ) -> OverviewResponse:
     """Same as `/search/overview` for a stored search; datasets are re-checked against current access."""
     started = time.perf_counter()
@@ -339,6 +343,7 @@ async def rerun_search(
         text_model,
         image_model,
         records,
+        transaction,
     )
 
 
@@ -408,9 +413,11 @@ async def _overview(
     text_model,
     image_model,
     records,
+    transaction: RequestTransaction,
 ) -> OverviewResponse:
     images, lookups, entities, events, faces = repositories
     trail = await records.trail(search_id)
+    await transaction.commit()  # saves the question; the lanes then take a connection each, so hold none meanwhile
     layout, lanes = await run_overview(
         request=request,
         dataset_ids=access.scope(request.dataset_ids),
@@ -458,7 +465,7 @@ async def search_history(
     response_model_by_alias=True,
 )
 async def save_search(
-    search_id: str, body: SaveSearchRequest, access: DatasetAccessDep, records: SearchRecordDatastoreDep
+    search_id: str, body: SaveSearchRequest, access: DatasetAccessDep, records: SearchRecordRepositoryDep
 ) -> SearchRecord:
     """Owner only -- an admin can read anyone's search but not save it for them."""
     await _owned(search_id, access, records)
@@ -471,7 +478,7 @@ async def save_search(
     response_model=SearchRecord,
     response_model_by_alias=True,
 )
-async def unsave_search(search_id: str, access: DatasetAccessDep, records: SearchRecordDatastoreDep) -> SearchRecord:
+async def unsave_search(search_id: str, access: DatasetAccessDep, records: SearchRecordRepositoryDep) -> SearchRecord:
     """It goes back to recent searches and is pruned like any other."""
     await _owned(search_id, access, records)
     return await records.set_saved(search_id, saved=False)
@@ -490,7 +497,7 @@ async def _owned(search_id: str, access, records) -> SearchRecord:
     response_model=SearchRecord,
     response_model_by_alias=True,
 )
-async def get_search(search_id: str, access: DatasetAccessDep, records: SearchRecordDatastoreDep) -> SearchRecord:
+async def get_search(search_id: str, access: DatasetAccessDep, records: SearchRecordRepositoryDep) -> SearchRecord:
     """Private to its owner; admins can read any."""
     return await _readable(search_id, access, records)
 
@@ -504,11 +511,12 @@ async def get_search(search_id: str, access: DatasetAccessDep, records: SearchRe
 async def search_assist(
     search_id: str,
     access: DatasetAccessDep,
-    records: SearchRecordDatastoreDep,
+    records: SearchRecordRepositoryDep,
     chunks: ChunkRetrievalRepositoryDep,
     entities: EntityRepositoryDep,
     mentions: MentionRepositoryDep,
     text_model: TextEmbeddingModelDep,
+    transaction: RequestTransactionDep,
 ) -> SearchAssist:
     """Grounded only in this search's own top passages; the model's part is cached on the record, so Back never re-asks.
 
@@ -526,7 +534,7 @@ async def search_assist(
             text_model=text_model,
             limit=PASSAGES,
         )
-        await end_transactions(records, chunks, entities, mentions)
+        await transaction.commit()
         try:
             reading = await read_search(record=record, results=results.data if results else [])
         except Exception as exc:  # noqa: BLE001 -- any model/provider failure is the same "AI unavailable" to the page

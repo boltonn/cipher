@@ -2,6 +2,10 @@
 
 Offline artifacts for air-gapped installs.
 
+## `bootable/` — CIPHER on an external SSD
+
+Settings and, later, the scripts for a drive a laptop boots from. See [its README](bootable/README.md).
+
 ## `paradedb/` — pg_search (ParadeDB BM25) for PostgreSQL 18 on Rocky/RHEL 9 x86_64
 
 Follows ParadeDB's [self-hosted extension guide](https://www.paradedb.com/docs/deploy/self-hosted/extension).

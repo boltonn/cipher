@@ -1,16 +1,20 @@
-"""Repositories the API reads through, each on the backend `DATASTORE__*` picks (docs/datastores.md).
+"""The repositories routes use, each on the backend `DATASTORE__*` picks (docs/datastores.md).
 
-`*RepositoryDep` types are the read interfaces (`cipher.datastores.base`), resolved through the
-registry; write routes keep the Postgres classes (`*DatastoreDep` in `deps/postgres.py`).
+A `*RepositoryDep` is one concept (images, people), read and written through its interface
+(`cipher.datastores.base`), so a route is the same on every backend. Repositories only Postgres has are in
+`deps/postgres.py`. A request's Postgres repositories share its one session and transaction (`RequestTransactionDep`).
 """
 
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.api.deps.connections import (
+    Datastores,
     DatastoresDep,
+    ParallelSessionDep,
     SessionDep,
     backend_for,
     chunk_retrieval_repository,
@@ -59,20 +63,44 @@ def repository_dependency(repository: str) -> Callable[..., object]:
     """A dependency yielding `repository` on its configured backend: Postgres classes take a session, Elasticsearch a client."""
 
     async def dependency(session: SessionDep, stores: DatastoresDep) -> object:
-        backend = backend_for(repository)
-        cls = registry.implementation(repository, backend)
-        if backend == Backend.POSTGRES:
-            return cls(session=session)
-        if backend == Backend.ELASTICSEARCH:
-            return cls(client=stores.es_client)
-        raise BackendNotImplementedError(
-            repository=repository,
-            backend=backend,
-            support="unsupported",
-            reason="no generic wiring for this backend",
-        )
+        return build_repository(repository, session=session, stores=stores)
 
     return dependency
+
+
+def build_repository(repository: str, *, session: AsyncSession, stores: Datastores) -> Any:
+    """`repository` on its configured backend, reading through `session` or the Elasticsearch client."""
+    backend = backend_for(repository)
+    cls = registry.implementation(repository, backend)
+    if backend == Backend.POSTGRES:
+        return cls(session=session)
+    if backend == Backend.ELASTICSEARCH:
+        return cls(client=stores.es_client)
+    raise BackendNotImplementedError(
+        repository=repository,
+        backend=backend,
+        support="unsupported",
+        reason="no generic wiring for this backend",
+    )
+
+
+async def get_parallel_chunk_retrieval_repository(
+    session: ParallelSessionDep, stores: DatastoresDep
+) -> ChunkRetrievalRepository:
+    """The chunk store on a session of its own."""
+    return chunk_retrieval_repository(session, stores=stores)
+
+
+async def get_parallel_image_repository(session: ParallelSessionDep, stores: DatastoresDep) -> ImageRepository:
+    """The image repository on a session of its own."""
+    return build_repository("image", session=session, stores=stores)
+
+
+ParallelChunkRetrievalRepositoryDep = Annotated[
+    ChunkRetrievalRepository, Depends(get_parallel_chunk_retrieval_repository)
+]
+ParallelImageRepositoryDep = Annotated[ImageRepository, Depends(get_parallel_image_repository)]
+"""For a route that searches text and images while it runs other reads."""
 
 
 ChunkRetrievalRepositoryDep = Annotated[ChunkRetrievalRepository, Depends(get_chunk_retrieval_repository)]

@@ -13,7 +13,7 @@ from pygraph import AnalyzeConfig, analyze
 metrics = analyze([GraphEdge(src_id="a", dst_id="b", weight=3)], config=AnalyzeConfig(resolution=1.0))
 ```
 
-Or as a service: `make install && make start`, then `POST /analyze` with `{"edges": [...], "config": {...}}`.
+Or as a service: `uv sync --extra fastapi && uv run --no-sync pygraph-api`, then `POST /analyze` with `{"edges": [...], "config": {...}}`.
 
 ## The `communication` projection
 

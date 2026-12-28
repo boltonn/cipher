@@ -1,23 +1,28 @@
-"""File reads the API serves, independent of the backend that stores them.
+"""File reads and writes the API uses, independent of the backend that stores them.
 
-Writes and processing (ingest upserts, tags, filetype corrections, dataset inventory) stay on the
-Postgres class. See docs/datastores.md.
+See docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from datetime import datetime
 
+from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import FiletypeFacet, SourceFacets
+from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection
+from cipher.schemas.ingestion.estimation import CandidateCounts, OcrPages, TextSize
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserItem,
     FileBrowserRequest,
     FileBrowserResponse,
     FileBrowserType,
+    FileCreate,
     FiletypeCoverage,
     FolderListing,
     PaginatedFileResponse,
 )
+from cipher.schemas.interaction.tag import TagSource
 
 
 def file_browser_item(file: File, *, member_count: int = 0) -> FileBrowserItem:
@@ -109,3 +114,72 @@ class FileRepository(ABC):
     @abstractmethod
     async def browse_directory(self, dataset_id: str, req: FileBrowserRequest) -> FileBrowserResponse:
         """One directory's folders and files, or every file in a dataset."""
+
+    @abstractmethod
+    async def upsert_file(self, file_data: FileCreate) -> File:
+        """Upsert a file.
+
+        Returns:
+            The upserted File object.
+        """
+
+    @abstractmethod
+    async def tag_files(
+        self,
+        *,
+        file_ids: list[str],
+        tag: str,
+        label: ModelTagType | None,
+        source: TagSource,
+    ) -> None:
+        """Label the files' content positive / negative for `tag` (None clears it); every copy of the bytes follows."""
+
+    @abstractmethod
+    async def set_tags(self, *, file_id: str, tags: list[str], user_id: str) -> File | None:
+        """Make the file content's positive tags exactly `tags`, as `user_id` (every copy follows)."""
+
+    @abstractmethod
+    async def toggle_tag(self, *, file_id: str, tag: str, tag_type: ModelTagType, user_id: str) -> File | None:
+        """Toggle a user's label on one file's content: set it, or clear it if that label is already there."""
+
+    @abstractmethod
+    async def set_filetype(self, *, sha256: str, filetype: str, filetype_group: str, mime_type: str) -> list[str]:
+        """Correct the filetype of every copy of this content; returns the corrected file ids."""
+
+    @abstractmethod
+    async def get_text_sizes(self, dataset_id: str) -> dict[str, TextSize]:
+        """How much extracted text each filetype holds so far."""
+
+    @abstractmethod
+    async def get_ocr_pages(
+        self, dataset_id: str, *, files: FiletypeSelection | None = None, read_before: FiletypeSelection | None = None
+    ) -> OcrPages:
+        """What OCR has to read, from the scanned pages text extraction recorded and the dataset's images.
+
+        Args:
+            dataset_id: The dataset.
+            files: The files OCR is set to read (every PDF and image when omitted).
+            read_before: The files its earlier runs were set to read (all of them when omitted).
+        """
+
+    @abstractmethod
+    async def count_candidates(
+        self,
+        dataset_id: str,
+        *,
+        min_scores: Mapping[str, float],
+        files: Mapping[EnrichmentType, FiletypeSelection] | None = None,
+        is_ocr_left: bool = True,
+    ) -> CandidateCounts:
+        """How many files look like what OCR, identity documents and emblems read, by the scores saved so far.
+
+        Args:
+            dataset_id: The dataset.
+            min_scores: The score an image needs, per tag (`candidate_scores`).
+            files: The files each of those steps is set to read (every PDF and image when omitted).
+            is_ocr_left: OCR still has pages to read, and the text it adds may hold more identity documents.
+        """
+
+    @abstractmethod
+    async def get_dataset_inventory(self, dataset_id: str) -> dict:
+        """Get a complete breakdown of the dataset by group and type."""

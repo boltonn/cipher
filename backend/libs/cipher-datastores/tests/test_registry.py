@@ -91,3 +91,11 @@ async def test_unsupported_method_carries_its_reason():
     assert caught.value.repository == "entity_match"
     assert caught.value.support == Support.UNSUPPORTED
     assert caught.value.reason == "review queues are lists, not traversals"
+
+
+async def test_elasticsearch_refuses_a_write_it_has_not_built():
+    pytest.importorskip("elasticsearch")
+    persons = implementation("person", Backend.ELASTICSEARCH)(client=None)
+    with pytest.raises(BackendNotImplementedError) as caught:
+        await persons.delete_person("p1")
+    assert str(caught.value) == "person.delete_person is planned on elasticsearch, not implemented"

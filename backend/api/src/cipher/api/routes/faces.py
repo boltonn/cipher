@@ -10,15 +10,9 @@ from pydantic import Field
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep, match_discoverable, require_content_access
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.connections import DatastoresDep
-from cipher.api.deps.datastores import FaceMatchRepositoryDep, FaceRepositoryDep, FileRepositoryDep
-from cipher.api.deps.postgres import (
-    FaceDatastoreDep,
-    FaceMatchDatastoreDep,
-    FaceSimilaritySearchFormParametersDep,
-    FileDatastoreDep,
-    GraphDatastoreDep,
-)
+from cipher.api.deps.connections import DatastoresDep, RequestTransactionDep
+from cipher.api.deps.datastores import FaceMatchRepositoryDep, FaceRepositoryDep, FileRepositoryDep, GraphRepositoryDep
+from cipher.api.deps.postgres import FaceSimilaritySearchFormParametersDep
 from cipher.api.utils import PRIVATE_IMMUTABLE, download_uri, resized_image_response
 from cipher.datastores.base.face import FaceRepository
 from cipher.datastores.base.file import FileRepository
@@ -118,7 +112,7 @@ async def _require_faces(
 
 
 async def require_face(
-    id: str, access: DatasetAccessDep, datastore: FaceDatastoreDep, file_datastore: FileDatastoreDep
+    id: str, access: DatasetAccessDep, datastore: FaceRepositoryDep, file_datastore: FileRepositoryDep
 ) -> None:
     """Route dependency: the `{id}` face must be visible to the user."""
     await _require_faces(face_ids=[id], access=access, datastore=datastore, file_datastore=file_datastore)
@@ -137,7 +131,7 @@ async def get_face_matches(
     params: Annotated[FaceMatchSearchParameters, Depends()],
     access: DatasetAccessDep,
     datastore: FaceMatchRepositoryDep,
-    face_datastore: FaceDatastoreDep,
+    face_datastore: FaceRepositoryDep,
     file_datastore: FileRepositoryDep,
 ):
     """List candidate matches, e.g. a face's pending 'potential matches' for review.
@@ -163,10 +157,10 @@ async def resolve_face_match(
     id: str,
     resolution: FaceMatchResolution,
     access: DatasetAccessDep,
-    datastore: FaceMatchDatastoreDep,
-    face_datastore: FaceDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    datastore: FaceMatchRepositoryDep,
+    face_datastore: FaceRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
 ):
     """Confirm or reject a candidate match. Confirming assigns the face to the person."""
     existing = await datastore.get_match_by_id(match_id=id)
@@ -199,9 +193,9 @@ async def resolve_face_match(
 async def reject_faces(
     body: FaceRejection,
     access: DatasetAccessDep,
-    datastore: FaceDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    datastore: FaceRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
 ):
     """Mark detector false positives (e.g. a cat) so they drop out of search, matching and the graph.
 
@@ -226,7 +220,7 @@ async def reject_faces(
     response_model_by_alias=True,
 )
 async def unreject_faces(
-    body: FaceRejection, access: DatasetAccessDep, datastore: FaceDatastoreDep, file_datastore: FileDatastoreDep
+    body: FaceRejection, access: DatasetAccessDep, datastore: FaceRepositoryDep, file_datastore: FileRepositoryDep
 ):
     """Restore faces; automatic rejections no remaining exemplar supports are released too."""
     await _require_faces(face_ids=body.face_ids, access=access, datastore=datastore, file_datastore=file_datastore)
@@ -416,6 +410,7 @@ async def similarity_search_faces_discoverable(
     stores: DatastoresDep,
     datastore: FaceRepositoryDep,
     file_datastore: FileRepositoryDep,
+    transaction: RequestTransactionDep,
 ) -> DiscoverableMatches:
     """A dataset counts when it holds a face at least as similar as the face-matching threshold.
 
@@ -433,7 +428,7 @@ async def similarity_search_faces_discoverable(
     min_similarity = max(request.min_similarity or 0.0, DEFAULT_FACE_SIMILARITY)
     params = request.model_dump(exclude={"face_id", "embedding", "datasets", "page", "limit", "min_similarity"})
 
-    async def probe(dataset_id: str) -> bool:
+    async def has_match(dataset_id: str) -> bool:
         one = FaceSimilaritySearchRequest.model_validate(
             {
                 **params,
@@ -446,7 +441,7 @@ async def similarity_search_faces_discoverable(
         )
         return bool((await datastore.search_similar_faces(request=one)).data)
 
-    return await match_discoverable(access=access, stores=stores, repositories=(datastore,), probe=probe)
+    return await match_discoverable(access=access, stores=stores, transaction=transaction, has_match=has_match)
 
 
 @router.patch(
@@ -455,8 +450,8 @@ async def similarity_search_faces_discoverable(
 async def assign_face(
     id: str,
     assignment: FaceAssignment,
-    datastore: FaceDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    datastore: FaceRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
     user: CurrentUserDep,
 ):
     """Assign a face to a person, or clear its assignment when person_id is None.
@@ -474,9 +469,9 @@ async def assign_face(
 async def assign_faces(
     body: FaceBulkAssignment,
     access: DatasetAccessDep,
-    datastore: FaceDatastoreDep,
-    file_datastore: FileDatastoreDep,
-    graph_datastore: GraphDatastoreDep,
+    datastore: FaceRepositoryDep,
+    file_datastore: FileRepositoryDep,
+    graph_datastore: GraphRepositoryDep,
 ) -> int:
     """Bulk form of `PATCH /faces/{id}/assign`; returns how many faces were updated."""
     await _require_faces(face_ids=body.face_ids, access=access, datastore=datastore, file_datastore=file_datastore)
@@ -495,7 +490,7 @@ async def assign_faces(
     response_model=Face,
     dependencies=[FaceAccessDep],
 )
-async def set_face_representative(id: str, data: FaceRepresentativeUpdate, datastore: FaceDatastoreDep):
+async def set_face_representative(id: str, data: FaceRepresentativeUpdate, datastore: FaceRepositoryDep):
     """Curate which of a person's assigned faces are used as reference faces."""
     try:
         face = await datastore.set_representative(face_id=id, data=data)
@@ -507,7 +502,7 @@ async def set_face_representative(id: str, data: FaceRepresentativeUpdate, datas
 
 
 @router.delete("/{id}", summary="Delete face by ID", dependencies=[FaceAccessDep])
-async def delete_face(id: str, datastore: FaceDatastoreDep, graph_datastore: GraphDatastoreDep) -> bool:
+async def delete_face(id: str, datastore: FaceRepositoryDep, graph_datastore: GraphRepositoryDep) -> bool:
     """Delete a face by its ID."""
     face = await datastore.get_face_by_id(face_id=id)
     deleted = await datastore.delete_face(face_id=id)

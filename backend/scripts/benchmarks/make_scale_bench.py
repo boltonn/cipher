@@ -152,6 +152,7 @@ async def build_dataset(
     dataset = await PostgresDatasetRepository(session=session).add_dataset(
         DatasetCreate(name=name, description="Synthetic copy of real data for the global-search scale benchmark")
     )
+    await session.commit()
     await session.execute(text("DROP TABLE IF EXISTS bench_src"))
     await session.execute(text("DROP TABLE IF EXISTS bench_chunks"))
     await session.execute(text("DROP TABLE IF EXISTS bench_texts"))
@@ -216,6 +217,7 @@ async def main() -> None:
         ).scalar_one()
         chunks = PostgresChunkRetrievalRepository(session=session)
         await chunks.drop_search_indexes()
+        await session.commit()
         try:
             for index in range(args.small):
                 name = f"{BENCH_PREFIX}small-{index + 1:02d}{BENCH_SUFFIX}"
@@ -232,6 +234,7 @@ async def main() -> None:
             await session.execute(text(f"SET maintenance_work_mem = '{args.index_memory}'"))
             await session.execute(text("SET max_parallel_maintenance_workers = 0"))
             await chunks.ensure_schema()
+            await session.commit()
             print(f"rebuilt chunk search indexes in {time.perf_counter() - started:.0f}s", flush=True)
         for table in ("file", "chunk", "mention", "image"):
             await session.execute(text(f"ANALYZE {table}"))

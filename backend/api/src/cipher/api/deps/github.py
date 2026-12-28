@@ -1,5 +1,6 @@
 """GitHub issue client, wired from the ``GITHUB__*`` settings block."""
 
+from collections.abc import AsyncGenerator
 from typing import Annotated
 from urllib.parse import quote_plus
 
@@ -12,8 +13,9 @@ from cipher.api.settings import GithubConfig, settings
 class GithubIssueClient:
     """Thin async wrapper over the GitHub REST issues API."""
 
-    def __init__(self, config: GithubConfig) -> None:
+    def __init__(self, config: GithubConfig, *, client: httpx.AsyncClient) -> None:
         self._config = config
+        self._client = client
 
     @property
     def repo(self) -> str:
@@ -42,8 +44,7 @@ class GithubIssueClient:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(url, json=payload, headers=headers)
+        response = await self._client.post(url, json=payload, headers=headers)
 
         if response.status_code >= 300:
             raise HTTPException(
@@ -53,25 +54,24 @@ class GithubIssueClient:
         return response.json()
 
 
-def get_github_client() -> GithubIssueClient:
-    """Provide a GitHub issue client, or 503 if the integration is unconfigured.
-
-    For an endpoint that can't do its job at all without GitHub (creating an
-    issue). An endpoint that can report "not configured" as a normal result
-    (reading config) should use `get_optional_github_client` instead -- an
-    optional integration being off isn't a server error.
-    """
+async def github_client() -> AsyncGenerator[GithubIssueClient | None]:
+    """Lifespan dependency: one GitHub issue client, or `None` if the integration is unconfigured."""
     if settings.github is None:
+        yield None
+        return
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        yield GithubIssueClient(settings.github, client=client)
+
+
+OptionalGithubClientDep = Annotated[GithubIssueClient | None, Depends(github_client, scope="lifespan")]
+"""For an endpoint that can report "not configured" as a normal result: an integration being off isn't an error."""
+
+
+async def require_github_client(client: OptionalGithubClientDep) -> GithubIssueClient:
+    """The GitHub issue client, or 503: for an endpoint that can't do its job at all without GitHub."""
+    if client is None:
         raise HTTPException(status_code=503, detail="GitHub integration is not configured")
-    return GithubIssueClient(settings.github)
+    return client
 
 
-def get_optional_github_client() -> GithubIssueClient | None:
-    """Provide a GitHub issue client, or `None` if the integration is unconfigured."""
-    if settings.github is None:
-        return None
-    return GithubIssueClient(settings.github)
-
-
-GithubClientDep = Annotated[GithubIssueClient, Depends(get_github_client)]
-OptionalGithubClientDep = Annotated[GithubIssueClient | None, Depends(get_optional_github_client)]
+GithubClientDep = Annotated[GithubIssueClient, Depends(require_github_client)]

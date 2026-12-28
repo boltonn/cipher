@@ -47,7 +47,6 @@ class PostgresSearchRecordRepository(SearchRecordRepository):
             .returning(SearchTable)
         )
         row = (await self.session.execute(statement)).scalar_one()
-        await self.session.commit()
         return SearchRecord.model_validate(row)
 
     async def get(self, search_id: str) -> SearchRecord | None:
@@ -77,7 +76,6 @@ class PostgresSearchRecordRepository(SearchRecordRepository):
     async def save_ai(self, search_id: str, reading: dict) -> None:
         """Cache the AI reading so Back/reload never asks the model again."""
         await self.session.execute(update(SearchTable).where(SearchTable.id == search_id).values(llm_plan=reading))
-        await self.session.commit()
 
     async def history(
         self, *, user_id: str, saved: bool | None = None, page: int = 1, limit: int = 20
@@ -107,7 +105,6 @@ class PostgresSearchRecordRepository(SearchRecordRepository):
         values = {"date_saved": datetime.now(UTC), "name": name} if saved else {"date_saved": None, "name": None}
         statement = update(SearchTable).where(SearchTable.id == search_id).values(**values).returning(SearchTable)
         record = SearchRecord.model_validate((await self.session.execute(statement)).scalar_one())
-        await self.session.commit()
         return record
 
     async def prune(self, *, retention_days: int) -> int:
@@ -116,5 +113,4 @@ class PostgresSearchRecordRepository(SearchRecordRepository):
         result = await self.session.execute(
             delete(SearchTable).where(SearchTable.date_saved.is_(None), SearchTable.date_last_run < cutoff)
         )
-        await self.session.commit()
         return affected_rows(result)

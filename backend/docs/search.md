@@ -183,10 +183,10 @@ GET  /datasets/profile?datasetIds=…       merged dataset profile (dataset over
 GET  /datasets/profile/brief              AI summary + starting searches
 ```
 
-**Execution.** Lanes run concurrently, one database session each, each under
+**Execution.** Text, images and the name lanes run concurrently, one database session for each of the three (names use the request's), each lane under
 `SEARCH__LANE_BUDGET_MS` (1000 ms); a lane that misses it returns `status: "timeout"` and the page shows
 a See all link. Query embeddings are computed once per model (text and CLIP concurrently) and cached per
-`(model, query)`. Every lane is access-scoped like its type page. A page uses up to 7 connections at
+`(model, query)`. Every lane is access-scoped like its type page. A page uses up to 3 connections at
 once, so size the pool for that.
 
 ## 6. Routing

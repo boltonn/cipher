@@ -31,7 +31,7 @@ fold quotes too (`normalize_name`). To re-run old texts after a fix like this, u
 ## Run
 
 ```
-NERD_MODEL_DIR=~/nerd/deps/nerd-c28-v0   # or a HuggingFace id
+MODEL_DIR=/path/to/models   # holds nerd-canon-v3; or NERD_MODEL_DIR=<folder or HuggingFace id>
 NERD_MODEL_DEVICE=cuda                    # ~60x CPU; fp16 by default (NERD_MODEL_DTYPE)
 nerd-api                                  # POST /infer {text, threshold?}, POST /infer/batch {texts, threshold?}
 ```

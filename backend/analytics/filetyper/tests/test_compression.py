@@ -172,6 +172,20 @@ def test_pdf_encrypted_only_when_it_needs_a_password(user_password: str, expecte
     assert is_encrypted(io.BytesIO(data), "pdf") is expected  # owner-only: locked against editing, opens freely
 
 
+def test_counts_a_pdfs_pages(tmp_path: Path, typer: FileTyper) -> None:
+    pdfium = pytest.importorskip("pypdfium2")
+    document = pdfium.PdfDocument.new()
+    for _ in range(3):
+        document.new_page(200, 200)
+    path = tmp_path / "report.pdf"
+    document.save(path)
+    assert typer.get_file_info(path)["page_count"] == 3
+    path.write_bytes(path.read_bytes()[:40])
+    assert typer.get_file_info(path)["page_count"] == 0  # damaged: there is nothing to read in it
+    (tmp_path / "notes.csv").write_bytes(b"x,y\n1,2\n")
+    assert typer.get_file_info(tmp_path / "notes.csv")["page_count"] is None
+
+
 @pytest.fixture(scope="module")
 def smime(tmp_path_factory: pytest.TempPathFactory) -> dict[str, bytes]:
     if shutil.which("openssl") is None:

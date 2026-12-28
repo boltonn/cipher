@@ -9,7 +9,7 @@ from cipher.schemas._base.common import ModelTagType, PageParams, PaginatedRespo
 from cipher.schemas.content.search import FoundIn
 from cipher.schemas.interaction.tag import BLANK_TAG
 
-IMAGE_EMBEDDING_DIMENSION = 512
+IMAGE_EMBEDDING_DIMENSION = 768
 
 
 class ImageSortField(StrEnum):
@@ -134,7 +134,7 @@ class Image(ImageBase):
                 "date_taken": "2024-07-17T11:38:55Z",
                 "gps_altitude": 12.3,
                 "tags": ["portrait", "outdoor"],
-                "embedding_model": "clip-vit-base-patch16",
+                "embedding_model": "clip-vit-large-patch14",
             }
         },
     }

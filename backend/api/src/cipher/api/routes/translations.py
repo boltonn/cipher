@@ -9,24 +9,21 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pyparse.parsers.email import SUPPORTED_FILETYPES, EmailOptions, parse_email
-from pyprompt import PromptRunner, Settings
+from pyprompt import PromptRunner
+from pyprompt.api.deps import PromptRunnerDep
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.postgres import FileDatastoreDep, TranslationDatastoreDep
-from cipher.api.routes.files import get_accessible_file
+from cipher.api.deps.connections import RequestTransactionDep
+from cipher.api.deps.datastores import ExtractedTextRepositoryDep
+from cipher.api.deps.postgres import TranslationRepositoryDep
+from cipher.api.deps.services import TranslatorServiceDep
+from cipher.api.routes.files import AccessibleFileDep
 from cipher.api.settings import settings
 from cipher.api.utils import download_uri
-from cipher.datastores.postgres.repositories import PostgresExtractedTextRepository
 from cipher.orchestration.translate import (
     TranslationUnavailableError,
     assemble,
-    file_segments,
-    page_at_offset,
-    rewrite_chunk_english,
-    translate_chunks as translate_chunk_texts,
-    translated_document,
-    translated_email_html,
 )
 from cipher.schemas.content.translation import (
     DEFAULT_TARGET_LANGUAGE,
@@ -42,29 +39,21 @@ from cipher.schemas.content.translation import (
 
 router = APIRouter(tags=["translations"])
 
-_translation_runner = None
-
-
-def _runner():
-    """One prompt runner for the app's lifetime; the `translate` pack talks to pyvllm's `translate` model."""
-    global _translation_runner
-    if _translation_runner is None:
-        _translation_runner = PromptRunner(Settings())
-    return _translation_runner
-
 
 @router.post("/chunks/translate", summary="Translate search hits into English", response_model=list[ChunkTranslation])
 async def translate_chunks(
-    request: Annotated[ChunkTranslationRequest, Body(...)], access: DatasetAccessDep, datastore: FileDatastoreDep
+    runner: PromptRunnerDep,
+    request: Annotated[ChunkTranslationRequest, Body(...)],
+    access: DatasetAccessDep,
+    translator: TranslatorServiceDep,
 ) -> list[ChunkTranslation]:
     """Each chunk's paragraphs translated where they aren't English; cached text costs nothing.
 
     Chunks outside the caller's datasets are left out. 503 when the translation model isn't running.
     """
     try:
-        return await translate_chunk_texts(
-            datastore.session,
-            _runner(),
+        return await translator.chunks(
+            runner,
             request.chunk_ids,
             target_language=request.target_language,
             dataset_ids=access.scope(None),
@@ -74,21 +63,21 @@ async def translate_chunks(
 
 
 async def _file_translation(
-    *, id: str, access: DatasetAccessDep, datastore: FileDatastoreDep, translate: bool, target_language: str
+    *,
+    id: str,
+    translator: TranslatorServiceDep,
+    texts: ExtractedTextRepositoryDep,
+    runner: PromptRunner | None,
+    target_language: str,
 ) -> FileTranslation:
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    """The file's translation; without a `runner`, only what is stored."""
     try:
-        result = await file_segments(
-            datastore.session, _runner() if translate else None, id, target_language=target_language
-        )
+        segments = await translator.segments(runner, id, target_language=target_language)
     except TranslationUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if result is None:
+    if segments is None:
         raise HTTPException(status_code=422, detail="Nothing to translate yet: extract the file's text first")
-    await datastore.session.commit()
-    segments, _ = result
-
-    extracted = await PostgresExtractedTextRepository(session=datastore.session).get_by_file_id(id)
+    extracted = await texts.get_by_file_id(id)
     if extracted is None:
         raise HTTPException(status_code=422, detail="Nothing to translate yet: extract the file's text first")
     return FileTranslation(
@@ -103,29 +92,36 @@ async def _file_translation(
     "/files/{id}/translation",
     summary="A file's text with its stored translations",
     response_model=FileTranslation,
+    dependencies=[AccessibleFileDep],
 )
 async def get_file_translation(
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    translator: TranslatorServiceDep,
+    texts: ExtractedTextRepositoryDep,
     target_language: Annotated[str, Query(alias="targetLanguage")] = DEFAULT_TARGET_LANGUAGE,
 ) -> FileTranslation:
     """Reads only: segments not translated yet have no translation (`missingCount` says how many)."""
     return await _file_translation(
-        id=id, access=access, datastore=datastore, translate=False, target_language=target_language
+        id=id, translator=translator, texts=texts, runner=None, target_language=target_language
     )
 
 
-@router.post("/files/{id}/translation", summary="Translate a file's text into English", response_model=FileTranslation)
+@router.post(
+    "/files/{id}/translation",
+    summary="Translate a file's text into English",
+    response_model=FileTranslation,
+    dependencies=[AccessibleFileDep],
+)
 async def translate_file(
+    runner: PromptRunnerDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    translator: TranslatorServiceDep,
+    texts: ExtractedTextRepositoryDep,
     target_language: Annotated[str, Query(alias="targetLanguage")] = DEFAULT_TARGET_LANGUAGE,
 ) -> FileTranslation:
     """Translate the segments that aren't English and aren't cached yet, then return the whole file."""
     return await _file_translation(
-        id=id, access=access, datastore=datastore, translate=True, target_language=target_language
+        id=id, translator=translator, texts=texts, runner=runner, target_language=target_language
     )
 
 
@@ -135,9 +131,10 @@ async def translate_file(
     response_model=TranslatedEmailBody,
 )
 async def translate_email_body(
+    file: AccessibleFileDep,
+    runner: PromptRunnerDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    translator: TranslatorServiceDep,
     target_language: Annotated[str, Query(alias="targetLanguage")] = DEFAULT_TARGET_LANGUAGE,
 ) -> TranslatedEmailBody:
     """The email's HTML with every block's text translated (links, images and styles kept).
@@ -145,16 +142,13 @@ async def translate_email_body(
     `html` is None for a plain-text email (its English is `/files/{id}/translation`). 503 when the
     translation model isn't running.
     """
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None or file.filetype not in SUPPORTED_FILETYPES:
         raise HTTPException(status_code=422, detail="Not an email")
     email = parse_email(download_uri(file.uri), filetype=file.filetype, options=EmailOptions(embed_inline_images=True))
     if not email.html:
         return TranslatedEmailBody(file_id=id)
     try:
-        html = await translated_email_html(
-            datastore.session, _runner(), email.html, file_id=id, target_language=target_language
-        )
+        html = await translator.email_html(runner, email.html, file_id=id, target_language=target_language)
     except TranslationUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return TranslatedEmailBody(file_id=id, html=html)
@@ -162,9 +156,10 @@ async def translate_email_body(
 
 @router.get("/files/{id}/translation/download", summary="The file itself, translated in place")
 async def download_translated_file(
+    file: AccessibleFileDep,
+    runner: PromptRunnerDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    translator: TranslatorServiceDep,
     target_language: Annotated[str, Query(alias="targetLanguage")] = DEFAULT_TARGET_LANGUAGE,
     inline: Annotated[bool, Query(description="Show it in the browser (viewer preview) rather than download")] = False,
     page: Annotated[int | None, Query(ge=1, description="PDFs: just this page, as a one-page PDF")] = None,
@@ -177,16 +172,13 @@ async def download_translated_file(
     (`TRANSLATION_CACHE_URI`) until a correction changes its English. 422 for other formats, an image OCR
     gave no positions for, or a page past the end.
     """
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
         raise HTTPException(status_code=404, detail=f"File not found: {id}")
     try:
-        data = await translated_document(
-            datastore.session,
-            _runner(),
+        data = await translator.document(
+            runner,
             download_uri(file.uri),
-            filetype=file.filetype,
-            file_id=file.id,
+            file=file,
             target_language=target_language,
             cache_uri=settings.translation_cache_uri,
             pages=[page] if page else None,
@@ -212,22 +204,21 @@ async def download_translated_file(
     response_model=FilePage,
 )
 async def translated_file_page(
+    file: AccessibleFileDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    translator: TranslatorServiceDep,
     offset: Annotated[int, Query(ge=0, description="Start of the passage in the file's extracted text")] = 0,
 ) -> FilePage:
     """Where a PDF's English view opens for a search hit: the page holding the text at `offset`.
 
     422 for non-PDFs and PDFs that can't be opened page by page (the viewer then builds the whole file).
     """
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
         raise HTTPException(status_code=404, detail=f"File not found: {id}")
     if file.filetype != "pdf":
         raise HTTPException(status_code=422, detail="Only PDFs are viewed a page at a time")
     try:
-        return await page_at_offset(datastore.session, download_uri(file.uri), file_id=file.id, offset=offset)
+        return await translator.page_at_offset(download_uri(file.uri), file_id=file.id, offset=offset)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -240,7 +231,7 @@ async def translated_file_page(
 async def translations_to_review(
     id: str,
     access: DatasetAccessDep,
-    translations: TranslationDatastoreDep,
+    translations: TranslationRepositoryDep,
     page: Annotated[int, Query(ge=1)] = 1,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> TranslationReviewPage:
@@ -252,11 +243,14 @@ async def translations_to_review(
 
 @router.put("/translations/{id}", summary="Correct a translation", response_model=Translation)
 async def correct_translation(
+    runner: PromptRunnerDep,
     id: str,
     correction: Annotated[TranslationCorrection, Body(...)],
     user: CurrentUserDep,
     access: DatasetAccessDep,
-    translations: TranslationDatastoreDep,
+    translations: TranslationRepositoryDep,
+    translator: TranslatorServiceDep,
+    transaction: RequestTransactionDep,
 ) -> Translation:
     """An analyst's fix, applied everywhere the same source text appears; the model's text is kept as `textMachine`.
 
@@ -273,9 +267,9 @@ async def correct_translation(
     corrected = await translations.correct(id, text_translated=correction.text_translated, corrected_by=user.id)
     if corrected is None:
         raise HTTPException(status_code=404, detail="Translation not found")
-    await translations.session.commit()
+    await transaction.commit()  # the correction is kept even if rewriting the chunks fails
     # The chunks' searchable English copy. Other passages in them are cached, so no model call; one never
     # translated (model down) leaves its chunk to be rewritten when it is.
     with suppress(TranslationUnavailableError):
-        await rewrite_chunk_english(translations.session, _runner(), id)
+        await translator.rewrite_chunks(runner, id)
     return corrected

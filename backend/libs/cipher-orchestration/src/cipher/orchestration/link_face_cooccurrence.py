@@ -41,6 +41,7 @@ async def link_face_cooccurrence_workflow(session: "AsyncSession", min_verified_
     counts = await PostgresGraphRepository(session=session).rebuild_face_cooccurrence(
         min_verified_photos=min_verified_photos
     )
+    await session.commit()
     logger.success(f"Face co-occurrence linking complete: {counts}")
     return counts
 

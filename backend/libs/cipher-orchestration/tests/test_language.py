@@ -5,7 +5,8 @@ from cipher.orchestration.settings import settings
 from cipher.schemas.content.translation import LanguageDetector
 
 needs_model = pytest.mark.skipif(
-    not settings.language_model_path.expanduser().is_file(), reason="no fastText language model"
+    settings.language_model_path is None or not settings.language_model_path.expanduser().is_file(),
+    reason="no fastText language model",
 )
 
 FRENCH_NOTICE = (

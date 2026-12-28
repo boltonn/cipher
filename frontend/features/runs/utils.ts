@@ -65,13 +65,19 @@ export function versionNote(step: PlanRun, plan: RunPlan): string | null {
   return `Ran on ${step.ranOn.branch ?? "?"} @ ${shortSha(step.ranOn.sha)}; approved on ${approved?.branch ?? "?"} @ ${shortSha(approved?.sha)}`;
 }
 
-/** Staging's own progress: `{found, staged, alreadyStaged, isListingDone}`. */
+/** Staging's own progress; `total` is null for a bucket, and until a folder's files are counted. */
 export function stagingProgress(step: PlanRun) {
   const progress = (step.progress ?? {}) as Record<string, unknown>;
   return {
     found: Number(progress.found ?? 0),
     staged: Number(progress.staged ?? 0),
     alreadyStaged: Number(progress.alreadyStaged ?? 0),
+    /** Left out as they couldn't be read, with the first few by name. */
+    unreadable: Number(progress.unreadable ?? 0),
+    unreadablePaths: (progress.unreadablePaths ?? []) as string[],
+    total: progress.total == null ? null : Number(progress.total),
+    /** Spent on the `staged` ones. */
+    seconds: Number(progress.seconds ?? 0),
     isListingDone: Boolean(progress.isListingDone),
   };
 }

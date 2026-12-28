@@ -26,7 +26,7 @@ from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.scope import current_scope
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.image import IMAGE_EMBEDDING_DIMENSION, ImageTable
-from cipher.datastores.postgres.utils import affected_rows, engine_of
+from cipher.datastores.postgres.utils import affected_rows, any_of, engine_of
 from cipher.datastores.postgres.vectors import nearest
 from cipher.datastores.vector_search import IMAGE_OVERSAMPLE, WINDOW
 from cipher.schemas._base.common import ModelTagType, SortOrder, UriResponse
@@ -155,7 +155,7 @@ async def datasets_by_sha256(session: AsyncSession, sha256s: list[str]) -> dict[
         return {}
     rows = await session.execute(
         select(FileTable.sha256, func.array_agg(distinct(FileTable.dataset_id)))
-        .where(FileTable.sha256.in_(sha256s))
+        .where(any_of(FileTable.sha256, sha256s))
         .group_by(FileTable.sha256)
     )
     return {sha256: sorted(ids) for sha256, ids in rows.tuples().all()}
@@ -232,7 +232,6 @@ class PostgresImageRepository(ImageRepository):
         if (scope := current_scope()) is not None:
             where.append(ImageTable.dataset_ids.contained_by(sorted(scope.writable)))
         result = await self.session.execute(delete(ImageTable).where(*where))
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def add_image(self, image: ImageCreate, file_id: str) -> Image:
@@ -250,7 +249,6 @@ class PostgresImageRepository(ImageRepository):
         )
         result = await self.session.execute(stmt)
         image_table = result.scalar_one_or_none()
-        await self.session.commit()
 
         if image_table is not None:
             return Image.model_validate({**image_table.__dict__, "file_id": file_id})
@@ -286,7 +284,7 @@ class PostgresImageRepository(ImageRepository):
 
         for field, value in data.model_dump(exclude_unset=True, exclude={"tags"}).items():
             setattr(image_table, field, value)
-        await self.session.commit()
+        await self.session.flush()
         if data.tags is not None:
             await PostgresTagRepository(self.session).set_tags(
                 target_type=TagTargetType.CONTENT,
@@ -323,9 +321,7 @@ class PostgresImageRepository(ImageRepository):
                 tag=tag,
                 label=label,
                 source=TagSource.user(user_id),
-                commit=False,
             )
-        await self.session.commit()
         return ImageTagResult(updated=len({*positive, *negative, *cleared}))
 
     async def set_tag_scores(self, *, tag: str, scores: dict[str, float], model: str) -> None:
@@ -396,7 +392,6 @@ class PostgresImageRepository(ImageRepository):
         )
 
         result = await self.session.execute(upsert_stmt)
-        await self.session.commit()
 
         image_table = result.scalar_one()
         return Image.model_validate({**image_table.__dict__, "file_id": file_id})
@@ -413,7 +408,6 @@ class PostgresImageRepository(ImageRepository):
         upsert_stmt = stmt.on_conflict_do_update(index_elements=["id"], set_=_upsert_set(stmt.excluded))
 
         await self.session.execute(upsert_stmt)
-        await self.session.commit()
 
         del rows
 
@@ -435,7 +429,7 @@ class PostgresImageRepository(ImageRepository):
             return {}
         result = await self.session.execute(
             select(ImageTable.id, ImageTable.embedding).where(
-                ImageTable.id.in_(image_ids), ImageTable.embedding.is_not(None)
+                any_of(ImageTable.id, image_ids), ImageTable.embedding.is_not(None)
             )
         )
         return {image_id: np.asarray(embedding).tolist() for image_id, embedding in result.all()}

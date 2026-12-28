@@ -239,7 +239,7 @@ async def _extract_calendar_file(
     event_repo: PostgresEventRepository,
     location_repo: PostgresLocationRepository,
 ) -> int:
-    """Parse one `.ics` file into event rows (+ unresolved participant/place links). Returns events written."""
+    """Parse one `.ics` file into event rows (+ unresolved participant/place links); caller commits."""
     from pyparse.parsers.calendar.ics import parse_events
 
     file_id = file_resource["id"]
@@ -373,6 +373,7 @@ async def extract_events_workflow(
                     event_count += await _extract_calendar_file(
                         file_resource=item.resource, event_repo=event_repo, location_repo=location_repo
                     )
+                    await session.commit()
                     completed.append(item.enrichment.id)
                 except Exception as e:
                     logger.error(f"Calendar extraction failed for file {item.resource['id']}: {e}")
@@ -533,7 +534,7 @@ async def persist_llm_events(
     Skips an event whose dedup keys are already in `seen` (mutated in place).
     `author` (the email's From) stands in for "Sender" / "me", `recipient` (its one To) for "you";
     other stand-in names are dropped.
-    Returns events written. Shared by `extract_text_events_workflow` and the
+    Returns events written; caller commits. Shared by `extract_text_events_workflow` and the
     combined `extract_llm_workflow`.
     """
     written = 0
@@ -574,6 +575,7 @@ async def suggest_file_events(
     if extracted is None or not (extracted.content or "").strip():
         return []
     author, recipient = _author(extracted), _recipient(extracted)
+    await session.commit()  # hold no transaction while the model works
     result = await runner.extract_events(
         extracted.content,
         reference_date=_reference_date(extracted),
@@ -752,6 +754,7 @@ async def gate_text_events_workflow(
                 scores={file_id: score for (_, file_id, _, _), score in zip(rows, scores, strict=True)},
                 model=model,
             )
+            await session.commit()
             rejected = {
                 enrichment_id: reason
                 for (enrichment_id, file_id, _, metadata), score in zip(rows, scores, strict=True)
@@ -779,6 +782,7 @@ async def tag_event_files(
     file_repo = PostgresFileRepository(session=session)
     for file_ids, label in ((with_events, ModelTagType.POSITIVE), (without_events, ModelTagType.NEGATIVE)):
         await file_repo.tag_files(file_ids=file_ids, tag=tag, label=label, source=TagSource.model(model))
+        await session.commit()
 
 
 async def get_event_gate_report(
@@ -1037,6 +1041,7 @@ async def extract_text_events_workflow(
                             dataset_id=item.resource["dataset_id"],
                             file_id=file_id,
                         )
+                        await session.commit()
                         (with_events if result.events else without_events).append(file_id)
                         completed.append(item.enrichment.id)
                     except Exception as e:

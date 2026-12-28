@@ -64,6 +64,8 @@ class ExtractedTextTable(Base):
     content_corrected_by: Mapped[str | None] = mapped_column(
         String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )
+    # Holds a machine-readable zone or reads like an identity document; null until checked.
+    is_identity_document_candidate: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # `[start, end)` stretches of `content` a person wrote; re-run extractors only add mentions there.
     corrected_ranges: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     # OCR'd pages' text blocks with their boxes (`PageBlock`s); an analyst can fix a block's text or box.

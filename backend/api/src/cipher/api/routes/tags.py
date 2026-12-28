@@ -8,11 +8,7 @@ from fastapi import APIRouter, Query
 
 from cipher.api.deps.access import DatasetAccessDep, require_content_access
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import (
-    FileRepositoryDep,
-    TagRepositoryDep,
-)
-from cipher.api.deps.postgres import FileDatastoreDep, TagDatastoreDep
+from cipher.api.deps.datastores import FileRepositoryDep, TagRepositoryDep
 from cipher.schemas.interaction.tag import (
     TagDefinition,
     TagDefinitionCreate,
@@ -73,7 +69,7 @@ async def list_tag_names(
     response_model_by_alias=True,
 )
 async def list_tag_definitions(
-    target_type: Annotated[TagTargetType, Query(alias="targetType")], datastore: TagDatastoreDep
+    target_type: Annotated[TagTargetType, Query(alias="targetType")], datastore: TagRepositoryDep
 ) -> list[TagDefinition]:
     """Built-in tags, tags analysts described, then other names in use; most used first."""
     return await datastore.definitions(target_type=target_type)
@@ -87,7 +83,7 @@ async def list_tag_definitions(
     status_code=201,
 )
 async def create_tag_definition(
-    body: TagDefinitionCreate, user: CurrentUserDep, datastore: TagDatastoreDep
+    body: TagDefinitionCreate, user: CurrentUserDep, datastore: TagRepositoryDep
 ) -> TagDefinition:
     """409 when a tag of that name (ignoring case) already exists for the target kind."""
     return await datastore.define(body, user_id=user.id)
@@ -100,7 +96,7 @@ async def create_tag_definition(
     response_model_by_alias=True,
 )
 async def similar_tag_definitions(
-    body: TagSimilarRequest, model: TextEmbeddingModelDep, datastore: TagDatastoreDep
+    body: TagSimilarRequest, model: TextEmbeddingModelDep, datastore: TagRepositoryDep
 ) -> list[TagSimilar]:
     """Compares name + description with every described tag of the kind (vectors cached per text); best first."""
     described = [d for d in await datastore.definitions(target_type=body.target_type) if d.description]
@@ -120,8 +116,13 @@ async def similar_tag_definitions(
     return sorted((s for s in scored if s.score >= SIMILAR_TAG_SCORE), key=lambda s: -s.score)[:5]
 
 
-@router.patch("/definitions", summary="Change how a described tag is shown (its icon)", status_code=204)
-async def update_tag_definition(body: TagDefinitionUpdate, _user: CurrentUserDep, datastore: TagDatastoreDep) -> None:
+@router.patch(
+    "/definitions",
+    summary="Change how a described tag is shown (its icon)",
+    status_code=204,
+    dependencies=[CurrentUserDep],
+)
+async def update_tag_definition(body: TagDefinitionUpdate, datastore: TagRepositoryDep) -> None:
     """404 for built-in tags (their icons live in code) and names nobody described."""
     await datastore.update_definition(body)
 
@@ -137,7 +138,7 @@ async def list_tag_steps(
     target_id: Annotated[str, Query(alias="targetId")],
     access: DatasetAccessDep,
     file_datastore: FileRepositoryDep,
-    datastore: TagDatastoreDep,
+    datastore: TagRepositoryDep,
 ) -> list[TagStepStatus]:
     """E.g. `identity_document`: copies waiting for identity document reading and copies already read."""
     if target_type == TagTargetType.CONTENT:
@@ -164,7 +165,7 @@ async def tag_stats(access: DatasetAccessDep, datastore: TagRepositoryDep) -> li
 async def list_label_authors(
     body: TagLabelAuthorsRequest,
     access: DatasetAccessDep,
-    file_datastore: FileDatastoreDep,
+    file_datastore: FileRepositoryDep,
     datastore: TagRepositoryDep,
 ) -> list[str]:
     """Display names of other users whose labels clearing `tag` would remove -- for a confirmation prompt."""

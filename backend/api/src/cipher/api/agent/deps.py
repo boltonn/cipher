@@ -2,14 +2,28 @@
 
 import asyncio
 from dataclasses import dataclass, field
+from typing import Annotated, Any
 
 from clir.api.deps import AsyncTextEmbeddingModel
 from face.api.deps import AsyncInsightFaceModel
+from fastapi import Depends
 from setfitcv.api.deps import AsyncImageEmbeddingModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.api.deps.access import DatasetAccess
+from cipher.api.deps.connections import (
+    Datastores,
+    DatastoresDep,
+    StreamSessionDep,
+    chunk_retrieval_repository,
+    graph_repository,
+)
+from cipher.api.deps.datastores import build_repository
 from cipher.api.deps.postgres import end_transactions
+from cipher.datastores.base.dataset import DatasetRepository
+from cipher.datastores.base.dataset_profile import DatasetProfileRepository
 from cipher.datastores.base.entity import EntityRepository
+from cipher.datastores.base.entity_match import EntityMatchRepository
 from cipher.datastores.base.event import EventRepository
 from cipher.datastores.base.extracted_text import ExtractedTextRepository
 from cipher.datastores.base.face import FaceRepository
@@ -18,9 +32,6 @@ from cipher.datastores.base.graph import GraphRepository
 from cipher.datastores.base.image import ImageRepository
 from cipher.datastores.base.mention import MentionRepository
 from cipher.datastores.base.retrieval import ChunkRetrievalRepository
-from cipher.datastores.postgres.repositories.dataset import PostgresDatasetRepository
-from cipher.datastores.postgres.repositories.dataset_profile import PostgresDatasetProfileRepository
-from cipher.datastores.postgres.repositories.entity_match import PostgresEntityMatchRepository
 from cipher.schemas.graph.event import EventSearchParameters
 from cipher.schemas.ingestion.file import FiletypeCoverage
 from cipher.schemas.interaction.chat import ChatAutonomy, RelevanceJudgments
@@ -44,6 +55,54 @@ class Attachment:
 
 
 @dataclass
+class ChatRepositories:
+    """What the agent's tools read, on a session that lives as long as the answer streams."""
+
+    chunks: ChunkRetrievalRepository
+    datasets: DatasetRepository
+    dataset_profiles: DatasetProfileRepository
+    files: FileRepository
+    images: ImageRepository
+    events: EventRepository
+    entities: EntityRepository
+    entity_matches: EntityMatchRepository
+    mentions: MentionRepository
+    graph: GraphRepository
+    extracted_text: ExtractedTextRepository
+    faces: FaceRepository
+
+
+def chat_repositories(session: AsyncSession, *, stores: Datastores) -> ChatRepositories:
+    """Every repository a chat reads, each on its configured backend."""
+
+    def on(repository: str) -> Any:
+        return build_repository(repository, session=session, stores=stores)
+
+    return ChatRepositories(
+        chunks=chunk_retrieval_repository(session, stores=stores),
+        datasets=on("dataset"),
+        dataset_profiles=on("dataset_profile"),
+        files=on("file"),
+        images=on("image"),
+        events=on("event"),
+        entities=on("entity"),
+        entity_matches=on("entity_match"),
+        mentions=on("mention"),
+        graph=graph_repository(session, stores=stores),
+        extracted_text=on("extracted_text"),
+        faces=on("face"),
+    )
+
+
+async def get_chat_repositories(session: StreamSessionDep, stores: DatastoresDep) -> ChatRepositories:
+    """The request's own session closes before the first byte is sent, so a chat reads through its own."""
+    return chat_repositories(session, stores=stores)
+
+
+ChatRepositoriesDep = Annotated[ChatRepositories, Depends(get_chat_repositories)]
+
+
+@dataclass
 class ChatDeps:
     """Everything the agent's tools need to answer a turn.
 
@@ -58,13 +117,13 @@ class ChatDeps:
     chunks: ChunkRetrievalRepository
     embedding_model: AsyncTextEmbeddingModel
     image_model: AsyncImageEmbeddingModel
-    datasets: PostgresDatasetRepository
-    dataset_profiles: PostgresDatasetProfileRepository
+    datasets: DatasetRepository
+    dataset_profiles: DatasetProfileRepository
     files: FileRepository
     images: ImageRepository
     events: EventRepository
     entities: EntityRepository
-    entity_matches: PostgresEntityMatchRepository
+    entity_matches: EntityMatchRepository
     mentions: MentionRepository
     graph: GraphRepository
     extracted_text: ExtractedTextRepository

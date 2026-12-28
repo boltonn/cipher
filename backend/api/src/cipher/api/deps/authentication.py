@@ -27,8 +27,10 @@ async def _dev_admin(stores: Datastores) -> User:
         datastore = PostgresUserRepository(session=session)
         user = await datastore.get_or_create(user=DEV_ADMIN)
         if user.is_admin:
+            await session.commit()
             return user
         admin = await datastore.update(user_id=user.id, data=UserUpdate(is_admin=True))
+        await session.commit()
     if admin is None:
         raise EntityNotFoundError(entity_name="User", identifier=user.id)
     return admin

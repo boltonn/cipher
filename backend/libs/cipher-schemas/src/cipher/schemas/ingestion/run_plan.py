@@ -8,31 +8,38 @@ A plan is a set of `enrichment_run` rows sharing a `plan_id`. Each row is one st
 services it calls (the LLM), and the steps of the same plan it waits for.
 """
 
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field, model_validator
+from pydantic import Field, SerializationInfo, field_serializer, model_validator
 
-from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum
-from cipher.schemas.content.extraction import OcrEngine
+from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum, camelize_keys
 from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN
 from cipher.schemas.ingestion.dataset_request import (
     ANALYTIC_COMMANDS,
     ANALYTIC_PARAM_MODELS,
     AnalyticRequest,
+    EmblemDetectionParams,
     EntityExtractionParams,
     EventExtractionParams,
+    FiletypeParams,
     OcrParams,
     TableExtractionParams,
+    TextStepParams,
     _AnalyticParams,
 )
 from cipher.schemas.ingestion.enrichment import (
+    DEFAULT_FILETYPE_GROUPS,
     ENRICHMENT_DEPENDENCIES,
     ENRICHMENT_RUNS_AFTER,
+    FILE_PRODUCERS,
+    READABLE_FILES,
     RESOLUTION_RUN,
     EnrichmentType,
+    FiletypeSelection,
 )
-from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER
+from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER, files_to_read
 
 STAGING_RUN = "staging"
 FACE_COOCCURRENCE_RUN = "face_cooccurrence"
@@ -131,7 +138,6 @@ _GPU_STEPS: frozenset[str] = frozenset(
         EnrichmentType.IMAGE_EMBEDDING.value,
         EnrichmentType.FACE_DETECTION.value,
         EnrichmentType.PLATE_DETECTION.value,
-        EnrichmentType.OCR.value,  # jina: starts and stops pyvllm's `ocr` model on the GPU it is given
     }
 )
 
@@ -176,11 +182,11 @@ def step_requirements(step_type: str, parameters: dict[str, Any]) -> StepRequire
         case EnrichmentType.ENTITY_EXTRACTION.value if isinstance(params, EntityExtractionParams):
             uses_llm = params.extractor == "llm"
             is_gpu = not uses_llm
+        case EnrichmentType.EMBLEM_DETECTION.value if isinstance(params, EmblemDetectionParams):
+            uses_llm = params.read
         case EnrichmentType.EVENT_EXTRACTION.value if isinstance(params, EventExtractionParams):
             uses_llm = params.llm
             is_gpu = params.llm and params.gate
-        case EnrichmentType.OCR.value if isinstance(params, OcrParams):
-            is_gpu = params.engine == OcrEngine.JINA
         case EnrichmentType.TABLE_EXTRACTION.value if isinstance(params, TableExtractionParams):
             detectors = {name.strip() for name in params.detectors.split(",")}
             uses_llm = "llm" in detectors
@@ -215,6 +221,8 @@ def step_command(step_type: str, parameters: dict[str, Any], *, dataset_id: str)
             continue
         option = LIST_OPTIONS.get(name, name)
         flag = "--" + option.replace("_", "-")
+        if name == "filetype_groups" and not value:  # only single filetypes
+            flag, value = "--exclude-filetype-group", defaults[name]
         if isinstance(value, bool):
             args.append(flag if value else flag.replace("--", "--no-", 1))
         elif isinstance(value, list):
@@ -224,19 +232,101 @@ def step_command(step_type: str, parameters: dict[str, Any], *, dataset_id: str)
     return args
 
 
-def step_dependencies(step_type: str, planned: set[str]) -> list[str]:
-    """Steps of the same plan this one waits for: planned prerequisites and run-after steps, staging first of all."""
+def _gains_ocr_text(step: EnrichmentType, parameters: dict[str, Any]) -> bool:
+    """Whether a step reads PDFs or images, the only files OCR adds text to, as it is set."""
+    if step is EnrichmentType.IDENTITY_DOCUMENT:
+        return True
+    options = step_params(step, parameters)
+    if isinstance(options, TextStepParams):
+        files = options.selection()
+        # A single filetype may be an image: which group it belongs to isn't known here.
+        return files.reads("pdf", group="document") or "image" in files.filetype_groups or bool(files.filetypes)
+    return isinstance(options, EventExtractionParams) and options.llm and options.docs
+
+
+def step_dependencies(step_type: str, planned: set[str], parameters: dict[str, Any] | None = None) -> list[str]:
+    """Steps of the same plan this one waits for: planned prerequisites and run-after steps, staging first of all.
+
+    Args:
+        step_type: The step.
+        planned: Every step type of the plan.
+        parameters: The step's options (its defaults when omitted). Its filetype groups decide whether it waits for OCR.
+    """
     if step_type == STAGING_RUN:
         return []
     waits = {STAGING_RUN} & planned
     if step_type in FOLLOW_UP_STEPS:
         return sorted((planned - {step_type} - set(FOLLOW_UP_STEPS)) | waits)
     step = EnrichmentType(step_type)
-    before = ENRICHMENT_DEPENDENCIES.get(step, ()) + ENRICHMENT_RUNS_AFTER.get(step, ())
+    runs_after = ENRICHMENT_RUNS_AFTER.get(step, ())
+    if EnrichmentType.OCR in runs_after and not _gains_ocr_text(step, parameters or {}):
+        runs_after = tuple(other for other in runs_after if other is not EnrichmentType.OCR)
+    before = ENRICHMENT_DEPENDENCIES.get(step, ()) + runs_after
     waits |= {dep.value for dep in before} & planned
     if EnrichmentType.ARCHIVE_EXTRACTION.value in planned and step_type != EnrichmentType.ARCHIVE_EXTRACTION.value:
         waits.add(EnrichmentType.ARCHIVE_EXTRACTION.value)
     return sorted(waits)
+
+
+def _reads_output_of(step: EnrichmentType, parameters: dict[str, Any]) -> tuple[EnrichmentType, ...]:
+    """The analytics whose output a step reads file by file: files they leave out hold nothing for it."""
+    if step in FILE_PRODUCERS:
+        return ()
+    options = step_params(step, parameters)
+    if isinstance(options, OcrParams) and not options.all_images:
+        return (EnrichmentType.TEXT_EXTRACTION, EnrichmentType.IMAGE_EMBEDDING)  # its images are picked by embedding
+    return ENRICHMENT_DEPENDENCIES.get(step, ())
+
+
+class StepFiles(BaseModel):
+    """The files a step reads once the plan's filter and the steps it builds on are taken into account."""
+
+    selection: FiletypeSelection | None = Field(description="None when nothing is left for it to read")
+    left_out_by: list[EnrichmentType] = Field(
+        default_factory=list, description="Steps it builds on that don't read some of the files it is set to"
+    )
+
+
+def step_files(
+    params_by_type: Mapping[EnrichmentType, dict[str, Any]],
+    *,
+    group_of: Mapping[str, str],
+    plan_selection: FiletypeSelection | None = None,
+    read_before: Mapping[EnrichmentType, FiletypeSelection] | None = None,
+    others: Iterable[EnrichmentType] = (),
+) -> dict[EnrichmentType, StepFiles]:
+    """The files each step reads: the ones it is set to, less those the plan and the steps it builds on leave out.
+
+    Args:
+        params_by_type: The options of each planned step.
+        group_of: Each known filetype's group.
+        plan_selection: The files the whole plan is limited to.
+        read_before: The files earlier runs on the dataset were set to read, per step.
+        others: Steps to work out as well, with their default options.
+    """
+    read_before = read_before or {}
+    found: dict[EnrichmentType, StepFiles] = {}
+    for step in sorted({*params_by_type, *others}, key=plan_order):
+        params = params_by_type.get(step, {})
+        selection: FiletypeSelection | None = files_to_read(step, params)
+        left_out_by = []
+        if plan_selection and step is not EnrichmentType.ARCHIVE_EXTRACTION:
+            selection = selection.narrowed_by(plan_selection, group_of=group_of)
+        for source in _reads_output_of(step, params):
+            earlier = read_before.get(source)
+            is_running = source in found and (source in params_by_type or earlier is None)
+            if selection is None or not (is_running or earlier):
+                continue
+            before = found[source].selection if is_running else None
+            if before and earlier:
+                before = before.joined_with(earlier, group_of=group_of)
+            offered = DEFAULT_FILETYPE_GROUPS.get(source) or READABLE_FILES[source].filetype_groups
+            left = selection.narrowed_by(before or earlier, group_of=group_of, offered=offered)
+            if left != selection:
+                left_out_by.append(source)
+            selection = left
+        found[step] = StepFiles(selection=selection, left_out_by=left_out_by)
+    return found
 
 
 class PlanStep(BaseModel):
@@ -256,11 +346,56 @@ class PlanStep(BaseModel):
         return self
 
 
+def with_files(step_type: str, parameters: dict[str, Any], selection: FiletypeSelection) -> dict[str, Any]:
+    """A step's options set to read just these files; unchanged for a step without file options."""
+    options = step_params(step_type, parameters)
+    if isinstance(options, TextStepParams):
+        return parameters | selection.model_dump(by_alias=True)
+    if not isinstance(options, FiletypeParams):
+        return parameters
+    readable = READABLE_FILES[EnrichmentType(step_type)]
+    only = selection.filetypes
+    skipped = [*selection.exclude_filetypes, *(t for t in readable.filetypes if t not in only)]
+    is_shorter_to_skip = len(skipped) <= len(only) or bool(readable.filetype_groups)
+    if selection.filetype_groups == readable.filetype_groups and is_shorter_to_skip:
+        return parameters | {"filetypes": [], "excludeFiletypes": skipped}
+    return parameters | {"filetypes": only, "excludeFiletypes": []}
+
+
+class EstimateStep(PlanStep):
+    """A step to estimate."""
+
+    assumed_share: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="The share of its files the user expects it to read, used until they can be counted",
+    )
+
+
+class EstimateRequest(BaseModel):
+    """What to estimate a dataset's analytics with, where it differs from their defaults."""
+
+    steps: list[EstimateStep] = Field(
+        default_factory=list, description="The analytics with options of their own, or planned to run again"
+    )
+    filetype_selection: FiletypeSelection | None = Field(
+        default=None, description="Limit every analytic to these files"
+    )
+    is_ocr_planned: bool = Field(
+        default=True, description="Allow time for reading the text OCR adds to scans and images"
+    )
+
+
 class RunPlanCreate(BaseModel):
     """Steps an admin queues on a dataset."""
 
     dataset_id: str = Field(min_length=1)
     note: str | None = Field(default=None, max_length=5000)
+    filetype_selection: FiletypeSelection | None = Field(
+        default=None,
+        description="Limit every step to these files, on top of its own options; kept to offer for the next plan",
+    )
     steps: list[PlanStep] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -313,9 +448,16 @@ class PlanRun(BaseModel):
     date_heartbeat: datetime | None = Field(default=None, description="Last time its worker reported in")
     date_started: datetime | None = Field(default=None, description="When it started")
     date_completed: datetime | None = Field(default=None, description="When it finished")
-    duration_seconds: float | None = Field(default=None, description="Wall time it took")
+    duration_seconds: float | None = Field(default=None, description="Time its files took, once it was up to speed")
+    startup_seconds: float | None = Field(
+        default=None, description="Loading its models and getting up to speed, on top of `duration_seconds`"
+    )
     ran_on: CodeVersion | None = Field(default=None)
     is_version_mismatch: bool = Field(default=False, description="Ran on a different commit than approved")
+
+    @field_serializer("progress")
+    def _camel_progress(self, progress: dict | None, info: SerializationInfo) -> dict | None:
+        return camelize_keys(progress) if progress is not None and info.by_alias else progress
 
 
 class RunPlan(BaseModel):
@@ -325,6 +467,9 @@ class RunPlan(BaseModel):
     dataset_id: str = Field(description="Dataset this belongs to")
     status: RunStatus = Field(description="Derived from the steps")
     note: str | None = Field(default=None)
+    filetype_selection: FiletypeSelection | None = Field(
+        default=None, description="The files every step was limited to"
+    )
     queued_by_name: str | None = Field(default=None)
     approved_on: CodeVersion | None = Field(default=None, description="The commit it was queued on")
     date_created: datetime = Field(description="When the record was created")
@@ -349,3 +494,22 @@ def plan_status(statuses: list[RunStatus]) -> RunStatus:
 def plan_order(step_type: str) -> int:
     """Position of a step type in pipeline order."""
     return STEP_ORDER.index(step_type) if step_type in STEP_ORDER else len(STEP_ORDER)
+
+
+def plan_step_rows(steps: list[PlanStep]) -> list[dict]:
+    """Steps in pipeline order with their pool, services and the planned steps each waits for."""
+    planned = {step.step_type for step in steps}
+    rows = []
+    for position, step in enumerate(sorted(steps, key=lambda step: plan_order(step.step_type))):
+        requirements = step_requirements(step.step_type, step.parameters)
+        rows.append(
+            {
+                "step_type": step.step_type,
+                "parameters": step.parameters,
+                "pool": requirements.pool.value,
+                "services": [service.value for service in requirements.services],
+                "depends_on": step_dependencies(step.step_type, planned, step.parameters),
+                "position": position,
+            }
+        )
+    return rows

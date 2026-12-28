@@ -13,6 +13,7 @@ import json
 import time
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import count
 from typing import Any, Protocol, cast
 
@@ -154,15 +155,20 @@ class PromptRunner:
     def __init__(self, settings: Settings):
         self._settings = settings
         llm = settings.llm
-        client_kwargs = llm.openai_client_kwargs()
-        self._client = AsyncOpenAI(
-            timeout=settings.request_timeout, max_retries=settings.client_retries, **client_kwargs
-        )
         self._model = llm.model
         self._pack_clients: dict[str, tuple[AsyncOpenAI, str]] = {}
         logger.info(
             f"✅ pyprompt runner ready (provider={llm.provider}, model={self._model}, "
-            f"base_url={client_kwargs.get('base_url', 'default')})."
+            f"base_url={llm.openai_client_kwargs().get('base_url', 'default')})."
+        )
+
+    @cached_property
+    def _client(self) -> AsyncOpenAI:
+        """The default `llm`'s client, built on first use: a service can start without an LLM key."""
+        return AsyncOpenAI(
+            timeout=self._settings.request_timeout,
+            max_retries=self._settings.client_retries,
+            **self._settings.llm.openai_client_kwargs(),
         )
 
     # ---- registered tasks ------------------------------------------------- #
@@ -493,8 +499,9 @@ class PromptRunner:
         return TranslatedText(text=source.restore(output), model=model, issues=issues)
 
     async def aclose(self) -> None:
-        """Close the HTTP clients -- needed when each call runs in its own short-lived event loop."""
-        await self._client.close()
+        """Close the HTTP clients: at a service's shutdown, or when each call runs in its own event loop."""
+        if "_client" in self.__dict__:
+            await self._client.close()
         for client, _ in self._pack_clients.values():
             await client.close()
 

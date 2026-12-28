@@ -21,10 +21,12 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas.graph.entity_relationship import (
     PaginatedRelationshipCandidatesResponse,
     RelationshipCandidate,
     RelationshipCandidateSearchParameters,
+    RelationshipReview,
 )
 from elasticsearch import AsyncElasticsearch
 
@@ -95,3 +97,8 @@ class ElasticsearchRelationshipCandidateRepository(RelationshipCandidateReposito
                 for c in candidates
             ],
         )
+
+    @override
+    @planned
+    async def resolve(self, candidate_id: str, review: RelationshipReview) -> RelationshipCandidate | None:
+        raise NotImplementedError

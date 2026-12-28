@@ -11,9 +11,12 @@ from sqlalchemy import ColumnElement, Text, cast, func, select, text, true, upda
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.base.identity_document import IdentityDocumentRepository, Portrait
 from cipher.datastores.postgres.tables.entity import EntityTable
+from cipher.datastores.postgres.tables.face import FaceTable
 from cipher.datastores.postgres.tables.file import FileTable
 from cipher.datastores.postgres.tables.identity_document import IdentityDocumentTable
+from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.datastores.postgres.utils import required
 from cipher.schemas.identity.face import DEFAULT_FACE_SIMILARITY
 from cipher.schemas.identity.identity_document import (
@@ -41,7 +44,7 @@ def _record(row: IdentityDocumentTable) -> IdentityDocument:
     return IdentityDocument.model_validate(row, from_attributes=True)
 
 
-class PostgresIdentityDocumentRepository:
+class PostgresIdentityDocumentRepository(IdentityDocumentRepository):
     def __init__(self, session: AsyncSession):
         self.session = session
 
@@ -232,6 +235,19 @@ class PostgresIdentityDocumentRepository:
             file_path=file.path if file else None,
             person_name=person.display_name if person else None,
         )
+
+    async def portrait(self, document: IdentityDocument) -> Portrait | None:
+        """Where the portrait's eyes, nose and mouth are on an image document; None for a PDF page or no portrait."""
+        if document.face_id is None:
+            return None
+        row = (
+            await self.session.execute(
+                select(FaceTable.landmarks, ImageTable.width, ImageTable.height)
+                .join(ImageTable, ImageTable.id == FaceTable.image_id)
+                .where(FaceTable.id == document.face_id, FaceTable.image_id == document.sha256)
+            )
+        ).first()
+        return Portrait(landmarks=row.landmarks or [], width=row.width, height=row.height) if row else None
 
     async def correct(self, document_id: str, correction: IdentityDocumentCorrection, *, user_id: str) -> None:
         """Apply an analyst's edits; each edited or boxed field becomes `source: user` and the row is never re-read.

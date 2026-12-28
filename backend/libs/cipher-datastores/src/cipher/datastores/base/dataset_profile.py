@@ -1,7 +1,7 @@
-"""Dataset-profile reads the API serves (the dataset page's overview), independent of the backend.
+"""Dataset-profile reads and writes the API uses (the dataset page's overview), independent of the backend.
 
-Computing profiles stays on the Postgres class. `merge_profiles` combines stored profile rows, so every
-backend merges them identically. See docs/search.md §7.
+`merge_profiles` combines stored profile rows, so every backend merges them identically. See docs/search.md
+§7.
 """
 
 from abc import ABC, abstractmethod

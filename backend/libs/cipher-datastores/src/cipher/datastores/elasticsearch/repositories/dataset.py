@@ -22,15 +22,18 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.ingestion.dataset import (
     Dataset,
+    DatasetCreate,
     DatasetSortField,
     DatasetsRequest,
     DatasetStagingSummary,
     DatasetStatsRequest,
     DatasetStatsResponse,
     DatasetSummary,
+    DatasetUpdate,
     FiletypeBreakdownItem,
     FiletypeGroupInventory,
     LoadHistogramBucket,
@@ -178,7 +181,10 @@ class ElasticsearchDatasetRepository(DatasetRepository):
             track_total_hits=True,
             aggs={
                 "size": {"sum": {"field": "size"}},
-                "types": {"terms": {"field": "filetype", "size": _BUCKETS, "order": order}},
+                "types": {
+                    "terms": {"field": "filetype", "size": _BUCKETS, "order": order},
+                    "aggs": {"group": {"terms": {"field": "filetype_group", "size": 1}}},
+                },
                 "groups": {"terms": {"field": "filetype_group", "size": _BUCKETS, "order": order}},
                 "loaded": {
                     "date_histogram": {
@@ -194,7 +200,10 @@ class ElasticsearchDatasetRepository(DatasetRepository):
             total_files=response["hits"]["total"]["value"],
             total_size_bytes=int(aggs["size"]["value"]),
             by_filetype=[
-                FiletypeBreakdownItem(filetype=b["key"], count=b["doc_count"]) for b in aggs["types"]["buckets"]
+                FiletypeBreakdownItem(
+                    filetype=b["key"], filetype_group=b["group"]["buckets"][0]["key"], count=b["doc_count"]
+                )
+                for b in aggs["types"]["buckets"]
             ],
             by_filetype_group=[
                 FiletypeBreakdownItem(filetype=b["key"], count=b["doc_count"]) for b in aggs["groups"]["buckets"]
@@ -239,3 +248,23 @@ class ElasticsearchDatasetRepository(DatasetRepository):
             total_size_bytes=sum(g.size_bytes for g in by_group),
             by_group=by_group,
         )
+
+    @override
+    @planned
+    async def delete_dataset(self, dataset_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def add_dataset(self, dataset: DatasetCreate) -> Dataset:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_dataset(self, dataset_id: str, data: DatasetUpdate) -> Dataset:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_by_name(self, name: str) -> Dataset | None:
+        raise NotImplementedError

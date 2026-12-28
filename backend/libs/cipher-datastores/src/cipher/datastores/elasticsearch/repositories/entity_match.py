@@ -22,18 +22,23 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas._base.review import ReviewStatus
 from cipher.schemas.graph.entity import MergeSuggestion
 from cipher.schemas.graph.entity_match import (
     EntityMatch,
+    EntityMatchBatchItem,
+    EntityMatchCreate,
     EntityMatchGroup,
+    EntityMatchReview,
     EntityMatchSearchParameters,
     MatchSortField,
     PaginatedEntityMatchesResponse,
     PaginatedEntityMatchGroupsResponse,
 )
 from cipher.schemas.graph.resolution_feature import ResolutionFeature
+from cipher.schemas.ingestion.enrichment import MergeRuleCount
 from elasticsearch import AsyncElasticsearch
 
 _ROWS = """
@@ -369,3 +374,35 @@ class ElasticsearchEntityMatchRepository(EntityMatchRepository):
             b["key"]: (b["surface"]["buckets"][0]["key"] if b["surface"]["buckets"] else b["key"], b["files"]["value"])
             for b in response["aggregations"]["names"]["buckets"]
         }
+
+    @override
+    @planned
+    async def merge_rule_counts(self, *, dataset_id: str) -> list[MergeRuleCount]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def unresolve_name_group(self, *, entity_id: str, normalized_value: str, reviewed_by: str) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def resolve_match(self, match_id: str, review: EntityMatchReview) -> EntityMatch | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def resolve_matches_batch(self, *, reviewed_by: str, decisions: list[EntityMatchBatchItem]) -> dict[str, int]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def dismiss_name_group(
+        self, *, dataset_id: str, normalized_value: str, reviewed_by: str, review_note: str | None = None
+    ) -> int:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def create_merge_match(self, match: EntityMatchCreate) -> None:
+        raise NotImplementedError

@@ -5,14 +5,15 @@ from pydantic_settings import SettingsConfigDict
 
 from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.settings import BaseServiceSettings
+from cipher.utils.models import ModelFile, required_model_path
 
 
 class Settings(BaseServiceSettings):
     """Face service settings model."""
 
     model_dir: Path = Field(
-        ...,
-        description="Path to HuggingFace text embedding model directory",
+        default_factory=lambda: required_model_path(ModelFile.FACE),
+        description="InsightFace folder (holds `models/buffalo_l`)",
         alias="FACE_MODEL_DIR",
     )
     model_device: ModelDevice | None = Field(

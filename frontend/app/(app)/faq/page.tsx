@@ -55,7 +55,7 @@ const CATEGORIES: FaqCategory[] = [
       {
         question: "What AI/ML models does Cipher use?",
         answer:
-          "All of them run on your own servers by default: Magika to identify file types, Indra OCR or jina-ocr-v1 to read scans, Jina embeddings for multilingual semantic search, CLIP for images, InsightFace for faces, GLiNER and a fine-tuned XLM-RoBERTa model to find names, fastText to detect languages, and Gemma 4 (served by vLLM) for chat, translation and summaries. An admin can point the language model at a hosted provider instead; the passages it reads are then sent to that provider.",
+          "All of them run on your own servers by default: Magika to identify file types, Indra OCR to read scans, Jina embeddings for multilingual semantic search, CLIP for images, InsightFace for faces, GLiNER and a fine-tuned XLM-RoBERTa model to find names, fastText to detect languages, and Gemma 4 (served by vLLM) for chat, translation and summaries. An admin can point the language model at a hosted provider instead; the passages it reads are then sent to that provider.",
         links: [{ label: "Analytics", href: "/docs/analytics" }],
       },
     ],

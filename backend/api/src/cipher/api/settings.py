@@ -8,6 +8,7 @@ from cipher.datastores.elasticsearch.config import ElasticsearchConfig
 from cipher.datastores.neo4j.config import Neo4jConfig
 from cipher.datastores.postgres.config import PostgresConfig
 from cipher.datastores.registry import DatastoreConfig
+from cipher.schemas._base.common import ModelDevice
 from cipher.schemas.interaction.llm import LLMSettings
 from cipher.utils.fastapi.settings import BaseServiceSettings
 from cipher.utils.retrieval import RetrievalConfig, TextRanker
@@ -47,6 +48,13 @@ class Settings(BaseServiceSettings):
         default_factory=LLMSettings, description="Chat agent model configuration (LLM__* env vars)"
     )
 
+    llm_shares_gpu: bool = Field(
+        default=False,
+        alias="LLM_SHARES_GPU",
+        description="The local LLM is on the pipeline's only GPU: users turn it on and off, and it is off while "
+        "steps run (set the same for `cipher worker`)",
+    )
+
     elasticsearch: ElasticsearchConfig | None = Field(None, description="Elasticsearch configuration object")
     postgres: PostgresConfig | None = Field(None, description="Postgres configuration object")
     neo4j: Neo4jConfig | None = Field(None, description="Neo4j connection, for repositories DATASTORE__* puts on neo4j")
@@ -84,6 +92,18 @@ class Settings(BaseServiceSettings):
         description="Folder or bucket prefix (s3://...) where files uploaded as a new dataset are stored, one "
         "folder per dataset; workers stage from there, so it must be one they can read",
         alias="UPLOADS_URI",
+    )
+    search_model_device: ModelDevice = Field(
+        default=ModelDevice.CPU,
+        description="Where the API's text and image search models run; the pipeline has its own "
+        "TEXT_EMBEDDING_MODEL_DEVICE / IMAGE_EMBEDDING_MODEL_DEVICE",
+        alias="SEARCH_MODEL_DEVICE",
+    )
+    drives_dir: Path | None = Field(
+        default=None,
+        description="Folder data drives are mounted in; setting it turns on the guided start, where an admin "
+        "browses it and nothing outside it",
+        alias="DRIVES_DIR",
     )
     max_upload_gib: float = Field(default=5, description="Most GiB one dataset upload may hold", alias="MAX_UPLOAD_GIB")
 

@@ -15,6 +15,7 @@ from cipher.datastores.postgres.utils import any_of, contains_pattern, strip_nul
 from cipher.schemas.content.document import DocumentMetadata
 from cipher.schemas.content.email import ConversationEmail, ConversationEmailText, EmailMetadata
 from cipher.schemas.content.extraction import (
+    FILE_PAGE_FIELDS,
     TEXT_COLUMNS,
     ExtractedText,
     ExtractedTextCreate,
@@ -32,12 +33,14 @@ _MAX_CONVERSATION_EMAILS: Final[int] = 500
 def to_schema(text_row: ExtractedTextTable, file_row: FileTable) -> ExtractedText:
     """A text as seen through one copy: the copy's metadata merged with what was derived from the text."""
     text_columns = {key: getattr(text_row, column) for key, column in TEXT_COLUMNS.items()}
+    own_pages = {key: value for key in FILE_PAGE_FIELDS if (value := (file_row.metadata_ or {}).get(key)) is not None}
     metadata = None
     if text_row.metadata_ is not None or file_row.metadata_ is not None:
         metadata = {
             **(file_row.metadata_ or {}),
             **(text_row.metadata_ or {}),
             **{key: value for key, value in text_columns.items() if value is not None},
+            **own_pages,
         }
     columns = {
         column.key: getattr(text_row, column.key)
@@ -114,14 +117,15 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
             .where(ExtractedTextTable.id == text_id)
             .values(**values, date_last_updated=ExtractedTextTable.date_last_updated)
         )
-        await self.session.commit()
 
     async def get_text_ids(self, file_ids: list[str]) -> dict[str, str]:
         """`file_id -> text_id` for the subset of `file_ids` that have a text."""
         if not file_ids:
             return {}
         rows = await self.session.execute(
-            select(FileTable.id, FileTable.text_id).where(FileTable.id.in_(file_ids), FileTable.text_id.is_not(None))
+            select(FileTable.id, FileTable.text_id).where(
+                any_of(FileTable.id, file_ids), FileTable.text_id.is_not(None)
+            )
         )
         return {file_id: text_id for file_id, text_id in rows.all()}
 
@@ -260,7 +264,6 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
     async def upsert(self, extracted: ExtractedTextCreate) -> ExtractedText:
         """Point a file at its text, storing the text only if no copy has stored it yet (see `upsert_many`)."""
         await self.upsert_many([extracted])
-        await self.session.commit()
         self.session.expire_all()
         stored = await self.get_by_file_id(extracted.file_id)
         assert stored is not None
@@ -439,5 +442,4 @@ class PostgresExtractedTextRepository(ExtractedTextRepository):
             update(FileTable).where(FileTable.id == file_id).values(text_id=None, metadata_=None)
         )
         await self._delete_unheld([text_id])
-        await self.session.commit()
         return True

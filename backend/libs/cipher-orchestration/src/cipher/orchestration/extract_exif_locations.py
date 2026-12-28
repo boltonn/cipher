@@ -104,6 +104,7 @@ async def extract_exif_locations(
 
             if locations:
                 located += await location_repo.upsert_file_locations(rows=locations)
+                await session.commit()
             await enrichment_repo.mark_completed_batch(completed)
             await enrichment_repo.mark_failed(failed)
             await session.commit()

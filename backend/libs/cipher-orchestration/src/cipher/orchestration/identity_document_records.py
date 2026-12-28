@@ -127,7 +127,7 @@ class DocumentRecorder:
         A document is read once per image, but its mentions are per copy: one set for every file holding
         the image, in that file's dataset, so evidence and resolution stay per dataset.
 
-        Returns whether a new selector was created.
+        Returns whether a new selector was created; caller commits.
         """
         await self.mentions.delete_extractor_mentions(mentioned_id=document.id, extractor=EXTRACTOR)
         forms = name_forms(document)
@@ -137,7 +137,6 @@ class DocumentRecorder:
             )
         ).all()
         if document.is_specimen or document.date_rejected or not forms or not copies:
-            await self.session.commit()
             return False
         common = partial(
             MentionCreate,
@@ -191,5 +190,4 @@ class DocumentRecorder:
                 for row in rows
             ]
         )
-        await self.session.commit()
         return created

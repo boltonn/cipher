@@ -340,11 +340,16 @@ class PrintedFields(BaseModel):
 
 _CAPTION_PATTERNS = sorted(
     (
-        (re.compile(r"(?<!\w)" + r"\W*".join(re.escape(word) for word in caption.split()) + r"(?!\w)"), caption, field)
+        (
+            caption.split()[0],
+            re.compile(r"(?<!\w)" + r"\W*".join(re.escape(word) for word in caption.split()) + r"(?!\w)"),
+            caption,
+            field,
+        )
         for field, captions in CAPTIONS.items()
         for caption in captions
     ),
-    key=lambda entry: -len(entry[1]),
+    key=lambda entry: -len(entry[2]),
 )
 _SEPARATORS = re.compile(r"^\s*[/|]\s*$")  # "Nom / Surname"; a bare space separates two fields
 
@@ -357,7 +362,9 @@ def _caption_groups(line: str) -> list[tuple[int, int, str]]:
     """
     lowered = line.lower()
     taken: list[tuple[int, int, str, str]] = []
-    for pattern, caption, field in _CAPTION_PATTERNS:
+    for first_word, pattern, caption, field in _CAPTION_PATTERNS:
+        if first_word not in lowered:  # far quicker than the pattern, and most captions are on no line
+            continue
         for match in pattern.finditer(lowered):
             if all(match.end() <= start or match.start() >= end for start, end, _, _ in taken):
                 taken.append((match.start(), match.end(), caption, field))

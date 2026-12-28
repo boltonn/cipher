@@ -126,6 +126,7 @@ async def main() -> None:
         dataset = await PostgresDatasetRepository(session=session).add_dataset(
             DatasetCreate(name=DATASET_NAME, description="Fake company hierarchy for the organization page prototype")
         )
+        await session.commit()
         await delete_or_detach_dataset(session, EntityTable, dataset_id=dataset.id)
         await session.commit()
         entities = PostgresEntityRepository(session=session)
@@ -141,6 +142,7 @@ async def main() -> None:
                     tags=tags or [],
                 )
             )
+            await session.commit()
             return entity.id
 
         unit_ids: dict[str, str] = {}
@@ -149,6 +151,7 @@ async def main() -> None:
         for name, _, parent in UNITS:
             if parent:
                 await entities.set_organization_parent(unit_ids[name], unit_ids[parent])
+                await session.commit()
 
         names = rng.sample([f"{g} {f}" for g in GIVEN for f in FAMILY], 72)
         person_ids = [await new_entity(name, EntityType.PERSON) for name in names]

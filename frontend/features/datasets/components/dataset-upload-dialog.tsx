@@ -69,7 +69,7 @@ function UploadForm({ initialFiles, onDone }: { initialFiles: File[]; onDone: ()
         <Alert variant="success">
           <AlertDescription>
             Stored {result.fileCount} file{result.fileCount === 1 ? "" : "s"} in {result.dataset.name}; staging is
-            queued. Pick the analytics to run on its processing page.
+            queued. Next, choose the analytics to run on them.
           </AlertDescription>
         </Alert>
         <DialogFooter>
@@ -77,7 +77,7 @@ function UploadForm({ initialFiles, onDone }: { initialFiles: File[]; onDone: ()
             Done
           </Button>
           <Button asChild>
-            <Link href={`/datasets/${result.dataset.id}/processing`}>Open processing page</Link>
+            <Link href={`/datasets/${result.dataset.id}/analytics`}>Choose analytics</Link>
           </Button>
         </DialogFooter>
       </>

@@ -219,6 +219,7 @@ async def correct_text(
             prechunked=[span.model_dump(mode="json") for span in new_text.prechunked] if new_text.prechunked else None,
             layout=[block.model_dump(mode="json") for block in new_text.layout] if new_text.layout else None,
             is_content_corrected=True,
+            is_identity_document_candidate=None,
             content_corrected_by=corrected_by,
             corrected_ranges=[list(r) for r in new_text.corrected_ranges or []],
         )
@@ -258,7 +259,6 @@ async def correct_text(
         datasets = await session.scalars(select(FileTable.dataset_id).where(FileTable.id.in_(copy_ids)).distinct())
         for dataset_id in datasets.all():
             await entity_repo.delete_empty_provisional(dataset_id)
-    await session.commit()
     summary.rerun = rerun
     summary.is_saved = True
     return summary
@@ -278,7 +278,6 @@ async def _label_has_text(session: "AsyncSession", *, file_ids: list[str], has: 
         tag=HAS_TEXT_TAG,
         label=ModelTagType.POSITIVE if has else ModelTagType.NEGATIVE,
         source=TagSource.user(labelled_by),
-        commit=False,
     )
 
 
@@ -513,7 +512,6 @@ async def _first_block(
         if copy_id != file_id:
             await _write(session, stored.model_copy(update={"file_id": copy_id}), None, text_id=written.id)
     await _label_has_text(session, file_ids=copies, has=True, labelled_by=corrected_by)
-    await session.commit()
     summary.is_saved = True
     return summary
 
@@ -617,7 +615,6 @@ async def remove_block(
     summary = TextCorrectionSummary(file_count=len(copies), kept_count=0)
     if not dry_run:
         await _save_layout(session, text=text, blocks=rest, corrected_by=corrected_by)
-        await session.commit()
         summary.is_saved = True
     return summary
 

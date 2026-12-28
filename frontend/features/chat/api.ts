@@ -1,5 +1,5 @@
 import { apiClient } from "@/lib/api-client";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 /** Mirrors backend `cipher/schemas/llm.py::ModelOption`. */
 export interface ChatModelOption {
@@ -29,5 +29,32 @@ export function useAgentConfig() {
     },
     staleTime: 5 * 60_000,
     retry: false,
+  });
+}
+
+/** Mirrors backend `LocalLlmStatus` (GET /chat/local-model). */
+export interface LocalModelStatus {
+  /** The model shares the pipeline's GPU, so it is turned on and off by hand. */
+  isSwitchable: boolean;
+  state: "on" | "starting" | "off" | "processing";
+}
+
+const localModelKey = ["chat", "local-model"];
+
+/** Whether the local model can answer; polled only where it shares a GPU with processing. */
+export function useLocalModel() {
+  return useQuery({
+    queryKey: localModelKey,
+    queryFn: async () => (await apiClient.get<LocalModelStatus>("/chat/local-model")).data,
+    refetchInterval: (query) => (query.state.data?.isSwitchable ? 5_000 : false),
+  });
+}
+
+/** Admin: turn the local model on or off. */
+export function useSwitchLocalModel() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (isOn: boolean) => (await apiClient.put<LocalModelStatus>("/chat/local-model", { isOn })).data,
+    onSuccess: (status) => client.setQueryData(localModelKey, status),
   });
 }

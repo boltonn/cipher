@@ -54,7 +54,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             .returning(EntityMatchTable)
         )
         result = await self.session.execute(stmt)
-        await self.session.commit()
         row = result.scalar_one_or_none()
         if row:
             return EntityMatch.model_validate(row)
@@ -76,7 +75,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
                 .values(batch)
                 .on_conflict_do_nothing(constraint="uq_entity_match_mention_entity")
             )
-        await self.session.commit()
         return len(matches)
 
     async def create_name_group_matches(self, matches: list[EntityMatchCreate], *, confirmed: bool = False) -> None:
@@ -117,9 +115,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             return EntityMatchTable.status != EntityMatchStatus.REJECTED.value
         return EntityMatchTable.status == EntityMatchStatus.PENDING.value
 
-    async def create_name_group_match(
-        self, match: EntityMatchCreate, *, confirmed: bool = False, commit: bool = True
-    ) -> None:
+    async def create_name_group_match(self, match: EntityMatchCreate, *, confirmed: bool = False) -> None:
         """Propose (or auto-confirm) a group-level resolution for a whole name group.
 
         `match.mention_id` must be None and `match.normalized_value` set. A
@@ -132,7 +128,7 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         auto-resolved name doesn't linger in the queue; a `pending` proposal only
         refreshes the score/explanation of another still-`pending` row. An
         analyst decision (`confirmed`/`rejected` with `reviewed_by`) is never
-        touched. ``commit=False`` leaves the commit to the caller.
+        touched.
         """
         values = match.model_dump(by_alias=False, mode="json")
         refresh = {"similarity_score": values["similarity_score"], "match_method": values["match_method"]}
@@ -161,8 +157,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
         )
         await self.session.execute(stmt)
-        if commit:
-            await self.session.commit()
 
     async def prune_name_group_pending(
         self, *, dataset_id: str, normalized_value: str, keep_entity_ids: set[str]
@@ -175,7 +169,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         (`reviewed_by` set) are always kept.
         """
         deleted = await self.prune_name_groups_pending(dataset_id=dataset_id, keep={normalized_value: keep_entity_ids})
-        await self.session.commit()
         return deleted
 
     async def prune_name_groups_pending(self, *, dataset_id: str, keep: dict[str, set[str]]) -> int:
@@ -198,13 +191,13 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
 
     # --- entity->entity merge proposals (dedupe-entities) --------------------
 
-    async def create_merge_match(self, match: EntityMatchCreate, *, commit: bool = True) -> None:
+    async def create_merge_match(self, match: EntityMatchCreate) -> None:
         """Propose merging a provisional entity into a canonical one.
 
         `match.provisional_entity_id` set; `mention_id` / `normalized_value` null.
         Idempotent on `(dataset_id, provisional_entity_id, entity_id)`; a re-run
         refreshes the score/explanation of a still-`pending` row and never
-        touches an analyst decision. ``commit=False`` leaves the commit to the caller.
+        touches an analyst decision.
         """
         values = match.model_dump(
             by_alias=False, mode="json", exclude={"entity_name", "entity_type", "provisional_name"}
@@ -224,8 +217,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             )
         )
         await self.session.execute(stmt)
-        if commit:
-            await self.session.commit()
 
     async def prune_merges_pending(self, *, dataset_id: str, keep: dict[str, set[str]]) -> int:
         """`prune_merge_pending` for many auto-created entities in one statement (``{entity id: ids to keep}``); no commit."""
@@ -353,7 +344,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         if keep_entity_ids:
             conds.append(EntityMatchTable.entity_id.notin_(keep_entity_ids))
         result = await self.session.execute(delete(EntityMatchTable).where(*conds))
-        await self.session.commit()
         return affected_rows(result)
 
     async def list_for_provisional(self, *, provisional_entity_id: str) -> list[EntityMatch]:
@@ -757,7 +747,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             .values(status=EntityMatchStatus.PENDING, reviewed_by=None, reviewed_at=None, decision_source=None)
         )
         await drop_emptied_entities(self.session, [row.entity_id])
-        await self.session.commit()
         return EntityMatch.model_validate(row)
 
     async def unresolve_name_group(self, *, entity_id: str, normalized_value: str, reviewed_by: str) -> int:
@@ -804,7 +793,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
             .values(**reopen)
         )
         await drop_emptied_entities(self.session, [entity_id])
-        await self.session.commit()
         return affected_rows(detached)
 
     async def resolve_match(self, match_id: str, review: EntityMatchReview) -> EntityMatch | None:
@@ -812,7 +800,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
         row = await self._apply_decision(
             match_id, status=review.status, reviewed_by=review.reviewed_by, review_note=review.review_note
         )
-        await self.session.commit()
         if row is not None and review.status == EntityMatchStatus.CONFIRMED:
             await _offer_settled_links([row.entity_id], session=self.session)
         return EntityMatch.model_validate(row) if row is not None else None
@@ -831,7 +818,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
                 counts["confirmed" if item.status == EntityMatchStatus.CONFIRMED else "rejected"] += 1
                 if item.status == EntityMatchStatus.CONFIRMED:
                     settled.add(row.entity_id)
-        await self.session.commit()
         await _offer_settled_links(sorted(settled), session=self.session)
         return counts
 
@@ -855,7 +841,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
                 decision_source=DecisionSource.ANALYST.value,
             )
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def _merge(self, *, canonical_id: str, provisional_id: str) -> None:
@@ -865,7 +850,6 @@ class PostgresEntityMatchRepository(EntityMatchRepository):
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
         """Delete all candidate resolutions for a dataset (used by reset-entities)."""
         result = await self.session.execute(delete(EntityMatchTable).where(EntityMatchTable.dataset_id == dataset_id))
-        await self.session.commit()
         return affected_rows(result)
 
 

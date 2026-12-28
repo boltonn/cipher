@@ -5,13 +5,11 @@ The hierarchy is each organization's one `sub_org_of` edge; ids are entity ids.
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
 from cipher.api.deps.datastores import EntityRepositoryDep, NameSuggestionRepositoryDep
-from cipher.api.deps.postgres import EntityDatastoreDep
-from cipher.datastores.base.entity import EntityRepository
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.ontology import EntityType
 from cipher.schemas.graph.organization import (
@@ -36,18 +34,26 @@ _ScopeDatasetIds = Annotated[
 ]
 
 
-@router.get(
-    "/{organization_id}/structure",
-    summary="An organization's hierarchy, locations and people",
-    response_model=OrganizationStructure,
-)
-async def get_organization_structure(organization_id: str, datastore: EntityRepositoryDep) -> OrganizationStructure:
-    """Parent chain (`sub_org_of` upward), sub-organizations, `located_in` locations and `employed_by`/`member_of` people."""
+async def require_organization(organization_id: str, datastore: EntityRepositoryDep) -> None:
+    """Route dependency: `{organization_id}` must be an organization the user can see."""
     entity = await datastore.get_entity(organization_id)
     if entity is None:
         raise EntityNotFoundError("Entity", organization_id)
     if entity.entity_type != EntityType.ORGANIZATION:
         raise HTTPException(status_code=400, detail="Only organizations have a structure")
+
+
+OrganizationAccessDep = Annotated[None, Depends(require_organization)]
+
+
+@router.get(
+    "/{organization_id}/structure",
+    summary="An organization's hierarchy, locations and people",
+    response_model=OrganizationStructure,
+    dependencies=[OrganizationAccessDep],
+)
+async def get_organization_structure(organization_id: str, datastore: EntityRepositoryDep) -> OrganizationStructure:
+    """Parent chain (`sub_org_of` upward), sub-organizations, `located_in` locations and `employed_by`/`member_of` people."""
     return await datastore.organization_structure(organization_id)
 
 
@@ -55,16 +61,16 @@ async def get_organization_structure(organization_id: str, datastore: EntityRepo
     "/{organization_id}/sub-units",
     summary="Put organizations under this one",
     response_model=SubUnitsResult,
+    dependencies=[OrganizationAccessDep],
 )
 async def add_sub_units(
-    organization_id: str, request: SubUnitsRequest, user: CurrentUserDep, entities: EntityDatastoreDep
+    organization_id: str, request: SubUnitsRequest, user: CurrentUserDep, entities: EntityRepositoryDep
 ) -> SubUnitsResult:
     """Make each organization in `unitIds` a unit of this one.
 
     Each gets one `sub_org_of` edge, replacing an earlier parent. One that can't (not an organization, this one
     itself, or this one already sits below it) is skipped with the reason.
     """
-    await _require_organization(organization_id, entities)
     skipped: list[SubUnitSkipped] = []
     for unit_id in dict.fromkeys(request.unit_ids):
         try:
@@ -79,20 +85,20 @@ async def add_sub_units(
     "/{organization_id}/people/move",
     summary="Move people's employment or membership links to this organization",
     response_model=MovePeopleResult,
+    dependencies=[OrganizationAccessDep],
 )
 async def move_people(
-    organization_id: str, request: MovePeopleRequest, user: CurrentUserDep, entities: EntityDatastoreDep
+    organization_id: str, request: MovePeopleRequest, user: CurrentUserDep, entities: EntityRepositoryDep
 ) -> MovePeopleResult:
     """Point each link in `relationshipIds` at this organization, which must be in the same chart.
 
     A link that can't move (another chart, not employment or membership) is skipped with the reason.
     """
-    await _require_organization(organization_id, entities)
     return await entities.move_people(request.relationship_ids, organization_id=organization_id, reviewed_by=user.id)
 
 
 @router.delete("/{organization_id}/parent", summary="Take an organization out from under its parent", status_code=204)
-async def remove_parent(organization_id: str, user: CurrentUserDep, entities: EntityDatastoreDep) -> None:
+async def remove_parent(organization_id: str, user: CurrentUserDep, entities: EntityRepositoryDep) -> None:
     """Delete the organization's `sub_org_of` edge: it becomes top level, and its pending parents are rejected."""
     try:
         await entities.set_organization_parent(organization_id, None)
@@ -105,12 +111,12 @@ async def remove_parent(organization_id: str, user: CurrentUserDep, entities: En
     "/{organization_id}/suggestions",
     summary="Pending people suggested for an organization unit",
     response_model=list[OrganizationSuggestion],
+    dependencies=[OrganizationAccessDep],
 )
 async def list_organization_suggestions(
     organization_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep, dataset_ids: _ScopeDatasetIds = None
 ) -> list[OrganizationSuggestion]:
     """Person<->unit candidates awaiting review on this unit or below; resolve via /relationship-candidates."""
-    await _require_organization(organization_id, datastore)
     return await datastore.organization_suggestions(organization_id, dataset_ids=access.scope(dataset_ids))
 
 
@@ -118,6 +124,7 @@ async def list_organization_suggestions(
     "/{organization_id}/name-suggestions",
     summary="Signature relationships on this unit whose names are not settled yet",
     response_model=list[NameSuggestion],
+    dependencies=[OrganizationAccessDep],
 )
 async def list_organization_name_suggestions(
     organization_id: str,
@@ -127,24 +134,16 @@ async def list_organization_name_suggestions(
     dataset_ids: _ScopeDatasetIds = None,
 ) -> list[NameSuggestion]:
     """Per name pair: what each name resolved to, the resolver's guess, or who owns the sending address."""
-    await _require_organization(organization_id, datastore)
     scope = access.scope(dataset_ids)
     tree = await datastore.organization_tree(organization_id, dataset_ids=scope)
     return await names.list_suggestions(unit_ids={n.entity.id for n in tree.nodes}, dataset_ids=scope)
-
-
-async def _require_organization(organization_id: str, datastore: EntityRepository) -> None:
-    entity = await datastore.get_entity(organization_id)
-    if entity is None:
-        raise EntityNotFoundError("Entity", organization_id)
-    if entity.entity_type != EntityType.ORGANIZATION:
-        raise HTTPException(status_code=400, detail="Only organizations have a structure")
 
 
 @router.get(
     "/{organization_id}/tree",
     summary="The whole organization hierarchy this unit belongs to",
     response_model=OrganizationTree,
+    dependencies=[OrganizationAccessDep],
 )
 async def get_organization_tree(
     organization_id: str, access: DatasetAccessDep, datastore: EntityRepositoryDep, dataset_ids: _ScopeDatasetIds = None
@@ -153,7 +152,6 @@ async def get_organization_tree(
 
     With `datasetIds`, only units in those datasets (and the units above them) and edges found there.
     """
-    await _require_organization(organization_id, datastore)
     return await datastore.organization_tree(organization_id, dataset_ids=access.scope(dataset_ids))
 
 
@@ -161,6 +159,7 @@ async def get_organization_tree(
     "/{organization_id}/people",
     summary="People within or connected to an organization unit",
     response_model=PaginatedOrganizationPeople,
+    dependencies=[OrganizationAccessDep],
 )
 async def list_organization_people(
     organization_id: str,
@@ -169,6 +168,5 @@ async def list_organization_people(
     datastore: EntityRepositoryDep,
 ) -> PaginatedOrganizationPeople:
     """One row per person<->unit edge; members are `employed_by`/`member_of`, anything else is connected."""
-    await _require_organization(organization_id, datastore)
     scoped = params.model_copy(update={"dataset_ids": access.scope(params.dataset_ids)})
     return await datastore.organization_people(organization_id, scoped)

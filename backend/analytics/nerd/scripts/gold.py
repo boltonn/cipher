@@ -18,7 +18,7 @@ Run from ``backend/`` with the dev ``.env``::
     uv run --no-sync cipher load-files ~/data/ner/gold/sample --dataset-name nerd-gold
     uv run --no-sync cipher extract-text --dataset-name nerd-gold   # texts and mentions are shared with rag
     uv run --no-sync python analytics/nerd/scripts/gold.py export --dataset nerd-gold
-    uv run --no-sync python analytics/nerd/scripts/gold.py score --model-dir ~/models/nerd/nerd-canon-v3
+    uv run --no-sync python analytics/nerd/scripts/gold.py score --model-dir $MODEL_DIR/nerd-canon-v3
 """
 
 import argparse
@@ -31,6 +31,7 @@ from pathlib import Path
 from sqlalchemy import text as sql
 
 from cipher.orchestration.session import get_session_context
+from cipher.utils.models import ModelFile, model_path
 
 GOLD_DIR = Path.home() / "data" / "ner" / "gold"
 LABELS = {
@@ -199,7 +200,7 @@ def main() -> None:
     dump.add_argument("--out", type=Path, default=GOLD_DIR / "gold.jsonl")
     rate = commands.add_parser("score")
     rate.add_argument("--gold", type=Path, default=GOLD_DIR / "gold.jsonl")
-    rate.add_argument("--model-dir", default=str(Path.home() / "models" / "nerd" / "nerd-canon-v3"))
+    rate.add_argument("--model-dir", default=model_path(ModelFile.NERD))
     rate.add_argument("--device", default="cuda", choices=["cpu", "cuda"])
     rate.add_argument("--predictions", type=Path, default=None, help="score this JSONL instead of running nerd")
     rate.add_argument(

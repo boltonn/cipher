@@ -16,9 +16,12 @@ from cipher.datastores.elasticsearch.read_model import (
     term,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
 from cipher.schemas._base.common import SortOrder
 from cipher.schemas.identity.face_match import (
     FaceMatch,
+    FaceMatchCreate,
+    FaceMatchReview,
     FaceMatchSearchParameters,
     MatchSortField,
     PaginatedFaceMatchesResponse,
@@ -75,3 +78,13 @@ class ElasticsearchFaceMatchRepository(FaceMatchRepository):
             limit=request.limit,
             data=[from_source(source, FaceMatch) for source in found.sources],
         )
+
+    @override
+    @planned
+    async def create_matches_batch(self, matches: list[FaceMatchCreate]) -> None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def resolve_match(self, match_id: str, review: FaceMatchReview) -> FaceMatch | None:
+        raise NotImplementedError

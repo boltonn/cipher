@@ -11,7 +11,7 @@ stream, or -- for readers that only take a path -- a temp copy when it is remote
 import fnmatch
 import os
 import shutil
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -135,8 +135,26 @@ def matches(relative_path: str, *, include: Sequence[str] = (), exclude: Sequenc
     return not any(fnmatch.fnmatch(relative_path, pattern) for pattern in exclude)
 
 
+def is_drive_connected(folder: "str | Path | UPath") -> bool:
+    """Whether a local folder can still be read: not once its drive is unplugged, even if its listing is remembered."""
+    path = local_path(folder)
+    try:
+        with os.scandir(path) as entries:
+            if next(entries, None) is None:
+                return False  # what is left of a drive that is gone: the empty folder it was opened in
+        device = path.stat().st_dev
+    except OSError:
+        return False
+    drives = Path("/sys/dev/block")
+    return not os.major(device) or not drives.is_dir() or (drives / f"{os.major(device)}:{os.minor(device)}").exists()
+
+
 async def list_files(
-    uri: "str | Path | UPath", *, include: Sequence[str] = (), exclude: Sequence[str] = ()
+    uri: "str | Path | UPath",
+    *,
+    include: Sequence[str] = (),
+    exclude: Sequence[str] = (),
+    on_error: Callable[[OSError], None] | None = None,
 ) -> AsyncIterator[FoundFile]:
     """Every file under a directory or `s3://bucket/prefix/` (or the one file it names), filtered by globs.
 
@@ -146,6 +164,8 @@ async def list_files(
         uri: Where to look.
         include: Keep only paths matching one of these (relative to `uri`).
         exclude: Drop paths matching one of these.
+        on_error: Called with what can't be read in a local folder (a file, or a folder and so all it holds), which is
+            then left out. Without it such a file raises, and such a folder is passed over in silence.
     """
     root = to_uri(uri)
     if is_local(root):
@@ -156,13 +176,21 @@ async def list_files(
                 uri=str(base), relative_path=base.name, size=stat.st_size, date_modified=_from_timestamp(stat.st_mtime)
             )
             return
-        for directory, _, names in os.walk(base):
+        for directory, _, names in os.walk(base, onerror=on_error):
             for name in sorted(names):
                 path = Path(directory) / name
                 relative = path.relative_to(base).as_posix()
-                if not path.is_file() or not matches(relative, include=include, exclude=exclude):
+                if not matches(relative, include=include, exclude=exclude):
                     continue
-                stat = path.stat()
+                try:
+                    if not path.is_file():
+                        continue
+                    stat = path.stat()
+                except OSError as exc:
+                    if on_error is None:
+                        raise
+                    on_error(exc)
+                    continue
                 yield FoundFile(
                     uri=str(path),
                     relative_path=relative,

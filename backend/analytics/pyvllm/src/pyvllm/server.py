@@ -67,10 +67,10 @@ def running_pid(spec: ModelSpec) -> int | None:
             if os.waitpid(pid, os.WNOHANG)[0] == pid:  # our own child that already exited
                 return None
         except ChildProcessError:
-            pass  # started by another process (e.g. `pyvllm up`); kill(0) below decides
-        os.kill(pid, 0)
-        return pid
-    except (FileNotFoundError, ValueError, ProcessLookupError, PermissionError):
+            pass  # started by another process (e.g. `pyvllm up`); /proc below decides
+        # After a reboot the recorded pid may belong to something else.
+        return pid if b"vllm" in Path(f"/proc/{pid}/cmdline").read_bytes() else None
+    except (OSError, ValueError):
         return None
 
 
@@ -81,13 +81,21 @@ def start(spec: ModelSpec, gpu: int | None = None, wait: bool = True) -> None:
         return
     if other := served_models(spec):
         raise RuntimeError(f"port {spec.port} is already serving {other} -- stop that before starting {spec.name}")
+    if running_pid(spec) is not None:
+        logger.info(f"{spec.name} is already starting")
+        if wait:
+            wait_healthy(spec)
+        return
     if not VLLM_BIN.exists():
-        raise RuntimeError(f"vLLM is not installed ({VLLM_BIN}) -- run `make install` in analytics/pyvllm")
+        raise RuntimeError(f"vLLM is not installed ({VLLM_BIN}) -- run `pyvllm install`")
+    if not spec.model or not Path(spec.model).is_dir():
+        raise RuntimeError(f"No model at {spec.model or 'MODEL_DIR (not set)'} -- run `cipher download-models`")
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     command = [
         str(VLLM_BIN), "serve", spec.model,
         "--served-model-name", spec.served_name,
         "--port", str(spec.port),
+        *(["--host", settings.host] if settings.host else []),
         "--gpu-memory-utilization", str(spec.gpu_memory_utilization),
         *spec.args,
     ]  # fmt: skip

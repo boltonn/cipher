@@ -4,7 +4,7 @@ Used to add a checkpoint's confident spans to LLM labels (``synth.py swap --extr
 labellers with ``gold.py score --predictions``::
 
     uv run --no-sync python analytics/nerd/scripts/nerd_label.py ~/data/ner/rag/texts.jsonl \
-        --model-dir ~/models/nerd/nerd-canon-v3 --device cuda --out ~/data/ner/rag/v3.jsonl
+        --model-dir $MODEL_DIR/nerd-canon-v3 --device cuda --out ~/data/ner/rag/v3.jsonl
 """
 
 import argparse

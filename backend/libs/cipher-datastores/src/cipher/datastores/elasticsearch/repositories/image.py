@@ -25,14 +25,18 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
-from cipher.schemas._base.common import SortOrder, UriResponse
+from cipher.datastores.registry import planned
+from cipher.schemas._base.common import ModelTagType, SortOrder, UriResponse
 from cipher.schemas.content.image import (
     BaseImageSearchParameters,
     Image,
+    ImageCreate,
     ImagePublic,
     ImageSimilarityResult,
     ImageSimilaritySearchRequest,
     ImageSortField,
+    ImageTagResult,
+    ImageUpdate,
     PaginatedImageSimilarityResponse,
     PaginatedImagesResponse,
 )
@@ -366,3 +370,32 @@ class ElasticsearchImageRepository(ImageRepository):
                 for hit in response["hits"]["hits"]
             ],
         )
+
+    @override
+    @planned
+    async def delete_image(self, image_id: str) -> bool:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def update_image(self, image_id: str, data: ImageUpdate, *, user_id: str) -> Image | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def tag_images(
+        self, *, image_ids: list[str], tag: str, tag_type: ModelTagType | None, user_id: str
+    ) -> ImageTagResult:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def annotate_images(
+        self, *, tag: str, positive: list[str], negative: list[str], cleared: list[str], user_id: str
+    ) -> ImageTagResult:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def upsert_image(self, image: ImageCreate, file_id: str) -> Image:
+        raise NotImplementedError

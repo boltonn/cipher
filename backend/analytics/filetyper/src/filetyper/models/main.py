@@ -12,6 +12,7 @@ from filetyper.compression import PEEK_BYTES, gzip_header, is_tar, peek_decoded
 from filetyper.encryption import is_encrypted
 from filetyper.models.aiml import MagikaFileTyper
 from filetyper.models.magic import MagicNumberFilterTyper
+from filetyper.pdf import page_count
 from filetyper.schemas import FileTypeInfo, FilteTyperStrategy
 
 # Heuristic answers that only say "some text" (or nothing): magika is asked what kind.
@@ -128,7 +129,8 @@ class FileTyper:
             strategy: File type detection strategy.
 
         Returns:
-            The `FileTypeInfo` fields plus `compression` (`CompressionInfo | None`) and `is_encrypted`.
+            The `FileTypeInfo` fields plus `compression` (`CompressionInfo | None`), `is_encrypted` and, of a PDF,
+            `page_count`.
         """
         if path is not None:
             type_info = self.infer_path(path, strategy=strategy, name=name)
@@ -144,7 +146,8 @@ class FileTyper:
             )
             raw.seek(0)
             encrypted = compression is None and is_encrypted(raw, inner["filetype"])
-        return {**inner, "compression": compression, "is_encrypted": encrypted}
+            pages = page_count(raw) if compression is None and inner["filetype"] == "pdf" else None
+        return {**inner, "compression": compression, "is_encrypted": encrypted, "page_count": pages}
 
     def see_through(
         self,
@@ -243,6 +246,7 @@ class FileTyper:
                 date_last_updated=convert_st_time_to_datetime(stat.st_mtime),
                 compression=file_info.get("compression"),
                 is_encrypted=file_info["is_encrypted"],
+                page_count=file_info["page_count"],
             )
 
     def generate_from_s3_uri(

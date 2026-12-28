@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -46,6 +46,14 @@ class EnrichmentRunTable(Base):
     date_completed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
 
+    computer: Mapped[str | None] = mapped_column(String, nullable=True)
+    """The hardware it ran on (`cipher.utils.computer`)."""
+    startup_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    """Loading models, and what its first files took over the pace of the later ones; not part of
+    `duration_seconds`, which grows with the folder."""
+    text_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """Text read, for the steps whose time follows it (`TEXT_SIZED_STEPS`)."""
+
     plan_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     depends_on: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, default=list, server_default="{}")
@@ -54,6 +62,8 @@ class EnrichmentRunTable(Base):
     worker: Mapped[str | None] = mapped_column(String, nullable=True)
     process: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # {host, worker_pid, pid, log}
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    filetype_selection: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    """The files its whole plan was limited to (`FiletypeSelection`); null for every file."""
     requested_by: Mapped[str | None] = mapped_column(String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
     code_version: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # {"approved": {...}, "ran": {...}}

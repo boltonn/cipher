@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import math
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from time import perf_counter
@@ -19,6 +20,7 @@ from cipher.datastores.postgres.repositories.extracted_text import content_datas
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
 from cipher.datastores.postgres.utils import engine_of
 from cipher.orchestration.blank_images import BLANK_SKIP, is_flat, tag_blank_images
+from cipher.orchestration.clip_tags import CLIP_SOURCE_PREFIX, CLIP_TAGS, ClipTagFilter
 from cipher.orchestration.exif_location import exif_location_create
 from cipher.orchestration.image_heads import DEFAULT_MIN_STORED_SCORE, write_head_scores
 from cipher.orchestration.image_size import DEFAULT_MIN_IMAGE_SIDE, is_below_min_side
@@ -77,6 +79,7 @@ async def _store_blank_images(session: "AsyncSession", *, blank: list[tuple[dict
     await image_repo.upsert_image_batch(
         [ImageCreate(id=sha256, **meta) for sha256, meta in metadata.items() if sha256 not in embedded]
     )
+    await session.commit()
     if embedded:
         await content_datasets(session, sha256s=list(embedded))
     locations = [
@@ -86,6 +89,7 @@ async def _store_blank_images(session: "AsyncSession", *, blank: list[tuple[dict
     ]
     if locations:
         await PostgresLocationRepository(session=session).upsert_file_locations(rows=locations)
+        await session.commit()
     await PostgresTagRepository(session).refresh(target_type=TagTargetType.CONTENT, target_ids=list(metadata))
 
 
@@ -173,6 +177,7 @@ async def _consumer(
     heads: "TagHeads | None" = None,
 ):
     """Consumer: run inference (plus tag heads, in the same GPU pass, when given) and commit results."""
+    clip_filters = await asyncio.to_thread(lambda: [ClipTagFilter.from_model(model, tag=tag) for tag in CLIP_TAGS])
     pending_imgs, pending_locs, pending_data = [], [], []
     pending_scores: dict[str, dict[str, float]] = {}
 
@@ -180,7 +185,9 @@ async def _consumer(
         batch_data = await queue.get()
         if batch_data is None:
             if pending_imgs:
-                await _flush_to_db(session, pending_imgs, pending_locs, pending_data, heads, pending_scores)
+                await _flush_to_db(
+                    session, pending_imgs, pending_locs, pending_data, clip_filters, heads, pending_scores
+                )
             queue.task_done()
             break
 
@@ -216,7 +223,7 @@ async def _consumer(
         stats["count"] += len(items)
 
         if len(pending_imgs) >= commit_batch_size:
-            await _flush_to_db(session, pending_imgs, pending_locs, pending_data, heads, pending_scores)
+            await _flush_to_db(session, pending_imgs, pending_locs, pending_data, clip_filters, heads, pending_scores)
             pending_imgs.clear()
             pending_locs.clear()
             pending_data.clear()
@@ -227,8 +234,16 @@ async def _consumer(
         logger.info(f"Batch: {len(items)} images in {inf_ms}ms (Total: {stats['count']})")
 
 
-async def _flush_to_db(session: "AsyncSession", images, locations, data, heads=None, scores=None):
-    """Write embeddings, EXIF locations, enrichment status and (when heads ran) tag head scores to DB."""
+async def _flush_to_db(
+    session: "AsyncSession",
+    images: list[ImageCreate],
+    locations,
+    data,
+    clip_filters: list[ClipTagFilter],
+    heads=None,
+    scores=None,
+):
+    """Write embeddings, their `CLIP_TAGS` scores, EXIF locations, enrichment status and tag head scores to DB."""
     img_repo = PostgresImageRepository(session)
     loc_repo = PostgresLocationRepository(session)
     enr_repo = PostgresEnrichmentRepository(session)
@@ -240,8 +255,20 @@ async def _flush_to_db(session: "AsyncSession", images, locations, data, heads=N
     # targets the same conflict key twice, so keep one ImageCreate per id.
     unique_images = list({img.id: img for img in images}.values())
     await img_repo.upsert_image_batch(images=unique_images)
+    await PostgresTagRepository(session).replace_scores(
+        target_type=TagTargetType.CONTENT,
+        target_ids=[image.id for image in unique_images],
+        scores={
+            clip_filter.tag: {image.id: clip_filter.score(image.embedding or []) for image in unique_images}
+            for clip_filter in clip_filters
+        },
+        model=clip_filters[0].model_name,
+        replaces=CLIP_SOURCE_PREFIX,
+    )
+    await session.commit()
     if locations:
         await loc_repo.upsert_file_locations(rows=locations)
+        await session.commit()
     await enr_repo.mark_completed_batch(enrichment_ids=done)
     await session.commit()
     if heads is not None and scores:
@@ -266,6 +293,10 @@ async def embed_images(
         raise ValueError(
             f"Tag heads were trained on {heads.embedding_model!r} embeddings, not {model.model_dir.name!r}"
         )
+    total = await PostgresEnrichmentRepository(session).count_pending(
+        enrichment_type=EnrichmentType.IMAGE_EMBEDDING, enrichable_type=EnrichableType.FILE, dataset_id=dataset_id
+    )
+    commit_batch_size = min(commit_batch_size, math.ceil(total / 4))  # a small run shows its pace too
     stats = {"count": 0}
     start_time = perf_counter()
     queue = asyncio.Queue(maxsize=4)

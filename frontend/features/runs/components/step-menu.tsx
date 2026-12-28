@@ -187,7 +187,7 @@ function StepDetails({ step, label }: { step: PlanRun; label: string }) {
             <Row term="Step pid">{process.pid}</Row>
           </>
         )}
-        <Row term="Started">{step.dateStarted ? ago(step.dateStarted) : "—"}</Row>
+        <Row term="Started">{step.dateStarted && step.status !== "queued" ? ago(step.dateStarted) : "—"}</Row>
         {isLive && <Row term="Last heard">{ago(step.dateHeartbeat) || "—"}</Row>}
         {step.durationSeconds != null && (
           <Row term="Took">{formatDuration(step.durationSeconds).replace(/^~/, "")}</Row>

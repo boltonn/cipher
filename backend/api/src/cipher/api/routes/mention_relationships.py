@@ -11,8 +11,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.datastores import MentionRelationshipRepositoryDep
-from cipher.api.deps.postgres import MentionDatastoreDep, MentionRelationshipDatastoreDep
+from cipher.api.deps.datastores import MentionRelationshipRepositoryDep, MentionRepositoryDep
 from cipher.schemas._base.exceptions import EntityNotFoundError
 from cipher.schemas.graph.mention_relationship import (
     EmailSignature,
@@ -100,8 +99,8 @@ async def list_mention_relationships(
 async def create_mention_relationship(
     draft: MentionRelationshipDraft,
     access: DatasetAccessDep,
-    mentions: MentionDatastoreDep,
-    relations: MentionRelationshipDatastoreDep,
+    mentions: MentionRepositoryDep,
+    relations: MentionRelationshipRepositoryDep,
 ) -> MentionRelationshipView:
     """Record an analyst-drawn relationship (pending until accepted, like an extracted one)."""
     src = await mentions.get_mention(draft.src_mention_id)
@@ -123,7 +122,7 @@ async def update_mention_relationship(
     relation_id: str,
     patch: MentionRelationshipUpdate,
     access: DatasetAccessDep,
-    relations: MentionRelationshipDatastoreDep,
+    relations: MentionRelationshipRepositoryDep,
 ) -> MentionRelationshipView:
     """Change a pending relationship's type, attributes (role) or direction."""
     await _view(relation_id, access, relations)
@@ -139,7 +138,7 @@ async def update_mention_relationship(
     response_model=MentionRelationshipView,
 )
 async def accept_mention_relationship(
-    relation_id: str, user: CurrentUserDep, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
+    relation_id: str, user: CurrentUserDep, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
 ) -> MentionRelationshipView:
     """Add it to the graph as an entity edge; both ends must be resolved first."""
     await _view(relation_id, access, relations)
@@ -155,7 +154,7 @@ async def accept_mention_relationship(
     response_model=MentionRelationshipView,
 )
 async def reject_mention_relationship(
-    relation_id: str, user: CurrentUserDep, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
+    relation_id: str, user: CurrentUserDep, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
 ) -> MentionRelationshipView:
     """Not a real relationship; never offered again."""
     await _view(relation_id, access, relations)
@@ -168,7 +167,7 @@ async def reject_mention_relationship(
     response_model=MentionRelationshipView,
 )
 async def reopen_mention_relationship(
-    relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
+    relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
 ) -> MentionRelationshipView:
     """Back to pending; an accepted one's analyst-made edge is removed."""
     await _view(relation_id, access, relations)
@@ -177,7 +176,7 @@ async def reopen_mention_relationship(
 
 @router.delete("/mention-relationships/{relation_id}", summary="Delete a drawn relationship")
 async def delete_mention_relationship(
-    relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipDatastoreDep
+    relation_id: str, access: DatasetAccessDep, relations: MentionRelationshipRepositoryDep
 ) -> dict:
     """Delete one an analyst drew; extracted ones are rejected instead."""
     await _view(relation_id, access, relations)

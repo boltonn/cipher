@@ -60,7 +60,7 @@ def _location_detail(place: Place, *, dataset_ids: list[str]) -> LocationCreate:
 
 
 async def place_entities(session: AsyncSession, places: list[Place], *, dataset_ids: list[str]) -> dict[str, str]:
-    """Place id -> entity id, creating the global place entity (+ location row) on first sight in `dataset_ids`."""
+    """Place id -> entity id, creating the global place entity (+ location row) on first sight in `dataset_ids`; caller commits."""
     if not places:
         return {}
     existing = await session.execute(
@@ -104,11 +104,13 @@ async def resolve_locations_workflow(
             kinds[place.kind.value] += 1
 
     entity_ids = await place_entities(session, list(places.values()), dataset_ids=[dataset_id])
+    await session.commit()
     mention_repo = PostgresMentionRepository(session=session)
     attached = 0
     for place_id, ids in mention_ids.items():
         for start in range(0, len(ids), _ATTACH_CHUNK):
             attached += await mention_repo.attach_many(ids[start : start + _ATTACH_CHUNK], entity_ids[place_id])
+            await session.commit()
 
     counts = {
         "location_mentions": len(rows),

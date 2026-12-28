@@ -314,6 +314,7 @@ def _run_batch(
 
     def config(ocr_config: OcrConfig | None = None) -> ExtractionConfig:
         return ExtractionConfig(
+            use_cache=False,  # Postgres keeps the text; a cached read would also time as instant
             chunking=chunking,
             include_document_structure=True,
             pdf_options=PdfConfig(hierarchy=HierarchyConfig(include_bbox=True)),
@@ -633,6 +634,7 @@ async def extract_documents_workflow(
                             ocr_backend=ocr.backend if ocr else OcrBackend.NONE,
                         )
                         await extracted_text_repo.upsert(extracted)
+                        await session.commit()
                         completed.append(item.enrichment.id)
                     except Exception as e:
                         logger.error(f"Extraction failed for file {item.resource['id']}: {e}")

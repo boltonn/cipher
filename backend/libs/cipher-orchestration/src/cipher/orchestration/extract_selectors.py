@@ -370,7 +370,7 @@ async def _write_batch(
     if superseded:
         await repos.session.execute(delete(MentionTable).where(MentionTable.id.in_(superseded)))
     mentions = await _resolve_selectors(pending, entity_repo=repos.entities, cache=selector_cache)
-    written = await repos.mentions.add_mentions_batch(mentions, commit=False)
+    written = await repos.mentions.add_mentions_batch(mentions)
     if completed:
         await repos.enrichments.mark_completed_batch(completed)
     await repos.enrichments.mark_failed(failed)
@@ -695,6 +695,7 @@ async def extract_selectors_workflow(
     selector_cache: dict[_SelectorKey, str] = {}
     processed: set[str] = set()  # texts whose body a copy already scanned
 
+    batch_size = min(batch_size, math.ceil(total / 4) or 1)  # a small run shows its pace apart from its start-up too
     with (
         TextScanner(workers=scan_workers() if workers is None else workers) as scanner,
         tqdm(total=total, desc="Extracting selectors", unit=" file") as pbar,

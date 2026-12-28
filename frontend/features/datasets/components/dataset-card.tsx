@@ -63,9 +63,9 @@ function DatasetCardBody({ dataset }: DatasetCardProps) {
         </div>
       ) : (
         <div className="flex justify-between gap-3 pt-3 border-t border-border/50">
-          <Stat icon={<Files size={11} />} label="Files" value={formatCompactNumber(dataset.fileCount)} />
-          <Stat icon={<HardDrive size={11} />} label="Size" value={formatBytes(dataset.totalSizeBytes)} />
-          <Stat icon={<Tags size={11} />} label="Types" value={formatCompactNumber(dataset.filetypeCount)} />
+          <DatasetStat icon={<Files size={11} />} label="Files" value={formatCompactNumber(dataset.fileCount)} />
+          <DatasetStat icon={<HardDrive size={11} />} label="Size" value={formatBytes(dataset.totalSizeBytes)} />
+          <DatasetStat icon={<Tags size={11} />} label="Types" value={formatCompactNumber(dataset.filetypeCount)} />
         </div>
       )}
 
@@ -76,7 +76,16 @@ function DatasetCardBody({ dataset }: DatasetCardProps) {
   );
 }
 
-const Stat = ({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) => (
+/** One small labelled number on a dataset card. */
+export const DatasetStat = ({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: React.ReactNode;
+}) => (
   <div className="flex flex-col gap-0.5">
     <div className="flex items-center gap-1 text-muted-foreground">
       {icon}

@@ -1,9 +1,45 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AnalyticPicture } from "@/features/datasets/components/analytic-picture";
+import { metaFor } from "@/features/datasets/enrichment-steps";
+import { ENRICHMENT_TYPES } from "@/features/datasets/request-types";
 import { DocsIntro } from "@/features/docs/components/docs-intro";
 import { SectionTitle } from "@/features/docs/components/section-title";
 import { SERVICES, STAGES, type Service } from "@/features/docs/lib/analytics";
 import { cn } from "@/lib/utils";
+import { Images } from "lucide-react";
+
+/** Every analytic as a picture: your files in grey, what Cipher finds in them in amber. */
+function AnalyticGallery() {
+  return (
+    <section className="pt-2">
+      <SectionTitle
+        id="pictures"
+        icon={Images}
+        title="What each analytic does"
+        info="Your files are drawn in grey, and what Cipher finds in them in amber."
+      />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {ENRICHMENT_TYPES.map((type) => {
+          const { label, Icon, description, note } = metaFor(type);
+          return (
+            <figure key={type} className="overflow-hidden rounded-lg border border-border bg-card">
+              <AnalyticPicture type={type} className="border-b border-border" />
+              <figcaption className="px-4 py-3">
+                <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  <Icon className="size-4 text-primary" /> {label}
+                </span>
+                <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                  <span className="text-foreground">{description}</span> {note}
+                </span>
+              </figcaption>
+            </figure>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 export default function DocsAnalyticsPage() {
   return (
@@ -16,7 +52,13 @@ export default function DocsAnalyticsPage() {
           ); from a dataset page you can request the ones that haven&apos;t run.
         </p>
       </DocsIntro>
-      <nav aria-label="Pipeline stages" className="mb-2 flex flex-wrap gap-1.5">
+      <nav aria-label="Pipeline stages" className="mb-6 flex flex-wrap gap-1.5">
+        <a
+          href="#pictures"
+          className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+        >
+          What each analytic does
+        </a>
         {STAGES.map((stage) => (
           <a
             key={stage.id}
@@ -27,6 +69,7 @@ export default function DocsAnalyticsPage() {
           </a>
         ))}
       </nav>
+      <AnalyticGallery />
       {STAGES.map((stage) => (
         <section key={stage.id} className="pt-8">
           <SectionTitle id={stage.id} icon={stage.icon} title={stage.title} info={stage.description} />
@@ -88,8 +131,8 @@ function ServiceCard({ svc }: { svc: Service }) {
               ))}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Unsure? Run the default (Indra OCR) on a sample dataset and read a few OCR&apos;d files; if text is
-              garbled or tables are scrambled, use jina-ocr-v1 for that data. Details: docs/running-analytics.md, “OCR”.
+              Unsure? Run it on a sample dataset and read a few OCR&apos;d files. Details: docs/running-analytics.md,
+              “OCR”.
             </p>
           </div>
         )}

@@ -53,7 +53,7 @@ export function DeckWorkspace({ deck }: { deck: Dataset }) {
             href="/datasets"
             className="text-xs font-medium text-muted-foreground transition-colors hover:text-primary"
           >
-            Registry
+            Datasets
           </Link>
           <span className="font-mono text-xs text-primary/80">{deck.name}</span>
         </div>

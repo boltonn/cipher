@@ -78,7 +78,7 @@ async def _persist_attachment(
         is_attachment=is_attachment,
     )
     # No commits here: each email is one savepoint in the batch (`extract_emails_workflow`), committed with it.
-    file = await file_repo.upsert_file(file_create, commit=False)
+    file = await file_repo.upsert_file(file_create)
     if file.is_attachment != is_attachment:  # a row from before attachments were marked
         await session.execute(update(FileTable).where(FileTable.id == file.id).values(is_attachment=is_attachment))
 
@@ -88,7 +88,6 @@ async def _persist_attachment(
             enrichable_type=EnrichableType.FILE,
             enrichable_id=file.id,
             enrichment_types=[EnrichmentType.TEXT_EXTRACTION],
-            commit=False,
         )
 
 

@@ -151,6 +151,7 @@ class FiletypeBreakdownItem(BaseModel):
 
     filetype: str
     count: int
+    filetype_group: str | None = Field(default=None, description="A filetype's group; none on a group's own count")
 
 
 class LoadHistogramBucket(BaseModel):

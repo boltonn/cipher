@@ -93,6 +93,7 @@ async def match_faces_workflow(
     touched = sorted({m.face_id for m in matches})
     if rebuild_cooccurrence and touched:
         await PostgresGraphRepository(session=session).recompute_face_cooccurrence_for_faces(touched)
+    await session.commit()
 
     counts = {
         "anchors": len(anchors),
@@ -107,5 +108,6 @@ async def reset_face_matches(session: "AsyncSession", *, dataset_id: str | None 
     """Delete pending machine-proposed matches. Analyst decisions are untouched."""
     deleted = await PostgresFaceMatchRepository(session=session).delete_automatic_pending(dataset_id=dataset_id)
     await PostgresGraphRepository(session=session).rebuild_face_cooccurrence()
+    await session.commit()
     logger.success(f"Reset face matches: deleted {deleted} pending automatic candidates")
     return {"deleted": deleted}

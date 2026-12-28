@@ -127,4 +127,5 @@ async def propose_family_from_patronymics(session: AsyncSession, dataset_id: str
                 )
             )
     await PostgresRelationshipCandidateRepository(session=session).create_batch(candidates)
+    await session.commit()
     return {"parent_suggestions": parents, "sibling_suggestions": len(candidates) - parents}

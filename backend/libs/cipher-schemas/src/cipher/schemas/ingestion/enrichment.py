@@ -51,8 +51,8 @@ ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
     EnrichmentType.EXIF_LOCATION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.FACE_DETECTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.PLATE_DETECTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
-    # Candidates come from OCR'd text (an MRZ or document words) and CLIP scores on image embeddings.
-    EnrichmentType.IDENTITY_DOCUMENT: (EnrichmentType.OCR, EnrichmentType.IMAGE_EMBEDDING),
+    # Candidates are the images whose embedding looks like one; text (an MRZ or document words) adds more.
+    EnrichmentType.IDENTITY_DOCUMENT: (EnrichmentType.IMAGE_EMBEDDING,),
     EnrichmentType.CONTACT_EXTRACTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     EnrichmentType.TABLE_EXTRACTION: (EnrichmentType.ARCHIVE_EXTRACTION,),
     # PDFs only: OCR merges scanned pages into the xberg extraction (images need nothing).
@@ -61,10 +61,8 @@ ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
     EnrichmentType.SELECTOR_EXTRACTION: (EnrichmentType.TEXT_EXTRACTION,),
     EnrichmentType.ENTITY_EXTRACTION: (EnrichmentType.TEXT_EXTRACTION,),
     EnrichmentType.SIGNATURE_EXTRACTION: (EnrichmentType.TEXT_EXTRACTION,),
-    EnrichmentType.RELATIONSHIP_EXTRACTION: (
-        EnrichmentType.ENTITY_EXTRACTION,
-        EnrichmentType.SELECTOR_EXTRACTION,
-    ),
+    # It links email addresses, so it needs those and no names.
+    EnrichmentType.RELATIONSHIP_EXTRACTION: (EnrichmentType.SELECTOR_EXTRACTION,),
     EnrichmentType.FACE_MATCHING: (EnrichmentType.FACE_DETECTION,),
     # Emblems are found among embedded images (CLIP scores), then owners proposed for them.
     EnrichmentType.EMBLEM_DETECTION: (EnrichmentType.IMAGE_EMBEDDING,),
@@ -76,25 +74,50 @@ ENRICHMENT_DEPENDENCIES: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
 }
 
 # Order without requirement: when both are planned, the key waits for these, but choosing the key never
-# adds them. Image steps cover the images inside documents only when image extraction runs first.
+# adds them. Files attached to emails exist once text extraction has read the emails. Image steps cover the
+# images inside documents only when image extraction runs first, OCR reads
+# the images whose embeddings look like text, and the text it finds is only read by steps that start after it
+# (`step_dependencies` skips that wait for a step set to read neither PDFs nor images).
 ENRICHMENT_RUNS_AFTER: dict[EnrichmentType, tuple[EnrichmentType, ...]] = {
     **{
-        image_step: (EnrichmentType.IMAGE_EXTRACTION,)
+        file_step: (EnrichmentType.TEXT_EXTRACTION,)
+        for file_step in (
+            EnrichmentType.EXIF_LOCATION,
+            EnrichmentType.CONTACT_EXTRACTION,
+            EnrichmentType.TABLE_EXTRACTION,
+        )
+    },
+    **{
+        image_step: (EnrichmentType.TEXT_EXTRACTION, EnrichmentType.IMAGE_EXTRACTION)
         for image_step in (
             EnrichmentType.IMAGE_EMBEDDING,
             EnrichmentType.FACE_DETECTION,
             EnrichmentType.PLATE_DETECTION,
         )
     },
+    EnrichmentType.OCR: (EnrichmentType.IMAGE_EMBEDDING,),
+    **{
+        text_step: (EnrichmentType.OCR,)
+        for text_step in (
+            EnrichmentType.TEXT_EMBEDDING,
+            EnrichmentType.SELECTOR_EXTRACTION,
+            EnrichmentType.ENTITY_EXTRACTION,
+            EnrichmentType.EVENT_EXTRACTION,
+            EnrichmentType.TEXT_SUMMARIZATION,
+        )
+    },
+    # Scanned PDFs that hold one are only found by the text OCR reads in them.
+    EnrichmentType.IDENTITY_DOCUMENT: (EnrichmentType.OCR,),
     # Owners by name need the organizations that text mentions.
     EnrichmentType.EMBLEM_MATCHING: (EnrichmentType.ENTITY_EXTRACTION,),
 }
 
 
 # Enrichments that read `ExtractedText.content` but aren't listed above as needing text extraction:
-# events also parse `.ics` files directly, and summaries cover mapped tables too.
+# events also parse `.ics` files directly, summaries cover mapped tables too, and identity documents are picked
+# by their look as well as their text.
 TEXT_READERS: frozenset[EnrichmentType] = frozenset(
-    {EnrichmentType.EVENT_EXTRACTION, EnrichmentType.TEXT_SUMMARIZATION}
+    {EnrichmentType.EVENT_EXTRACTION, EnrichmentType.TEXT_SUMMARIZATION, EnrichmentType.IDENTITY_DOCUMENT}
 )
 
 # Produce text rather than read it: a change to the text is what they would cause, not undo.
@@ -141,7 +164,7 @@ DEFAULT_FILETYPE_GROUPS: dict[EnrichmentType, tuple[str, ...]] = {
 
 
 class FiletypeSelection(BaseModel):
-    """Which files a text step reads: whole filetype groups, minus single filetypes, plus filetypes of other groups."""
+    """Which files a step reads: whole filetype groups, minus single filetypes, plus filetypes of other groups."""
 
     filetype_groups: list[str] = Field(default=[], description="Filetype groups read whole")
     filetypes: list[str] = Field(default=[], description="Single filetypes read from groups not in filetype_groups")
@@ -205,10 +228,110 @@ class FiletypeSelection(BaseModel):
             raise ValueError("; ".join(problems))
         return [filetype for filetype in (*self.filetypes, *self.exclude_filetypes) if filetype not in group_of]
 
+    def reads(self, filetype: str, *, group: str) -> bool:
+        """Whether files of this filetype are read."""
+        return filetype not in self.exclude_filetypes if group in self.filetype_groups else filetype in self.filetypes
+
     def groups_to_read(self, group_of: Mapping[str, str]) -> list[str]:
         """The selected groups, then the groups of single filetypes read from other groups."""
         extra = (group_of[filetype] for filetype in self.filetypes if filetype in group_of)
         return list(dict.fromkeys([*self.filetype_groups, *extra]))
+
+    def check_reads(self, filetypes: Iterable[str], *, group_of: Mapping[str, str]) -> list[str]:
+        """Raise on a filetype that isn't read; return the ones `group_of` doesn't know."""
+        asked = list(filetypes)
+        if unread := [t for t in asked if t in group_of and not self.reads(t, group=group_of[t])]:
+            raise ValueError(f"it can't read {', '.join(unread)}")
+        return [filetype for filetype in asked if filetype not in group_of]
+
+    def limited_to(self, filetypes: Iterable[str] = (), *, without: Iterable[str] = ()) -> "FiletypeSelection":
+        """Only these filetypes of the ones read (all when none are given), without the ones to skip.
+
+        Raises:
+            ValueError: nothing is left.
+        """
+        only, skipped = list(filetypes), set(without)
+        return FiletypeSelection(
+            filetype_groups=[] if only else self.filetype_groups,
+            filetypes=[filetype for filetype in only or self.filetypes if filetype not in skipped],
+            exclude_filetypes=[] if only else sorted(skipped - set(self.filetypes)),
+        )
+
+    def narrowed_by(
+        self, before: "FiletypeSelection | None", *, group_of: Mapping[str, str], offered: Iterable[str] | None = None
+    ) -> "FiletypeSelection | None":
+        """What is left of this selection without the files `before` leaves out; None when nothing is.
+
+        Args:
+            before: The files an earlier step read (None: not one), or that the whole plan is limited to.
+            group_of: Each known filetype's group.
+            offered: The groups `before` is chosen from (every group when omitted). One of them it doesn't read was
+                left out on purpose; what isn't among them was never its to read, so it stays.
+        """
+        whole, single, excluded = (
+            (before.filetype_groups, before.filetypes, before.exclude_filetypes) if before else ([], [], [])
+        )
+
+        def is_left_out(group: str | None) -> bool:
+            return group not in whole and (offered is None or group in offered)
+
+        groups = [group for group in self.filetype_groups if not is_left_out(group)]
+        kept = [t for t in self.filetypes if not is_left_out(group_of.get(t)) and t not in excluded]
+        kept += [t for t in single if is_left_out(group_of.get(t)) and self.reads(t, group=group_of.get(t, ""))]
+        if not (groups or kept):
+            return None
+        excluded = [t for t in (*self.exclude_filetypes, *excluded) if group_of.get(t) in groups]
+        return FiletypeSelection(
+            filetype_groups=groups,
+            filetypes=list(dict.fromkeys(kept)),
+            exclude_filetypes=list(dict.fromkeys(excluded)),
+        )
+
+    def joined_with(self, other: "FiletypeSelection", *, group_of: Mapping[str, str]) -> "FiletypeSelection":
+        """The files either selection reads."""
+        groups = list(dict.fromkeys([*self.filetype_groups, *other.filetype_groups]))
+        singles = [t for t in (*self.filetypes, *other.filetypes) if group_of.get(t) not in groups]
+        excluded = [
+            t
+            for t in (*self.exclude_filetypes, *other.exclude_filetypes)
+            if not any(files.reads(t, group=group_of.get(t, "")) for files in (self, other))
+        ]
+        return FiletypeSelection(
+            filetype_groups=groups,
+            filetypes=list(dict.fromkeys(singles)),
+            exclude_filetypes=list(dict.fromkeys(excluded)),
+        )
+
+
+_IMAGES = FiletypeSelection(filetype_groups=["image"])
+_IMAGES_AND_PDFS = FiletypeSelection(
+    filetypes=["pdf", "bmp", "gif", "heif", "jp2", "jpeg", "png", "psd", "qoi", "tga", "tiff", "webp"]
+)
+_EMAILS = FiletypeSelection(filetype_groups=["email"])
+
+# What every other analytic can read, or works from the results of. The ones that take `filetypes` and
+# `exclude_filetypes` read some of these; `tests/test_run_plan.py` holds the lists in step with the readers.
+READABLE_FILES: dict[EnrichmentType, FiletypeSelection] = {
+    # The group also holds non-containers (onnx, npy, ...) the analytic leaves alone.
+    EnrichmentType.ARCHIVE_EXTRACTION: FiletypeSelection(filetype_groups=["archive"]),
+    EnrichmentType.IMAGE_EXTRACTION: FiletypeSelection(
+        filetypes=["pdf", "doc", "docx", "dotx", "odt", "ppt", "pptx", "odp", "xls", "xlsb", "xlsx", "ods"]
+    ),
+    EnrichmentType.OCR: _IMAGES_AND_PDFS,
+    EnrichmentType.IDENTITY_DOCUMENT: _IMAGES_AND_PDFS,
+    EnrichmentType.IMAGE_EMBEDDING: _IMAGES,
+    EnrichmentType.EXIF_LOCATION: _IMAGES,
+    EnrichmentType.FACE_DETECTION: _IMAGES,
+    EnrichmentType.FACE_MATCHING: _IMAGES,
+    EnrichmentType.FACE_CLUSTERING: _IMAGES,
+    EnrichmentType.PLATE_DETECTION: _IMAGES,
+    EnrichmentType.EMBLEM_DETECTION: _IMAGES,
+    EnrichmentType.EMBLEM_MATCHING: _IMAGES,
+    EnrichmentType.TABLE_EXTRACTION: FiletypeSelection(filetype_groups=["table"], filetypes=["json", "jsonl"]),
+    EnrichmentType.CONTACT_EXTRACTION: FiletypeSelection(filetype_groups=["contact"]),
+    EnrichmentType.SIGNATURE_EXTRACTION: _EMAILS,
+    EnrichmentType.RELATIONSHIP_EXTRACTION: _EMAILS,
+}
 
 
 # Groups whose files are text-bearing by nature; any other group's files are queued for a text

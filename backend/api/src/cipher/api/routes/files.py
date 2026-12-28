@@ -1,43 +1,30 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from clir.api.deps import TextEmbeddingModelDep
-from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from filetyper.models.magic import MagicNumberFilterTyper
 from pydantic import Field
 from pyparse.parsers.email import SUPPORTED_FILETYPES as SUPPORTED_EMAIL_FILETYPES, EmailOptions, parse_email
 from pyparse.parsers.email.quotes import find_quoted_blocks
 from pyparse.parsers.email.subjects import subject_key
-from pyprompt import PromptRunner, Settings
+from pyprompt.api.deps import PromptRunnerDep
 
 from cipher.api.deps.access import DatasetAccess, DatasetAccessDep
 from cipher.api.deps.authentication import AdminUserDep, CurrentUserDep
-from cipher.api.deps.connections import DatastoresDep, SessionDep, chunk_retrieval_repository
+from cipher.api.deps.connections import RequestTransactionDep
 from cipher.api.deps.datastores import (
     ChunkRetrievalRepositoryDep,
     ExtractedTextRepositoryDep,
     FileRepositoryDep,
     ImageRepositoryDep,
 )
-from cipher.api.deps.postgres import (
-    EnrichmentDatastoreDep,
-    ExtractedTextDatastoreDep,
-    FileDatastoreDep,
-)
+from cipher.api.deps.postgres import EnrichmentRepositoryDep
+from cipher.api.deps.services import FileReaderServiceDep, TextEditorServiceDep
 from cipher.api.settings import settings as _settings
 from cipher.api.utils import download_uri, file_response, resized_image_response
 from cipher.datastores.base.file import FileRepository
-from cipher.orchestration.correct_text import (
-    add_block,
-    correct_block as correct_layout_block,
-    correct_text,
-    merge_blocks,
-    remove_block,
-)
-from cipher.orchestration.extract_events import suggest_file_events
 from cipher.orchestration.quoted_copies import QuotingEmail, linked_by_quotes, quoting_email
-from cipher.orchestration.summarize import summarize_file as summarize
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas._base.common import ModelTagType, TagRequest, TagsUpdate
 from cipher.schemas.content.document import DocumentMetadata
@@ -81,8 +68,20 @@ async def get_accessible_file(*, file_id: str, datastore: FileRepository, access
     return file
 
 
+async def require_file(
+    id: str, access: DatasetAccessDep, datastore: FileRepositoryDep, transaction: RequestTransactionDep
+) -> File:
+    """Route dependency: the `{id}` file, which must be in a dataset the user can see."""
+    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
+    await transaction.commit()  # gives the connection back: the route may go on to wait on an LLM
+    return file
+
+
+AccessibleFileDep = Annotated[File, Depends(require_file)]
+
+
 @router.post("/tag", summary="Tag many files at once", status_code=204)
-async def tag_files(body: FilesTagRequest, access: DatasetAccessDep, datastore: FileDatastoreDep) -> None:
+async def tag_files(body: FilesTagRequest, access: DatasetAccessDep, datastore: FileRepositoryDep) -> None:
     """Label every listed file's content with `tag` as yours (every copy of the bytes follows)."""
     for file_id in dict.fromkeys(body.file_ids):
         await get_accessible_file(file_id=file_id, datastore=datastore, access=access)
@@ -99,7 +98,7 @@ class TextCopies(BaseModel):
 
 
 @router.get("/texts/{text_id}/copies", summary="Files holding an extracted text", response_model=TextCopies)
-async def get_text_copies(text_id: str, texts: ExtractedTextDatastoreDep) -> TextCopies:
+async def get_text_copies(text_id: str, texts: ExtractedTextRepositoryDep) -> TextCopies:
     """Copies of a shared text (a text span's mentions point at the text, not a file); 404 when none is visible."""
     file_ids = await texts.get_copies(text_id)
     if not file_ids:
@@ -113,10 +112,11 @@ async def get_file(id: str, access: DatasetAccessDep, datastore: FileRepositoryD
     return await get_accessible_file(file_id=id, datastore=datastore, access=access)
 
 
-@router.get("/{id}/children", summary="Files found inside a file", response_model=list[File])
+@router.get(
+    "/{id}/children", summary="Files found inside a file", response_model=list[File], dependencies=[AccessibleFileDep]
+)
 async def get_file_children(
     id: str,
-    access: DatasetAccessDep,
     datastore: FileRepositoryDep,
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
     attachments_only: Annotated[
@@ -124,40 +124,31 @@ async def get_file_children(
     ] = False,
 ):
     """An email's attachments or an archive's members, in path order."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     return await datastore.list_children(parent_id=id, limit=limit, attachments_only=attachments_only)
 
 
-@router.patch("/{id}/tag", summary="Toggle a positive or negative tag on a file", response_model=File)
+@router.patch(
+    "/{id}/tag",
+    summary="Toggle a positive or negative tag on a file",
+    response_model=File,
+    dependencies=[AccessibleFileDep],
+)
 async def toggle_file_tag(
-    id: str, tag_data: Annotated[TagRequest, Body(...)], access: DatasetAccessDep, datastore: FileDatastoreDep
+    id: str, tag_data: Annotated[TagRequest, Body(...)], access: DatasetAccessDep, datastore: FileRepositoryDep
 ):
     """Toggle a tag: `positive` goes in `tags`, `negative` in `negativeTags`; a tag is in at most one."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     file = await datastore.toggle_tag(file_id=id, tag=tag_data.tag, tag_type=tag_data.type, user_id=access.user.id)
     if file is None:
         raise HTTPException(status_code=404, detail="File not found")
     return file
 
 
-@router.put("/{id}/tags", summary="Set a file's tags", response_model=File)
+@router.put("/{id}/tags", summary="Set a file's tags", response_model=File, dependencies=[AccessibleFileDep])
 async def set_file_tags(
-    id: str, data: Annotated[TagsUpdate, Body(...)], access: DatasetAccessDep, datastore: FileDatastoreDep
+    id: str, data: Annotated[TagsUpdate, Body(...)], access: DatasetAccessDep, datastore: FileRepositoryDep
 ):
     """Set the positive tags of the file's content (every copy shares them); changes are recorded as yours."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     return await datastore.set_tags(file_id=id, tags=data.tags, user_id=access.user.id)
-
-
-_summary_runner = None
-
-
-def _runner():
-    """One prompt runner for the app's lifetime (same `LLM__*` settings as chat)."""
-    global _summary_runner
-    if _summary_runner is None:
-        _summary_runner = PromptRunner(Settings())
-    return _summary_runner
 
 
 def _summary(chunk) -> FileSummary:
@@ -173,14 +164,12 @@ def _summary(chunk) -> FileSummary:
 
 @router.get("/{id}/summary", summary="A file's cached AI summary", response_model=FileSummary)
 async def get_file_summary(
+    file: AccessibleFileDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileRepositoryDep,
-    texts: ExtractedTextDatastoreDep,
+    texts: ExtractedTextRepositoryDep,
     chunks: ChunkRetrievalRepositoryDep,
 ):
     """404 until the file's content (its text, else its bytes; shared by every copy) has been summarized."""
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     key = (await texts.get_text_ids([id])).get(id) or file.sha256
     chunk = await chunks.summary_for(content_key=key) if key else None
     if chunk is None:
@@ -189,13 +178,15 @@ async def get_file_summary(
 
 
 @router.post(
-    "/{id}/summary", summary="Summarize a file with the LLM (cached as a summary chunk)", response_model=FileSummary
+    "/{id}/summary",
+    summary="Summarize a file with the LLM (cached as a summary chunk)",
+    response_model=FileSummary,
+    dependencies=[AccessibleFileDep],
 )
 async def summarize_file(
+    runner: PromptRunnerDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
-    model: TextEmbeddingModelDep,
+    reader: FileReaderServiceDep,
     force: Annotated[bool, Query(description="Write a fresh summary even if one is cached")] = False,
 ):
     """Return the file's summary, writing one first if its content has none (or `force`).
@@ -203,12 +194,7 @@ async def summarize_file(
     Stored as a summary chunk (embedded now, so it's searchable straight away) on the file's text, else on its
     bytes, so every copy, in any dataset, shares it. 422 when there's nothing to read yet.
     """
-
-    async def embed(text: str) -> list[float]:
-        return await model.infer(text=text, task="retrieval", is_query=False)
-
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    chunk = await summarize(datastore.session, _runner(), id, embed=embed, force=force)
+    chunk = await reader.summarize(runner, id, force=force)
     if chunk is None:
         raise HTTPException(status_code=422, detail="Nothing to summarize: no text, or the table isn't mapped yet")
     return _summary(chunk)
@@ -220,9 +206,9 @@ async def summarize_file(
     response_model=list[EventSuggestion],
 )
 async def suggest_file_events_route(
-    id: str,
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
+    file: AccessibleFileDep,
+    runner: PromptRunnerDep,
+    reader: FileReaderServiceDep,
     is_travel_only: Annotated[
         bool, Query(alias="isTravelOnly", description="Trips and stays only (the `travel` tag's prompt)")
     ] = False,
@@ -231,11 +217,8 @@ async def suggest_file_events_route(
 
     Empty when the file has no text or the model found nothing; 503 when the LLM server is unreachable.
     """
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     try:
-        return await suggest_file_events(
-            datastore.session, _runner(), id, dataset_id=file.dataset_id, travel_only=is_travel_only
-        )
+        return await reader.suggest_events(runner, file, travel_only=is_travel_only)
     except LlmUnreachableError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
@@ -251,18 +234,17 @@ class FiletypeUpdate(BaseModel):
 
 @router.patch("/{id}/filetype", summary="Correct a file's filetype", response_model=File, dependencies=[AdminUserDep])
 async def set_file_filetype(
+    file: AccessibleFileDep,
     id: str,
     data: Annotated[FiletypeUpdate, Body(...)],
-    access: DatasetAccessDep,
-    datastore: FileDatastoreDep,
-    enrichments: EnrichmentDatastoreDep,
+    datastore: FileRepositoryDep,
+    enrichments: EnrichmentRepositoryDep,
 ):
     """Admin: correct a misdetected filetype on every copy of the file's content.
 
     Unfinished enrichment rows (queued or failed under the wrong type) are dropped, so each
     step's next run re-queues the file only if it fits the corrected type.
     """
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     info = _file_typer.get_filetype_info(data.filetype)
     if info is None:
         raise HTTPException(status_code=400, detail=f"Unknown filetype: {data.filetype}")
@@ -272,21 +254,17 @@ async def set_file_filetype(
         filetype_group=info["filetype_group"],
         mime_type=info["mime_type"] or "application/octet-stream",
     )
-    await datastore.session.commit()
     await enrichments.delete_unfinished_for_files(file_ids=file_ids)
-    await enrichments.session.commit()
     return await datastore.get_file_by_id(file_id=id)
 
 
 @router.get("/{id}/view", summary="Download file by ID")
 async def download_file_by_id(
+    file: AccessibleFileDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileRepositoryDep,
     range_header: Annotated[str | None, Header(alias="Range", include_in_schema=False)] = None,
 ) -> Response:
     """A file's raw bytes, honouring `Range` so viewers fetch only the pages they draw."""
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
         raise HTTPException(status_code=404, detail=f"File not found: {id}")
     return await run_in_threadpool(
@@ -301,9 +279,8 @@ async def download_file_by_id(
 
 @router.get("/{id}/preview", summary="Browser-displayable JPEG for an image file")
 async def preview_image_file(
+    file: AccessibleFileDep,
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileRepositoryDep,
     max_dim: int = Query(default=1600, ge=64, le=4096, alias="max"),
 ):
     """Return a resized inline JPEG for an image file (HEIC/HEIF included, via pillow-heif).
@@ -311,7 +288,6 @@ async def preview_image_file(
     Works for any image `File` -- no `Image` pipeline row required -- so the map
     and file viewer can show a live preview immediately after ingestion.
     """
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
         raise HTTPException(status_code=404, detail=f"File not found: {id}")
     if file.filetype_group != "image":
@@ -336,13 +312,12 @@ class EmailView(EmailBase):
     response_model=EmailView,
 )
 async def get_file_email(
+    file: AccessibleFileDep,
     id: str,
     access: DatasetAccessDep,
-    datastore: FileRepositoryDep,
     extracted_text_datastore: ExtractedTextRepositoryDep,
 ):
     """Parse a stored email file on demand and return its structured representation for display."""
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if file.uri is None:
         raise HTTPException(status_code=404, detail=f"File not found: {id}")
     if file.filetype not in SUPPORTED_EMAIL_FILETYPES:
@@ -407,13 +382,12 @@ def link_conversation(
     response_model=EmailConversation,
 )
 async def get_file_conversation(
+    file: AccessibleFileDep,
     id: str,
     access: DatasetAccessDep,
-    datastore: FileRepositoryDep,
     extracted_text_datastore: ExtractedTextRepositoryDep,
 ):
     """The emails sharing this email's `conversation_id`, plus same-subject emails within 30 days linked by quoted text."""
-    file = await get_accessible_file(file_id=id, datastore=datastore, access=access)
     extracted = await extracted_text_datastore.get_by_file_id(id)
     if extracted is None or not isinstance(extracted.metadata, EmailMetadata):
         raise HTTPException(status_code=404, detail=f"No extracted email for file: {id}")
@@ -456,12 +430,10 @@ async def get_file_conversation(
     "/{id}/image",
     summary="Get the Image record for a file, if the images pipeline has processed it",
     response_model=ImagePublic,
+    dependencies=[AccessibleFileDep],
 )
-async def get_file_image(
-    id: str, access: DatasetAccessDep, datastore: FileRepositoryDep, image_datastore: ImageRepositoryDep
-):
+async def get_file_image(id: str, image_datastore: ImageRepositoryDep):
     """Look up the Image entity (EXIF metadata, embedding-backed similarity) for a file."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     image = await image_datastore.get_image_by_file_id(file_id=id)
     if image is None:
         raise HTTPException(status_code=404, detail=f"No image record found for file: {id}")
@@ -493,16 +465,11 @@ class FileText(BaseModel):
 
 
 @router.get(
-    "/{id}/text",
-    summary="Get a file's extracted text",
-    response_model=FileText,
+    "/{id}/text", summary="Get a file's extracted text", response_model=FileText, dependencies=[AccessibleFileDep]
 )
 async def get_file_text(
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileRepositoryDep,
     extracted_text_datastore: ExtractedTextRepositoryDep,
-    texts: ExtractedTextDatastoreDep,
     chunk_datastore: ChunkRetrievalRepositoryDep,
 ):
     """Return the stored extractor output verbatim.
@@ -512,13 +479,12 @@ async def get_file_text(
     string, so any reconstruction would break highlighting (and would drop
     content wherever a chunk is missing from the index).
     """
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     extracted = await extracted_text_datastore.get_by_file_id(file_id=id)
     if extracted is None:
         raise HTTPException(status_code=404, detail=f"No extracted text found for file: {id}")
 
     chunk_count = len(await chunk_datastore.spans_for_file(id))
-    copies = [file_id for file_id in await texts.get_copies(extracted.id) if file_id != id]
+    copies = [file_id for file_id in await extracted_text_datastore.get_copies(extracted.id) if file_id != id]
     metadata = extracted.metadata if isinstance(extracted.metadata, DocumentMetadata) else None
     return FileText(
         extracted_text_id=extracted.id,
@@ -543,17 +509,19 @@ class MentionsChecked(BaseModel):
     is_checked: bool = Field(description="True once every mention in the text is right")
 
 
-@router.put("/{id}/text/mentions-checked", summary="Mark a text's mentions as checked", status_code=204)
+@router.put(
+    "/{id}/text/mentions-checked",
+    summary="Mark a text's mentions as checked",
+    status_code=204,
+    dependencies=[AccessibleFileDep],
+)
 async def set_mentions_checked(
     id: str,
     body: Annotated[MentionsChecked, Body(...)],
-    access: DatasetAccessDep,
     user: CurrentUserDep,
-    datastore: FileRepositoryDep,
-    texts: ExtractedTextDatastoreDep,
+    texts: ExtractedTextRepositoryDep,
 ):
     """Mark the file's text (shared by every copy) as having right mentions, so retraining can use it."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     extracted = await texts.get_by_file_id(file_id=id)
     if extracted is None:
         raise HTTPException(status_code=404, detail=f"No extracted text found for file: {id}")
@@ -564,18 +532,14 @@ async def set_mentions_checked(
     "/{id}/text",
     summary="Correct a file's extracted text",
     response_model=TextCorrectionSummary,
-    dependencies=[AdminUserDep],
+    dependencies=[AdminUserDep, AccessibleFileDep],
 )
 async def correct_file_text(
     id: str,
     body: Annotated[TextCorrectionRequest, Body(...)],
-    access: DatasetAccessDep,
     user: CurrentUserDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
-    session: SessionDep,
-    stores: DatastoresDep,
-    model: TextEmbeddingModelDep,
+    extracted_text_datastore: ExtractedTextRepositoryDep,
+    editor: TextEditorServiceDep,
 ):
     """Admin: correct an OCR'd text -- shared by every file and dataset holding it -- moving its mentions and chunks along.
 
@@ -583,33 +547,16 @@ async def correct_file_text(
     would happen (mentions renamed or lost) without writing. 409 while a step that reads the text is
     running on these files.
     """
-    await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
+    await _ocr_text(id, extracted_text_datastore=extracted_text_datastore)
     try:
-        summary = await correct_text(
-            session,
-            file_id=id,
-            content=body.content,
-            corrected_by=user.id,
-            chunk_store=chunk_retrieval_repository(session, stores=stores),
-            rerun=body.rerun,
-            embed=model.encode_passages,
-            tokenizer=model.tokenizer,
-            dry_run=body.dry_run,
-        )
+        summary = await editor.correct(id, body, corrected_by=user.id)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return _saved(summary, dry_run=body.dry_run)
 
 
-async def _ocr_text(
-    id: str,
-    *,
-    datastore: FileRepository,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
-    access: DatasetAccess,
-) -> None:
+async def _ocr_text(id: str, *, extracted_text_datastore: ExtractedTextRepositoryDep) -> None:
     """404 without extracted text, 422 unless OCR read it: only OCR text is corrected."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     extracted = await extracted_text_datastore.get_by_file_id(file_id=id)
     if extracted is None:
         raise HTTPException(status_code=404, detail=f"No extracted text found for file: {id}")
@@ -630,16 +577,14 @@ def _saved(summary: TextCorrectionSummary, *, dry_run: bool) -> TextCorrectionSu
     "/{id}/text/blocks/{index}",
     summary="Correct an OCR text block's box or label",
     response_model=PageBlock,
-    dependencies=[AdminUserDep],
+    dependencies=[AdminUserDep, AccessibleFileDep],
 )
 async def correct_block(
     id: str,
     index: int,
     body: Annotated[PageBlockUpdate, Body(...)],
-    access: DatasetAccessDep,
     user: CurrentUserDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
+    editor: TextEditorServiceDep,
 ) -> PageBlock:
     """Admin: move, resize, relabel or retext OCR block `index` (in `GET /files/{id}/text`'s `layout`) on every copy.
 
@@ -648,88 +593,53 @@ async def correct_block(
 
     The label is one of the OCR engine's block types (a heading, a table …). Its lines move with the box; the English drawn over the file is rebuilt in the new place.
     """
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    session = extracted_text_datastore.session
     try:
-        block = await correct_layout_block(
-            session,
-            file_id=id,
-            index=index,
-            box=body.box,
-            label=body.label,
-            block_text=body.text,
-            corrected_by=user.id,
-        )
+        return await editor.correct_block(id, index, body, corrected_by=user.id)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    await session.commit()
-    return block
 
 
 @router.post(
     "/{id}/text/blocks/merge",
     summary="Merge OCR text blocks into one",
     response_model=PageBlock,
-    dependencies=[AdminUserDep],
+    dependencies=[AdminUserDep, AccessibleFileDep],
 )
 async def merge_text_blocks(
     id: str,
     body: Annotated[PageBlockMerge, Body(...)],
-    access: DatasetAccessDep,
     user: CurrentUserDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
+    editor: TextEditorServiceDep,
 ) -> PageBlock:
     """Admin: blocks that are one region (a logo's words read in pieces) become one box; the text is unchanged."""
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
-    session = extracted_text_datastore.session
     try:
-        block = await merge_blocks(session, file_id=id, indexes=body.indexes, corrected_by=user.id)
+        return await editor.merge_blocks(id, body.indexes, corrected_by=user.id)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    await session.commit()
-    return block
 
 
 @router.post(
     "/{id}/text/blocks",
     summary="Add a block of text OCR missed",
     response_model=TextCorrectionSummary,
-    dependencies=[AdminUserDep],
+    dependencies=[AdminUserDep, AccessibleFileDep],
 )
 async def add_text_block(
     id: str,
     body: Annotated[PageBlockCreate, Body(...)],
-    access: DatasetAccessDep,
     user: CurrentUserDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
-    session: SessionDep,
-    stores: DatastoresDep,
-    model: TextEmbeddingModelDep,
+    extracted_text_datastore: ExtractedTextRepositoryDep,
+    editor: TextEditorServiceDep,
 ):
     """Admin: a box drawn on a page and the text in it, added to the text where it reads on the page (every copy).
 
     Saved like `PUT /files/{id}/text` (same review: `dryRun`, `rerun`, 409 while a step reading the text runs).
     A file with no text yet (OCR found none or hasn't run) starts its text with this block.
     """
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     if await extracted_text_datastore.get_by_file_id(file_id=id) is not None:
-        await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
+        await _ocr_text(id, extracted_text_datastore=extracted_text_datastore)
     try:
-        summary = await add_block(
-            session,
-            file_id=id,
-            page=body.page,
-            box=body.box,
-            text=body.text,
-            corrected_by=user.id,
-            chunk_store=chunk_retrieval_repository(session, stores=stores),
-            rerun=body.rerun,
-            embed=model.encode_passages,
-            tokenizer=model.tokenizer,
-            dry_run=body.dry_run,
-        )
+        summary = await editor.add_block(id, body, corrected_by=user.id)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return _saved(summary, dry_run=body.dry_run)
@@ -739,18 +649,14 @@ async def add_text_block(
     "/{id}/text/blocks/{index}",
     summary="Remove an OCR text block that isn't text",
     response_model=TextCorrectionSummary,
-    dependencies=[AdminUserDep],
+    dependencies=[AdminUserDep, AccessibleFileDep],
 )
 async def remove_text_block(
     id: str,
     index: int,
-    access: DatasetAccessDep,
     user: CurrentUserDep,
-    datastore: FileDatastoreDep,
-    extracted_text_datastore: ExtractedTextDatastoreDep,
-    session: SessionDep,
-    stores: DatastoresDep,
-    model: TextEmbeddingModelDep,
+    extracted_text_datastore: ExtractedTextRepositoryDep,
+    editor: TextEditorServiceDep,
     rerun: Annotated[list[EnrichmentType], Query(description="Steps to redo on the new text")] = [],  # noqa: B006
     dry_run: Annotated[bool, Query(alias="dryRun", description="Only report what removing would do")] = False,
 ):
@@ -758,19 +664,9 @@ async def remove_text_block(
 
     Saved like `PUT /files/{id}/text`: the dry run lists the marked names that go with the text.
     """
-    await _ocr_text(id, datastore=datastore, extracted_text_datastore=extracted_text_datastore, access=access)
+    await _ocr_text(id, extracted_text_datastore=extracted_text_datastore)
     try:
-        summary = await remove_block(
-            session,
-            file_id=id,
-            index=index,
-            corrected_by=user.id,
-            chunk_store=chunk_retrieval_repository(session, stores=stores),
-            rerun=rerun,
-            embed=model.encode_passages,
-            tokenizer=model.tokenizer,
-            dry_run=dry_run,
-        )
+        summary = await editor.remove_block(id, index, corrected_by=user.id, rerun=rerun, dry_run=dry_run)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return _saved(summary, dry_run=dry_run)
@@ -805,11 +701,10 @@ class FileTables(BaseModel):
     "/{id}/table",
     summary="Get a file's structured table data",
     response_model=FileTables,
+    dependencies=[AccessibleFileDep],
 )
 async def get_file_table(
     id: str,
-    access: DatasetAccessDep,
-    datastore: FileRepositoryDep,
     extracted_text_datastore: ExtractedTextRepositoryDep,
 ):
     """Return structured tables extracted from a file (csv/tsv/json/jsonl/xlsx/...), if any.
@@ -817,7 +712,6 @@ async def get_file_table(
     Each sheet is capped at `MAX_TABLE_ROWS`; `truncated`/`total_rows` tell the
     client when it's only seeing a prefix of the full table.
     """
-    await get_accessible_file(file_id=id, datastore=datastore, access=access)
     extracted = await extracted_text_datastore.get_by_file_id(file_id=id)
     tables = extracted.metadata.tables if extracted and isinstance(extracted.metadata, DocumentMetadata) else None
     if not tables:

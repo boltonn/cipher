@@ -3,8 +3,7 @@
 import json
 from dataclasses import dataclass, field
 
-# The jina plugin's image token and FastMTP heads (deepseek_ocr_mtp.vllm_llm_kwargs).
-_JINA_IMAGE_TOKEN_INDEX = 128815
+from pyvllm.settings import settings
 
 
 @dataclass(frozen=True)
@@ -12,7 +11,7 @@ class ModelSpec:
     """How to serve one model.
 
     Attributes:
-        name: Short handle used by the CLI and jobs (`llm`, `ocr`).
+        name: Short handle used by the CLI and jobs (`llm`, `translate`).
         model: Hugging Face repo id or local directory passed to `vllm serve`.
         served_name: Model name clients send in requests.
         port: Port of its OpenAI-compatible API.
@@ -35,6 +34,12 @@ class ModelSpec:
         return f"http://localhost:{self.port}"
 
 
+def model_at(base_url: str | None) -> str | None:
+    """The handle of the local model serving `base_url` (`http://localhost:8008/v1`), None when it isn't one of ours."""
+    root = (base_url or "").rstrip("/").removesuffix("/v1").replace("127.0.0.1", "localhost")
+    return next((name for name, spec in MODELS.items() if spec.base_url == root), None)
+
+
 MODELS: dict[str, ModelSpec] = {
     # Always-on assistant for chat, pyprompt and extract-llm: Gemma 4 E4B, the production model (the same
     # weights as `translate`, on the other GPU). bf16 weights are 15 GB; its KV cache is small (2 KV heads,
@@ -42,11 +47,11 @@ MODELS: dict[str, ModelSpec] = {
     # Gemma multimodal on Ampere needs TRITON_ATTN; one image per request for document reading.
     "llm": ModelSpec(
         name="llm",
-        model="/home/boltonn/models/translation/gemma-4-E4B-it",
+        model=str(settings.model_dir.expanduser()) if settings.model_dir else "",
         served_name="google/gemma-4-E4B-it",
         port=8008,
-        gpu=1,
-        gpu_memory_utilization=0.9,
+        gpu=settings.llm_gpu,
+        gpu_memory_utilization=settings.gpu_memory,
         args=[
             "--dtype",
             "bfloat16",
@@ -66,52 +71,18 @@ MODELS: dict[str, ModelSpec] = {
             "--default-chat-template-kwargs",
             json.dumps({"enable_thinking": False}),
             "--limit-mm-per-prompt",
-            json.dumps({"image": 1, "audio": 0}),
-        ],
-    ),
-    # Page OCR, started on demand by `cipher ocr`; leaves room on its GPU for the other analytics.
-    "ocr": ModelSpec(
-        name="ocr",
-        model="jinaai/jina-ocr-v1",
-        served_name="jinaai/jina-ocr-v1",
-        port=8010,
-        gpu=0,
-        gpu_memory_utilization=0.45,
-        args=[
-            "--trust-remote-code",
-            "--dtype",
-            "bfloat16",
-            "--max-model-len",
-            "8192",
-            "--max-num-seqs",
-            "128",
-            # speculative decoding otherwise caps a step at 2048 tokens, starving page prefill
-            "--max-num-batched-tokens",
-            "8192",
-            "--limit-mm-per-prompt",
-            json.dumps({"image": 1}),
-            "--hf-overrides",
-            json.dumps(
-                {
-                    "architectures": ["DeepseekOCRForCausalLMOCR"],
-                    "num_nextn_predict_layers": 1,
-                    "mtp_recursive": True,
-                    "image_token_index": _JINA_IMAGE_TOKEN_INDEX,
-                }
-            ),
-            "--speculative-config",
-            json.dumps({"model": "jinaai/jina-ocr-v1", "num_speculative_tokens": 3, "method": "eagle"}),
+            json.dumps({"image": 1, "audio": 0, "video": 0}),
         ],
     ),
     # Translation (text, formatted text and images) for pyprompt's `translate` pack. bf16 weights
     # are 15 GB, so it takes most of its GPU; Gemma multimodal on Ampere needs TRITON_ATTN.
     "translate": ModelSpec(
         name="translate",
-        model="/home/boltonn/models/translation/gemma-4-E4B-it",
+        model=str(settings.model_dir.expanduser()) if settings.model_dir else "",
         served_name="google/gemma-4-E4B-it",
         port=8012,
-        gpu=0,
-        gpu_memory_utilization=0.9,
+        gpu=settings.translate_gpu,
+        gpu_memory_utilization=settings.gpu_memory,
         args=[
             "--dtype",
             "bfloat16",
@@ -124,7 +95,7 @@ MODELS: dict[str, ModelSpec] = {
             "--generation-config",
             "vllm",
             "--limit-mm-per-prompt",
-            json.dumps({"image": 1, "audio": 0}),
+            json.dumps({"image": 1, "audio": 0, "video": 0}),
         ],
     ),
 }

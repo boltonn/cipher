@@ -81,7 +81,7 @@ Things that will silently go wrong.
 | [face-match-anchors.md](face-match-anchors.md) | built: face matching from the average + varied verified faces, suggested reference photos / primary, face status by who assigned it, face card links to the person |
 | [fixes.md](fixes.md) | small fixes worth porting |
 | [app-frame-and-fit-pages.md](app-frame-and-fit-pages.md) | built: inset app frame, one sidebar expand item, paged lists fit the screen with the pager pinned level with the sidebar footer |
-| [fastapi-lifespan-dependencies.md](fastapi-lifespan-dependencies.md) | built: FastAPI 0.168, connections + models as lifespan dependencies, per-repository `SessionDep`, `Annotated` route guards, `/api` router prefix |
+| [fastapi-lifespan-dependencies.md](fastapi-lifespan-dependencies.md) | built: FastAPI 0.168, connections + models as lifespan dependencies, one session and one transaction per request (`RequestTransactionDep`), `Annotated` route guards, `/api` router prefix |
 | [model-batching.md](model-batching.md) | built: typed `@batch` replaces the Ray Serve copy; clir + setfitcv as CPU-thread → batched-model pipelines (clir queries ~20× on GPU), nerd `/infer` batched (~7×), face 2× (contiguous image) + concurrent `detect-faces` (2.7× end to end), clir retrieval LoRA merged (1.4–1.7×), `embed-text` embedder stage (59 → 102 chunks/s) |
 | [search-discoverable-matches.md](search-discoverable-matches.md) | built: "also found in" discoverable datasets on Search, Faces, Images, Entities and the graph |
 | [content-table-security.md](content-table-security.md) | built: row-level security on every content table + a test that no table is left undecided |

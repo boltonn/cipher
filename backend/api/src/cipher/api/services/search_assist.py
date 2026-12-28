@@ -357,13 +357,13 @@ def _names(entities) -> str:
 
 async def brief(profile: DatasetProfile) -> DatasetBrief:
     """A short read of a dataset profile, plus starting searches."""
-    busiest = sorted(profile.date_histogram, key=lambda bucket: -bucket.files)[:3]
+    top_months = sorted(profile.date_histogram, key=lambda bucket: -bucket.files)[:3]
     stats = "\n".join(
         [
             f"Files: {profile.file_count} -- by kind: {profile.filetype_group_counts}",
             f"Dated from {profile.date_histogram[0].month if profile.date_histogram else '?'} to "
             f"{profile.date_histogram[-1].month if profile.date_histogram else '?'}; busiest months: "
-            + ", ".join(f"{bucket.month} ({bucket.files})" for bucket in busiest),
+            + ", ".join(f"{bucket.month} ({bucket.files})" for bucket in top_months),
             f"People/organizations mentioned in the most (non-newsletter) files: {_names(profile.top_people_orgs)}",
             f"Most frequent identifiers (emails, phones, domains): {_names(profile.top_selectors)}",
             f"Places: {_names(profile.top_places)}",

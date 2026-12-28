@@ -1,14 +1,15 @@
-"""Check the files a requested text step reads against the filetyper's registry, so a typo fails at request time."""
+"""Check the files a requested step reads against the filetyper's registry, so a typo fails at request time."""
 
 import json
 from collections.abc import Iterable
-from functools import cache
+from functools import cache, partial
 from typing import Any
 
 from fastapi import HTTPException, status
 from filetyper.models.magic import DEFAULT_REGISTRY_PATH
 
-from cipher.schemas.ingestion.dataset_request import TextStepParams
+from cipher.schemas.ingestion.dataset_request import FiletypeParams, TextStepParams
+from cipher.schemas.ingestion.enrichment import READABLE_FILES, EnrichmentType, FiletypeSelection
 from cipher.schemas.ingestion.run_plan import step_params
 
 
@@ -18,31 +19,43 @@ def registry_groups() -> dict[str, str]:
     return {entry["name"]: entry["group"] for entry in json.loads(DEFAULT_REGISTRY_PATH.read_text())}
 
 
-def check_filetype_selections(steps: Iterable[tuple[str, dict[str, Any]]]) -> None:
-    """Refuse a text step whose groups or filetypes are unknown, or that includes or excludes a filetype to no effect.
+def check_filetype_selections(
+    steps: Iterable[tuple[str, dict[str, Any]]], *, plan_selection: FiletypeSelection | None = None
+) -> None:
+    """Refuse unknown groups and filetypes, ones a step can't read, and ones included or excluded to no effect.
 
     Args:
         steps: `(step_type, parameters)` of each requested step, parameters already validated.
+        plan_selection: The files the whole plan is limited to.
 
     Raises:
         HTTPException: 422 naming the step and the problem.
     """
     group_of = registry_groups()
     groups = set(group_of.values())
-    for step_type, parameters in steps:
+
+    def unknown_in(selection: FiletypeSelection) -> list[str]:
+        return [group for group in selection.filetype_groups if group not in groups] + selection.check(group_of)
+
+    def unknown_to(step_type: str, parameters: dict[str, Any]) -> list[str]:
         params = step_params(step_type, parameters)
-        if not isinstance(params, TextStepParams):
-            continue
-        selection = params.selection()
+        if isinstance(params, TextStepParams):
+            return unknown_in(params.selection())
+        if isinstance(params, FiletypeParams):
+            readable = READABLE_FILES[EnrichmentType(step_type)]
+            return readable.check_reads([*params.filetypes, *params.exclude_filetypes], group_of=group_of)
+        return []
+
+    checks = [(step_type, partial(unknown_to, step_type, parameters)) for step_type, parameters in steps]
+    if plan_selection:
+        checks.append(("filetype_selection", partial(unknown_in, plan_selection)))
+    for name, unknown_names in checks:
         try:
-            unknown = [group for group in selection.filetype_groups if group not in groups]
-            unknown += selection.check(group_of)
+            unknown = unknown_names()
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{step_type}: {exc}"
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{name}: {exc}") from exc
         if unknown:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"{step_type}: unknown filetype group or filetype: {', '.join(unknown)}",
+                detail=f"{name}: unknown filetype group or filetype: {', '.join(unknown)}",
             )

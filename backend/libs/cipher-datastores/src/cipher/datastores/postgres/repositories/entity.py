@@ -29,7 +29,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, array, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import QueryableAttribute, aliased
 
-from cipher.datastores.base.entity import EntityRepository, scope_tree
+from cipher.datastores.base.entity import EntityRepository, Removed, scope_tree
 from cipher.datastores.postgres.geo import geom_to_geojson
 from cipher.datastores.postgres.repositories._merge import fold_entity
 from cipher.datastores.postgres.repositories.entity_evidence import (
@@ -50,7 +50,7 @@ from cipher.datastores.postgres.repositories.mention import (
     source_sql,
 )
 from cipher.datastores.postgres.repositories.tag import PostgresTagRepository
-from cipher.datastores.postgres.shared_rows import Removed, delete_or_detach
+from cipher.datastores.postgres.shared_rows import delete_or_detach
 from cipher.datastores.postgres.tables.entity import EntityTable, is_canonical_entity, resolvable_in
 from cipher.datastores.postgres.tables.entity_evidence import EntityEvidenceTable
 from cipher.datastores.postgres.tables.entity_match import EntityMatchTable
@@ -383,12 +383,10 @@ class PostgresEntityRepository(EntityRepository):
         detail: OrganizationCreate | LocationCreate | SelectorCreate | None = None,
         *,
         source: TagSource | None = None,
-        commit: bool = True,
     ) -> Entity:
         """Create an entity node plus its type-specific detail row in one transaction.
 
         Its `tags` (and a location detail's) are recorded as `source`'s decision -- required when there are any.
-        With `commit=False` the rows are only flushed, for a caller that commits a whole batch once.
         """
         tags = list(entity.tags or [])
         row = _new_entity_row(entity, has_detail=detail is not None)
@@ -435,7 +433,7 @@ class PostgresEntityRepository(EntityRepository):
             row.person_id = row.id
 
         result = Entity.model_validate(row)
-        await (self.session.commit() if commit else self.session.flush())
+        await self.session.flush()
         if tags:
             if source is None:
                 raise ValueError("Entity tags need a source (who or what tagged them)")
@@ -479,7 +477,6 @@ class PostgresEntityRepository(EntityRepository):
                 aliases=row.aliases or [],
             )
         entity = Entity.model_validate(row) if row else None
-        await self.session.commit()
         return entity
 
     async def add_event(self, event_id: str) -> Entity:
@@ -507,7 +504,7 @@ class PostgresEntityRepository(EntityRepository):
         self.session.add(row)
         await self.session.flush()
         result = Entity.model_validate(row)
-        await self.session.commit()
+        await self.session.flush()
         return result
 
     async def remove_event(self, event_id: str) -> Removed:
@@ -523,7 +520,6 @@ class PostgresEntityRepository(EntityRepository):
         await PostgresTagRepository(self.session).delete_for_targets(
             target_type=TagTargetType.ENTITY, target_ids=removed.deleted
         )
-        await self.session.commit()
         return removed
 
     async def attach_to_dataset(self, *, entity_ids: list[str], dataset_id: str) -> int:
@@ -533,7 +529,6 @@ class PostgresEntityRepository(EntityRepository):
             .where(EntityTable.id.in_(entity_ids), ~EntityTable.dataset_ids.contains([dataset_id]))
             .values(dataset_ids=EntityTable.dataset_ids + [dataset_id])
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def detach_from_dataset(self, entity_id: str, *, dataset_id: str) -> bool:
@@ -555,7 +550,6 @@ class PostgresEntityRepository(EntityRepository):
             .where(EntityTable.id == entity_id)
             .values(dataset_ids=func.array_remove(EntityTable.dataset_ids, dataset_id))
         )
-        await self.session.commit()
         return True
 
     async def delete_empty_provisional(self, dataset_id: str) -> int:
@@ -580,7 +574,6 @@ class PostgresEntityRepository(EntityRepository):
                 .exists(),
             )
         )
-        await self.session.commit()
         return affected_rows(result)
 
     async def delete_nonmanual_by_dataset_id(self, dataset_id: str) -> dict[str, int]:
@@ -622,7 +615,6 @@ class PostgresEntityRepository(EntityRepository):
             )
         )
         ent_result = await self.session.execute(delete(EntityTable).where(EntityTable.id.in_(doomed)))
-        await self.session.commit()
         return {
             "entities": affected_rows(ent_result),
             "locations": affected_rows(loc_result),
@@ -1470,14 +1462,13 @@ class PostgresEntityRepository(EntityRepository):
         region_hint: str | None = None,
         display_name: str | None = None,
         attributes: dict[str, str] | None = None,
-        commit: bool = True,
     ) -> tuple[Entity, bool]:
         """Return the entity for a normalized selector value, creating it if absent.
 
         A selector is an exact key, so it is one entity shared by every dataset it is seen in: a hit gains
         `dataset_ids` (at least one) in its own. On a hit, new ``attributes`` keys are merged onto the detail.
 
-        Returns (entity, created). With `commit=False` a new selector is only flushed (see `create_entity`).
+        Returns (entity, created).
 
         Raises:
             ValueError: `dataset_ids` is empty.
@@ -1515,7 +1506,6 @@ class PostgresEntityRepository(EntityRepository):
                 region_hint=region_hint,
                 attributes=attributes or {},
             ),
-            commit=commit,
         )
         return entity, True
 
@@ -1611,7 +1601,7 @@ class PostgresEntityRepository(EntityRepository):
             )
         )
         entity = Entity.model_validate(row)
-        await self.session.commit()
+        await self.session.flush()
         return entity
 
     async def retype_entity(self, entity_id: str, entity_type: EntityType) -> dict[str, int] | None:
@@ -1694,7 +1684,7 @@ class PostgresEntityRepository(EntityRepository):
                 ),
             )
         )
-        await self.session.commit()
+        await self.session.flush()
         return {"mentions": affected_rows(mentions), "edges_removed": edges_removed}
 
     async def _delete_invalid_edges(
@@ -1728,7 +1718,7 @@ class PostgresEntityRepository(EntityRepository):
     async def merge_entities(
         self, *, canonical_id: str, provisional_id: str, choices: dict[str, object] | None = None
     ) -> dict[str, int]:
-        """Fold the provisional entity into the canonical one through the one merge (`fold_entity`) and commit.
+        """Fold the provisional entity into the canonical one through the one merge (`fold_entity`).
 
         Returns per-table moved counts.
 
@@ -1737,7 +1727,6 @@ class PostgresEntityRepository(EntityRepository):
             MergeConflictError: a person's date of birth or sex differ and `choices` doesn't settle them.
         """
         moved = await fold_entity(self.session, source_id=provisional_id, target_id=canonical_id, choices=choices)
-        await self.session.commit()
         return moved
 
     async def update_detail(
@@ -1767,12 +1756,10 @@ class PostgresEntityRepository(EntityRepository):
                 if patch
                 else insert_stmt.on_conflict_do_nothing(index_elements=["entity_id"])
             )
-            await self.session.commit()
         elif patch:
             await self.session.execute(
                 update(detail_table).where(_detail_key(entity.entity_type) == entity_id).values(**patch)
             )
-            await self.session.commit()
         return await self._detail_dict(entity)
 
     async def set_organization_parent(
@@ -1810,7 +1797,7 @@ class PostgresEntityRepository(EntityRepository):
                     date_reviewed=datetime.now(UTC) if reviewed_by else None,
                 )
             )
-        await self.session.commit()
+        await self.session.flush()
 
     async def move_people(
         self, relationship_ids: list[str], *, organization_id: str, reviewed_by: str | None
@@ -1870,7 +1857,6 @@ class PostgresEntityRepository(EntityRepository):
                     )
                 )
                 await self.session.execute(delete(EntityRelationshipTable).where(EntityRelationshipTable.id == link.id))
-        await self.session.commit()
         return MovePeopleResult(moved=len(dict.fromkeys(relationship_ids)) - len(skipped), skipped=skipped)
 
     async def settle_parent_suggestions(self, entity_id: str, parent_id: str | None, *, reviewed_by: str) -> None:
@@ -1894,7 +1880,6 @@ class PostgresEntityRepository(EntityRepository):
                     reviewed_at=datetime.now(UTC),
                 )
             )
-        await self.session.commit()
 
     async def _check_parent(self, entity_id: str, parent_id: str | None) -> None:
         """Reject a parent that isn't an organization, is the org itself, or sits below it."""

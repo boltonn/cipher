@@ -70,12 +70,14 @@ POSTGRES__HOST=localhost
 POSTGRES__DATABASE=cipher
 POSTGRES__USERNAME=cipher
 POSTGRES__PASSWORD=cipher
+MODEL_DIR=/path/to/models
 ENV
-make install-cpu          # or: make install-cuda
-uv run --package cipher-orchestration cipher create-tables --stamp-head
+uv sync --group dev --extra analytics-cpu --extra api   # with a GPU: --extra all-cuda instead of analytics-cpu
+uv run --no-sync cipher create-tables --stamp-head
+uv run --no-sync cipher download-models      # every model into MODEL_DIR, ~23 GB; --only for some
 
 # 3. API on http://localhost:8000
-make start
+uv run --no-sync cipher-serve
 
 # 4. Frontend on http://localhost:3000
 cd ../frontend && pnpm install && pnpm dev
@@ -98,7 +100,7 @@ required.
 | Variable | Default | Meaning |
 |---|---|---|
 | `POSTGRES__HOST`, `__PORT`, `__DATABASE`, `__USERNAME`, `__PASSWORD` | port 5432 | the database (required) |
-| `POSTGRES__POOL_SIZE`, `__MAX_OVERFLOW` | 10, 20 | connection pool; a search page uses up to 7 connections |
+| `POSTGRES__POOL_SIZE`, `__MAX_OVERFLOW` | 10, 20 | connection pool, per process, so processes × (10 + 20) must stay under Postgres's `max_connections`; a request uses 1 connection, a search page up to 3; the laptop drive uses 5, 10 |
 | `DATASTORE__BACKEND` | `postgres` | backend for every read repository |
 | `DATASTORE__OVERRIDES` | `{}` | per-repository backend, e.g. `{"chunk_retrieval": "elasticsearch", "graph": "neo4j"}` |
 | `ELASTICSEARCH__HOST`, `__PORT`, `__USERNAME`, `__PASSWORD`, `__CA_CERT` | port 9200 | only if a repository is on Elasticsearch |
@@ -108,16 +110,19 @@ required.
 | `SEARCH__LANE_BUDGET_MS`, `SEARCH__HISTORY_RETENTION_DAYS` | 1000, 14 | global search |
 | `LLM__PROVIDER`, `LLM__MODEL`, `LLM__API_KEY`, `LLM__BASE_URL` | `openai`, `gpt-4o-mini` | chat and every LLM step. For pyvllm's local model: `local`, `Qwen/Qwen3.8-27B`, `$VLLM_API_KEY`, `http://localhost:8008/v1` |
 | `PROMPT_REQUEST_TIMEOUT` | 180 | seconds per LLM request in pipeline steps |
-| `TEXT_EMBEDDING_MODEL_DIR` / `_DEVICE` | — / `cpu` | Jina text embeddings (the API stays on CPU) |
-| `IMAGE_EMBEDDING_MODEL_DIR` / `_DEVICE`, `IMAGE_HEADS_DIR`, `MIN_IMAGE_SIDE` | — / `cpu` | CLIP, image tag heads, smallest image side analysed |
-| `FACE_MODEL_DIR` / `_DEVICE` | — / `cpu` | InsightFace |
-| `NERD_MODEL_DIR` / `_DEVICE`, `GLINER_MODEL_DIR` / `_DEVICE` | — / `cpu` | NER models |
+| `MODEL_DIR` | — | the folder holding every model, each in its own subfolder (`cipher download-models` fills it); the model settings below override it |
+| `TEXT_EMBEDDING_MODEL_DIR` / `_DEVICE` | in `MODEL_DIR` / `cpu` | Jina text embeddings (the API stays on CPU) |
+| `IMAGE_EMBEDDING_MODEL_DIR` / `_DEVICE`, `IMAGE_HEADS_DIR`, `MIN_IMAGE_SIDE` | in `MODEL_DIR` / `cpu` | CLIP, image tag heads, smallest image side analysed |
+| `FACE_MODEL_DIR` / `_DEVICE` | in `MODEL_DIR` / `cpu` | InsightFace |
+| `NERD_MODEL_DIR` / `_DEVICE`, `GLINER_MODEL_DIR` / `_DEVICE` | in `MODEL_DIR` / `cpu` | NER models |
 | `EASYOCR_MODEL_DIR` | — | fallback OCR only |
 | `PYTABULAR_GLINER_URL`, `PYTABULAR_NERD_URL` | — | remote detectors for table mapping |
 | `OUTPUT_URI` | `~/data/cipher/output` | where Cipher writes files it creates (directory or `s3://bucket/prefix`) |
 | `ARCHIVE_PASSWORDS_FILE` | `~/data/cipher/archive-passwords.txt` | passwords to try on encrypted archives |
 | `SEVENZIP_PATH`, `PYARCHIVE_MAX_ARCHIVE_GIB`, `MAX_IN_MEMORY_MIB` | — | 7-Zip binary, archive size cap, in-memory read cap |
 | `CIPHER_GAZETTEER_PATH` | bundled `places.json.gz` | the offline place gazetteer |
+| `LLM_SHARES_GPU` | off | one GPU for the pipeline and the local LLM: they take turns, and chat gets an on/off switch |
+| `PYVLLM_MODEL_DIR`, `PYVLLM_LLM_GPU`, `PYVLLM_TRANSLATE_GPU`, `PYVLLM_GPU_MEMORY` | in `MODEL_DIR`, 1, 0, 0.9 | where pyvllm finds and runs its model |
 | `CIPHER_AUTO_ENV`, `CIPHER_STAGE_ENV_ISOLATED` | on, off | per-step environments |
 | `ACCESS_CACHE_SECONDS` | 30 | how long the API caches a user's memberships (0 disables) |
 | `FILE_PRESIGN_SECONDS` | 0 | when > 0, file views of S3 files redirect to a presigned url of this lifetime (bucket CORS must allow `Range`); 0 streams through the API |
@@ -135,9 +140,9 @@ required.
 
 ```bash
 cd backend
-make test                         # all tests; one file: uv run pytest api/tests/test_chat.py
-make style && make lint           # ruff format / check
-make typecheck                    # ty
+uv run --no-sync pytest           # all tests; one file: uv run --no-sync pytest api/tests/test_chat.py
+uv run --no-sync ruff format . && uv run --no-sync ruff check .
+uv run --no-sync ty check
 cd ../frontend && pnpm exec tsc --noEmit && pnpm lint
 ```
 

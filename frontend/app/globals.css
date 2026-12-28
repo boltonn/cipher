@@ -273,6 +273,31 @@
     }
   }
 
+  /* Light passing along a progress line (`ProgressBeam`). */
+  .animate-beam {
+    animation: beam 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+  @keyframes beam {
+    from {
+      translate: -100%;
+    }
+    to {
+      translate: 300%;
+    }
+  }
+
+  .animate-cable {
+    animation: cable 1.8s linear infinite;
+  }
+  @keyframes cable {
+    from {
+      stroke-dashoffset: 0;
+    }
+    to {
+      stroke-dashoffset: 116;
+    }
+  }
+
   /* One-shot flash when the selected search chunk scrolls into view -- makes
      stepping between matches legible without a persistent heavy highlight. */
   .animate-highlight-in {

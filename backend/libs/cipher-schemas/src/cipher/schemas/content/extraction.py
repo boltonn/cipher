@@ -27,18 +27,6 @@ class TextExtractor(StrEnum):
     PYOCR = "pyocr"
 
 
-class OcrEngine(StrEnum):
-    """Which OCR model `cipher ocr` reads pages with (see docs/running-analytics.md, "OCR").
-
-    `indra` (default) is Datalab's Indra OCR, run in-process on CPU with no server; it also reports where
-    each text block sits (`ExtractedText.layout`). `jina` is jina-ocr-v1 on the GPU (pyvllm's `ocr` vLLM
-    server): slightly more accurate (1.6% vs 3.2% character errors on Russian print), text only.
-    """
-
-    JINA = "jina"
-    INDRA = "indra"
-
-
 class PrechunkedSpan(BaseModel):
     """A chunk boundary computed by the extractor's own chunker.
 
@@ -83,19 +71,25 @@ TEXT_COLUMNS: Final[dict[str, str]] = {
 """Text metadata kept as `extracted_text` columns (metadata key -> column); the other text fields stay JSON."""
 
 
+FILE_PAGE_FIELDS: Final[tuple[str, ...]] = ("page_count", "image_pages")
+"""Text columns also kept on `file.metadata`, which wins: every unread scan shares the one empty text."""
+
+
 def text_id_for(content: str) -> str:
     """A new text's id: the sha256 of its content when first stored (kept when the text is later corrected)."""
     return hashlib.sha256(content.encode()).hexdigest()
 
 
 def split_metadata(metadata: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """`(text_metadata, copy_metadata)`: the text's JSON fields and the copy's (`TEXT_COLUMNS` are in neither)."""
+    """`(text_metadata, copy_metadata)`: the text's JSON fields and the copy's (`TEXT_COLUMNS` are in neither, but for `FILE_PAGE_FIELDS`)."""
     if metadata is None:
         return None, None
     text_metadata = {
         key: value for key, value in metadata.items() if key in TEXT_METADATA_FIELDS and key not in TEXT_COLUMNS
     }
-    copy_metadata = {key: value for key, value in metadata.items() if key not in TEXT_METADATA_FIELDS}
+    copy_metadata = {
+        key: value for key, value in metadata.items() if key not in TEXT_METADATA_FIELDS or key in FILE_PAGE_FIELDS
+    }
     return text_metadata or None, copy_metadata
 
 

@@ -34,6 +34,8 @@ from openai import APIError, AsyncOpenAI
 from pydantic import BaseModel, Field
 from tqdm.asyncio import tqdm
 
+from cipher.utils.models import ModelFile, model_path
+
 LOCALES = ["en_US", "en_US", "en_US", "en_GB", "en_IN", "es_MX", "fr_FR", "de_DE", "it_IT", "pt_BR", "nl_NL"]
 LOCALES += ["pl_PL", "tr_TR", "vi_VN", "en_PH", "ga_IE", "yo_NG", "zu_ZA"]
 LABEL_OF = {"per": PERSON, "org": ORG, "loc": PLACE, "adr": ADDRESS, "pro": PRODUCT}
@@ -333,7 +335,7 @@ async def main_async(
     concurrency: int,
     min_chars: int,
     max_chars: int,
-    nerd_dir: str,
+    model_dir: str,
     min_score: float,
 ) -> None:
     """Rewrite `n` sampled Enron emails with fake casts, keeping the clean ones."""
@@ -346,7 +348,7 @@ async def main_async(
     llm = os.environ["LLM__MODEL"]
     brands = json.loads(brands_path.read_text())
     products: dict[str, list[str]] = json.loads(products_path.read_text()) if products_path else {}
-    nerd = NerdModel(nerd_dir, device=ModelDevice("cuda"))
+    nerd = NerdModel(model_dir, device=ModelDevice("cuda"))
     paths = sorted(enron.glob("*/native_*/*.eml"), key=lambda p: hashlib.md5(p.name.encode()).hexdigest())
     done = (
         {json.loads(line)["doc_id"] for line in out.read_text().split("\n") if line.strip()} if out.exists() else set()
@@ -405,7 +407,7 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=24)
     parser.add_argument("--min-chars", type=int, default=200)
     parser.add_argument("--max-chars", type=int, default=2500)
-    parser.add_argument("--nerd-dir", default=str(Path.home() / "models" / "nerd" / "nerd-canon-v3"))
+    parser.add_argument("--model-dir", default=model_path(ModelFile.NERD))
     parser.add_argument("--min-score", type=float, default=0.6, help="nerd spans outside tags at this score drop a row")
     args = parser.parse_args()
     asyncio.run(
@@ -418,7 +420,7 @@ def main() -> None:
             concurrency=args.concurrency,
             min_chars=args.min_chars,
             max_chars=args.max_chars,
-            nerd_dir=args.nerd_dir,
+            model_dir=args.model_dir,
             min_score=args.min_score,
         )
     )

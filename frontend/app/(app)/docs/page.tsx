@@ -24,7 +24,7 @@ const PIPELINE = [
     services: ["pyxberg", "pyparse", "pyocr", "pyprompt"],
     ml: true,
     description:
-      "Text and structure per filetype group: pyxberg (Kreuzberg) for documents, pyparse for email, contacts and calendars (attachments become child files). Image-based PDF pages and text-bearing images are then read by pyocr: Indra OCR on CPU by default, which keeps where each text block sits, or jina-ocr-v1 on a GPU for poor scans and handwriting. On request, an LLM writes a short summary of any document, email, image, table or code file, searchable like the rest of the text.",
+      "Text and structure per filetype group: pyxberg (Kreuzberg) for documents, pyparse for email, contacts and calendars (attachments become child files). Image-based PDF pages and text-bearing images are then read by pyocr: Indra OCR on CPU, which keeps where each text block sits. On request, an LLM writes a short summary of any document, email, image, table or code file, searchable like the rest of the text.",
   },
   {
     title: "Embed",

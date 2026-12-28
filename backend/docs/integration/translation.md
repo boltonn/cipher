@@ -90,7 +90,7 @@ build order; there's no dependency between them.
   the text (`has_text`) deletes its chunks and labels the copies' content `has_text` negative as the
   analyst (positive when it fills an empty one).
 - `main.py`: `app.include_router(translations.router, dependencies=SCOPED)`.
-- `deps/postgres.py`: `TranslationDatastoreDep`.
+- `deps/postgres.py`: `TranslationRepositoryDep`.
 - `routes/search.py`: `GET /search/language-facets`; `languages` passed through.
 - `pyproject.toml`: pyprompt / pyparse layout deps.
 
@@ -123,14 +123,14 @@ build order; there's no dependency between them.
 - `pyvllm up translate` (port 8012, GPU 0; shares the GPU with the `ocr` model, so they take turns).
 - `PACK_LLMS__TRANSLATE__*` (provider, model, key, base URL) for the pack; the API never loads a model. A
   non-`local` provider (any OpenAI-compatible API) skips starting pyvllm and vLLM-only request options.
-- `fasttext-wheel` (CPU) + the lid.176 model at `LANGUAGE_MODEL_PATH` (default `~/models/fasttext/lid.176.bin`,
+- `fasttext-wheel` (CPU) + the lid.176 model at `LANGUAGE_MODEL_PATH` (default `$MODEL_DIR/fasttext/lid.176.bin`,
   from https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin, CC BY-SA 3.0); `LANGUAGE_DETECTOR=lingua`
   plus the `language-detection-lingua` extra for lingua instead; `pyparse[layout]` (now with Pillow, for images).
 - `TRANSLATION_CACHE_URI` (backend): folder or `s3://` prefix for built translated files.
 - Elasticsearch chunk read model: new `text_translated` field; run `cipher sync-search --index chunks --rebuild`
   once, then `cipher translate` (or re-translate) so chunks get their English.
 - `cipher ocr` defaults to `--engine indra` (CPU; records `extracted_text.layout`); request form default
-  changed to match. Indra weights once: `make download-indra` in `analytics/pyvllm`.
+  changed to match. Indra weights once: `cipher download-models --only indra-ocr`.
 
 ## Order
 

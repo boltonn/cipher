@@ -1,13 +1,13 @@
-"""Table-mapping reads the API serves, independent of the backend that stores them.
+"""Table-mapping reads and writes the API uses, independent of the backend that stores them.
 
-Proposing, editing and verifying mappings stay on the Postgres class. See analytics/pytabular/README.md and
-docs/datastores.md.
+See analytics/pytabular/README.md and docs/datastores.md.
 """
 
 from abc import ABC, abstractmethod
 
 from cipher.schemas.ingestion.table_mapping import (
     OTHER_FIELD,
+    TableMapping,
     TableMappingDetail,
     TableMappingRecord,
     TableMappingStatus,
@@ -58,3 +58,15 @@ class TableMappingRepository(ABC):
     @abstractmethod
     async def list_summaries(self, *, dataset_ids: list[str] | None) -> list[TableMappingSummary]:
         """Every mapping in the datasets (None: all), unverified first, then most recently changed."""
+
+    @abstractmethod
+    async def get(self, mapping_id: str) -> TableMappingRecord | None:
+        """One mapping by id."""
+
+    @abstractmethod
+    async def save(self, mapping_id: str, *, mapping: TableMapping) -> TableMappingRecord | None:
+        """Replace a mapping after an edit; any edit clears verification."""
+
+    @abstractmethod
+    async def set_verified(self, mapping_id: str, *, user_id: str | None) -> TableMappingRecord | None:
+        """Mark a mapping verified by `user_id` (from the session, never the request)."""

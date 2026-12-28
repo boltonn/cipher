@@ -5,13 +5,14 @@ from pydantic_settings import SettingsConfigDict
 
 from cipher.schemas._base.common import ModelDevice
 from cipher.utils.fastapi.settings import BaseServiceSettings
+from cipher.utils.models import ModelFile, model_path, required_model_path
 
 
 class Settings(BaseServiceSettings):
     """SetFitCV service settings model."""
 
     model_dir: Path = Field(
-        ...,
+        default_factory=lambda: required_model_path(ModelFile.IMAGE_EMBEDDING),
         description="Path to HuggingFace image embedding model directory",
         alias="IMAGE_EMBEDDING_MODEL_DIR",
     )
@@ -28,7 +29,9 @@ class Settings(BaseServiceSettings):
         default=None, description="Device to use for the model", alias="IMAGE_EMBEDDING_MODEL_DEVICE"
     )
     heads_dir: Path | None = Field(
-        default=None, description="Trained tag heads (`heads.safetensors` + `heads.json`)", alias="IMAGE_HEADS_DIR"
+        default_factory=lambda: model_path(ModelFile.IMAGE_HEADS),
+        description="Trained tag heads (`heads.safetensors` + `heads.json`)",
+        alias="IMAGE_HEADS_DIR",
     )
     classify: bool = Field(
         default=False,

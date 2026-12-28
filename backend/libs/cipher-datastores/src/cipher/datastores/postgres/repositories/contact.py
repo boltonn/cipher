@@ -68,7 +68,6 @@ class PostgresContactRepository:
         ).returning(ContactTable)
 
         result = await self.session.execute(upsert_stmt)
-        await self.session.commit()
 
         contact_table = result.scalar_one()
         return Contact.model_validate(contact_table)
@@ -99,7 +98,6 @@ class PostgresContactRepository:
         )
 
         await self.session.execute(upsert_stmt)
-        await self.session.commit()
 
         del rows
 
@@ -111,7 +109,6 @@ class PostgresContactRepository:
         return [Contact.model_validate(c) for c in result.scalars().all()]
 
     async def delete_contact(self, contact_id: str) -> bool:
-        """Delete a contact and commit the transaction."""
+        """Delete a contact."""
         result = await self.session.execute(delete(ContactTable).where(ContactTable.id == contact_id))
-        await self.session.commit()
         return affected_rows(result) > 0

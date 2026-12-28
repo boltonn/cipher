@@ -10,18 +10,15 @@ from typing import Annotated
 
 from face.utils.align import landmarks_turn
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from cipher.api.deps.access import DatasetAccessDep
 from cipher.api.deps.authentication import CurrentUserDep
-from cipher.api.deps.postgres import FileDatastoreDep, IdentityDocumentDatastoreDep
+from cipher.api.deps.datastores import FileRepositoryDep
+from cipher.api.deps.postgres import IdentityDocumentRepositoryDep
+from cipher.api.deps.services import DocumentRecorderDep
 from cipher.api.routes.files import get_accessible_file
 from cipher.api.utils import download_uri
-from cipher.datastores.postgres.tables.face import FaceTable
-from cipher.datastores.postgres.tables.image import ImageTable
 from cipher.orchestration.identity_document_checks import check_mrz
-from cipher.orchestration.identity_document_records import DocumentRecorder
 from cipher.schemas._base.common import PaginatedResponse
 from cipher.schemas.identity.identity_document import (
     DocumentConflict,
@@ -38,39 +35,31 @@ from cipher.utils.images import open_upright
 router = APIRouter(prefix="/identity-documents", tags=["identity documents"])
 
 
-async def _accessible(id: str, access: DatasetAccessDep, datastore: IdentityDocumentDatastoreDep):
+async def _accessible(id: str, access: DatasetAccessDep, datastore: IdentityDocumentRepositoryDep):
     document = await _public(datastore, id)
     access.require_any(document.dataset_ids)
     return document
 
 
-async def _stored(datastore: IdentityDocumentDatastoreDep, id: str) -> IdentityDocument:
+async def _stored(datastore: IdentityDocumentRepositoryDep, id: str) -> IdentityDocument:
     stored = await datastore.get(id)
     if stored is None:
         raise HTTPException(status_code=404, detail=f"Identity document not found: {id}")
     return stored
 
 
-async def _public(datastore: IdentityDocumentDatastoreDep, id: str) -> IdentityDocumentPublic:
+async def _public(datastore: IdentityDocumentRepositoryDep, id: str) -> IdentityDocumentPublic:
     public = await datastore.get_public(id)
     if public is None:
         raise HTTPException(status_code=404, detail=f"Identity document not found: {id}")
-    public.page_turn = await _page_turn(datastore.session, document=public)
+    public.page_turn = await _page_turn(datastore, document=public)
     return public
 
 
-async def _page_turn(session: AsyncSession, *, document: IdentityDocument) -> int:
+async def _page_turn(datastore: IdentityDocumentRepositoryDep, *, document: IdentityDocument) -> int:
     """The quarter turn that shows an image document upright, from its portrait's eyes; 0 for a PDF page."""
-    if document.face_id is None:
-        return 0
-    row = (
-        await session.execute(
-            select(FaceTable.landmarks, ImageTable.width, ImageTable.height)
-            .join(ImageTable, ImageTable.id == FaceTable.image_id)
-            .where(FaceTable.id == document.face_id, FaceTable.image_id == document.sha256)
-        )
-    ).first()
-    return landmarks_turn(row.landmarks or [], width=row.width, height=row.height) if row else 0
+    portrait = await datastore.portrait(document)
+    return landmarks_turn(portrait.landmarks, width=portrait.width, height=portrait.height) if portrait else 0
 
 
 AccessibleDocumentDep = Annotated[IdentityDocumentPublic, Depends(_accessible)]
@@ -79,7 +68,7 @@ AccessibleDocumentDep = Annotated[IdentityDocumentPublic, Depends(_accessible)]
 @router.get("", summary="Identity documents for review", response_model=PaginatedResponse)
 async def list_identity_documents(
     access: DatasetAccessDep,
-    datastore: IdentityDocumentDatastoreDep,
+    datastore: IdentityDocumentRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     person_id: Annotated[str | None, Query(alias="personId")] = None,
     sha256: str | None = None,
@@ -105,7 +94,7 @@ async def list_identity_documents(
 @router.get("/conflicts", summary="People whose documents disagree", response_model=list[DocumentConflict])
 async def list_document_conflicts(
     access: DatasetAccessDep,
-    datastore: IdentityDocumentDatastoreDep,
+    datastore: IdentityDocumentRepositoryDep,
     dataset_ids: Annotated[list[str] | None, Query(alias="datasetIds")] = None,
     person_id: Annotated[str | None, Query(alias="personId")] = None,
 ) -> list[DocumentConflict]:
@@ -132,8 +121,8 @@ async def get_identity_document(document: AccessibleDocumentDep) -> IdentityDocu
 async def identity_document_image(
     document: AccessibleDocumentDep,
     access: DatasetAccessDep,
-    files: FileDatastoreDep,
-    datastore: IdentityDocumentDatastoreDep,
+    files: FileRepositoryDep,
+    datastore: IdentityDocumentRepositoryDep,
     max_dim: Annotated[int, Query(ge=64, le=4096, alias="max")] = 1600,
     turn: Annotated[int | None, Query(ge=0, lt=360, multiple_of=90)] = None,
 ) -> Response:
@@ -160,7 +149,7 @@ async def identity_document_image(
     else:
         image = open_upright(data)
         image.thumbnail((max_dim, max_dim))
-    quarter_turn = await _page_turn(datastore.session, document=document) if turn is None else turn
+    quarter_turn = await _page_turn(datastore, document=document) if turn is None else turn
     if quarter_turn:
         image = image.rotate(quarter_turn, expand=True)
     buffer = io.BytesIO()
@@ -175,7 +164,8 @@ async def correct_identity_document(
     correction: IdentityDocumentCorrection,
     document: AccessibleDocumentDep,
     user: CurrentUserDep,
-    datastore: IdentityDocumentDatastoreDep,
+    datastore: IdentityDocumentRepositoryDep,
+    recorder: DocumentRecorderDep,
 ) -> IdentityDocumentPublic:
     """Edited fields become the analyst's (`source: user`), the MRZ (when sent) is re-parsed, every check re-run.
 
@@ -184,33 +174,32 @@ async def correct_identity_document(
     if correction.mrz is not None and (error := check_mrz(correction.mrz).error):
         raise HTTPException(status_code=422, detail=f"The MRZ can't be read: {error}")
     await datastore.correct(document.id, correction, user_id=user.id)
-    await datastore.session.flush()
     stored = await _stored(datastore, document.id)
     mrz = correction.mrz if correction.mrz is not None else stored.mrz
     await datastore.apply_mrz_check(document.id, check_mrz(mrz, fields=stored), replace_mrz=correction.mrz is not None)
-    await datastore.session.flush()
     stored = await _stored(datastore, document.id)
-    await DocumentRecorder(datastore.session).record(stored)
+    await recorder.record(stored)
     return await _public(datastore, document.id)
 
 
 @router.post("/{id}/reject", summary="Not an identity document", response_model=IdentityDocumentPublic)
 async def reject_identity_document(
-    document: AccessibleDocumentDep, user: CurrentUserDep, datastore: IdentityDocumentDatastoreDep
+    document: AccessibleDocumentDep,
+    user: CurrentUserDep,
+    datastore: IdentityDocumentRepositoryDep,
+    recorder: DocumentRecorderDep,
 ) -> IdentityDocumentPublic:
     """Its record is removed, so it no longer names anyone; the pipeline never re-reads it."""
     await datastore.set_rejected(document.id, user_id=user.id)
-    await datastore.session.flush()
-    await DocumentRecorder(datastore.session).record(await _stored(datastore, document.id))
+    await recorder.record(await _stored(datastore, document.id))
     return await _public(datastore, document.id)
 
 
 @router.delete("/{id}/reject", summary="Undo a rejection", response_model=IdentityDocumentPublic)
 async def restore_identity_document(
-    document: AccessibleDocumentDep, datastore: IdentityDocumentDatastoreDep
+    document: AccessibleDocumentDep, datastore: IdentityDocumentRepositoryDep, recorder: DocumentRecorderDep
 ) -> IdentityDocumentPublic:
     """The document's record is written again."""
     await datastore.set_rejected(document.id, user_id=None)
-    await datastore.session.flush()
-    await DocumentRecorder(datastore.session).record(await _stored(datastore, document.id))
+    await recorder.record(await _stored(datastore, document.id))
     return await _public(datastore, document.id)

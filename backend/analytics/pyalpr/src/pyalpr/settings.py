@@ -1,22 +1,27 @@
-"""Model files and thresholds, from `PYALPR__*` environment variables (offline: local paths only)."""
+"""Model files (`PLATE_MODEL_DIR`) and thresholds (`PYALPR__*`), from the environment; nothing is downloaded."""
 
 from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_MODELS = Path.home() / "models" / "blackbox"
+from cipher.utils.models import ModelFile, required_model_path
 
 
 class AlprSettings(BaseSettings):
     """Where the three models live and how strict each filter is."""
 
-    model_config = SettingsConfigDict(env_prefix="PYALPR__", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="PYALPR__", env_file=".env", extra="ignore", protected_namespaces=())
 
-    vehicle_model: Path = Field(default=_MODELS / "detect" / "yolo26s.pt", description="Ultralytics COCO detector")
-    plate_detector: Path = Field(default=_MODELS / "plate" / "yolo-v9-t-384-license-plates-end2end.onnx")
-    plate_ocr: Path = Field(default=_MODELS / "plate" / "cct_s_v2_global.onnx")
-    plate_ocr_config: Path = Field(default=_MODELS / "plate" / "cct_s_v2_global_plate_config.yaml")
+    model_dir: Path = Field(
+        default_factory=lambda: required_model_path(ModelFile.PLATES),
+        alias="PLATE_MODEL_DIR",
+        description="Folder holding the four files below",
+    )
+    vehicle_model: str = Field(default="yolo26s.pt", description="Ultralytics COCO detector")
+    plate_detector: str = Field(default="yolo-v9-t-384-license-plates-end2end.onnx")
+    plate_ocr: str = Field(default="cct_s_v2_global.onnx")
+    plate_ocr_config: str = Field(default="cct_s_v2_global_plate_config.yaml")
     device: str = Field(default="cpu", description="`cpu` or a CUDA index such as `0`")
 
     vehicle_confidence: float = Field(default=0.35, description="Minimum vehicle detector score (the gate)")

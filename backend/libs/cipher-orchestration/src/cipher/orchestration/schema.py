@@ -26,6 +26,10 @@ BM25 = [
 # Objects the table models don't declare (migrations add them on upgraded databases).
 EXTRAS = [
     "ALTER TABLE chunk ALTER COLUMN date_created SET DEFAULT now()",
+    "ALTER TABLE emblem ALTER COLUMN is_representative SET DEFAULT false, ALTER COLUMN is_primary SET DEFAULT false",
+    "ALTER TABLE identity_document ALTER COLUMN page_number SET DEFAULT 1, ALTER COLUMN is_name_truncated SET DEFAULT false, "
+    "ALTER COLUMN is_specimen SET DEFAULT false, ALTER COLUMN is_corrected SET DEFAULT false, "
+    "ALTER COLUMN date_created SET DEFAULT now(), ALTER COLUMN date_updated SET DEFAULT now()",
     "ALTER TABLE event ALTER COLUMN categories SET DEFAULT '[]'::jsonb",
     "ALTER TABLE event_participant ALTER COLUMN is_resource SET DEFAULT false",
     "ALTER TABLE location ALTER COLUMN tags SET DEFAULT '[]'::jsonb",

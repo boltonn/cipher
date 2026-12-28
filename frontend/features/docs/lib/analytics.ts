@@ -57,24 +57,17 @@ export const ANALYTICS: Service[] = [
     name: "pyocr",
     role: "AI/ML",
     description:
-      "Reads image-based PDF pages and text-bearing images into the file's extracted text, page by page, tables included. Two engines behind one step: Indra OCR by default, or jina-ocr-v1 with --engine jina (Engine on the request form). Indra keeps where each text block sits, so the viewer can draw it over the page and OCR text can be corrected in place. Files already OCR'd aren't re-read by a later run with the other engine.",
-    tech: "Indra OCR (ONNX, in-process) · jina-ocr-v1 (via pyvllm)",
-    commands: ["ocr", "ocr --engine jina"],
+      "Reads image-based PDF pages and text-bearing images into the file's extracted text, page by page, tables included. It keeps where each text block sits, so the viewer can draw it over the page and OCR text can be corrected in place.",
+    tech: "Indra OCR (ONNX, in-process)",
+    commands: ["ocr"],
     engines: [
       {
-        name: "Indra OCR (default)",
+        name: "Indra OCR",
         runs: "CPU · inside the step, no server, no GPU · OpenRAIL-M weights (free under $20M revenue)",
         useFor:
           "Clean printed scans and screenshots in bulk, CPU-only hosts, quick top-up runs. Latin, Cyrillic, Greek, CJK, Arabic / Persian / Hebrew, Indic scripts, Thai and more.",
         weakerOn:
           "Handwriting, degraded scans, merged-cell or unruled tables, charts (read as cell grids). No figure captions.",
-      },
-      {
-        name: "jina-ocr-v1",
-        runs: "GPU · local vLLM server, started and stopped by the step · CC BY-NC weights",
-        useFor:
-          "Poor or noisy scans, phone photos of paper, handwriting, forms, complex or borderless tables. Can caption figures.",
-        weakerOn: "Speed when no GPU is free; now and then loops on a page (cut back and counted as cut short).",
       },
     ],
   },
@@ -82,9 +75,9 @@ export const ANALYTICS: Service[] = [
     name: "pyvllm",
     role: "AI/ML",
     description:
-      "Every local model on one vLLM install, each its own server on localhost: the LLM behind chat, pyprompt and identity-document reading; a second copy for translation; and jina-ocr-v1 for pyocr's jina engine. Steps that need a model start and stop it.",
-    tech: "vLLM · Gemma 4 E4B · jina-ocr-v1",
-    commands: ["translate", "extract-llm", "ocr --engine jina"],
+      "Every local model on one vLLM install, each its own server on localhost: the LLM behind chat, pyprompt and identity-document reading; and a second copy for translation. Steps that need a model start and stop it.",
+    tech: "vLLM · Gemma 4 E4B",
+    commands: ["translate", "extract-llm"],
   },
   {
     name: "detect-language",

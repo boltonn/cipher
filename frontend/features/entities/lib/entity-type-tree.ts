@@ -14,6 +14,9 @@ const PLURAL: Record<string, string> = {
   event: "Events",
 };
 
+/** An entity type in the plural: "People", "Organizations". */
+export const entityTypePlural = (type: string) => PLURAL[type] ?? ENTITY_TYPE_META[type as EntityType]?.label ?? type;
+
 /** Entity types as a filter tree, selector types under Selector (Selector ▸ Phone, Email ...), with counts. */
 export function entityTypeTree(facets: MentionTypeFacet[]): FilterTreeNode[] {
   const nodes = new Map<string, FilterTreeNode>();
@@ -21,7 +24,7 @@ export function entityTypeTree(facets: MentionTypeFacet[]): FilterTreeNode[] {
     const meta = ENTITY_TYPE_META[facet.entityType as EntityType];
     const node = nodes.get(facet.entityType) ?? {
       value: facet.entityType,
-      label: PLURAL[facet.entityType] ?? meta?.label ?? facet.entityType,
+      label: entityTypePlural(facet.entityType),
       Icon: meta?.Icon,
       count: 0,
       children: [],

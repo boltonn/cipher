@@ -26,7 +26,7 @@ class PostgresUserRepository(UserRepository):
             raise EntityAlreadyExistsError("User", "email", user.email)
         user_table = UserTable(**user.model_dump())
         self.session.add(user_table)
-        await self.session.commit()
+        await self.session.flush()
         return User.model_validate(user_table)
 
     async def get_or_create(self, user: UserCreate) -> User:
@@ -51,14 +51,12 @@ class PostgresUserRepository(UserRepository):
         result = await self.session.execute(
             update(UserTable).where(UserTable.id == user_id).values(**values).returning(UserTable)
         )
-        await self.session.commit()
         user_table = result.scalar_one_or_none()
         return User.model_validate(user_table) if user_table else None
 
     async def delete(self, user_id: str) -> bool:
         """Delete a user by ID. Returns True if deleted, False if not found."""
         result = await self.session.execute(delete(UserTable).where(UserTable.id == user_id))
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def list_users(self, request: UsersRequest) -> PaginatedUsersResponse:
@@ -109,7 +107,6 @@ class PostgresUserRepository(UserRepository):
         await self.session.execute(
             update(UserTable).where(UserTable.id == user.id).values(selected_dataset_ids=selected)
         )
-        await self.session.commit()
         return selected
 
     # ---- dataset membership -------------------------------------------
@@ -147,7 +144,6 @@ class PostgresUserRepository(UserRepository):
             .values([{"user_id": user_id, "dataset_id": dataset_id} for dataset_id in dataset_ids])
             .on_conflict_do_nothing()
         )
-        await self.session.commit()
 
     async def revoke_dataset_access(self, user_id: str, dataset_ids: list[str]) -> bool:
         """Remove memberships. Returns True if any were removed."""
@@ -156,7 +152,6 @@ class PostgresUserRepository(UserRepository):
                 UserDatasetAccessTable.user_id == user_id, UserDatasetAccessTable.dataset_id.in_(dataset_ids)
             )
         )
-        await self.session.commit()
         return affected_rows(result) > 0
 
     async def set_dataset_access(self, user_id: str, dataset_ids: list[str]) -> list[str]:

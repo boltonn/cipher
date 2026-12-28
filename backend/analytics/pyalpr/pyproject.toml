@@ -10,6 +10,7 @@ classifiers = [
   "Programming Language :: Python",
 ]
 dependencies = [
+  "cipher-utils",
   "fast-plate-ocr[onnx]>=1.1.0",
   "loguru",
   "numpy",
@@ -22,6 +23,9 @@ dependencies = [
 
 [project.optional-dependencies]
 cuda = ["fast-plate-ocr[onnx-gpu]>=1.1.0"]
+
+[tool.uv.sources]
+cipher-utils = { workspace = true }
 
 [build-system]
 requires = [ "hatchling" ]

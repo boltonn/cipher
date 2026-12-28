@@ -174,7 +174,7 @@ async def summarize_file(
 ) -> TextChunk | None:
     """Summarize one file now (the Summarize button) and return its summary chunk; None when there's nothing to read.
 
-    Cached: the content's summary (written for any copy, in any dataset) is returned unless `force`.
+    Cached: the content's summary (written for any copy, in any dataset) is returned unless `force`. The caller commits.
     """
     file = await session.get(FileTable, file_id)
     if file is None:
@@ -184,10 +184,10 @@ async def summarize_file(
     source = await summary_input(session, file)
     if source is None:
         return None
+    await session.commit()  # hold no transaction while the model works
     result = await _summarize(runner, source, language=language, model=model)
     embedding = await embed(result.summary) if embed else None
     await _store(session, file, text=result.summary, model=model or runner.model_name, embedding=embedding)
-    await session.commit()
     return await existing_summary(session, file)
 
 

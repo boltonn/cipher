@@ -10,6 +10,7 @@ dependencies = [
     "cipher-datastores[postgres,elasticsearch]",
     "cipher-places",
     "cipher-utils[aws,images]",
+    "huggingface-hub",
     "loguru",
     "pyprompt",
     "pyselectors",
@@ -25,9 +26,9 @@ staging = ["filetyper[zstd,lz4,pdf]"]
 archive-extraction = ["pyarchive[zstd,lz4,pdf]"]
 text-extraction = ["pyxberg", "pyparse[email]"]
 image-extraction = ["pyparse[document]"]
-ocr = ["pyocr[indra]", "pyxberg", "setfitcv"]
+ocr = ["pyocr[indra]", "pyxberg", "setfitcv", "pyiddoc"]
 text-embedding = ["clir"]
-image-embedding = ["setfitcv"]
+image-embedding = ["setfitcv", "pyiddoc"]
 image-heads = ["setfitcv[train]"]
 exif-location = ["setfitcv"]
 face-detection = ["face[cuda]"]
@@ -89,13 +90,14 @@ extend = "../../pyproject.toml"
 # The root list plus everything outside the base install: a stage's extras load after `ensure_stage_env`,
 # so `cipher` starts without them. pyprompt is in the base install but pulls in openai (~0.4 s).
 banned-module-level-imports = [
-  "alembic", "bidi", "cssutils", "deepseek_ocr_mtp", "fasttext", "gliner2", "huggingface_hub", "indra_ocr",
+  "alembic", "bidi", "cssutils", "fasttext", "gliner2", "indra_ocr",
   "lingua", "neo4j", "pdfplumber", "peft", "polars", "pyarrow", "pymorphy3", "pypdf", "python_calamine",
   "reportlab", "s3fs", "sklearn", "ultralytics",
   "PIL", "clir", "cv2", "face", "filetyper", "kreuzberg", "nerd", "pyalpr", "pyarchive", "pygliner", "pygraph",
   "pyocr", "pyparse", "pypdfium2", "pytabular", "pyvllm", "pyxberg", "setfitcv", "torch", "transformers",
   "pyprompt",
-  "cipher.orchestration.ocr", "cipher.orchestration.read_identity_documents", "cipher.orchestration.translate",
+  "cipher.orchestration.identity_document_texts", "cipher.orchestration.ocr",
+  "cipher.orchestration.read_identity_documents", "cipher.orchestration.translate",
   "cipher.utils.images",
 ]
 

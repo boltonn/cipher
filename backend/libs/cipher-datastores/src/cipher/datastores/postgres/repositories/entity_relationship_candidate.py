@@ -45,7 +45,6 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
                 .values(batch)
                 .on_conflict_do_nothing(constraint="uq_entity_relationship_candidate_triple")
             )
-        await self.session.commit()
         return len(candidates)
 
     async def get_by_id(self, candidate_id: str) -> RelationshipCandidate | None:
@@ -127,17 +126,14 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
         result = await self.session.execute(stmt)
         row = result.scalar_one_or_none()
         if not row:
-            await self.session.commit()
             return None
 
-        # read before anything below commits (the parent setter does), which would expire `row`
         candidate = RelationshipCandidate.model_validate(row)
         if (
             review.status == RelationshipCandidateStatus.CONFIRMED
             and row.relationship_type == RelationshipType.SUB_ORG_OF
         ):
             # an organization has one parent: route through the detail row that owns it (cycle-checked)
-
             await PostgresEntityRepository(session=self.session).set_organization_parent(
                 row.src_entity_id, row.dst_entity_id, reviewed_by=review.reviewed_by
             )
@@ -169,7 +165,6 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
                 )
             )
 
-        await self.session.commit()
         return candidate
 
     async def delete_by_dataset_id(self, dataset_id: str) -> int:
@@ -177,5 +172,4 @@ class PostgresRelationshipCandidateRepository(RelationshipCandidateRepository):
         result = await self.session.execute(
             delete(EntityRelationshipCandidateTable).where(EntityRelationshipCandidateTable.dataset_id == dataset_id)
         )
-        await self.session.commit()
         return affected_rows(result)

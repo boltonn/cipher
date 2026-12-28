@@ -5,11 +5,8 @@ from loguru import logger
 
 from cipher.api.deps.access import DatasetAccessDep, DatasetIdQueryDep
 from cipher.api.deps.connections import Datastores, DatastoresDep, get_session
-from cipher.api.deps.postgres import (
-    EnrichmentDatastoreDep,
-    EnrichmentRunDatastoreDep,
-    EntityMatchDatastoreDep,
-)
+from cipher.api.deps.datastores import EntityMatchRepositoryDep
+from cipher.api.deps.postgres import EnrichmentRepositoryDep, EnrichmentRunRepositoryDep
 from cipher.orchestration.extract_exif_locations import extract_exif_locations_workflow
 from cipher.schemas._base.base import BaseModel
 from cipher.schemas.graph.event import EVENT_FILE_TAG, TRAVEL_FILE_TAG
@@ -23,10 +20,12 @@ from cipher.schemas.ingestion.enrichment import (
     EnrichmentStageProgress,
     EnrichmentType,
     FailedEnrichment,
+    FiletypeSelection,
     ProcessingStatus,
     SweepRun,
 )
-from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER
+from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER, files_to_read
+from cipher.schemas.ingestion.run_plan import StepPool, step_requirements
 
 router = APIRouter(prefix="/enrichments", tags=["enrichments"])
 
@@ -50,13 +49,15 @@ class EnrichmentRunRequest(BaseModel):
 class EnrichmentConfig(BaseModel):
     """Static pipeline metadata for clients.
 
-    Display order, hard prerequisites, run-after order (when both are chosen), and which analytics the API can
-    trigger directly.
+    Display order, hard prerequisites, run-after order (when both are chosen), the files each analytic reads
+    unless told otherwise, the kind of host it runs on, and which analytics the API can trigger directly.
     """
 
     pipeline_order: list[EnrichmentType]
     dependencies: dict[EnrichmentType, list[EnrichmentType]]
     runs_after: dict[EnrichmentType, list[EnrichmentType]]
+    default_files: dict[EnrichmentType, FiletypeSelection]
+    pools: dict[EnrichmentType, StepPool]
     runnable: list[EnrichmentType]
 
 
@@ -67,6 +68,8 @@ async def get_enrichment_config() -> EnrichmentConfig:
         pipeline_order=list(PIPELINE_ORDER),
         dependencies={etype: list(deps) for etype, deps in ENRICHMENT_DEPENDENCIES.items()},
         runs_after={etype: list(steps) for etype, steps in ENRICHMENT_RUNS_AFTER.items()},
+        default_files={etype: files_to_read(etype) for etype in PIPELINE_ORDER},
+        pools={etype: step_requirements(etype.value, {}).pool for etype in PIPELINE_ORDER},
         runnable=list(_RUNNABLE),
     )
 
@@ -99,7 +102,7 @@ async def run_enrichment(
 
 @router.post("/retry-failed")
 async def retry_failed_enrichments(
-    request: EnrichmentRunRequest, access: DatasetAccessDep, datastore: EnrichmentDatastoreDep
+    request: EnrichmentRunRequest, access: DatasetAccessDep, datastore: EnrichmentRepositoryDep
 ) -> dict[str, int]:
     """Put a dataset's failed rows for one analytic back to pending; the step's next run picks them up."""
     access.require(request.dataset_id)
@@ -269,8 +272,8 @@ async def _dataset_progress(
     response_model_by_alias=True,
 )
 async def get_enrichment_progress(
-    datastore: EnrichmentDatastoreDep,
-    run_datastore: EnrichmentRunDatastoreDep,
+    datastore: EnrichmentRepositoryDep,
+    run_datastore: EnrichmentRunRepositoryDep,
     enrichment_type: Annotated[EnrichmentType, Query(alias="enrichmentType")],
     dataset_id: DatasetIdQueryDep,
 ):
@@ -285,7 +288,7 @@ async def get_enrichment_progress(
     response_model_by_alias=True,
 )
 async def get_dataset_enrichment_progress(
-    datastore: EnrichmentDatastoreDep, run_datastore: EnrichmentRunDatastoreDep, dataset_id: DatasetIdQueryDep
+    datastore: EnrichmentRepositoryDep, run_datastore: EnrichmentRunRepositoryDep, dataset_id: DatasetIdQueryDep
 ):
     """Progress for every analytic that has run against `dataset_id`, in pipeline order (others appended)."""
     stats = await datastore.get_enrichment_stats(dataset_id=dataset_id)
@@ -300,7 +303,7 @@ async def get_dataset_enrichment_progress(
 
 @router.get("/resolution", response_model=SweepRun | None, response_model_by_alias=True)
 async def get_resolution_run(
-    run_datastore: EnrichmentRunDatastoreDep, matches: EntityMatchDatastoreDep, dataset_id: DatasetIdQueryDep
+    run_datastore: EnrichmentRunRepositoryDep, matches: EntityMatchRepositoryDep, dataset_id: DatasetIdQueryDep
 ) -> SweepRun | None:
     """The latest entity-resolution run on a dataset (`cipher resolve-entities`) and its rules' merges.
 
@@ -326,7 +329,7 @@ async def get_resolution_run(
     response_model_by_alias=True,
 )
 async def get_enrichment_failures(
-    datastore: EnrichmentDatastoreDep,
+    datastore: EnrichmentRepositoryDep,
     dataset_id: DatasetIdQueryDep,
     enrichment_type: Annotated[EnrichmentType, Query(alias="enrichmentType")],
     limit: int = 200,

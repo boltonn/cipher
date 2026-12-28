@@ -8,6 +8,7 @@ in microseconds (aggregations on dates round to milliseconds; on a long they are
 
 import os
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import override
 
@@ -26,11 +27,16 @@ from cipher.datastores.elasticsearch.read_model import (
     terms,
 )
 from cipher.datastores.elasticsearch.sync import Projection
+from cipher.datastores.registry import planned
+from cipher.schemas._base.common import ModelTagType
 from cipher.schemas.content.search import FiletypeFacet, SourceFacets, SourceValueCount
+from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection
+from cipher.schemas.ingestion.estimation import CandidateCounts, OcrPages, TextSize
 from cipher.schemas.ingestion.file import (
     File,
     FileBrowserRequest,
     FileBrowserResponse,
+    FileCreate,
     FileInstanceSortField,
     FiletypeCoverage,
     FolderListing,
@@ -38,6 +44,7 @@ from cipher.schemas.ingestion.file import (
     PaginatedFileResponse,
     SortOrder,
 )
+from cipher.schemas.interaction.tag import TagSource
 from elasticsearch import AsyncElasticsearch
 
 _MAX_BUCKETS = 65_536
@@ -413,3 +420,64 @@ class ElasticsearchFileRepository(FileRepository):
             limit=req.limit,
             total=total,
         )
+
+    @override
+    @planned
+    async def upsert_file(self, file_data: FileCreate) -> File:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def tag_files(
+        self,
+        *,
+        file_ids: list[str],
+        tag: str,
+        label: ModelTagType | None,
+        source: TagSource,
+    ) -> None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_tags(self, *, file_id: str, tags: list[str], user_id: str) -> File | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def toggle_tag(self, *, file_id: str, tag: str, tag_type: ModelTagType, user_id: str) -> File | None:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def set_filetype(self, *, sha256: str, filetype: str, filetype_group: str, mime_type: str) -> list[str]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_text_sizes(self, dataset_id: str) -> dict[str, TextSize]:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_ocr_pages(
+        self, dataset_id: str, *, files: FiletypeSelection | None = None, read_before: FiletypeSelection | None = None
+    ) -> OcrPages:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def count_candidates(
+        self,
+        dataset_id: str,
+        *,
+        min_scores: Mapping[str, float],
+        files: Mapping[EnrichmentType, FiletypeSelection] | None = None,
+        is_ocr_left: bool = True,
+    ) -> CandidateCounts:
+        raise NotImplementedError
+
+    @override
+    @planned
+    async def get_dataset_inventory(self, dataset_id: str) -> dict:
+        raise NotImplementedError
