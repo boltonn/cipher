@@ -5,7 +5,7 @@ have one. The `cipher_unassign` trigger clears the rest, whichever step deletes 
 databases built by `create_tables` lacked: without them no emblem could be saved.
 
 Revision ID: 0138_release_faces_on_delete
-Revises: 0137_clip_large_embeddings
+Revises: 0136_run_computer_startup_text
 Create Date: 2026-12-25
 """
 
@@ -16,7 +16,7 @@ from alembic import op
 from cipher.datastores.postgres.tables.access import TRIGGER_FUNCTIONS, TRIGGER_SQL
 
 revision: str = "0138_release_faces_on_delete"
-down_revision: str | None = "0137_clip_large_embeddings"
+down_revision: str | None = "0136_run_computer_startup_text"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

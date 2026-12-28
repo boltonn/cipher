@@ -2537,7 +2537,6 @@ def estimate_cmd(
             resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
             found = await build_dataset_estimates(
                 dataset_id=resolved_id,
-                dataset_repo=PostgresDatasetRepository(session=session),
                 file_repo=PostgresFileRepository(session=session),
                 enrichment_repo=PostgresEnrichmentRepository(session=session),
                 run_repo=PostgresEnrichmentRunRepository(session=session),

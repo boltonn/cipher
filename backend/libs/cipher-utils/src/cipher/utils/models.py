@@ -11,7 +11,7 @@ class ModelFile(StrEnum):
     """Each model's place in `MODEL_DIR`: a folder, or a folder and its one file."""
 
     TEXT_EMBEDDING = "jina-embeddings-v5-text-small"
-    IMAGE_EMBEDDING = "clip-vit-large-patch14"
+    IMAGE_EMBEDDING = "clip-vit-base-patch16"
     IMAGE_HEADS = "image-heads"
     FACE = "insightface"
     NERD = "nerd-canon-v3"

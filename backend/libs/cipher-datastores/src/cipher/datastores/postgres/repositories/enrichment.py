@@ -1,10 +1,10 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 
 from loguru import logger
-from sqlalchemy import and_, case, delete, func, literal, or_, select, update
+from sqlalchemy import and_, case, delete, func, literal, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from tqdm import tqdm
@@ -387,11 +387,8 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
     ) -> dict[EnrichmentType, dict[ProcessingStatus, int]]:
         """Get statistics grouped by enrichment type and status; with `files`, of the files each type is set to read."""
         grouped = (EnrichmentTable.enrichment_type, EnrichmentTable.status)
-        by_filetype = (FileTable.filetype_group, FileTable.filetype) if dataset_id and files else ()
         # not count(id): counting rows lets the dataset index answer alone
-        statement = select(*grouped, func.count(), *by_filetype).group_by(*grouped, *by_filetype)
-        if by_filetype:
-            statement = statement.join(FileTable, FileTable.id == EnrichmentTable.enrichable_id)
+        statement = select(*grouped, func.count()).group_by(*grouped)
 
         if enrichable_type:
             statement = statement.where(EnrichmentTable.enrichable_type == enrichable_type)
@@ -405,12 +402,64 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
         result = await self.session.execute(statement)
 
         stats: dict[EnrichmentType, dict[ProcessingStatus, int]] = defaultdict(lambda: defaultdict(int))
-        for enrich_type, status, count, *file in result.all():
-            selection = (files or {}).get(EnrichmentType(enrich_type))
-            if file and selection and not selection.reads(file[1] or "none", group=file[0] or "other"):
-                continue
-            stats[EnrichmentType(enrich_type)][ProcessingStatus(status)] += count
+        for enrich_type, status, count in result.all():
+            stats[EnrichmentType(enrich_type)][ProcessingStatus(status)] = count
+        if dataset_id and files:
+            await self._limit_stats(stats, dataset_id=dataset_id, files=files)
         return dict(stats)
+
+    async def _limit_stats(
+        self,
+        stats: dict[EnrichmentType, dict[ProcessingStatus, int]],
+        *,
+        dataset_id: str,
+        files: Mapping[EnrichmentType, FiletypeSelection],
+    ) -> None:
+        """Leave out of `stats` the files each type isn't set to read.
+
+        Joining every enrichment to its file takes seconds on a large dataset, so a type that reads every filetype
+        the dataset holds is left alone, and for the others only the smaller side is looked up: the files it
+        reads, or the ones it doesn't.
+        """
+        group, filetype = func.coalesce(FileTable.filetype_group, "other"), func.coalesce(FileTable.filetype, "none")
+        held = await self.session.execute(
+            select(FileTable.filetype_group, FileTable.filetype, func.count())
+            .where(FileTable.dataset_id == dataset_id)
+            .group_by(FileTable.filetype_group, FileTable.filetype)
+        )
+        counts = {(group or "other", filetype or "none"): count for group, filetype, count in held.tuples()}
+        lookups: dict[EnrichmentType, tuple[set[tuple[str, str]], bool]] = {}
+        for step in stats.keys() & files.keys():
+            read = {kind for kind in counts if files[step].reads(kind[1], group=kind[0])}
+            unread = counts.keys() - read
+            if unread:
+                is_read = sum(counts[kind] for kind in read) <= sum(counts[kind] for kind in unread)
+                lookups[step] = (read if is_read else unread, is_read)
+        if not lookups:
+            return
+
+        rows = await self.session.execute(
+            select(EnrichmentTable.enrichment_type, EnrichmentTable.status, group, filetype, func.count())
+            .join(FileTable, FileTable.id == EnrichmentTable.enrichable_id)
+            .where(
+                FileTable.dataset_id == dataset_id,
+                tuple_(group, filetype).in_(sorted(set().union(*(kinds for kinds, _ in lookups.values())))),
+                EnrichmentTable.dataset_id == dataset_id,
+                EnrichmentTable.enrichable_type == EnrichableType.FILE,
+                EnrichmentTable.enrichment_type.in_(lookups),
+            )
+            .group_by(EnrichmentTable.enrichment_type, EnrichmentTable.status, group, filetype)
+        )
+        found: dict[EnrichmentType, Counter[ProcessingStatus]] = defaultdict(Counter)
+        for step, status, *kind, count in rows.all():
+            if tuple(kind) in lookups[EnrichmentType(step)][0]:
+                found[EnrichmentType(step)][ProcessingStatus(status)] += count
+        for step, (_, is_read) in lookups.items():
+            left = found[step] if is_read else Counter(stats[step]) - found[step]
+            if left:
+                stats[step] = defaultdict(int, left)
+            else:
+                del stats[step]
 
     async def get_failure_reason_summary(
         self, dataset_id: str, enrichment_type: EnrichmentType
@@ -719,6 +768,9 @@ class PostgresEnrichmentRepository(EnrichmentRepository):
                 )
                 await self.session.flush()
                 pbar.update(len(batch))
+        if len(file_ids) >= _QUEUE_BATCH:
+            # autovacuum takes a minute to; until then, on a new database, Postgres plans as if both were empty
+            await self.session.execute(text("ANALYZE file, enrichment"))
         return len(file_ids)
 
     async def requeue_dataset(self, dataset_id: str, enrichment_type: EnrichmentType) -> int:

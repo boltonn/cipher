@@ -6,8 +6,10 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
+from cipher.datastores.postgres.repositories import file as file_repository
 from cipher.datastores.postgres.repositories.enrichment import PostgresEnrichmentRepository, filetype_scope
 from cipher.datastores.postgres.repositories.enrichment_run import PostgresEnrichmentRunRepository
+from cipher.datastores.postgres.repositories.file import PostgresFileRepository
 from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection, ProcessingStatus
 
 FILES = 33_000
@@ -79,6 +81,44 @@ async def test_a_step_reads_and_counts_only_the_files_it_is_set_to(session, data
     everything = await queue.get_enrichment_stats(dataset_id=dataset_id)
     assert everything[step][ProcessingStatus.PENDING] == FILES - len(scoped)
     assert await queue.get_enrichment_stats(dataset_id=dataset_id, files={step: photos}) == {}
+
+    mail_only, both = FiletypeSelection(filetypes=["eml"]), FiletypeSelection(filetypes=["eml", "jpeg"])
+    await queue.queue_enrichments_for_files([row["id"] for row in scoped], step)
+    counted = [
+        sum((await queue.get_enrichment_stats(dataset_id=dataset_id, files={step: read}))[step].values())
+        for read in (photos, mail_only, both)
+    ]
+    assert counted == [len(scoped), FILES - len(scoped), FILES]
+
+
+async def test_text_sizes_are_scaled_up_from_a_sample(session, dataset_id: str, monkeypatch):
+    monkeypatch.setattr(file_repository, "TEXT_SIZE_SAMPLE", 3_000)
+    await session.execute(
+        text(
+            """INSERT INTO extracted_text (id, content, content_format, extractor, date_created, date_last_updated, dataset_ids)
+               SELECT encode(sha256((:id || path)::bytea), 'hex'), repeat('a', 50 + 100 * (hashtext(path) & 1)), 'text', 'test',
+                      now(), now(), ARRAY[:id] FROM file WHERE dataset_id = :id AND path < '/5'"""
+        ),
+        {"id": dataset_id},
+    )
+    await session.execute(
+        text(
+            "UPDATE file SET text_id = encode(sha256((:id || path)::bytea), 'hex') WHERE dataset_id = :id AND path < '/5'"
+        ),
+        {"id": dataset_id},
+    )
+    files, size = (
+        await session.execute(
+            text(
+                """SELECT count(*), sum(octet_length(content)) FROM file JOIN extracted_text t ON t.id = text_id
+                   WHERE dataset_id = :id"""
+            ),
+            {"id": dataset_id},
+        )
+    ).one()
+    sizes = (await PostgresFileRepository(session=session).get_text_sizes(dataset_id))["eml"]
+    assert sizes.files == files
+    assert sizes.bytes == pytest.approx(size, rel=0.1) and sizes.bytes != size
 
 
 async def test_the_files_an_analytic_read_are_those_of_all_its_runs(session, dataset_id: str):

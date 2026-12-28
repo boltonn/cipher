@@ -2,7 +2,7 @@
 
 Each head is a logistic-regression probe (one weight vector + bias). All heads are stacked
 into a single `[tags, dim]` matrix, so scoring every tag for a batch is one matmul + sigmoid:
-~`tags * dim * 4` bytes (100 tags x 768 dims = 300 KB), cheap enough to fuse into the
+~`tags * dim * 4` bytes (100 tags x 512 dims = 200 KB), cheap enough to fuse into the
 embedding pass on the GPU, or to run on CPU over embeddings already stored in Postgres.
 
 Saved as `heads.safetensors` (weights, biases, thresholds -- plain tensors, no pickle) plus

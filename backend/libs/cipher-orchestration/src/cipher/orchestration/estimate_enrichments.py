@@ -7,7 +7,6 @@ analytic already is into the pure functions of `cipher.schemas.ingestion.estimat
 from datetime import UTC, datetime
 from typing import Any
 
-from cipher.datastores.base.dataset import DatasetRepository
 from cipher.datastores.base.enrichment import EnrichmentRepository
 from cipher.datastores.base.file import FileRepository
 from cipher.datastores.postgres.repositories.enrichment_run import PostgresEnrichmentRunRepository
@@ -34,7 +33,6 @@ from cipher.utils.computer import computer_name
 async def build_dataset_estimates(
     *,
     dataset_id: str,
-    dataset_repo: DatasetRepository,
     file_repo: FileRepository,
     enrichment_repo: EnrichmentRepository,
     run_repo: PostgresEnrichmentRunRepository,
@@ -49,7 +47,6 @@ async def build_dataset_estimates(
 
     Args:
         dataset_id: The dataset.
-        dataset_repo: Datasets.
         file_repo: Files.
         enrichment_repo: What each analytic has done so far.
         run_repo: Runs, to measure speeds and see which files each was set to read.
@@ -61,7 +58,6 @@ async def build_dataset_estimates(
         is_ocr_planned: False leaves out the text OCR would add: the time to read it, and the IDs found in it.
     """
     planned = params_by_type or {}
-    staging = await dataset_repo.get_staging_summary(dataset_id)
     inventory = await file_repo.get_dataset_inventory(dataset_id)
     group_of = {filetype: group for group, held in inventory.items() for filetype in held["extensions"]}
     read_before = await run_repo.filetypes_read(dataset_id=dataset_id, group_of=group_of)
@@ -138,7 +134,7 @@ async def build_dataset_estimates(
 
     return DatasetEnrichmentEstimates(
         dataset_id=dataset_id,
-        is_staged=staging.is_staged,
+        is_staged=bool(inventory),
         accelerator=accelerator,
         date_generated=datetime.now(UTC),
         items=items,

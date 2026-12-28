@@ -46,7 +46,7 @@ emblem                         -- content, keyed to image content like face (VIS
   id, image_id → image.id (sha256), dataset_ids
   bounding_box JSONB           -- normalized, upright; the full image for a logo file
   detector_model, detection_confidence
-  embedding vector(768), embedding_model
+  embedding vector(512), embedding_model
   entity_id → entity.id NULL   -- organization or club group (ontology.EMBLEM_OWNER_TYPES)
   assignment_method, assignment_confidence
   is_representative, is_primary

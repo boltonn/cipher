@@ -362,7 +362,6 @@ async def create_enrichment_request(
         raise HTTPException(status_code=404, detail=f"Dataset not found: {request.dataset_id}")
     estimates = await build_dataset_estimates(
         dataset_id=request.dataset_id,
-        dataset_repo=dataset_datastore,
         file_repo=file_datastore,
         enrichment_repo=enrichment_datastore,
         run_repo=run_datastore,
@@ -520,7 +519,6 @@ async def get_dataset_enrichment_estimates(
     return await build_dataset_estimates(
         dataset_id=id,
         accelerator=accelerator,
-        dataset_repo=datasets,
         file_repo=files,
         enrichment_repo=enrichments,
         run_repo=runs,
@@ -552,7 +550,6 @@ async def estimate_steps(
     )
     return await build_dataset_estimates(
         dataset_id=id,
-        dataset_repo=datasets,
         file_repo=files,
         enrichment_repo=enrichments,
         run_repo=runs,

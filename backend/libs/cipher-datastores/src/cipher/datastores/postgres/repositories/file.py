@@ -16,6 +16,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    true,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -55,6 +56,9 @@ from cipher.schemas.ingestion.file import (
     SortOrder,
 )
 from cipher.schemas.interaction.tag import HAS_TEXT_TAG, IDENTITY_DOCUMENT_TAG, TagSource, TagTargetType
+
+TEXT_SIZE_SAMPLE = 30_000
+"""Texts measured per filetype to estimate how much text it holds; all of them when it has fewer."""
 
 
 def _file_row(file: FileCreate) -> dict:
@@ -674,15 +678,40 @@ class PostgresFileRepository(FileRepository):
         )
 
     async def get_text_sizes(self, dataset_id: str) -> dict[str, TextSize]:
-        """How much extracted text each filetype holds so far."""
-        stmt = (
-            select(FileTable.filetype, func.count(), func.sum(func.octet_length(ExtractedTextTable.content)))
+        """How much extracted text each filetype holds so far.
+
+        A filetype with over `TEXT_SIZE_SAMPLE` texts has its size scaled up from about that many: a text's id is a
+        hash of its content, so those with the lowest ids are a random sample.
+        """
+        has_text = (FileTable.dataset_id == dataset_id, FileTable.text_id.is_not(None))
+        held = await self.session.execute(
+            select(FileTable.filetype, func.count()).where(*has_text).group_by(FileTable.filetype)
+        )
+        files = dict(held.tuples().all())
+        if not files:
+            return {}
+        in_sample = or_(
+            *(
+                and_(
+                    FileTable.filetype.is_not_distinct_from(filetype),
+                    FileTable.text_id < f"{int(0xFFFFFFFF * TEXT_SIZE_SAMPLE / count):08x}"
+                    if count > TEXT_SIZE_SAMPLE
+                    else true(),
+                )
+                for filetype, count in files.items()
+            )
+        )
+        rows = await self.session.execute(
+            select(FileTable.filetype, func.avg(func.octet_length(ExtractedTextTable.content)))
             .join(ExtractedTextTable, ExtractedTextTable.id == FileTable.text_id)
-            .where(FileTable.dataset_id == dataset_id)
+            .where(*has_text, in_sample)
             .group_by(FileTable.filetype)
         )
-        rows = (await self.session.execute(stmt)).all()
-        return {filetype or "none": TextSize(files=files, bytes=int(size)) for filetype, files, size in rows}
+        average = dict(rows.tuples().all())
+        return {
+            filetype or "none": TextSize(files=count, bytes=round(count * average.get(filetype, 0)))
+            for filetype, count in files.items()
+        }
 
     async def get_ocr_pages(
         self, dataset_id: str, *, files: FiletypeSelection | None = None, read_before: FiletypeSelection | None = None
@@ -836,7 +865,7 @@ class PostgresFileRepository(FileRepository):
             select(
                 FileTable.filetype_group,
                 FileTable.filetype,
-                func.count(FileTable.id).label("count"),
+                func.count().label("count"),  # not count(id): counting rows lets the filetype index answer alone
                 func.sum(FileTable.size).label("total_size"),
             )
             .where(FileTable.dataset_id == dataset_id)
