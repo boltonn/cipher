@@ -1,56 +1,24 @@
 "use client";
 
 import { useEnrichmentConfig, useEnrichmentProgress } from "@/features/datasets/api";
-import { ENTITY_TYPE_META } from "@/features/entities/components/entity-type-meta";
-import { useEntityBreakdown } from "@/features/entities/hooks/use-entities";
-import { entityTypePlural } from "@/features/entities/lib/entity-type-tree";
-import type { EntityType } from "@/features/entities/types";
 import { RUN_STATUS_ICON } from "@/features/runs/components/run-status-icon";
 import type { PlanRun, RunPlan, RunStatus } from "@/features/runs/types";
 import { LIVE } from "@/features/runs/utils";
 import { AnalyticInfo } from "@/features/start/components/analytic-info";
 import { AnalyticList, AnalyticRow, stepDescription } from "@/features/start/components/analytic-row";
-import { CARD, SectionLabel } from "@/features/start/components/start-page";
+import { findingsText, NOTHING_FOUND } from "@/features/start/findings";
 import {
   blockedSteps,
   datasetState,
   errorLine,
   latestSteps,
   runningWord,
+  stepLabel,
   stepProgress,
   STAGING_STEPS,
   timeText,
 } from "@/features/start/utils";
-import { cn } from "@/lib/utils";
-import Link from "next/link";
 import { useState } from "react";
-
-/** How many people, organizations and so on have been found up to now, each opening its own list. */
-function FoundSoFar({ datasetId, isLive }: { datasetId: string; isLive: boolean }) {
-  const { data } = useEntityBreakdown([datasetId], { isLive });
-  if (!data?.byEntityType.length) return null;
-  return (
-    <section aria-label="Found" className={cn(CARD, "flex flex-wrap items-center gap-x-10 gap-y-4 px-6 py-5")}>
-      <SectionLabel>{isLive ? "Found so far" : "Found"}</SectionLabel>
-      {data.byEntityType.map(({ key, count }) => {
-        const { Icon, textClass } = ENTITY_TYPE_META[key as EntityType];
-        return (
-          <Link
-            key={key}
-            href={`/entities?${new URLSearchParams({ datasetId, entityType: key })}`}
-            className="group flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <Icon className={cn("size-4", textClass)} />
-            <span className="text-lg font-semibold text-foreground tabular-nums group-hover:text-primary">
-              {count.toLocaleString()}
-            </span>
-            {(count === 1 ? ENTITY_TYPE_META[key as EntityType].label : entityTypePlural(key)).toLowerCase()}
-          </Link>
-        );
-      })}
-    </section>
-  );
-}
 
 /** Queued, failed and so on, in the words of someone waiting for it. */
 const WORDS: Record<RunStatus, string> = {
@@ -77,7 +45,7 @@ function stateOf(step: PlanRun, share: number | undefined, isBlocked: boolean): 
   return isPaused(step) && percent && share < 1 ? `Paused at ${percent}` : WORDS[step.status];
 }
 
-/** Every analytic chosen for a dataset with how far it is, and what they have found. */
+/** Every analytic chosen for a dataset with how far it is, and what it has found. */
 export function ProcessingProgress({ datasetId, plans }: { datasetId: string; plans: RunPlan[] }) {
   const { isRunning, steps } = datasetState(plans);
   const { data: progress } = useEnrichmentProgress(datasetId, { isLive: isRunning });
@@ -97,13 +65,20 @@ export function ProcessingProgress({ datasetId, plans }: { datasetId: string; pl
       return { step, share, detail, state: stateOf(step, share, blocked.has(step.id)) };
     });
   const open = rows.find(({ step }) => step.stepType === infoOf);
+  const foundByOpen = open && findingsText(open.step);
+  /** The analytics a step can't do without that ended without completing, or were held up by one that did. */
+  const missingFor = ({ requires }: PlanRun) =>
+    steps
+      .filter(({ stepType, status }) => requires.includes(stepType) && status !== "completed")
+      .map(({ stepType }) => stepLabel(stepType))
+      .join(" and ");
 
   return (
-    <div className="mt-4 space-y-4">
-      <FoundSoFar datasetId={datasetId} isLive={isRunning} />
-      <AnalyticList label="Analytics" headings={["What it does", "Files", "Time"]}>
+    <div className="mt-4">
+      <AnalyticList label="Analytics" headings={["What it found", "Files", "Time"]}>
         {rows.map(({ step, share, detail, state }) => {
           const isBlocked = blocked.has(step.id);
+          const found = findingsText(step);
           const isWaiting = step.status === "queued" || (isPaused(step) && !share);
           return (
             <AnalyticRow
@@ -120,7 +95,9 @@ export function ProcessingProgress({ datasetId, plans }: { datasetId: string; pl
                 step.status === "failed" && step.errorMessage ? (
                   <span className="text-destructive">{errorLine(step.errorMessage)}</span>
                 ) : isBlocked ? (
-                  "It needs an analytic that didn't finish."
+                  `Not run: ${missingFor(step)} didn't finish.`
+                ) : found ? (
+                  <span className={found === NOTHING_FOUND ? undefined : "text-foreground"}>{found}</span>
                 ) : (
                   stepDescription(step.stepType)
                 )
@@ -141,6 +118,7 @@ export function ProcessingProgress({ datasetId, plans }: { datasetId: string; pl
               label: "Status",
               value: open.step.status === "completed" ? `Done, took ${open.state.toLowerCase()}` : open.state,
             },
+            ...(foundByOpen ? [{ label: "Found", value: foundByOpen }] : []),
             ...(open.detail ? [{ label: "In this dataset", value: open.detail }] : []),
           ]}
           onOpen={setInfoOf}

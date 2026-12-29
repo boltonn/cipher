@@ -36,6 +36,9 @@ class EnrichmentRunTable(Base):
     params: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     progress: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # per-step progress of a multi-step sweep
 
+    findings: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    """What the dataset held of what it looks for, when it completed (`StepFinding`s)."""
+
     status: Mapped[str] = mapped_column(String, nullable=False, default="running")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     log_tail: Mapped[str | None] = mapped_column(Text, nullable=True)

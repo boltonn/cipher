@@ -1,10 +1,12 @@
 """Pure-logic tests for enrichment time estimation (no DB)."""
 
-from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection
+from cipher.schemas.ingestion.enrichment import EnrichmentType, FiletypeSelection, ProcessingStatus
 from cipher.schemas.ingestion.estimation import (
     BYTES_PER_PAGE,
     MIN_SAMPLES_FOR_MEASURED,
     CandidateCounts,
+    EnrichmentWorkload,
+    EstimateAssumptions,
     EstimateConfidence,
     OcrPages,
     RateStat,
@@ -13,9 +15,13 @@ from cipher.schemas.ingestion.estimation import (
     WorkUnit,
     estimate_enrichment,
     estimate_workload,
+    files_to_come,
+    files_to_read,
+    findings_workload,
     format_duration,
     resolve_rate,
     total_estimate_seconds,
+    with_expected,
     work_unit,
 )
 
@@ -311,33 +317,33 @@ def test_ocr_high_end_reads_every_image_until_the_ones_to_read_are_known():
 
 
 def test_identity_documents_have_no_time_until_they_are_counted():
-    """The most it could be isn't shown as the time: 1,200 photos and documents may hold no ID at all."""
+    """The most it could be isn't shown as the time: 1,200 images and PDFs may hold no identity document at all."""
     step = EnrichmentType.IDENTITY_DOCUMENT
     rate = resolve_rate(enrichment_type=step, device=RunDevice.NA, measured=_measured(step, RunDevice.NA, 4.0))
 
-    def estimate(count: int | None, assumed_share: float | None = None):
+    def estimate(count: int | None, assumptions: EstimateAssumptions | None = None):
         workload = estimate_workload(
             enrichment_type=step,
             inventory=INVENTORY,
             candidates=CandidateCounts(identity_documents=count),
-            assumed_share=assumed_share,
+            assumptions=assumptions,
         )
         return estimate_enrichment(workload=workload, rate=rate)
 
     unknown = estimate(None)
     assert unknown.estimate_seconds is None and not unknown.eligible.is_counted
     assert total_estimate_seconds([unknown]) == 0
-    assert "1,200 photos and documents" in unknown.basis
+    assert "1,200 images and PDFs" in unknown.basis
 
-    assumed = estimate(None, assumed_share=0.05)
+    assumed = estimate(None, EstimateAssumptions(identity_documents=0.05))
     assert (assumed.eligible.assumed_units, assumed.estimate_seconds) == (60, 60 * 4)
     assert (assumed.low_seconds, assumed.high_seconds) == (60 * 2, 60 * 8)
     assert not assumed.eligible.is_counted  # still the user's assumption, and shown as one
 
-    counted = estimate(12, assumed_share=0.05)
+    counted = estimate(12, EstimateAssumptions(identity_documents=0.05))
     assert (counted.eligible.unit_count, counted.estimate_seconds) == (12, 12 * 4)
     none = estimate(0)
-    assert none.estimate_seconds is None and none.basis == "0 photos and documents look like an ID"
+    assert none.estimate_seconds is None and none.basis == "0 images and PDFs look like an identity document"
 
 
 def test_ocr_allows_for_every_page_not_read_yet():
@@ -398,3 +404,106 @@ def test_images_count_for_text_steps_once_ocr_may_add_text():
     assert (selectors.text_bytes, selectors.max_text_bytes) == (0, 54 * BYTES_PER_PAGE)
     halfway = workload(EnrichmentType.SELECTOR_EXTRACTION, read=20)
     assert (halfway.certain_units, halfway.unit_count) == (20, 54)
+
+
+def _to_come(*steps: EnrichmentType, inventory=TYPED, stats=None, **assumed):
+    files = {step: files_to_read(step) for step in steps}
+    return files_to_come(inventory, files=files, stats=stats or {}, assumptions=EstimateAssumptions(**assumed))
+
+
+def test_emails_and_documents_add_files_only_when_they_are_going_to_be_opened():
+    mail = {"email": {"count": 1000, "size_bytes": 1000, "extensions": {"eml": 1000}}}
+    texts, images = EnrichmentType.TEXT_EXTRACTION, EnrichmentType.IMAGE_EXTRACTION
+    counts = {group: held["count"] for group, held in _to_come(texts, inventory=mail).items()}
+    assert counts == {"image": 62, "document": 29, "table": 1}  # 100 files, attached to 5% of the emails
+
+    chained = _to_come(texts, images, inventory=mail, documents_with_images=0.5, images_per_document=4)
+    assert chained["image"]["count"] == 62 + 29 * 2
+    assert _to_come(images, inventory=mail) == {}
+
+
+def test_only_what_is_still_to_be_opened_adds_files():
+    documents = {"document": {"count": 200, "size_bytes": 1, "extensions": {"pdf": 200}}}
+
+    def images(**counts):
+        stats = {EnrichmentType.IMAGE_EXTRACTION: {ProcessingStatus(status): n for status, n in counts.items()}}
+        found = _to_come(
+            EnrichmentType.IMAGE_EXTRACTION,
+            inventory=documents,
+            stats=stats,
+            documents_with_images=0.5,
+            images_per_document=4,
+        )
+        return found.get("image", {"count": 0})["count"]
+
+    assert images() == 400
+    assert images(completed=150, pending=40, processing=10) == 100
+    assert images(completed=200) == 0
+
+
+def test_expected_images_are_counted_as_assumed():
+    expected = {"image": {"count": 500, "size_bytes": 0, "extensions": {"png": 500}}}
+    inventory = with_expected(INVENTORY, expected)
+    faces = estimate_workload(enrichment_type=EnrichmentType.FACE_DETECTION, inventory=inventory, expected=expected)
+    assert (faces.unit_count, faces.expected_units, faces.certain_units) == (1500, 500, None)
+    texts = estimate_workload(enrichment_type=EnrichmentType.TEXT_EXTRACTION, inventory=inventory, expected=expected)
+    assert texts.expected_units == 0
+    assert INVENTORY["image"]["count"] == 1000
+
+
+def test_ocr_reads_the_assumed_share_of_images_until_they_are_scored():
+    def ocr(pages: OcrPages, with_text: int | None = None, **options):
+        return estimate_workload(
+            enrichment_type=EnrichmentType.OCR,
+            inventory=INVENTORY,
+            params=options,
+            ocr_pages=pages,
+            candidates=CandidateCounts(images_with_text=with_text),
+            assumptions=EstimateAssumptions(images_with_text=0.5),
+        )
+
+    unscored = ocr(OcrPages(scanned=24, images=100, expected_images=20))
+    assert (unscored.unit_count, unscored.expected_units, unscored.certain_units) == (74, 50, None)
+    scored = ocr(OcrPages(scanned=24, images=100, expected_images=20), with_text=7)
+    assert (scored.unit_count, scored.expected_units) == (24 + 7 + 10, 10)
+    assert ocr(OcrPages(images=100), allImages=True).unit_count == 100
+
+
+def _findings(step: EnrichmentType, source: EnrichmentWorkload, *, found: int, progress: float, assumptions):
+    return findings_workload(
+        estimate_workload(enrichment_type=step, inventory=INVENTORY),
+        found=found,
+        source=estimate_enrichment(workload=source, rate=None, progress=progress),
+        assumptions=assumptions,
+    )
+
+
+def test_faces_to_match_follow_from_the_images_not_searched_yet():
+    images = estimate_workload(enrichment_type=EnrichmentType.FACE_DETECTION, inventory=INVENTORY)
+    assumed = EstimateAssumptions(images_with_faces=0.1, faces_per_image=2)
+
+    def faces(progress: float, *, found: int = 0, assumptions=assumed):
+        step = EnrichmentType.FACE_CLUSTERING
+        return _findings(step, images, found=found, progress=progress, assumptions=assumptions)
+
+    assert (faces(0).unit_count, faces(0).expected_units) == (200, 200)
+    assert (faces(0.5, found=70).unit_count, faces(0.5, found=70).expected_units) == (170, 100)
+    assert (faces(1, found=130).unit_count, faces(1, found=130).expected_units) == (130, 0)
+    assert not faces(0, assumptions=None).estimable
+    assert faces(1, found=130, assumptions=None).unit_count == 130
+
+
+def test_emblems_to_match_follow_from_the_images_that_look_like_one():
+    assumed = EstimateAssumptions(images_with_emblem=0.3)
+    images = estimate_workload(
+        enrichment_type=EnrichmentType.EMBLEM_DETECTION, inventory=INVENTORY, assumptions=assumed
+    )
+    assert images.assumed_units == 300
+    emblems = _findings(EnrichmentType.EMBLEM_MATCHING, images, found=0, progress=0, assumptions=assumed)
+    assert emblems.unit_count == 240
+
+
+def test_tables_are_counted_by_file():
+    inventory = {"table": {"count": 5, "size_bytes": 1, "extensions": {"csv": 3, "xlsx": 1, "db": 1}}}
+    tables = estimate_workload(enrichment_type=EnrichmentType.TABLE_EXTRACTION, inventory=inventory)
+    assert (tables.unit, tables.unit_count, tables.is_counted) == (WorkUnit.FILE, 4, True)

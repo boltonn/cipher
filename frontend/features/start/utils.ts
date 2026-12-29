@@ -2,11 +2,11 @@ import { metaFor, unitNoun } from "@/features/datasets/enrichment-steps";
 import {
   allPrerequisites,
   formatRange,
-  hasWork,
   type EnrichmentConfig,
   type EnrichmentEstimate,
   type EnrichmentWorkload,
-  type EstimateStep,
+  type EstimateAssumptions,
+  type EstimateRequest,
   type FiletypeSelection,
   type ParamValues,
 } from "@/features/datasets/request-types";
@@ -204,24 +204,48 @@ export const errorLine = (message: string) =>
 
 export const isStagingPlan = (plan: RunPlan) => plan.steps.some((step) => step.stepType === STAGING);
 
-/** What the user changed: the ticks (null: none yet), options and expected shares, per analytic. */
+/** What the user changed: the ticks (null: none yet), options, and what the time assumes. */
 export interface Choices {
   /** Those that need one that isn't ticked don't run (`runnable`). */
   picked: ReadonlySet<string> | null;
   options: Readonly<Record<string, ParamValues>>;
-  /** 0 to 1: the share of its files the user expects an analytic to read, until they can be counted. */
-  shares: Readonly<Record<string, number>>;
+  /** What the user expects of these files, where that isn't what is taken by itself. */
+  assumptions: Partial<EstimateAssumptions>;
   /** The only files any of them may read; null for all, undefined while the last choice stands. */
   files?: FiletypeSelection | null;
 }
 
-export const NO_CHOICES: Choices = { picked: null, options: {}, shares: {} };
+export const NO_CHOICES: Choices = { picked: null, options: {}, assumptions: {} };
 
-/** The analytics with options or an expected share of their own, to estimate as set. */
-export const stepsToEstimate = ({ options, shares }: Choices): EstimateStep[] =>
-  [...new Set([...Object.keys(options), ...Object.keys(shares)])]
-    .sort()
-    .map((stepType) => ({ stepType, parameters: options[stepType], assumedShare: shares[stepType] }));
+/** The analytics that read only the files that look like what they are after, and the share assumed to. */
+export const ASSUMED_SHARE: Readonly<Record<string, "identityDocuments" | "imagesWithEmblem">> = {
+  identityDocument: "identityDocuments",
+  emblemDetection: "imagesWithEmblem",
+};
+
+/** They save files or text for others to read. */
+const ADDS_TO_READ = ["textExtraction", "imageExtraction", "ocr"];
+
+/** What to estimate with: the options and assumptions the user changed, and what isn't going to run. */
+export function estimateRequest({ picked, options, assumptions }: Choices): EstimateRequest {
+  return {
+    steps: Object.keys(options)
+      .sort()
+      .map((stepType) => ({ stepType, parameters: options[stepType] })),
+    leftOut: picked ? ADDS_TO_READ.filter((type) => !picked.has(type)) : [],
+    assumptions,
+  };
+}
+
+/** `assumptions` with one of them changed, or back to what is taken by itself. */
+export function assume(
+  assumptions: Partial<EstimateAssumptions>,
+  key: keyof EstimateAssumptions,
+  value: number | undefined
+): Partial<EstimateAssumptions> {
+  const { [key]: _, ...others } = assumptions;
+  return value === undefined ? others : { ...others, [key]: value };
+}
 
 /** The analytics to queue with their options, plus the finishing steps that make their results browsable. */
 export function stepsToQueue(chosen: string[], options: Choices["options"]): PlanStepInput[] {
@@ -239,10 +263,6 @@ export function timeText(low: number, high = low): string {
 /** Its time can't be known yet: the files it reads are still to be picked out, by another analytic. */
 export const isUncounted = ({ eligible }: EnrichmentEstimate) =>
   !eligible.estimable || (!eligible.isCounted && eligible.assumedUnits === null);
-
-/** It reads what another analytic finds, and that has nothing to read here. */
-export const isLeftEmpty = ({ eligible }: EnrichmentEstimate, needs: (EnrichmentEstimate | undefined)[]) =>
-  !eligible.estimable && needs.some((needed) => needed?.eligible.isCounted && !hasWork(needed));
 
 /** Ticked to begin with: everything but what is done on demand, one file at a time. */
 export const tickedAtFirst = (offered: EnrichmentEstimate[]): Set<string> =>
@@ -283,19 +303,25 @@ export function totalTime(estimates: EnrichmentEstimate[], config: EnrichmentCon
     low: secondsToFinish(estimates, (it) => it.lowSeconds ?? it.startupSeconds, config),
     high: secondsToFinish(estimates, (it) => it.highSeconds ?? it.startupSeconds, config),
     isKnown: estimates.some((it) => it.estimateSeconds !== null),
-    /** Resting on a share the user gave, not on a count. */
-    assumed: estimates.filter((it) => it.eligible.assumedUnits !== null),
     uncounted: estimates.filter(isUncounted),
     untimed: estimates.filter((it) => !isUncounted(it) && it.eligible.unitCount > 0 && it.estimateSeconds === null),
   };
 }
 
 /** `72 images`, or `24 to 96 pages` while part of them may not need work. */
-export function amountToRead({ unit, unitCount, certainUnits, assumedUnits }: EnrichmentWorkload): string {
+export function amountToRead({
+  unit,
+  unitCount,
+  certainUnits,
+  assumedUnits,
+  expectedUnits,
+}: EnrichmentWorkload): string {
   const many = unitNoun(unit, 2);
   const most = unitCount.toLocaleString();
-  if (assumedUnits !== null) return `${assumedUnits.toLocaleString()} of ${most} ${many}`;
-  if (certainUnits === null || certainUnits >= unitCount) return `${most} ${unitNoun(unit, unitCount)}`;
+  if (assumedUnits !== null) return `About ${assumedUnits.toLocaleString()} of ${most} ${many}`;
+  if (certainUnits === null || certainUnits >= unitCount) {
+    return `${expectedUnits ? "About " : ""}${most} ${unitNoun(unit, unitCount)}`;
+  }
   return certainUnits ? `${certainUnits.toLocaleString()} to ${most} ${many}` : `Up to ${most} ${many}`;
 }
 
@@ -332,12 +358,12 @@ export function latestSteps(plans: RunPlan[]): PlanRun[] {
   return [...byType.values()].sort((a, b) => a.position - b.position);
 }
 
-/** The ids of a plan's queued steps that can't start, because a step they wait for ended without completing. */
+/** The ids of a plan's queued steps that can't start, because one they require ended without completing. */
 export function blockedSteps(steps: PlanRun[]): Set<string> {
   const byType = new Map(steps.map((step) => [step.stepType, step]));
   const isDead = (step: PlanRun): boolean =>
     step.status === "queued"
-      ? step.dependsOn.some((type) => {
+      ? step.requires.some((type) => {
           const before = byType.get(type);
           return !!before && isDead(before);
         })

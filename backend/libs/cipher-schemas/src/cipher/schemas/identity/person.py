@@ -125,18 +125,20 @@ class Person(PersonBase):
         "from_attributes": True,
         "json_schema_extra": {
             "example": {
-                "id": "123e4567-e89b-12d3-a456-426614174000",
-                "name": "Jane Doe",
-                "aliases": ["J. Doe"],
-                "notes": "Appears in multiple datasets",
-                "tags": ["person-of-interest"],
-                "dateOfBirth": None,
-                "sex": None,
-                "isVerified": True,
-                "source": "manual",
-                "dateCreated": "2024-01-01T12:00:00Z",
-                "dateUpdated": "2024-01-02T12:00:00Z",
-            }
+                "id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "name": "Greg Wexley",
+                "aliases": ["Gregory Wexley", "G. Wexley"],
+                "notes": "Runs deliveries to the Larkfield depot",
+                "tags": ["driver"],
+                "date_of_birth": "1981-02-19",
+                "sex": "male",
+                "place_of_birth": "Larkfield",
+                "nationalities": ["US"],
+                "is_verified": True,
+                "source": "extraction",
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-16T14:05:00Z",
+            },
         },
     }
 

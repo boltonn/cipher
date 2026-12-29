@@ -54,4 +54,4 @@ def test_a_plan_is_over_when_nothing_left_can_run(statuses, is_over):
 
 def test_llm_steps_are_timed_only_when_asked():
     assert {"identity_document", "translation"} <= set(steps_to_time(with_llm=True))
-    assert not {"identity_document", "translation"} & set(steps_to_time(with_llm=False))
+    assert not {"identity_document", "translation", "emblem_matching"} & set(steps_to_time(with_llm=False))

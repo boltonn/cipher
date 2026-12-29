@@ -1,0 +1,15 @@
+[Unit]
+Description=Cipher: the web app
+Requires=cipher-database.service
+After=cipher-database.service
+
+[Service]
+User=cipher
+WorkingDirectory=/opt/cipher/frontend
+Environment=PATH=/opt/cipher/backend/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

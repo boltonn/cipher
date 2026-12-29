@@ -1,0 +1,12 @@
+# In memory, so a folder left by a power cut never looks like a connected drive
+[Unit]
+Description=Folder for evidence drives
+
+[Mount]
+What=tmpfs
+Where=/drives
+Type=tmpfs
+Options=mode=755,size=1m,nosuid,nodev,noexec
+
+[Install]
+WantedBy=local-fs.target

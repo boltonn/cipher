@@ -22,5 +22,6 @@ data files are copied from `node_modules` into `public/pdfjs` by `scripts/copy-p
 | `NEXT_PUBLIC_MAP_LIGHT_STYLE_URL` | CARTO Positron style JSON |
 | `NEXT_PUBLIC_MAP_DARK_STYLE_URL` | CARTO Dark Matter style JSON |
 | `NEXT_PUBLIC_MAP_SATELLITE_TILES_URL` | Esri World Imagery raster tiles (`{z}/{y}/{x}`) |
+| `NEXT_PUBLIC_MAP_FILE_URL` | unset; the API's `/api/map/world.pmtiles` (its `MAP_FILE`) replaces the maps above, without satellite |
 
 On a network without the internet, point the map settings at that network's tile server and rebuild.

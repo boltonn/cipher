@@ -26,7 +26,7 @@ const linkChip =
   "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground";
 
 /**
- * Where the selector's value was found, labelled like the Sources section ("Pattern in text", "ID document", ...).
+ * Where the selector's value was found, labelled like the Sources section ("Pattern in text", "Identity document", ...).
  * One file opens that file at the evidence; more open a text search (body text) or the selector's sources list.
  */
 function SelectorSourceLinks({ selectorEntityId, match }: { selectorEntityId: string; match?: SelectorMention }) {

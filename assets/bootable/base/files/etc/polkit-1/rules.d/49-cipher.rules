@@ -1,0 +1,4 @@
+// The desktop's own admin prompts, like sudo: never ask for a password.
+polkit.addRule(function (action, subject) {
+  if (subject.user === "cipher") return polkit.Result.YES;
+});

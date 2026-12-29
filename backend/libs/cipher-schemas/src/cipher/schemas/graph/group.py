@@ -83,7 +83,19 @@ class GroupBase(BaseModel):
 class Group(GroupBase):
     """Group detail model for API responses."""
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "entity_id": "d60b3f97-8e24-4c1a-a5f3-172e9c4b80d6",
+                "dataset_ids": ["0b6f2d4e-93a7-4c18-b5d0-6e1f7a28c394"],
+                "kind": "email_group",
+                "key": "dispatch@corvane.example",
+                "platform": "email",
+                "description": "Plans the weekly deliveries",
+            }
+        },
+    }
 
 
 class _GroupCreate(BaseModel):

@@ -77,6 +77,36 @@ class Emblem(EmblemBase):
     date_created: datetime
     date_updated: datetime | None = Field(default=None, description="Last change, e.g. its box redrawn")
 
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "id": "3f8a1d70-c69e-4b24-9e53-d7b20f4a6c81",
+                "dataset_ids": ["6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12"],
+                "image_id": "59fba56620c17e7eeec0f92203d3bf2f81f1c2e1b81d3e35321c03056379170e",
+                "file_id": "e81b3f6a-90c2-4d7e-a154-7c6f28d0b395",
+                "bounding_box": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+                "detector_model": "google/gemma-4-E4B-it",
+                "detection_confidence": 0.97,
+                "perceptual_hash": "c3e1f0b89c4d2a67",
+                "look_alike_group": None,
+                "wordmark": "CORVANE FREIGHT",
+                "suggested_owner": "Corvane Freight",
+                "entity_id": "7e52f0ab-1c96-4835-b3d4-9f08c6a1e27d",
+                "entity_name": "Corvane Freight",
+                "assignment_method": "manual",
+                "assignment_confidence": 1.0,
+                "is_representative": True,
+                "is_primary": True,
+                "date_rejected": None,
+                "rejection_method": None,
+                "document_count": 12,
+                "pending_match_count": 3,
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-16T14:05:00Z",
+            },
+        },
+    }
+
 
 class EmblemSearchRequest(PageParams):
     datasets: list[str] | None = Field(default=None)
@@ -177,6 +207,48 @@ class EmblemSuggestion(BaseModel):
     emblems: list[Emblem]
     document_count: int
     owner_emblem_id: str | None = Field(default=None, description="The owner's avatar (or another of its emblems)")
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "entity_id": "7e52f0ab-1c96-4835-b3d4-9f08c6a1e27d",
+                "entity_name": "Corvane Freight",
+                "entity_type": "organization",
+                "match_method": "name",
+                "similarity_score": 0.94,
+                "match_ids": ["0c6e2f9b-85d4-4a17-b3f0-e9a1d7c5284f"],
+                "emblems": [
+                    {
+                        "id": "a5d2c9f4-0b73-4e18-86c1-f29e7d3b5a60",
+                        "dataset_ids": ["6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12"],
+                        "image_id": "59fba56620c17e7eeec0f92203d3bf2f81f1c2e1b81d3e35321c03056379170e",
+                        "file_id": "e81b3f6a-90c2-4d7e-a154-7c6f28d0b395",
+                        "bounding_box": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+                        "detector_model": "google/gemma-4-E4B-it",
+                        "detection_confidence": 0.91,
+                        "perceptual_hash": "c3e1f0b89c4d2a67",
+                        "look_alike_group": None,
+                        "wordmark": "CORVANE FREIGHT",
+                        "suggested_owner": "Corvane Freight",
+                        "entity_id": None,
+                        "entity_name": None,
+                        "assignment_method": None,
+                        "assignment_confidence": None,
+                        "is_representative": False,
+                        "is_primary": False,
+                        "date_rejected": None,
+                        "rejection_method": None,
+                        "document_count": 4,
+                        "pending_match_count": 1,
+                        "date_created": "2026-05-15T08:30:00Z",
+                        "date_updated": "2026-05-16T14:05:00Z",
+                    }
+                ],
+                "document_count": 4,
+                "owner_emblem_id": "3f8a1d70-c69e-4b24-9e53-d7b20f4a6c81",
+            },
+        },
+    }
 
 
 class PaginatedEmblemSuggestions(PaginatedResponse):

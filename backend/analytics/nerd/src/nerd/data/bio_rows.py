@@ -12,6 +12,7 @@ from collections.abc import Iterator, Sequence
 from nerd.data.pii_swap import Span
 
 _WORD = re.compile(r"\S+")
+_DOTTED = re.compile(r"(?:[^\W\d_]\.){2,}")  # `U.S.`, `D.C.`: the last dot belongs to the word
 
 
 def _split_edges(start: int, word: str) -> list[tuple[int, int]]:
@@ -23,6 +24,8 @@ def _split_edges(start: int, word: str) -> list[tuple[int, int]]:
     if not alnum:
         return [(start, start + len(word))]
     first, last = alnum[0], alnum[-1] + 1
+    if dotted := _DOTTED.fullmatch(word, first, min(last + 1, len(word))):
+        last = dotted.end()
     edges = [(0, first), (first, last), (last, len(word))]
     return [(start + a, start + b) for a, b in edges if b > a]
 

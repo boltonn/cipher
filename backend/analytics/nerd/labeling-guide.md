@@ -13,7 +13,7 @@ the name: never fix spelling, casing or spacing, never add what the text leaves 
 | `person.name` | a person's name, nickname, username-like name used as a name (`Greg`, `G. Wexley`, `WEXLEY, GREG`, `gwexley` signing an email) | titles and roles alone (`the Director`, `Coach`), email addresses, @handles |
 | `organization.name` | a company, agency, school, team, club, band, publication; a company's own name is an organization everywhere, also as the service (`Medium`, `Acme Corp.`, `The New York Times`, `your Quillpay account`, `pay with Quillpay`) | a named offering of a company (`product.name`), generic groups (`the board`), domains (`acme.com`) |
 | `product.name` | a named product, app, service or software offering that is not just the company's name (`Quillpay Debit Card`, `Acme Cloud`, `iPhone`, `React`) | the company alone (`Quillpay`, `Acme`) |
-| `location.name` | a named place: country, region, state, city, neighbourhood, landmark, building, venue, airport, river, mountain (`France`, `CA` in a list of states, `Lonely Mountain`, `JFK`) | an address or part of one (see below), adjectives (`French`, `UK-based`) |
+| `location.name` | a named place: country, region, state, city, neighbourhood, landmark, building, room, venue, airport, road, river, mountain (`France`, `CA` in a list of states, `Lonely Mountain`, `JFK`, `I-95 North`, `East Tower Community Room`) | an address or part of one (see below), adjectives (`French`, `UK-based`) |
 | `location.address` | a postal or street address, PO box or private mailbox, as one span | a bare city or country with no street, box or postcode |
 
 ## Boundaries

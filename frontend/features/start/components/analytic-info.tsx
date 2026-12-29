@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useEnrichmentConfig } from "@/features/datasets/api";
 import { AnalyticPicture } from "@/features/datasets/components/analytic-picture";
 import { metaFor } from "@/features/datasets/enrichment-steps";
-import { paramsFor } from "@/features/datasets/request-types";
+import { allPrerequisites, defaultText, paramsFor } from "@/features/datasets/request-types";
 import { SchemaTable } from "@/features/docs/components/schema-table";
 import { useOpenApi } from "@/features/docs/hooks/use-openapi";
 import { SERVICES } from "@/features/docs/lib/analytics";
@@ -71,8 +71,15 @@ export function AnalyticInfo({
   const [previous, next] = [order[position - 1], order[position + 1]];
 
   const dependencies = needsHere ?? config?.dependencies ?? {};
-  const needs = (dependencies[type] ?? []).filter((other) => !STAGING_STEPS.has(other));
-  const neededBy = Object.keys(dependencies).filter((other) => dependencies[other].includes(type));
+  const places = config?.pipelineOrder ?? [];
+  const before = new Set([
+    ...allPrerequisites(dependencies, type),
+    ...allPrerequisites(config?.dependencies ?? {}, type),
+  ]);
+  /** Everything that has to run first, in the order it runs. */
+  const needs = places.filter((other) => before.has(other) && !STAGING_STEPS.has(other));
+  const usedBy = places.filter((other) => dependencies[other]?.includes(type));
+  const waitsFor = (config?.runsAfter[type] ?? []).filter((other) => !before.has(other) && !STAGING_STEPS.has(other));
   const reads = config?.defaultFiles[type];
   const settings = paramsFor(type).filter((param) => !param.isTuning && param.kind !== "filetypes");
   const checked = status?.check.steps.find((step) => step.stepType === type);
@@ -82,10 +89,10 @@ export function AnalyticInfo({
     onOpen(other);
     scrollRef.current?.scrollTo({ top: 0 });
   };
-  const links = (types: string[]) =>
+  const links = (types: string[], separator = ", ") =>
     types.map((other, index) => (
       <Fragment key={other}>
-        {index > 0 && ", "}
+        {index > 0 && separator}
         <button type="button" className="font-medium text-primary hover:underline" onClick={() => open(other)}>
           {stepLabel(other)}
         </button>
@@ -169,14 +176,28 @@ export function AnalyticInfo({
                   </span>
                 </Fact>
               )}
-              {needs.length > 0 && (
-                <Fact label="Needs">
-                  {links(needs)}
-                  {neededFor && `, which ${neededFor}`}
+              {places.includes(type) && (
+                <Fact label="Dependencies">
+                  {needs.length > 0 ? (
+                    <>
+                      {links(needs, ", then ")}
+                      {neededFor && `, which ${neededFor}`}
+                    </>
+                  ) : (
+                    "None: it runs on its own"
+                  )}
                 </Fact>
               )}
-              {neededBy.length > 0 && <Fact label="Needed by">{links(neededBy)}</Fact>}
-              {settings.length > 0 && <Fact label="Settings">{settings.map(({ label }) => label).join(" · ")}</Fact>}
+              {waitsFor.length > 0 && (
+                <Fact label="Runs after">
+                  {waitsFor.map((other) => (
+                    <p key={other} className="not-first:mt-1.5">
+                      {links([other])}, if you run both: {metaFor(other).addsForLater}
+                    </p>
+                  ))}
+                </Fact>
+              )}
+              {usedBy.length > 0 && <Fact label="Used by">{links(usedBy)}</Fact>}
               {engines?.length === 1 && (
                 <>
                   <Fact label="Good at">{engines[0].useFor}</Fact>
@@ -185,6 +206,25 @@ export function AnalyticInfo({
               )}
             </dl>
           </div>
+          {settings.length > 0 && (
+            <section aria-label="What you can change" className="border-t border-border px-7 py-6">
+              <SectionLabel>What you can change</SectionLabel>
+              <p className="mt-1 text-xs text-muted-foreground">
+                In its settings, beside its name in the list, before it runs. Most datasets need no change.
+              </p>
+              <dl className="mt-3 divide-y divide-border/60 rounded-lg border border-border">
+                {settings.map((param) => (
+                  <div key={param.key} className="grid gap-x-6 gap-y-1 px-4 py-3 md:grid-cols-[15rem_minmax(0,1fr)]">
+                    <dt className="text-sm text-foreground">
+                      {param.key === "filetypeGroups" ? "Kinds of file" : param.label}
+                      <span className="mt-0.5 block text-xs text-muted-foreground">Normally: {defaultText(param)}</span>
+                    </dt>
+                    <dd className="text-sm leading-relaxed text-muted-foreground">{param.info}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
           {schema && (
             <section aria-label="What it saves" className="border-t border-border px-7 py-6">
               <div className="mb-3 flex items-baseline justify-between gap-4">

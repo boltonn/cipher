@@ -105,6 +105,12 @@ class Settings(BaseServiceSettings):
         "browses it and nothing outside it",
         alias="DRIVES_DIR",
     )
+    map_file: Path | None = Field(
+        default=None,
+        description="A world map (Protomaps `.pmtiles`) served at `/map/world.pmtiles`, for a computer without "
+        "internet; the frontend uses it when built with NEXT_PUBLIC_MAP_FILE_URL",
+        alias="MAP_FILE",
+    )
     max_upload_gib: float = Field(default=5, description="Most GiB one dataset upload may hold", alias="MAX_UPLOAD_GIB")
 
     model_config = SettingsConfigDict(env_file=".env", extra="allow")

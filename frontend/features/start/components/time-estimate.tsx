@@ -2,11 +2,9 @@
 
 import type { EnrichmentConfig, EnrichmentEstimate } from "@/features/datasets/request-types";
 import { useStartView } from "@/features/start/store";
-import { finishTime, stepLabel, timeText, totalTime } from "@/features/start/utils";
+import { finishTime, timeText, totalTime } from "@/features/start/utils";
 import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
-
-const names = (estimates: EnrichmentEstimate[]) => estimates.map((it) => stepLabel(it.enrichmentType)).join(", ");
 
 /** The time these analytics take, and beside it what could make that wrong. */
 export function TimeEstimate({
@@ -14,26 +12,20 @@ export function TimeEstimate({
   config,
   hasSelected,
   dateGenerated,
-  isAnyVarying,
-  hasAttachments,
+  factors,
   withoutScans,
 }: {
   estimates: EnrichmentEstimate[];
   config: EnrichmentConfig;
   hasSelected: boolean;
   dateGenerated: string;
-  /** Some of them are marked Varies in the list. */
-  isAnyVarying: boolean;
-  /** The files attached to emails are still to be found, and add to the time. */
-  hasAttachments: boolean;
+  /** Opens what the time assumes, and what isn't in it. */
+  factors: React.ReactNode;
   /** The scanned pages and images whose text is left out, as OCR isn't chosen. */
   withoutScans?: string;
 }) {
   const openStep = useStartView((state) => state.openStep);
-  const { low, high, isKnown, assumed, untimed } = totalTime(estimates, config);
-  const uncounted = [isAnyVarying && "what is marked Varies", hasAttachments && "files attached to emails"]
-    .filter(Boolean)
-    .join(" and ");
+  const { low, high, isKnown, untimed } = totalTime(estimates, config);
   const isElsewhere = estimates.some((it) => !it.isThisComputer);
 
   return (
@@ -61,11 +53,6 @@ export function TimeEstimate({
           </li>
         )}
         {isKnown && high > low * 1.25 && <li>The longer time counts every file that might need work.</li>}
-        {isKnown && uncounted && (
-          <li className="first-letter:uppercase">
-            {uncounted} can add to it: how much there is to read isn&apos;t known yet.
-          </li>
-        )}
         {isKnown && untimed.length > 0 && <li>Leaves out what is marked Not timed yet.</li>}
         {hasSelected && !isKnown && (
           <li>
@@ -74,8 +61,8 @@ export function TimeEstimate({
               : "It depends on how much there is to find."}
           </li>
         )}
-        {assumed.length > 0 && <li>Uses your own guess for {names(assumed)}.</li>}
         {withoutScans && <li>OCR is off, so text in scans is left out: {withoutScans}.</li>}
+        {hasSelected && <li className="empty:hidden">{factors}</li>}
       </ul>
     </div>
   );

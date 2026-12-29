@@ -13,6 +13,7 @@ import { filetypeGroupLabel, filetypeLabel } from "@/features/files/lib/filetype
 import { useRunPlanActions } from "@/features/runs/hooks/use-run-plans";
 import { STAGING, type PlanRun, type RunPlan } from "@/features/runs/types";
 import { LIVE, stagingProgress } from "@/features/runs/utils";
+import { FiletypingInfo } from "@/features/start/components/filetyping-info";
 import { FiletypeCounts } from "@/features/start/components/file-counts";
 import { CARD, SectionLabel, StartPage } from "@/features/start/components/start-page";
 import { useDriveSummary, useStartActions, useStartStatus } from "@/features/start/hooks/use-start";
@@ -59,6 +60,7 @@ const PARTS = [
     stepType: STAGING,
     title: "Identify every file",
     about: "Reads each file in full to work out what it really is, whatever its name says.",
+    info: <FiletypingInfo />,
   },
   {
     stepType: "archiveExtraction",
@@ -72,6 +74,7 @@ function StagingPart({
   number,
   title,
   about,
+  info,
   step,
   share,
   detail,
@@ -79,6 +82,8 @@ function StagingPart({
   number: number;
   title: string;
   about: string;
+  /** A button that tells more, beside its title. */
+  info?: React.ReactNode;
   /** Missing before staging has started. */
   step?: PlanRun;
   share?: number;
@@ -104,7 +109,10 @@ function StagingPart({
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-6 text-sm leading-7">
-          <h2 className="font-semibold text-foreground">{title}</h2>
+          <h2 className="flex items-center gap-1 font-semibold text-foreground">
+            {title}
+            {info}
+          </h2>
           <span className="shrink-0 text-muted-foreground tabular-nums">{detail}</span>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">{about}</p>
@@ -177,7 +185,7 @@ export function StageFiles({ folder, onBegun }: { folder: DriveFolder; onBegun: 
       step="staging"
       outcomes={{ files: folder.name }}
       title="Stage the files"
-      description="Staging goes through every file once, so that you can see what is there before choosing any analytics. Your drive is only read. Nothing has started yet."
+      description="Staging goes through every file once, so that you can see what is there before choosing any analytics. Cipher only reads from your drive and never changes anything on it. Nothing has started yet."
       footer={
         <>
           <Button variant="outline" className="mr-auto h-10 px-5" onClick={() => openStep("files")}>
@@ -288,7 +296,10 @@ function FoundFiles({ stats }: { stats: DatasetStatsResponse }) {
       .join(", ");
   return (
     <section aria-label="What it found" className="px-7 py-6">
-      <SectionLabel className="mb-4">What it found</SectionLabel>
+      <div className="mb-3 flex items-center gap-1">
+        <SectionLabel>What it found</SectionLabel>
+        <FiletypingInfo />
+      </div>
       <ul className="space-y-1">
         {stats.byFiletypeGroup.map(({ filetype: group, count }) => (
           <li key={group} className="grid h-9 grid-cols-[11rem_minmax(0,1fr)_5rem_12rem] items-center gap-5 text-sm">

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Open connected drives under /drives without writing to them.
+#
+#   protect sda1   from the udev rule: make it read-only, then print "external" or "internal" (the laptop's own disk,
+#                  never opened). Fails for the disk Cipher runs from, which stays as it is.
+#   open sda1      from evidence-drive@.service, when an external drive is connected
+#   close sda1     from the same service, when it is unplugged
+set -euo pipefail
+export LC_ALL=C.UTF-8
+drives=/drives
+state=/run/evidence
+names=/data/drive-names # which drive has which folder name, so files keep their path when it is connected again
+
+whole_disk() { if [ -e "$1/partition" ]; then dirname "$1"; else echo "$1"; fi; }
+
+own_disk() {
+  local node below
+  node=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+  while below=("$node"/slaves/*) && [ -e "${below[0]}" ]; do node=$(readlink -f "${below[0]}"); done
+  [ -e "$node/dev" ] || { echo "Can't tell which disk Cipher runs from." >&2; return 1; }
+  whole_disk "$node"
+}
+
+is_external() {
+  local node=$1
+  [[ $node != */usb[0-9]*/* ]] || return 0
+  [ "$(cat "$node/device/type" 2>/dev/null)" != SD ] || return 0
+  # Thunderbolt: the kernel marks what sits behind an outside port
+  while [ "$node" != / ]; do
+    [ "$(cat "$node/removable" 2>/dev/null)" != removable ] || return 0
+    node=$(dirname "$node")
+  done
+  return 1
+}
+
+protect() {
+  local disk own
+  disk=$(whole_disk "$(readlink -f "/sys/class/block/$1")")
+  own=$(own_disk)
+  [ "$disk" != "$own" ] || exit 1
+  blockdev --setro "/dev/$(basename "$disk")" "/dev/$1"
+  if is_external "$disk"; then echo external; else echo internal; fi
+}
+
+field() { lsblk --nodeps --noheadings --output "$1" "/dev/$2" | sed 's/^ *//; s/ *$//'; }
+
+# Make the drive's folder and print it. The same drive always gets the same name.
+make_folder() {
+  local disk label id name number
+  disk=$(field PKNAME "$1")
+  label=$(field LABEL "$1")
+  [ -n "$label" ] || label=$(field MODEL "${disk:-$1}")
+  label=${label//[\/[:cntrl:]]/ }
+  # Cipher hides folders that start with these
+  while [[ $label == [.\$\ ]* ]]; do label=${label:1}; done
+  id=$(field UUID "$1")
+  [ -n "$id" ] || id="$(field SERIAL "${disk:-$1}") $(field SIZE "$1")"
+  mkdir -p "$names"
+  for number in {1..99}; do
+    name=${label:-Drive}
+    [ "$number" = 1 ] || name="$name $number"
+    (set -o noclobber; echo "$id" > "$names/$name") 2>/dev/null || [ "$(cat "$names/$name")" = "$id" ] || continue
+    # Reconnected quickly, the old folder may take a moment to go. A copy of a connected drive gets the next name.
+    for _ in {1..10}; do
+      if mkdir "$drives/$name" 2>/dev/null; then echo "$drives/$name"; return; fi
+      sleep 0.5
+    done
+  done
+  echo "No folder name left for $1." >&2
+  return 1
+}
+
+open() {
+  local device=/dev/$1 type folder safe=ro,nosuid,nodev,noexec owner options
+  owner="uid=$(id -u cipher),gid=$(id -g cipher),umask=0222"
+  [ "$(blockdev --getro "$device")" = 1 ] || { echo "$device isn't read-only, so it was not opened." >&2; exit 1; }
+  [[ $(field PARTLABEL "$1") != cipher-* ]] || { echo "$device belongs to another Cipher drive: left alone."; exit; }
+
+  type=$(field FSTYPE "$1")
+  # Even read-only, Linux filesystems replay their journal when opened, which writes, unless told not to.
+  case $type in
+    ntfs) type=ntfs3 options=$owner,iocharset=utf8 ;;
+    exfat) options=$owner,iocharset=utf8 ;;
+    vfat) options=$owner,utf8=1 ;;
+    ext2 | ext3 | ext4) type=ext4 options=noload ;;
+    xfs) options=norecovery,nouuid ;;
+    btrfs) options=rescue=nologreplay,subvolid=5 ;;
+    crypto_LUKS | BitLocker) echo "$device is encrypted ($type): left alone."; exit ;;
+    *) echo "$device has a format that can't be opened ($type): left alone."; exit ;;
+  esac
+
+  install -d -m 700 "$state"
+  folder=$(make_folder "$1")
+  echo "$folder" > "$state/$1.folder"
+  case $type in
+    ext4 | xfs | btrfs)
+      # Files keep their owners from another computer; bindfs shows them all as readable by cipher.
+      mkdir -p "$state/$1"
+      mount -t "$type" -o "$safe,$options" "$device" "$state/$1"
+      bindfs --multithreaded --force-user=cipher --force-group=cipher --perms=a+rX -o "$safe" "$state/$1" "$folder"
+      ;;
+    *) mount -t "$type" -o "$safe,$options" "$device" "$folder" ;;
+  esac
+  echo "Opened $device ($type) read-only as $folder"
+}
+
+close() {
+  local folder
+  [ -e "$state/$1.folder" ] || exit 0
+  folder=$(cat "$state/$1.folder")
+  umount --lazy "$folder" 2>/dev/null || true
+  umount --lazy "$state/$1" 2>/dev/null || true
+  # Only ever an empty folder
+  rmdir "${folder:?}" || true
+  rm -f "${state:?}/${1:?}.folder"
+}
+
+[[ ${1:-} =~ ^(protect|open|close)$ && ${2:-} =~ ^[a-z0-9]+$ ]] || {
+  echo "Usage: evidence-drive protect|open|close <device, such as sda1>" >&2
+  exit 2
+}
+"$1" "$2"

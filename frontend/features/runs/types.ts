@@ -40,6 +40,14 @@ export interface StepProcess {
   gpu: string | null;
 }
 
+/** One count of what a step has found in its dataset; mirrors backend `StepFinding`. */
+export interface StepFinding {
+  kind: string;
+  count: number;
+  /** Out of how many it looked at, where a share says something. */
+  total: number | null;
+}
+
 export interface PlanRun {
   id: string;
   stepType: StepType;
@@ -48,13 +56,18 @@ export interface PlanRun {
   position: number;
   pool: StepPool;
   services: string[];
+  /** The steps of its plan it waits for, however they end. */
   dependsOn: StepType[];
+  /** Of those, the ones that have to complete for it to run at all. */
+  requires: StepType[];
   parameters: Record<string, unknown>;
   worker: string | null;
   process: StepProcess | null;
   unit: string | null;
   unitCount: number;
   progress: Record<string, unknown> | null;
+  /** What its dataset held of what it looks for, once it has completed. */
+  findings: StepFinding[] | null;
   errorMessage: string | null;
   /** The last lines the step printed, refreshed by its worker while it runs. */
   logTail: string | null;

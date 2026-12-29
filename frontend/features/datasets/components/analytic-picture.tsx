@@ -335,7 +335,7 @@ const PICTURES: Record<string, React.ReactNode> = {
       {[76, 100, 124].map((y) => (
         <path key={y} d={`M42 ${y}h236`} stroke={INK} strokeOpacity={0.3} />
       ))}
-      {["fld_01", "fld_02", "fld_03"].map((name, index) => (
+      {["cust_nm", "mob_no", "loc"].map((name, index) => (
         <Words key={name} x={52 + index * 79} y={70} size={9} tone="muted">
           {name}
         </Words>

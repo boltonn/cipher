@@ -37,6 +37,7 @@ from cipher.schemas.ingestion.enrichment import (
     TEXT_NATIVE_GROUPS,
     EnrichmentType,
     FiletypeSelection,
+    ProcessingStatus,
     enrichment_prerequisites,
 )
 from cipher.schemas.interaction.tag import HAS_TEXT_TAG, IDENTITY_DOCUMENT_TAG
@@ -47,6 +48,7 @@ class WorkUnit(StrEnum):
 
     IMAGE = "image"
     FACE = "face"
+    EMBLEM = "emblem"
     LLM_FILE = "llm_file"
     TABLE_ROW = "table_row"
     FILE = "file"
@@ -156,13 +158,19 @@ ESTIMATE_ORDER: tuple[EnrichmentType, ...] = (
     EnrichmentType.TRANSLATION,
 )
 
-_SCALES_WITH: dict[EnrichmentType, str] = {
-    EnrichmentType.FACE_MATCHING: "detected faces",
-    EnrichmentType.FACE_CLUSTERING: "detected faces",
-    EnrichmentType.EMBLEM_MATCHING: "found emblems",
-    EnrichmentType.TABLE_EXTRACTION: "mapped table rows",
+FINDING_SOURCES: dict[EnrichmentType, EnrichmentType] = {
+    EnrichmentType.FACE_MATCHING: EnrichmentType.FACE_DETECTION,
+    EnrichmentType.FACE_CLUSTERING: EnrichmentType.FACE_DETECTION,
+    EnrichmentType.EMBLEM_MATCHING: EnrichmentType.EMBLEM_DETECTION,
 }
-"""Steps whose time follows something other than the files behind them, so they aren't estimated."""
+"""Steps that go through what another step finds, not through files."""
+
+_FINDING_WORDS = {EnrichmentType.FACE_DETECTION: "faces", EnrichmentType.EMBLEM_DETECTION: "emblems"}
+
+SWEEP_STEPS: frozenset[EnrichmentType] = frozenset(
+    {*FINDING_SOURCES, EnrichmentType.EMBLEM_DETECTION, EnrichmentType.TABLE_EXTRACTION}
+)
+"""Steps that keep no status per file: they are done until something newer than their last run turns up."""
 
 CANDIDATE_STEPS = frozenset(
     {
@@ -173,6 +181,15 @@ CANDIDATE_STEPS = frozenset(
     }
 )
 """Steps whose file groups are an upper bound: they queue only real candidates, so once queued that count is the work."""
+
+EXPECTED_FILETYPES = {"image": "png", "document": "docx", "table": "csv"}
+"""Stand for the files still to be saved from emails and documents, whose filetypes aren't known before."""
+
+_ATTACHMENT_SHARES = {"image": 0.62, "document": 0.29, "table": 0.01}
+"""What emails held in the dataset `EstimateAssumptions` was measured on; the rest is read by few analytics."""
+
+_EMBLEMS_PER_IMAGE = 0.8
+"""Emblems found per image that looks like one, in the same dataset: some hold none, a page of logos several."""
 
 # Anything not listed counts files (`WorkUnit.FILE`).
 _UNIT: dict[EnrichmentType, WorkUnit] = {
@@ -185,11 +202,38 @@ _UNIT: dict[EnrichmentType, WorkUnit] = {
     EnrichmentType.OCR: WorkUnit.PAGE,
     EnrichmentType.FACE_MATCHING: WorkUnit.FACE,
     EnrichmentType.FACE_CLUSTERING: WorkUnit.FACE,
+    EnrichmentType.EMBLEM_MATCHING: WorkUnit.EMBLEM,
     EnrichmentType.SIGNATURE_EXTRACTION: WorkUnit.LLM_FILE,
-    EnrichmentType.TABLE_EXTRACTION: WorkUnit.TABLE_ROW,
     EnrichmentType.TEXT_SUMMARIZATION: WorkUnit.LLM_FILE,
     EnrichmentType.TRANSLATION: WorkUnit.LLM_FILE,
 }
+
+
+class EstimateAssumptions(BaseModel):
+    """What files are taken to hold until the analytic that finds out has run, for the time of the ones after it.
+
+    The defaults are what a dataset of 34,500 files held, mostly emails and what is attached to them
+    (`docs/integration/run-findings-and-estimates.md` tells how they were measured).
+    """
+
+    emails_with_attachments: float = Field(default=0.05, ge=0.0, le=1.0, description="Share of emails with files")
+    attachments_per_email: float = Field(default=2, ge=0.0, description="Files in each of those")
+    documents_with_images: float = Field(default=0.45, ge=0.0, le=1.0, description="Share of documents with images")
+    images_per_document: float = Field(default=6, ge=0.0, description="Images in each of those")
+    images_with_text: float = Field(default=0.68, ge=0.0, le=1.0, description="Share of images OCR reads")
+    identity_documents: float = Field(
+        default=0.02, ge=0.0, le=1.0, description="Share of images and PDFs that look like an identity document"
+    )
+    images_with_emblem: float = Field(default=0.32, ge=0.0, le=1.0, description="Share of images that look like one")
+    images_with_faces: float = Field(default=0.12, ge=0.0, le=1.0, description="Share of images that show a face")
+    faces_per_image: float = Field(default=3, ge=0.0, description="Faces in each of those")
+
+
+class SweepBacklog(BaseModel):
+    """What a `SWEEP_STEPS` step would go through now."""
+
+    count: int = Field(default=0, description="Faces or emblems not assigned to anyone; files for the others")
+    is_new: bool = Field(default=True, description="Some of it is newer than the step's last completed run")
 
 
 class TextSize(BaseModel):
@@ -210,6 +254,7 @@ class OcrPages(BaseModel):
         default=0, description="Pages of PDFs whose text isn't extracted yet: any of them may be a scan"
     )
     uncounted_pdfs: int = Field(default=0, description="PDFs with neither their text extracted nor their pages counted")
+    expected_images: int = Field(default=0, description="Of `images`, those assumed rather than counted")
     are_images_chosen: bool = Field(default=False, description="`images` are the ones OCR reads, not all of them")
     is_over: bool = Field(default=False, description="OCR has nothing left to read, or isn't going to run")
 
@@ -223,7 +268,9 @@ class CandidateCounts(BaseModel):
     """How many files look like what a step reads, by the scores earlier steps saved; null while some have none."""
 
     images_with_text: int | None = Field(default=None, description="Images OCR would read")
-    identity_documents: int | None = Field(default=None, description="Images and PDFs that look like an ID")
+    identity_documents: int | None = Field(
+        default=None, description="Images and PDFs that look like an identity document"
+    )
     emblems: int | None = Field(default=None, description="Images that look like an emblem")
 
 
@@ -243,7 +290,10 @@ class EnrichmentWorkload(BaseModel):
     max_text_bytes: int | None = Field(default=None, description="`text_bytes` if every page left to OCR holds text")
     is_counted: bool = Field(default=True, description="False while the work can't be counted yet; `note` says why")
     assumed_units: int | None = Field(
-        default=None, description="Units the user expects while they can't be counted: an assumption, not a count"
+        default=None, description="Units assumed while they can't be counted (`EstimateAssumptions`)"
+    )
+    expected_units: int = Field(
+        default=0, description="Of `unit_count`, those that aren't there yet but assumed (`EstimateAssumptions`)"
     )
     has_files: bool = Field(default=True, description="False when the dataset holds nothing this could work on")
     new_units: int = Field(default=0, description="Units in files that earlier runs of it were set to leave out")
@@ -358,6 +408,58 @@ def files_to_read(enrichment_type: EnrichmentType, params: dict[str, Any] | None
     return READABLE_FILES[enrichment_type]
 
 
+def files_to_come(
+    inventory: Mapping[str, Any],
+    *,
+    files: Mapping[EnrichmentType, FiletypeSelection],
+    stats: Mapping[EnrichmentType, Mapping[ProcessingStatus, int]],
+    assumptions: EstimateAssumptions,
+) -> dict[str, Any]:
+    """An inventory of the files other steps are still to save: attachments of emails, and images inside documents.
+
+    Args:
+        inventory: The dataset's files per filetype group.
+        files: What each step is going to read; leave out text or image extraction when it isn't going to run.
+        stats: How far each step is, per status, once it has started.
+        assumptions: How many files each email and document holds.
+    """
+    counts: Counter[str] = Counter()
+    if texts := files.get(EnrichmentType.TEXT_EXTRACTION):
+        emails, _ = _count_files({group: held for group, held in inventory.items() if group == "email"}, texts)
+        left = emails.total() * _share_left(stats.get(EnrichmentType.TEXT_EXTRACTION))
+        attached = left * assumptions.emails_with_attachments * assumptions.attachments_per_email
+        counts.update({group: math.ceil(attached * share) for group, share in _ATTACHMENT_SHARES.items()})
+    if documents := files.get(EnrichmentType.IMAGE_EXTRACTION):
+        held, _ = _count_files(inventory, documents)
+        left = held.total() * _share_left(stats.get(EnrichmentType.IMAGE_EXTRACTION)) + counts["document"]
+        counts["image"] += math.ceil(left * assumptions.documents_with_images * assumptions.images_per_document)
+    return {
+        group: {"count": count, "size_bytes": 0, "extensions": {EXPECTED_FILETYPES[group]: count}}
+        for group, count in counts.items()
+        if count
+    }
+
+
+def _share_left(counts: Mapping[ProcessingStatus, int] | None) -> float:
+    if not counts or not (total := sum(counts.values())):
+        return 1.0
+    return sum(counts.get(status, 0) for status in (ProcessingStatus.PENDING, ProcessingStatus.PROCESSING)) / total
+
+
+def with_expected(inventory: Mapping[str, Any], expected: Mapping[str, Any]) -> dict[str, Any]:
+    """The inventory with the files of `files_to_come` too, taken to be as large as the others of their group."""
+    merged = dict(inventory)
+    for group, more in expected.items():
+        held = merged.get(group, {"count": 0, "size_bytes": 0, "extensions": {}})
+        merged[group] = {
+            **held,
+            "count": held["count"] + more["count"],
+            "size_bytes": round(held["size_bytes"] * (1 + more["count"] / held["count"])) if held["count"] else 0,
+            "extensions": dict(Counter(held.get("extensions") or {}) + Counter(more["extensions"])),
+        }
+    return merged
+
+
 def _count_files(
     inventory: Mapping[str, Any],
     selection: FiletypeSelection,
@@ -399,39 +501,38 @@ def estimate_workload(
     text_sizes: dict[str, TextSize] | None = None,
     ocr_pages: OcrPages | None = None,
     candidates: CandidateCounts | None = None,
-    assumed_share: float | None = None,
+    assumptions: EstimateAssumptions | None = None,
+    expected: Mapping[str, Any] | None = None,
     read_before: FiletypeSelection | None = None,
 ) -> EnrichmentWorkload:
     """Map a `get_dataset_inventory` dict to the eligible unit count for one enrichment.
 
     Args:
         enrichment_type: The analytic.
-        inventory: The dataset's files per filetype group.
+        inventory: The dataset's files per filetype group, with the `expected` ones.
         params: The step's options (its defaults when omitted); they decide which files it reads.
         text_sizes: Text extracted so far, per filetype.
         ocr_pages: What OCR has to read.
         candidates: How many files look like what OCR, identity documents and emblems read.
-        assumed_share: The share of its files the user expects such a step to read, used until they are counted.
+        assumptions: What to take for the shares not counted yet; without, the most it can be is given.
+        expected: The files in `inventory` that are still to be saved (`files_to_come`).
         read_before: The files its earlier runs were set to read, if it has any.
     """
     unit = work_unit(enrichment_type, params)
     options = _options(enrichment_type, params)
     candidates = candidates or CandidateCounts()
     selection = files_to_read(enrichment_type, params)
-    if scales_with := _SCALES_WITH.get(enrichment_type):
+    if source := FINDING_SOURCES.get(enrichment_type):
         return EnrichmentWorkload(
             enrichment_type=enrichment_type,
             unit=unit,
             estimable=False,
-            note=f"scales with {scales_with}",
+            note=f"scales with {_FINDING_WORDS[source]} found",
             has_files=_count_files(inventory, selection)[0].total() > 0,
         )
-
     if ocr_pages is not None and not ocr_pages.are_images_chosen:
         reads_all = isinstance(options, OcrParams) and options.all_images
-        chosen = ocr_pages.images if reads_all else candidates.images_with_text
-        if chosen is not None:
-            ocr_pages = ocr_pages.model_copy(update={"images": chosen, "are_images_chosen": True})
+        ocr_pages = _choose_images(ocr_pages, candidates, assumptions=assumptions, reads_all=reads_all)
     if isinstance(options, OcrParams) and ocr_pages is not None:
         return _ocr_workload(ocr_pages, options)
 
@@ -439,6 +540,10 @@ def estimate_workload(
     with_text = text_sizes if enrichment_type in _NEEDS_TEXT else None
     counts, byte_count = _count_files(inventory, selection, with_text=with_text)
     pages_left, images_left = 0, 0
+    to_come = {
+        group: held for group, held in (expected or {}).items() if with_text is None or group in TEXT_NATIVE_GROUPS
+    }
+    expected_units = _count_files(to_come, selection)[0].total()
     if with_text is not None and ocr_pages is not None and not ocr_pages.is_over:
         pages_left, images_left = _left_to_ocr(ocr_pages, inventory, selection)
     unit_count = counts.total() + images_left
@@ -449,16 +554,22 @@ def estimate_workload(
         certain_units=counts.total() if images_left else None,
         byte_count=byte_count,
         has_files=unit_count > 0,
+        expected_units=expected_units,
     )
     if read_before is not None:
         new, _ = _count_files(inventory, selection, with_text=with_text, unless_read_by=read_before)
-        workload.new_units = new.total() + images_left
+        new_to_come, _ = _count_files(to_come, selection, unless_read_by=read_before)
+        workload.new_units = new.total() - new_to_come.total() + images_left
     if enrichment_type in CANDIDATE_STEPS:
         workload.certain_units = 0
     if unit_count and enrichment_type is EnrichmentType.IDENTITY_DOCUMENT:
-        _count_candidates(workload, candidates.identity_documents, assumed_share, files="photos and documents", a="ID")
+        share = assumptions.identity_documents if assumptions else None
+        _count_candidates(
+            workload, candidates.identity_documents, share, files="images and PDFs", a="identity document"
+        )
     if unit_count and enrichment_type is EnrichmentType.EMBLEM_DETECTION:
-        _count_candidates(workload, candidates.emblems, assumed_share, files="images", a="emblem")
+        share = assumptions.images_with_emblem if assumptions else None
+        _count_candidates(workload, candidates.emblems, share, files="images", a="emblem")
     if enrichment_type not in TEXT_SIZED_STEPS:
         return workload
 
@@ -473,19 +584,73 @@ def estimate_workload(
     return workload
 
 
+def _choose_images(
+    pages: OcrPages, candidates: CandidateCounts, *, assumptions: EstimateAssumptions | None, reads_all: bool
+) -> OcrPages:
+    """`pages` with only the images that show text: counted, assumed, or, without either, all of them."""
+    if reads_all:
+        return pages.model_copy(update={"are_images_chosen": True})
+    share = assumptions.images_with_text if assumptions else 0.0
+    if candidates.images_with_text is not None:
+        assumed = math.ceil(pages.expected_images * share)
+        images = candidates.images_with_text + assumed
+    elif assumptions:
+        images = assumed = math.ceil(pages.images * share)
+    else:
+        return pages
+    return pages.model_copy(update={"images": images, "expected_images": assumed, "are_images_chosen": True})
+
+
 def _count_candidates(
-    workload: EnrichmentWorkload, count: int | None, assumed_share: float | None, *, files: str, a: str
+    workload: EnrichmentWorkload, count: int | None, share: float | None, *, files: str, a: str
 ) -> None:
-    """Fill in how many files a step will read that reads only those looking like `a` (an "ID", an "emblem")."""
+    """Fill in how many files a step will read that reads only those looking like `a` (an "emblem")."""
     if count is not None:
-        workload.unit_count, workload.certain_units = count, None
-        workload.note = f"{count:,} {files} look like an {a}"
+        workload.expected_units = math.ceil(workload.expected_units * (share or 0.0))
+        workload.unit_count, workload.certain_units = count + workload.expected_units, None
+        workload.note = f"{workload.unit_count:,} {files} look like an {a}"
         return
     workload.is_counted = False
     workload.note = f"depends on how many of {workload.unit_count:,} {files} look like an {a}"
-    if assumed_share is not None:
-        workload.assumed_units = math.ceil(workload.unit_count * assumed_share)
+    if share is not None:
+        workload.assumed_units = math.ceil(workload.unit_count * share)
+        workload.expected_units = math.ceil(workload.expected_units * share)
         workload.note = f"if {workload.assumed_units:,} of {workload.unit_count:,} {files} look like an {a}"
+
+
+def findings_workload(
+    workload: EnrichmentWorkload,
+    *,
+    found: int,
+    source: EnrichmentEstimate,
+    assumptions: EstimateAssumptions | None,
+) -> EnrichmentWorkload:
+    """For a `FINDING_SOURCES` step: what is found by now, plus what `source` is assumed to find in what it has left.
+
+    Args:
+        workload: What `estimate_workload` gives for it.
+        found: Faces or emblems nobody is assigned to yet.
+        source: The estimate of the step that finds them.
+        assumptions: How many it finds; without, this can only be counted once that step is over.
+    """
+    reads = source.eligible
+    images_left = (reads.unit_count if reads.assumed_units is None else reads.assumed_units) * (1 - source.progress)
+    if images_left and assumptions is None:
+        return workload
+    each = 0.0
+    if assumptions:
+        is_faces = source.enrichment_type is EnrichmentType.FACE_DETECTION
+        each = assumptions.images_with_faces * assumptions.faces_per_image if is_faces else _EMBLEMS_PER_IMAGE
+    to_come = math.ceil(images_left * each)
+    what = _FINDING_WORDS[source.enrichment_type]
+    return workload.model_copy(
+        update={
+            "estimable": True,
+            "unit_count": found + to_come,
+            "expected_units": to_come,
+            "note": f"about {found + to_come:,} {what}" if to_come else f"{found:,} {what}",
+        }
+    )
 
 
 def _ocr_workload(pages: OcrPages, options: OcrParams) -> EnrichmentWorkload:
@@ -493,7 +658,10 @@ def _ocr_workload(pages: OcrPages, options: OcrParams) -> EnrichmentWorkload:
     if options.force:
         pages = pages.model_copy(update={"scanned": max(pages.pages, pages.scanned), "unread_pages": 0})
     workload = EnrichmentWorkload(
-        enrichment_type=EnrichmentType.OCR, unit=WorkUnit.PAGE, unit_count=pages.total + pages.uncounted_pdfs
+        enrichment_type=EnrichmentType.OCR,
+        unit=WorkUnit.PAGE,
+        unit_count=pages.total + pages.uncounted_pdfs,
+        expected_units=pages.expected_images,
     )
     workload.has_files = workload.unit_count > 0
     if pages.uncounted_pdfs:
@@ -510,6 +678,8 @@ def _ocr_workload(pages: OcrPages, options: OcrParams) -> EnrichmentWorkload:
     images = f"{pages.images:,} images"
     if not pages.are_images_chosen:
         images = f"up to {images} if they contain text"
+    elif pages.expected_images:
+        images = f"about {images} that show text"
     workload.note = ", plus ".join([scans] * (pdf_pages > 0 or not pages.images) + [images] * (pages.images > 0))
     return workload
 
@@ -546,6 +716,7 @@ def candidate_workload(workload: EnrichmentWorkload, *, queued: int) -> Enrichme
             "certain_units": None,
             "is_counted": True,
             "assumed_units": None,
+            "expected_units": 0,
             "byte_count": round(workload.byte_count * share),
             "note": f"{queued:,} candidates queued of {workload.unit_count:,} files",
         }
@@ -604,7 +775,7 @@ def estimate_enrichment(
     """Combine an eligible workload and a measured rate into the remaining wall time (the undone share).
 
     `estimate_seconds` and `high_seconds` assume everything that may need processing does; `low_seconds` only
-    what is sure to. Work that can't be counted yet has no time, unless the user assumed how much there is.
+    what is sure to. Work that can't be counted yet has no time, unless `EstimateAssumptions` say how much there is.
     """
     prerequisites = enrichment_prerequisites(workload.enrichment_type)
 

@@ -26,14 +26,14 @@ async def _dataset(session) -> str:
     return dataset_id
 
 
-async def _queue(session, *, gpu_waits_for: str) -> None:
-    """A summary step and a gpu step, first in line, after a completed and a failed step."""
+async def _queue(session, *, is_text_extracted: bool) -> None:
+    """A summary step and a gpu step that needs the text, first in line."""
     dataset_id = await _dataset(session)
     steps = [
         ("text_extraction", "cpu", [], []),
         ("language_detection", "cpu", [], []),
-        ("text_summarization", "cpu", ["llm"], ["text_extraction"]),
-        ("image_embedding", "gpu", [], [gpu_waits_for]),
+        ("text_summarization", "cpu", ["llm"], ["language_detection"]),
+        ("entity_extraction", "gpu", [], ["text_extraction"]),
     ]
     plan_id = await PostgresEnrichmentRunRepository(session=session).create_plan(
         dataset_id=dataset_id,
@@ -55,10 +55,10 @@ async def _queue(session, *, gpu_waits_for: str) -> None:
     await session.execute(
         text(
             """UPDATE enrichment_run SET date_approved = '2000-01-01', status = CASE enrichment_type
-                 WHEN 'text_extraction' THEN 'completed' WHEN 'language_detection' THEN 'failed' ELSE status END
+                 WHEN 'text_extraction' THEN :extraction WHEN 'language_detection' THEN 'completed' ELSE status END
                WHERE plan_id = :plan_id"""
         ),
-        {"plan_id": plan_id},
+        {"plan_id": plan_id, "extraction": "completed" if is_text_extracted else "failed"},
     )
 
 
@@ -73,14 +73,27 @@ async def _claim(session, *, pool: str, is_gpu_shared: bool) -> str | None:
 
 
 async def test_llm_step_waits_for_a_ready_gpu_step(session):
-    await _queue(session, gpu_waits_for="text_extraction")
+    await _queue(session, is_text_extracted=True)
 
     assert await _claim(session, pool="cpu", is_gpu_shared=True) != "text_summarization"
-    assert await _claim(session, pool="gpu", is_gpu_shared=True) == "image_embedding"
+    assert await _claim(session, pool="gpu", is_gpu_shared=True) == "entity_extraction"
 
 
-@pytest.mark.parametrize(("gpu_waits_for", "is_gpu_shared"), [("language_detection", True), ("text_extraction", False)])
-async def test_llm_step_starts_when_no_gpu_step_can_or_the_gpu_is_separate(session, gpu_waits_for, is_gpu_shared):
-    await _queue(session, gpu_waits_for=gpu_waits_for)
+@pytest.mark.parametrize(("is_text_extracted", "is_gpu_shared"), [(False, True), (True, False)])
+async def test_llm_step_starts_when_no_gpu_step_can_or_the_gpu_is_separate(session, is_text_extracted, is_gpu_shared):
+    await _queue(session, is_text_extracted=is_text_extracted)
 
     assert await _claim(session, pool="cpu", is_gpu_shared=is_gpu_shared) == "text_summarization"
+
+
+async def test_a_step_starts_after_a_failure_it_does_not_need(session):
+    await _queue(session, is_text_extracted=False)
+
+    assert await _claim(session, pool="gpu", is_gpu_shared=False) != "entity_extraction"
+    await session.execute(
+        text("UPDATE enrichment_run SET depends_on = '{language_detection}', status = 'queued' WHERE status = 'queued'")
+    )
+    await session.execute(
+        text("UPDATE enrichment_run SET status = 'failed' WHERE enrichment_type = 'language_detection'")
+    )
+    assert await _claim(session, pool="gpu", is_gpu_shared=False) == "entity_extraction"

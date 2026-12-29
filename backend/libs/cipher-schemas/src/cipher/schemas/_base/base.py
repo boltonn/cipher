@@ -8,10 +8,13 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
     PlainSerializer,
     SerializationInfo,
+    ValidationError,
 )
 from pydantic.alias_generators import to_camel, to_snake as _to_snake
+from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
 to_snake = cache(_to_snake)
@@ -97,3 +100,23 @@ class BaseModel(PydanticBaseModel):
         populate_by_name=True,
         from_attributes=True,
     )
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        """Show the model's `example` as the API would send it."""
+        json_schema = handler(schema)
+        model_schema = handler.resolve_ref_schema(json_schema)
+        if (example := model_schema.pop("example", None)) and (record := cls._wire_example(example)):
+            model_schema["example"] = record
+        return json_schema
+
+    @classmethod
+    def _wire_example(cls, example: Any) -> dict[str, Any]:
+        """The example read by the model, or by the parent it was written for when a subclass adds required fields."""
+        for owner in cls.__mro__:
+            if issubclass(owner, BaseModel):
+                try:
+                    return owner.model_validate(example).model_dump(mode="json", by_alias=True, exclude_unset=True)
+                except ValidationError:
+                    continue
+        return {}

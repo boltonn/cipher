@@ -852,6 +852,13 @@ class PostgresFaceRepository(FaceRepository):
     # size floor. All reads here filter `person_id IS NULL`, so a re-run only
     # ever considers newly detected faces.
 
+    async def count_unassigned(self, *, dataset_id: str | None = None) -> int:
+        """How many faces belong to nobody yet, without the rejected ones."""
+        stmt = select(func.count()).where(FaceTable.person_id.is_(None), FaceTable.date_rejected.is_(None))
+        if dataset_id:
+            stmt = stmt.where(FaceTable.dataset_ids.contains([dataset_id]))
+        return (await self.session.execute(stmt)).scalar_one()
+
     async def knn_face_edges(
         self,
         *,

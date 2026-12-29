@@ -1,6 +1,21 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { FiletypeRegistry } from "@/features/docs/components/filetype-registry";
+import { FiletypingSteps } from "@/features/docs/components/filetyping-steps";
+import { SectionTitle } from "@/features/docs/components/section-title";
 import { DocsIntro } from "@/features/docs/components/docs-intro";
-import { Archive, CalendarDays, FileCode, FileText, HelpCircle, IdCard, ImageIcon, Mail, Table2 } from "lucide-react";
+import {
+  Archive,
+  CalendarDays,
+  FileCode,
+  Files,
+  FileText,
+  HelpCircle,
+  IdCard,
+  ImageIcon,
+  Mail,
+  ScanSearch,
+  Table2,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 const FILETYPES: {
@@ -121,6 +136,24 @@ export default function DocsDataPage() {
           </Card>
         ))}
       </div>
+      <section className="mt-12">
+        <SectionTitle
+          id="identify"
+          icon={ScanSearch}
+          title="How files are identified"
+          info="A file's name can be wrong or missing, so staging checks what each file really is, in this order."
+        />
+        <FiletypingSteps />
+      </section>
+      <section className="mt-12">
+        <SectionTitle
+          id="file-types"
+          icon={Files}
+          title="Every file type"
+          info="All the types staging can identify, and the analytics that read each one without changing any setting."
+        />
+        <FiletypeRegistry />
+      </section>
     </>
   );
 }

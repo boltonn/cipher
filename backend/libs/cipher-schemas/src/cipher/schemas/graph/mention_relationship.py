@@ -122,6 +122,21 @@ class EmailSignature(BaseModel):
     sender: str | None = Field(default=None)
     date_sent: datetime | None = Field(default=None)
 
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "file_id": "0b7e4a91-2c3d-4f58-a6b0-91d2e8c7f345",
+                "dataset_id": "6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12",
+                "extracted_text_id": "40b53ac7a07e8a686a590b97c3ae7d7e2e834508557a1ae8592bbb84ef7ee699",
+                "start_offset": 64,
+                "end_offset": 107,
+                "subject": "Site visit on 14 May",
+                "sender": "Greg Wexley <gwexley04@corvane.example>",
+                "date_sent": "2026-05-12T07:45:00Z",
+            },
+        },
+    }
+
 
 class PaginatedEmailSignaturesResponse(PaginatedResponse):
     """Paginated email-signature review queue."""

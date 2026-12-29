@@ -23,13 +23,13 @@ from cipher.datastores.postgres.tables.file import FileTable
 from cipher.orchestration.ingest import create_dataset
 from cipher.orchestration.sample_files import write_sample_files
 from cipher.orchestration.settings import settings
-from cipher.schemas.ingestion.enrichment import EnrichmentType
+from cipher.schemas.ingestion.enrichment import EnrichmentType, enrichment_prerequisites
 from cipher.schemas.ingestion.run_plan import (
     LIVE,
     STAGING_RUN,
     PlanStep,
     RunService,
-    RunStatus,
+    plan_outlook,
     plan_step_rows,
     step_requirements,
 )
@@ -44,6 +44,8 @@ if TYPE_CHECKING:
     from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
 
 POLL_SECONDS = 2
+_OPTIONS = {EnrichmentType.FACE_CLUSTERING.value: {"minImages": 1000}}
+"""Faces are compared as always, but no group is large enough to leave a person behind."""
 
 
 def steps_to_time(*, with_llm: bool) -> list[str]:
@@ -64,12 +66,17 @@ def steps_to_time(*, with_llm: bool) -> list[str]:
         EnrichmentType.TEXT_EMBEDDING,
         EnrichmentType.EXIF_LOCATION,
         EnrichmentType.FACE_DETECTION,
+        EnrichmentType.FACE_MATCHING,
+        EnrichmentType.FACE_CLUSTERING,
         EnrichmentType.PLATE_DETECTION,
         EnrichmentType.IDENTITY_DOCUMENT,
+        EnrichmentType.EMBLEM_DETECTION,
+        EnrichmentType.EMBLEM_MATCHING,
         EnrichmentType.CONTACT_EXTRACTION,
         EnrichmentType.SELECTOR_EXTRACTION,
         EnrichmentType.ENTITY_EXTRACTION,
         EnrichmentType.SIGNATURE_EXTRACTION,
+        EnrichmentType.TABLE_EXTRACTION,
         EnrichmentType.TEXT_SUMMARIZATION,
         EnrichmentType.LANGUAGE_DETECTION,
         EnrichmentType.TRANSLATION,
@@ -77,24 +84,20 @@ def steps_to_time(*, with_llm: bool) -> list[str]:
     return [
         step.value
         for step in steps
-        if (step not in models or models[step])
-        and (with_llm or RunService.LLM not in step_requirements(step.value, {}).services)
+        if all(models.get(needed, True) for needed in (step, *enrichment_prerequisites(step)))
+        and (
+            with_llm
+            or not any(
+                RunService.LLM in step_requirements(needed.value, {}).services
+                for needed in (step, *enrichment_prerequisites(step))
+            )
+        )
     ]
 
 
 def is_plan_over(rows: "list[EnrichmentRunTable]") -> bool:
-    """Whether nothing is running and whatever is still queued waits on a step that didn't complete."""
-    status = {row.enrichment_type: row.status for row in rows}
-    if any(value in {live.value for live in LIVE} for value in status.values()):
-        return False
-    waits = {row.enrichment_type: row.depends_on or [] for row in rows}
-
-    def can_run(step: str) -> bool:
-        if status[step] != RunStatus.QUEUED.value:
-            return status[step] == RunStatus.COMPLETED.value
-        return all(can_run(before) for before in waits[step] if before in status)
-
-    return not any(value == RunStatus.QUEUED.value and can_run(step) for step, value in status.items())
+    """Whether nothing is running and whatever is still queued can't start."""
+    return not any(row.status in {live.value for live in LIVE} for row in rows) and not plan_outlook(rows).ready
 
 
 async def _remove(session: "AsyncSession", dataset_id: str) -> None:
@@ -159,7 +162,7 @@ async def check_computer(
     try:
         steps = [
             PlanStep(step_type=STAGING_RUN, parameters={"uri": str(folder)}),
-            *(PlanStep(step_type=step) for step in steps_to_time(with_llm=with_llm)),
+            *(PlanStep(step_type=step, parameters=_OPTIONS.get(step, {})) for step in steps_to_time(with_llm=with_llm)),
         ]
         plan_id = await runs.create_plan(
             dataset_id=dataset.id,

@@ -277,7 +277,7 @@ MENTION_SOURCES: dict[MentionSource, MentionSourceSpec] = {
     ),
     MentionSource.EMAIL_HEADERS: MentionSourceSpec("Email header", "An email's From, To, Cc or Bcc", False),
     MentionSource.SIGNATURE: MentionSourceSpec("Email signature", "Read from an email signature", False),
-    MentionSource.IDDOC: MentionSourceSpec("ID document", "Read from an identity document", False),
+    MentionSource.IDDOC: MentionSourceSpec("Identity document", "Read from an identity document", False),
     MentionSource.CONTACTS: MentionSourceSpec("Contact card", "A contact card or address book entry", False),
     MentionSource.TABULAR: MentionSourceSpec("Table", "A column of a spreadsheet or table", False),
     MentionSource.ICS: MentionSourceSpec("Calendar invite", "A calendar file", False),

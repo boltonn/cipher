@@ -9,15 +9,12 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { Check, ChevronDown, Minus, Plus, X, type LucideIcon } from "lucide-react";
-import { createContext, type ReactNode, useState } from "react";
+import { ChevronDown, ChevronRight, Plus, X, type LucideIcon } from "lucide-react";
+import { createContext, Fragment, type ReactNode, useState } from "react";
 
 /**
  * True inside a filter pill's popover: a picker there shows its search and list in place (`EntityPicker`
@@ -25,10 +22,23 @@ import { createContext, type ReactNode, useState } from "react";
  */
 export const InFilterPopover = createContext(false);
 
-/** A page's filter row: whole pills that wrap as units, never a label split from its control. */
+/**
+ * A page's filter row: whole pills that wrap as units, never a label split from its control. With a search bar in the
+ * row, the pills take its height.
+ */
 export function FilterBar({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex flex-wrap items-center gap-1.5", className)}>{children}</div>;
+  return (
+    <div
+      className={cn("group/filters flex flex-wrap items-center gap-1.5 has-data-[slot=search-bar]:gap-2", className)}
+    >
+      {children}
+    </div>
+  );
 }
+
+/** As tall and round as the search bar in the same `FilterBar`. */
+const BESIDE_SEARCH =
+  "group-has-data-[slot=search-bar]/filters:h-10 group-has-data-[slot=search-bar]/filters:rounded-lg group-has-data-[slot=search-bar]/filters:px-2";
 
 const PILL_TINT = {
   primary: "border-primary/30 bg-primary/10 text-primary",
@@ -91,6 +101,7 @@ export function FilterPill({
       title={title}
       className={cn(
         "flex h-7 max-w-80 items-center rounded-md border text-xs font-medium",
+        BESIDE_SEARCH,
         isSet ? PILL_TINT[tone] : "border-border text-muted-foreground"
       )}
     >
@@ -228,8 +239,8 @@ function Count({ value, className }: { value?: number; className?: string }) {
 }
 
 /**
- * Any-of choices as menu checkboxes with counts, inside a `menu` `FilterPill`. A group with several children
- * opens a submenu (Documents ▸ All documents, PDF, DOCX ...), so one filetype can be picked within it.
+ * Any-of choices as menu checkboxes with counts, inside a `menu` `FilterPill`. A group with several children has an
+ * arrow that shows them below it (Documents ▾ PDF, DOCX ...), so one filetype can be picked within it.
  */
 export function FilterTree({
   nodes,
@@ -247,6 +258,9 @@ export function FilterTree({
 }) {
   const isEmpty = !selection.groups.length && !selection.items.length;
   const isAll = nodes.every((node) => selection.groups.includes(node.value));
+  /** The groups opened or closed by hand; the others show their children while only some are ticked. */
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const hasTypes = nodes.some((node) => (node.children?.length ?? 0) > 1);
 
   return (
     <>
@@ -254,59 +268,59 @@ export function FilterTree({
       <div className="max-h-80 overflow-y-auto">
         {nodes.map((node) => {
           const state = nodeState(node, selection);
-          if ((node.children?.length ?? 0) < 2) {
-            return (
-              <DropdownMenuCheckboxItem
-                key={node.value}
-                checked={state === "on"}
-                onCheckedChange={() => onChange(toggleTreeGroup(node, selection))}
-                onSelect={keepOpen}
-                title={node.title}
-                className="text-xs"
-              >
-                {node.Icon && <node.Icon size={12} className="text-muted-foreground" />}
-                {node.label}
-                <Count value={node.count} />
-              </DropdownMenuCheckboxItem>
-            );
-          }
+          const children = node.children ?? [];
+          const isOpen = opened[node.value] ?? state === "partial";
           return (
-            <DropdownMenuSub key={node.value}>
-              <DropdownMenuSubTrigger title={node.title} className="text-xs [&>svg:last-child]:ml-0">
-                {node.Icon && <node.Icon size={12} className="text-muted-foreground" />}
-                {node.label}
-                {state === "on" && <Check className="size-3 text-primary" aria-label="all ticked" />}
-                {state === "partial" && <Minus className="size-3 text-primary" aria-label="some ticked" />}
-                <Count value={node.count} className="mr-1" />
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-48">
+            <Fragment key={node.value}>
+              <div className="flex items-center">
                 <DropdownMenuCheckboxItem
-                  checked={state === "on"}
+                  checked={state === "partial" ? "indeterminate" : state === "on"}
                   onCheckedChange={() => onChange(toggleTreeGroup(node, selection))}
                   onSelect={keepOpen}
-                  className="text-xs font-medium"
+                  title={node.title}
+                  className="min-w-0 flex-1 text-xs"
                 >
-                  All {node.label.toLowerCase()}
+                  {node.Icon && <node.Icon size={12} className="text-muted-foreground" />}
+                  {node.label}
+                  {children.length === 1 && children[0].label !== node.label && (
+                    <span className="text-[11px] text-muted-foreground">{children[0].label}</span>
+                  )}
                   <Count value={node.count} />
                 </DropdownMenuCheckboxItem>
-                <DropdownMenuSeparator />
-                <div className="max-h-72 overflow-y-auto">
-                  {node.children?.map((child) => (
-                    <DropdownMenuCheckboxItem
-                      key={child.value}
-                      checked={state === "on" || selection.items.includes(child.value)}
-                      onCheckedChange={() => onChange(toggleTreeItem(node, child.value, selection))}
-                      onSelect={keepOpen}
-                      className="text-xs"
+                {hasTypes &&
+                  (children.length > 1 ? (
+                    <DropdownMenuItem
+                      aria-label={`${isOpen ? "Hide" : "Show"} the types of ${node.label}`}
+                      aria-expanded={isOpen}
+                      title={isOpen ? "Hide the types" : "Choose single types"}
+                      onSelect={(event) => {
+                        keepOpen(event);
+                        setOpened({ ...opened, [node.value]: !isOpen });
+                      }}
+                      className="size-7 shrink-0 justify-center p-0 text-muted-foreground"
                     >
-                      {child.Icon && <child.Icon size={12} className="text-muted-foreground" />}
-                      {child.label}
-                      <Count value={child.count} />
-                    </DropdownMenuCheckboxItem>
+                      <ChevronRight className={cn("size-3.5 transition-transform", isOpen && "rotate-90")} />
+                    </DropdownMenuItem>
+                  ) : (
+                    <span className="size-7 shrink-0" />
                   ))}
-                </div>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+              </div>
+              {isOpen &&
+                children.length > 1 &&
+                children.map((child) => (
+                  <DropdownMenuCheckboxItem
+                    key={child.value}
+                    checked={state === "on" || selection.items.includes(child.value)}
+                    onCheckedChange={() => onChange(toggleTreeItem(node, child.value, selection))}
+                    onSelect={keepOpen}
+                    className={cn("pl-7 text-xs", hasTypes && "mr-7")}
+                  >
+                    {child.Icon && <child.Icon size={12} className="text-muted-foreground" />}
+                    {child.label}
+                    <Count value={child.count} />
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </Fragment>
           );
         })}
       </div>
@@ -365,6 +379,7 @@ export function FilterToggle({
       onClick={() => onPressedChange(!pressed)}
       className={cn(
         "flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium",
+        BESIDE_SEARCH,
         pressed ? PILL_TINT[tone] : "border-border text-muted-foreground hover:text-foreground"
       )}
     >
@@ -385,7 +400,12 @@ export function AddFilterMenu<K extends string>({
   if (!options.length) return null;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex h-7 items-center gap-1 rounded-md border border-dashed border-border px-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+      <DropdownMenuTrigger
+        className={cn(
+          "flex h-7 items-center gap-1 rounded-md border border-dashed border-border px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
+          BESIDE_SEARCH
+        )}
+      >
         <Plus className="h-3 w-3" /> Filter
       </DropdownMenuTrigger>
       {/* keep focus where it lands, so the added pill can open instead of closing on the menu's return focus */}
@@ -412,7 +432,10 @@ export function ClearFilters({ onClear }: { onClear: () => void }) {
     <button
       type="button"
       onClick={onClear}
-      className="h-7 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+      className={cn(
+        "h-7 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
+        BESIDE_SEARCH
+      )}
     >
       Clear all
     </button>

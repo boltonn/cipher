@@ -91,7 +91,7 @@ export interface AnalyticDef {
 const minImageSide = (owner?: EnrichmentType): AnalyticParamDef => ({
   key: "minImageSide",
   label: "Smallest image (px)",
-  info: "Images whose shorter side is under this many pixels are skipped: spacers, tracking pixels, small icons. They stay in the dataset, they just aren't analysed.",
+  info: "Images with a side shorter than this many pixels are skipped, such as icons and invisible tracking images. They stay in the dataset.",
   kind: "number",
   min: 1,
   step: 1,
@@ -151,7 +151,7 @@ const textGroups = (defaultValue: string): AnalyticParamDef => ({
   kind: "groups",
   options: [...TEXT_GROUP_OPTIONS],
   defaultValue,
-  info: "Which kinds of file to read. Images only have text once OCR has run; spreadsheets (table) are usually better handled by Table extraction; code and text (plain text, markdown, config) only have text once extracted with that group.",
+  info: "Which kinds of file to read. Images have text only after OCR. Spreadsheets are better left to Table extraction. For plain text and code, add them to Text extraction's kinds too.",
 });
 
 export const ANALYTICS: readonly AnalyticDef[] = [
@@ -246,28 +246,28 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     params: [
       {
         key: "chunker",
-        label: "Chunker",
+        label: "How text is cut up",
         kind: "select",
         options: ["clir", "kreuzberg"],
-        info: "How document text is split into passages for search. clir splits by the embedding model's tokens; kreuzberg splits during extraction along the document's structure.",
+        info: "How text is cut into passages for search: clir cuts at the length the search model reads best, kreuzberg follows the document's own headings and paragraphs.",
         defaultValue: "clir",
       },
       {
         key: "chunkSize",
-        label: "Chunk size (tokens)",
+        label: "Passage length (tokens)",
         kind: "number",
         min: 64,
         max: 4096,
         step: 32,
-        info: "Passage length in tokens (roughly 3/4 of a word each). Keep equal to Text embedding's chunk size.",
+        info: "How long each passage is; a token is about three quarters of a word. Text embedding has to use the same number.",
         defaultValue: 256,
       },
       {
         key: "ocrBackend",
-        label: "Inline OCR",
+        label: "Read scans while extracting",
         kind: "select",
         options: ["none", "easyocr", "tesseract"],
-        info: "OCR scanned PDF pages during extraction with a lighter CPU engine. Leave at none to let the OCR analytic read them with the stronger local model.",
+        info: "Reads scanned PDF pages right away with a simpler engine. Leave it at none when you also run OCR, which reads them better.",
         defaultValue: "none",
       },
       {
@@ -276,7 +276,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         label: "Filetype groups",
         kind: "groups",
         options: ["document", "email", "table", "text", "code"],
-        info: "Which kinds of file to pull text from. Images get their text from OCR instead; add table to make spreadsheets searchable as text, text for plain text, markdown and config files, code to make source files searchable (summaries make code searchable without it).",
+        info: "Which kinds of file to take text from. Add tables, text or code to search inside spreadsheets, plain text files or source code. Images get their text from OCR.",
         defaultValue: "document,email",
       },
       ...FILETYPE_PARAMS,
@@ -284,14 +284,14 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         key: "archives",
         label: "Unpack archives too",
         kind: "boolean",
-        info: "Unpack archives first, and again for archives attached to emails (a zip can hold an email that attaches another zip).",
+        info: "Also opens the archives attached to emails, and any emails and archives inside those.",
         defaultValue: true,
       },
       {
         key: "inlineImages",
         label: "Save images shown in email bodies",
         kind: "boolean",
-        info: "Keep the images an email's body shows (logos, pasted screenshots) as files found in that email. They are never listed as its attachments.",
+        info: "Saves the pictures an email shows in its text, such as logos and pasted screenshots, as files of their own. They aren't listed as attachments.",
         defaultValue: true,
       },
     ],
@@ -308,30 +308,30 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         min: 0,
         max: 1,
         step: 0.01,
-        info: "Image embedding scores how much each image looks like it holds text (screenshots, scans, receipts, signs). Only images at or above this are read: lower reads more of them, higher reads fewer.",
+        info: "Image embedding gives each image a score for how much it looks like a screenshot, scan, receipt or sign. OCR reads the ones at or above this: lower reads more images, higher fewer.",
         defaultValue: 0.5,
       },
       {
         key: "minChars",
-        label: "Most characters on a scanned page",
+        label: "Characters that make a page readable",
         kind: "number",
         min: 0,
         step: 1,
-        info: "A PDF page with fewer characters of its own text than this counts as scanned and is read. Pages that already have text are left alone.",
+        info: "A PDF page with fewer characters of text than this is taken for a scan, and OCR reads it. Pages with more are left alone.",
         defaultValue: 20,
       },
       {
         key: "allImages",
         label: "Read every image",
         kind: "boolean",
-        info: "Read all images, photos included, without checking first whether they hold text. Much slower; for when images with text are missed.",
+        info: "Reads all images, photos included, without checking first whether they show text. Much slower. Use it when images with text were missed.",
         defaultValue: false,
       },
       {
         key: "force",
         label: "Read every PDF page",
         kind: "boolean",
-        info: "Also read pages that already have text, for example when that text is garbled.",
+        info: "Also reads pages that already have text, for when that text is garbled.",
         defaultValue: false,
       },
       minImageSide(),
@@ -372,7 +372,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         min: 1,
         step: 1,
         defaultValue: "",
-        info: "Only the first pages of each document, so very long files don't flood search. Blank reads every page.",
+        info: "Reads only the first pages of each document, so that very long ones don't fill the search results.",
         optional: true,
         emptyLabel: "Every page",
       },
@@ -425,7 +425,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         max: 1,
         step: 0.01,
         defaultValue: 0.61,
-        info: "A face at least this similar to a known person's is suggested as that person. Nothing is assigned until someone confirms it. Lower suggests more, with more wrong ones.",
+        info: "A face at least this much like a known person's is suggested as theirs, for you to confirm. Lower suggests more, and more of them wrong.",
         owner: "faceMatching",
       },
       {
@@ -444,7 +444,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         label: "Verified people only",
         kind: "boolean",
         defaultValue: false,
-        info: "Only suggest people someone has verified, not the unnamed ones made by grouping faces.",
+        info: "Suggests only people someone has verified, not the unnamed ones Face clustering made.",
         owner: "faceMatching",
       },
     ],
@@ -462,13 +462,13 @@ export const ANALYTICS: readonly AnalyticDef[] = [
     params: [
       {
         key: "clipThreshold",
-        label: "How sure an image shows an ID",
+        label: "How sure an image shows an identity document",
         kind: "number",
         min: 0,
         max: 1,
         step: 0.01,
         defaultValue: 0.5,
-        info: "Image embedding scores how much each image looks like an ID. Images with passport lines or ID wording in their text are read whatever their score.",
+        info: "Image embedding gives each image a score for how much it looks like an identity document; the ones at or above this are read. So is any file whose text reads like one, whatever its score.",
       },
       {
         key: "maxPages",
@@ -477,7 +477,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         min: 1,
         step: 1,
         defaultValue: 10,
-        info: "Only the first pages of each PDF that looks like it holds an ID.",
+        info: "Reads only the first pages of each PDF that looks like it holds an identity document.",
       },
       onlyFiletypes(),
       { ...llmConcurrency, defaultValue: 4 },
@@ -496,14 +496,14 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         max: 1,
         step: 0.01,
         defaultValue: 0.5,
-        info: "Image embedding scores how much each image looks like an emblem. Lower finds more, with more false finds.",
+        info: "Image embedding gives each image a score for how much it looks like an emblem. Lower finds more, and more that aren't one.",
       },
       {
         key: "read",
         label: "Read names in emblems",
         kind: "boolean",
         defaultValue: true,
-        info: "Outline each emblem and read the name in it, so an organization with that name can be suggested as its owner.",
+        info: "Reads the name written in each emblem, so that the organization with that name can be suggested as its owner.",
       },
       onlyFiletypes(),
     ],
@@ -521,7 +521,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         max: 1,
         step: 0.01,
         defaultValue: 0.9,
-        info: "An emblem at least this similar to one an organization already has is suggested as theirs.",
+        info: "An emblem at least this much like one an organization already has is suggested as theirs.",
       },
       {
         key: "maxHashDistance",
@@ -548,7 +548,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         min: 0,
         max: 1,
         step: 0.01,
-        info: "Faces at least this similar are grouped as one person. Lower makes bigger groups, which may mix people up.",
+        info: "Faces at least this much alike are grouped as one person. Lower makes bigger groups, which may mix people up.",
         defaultValue: 0.61,
       },
       {
@@ -647,14 +647,14 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         key: "llm",
         label: "Find events in email text",
         kind: "boolean",
-        info: "Off: only calendar files (.ics) become events. On: the local LLM also reads emails for bookings, itineraries, meetings and memberships.",
+        info: "Off: only calendar files (.ics) become events. On: the language model also reads emails for meetings, bookings, trips and memberships, which takes much longer.",
         defaultValue: false,
       },
       {
         key: "docs",
         label: "Include documents",
         kind: "boolean",
-        info: "With email text on, also read documents (PDF, Word) for events.",
+        info: "Also reads documents such as PDF and Word files. Needs the setting above to be on.",
         defaultValue: false,
         onlyWith: "llm",
       },
@@ -662,7 +662,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         key: "travelOnly",
         label: "Travel only",
         kind: "boolean",
-        info: "With email text on, look only for trips and stays (flights, trains, car rentals, hotels). For mail full of meetings, where reading every likely event takes days: on a random sample of Enron the pre-filter passed 5.5% of emails instead of 73%. Files read are labelled travel, not event.",
+        info: "Looks only for trips and stays: flights, trains, rental cars and hotels. Much quicker on mail that is full of meetings. Files it reads are tagged travel instead of event.",
         defaultValue: false,
         onlyWith: "llm",
       },
@@ -698,7 +698,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         key: "includeBulk",
         label: "Include newsletters & notifications",
         kind: "boolean",
-        info: "Gmail sorts mail into Promotions, Updates, Social and Forums. Those are skipped by default: their sign-offs are company boilerplate, not a person's signature.",
+        info: "Mail that Gmail sorted into Promotions, Updates, Social or Forums is skipped, because it is rarely signed by a person. Turn this on to read it too.",
         defaultValue: false,
       },
       llmConcurrency,
@@ -725,7 +725,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         kind: "text",
         defaultValue: "",
         placeholder: "e.g. US",
-        info: "Two-letter country code (US, GB) for reading phone numbers written without a + and a country in front.",
+        info: "Two-letter country code, such as US or GB, for phone numbers written without + and a country code.",
         optional: true,
       },
       onlyFiletypes(),
@@ -741,7 +741,7 @@ export const ANALYTICS: readonly AnalyticDef[] = [
         key: "language",
         label: "Language",
         kind: "text",
-        info: "Language the summaries are written in, whatever language the file is in.",
+        info: "The language summaries are written in, whatever language the file is in.",
         defaultValue: "English",
       },
       llmConcurrency,
@@ -787,6 +787,16 @@ export type ParamValues = Readonly<Record<string, unknown>>;
 /** A list option's entries: the backend's comma-separated default, or what the user picked. */
 export const listOf = (value: unknown): string[] =>
   Array.isArray(value) ? value : typeof value === "string" && value ? value.split(",") : [];
+
+/** An option's default as a reader would say it: `50%`, `Off`, `Document, email and image`. */
+export function defaultText({ kind, defaultValue, options, optionLabels, max, emptyLabel }: AnalyticParamDef): string {
+  if (kind === "boolean") return defaultValue ? "on" : "off";
+  if (kind === "groups") return listOf(defaultValue).map(humanize).join(", ").toLowerCase();
+  if (defaultValue === "") return (emptyLabel ?? "not set").toLowerCase();
+  if (options) return optionLabels?.[String(defaultValue)] ?? String(defaultValue);
+  if (max === 1) return `${Math.round(Number(defaultValue) * 100)}%`;
+  return defaultValue.toLocaleString();
+}
 
 /** Whether an analytic is set to read PDFs or images, the only files OCR adds text to. */
 export function readsScans(type: string, values: ParamValues = {}): boolean {
@@ -992,8 +1002,10 @@ export interface EnrichmentWorkload {
   certainUnits: number | null;
   /** False while the work can't be counted yet; `note` says why. */
   isCounted: boolean;
-  /** Units the user expects while they can't be counted: an assumption, not a count. */
+  /** Units assumed while they can't be counted (`EstimateAssumptions`). */
   assumedUnits: number | null;
+  /** Of `unitCount`, those that aren't there yet but assumed. */
+  expectedUnits: number;
   /** False when the dataset holds nothing this could work on. */
   hasFiles: boolean;
   estimable: boolean;
@@ -1012,7 +1024,21 @@ export interface EnrichmentConfig {
   defaultFiles: Record<string, FiletypeSelection>;
   /** Where each runs: one at a time on the processor, and one on the graphics card. */
   pools: Record<string, "cpu" | "gpu">;
+  assumptions: EstimateAssumptions;
   runnable: string[];
+}
+
+/** What files are taken to hold until the analytic that finds out has run: shares (0..1), and how many in each. */
+export interface EstimateAssumptions {
+  emailsWithAttachments: number;
+  attachmentsPerEmail: number;
+  documentsWithImages: number;
+  imagesPerDocument: number;
+  imagesWithText: number;
+  identityDocuments: number;
+  imagesWithEmblem: number;
+  imagesWithFaces: number;
+  facesPerImage: number;
 }
 
 /** Every prerequisite of `type`, transitively, from the config's direct-dependency map. */
@@ -1059,21 +1085,15 @@ export interface EnrichmentEstimate {
   leftOutBy: string[];
 }
 
-/** One step's options to estimate with; mirrors backend `EstimateStep`. */
-export interface EstimateStep {
-  stepType: string;
-  parameters?: Record<string, unknown>;
-  /** 0..1: the share of its files the user expects a step to read, used until they are counted. */
-  assumedShare?: number;
-}
-
 /** What to estimate a dataset's analytics with, where it differs from their defaults; mirrors backend `EstimateRequest`. */
 export interface EstimateRequest {
-  steps?: EstimateStep[];
+  steps?: { stepType: string; parameters?: Record<string, unknown> }[];
   /** Limit every analytic to these files. */
   filetypeSelection?: FiletypeSelection | null;
-  /** False leaves out the time to read the text OCR would add. */
-  isOcrPlanned?: boolean;
+  /** Analytics that aren't going to run: what they would add for the others isn't counted. */
+  leftOut?: string[];
+  /** The backend's own for those not given. */
+  assumptions?: Partial<EstimateAssumptions>;
 }
 
 /** The dataset has something for this analytic to process. */

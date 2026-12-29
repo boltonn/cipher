@@ -25,4 +25,19 @@ class Vehicle(VehicleUpdate):
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "entity_id": "2f95c7a0-61be-4d83-9c4e-b8a03d17f652",
+                "make": "Ford",
+                "model": "Transit",
+                "year": 2021,
+                "color": "white",
+                "body_type": "van",
+                "vin": None,
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-15T08:30:00Z",
+            }
+        },
+    }

@@ -1548,7 +1548,7 @@ def match_faces_cmd(
                         per_face_limit=per_face_limit,
                         rebuild_cooccurrence=not no_cooccurrence,
                     )
-                    run.units = counts.get("faces_touched", 0)
+                    run.units = counts["faces"]
             typer.echo(json.dumps(counts, indent=2))
 
     asyncio.run(_run())
@@ -1645,7 +1645,7 @@ def match_emblems_cmd(
             async with record_run(
                 enrichment_type=EnrichmentType.EMBLEM_MATCHING,
                 dataset_id=resolved_id,
-                unit=WorkUnit.IMAGE,
+                unit=WorkUnit.EMBLEM,
                 params={"min_similarity": min_similarity, "max_hash_distance": max_hash_distance},
             ) as run:
                 counts = await match_emblems(
@@ -1748,7 +1748,7 @@ def cluster_faces_cmd(
                     merge_into_existing=not no_merge,
                     rebuild_cooccurrence=not no_cooccurrence,
                 )
-                run.units = counts.get("faces_assigned", 0)
+                run.units = counts["faces"]
             typer.echo(json.dumps(counts, indent=2))
 
     asyncio.run(_run())
@@ -2924,14 +2924,21 @@ def map_tables_cmd(
             await _limit_filetypes(
                 session, resolved_id, EnrichmentType.TABLE_EXTRACTION, only=filetype, skip=exclude_filetype
             )
-            counts = await map_tables_workflow(
-                session,
-                resolved_id,
-                detectors=built,
-                config=ProfileConfig(region=region),
-                reprofile=reprofile,
-                repropose=repropose,
-            )
+            async with record_run(
+                enrichment_type=EnrichmentType.TABLE_EXTRACTION,
+                dataset_id=resolved_id,
+                unit=WorkUnit.FILE,
+                params={"detectors": detectors, "region": region},
+            ) as run:
+                counts = await map_tables_workflow(
+                    session,
+                    resolved_id,
+                    detectors=built,
+                    config=ProfileConfig(region=region),
+                    reprofile=reprofile,
+                    repropose=repropose,
+                )
+                run.units = counts["files"]
             typer.echo(json.dumps(counts, indent=2))
 
     asyncio.run(_run())

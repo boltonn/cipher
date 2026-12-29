@@ -284,8 +284,6 @@ function Setting({
   );
 }
 
-const FIRST_GUESS = 0.05;
-
 /**
  * The options worth changing on one analytic: which files it reads, and how sure or how thorough to be. With `onGuess`,
  * also the share of its files the user expects it to read, for a time estimate before those can be counted.
@@ -297,6 +295,7 @@ export function AnalyticSettings({
   readable,
   onChange,
   guess,
+  assumed = 0,
   onGuess,
 }: {
   type: string;
@@ -307,6 +306,8 @@ export function AnalyticSettings({
   readable: FiletypeBreakdownItem[];
   onChange: (values: ParamValues) => void;
   guess?: number;
+  /** The share taken while the user gives none. */
+  assumed?: number;
   onGuess?: (guess: number | undefined) => void;
 }) {
   const params = paramsFor(type);
@@ -317,29 +318,18 @@ export function AnalyticSettings({
     <ul className="space-y-2.5">
       {onGuess && (
         <Setting
-          label="My guess, for the time only"
-          info="It reads only the files that look like one, and those can't be counted until the analytic above it has run. For a time now, guess their share. This changes nothing but the estimate."
+          label="Files expected to look like one"
+          info="It reads only the files that look like one. Until those are counted, the time assumes this share of all of them. It changes the estimate, not what is read."
           onReset={guess === undefined ? undefined : () => onGuess(undefined)}
         >
-          {guess === undefined ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 px-2 text-xs font-normal"
-              onClick={() => onGuess(FIRST_GUESS)}
-            >
-              No guess
-            </Button>
-          ) : (
-            <NumberStepper
-              label="My guess"
-              value={Math.round(guess * 100)}
-              min={1}
-              max={100}
-              unit="%"
-              onCommit={(next) => onGuess(next / 100)}
-            />
-          )}
+          <NumberStepper
+            label="Files expected to look like one"
+            value={Math.round((guess ?? assumed) * 100)}
+            min={1}
+            max={100}
+            unit="%"
+            onCommit={(next) => onGuess(next / 100)}
+          />
         </Setting>
       )}
       {readable.length > 0 && (

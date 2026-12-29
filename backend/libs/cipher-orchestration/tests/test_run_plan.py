@@ -2,6 +2,7 @@
 
 import inspect
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +22,7 @@ from cipher.schemas.ingestion.run_plan import (
     RunStatus,
     StagingParams,
     StepPool,
+    plan_outlook,
     plan_step_rows,
     step_command,
     step_dependencies,
@@ -245,3 +247,39 @@ def test_a_steps_progress_reaches_the_app_in_camel_case():
     )
     assert step.model_dump(by_alias=True)["progress"] == {"alreadyStaged": 3, "unreadablePaths": ["a_b.txt"]}
     assert step.model_dump()["progress"] == {"already_staged": 3, "unreadable_paths": ["a_b.txt"]}
+
+
+def _outlook(statuses: dict[str, str]):
+    planned = set(statuses)
+    return plan_outlook(
+        SimpleNamespace(enrichment_type=step, status=status, depends_on=step_dependencies(step, planned))
+        for step, status in statuses.items()
+    )
+
+
+def test_a_failure_only_stops_what_needs_it():
+    outlook = _outlook(
+        {
+            "text_extraction": "completed",
+            "image_embedding": "failed",
+            "plate_detection": "failed",
+            "identity_document": "queued",
+            "ocr": "queued",
+            "text_embedding": "queued",
+            "entity_resolution": "queued",
+        }
+    )
+    assert outlook.blocked == {"identity_document"}  # reads the images embedding picks out
+    assert outlook.ready == {"ocr"}
+
+
+def test_finding_people_follows_every_analytic_however_it_ended():
+    ended = {"text_extraction": "completed", "entity_extraction": "completed", "plate_detection": "failed"}
+    assert _outlook({**ended, "entity_resolution": "queued"}).ready == {"entity_resolution"}
+    assert not _outlook({**ended, "ocr": "running", "entity_resolution": "queued"}).ready
+
+
+def test_a_step_waits_for_a_retry_of_what_it_needs():
+    outlook = _outlook({"text_extraction": "queued", "text_embedding": "queued", "language_detection": "queued"})
+    assert outlook.ready == {"text_extraction"}
+    assert not outlook.blocked

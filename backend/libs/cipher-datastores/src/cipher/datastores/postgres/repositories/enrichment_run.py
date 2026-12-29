@@ -1,15 +1,17 @@
 """Read/write the `enrichment_run` audit + calibration log, and the run-plan steps that live in it."""
 
 import json
+from collections import defaultdict
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from loguru import logger
 from pydantic.alias_generators import to_camel
-from sqlalchemy import ColumnElement, and_, any_, func, literal, or_, select, text, update
+from sqlalchemy import ColumnElement, and_, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cipher.datastores.postgres.repositories.step_findings import step_findings
 from cipher.datastores.postgres.tables.dataset import DatasetTable
 from cipher.datastores.postgres.tables.enrichment import EnrichmentTable
 from cipher.datastores.postgres.tables.enrichment_run import EnrichmentRunTable
@@ -23,6 +25,7 @@ from cipher.schemas.ingestion.estimation import (
     TEXT_SIZED_STEPS,
     RateStat,
     RunDevice,
+    SweepBacklog,
     engine_option,
     files_to_read,
     work_unit,
@@ -36,17 +39,49 @@ from cipher.schemas.ingestion.run_plan import (
     NOT_STARTED,
     STAGING_RUN,
     RunStatus,
+    plan_outlook,
+    required_steps,
 )
 from cipher.schemas.ingestion.start import STAGING_STEPS
 
 _LIVE = [status.value for status in LIVE]
 _NOT_STARTED = [status.value for status in NOT_STARTED]
 
+_SWEEP_BACKLOGS = text(
+    """
+    WITH found AS (
+        SELECT ARRAY['face_matching', 'face_clustering'] AS steps, count(*) AS total, max(date_created) AS newest
+        FROM face
+        WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND person_id IS NULL AND date_rejected IS NULL
+        UNION ALL
+        SELECT ARRAY['emblem_matching'], count(*), max(date_created) FROM emblem
+        WHERE dataset_ids @> ARRAY[CAST(:dataset_id AS text)] AND entity_id IS NULL AND date_rejected IS NULL
+        UNION ALL
+        SELECT ARRAY['emblem_detection'], count(*), max(date_loaded) FROM file
+        WHERE dataset_id = :dataset_id AND filetype_group = 'image'
+        UNION ALL
+        SELECT ARRAY['table_extraction'], count(*), max(date_loaded) FROM file
+        WHERE dataset_id = :dataset_id AND filetype = ANY(:tables)
+    ), last_run AS (
+        SELECT enrichment_type, max(date_started) AS date_started FROM enrichment_run
+        WHERE dataset_id = :dataset_id AND status = 'completed'
+        GROUP BY enrichment_type
+    )
+    SELECT step, total, last_run.date_started IS NULL OR coalesce(newest > last_run.date_started, false) AS is_new
+    FROM found CROSS JOIN unnest(steps) AS step
+    LEFT JOIN last_run ON enrichment_type = step
+    """
+)
+
 _LARGE_ENOUGH = 0.5
 """A run's speed counts from this share of the most work timed at once: smaller runs are mostly start-up."""
 
 _PACE_AFTER_SECONDS = 10
 """How long an analytic has to be at work before its own pace says when it is done."""
+
+
+def _created(row: EnrichmentRunTable) -> datetime:
+    return row.date_created
 
 
 def _stale_before() -> datetime:
@@ -74,33 +109,18 @@ _GPU_FREE = """
 ))
 """
 
-
-def _dependencies_done(step: str) -> str:
-    """Every step that `step` (a table alias) waits for completed, with no re-run of it outstanding."""
-    return f"""
-NOT EXISTS (
-    SELECT 1 FROM unnest({step}.depends_on) AS dep(step)
-    WHERE NOT EXISTS (SELECT 1 FROM enrichment_run d
-                      WHERE d.plan_id = {step}.plan_id AND d.enrichment_type = dep.step AND d.status = 'completed')
-       OR EXISTS (SELECT 1 FROM enrichment_run d
-                  WHERE d.plan_id = {step}.plan_id AND d.enrichment_type = dep.step
-                    AND d.status IN ('queued', 'running', 'cancelling'))
-)
-"""
-
-
 # Swapping the LLM in and out of a shared GPU takes minutes, so its steps wait while a gpu step is ready to start.
-_GPU_STEPS_FIRST = f"""
-(:gpu_shared = false OR NOT 'llm' = ANY(COALESCE(r.services, '{{}}')) OR NOT EXISTS (
+_GPU_STEPS_FIRST = """
+(:gpu_shared = false OR NOT 'llm' = ANY(COALESCE(r.services, '{}')) OR NOT EXISTS (
     SELECT 1 FROM enrichment_run g WHERE g.plan_id = r.plan_id AND g.status = 'queued' AND g.pool = 'gpu'
-      AND NOT 'llm' = ANY(COALESCE(g.services, '{{}}')) AND {_dependencies_done("g")}
+      AND NOT 'llm' = ANY(COALESCE(g.services, '{}')) AND g.id = ANY(:ready)
 ))
 """
 
 _NEXT_QUEUED = f"""
 SELECT r.id FROM enrichment_run r
 WHERE r.status = 'queued' AND r.pool = :pool AND r.dataset_id IS NOT NULL
-  AND {_dependencies_done("r")}
+  AND r.id = ANY(:ready)
   AND NOT (r.enrichment_type = ANY(:dataset_wide) AND EXISTS (
       SELECT 1 FROM enrichment_run x WHERE x.dataset_id = r.dataset_id AND x.enrichment_type = r.enrichment_type
         AND x.status IN ('running', 'cancelling')))
@@ -332,6 +352,10 @@ class PostgresEnrichmentRunRepository:
             await self.session.execute(
                 update(DatasetTable).where(DatasetTable.id == row.dataset_id).values(date_last_updated=now)
             )
+        if status == RunStatus.COMPLETED.value and row.dataset_id:
+            await self.session.flush()
+            found = await step_findings(self.session, step_type=row.enrichment_type, dataset_id=row.dataset_id)
+            row.findings = None if found is None else [finding.model_dump(mode="json") for finding in found]
         await self.session.flush()
 
     async def _text_bytes(self, run_id: str) -> int:
@@ -467,6 +491,14 @@ class PostgresEnrichmentRunRepository:
             .group_by(EnrichmentTable.enrichment_type, EnrichmentRunTable.id)
         )
         return {EnrichmentType(step): float(pace) for step, pace in rows.all()}
+
+    async def get_sweep_backlogs(self, dataset_id: str) -> dict[EnrichmentType, SweepBacklog]:
+        """What each of the `SWEEP_STEPS` has to go through in this dataset, and whether any came after its last run."""
+        rows = await self.session.execute(
+            _SWEEP_BACKLOGS,
+            {"dataset_id": dataset_id, "tables": files_to_read(EnrichmentType.TABLE_EXTRACTION).filetypes},
+        )
+        return {EnrichmentType(row.step): SweepBacklog(count=row.total, is_new=row.is_new) for row in rows}
 
     async def list_recent(self, *, limit: int = 50) -> list[EnrichmentRunTable]:
         """Most recent runs first -- for `cipher rates` / an ops view."""
@@ -735,48 +767,46 @@ class PostgresEnrichmentRunRepository:
         return affected_rows(waiting) + affected_rows(running) + dependents
 
     async def _cancel_dependents(self, run_id: str) -> int:
-        """Cancel the queued steps of the same plan that wait (directly or not) on this step: they could never start."""
+        """Cancel the queued steps of the same plan that can't run (directly or not) without this one."""
         row = await self.session.get(EnrichmentRunTable, run_id)
         if row is None or row.plan_id is None:
             return 0
-        blocked, frontier, cancelled = {row.enrichment_type}, [row.enrichment_type], 0
-        while frontier:
-            step_type = frontier.pop()
-            result = await self.session.execute(
-                update(EnrichmentRunTable)
-                .where(
-                    EnrichmentRunTable.plan_id == row.plan_id,
-                    EnrichmentRunTable.status == RunStatus.QUEUED.value,
-                    literal(step_type) == any_(EnrichmentRunTable.depends_on),
-                )
-                .values(status=RunStatus.CANCELLED.value, date_completed=datetime.now(UTC))
-                .returning(EnrichmentRunTable.enrichment_type)
-            )
-            for (dependent,) in result.all():
-                cancelled += 1
-                if dependent not in blocked:
-                    blocked.add(dependent)
-                    frontier.append(dependent)
-        return cancelled
+        rows = await self.plan_rows(row.plan_id)
+        gone, dependents = {row.enrichment_type}, []
+        while newly := [
+            step
+            for step in rows
+            if step.status == RunStatus.QUEUED.value
+            and step not in dependents
+            and gone & set(step.depends_on or []) & required_steps(step.enrichment_type)
+        ]:
+            dependents += newly
+            gone |= {step.enrichment_type for step in newly}
+        for step in dependents:
+            step.status = RunStatus.CANCELLED.value
+            step.date_completed = datetime.now(UTC)
+        await self.session.flush()
+        return len(dependents)
 
     async def requeue(
         self, *, run_id: str | None = None, plan_id: str | None = None, queued_by: str, approved_on: dict
     ) -> int:
         """Queue a finished step again in place, or every step of a plan that ended without completing.
 
-        Their undone files are still pending, so each goes on where it left off.
+        Their undone files are still pending, so each goes on where it left off. With a plan, the completed steps that
+        come after those run again too: they went ahead without what those had to find.
         """
         now = datetime.now(UTC)
         scope = EnrichmentRunTable.id == run_id
         if plan_id:
-            newest = (
-                select(EnrichmentRunTable.id, EnrichmentRunTable.status)
-                .where(EnrichmentRunTable.plan_id == plan_id)
-                .distinct(EnrichmentRunTable.enrichment_type)
-                .order_by(EnrichmentRunTable.enrichment_type, EnrichmentRunTable.date_created.desc())
-                .subquery()
-            )
-            scope = EnrichmentRunTable.id.in_(select(newest.c.id).where(newest.c.status != RunStatus.COMPLETED.value))
+            newest = {row.enrichment_type: row for row in sorted(await self.plan_rows(plan_id), key=_created)}
+            unfinished = {status.value for status in FINISHED - {RunStatus.COMPLETED}}
+            again = {step for step, row in newest.items() if row.status in unfinished}
+            while later := {
+                step for step, row in newest.items() if step not in again and again & set(row.depends_on or [])
+            }:
+                again |= later
+            scope = EnrichmentRunTable.id.in_([newest[step].id for step in again])
         result = await self.session.execute(
             update(EnrichmentRunTable)
             .where(
@@ -790,6 +820,7 @@ class PostgresEnrichmentRunRepository:
                 process=None,
                 error_message=None,
                 progress=None,
+                findings=None,
                 unit_count=0,
                 duration_seconds=None,
                 date_completed=None,
@@ -837,6 +868,7 @@ class PostgresEnrichmentRunRepository:
             "sha": ran_on.get("sha"),
             "dataset_wide": sorted(DATASET_WIDE_STEPS),
             "gpu_shared": is_gpu_shared,
+            "ready": await self._ready_ids(),
         }
         now = datetime.now(UTC)
         run_id = (await self.session.execute(text(_NEXT_QUEUED), params)).scalar()
@@ -881,6 +913,24 @@ class PostgresEnrichmentRunRepository:
         self.session.add(row)
         await self.session.flush()
         return row
+
+    async def _ready_ids(self) -> list[str]:
+        """The queued steps that wait for nothing any more, in every plan."""
+        run = EnrichmentRunTable
+        waiting = select(run.plan_id).where(run.status == RunStatus.QUEUED.value, run.plan_id.is_not(None))
+        rows = await self.session.execute(
+            select(run.id, run.plan_id, run.enrichment_type, run.status, run.depends_on).where(run.plan_id.in_(waiting))
+        )
+        plans = defaultdict(list)
+        for row in rows:
+            plans[row.plan_id].append(row)
+        ready = []
+        for steps in plans.values():
+            can_start = plan_outlook(steps).ready
+            ready += [
+                row.id for row in steps if row.status == RunStatus.QUEUED.value and row.enrichment_type in can_start
+            ]
+        return ready
 
     async def set_process(self, run_id: str, process: dict) -> None:
         """Record where a step's process runs: `{host, worker_pid, pid, log}`."""

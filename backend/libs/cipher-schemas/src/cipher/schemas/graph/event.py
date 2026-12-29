@@ -263,7 +263,48 @@ class Event(EventBase):
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "64f9a3d1-27b8-4e50-9c16-b08d5e7f2a93",
+                "dataset_ids": ["6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12"],
+                "file_id": "0b7e4a91-2c3d-4f58-a6b0-91d2e8c7f345",
+                "event_type": "travel",
+                "title": "Train to Larkfield",
+                "summary": "Greg Wexley travels to the Larkfield depot for a site visit",
+                "date_start": "2026-05-14T06:50:00",
+                "date_end": "2026-05-14T08:35:00",
+                "timezone": "America/New_York",
+                "is_all_day": False,
+                "date_precision": "exact",
+                "status": "confirmed",
+                "details": {
+                    "kind": "travel",
+                    "mode": "train",
+                    "operator": "Brightmoor Rail",
+                    "number": "BR 214",
+                    "confirmation": "K7QX2M",
+                },
+                "url": "https://example.com/bookings/K7QX2M",
+                "categories": ["Travel"],
+                "sensitivity": "private",
+                "uid": "K7QX2M@example.com",
+                "recurrence_rule": None,
+                "sequence": 0,
+                "source_created": "2026-05-11T16:20:00Z",
+                "source_last_modified": "2026-05-11T16:20:00Z",
+                "extractor": "llm",
+                "extraction_model": "google/gemma-4-E4B-it",
+                "confidence": 0.92,
+                "is_verified": False,
+                "tags": ["site visit"],
+                "notes": "Return ticket not found",
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-16T14:05:00Z",
+            },
+        },
+    }
 
     @computed_field
     @property

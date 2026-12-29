@@ -32,6 +32,19 @@ class FileSummary(BaseModel):
     generated_by: str | None = Field(default=None)
     date_created: datetime = Field(description="When the record was created")
 
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "chunk_id": "4b1f7c93e2a80d56b9c4e71f03a5d82c6e90b7f14d3a28c5f6091e7b2d84a3cf",
+                "text_id": "40b53ac7a07e8a686a590b97c3ae7d7e2e834508557a1ae8592bbb84ef7ee699",
+                "sha256": None,
+                "text": "Greg Wexley of Corvane Freight tells Dana he will visit the Larkfield depot on 14 May at 09:00.",
+                "generated_by": "google/gemma-4-E4B-it",
+                "date_created": "2026-05-15T08:30:00Z",
+            },
+        },
+    }
+
 
 def chunk_id_for(*, text_id: str, chunk_index: int, start_offset: int) -> str:
     """Deterministic chunk id -- stable across re-embeds so `mention.chunk_id` survives.

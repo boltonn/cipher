@@ -10,13 +10,32 @@ from filetyper.models.magic import DEFAULT_REGISTRY_PATH
 
 from cipher.schemas.ingestion.dataset_request import FiletypeParams, TextStepParams
 from cipher.schemas.ingestion.enrichment import READABLE_FILES, EnrichmentType, FiletypeSelection
+from cipher.schemas.ingestion.file import Filetype
 from cipher.schemas.ingestion.run_plan import step_params
+
+
+@cache
+def registry_filetypes() -> list[Filetype]:
+    """Every filetype the filetyper can name, by group and name."""
+    entries = json.loads(DEFAULT_REGISTRY_PATH.read_text())
+    return sorted(
+        (
+            Filetype(
+                filetype=entry["name"],
+                filetype_group=entry["group"],
+                mime_type=entry.get("mime_type"),
+                extensions=entry.get("extensions") or [],
+            )
+            for entry in entries
+        ),
+        key=lambda it: (it.filetype_group, it.filetype),
+    )
 
 
 @cache
 def registry_groups() -> dict[str, str]:
     """Every filetype the filetyper names, and its filetype group."""
-    return {entry["name"]: entry["group"] for entry in json.loads(DEFAULT_REGISTRY_PATH.read_text())}
+    return {entry.filetype: entry.filetype_group for entry in registry_filetypes()}
 
 
 def check_filetype_selections(

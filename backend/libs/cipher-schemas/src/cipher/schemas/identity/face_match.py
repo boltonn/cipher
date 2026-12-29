@@ -54,17 +54,17 @@ class FaceMatch(ReviewableMixin, FaceMatchBase):
         "from_attributes": True,
         "json_schema_extra": {
             "example": {
-                "id": "123e4567-e89b-12d3-a456-426614174000",
-                "faceId": "123e4567-e89b-12d3-a456-426614174001",
-                "personId": "123e4567-e89b-12d3-a456-426614174002",
-                "similarityScore": 0.86,
-                "matchMethod": "automatic_similarity",
-                "status": "pending",
-                "reviewedBy": None,
-                "reviewedAt": None,
-                "reviewNote": None,
-                "dateCreated": "2024-01-01T12:00:00Z",
-            }
+                "id": "d97a4c02-6b1e-4f85-90d3-2c8e5f7b1a46",
+                "face_id": "91c4e7d8-b205-4f3a-8d69-0e5a7b3f1c42",
+                "person_id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "similarity_score": 0.86,
+                "match_method": "automatic_similarity",
+                "status": "confirmed",
+                "reviewed_by": "d06f8b23-5e71-4c9a-a7f8-34b1e9c20d56",
+                "reviewed_at": "2026-05-16T14:05:00Z",
+                "review_note": "Same jacket as in the profile photo",
+                "date_created": "2026-05-15T08:30:00Z",
+            },
         },
     }
 

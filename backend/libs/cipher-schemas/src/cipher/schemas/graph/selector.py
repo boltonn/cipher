@@ -53,7 +53,24 @@ class Selector(SelectorBase):
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "a4c8e2f1-5b90-4d37-8e16-9f2b7d03c5a8",
+                "entity_id": "a4c8e2f1-5b90-4d37-8e16-9f2b7d03c5a8",
+                "dataset_ids": ["0b6f2d4e-93a7-4c18-b5d0-6e1f7a28c394"],
+                "selector_type": "phone",
+                "selector_subtype": None,
+                "raw_value": "(216) 555-0142",
+                "normalized_value": "2165550142",
+                "region_hint": None,
+                "attributes": {},
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-15T08:30:00Z",
+            }
+        },
+    }
 
 
 class SelectorLinkRequest(BaseModel):

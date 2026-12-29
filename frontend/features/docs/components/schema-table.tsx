@@ -28,7 +28,10 @@ const KIND_ICONS: Record<FieldKind, LucideIcon> = {
   any: CircleDashed,
 };
 
-const GRID = "grid grid-cols-[minmax(9rem,15rem)_minmax(8rem,13rem)_1fr] gap-x-4";
+/** Four columns when the table is wide enough; else key and type side by side, with the rest under them. */
+const GRID =
+  "grid grid-cols-2 gap-x-4 gap-y-1 @2xl:grid-cols-[minmax(0,3fr)_minmax(0,2.5fr)_minmax(0,3fr)_minmax(0,6fr)]";
+const UNDER = "col-span-2 pl-5 @2xl:col-span-1 @2xl:pl-0";
 
 function TypePill({ field }: { field: SchemaField }) {
   const Icon = KIND_ICONS[field.kind];
@@ -36,9 +39,11 @@ function TypePill({ field }: { field: SchemaField }) {
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <span className="inline-flex min-w-0 items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
         <Icon size={11} className="shrink-0 text-muted-foreground" />
-        <span className="truncate">{field.label}</span>
+        <span className="truncate" title={field.label}>
+          {field.label}
+        </span>
       </span>
-      {field.nullable && <span className="font-mono text-[11px] text-muted-foreground">| null</span>}
+      {field.nullable && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">| null</span>}
     </span>
   );
 }
@@ -89,7 +94,14 @@ function FieldRow({ field, depth }: { field: SchemaField; depth: number }) {
           )}
         </div>
         <TypePill field={field} />
-        <div className="min-w-0 text-sm text-muted-foreground">
+        <div className={cn(UNDER, "min-w-0 empty:hidden @2xl:empty:block")}>
+          {field.example !== undefined && (
+            <span className="block truncate font-mono text-[12px] leading-5 text-foreground" title={field.example}>
+              {field.example}
+            </span>
+          )}
+        </div>
+        <div className={cn(UNDER, "min-w-0 text-sm text-muted-foreground")}>
           {field.description ?? <span className="italic text-muted-foreground/60">No description</span>}
           {field.defaultValue && (
             <span className="ml-2 font-mono text-[11px] text-muted-foreground/80">default {field.defaultValue}</span>
@@ -124,7 +136,7 @@ function FieldRow({ field, depth }: { field: SchemaField; depth: number }) {
   );
 }
 
-/** Read-only field table: key, type and description per field; objects, arrays and enums expand in place. */
+/** Read-only field table: key, type, example and description per field; objects, arrays and enums expand in place. */
 export function SchemaTable({
   fields,
   depth = 0,
@@ -138,7 +150,7 @@ export function SchemaTable({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-md border border-border",
+        "@container overflow-hidden rounded-md border border-border",
         depth === 0 && "rounded-lg",
         scrollsBody && "flex min-h-0 flex-col"
       )}
@@ -151,7 +163,8 @@ export function SchemaTable({
       >
         <span className="pl-5">Key</span>
         <span>Type</span>
-        <span>Description</span>
+        <span className="hidden @2xl:block">Example</span>
+        <span className="hidden @2xl:block">Description</span>
       </div>
       <div className={cn(scrollsBody && "min-h-0 overflow-y-auto")}>
         {fields.map((field) => (

@@ -117,22 +117,32 @@ class File(FileBase):
         "from_attributes": True,
         "json_schema_extra": {
             "example": {
-                "id": "123e4567-e89b-12d3-a456-426614174000",
-                "dataset_id": "123e4567-e89b-12d3-a456-426614174002",
-                "filename": "example.png",
-                "path": "/data/images/example.png",
-                "uri": "s3://my-bucket/example.png",
+                "id": "2a94c6e0-7f1b-4d35-b8a2-60e3d7c59f18",
+                "dataset_id": "6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12",
+                "filename": "delivery-note.pdf",
+                "path": "/evidence/mail/site-visit.eml/delivery-note.pdf",
+                "uri": "s3://my-bucket/evidence/delivery-note.pdf",
                 "device": "s3://my-bucket",
-                "filetype_group": "image",
-                "filetype": "png",
-                "filetype_name": "PNG Image",
-                "md5": "d41d8cd98f00b204e9800998ecf8427e",
-                "sha256": "e3b0c44298fc1c149afbfc8996fb92427ae41e4649b934ca495991b7852b855",
-                "mime_type": "image/png",
-                "size": 2048,
-                "date_created": "2024-01-01T12:00:00Z",
-                "date_last_updated": "2024-01-02T12:00:00Z",
-            }
+                "filetype_group": "document",
+                "filetype": "pdf",
+                "filetype_name": "PDF document",
+                "md5": "6191d9e0c8b1a6050f7fc88a12f1d26a",
+                "sha256": "95b26beedecc3c2482d117506502428e4e95554aef0b1208d0026374ae280917",
+                "mime_type": "application/pdf",
+                "size": 48213,
+                "parent_id": "0b7e4a91-2c3d-4f58-a6b0-91d2e8c7f345",
+                "compression": None,
+                "is_encrypted": False,
+                "is_attachment": True,
+                "tags": ["shipping"],
+                "negative_tags": ["invoice"],
+                "tag_scores": {"shipping": 0.93, "invoice": 0.08},
+                "source_tags": ["important"],
+                "message_states": [],
+                "text_id": "9cd34b3513a3e2e39f2dd6c6596d97804412d5f25acb1182edccc24b990deb80",
+                "date_created": "2026-05-14T10:12:00Z",
+                "date_last_updated": "2026-05-14T10:12:00Z",
+            },
         },
     }
 
@@ -231,6 +241,15 @@ class FolderListing(BaseModel):
     loose_files: dict[str, int] = Field(
         default_factory=dict, description="Files directly in the folder, by filetype group"
     )
+
+
+class Filetype(BaseModel):
+    """A kind of file staging can tell apart."""
+
+    filetype: str = Field(description="Its name, as files are listed and filtered by it")
+    filetype_group: str = Field(description="The group it belongs to")
+    mime_type: str | None = Field(default=None, description="Its standard media type")
+    extensions: list[str] = Field(default_factory=list, description="How names of such files usually end")
 
 
 class FiletypeCoverage(BaseModel):

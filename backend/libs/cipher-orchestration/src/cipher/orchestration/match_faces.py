@@ -72,10 +72,11 @@ async def match_faces_workflow(
     face_repo = PostgresFaceRepository(session=session)
     match_repo = PostgresFaceMatchRepository(session=session)
 
+    faces = await face_repo.count_unassigned(dataset_id=dataset_id)
     anchors = await face_repo.match_anchors(verified_only=verified_only)
     if not anchors:
         logger.warning("No representative or verified faces to match against -- create/curate some people first.")
-        return {"anchors": 0, "matches_proposed": 0, "faces_touched": 0}
+        return {"faces": faces, "anchors": 0, "matches_proposed": 0, "faces_touched": 0}
 
     proposals: list[tuple[str, str, float]] = []
     for person_id, embedding in tqdm(anchors, desc="Matching faces", unit=" anchor"):
@@ -96,6 +97,7 @@ async def match_faces_workflow(
     await session.commit()
 
     counts = {
+        "faces": faces,
         "anchors": len(anchors),
         "matches_proposed": len(matches),
         "faces_touched": len(touched),

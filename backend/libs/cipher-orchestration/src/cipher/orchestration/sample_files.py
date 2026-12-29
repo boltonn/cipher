@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import format_datetime
+from importlib.resources import files
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,6 +25,8 @@ EMAILS = 120
 DOCUMENTS = 24
 SCANS = 24
 PHOTOS = 54
+PORTRAITS = 24
+LOGOS = 12
 IDENTITY_DOCUMENTS = 16
 SCREENSHOTS = 12
 TABLES = 6
@@ -242,6 +245,37 @@ def _photo(writer: _Writer) -> bytes:
     return buffer.getvalue()
 
 
+def _portrait(writer: _Writer) -> bytes:
+    """A landscape with one to three people in it: NASA's portrait of Eileen Collins, in the public domain."""
+    from PIL import Image
+
+    photo = Image.open(BytesIO(_photo(writer)))
+    with files("cipher.orchestration").joinpath("assets/portrait.jpg").open("rb") as handle:
+        person = Image.open(handle).convert("RGB")
+    for place in range(writer.random.randint(1, 3)):
+        side = writer.random.randint(380, 620)
+        photo.paste(person.resize((side, side)), (30 + place * 680, writer.random.randint(300, 900)))
+    buffer = BytesIO()
+    photo.save(buffer, format="JPEG", quality=88)
+    return buffer.getvalue()
+
+
+def _logo(writer: _Writer) -> bytes:
+    """A company's logo: a sign in a ring, over its name."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    color = tuple(writer.random.randint(10, 170) for _ in range(3))
+    logo = Image.new("RGB", (640, 640), "white")
+    pen = ImageDraw.Draw(logo)
+    pen.ellipse((170, 60, 470, 360), outline=color, width=26)
+    pen.regular_polygon((320, 210, 92), n_sides=writer.random.randint(3, 6), rotation=30, fill=color)
+    name = writer.random.choice(_SYLLABLES) + writer.random.choice(_SYLLABLES)
+    pen.text((320, 480), name.upper(), fill=color, font=ImageFont.load_default(size=96), anchor="mm")
+    buffer = BytesIO()
+    logo.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _check_digit(text: str) -> str:
     """The check digit passports use (ICAO 9303)."""
     values = (0 if letter == "<" else int(letter, 36) for letter in text)
@@ -342,9 +376,13 @@ def write_sample_files(folder: Path) -> int:
         (folder / f"contact-{index:02d}.vcf").write_bytes(_contact(writer))
     for index in range(TABLES):
         _write_table(writer, folder / f"table-{index}.csv")
+    for index in range(PORTRAITS):
+        (folder / f"portrait-{index:02d}.jpg").write_bytes(_portrait(writer))
+    for index in range(LOGOS):
+        (folder / f"logo-{index:02d}.png").write_bytes(_logo(writer))
     for index in range(ARCHIVES):
         with zipfile.ZipFile(folder / f"archive-{index}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
             for member in range(10):
                 archive.writestr(f"message-{member}.eml", _email(writer, index=member))
-    images = PHOTOS + IDENTITY_DOCUMENTS + SCREENSHOTS
+    images = PHOTOS + PORTRAITS + LOGOS + IDENTITY_DOCUMENTS + SCREENSHOTS
     return EMAILS + DOCUMENTS + SCANS + images + CONTACTS + TABLES + ARCHIVES

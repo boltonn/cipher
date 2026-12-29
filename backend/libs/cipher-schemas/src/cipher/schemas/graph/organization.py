@@ -40,7 +40,18 @@ class Organization(OrganizationBase):
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "7e1d94b3-2c58-4a6f-9b07-d3f8a5c61e20",
+                "entity_id": "7e1d94b3-2c58-4a6f-9b07-d3f8a5c61e20",
+                "country": "US",
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-15T08:30:00Z",
+            }
+        },
+    }
 
 
 class OrganizationMember(BaseModel):

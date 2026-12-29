@@ -76,3 +76,18 @@ class PageBlock(BaseModel):
     )
     end_offset: int | None = Field(default=None, description="Where the block's text ends in the file's extracted text")
     is_corrected: bool = Field(default=False, description="An analyst changed this block's text or box")
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "page": 1,
+                "label": "Section-Header",
+                "text": "DELIVERY NOTE",
+                "box": {"xmin": 0.12, "ymin": 0.08, "xmax": 0.47, "ymax": 0.12},
+                "lines": [{"text": "DELIVERY NOTE", "box": {"xmin": 0.12, "ymin": 0.08, "xmax": 0.47, "ymax": 0.12}}],
+                "start_offset": 0,
+                "end_offset": 13,
+                "is_corrected": False,
+            },
+        },
+    }

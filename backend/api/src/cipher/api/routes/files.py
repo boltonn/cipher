@@ -21,6 +21,7 @@ from cipher.api.deps.datastores import (
 )
 from cipher.api.deps.postgres import EnrichmentRepositoryDep
 from cipher.api.deps.services import FileReaderServiceDep, TextEditorServiceDep
+from cipher.api.services.filetype_selection import registry_filetypes
 from cipher.api.settings import settings as _settings
 from cipher.api.utils import download_uri, file_response, resized_image_response
 from cipher.datastores.base.file import FileRepository
@@ -48,7 +49,7 @@ from cipher.schemas.content.text_correction import (
 )
 from cipher.schemas.graph.event import EventSuggestion
 from cipher.schemas.ingestion.enrichment import EnrichmentType
-from cipher.schemas.ingestion.file import File, FilesTagRequest
+from cipher.schemas.ingestion.file import File, FilesTagRequest, Filetype
 from cipher.schemas.interaction.llm import LlmUnreachableError
 from cipher.schemas.interaction.tag import TagSource
 
@@ -104,6 +105,12 @@ async def get_text_copies(text_id: str, texts: ExtractedTextRepositoryDep) -> Te
     if not file_ids:
         raise HTTPException(status_code=404, detail=f"No visible file holds text: {text_id}")
     return TextCopies(text_id=text_id, file_ids=file_ids)
+
+
+@router.get("/filetypes", summary="Every file type staging can identify", response_model=list[Filetype])
+async def list_filetypes() -> list[Filetype]:
+    """The registry files are typed with, whether or not any dataset holds such a file."""
+    return registry_filetypes()
 
 
 @router.get("/{id}", summary="Get file by ID", response_model=File)
@@ -463,6 +470,40 @@ class FileText(BaseModel):
         default=[], description="Other files holding this same text, in datasets you can see"
     )
 
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "extracted_text_id": "9cd34b3513a3e2e39f2dd6c6596d97804412d5f25acb1182edccc24b990deb80",
+                "text": "DELIVERY NOTE\n\nReceived at Larkfield depot by Greg Wexley, 14 May 2026",
+                "chunk_count": 1,
+                "image_pages": [1],
+                "ocr_pages": [1],
+                "ocr_model": "datalab-to/indra-ocr",
+                "is_content_corrected": True,
+                "content_corrected_by": "d06f8b23-5e71-4c9a-a7f8-34b1e9c20d56",
+                "corrected_ranges": [[46, 57]],
+                "date_mentions_checked": "2026-05-16T14:05:00Z",
+                "mentions_reviewed_by": "d06f8b23-5e71-4c9a-a7f8-34b1e9c20d56",
+                "layout": [
+                    {
+                        "page": 1,
+                        "label": "Section-Header",
+                        "text": "DELIVERY NOTE",
+                        "box": {"xmin": 0.12, "ymin": 0.08, "xmax": 0.47, "ymax": 0.12},
+                        "lines": [
+                            {"text": "DELIVERY NOTE", "box": {"xmin": 0.12, "ymin": 0.08, "xmax": 0.47, "ymax": 0.12}}
+                        ],
+                        "start_offset": 0,
+                        "end_offset": 13,
+                        "is_corrected": False,
+                    }
+                ],
+                "copy_file_ids": ["b4c7d9e2-3a68-4f01-95be-1d8a0f7c2e64"],
+            },
+        },
+    }
+
 
 @router.get(
     "/{id}/text", summary="Get a file's extracted text", response_model=FileText, dependencies=[AccessibleFileDep]
@@ -695,6 +736,21 @@ class FileTables(BaseModel):
     """A file's structured tables, if extraction found any (e.g. csv/tsv/xlsx/json)."""
 
     sheets: list[FileTableSheet]
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "sheets": [
+                    {
+                        "columns": ["Shipment", "Driver", "Weight (kg)"],
+                        "rows": [["CF-1042", "Greg Wexley", "1250"], ["CF-1043", "Dana Wexley", "980"]],
+                        "total_rows": 2,
+                        "truncated": False,
+                    }
+                ]
+            },
+        },
+    }
 
 
 @router.get(

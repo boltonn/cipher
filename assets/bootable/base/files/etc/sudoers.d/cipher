@@ -1,0 +1,2 @@
+# The drive's passphrase is the only password.
+cipher ALL=(ALL) NOPASSWD: ALL

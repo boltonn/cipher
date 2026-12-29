@@ -4,12 +4,11 @@ import { Button } from "@/components/ui/button";
 import type { DatasetStatsResponse } from "@/features/datasets/types";
 import type { RunPlan } from "@/features/runs/types";
 import { AnalyticsCount, STATUS_LABEL, TimeLeft } from "@/features/start/components/dataset-status";
-import { FileCounts } from "@/features/start/components/file-counts";
 import { RunControl } from "@/features/start/components/run-control";
 import { RunningNow } from "@/features/start/components/running-now";
 import { CARD } from "@/features/start/components/start-page";
-import { datasetState, errorLine, stepLabel, timeSpent, timeText } from "@/features/start/utils";
-import { cn } from "@/lib/utils";
+import { datasetState, errorLine, fileCount, stepLabel, timeSpent, timeText } from "@/features/start/utils";
+import { cn, formatBytes } from "@/lib/utils";
 import { ArrowRight, RotateCw } from "lucide-react";
 import Link from "next/link";
 
@@ -35,7 +34,10 @@ export function DatasetHead({
         <RunControl datasetId={datasetId} plans={plans} size="lg" />
         <div className="min-w-64 flex-1">
           <h1 className="truncate text-xl font-bold text-foreground">{name}</h1>
-          <FileCounts stats={stats} />
+          <p className="mt-1 text-sm text-muted-foreground tabular-nums">
+            {fileCount(stats.totalFiles)}
+            {!!stats.totalSizeBytes && ` · ${formatBytes(stats.totalSizeBytes)}`}
+          </p>
         </div>
         {isLive && (
           <p className="text-right">

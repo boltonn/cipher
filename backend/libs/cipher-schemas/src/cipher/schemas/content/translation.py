@@ -110,6 +110,38 @@ class FileTranslation(BaseModel):
     text_translated: str = Field(description="The extracted text with every translated segment replaced")
     segments: list[TranslatedSegment]
 
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "file_id": "f60c3e8d-72a9-4b15-8d4f-a91b05e7c263",
+                "target_language": "en",
+                "text_translated": "Note: the delivery is delayed until Friday.",
+                "segments": [
+                    {
+                        "start_offset": 0,
+                        "end_offset": 45,
+                        "text": "Nota: la entrega se retrasa hasta el viernes.",
+                        "language": "es",
+                        "needs_translation": True,
+                        "translation": {
+                            "id": "77be0f3adae4329f0343ca4b180fdb6074590aabefaeb11aa3b53f584dcb9377",
+                            "source_language": "es",
+                            "target_language": "en",
+                            "text_translated": "Note: the delivery is delayed until Friday.",
+                            "text_machine": None,
+                            "model": "google/gemma-4-E4B-it",
+                            "issues": [],
+                            "is_corrected": False,
+                            "corrected_by": None,
+                            "date_created": "2026-05-15T08:30:00Z",
+                            "date_corrected": None,
+                        },
+                    }
+                ],
+            },
+        },
+    }
+
     @computed_field
     @property
     def missing_count(self) -> int:

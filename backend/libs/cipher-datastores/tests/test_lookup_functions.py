@@ -56,7 +56,8 @@ async def test_a_member_finds_only_their_datasets_entities(session):
         ids[dataset_id] = entity.id
     await session.flush()
 
-    assert {r.id for r in await repository.search_by_name(dataset_id=None, query="zyxwexley")} == set(ids.values())
+    everyone = {r.id for r in await repository.search_by_name(dataset_id=None, query="zyxwexley", limit=50)}
+    assert set(ids.values()) <= everyone  # real names may look alike
     await _as_member(session, mine)
     for query in ("zyxwexley", "zyxwexly freight", "zy"):  # contains, misspelt, too short for the function
         found = {r.id for r in await repository.search_by_name(dataset_id=None, query=query, limit=50)}

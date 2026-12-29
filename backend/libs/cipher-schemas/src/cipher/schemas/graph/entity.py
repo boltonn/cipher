@@ -144,7 +144,32 @@ class Entity(EntityBase):
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "dataset_ids": ["6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12"],
+                "entity_type": "person",
+                "display_name": "Greg Wexley",
+                "display_name_normalized": "greg wexley",
+                "aliases": ["Gregory Wexley", "G. Wexley"],
+                "tags": ["driver"],
+                "notes": "Runs deliveries to the Larkfield depot",
+                "source": "extraction",
+                "is_verified": True,
+                "is_provisional": False,
+                "person_id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "location_id": None,
+                "event_id": None,
+                "selector_type": None,
+                "selector_subtype": None,
+                "region_hint": None,
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-16T14:05:00Z",
+            },
+        },
+    }
 
 
 def entity_label(display_name: str | None) -> str:

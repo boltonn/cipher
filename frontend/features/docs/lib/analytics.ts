@@ -33,7 +33,7 @@ export const ANALYTICS: Service[] = [
     name: "filetyper",
     role: "AI/ML",
     description:
-      "Types every file by combining filetype heuristics with Google's Magika where heuristics lack specificity -- the first stop for every ingested file.",
+      "Works out what each file really is: by the bytes it starts with, then by its name, and with Google's Magika model when neither is enough. Every file goes through it first.",
     tech: "Magika (AI-based file identification)",
     commands: ["load-files"],
   },
@@ -41,7 +41,7 @@ export const ANALYTICS: Service[] = [
     name: "pyxberg",
     role: "AI/ML",
     description:
-      "Rust-based document text extraction. Records which PDF pages are image-based so the OCR step reads just those; inline EasyOCR / Tesseract is only an offline fallback (--ocr-backend) when no GPU is available.",
+      "Takes the text out of documents and notes which PDF pages are only a picture, so that OCR reads just those. It has two simpler OCR engines of its own (--ocr-backend) for computers without a GPU.",
     tech: "Kreuzberg (+ optional EasyOCR / Tesseract)",
     commands: ["extract-text"],
   },
@@ -49,7 +49,7 @@ export const ANALYTICS: Service[] = [
     name: "pyparse",
     role: "Parser",
     description:
-      "Structured parsing for email, contacts and calendars, and the images inside PDF, Office and OpenDocument files (old .doc/.ppt/.xls included; EMF/WMF become PNG).",
+      "Reads emails, contact cards and calendars, and takes the images out of PDF, Office and OpenDocument files, old .doc, .ppt and .xls included. Drawings (EMF, WMF) become PNG images.",
     tech: ".eml · .msg · .vcf · .ics · PDF / Office images",
     commands: ["extract-text", "extract-images", "extract-contact-entities", "extract-events"],
   },
@@ -57,7 +57,7 @@ export const ANALYTICS: Service[] = [
     name: "pyocr",
     role: "AI/ML",
     description:
-      "Reads image-based PDF pages and text-bearing images into the file's extracted text, page by page, tables included. It keeps where each text block sits, so the viewer can draw it over the page and OCR text can be corrected in place.",
+      "Reads scanned PDF pages and images that show text, page by page, tables included. It keeps where each piece of text sits, so the viewer can show it over the page and you can correct it there.",
     tech: "Indra OCR (ONNX, in-process)",
     commands: ["ocr"],
     engines: [
@@ -83,7 +83,7 @@ export const ANALYTICS: Service[] = [
     name: "detect-language",
     role: "AI/ML",
     description:
-      "The language of every text chunk, on CPU: what the search language filter uses and what translate sends. Junk text (codes, tables of numbers) is rarely mistaken for a foreign language.",
+      "Tells the language of every passage of text, on the processor. Codes and tables of numbers are rarely taken for a foreign language.",
     tech: "fastText lid.176 (lingua with --detector lingua)",
     commands: ["detect-language"],
   },
@@ -91,7 +91,7 @@ export const ANALYTICS: Service[] = [
     name: "translate",
     role: "AI/ML",
     description:
-      "Non-English text into English: ahead of time for a whole dataset, or on request from a search hit or an open file. Cached by passage, so repeats cost nothing. Documents, emails, PDFs and office files get an English view (right-to-left scans go through OCR first); translations can be reviewed and corrected.",
+      "Translates text into English, for a whole dataset in advance or for one search result or file when you ask. A passage is translated only once, however often it appears. Documents, emails, PDFs and Office files get an English version, and you can review and correct every translation.",
     tech: "Gemma 4 E4B on pyvllm · pyprompt translate pack",
     commands: ["translate"],
   },
@@ -99,7 +99,7 @@ export const ANALYTICS: Service[] = [
     name: "clir",
     role: "AI/ML",
     description:
-      "Multilingual text embedding for document and email chunks -- the semantic half of hybrid search, across languages.",
+      "Turns each passage of text into numbers that stand for its meaning, in many languages, so that search can find passages by what they say.",
     tech: "Jina multilingual embeddings",
     commands: ["embed-text"],
   },
@@ -107,7 +107,7 @@ export const ANALYTICS: Service[] = [
     name: "setfitcv",
     role: "AI/ML",
     description:
-      "CLIP image embedding -- powers image-to-image and text-to-image search, reads EXIF GPS into locations, and filters which images are worth OCR. Tag heads: train one small classifier per analyst tag on the stored embeddings, then score every image with it.",
+      "Turns each image into numbers that stand for what it shows, so that images can be found by a description or by another image. It also reads the locations saved in photos, picks out images worth reading, and can learn your own tags from images you have tagged.",
     tech: "CLIP (image/text joint embedding)",
     commands: ["embed-images", "extract-locations", "train-image-heads", "score-image-heads"],
   },
@@ -115,7 +115,7 @@ export const ANALYTICS: Service[] = [
     name: "face",
     role: "AI/ML",
     description:
-      "Face detection and embedding across every image, then matching to known persons and clustering the rest into new ones. Faces marked “not a face” auto-reject their look-alikes; people sharing a photo get appears_in_photo_with edges.",
+      "Finds every face, then compares it with known people and groups the rest. When you mark something as not a face, look-alikes are rejected too. People in the same photo are linked.",
     tech: "InsightFace",
     commands: ["detect-faces", "match-faces", "cluster-faces", "reject-similar-faces", "link-face-cooccurrence"],
   },
@@ -123,7 +123,7 @@ export const ANALYTICS: Service[] = [
     name: "pyalpr",
     role: "AI/ML",
     description:
-      "License plates on vehicles in photos. A vehicle detector gates out signs and screenshots first; confident reads become license_plate selectors, the rest stay as suggestions.",
+      "Looks for vehicles first, so that signs and screenshots aren't mistaken for plates, then reads their license plates. Plates it is sure of are saved, and the rest are suggestions.",
     tech: "YOLO vehicle + plate detection · plate OCR",
     commands: ["detect-plates"],
   },
@@ -131,7 +131,7 @@ export const ANALYTICS: Service[] = [
     name: "find-emblems",
     role: "AI/ML",
     description:
-      "Logos, crests, seals, patches and flags among the images (mostly ones saved from inside documents): CLIP scores pick the emblems, OCR reads their wordmarks, and owners -- organizations or clubs -- are proposed by the name read or by looking like emblems already assigned. Proposals wait for review; emblems never add graph relationships.",
+      "Picks out images that look like a logo, crest, seal, patch or flag, reads the name in them, and suggests which organization or club they belong to. Suggestions wait for review, and emblems never add links to the graph.",
     tech: "CLIP score · perceptual hash · Indra OCR",
     commands: ["find-emblems", "match-emblems"],
   },
@@ -139,7 +139,7 @@ export const ANALYTICS: Service[] = [
     name: "pyiddoc",
     role: "AI/ML",
     description:
-      "Passports, ID cards, residence permits, visas and driving licences in images and PDFs. Candidates are found by MRZ, document words or CLIP score; the machine-readable zone is parsed and its check digits verified, and the local LLM reads the printed fields -- checked MRZ values win. Each document becomes a structured record that resolve-entities matches to a person.",
+      "Reads passports, identity cards, residence permits, visas and driving licences. The code lines at the bottom of a passport hold check digits, which show whether they were read correctly; those values win over what the language model reads from the printed fields. Each document is then matched to a person.",
     tech: "MRZ parser + check digits (no model) · Indra OCR · Gemma 4",
     commands: ["read-identity-documents"],
   },
@@ -147,7 +147,7 @@ export const ANALYTICS: Service[] = [
     name: "pyarchive",
     role: "Parser",
     description:
-      "Safe, streaming archive extraction: zip and tar in-process, everything else by 7-Zip in a sandbox. Nested archives unpack pass by pass; duplicates, zip bombs and self-containing archives are skipped; encrypted members are tried with each password in the passwords file.",
+      "Unpacks archives safely, including archives inside archives. Zip and tar are read directly, and everything else by 7-Zip without access to the rest of the computer. Copies, and archives made to fill the disk, are skipped. Encrypted ones are tried with each password in the passwords file.",
     tech: "Python stdlib · sandboxed 7-Zip",
     commands: ["extract-archives"],
   },
@@ -155,7 +155,7 @@ export const ANALYTICS: Service[] = [
     name: "pytabular",
     role: "Parser",
     description:
-      "Profiles messy spreadsheets and delimited files without loading them whole, types each column onto the ontology (names, dates of birth, addresses, phones, amounts, …) and proposes entities per row and the relationships between them. Analysts verify the mapping on the Tables page before anything is written.",
+      "Looks through spreadsheets, however messy, and works out what each column holds, such as names, dates of birth, addresses or phone numbers, and how the values in a row belong together. Nothing is saved until someone confirms the columns on the Tables page.",
     tech: "Column profiling + typing, no LLM",
     commands: ["map-tables", "emit-tables"],
   },
@@ -163,7 +163,7 @@ export const ANALYTICS: Service[] = [
     name: "pyselectors",
     role: "Parser",
     description:
-      "Deterministic extraction of strong identifiers -- phone, email, IBAN, passport, IMEI, crypto address, … -- normalized, validated, and context-scored. About 1 ms per document.",
+      "Finds phone numbers, email addresses, bank accounts, passport numbers and other identifiers by their pattern, checks that they are valid, and uses the words around them to be sure. No AI is involved. It takes about 1 ms per document.",
     tech: "Pattern packs, no ML",
     commands: ["extract-selectors"],
   },
@@ -171,7 +171,7 @@ export const ANALYTICS: Service[] = [
     name: "pygliner",
     role: "AI/ML",
     description:
-      "Zero-shot, multilingual entity and relation extraction; labels come from the ontology at inference time.",
+      "Finds names and how they are connected, in many languages, using the entity and relationship types on the Ontology page.",
     tech: "GLiNER2.5",
     commands: ["extract-entities --extractor gliner"],
   },
@@ -179,7 +179,7 @@ export const ANALYTICS: Service[] = [
     name: "nerd",
     role: "AI/ML",
     description:
-      "Supervised multilingual named-entity recognition -- fast batched GPU inference for person, organization, and location names.",
+      "Finds the names of people, organizations and places in many languages. It was trained for just that, so it is fast.",
     tech: "Fine-tuned XLM-RoBERTa token classification",
     commands: ["extract-entities --extractor nerd"],
   },
@@ -187,7 +187,7 @@ export const ANALYTICS: Service[] = [
     name: "pyprompt",
     role: "AI/ML",
     description:
-      "LLM prompt runner for structured extraction -- entities and events (plus memberships: clubs, gyms, accounts the recipient belongs to) from email bodies in one call per email. Slowest, most flexible. Also reads email signatures (extract-signatures), and on request writes a 2-4 sentence summary of a file (documents, emails, images as the model sees them, tables, code), searchable like any text and shared by identical files.",
+      "Asks the language model to read a file and answer in a fixed form: names, events and memberships in emails, email signatures, and short summaries. It is the slowest way to read files and the most flexible.",
     tech: "OpenAI-compatible LLM + prompt packs",
     commands: ["extract-llm", "extract-entities --extractor llm", "extract-events --llm", "summarize"],
   },
@@ -195,7 +195,7 @@ export const ANALYTICS: Service[] = [
     name: "extract-signatures",
     role: "AI/ML",
     description:
-      "Who each sender works for, in which unit, and how to reach them. Rules pick the few sign-offs worth reading (about 5% of a mailbox); the local LLM then copies out company → unit, title, phone, email, website and address, and every value is checked against the text. Review on the Entities page's Email signatures tab.",
+      "Picks out the few emails whose ending is worth reading, about 5% of a mailbox. The language model then copies out the company, title, phone, email, website and address, and each is checked against the text. You review them on the Entities page.",
     tech: "Gate + pyprompt signature pack (local LLM)",
     commands: ["extract-signatures", "resolve-entities"],
   },

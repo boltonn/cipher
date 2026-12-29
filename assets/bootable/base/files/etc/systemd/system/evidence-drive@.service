@@ -1,0 +1,12 @@
+[Unit]
+Description=Evidence drive %i, read-only
+BindsTo=dev-%i.device
+After=dev-%i.device
+RequiresMountsFor=/drives /data
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/evidence-drive open %i
+# Also runs when opening fails or the drive is unplugged
+ExecStopPost=/usr/local/sbin/evidence-drive close %i

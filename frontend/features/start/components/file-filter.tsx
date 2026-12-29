@@ -3,7 +3,7 @@ import type { FiletypeSelection } from "@/features/datasets/request-types";
 import type { FiletypeBreakdownItem } from "@/features/datasets/types";
 import { filetypeTree } from "@/features/files/lib/filetype-tree";
 
-/** The only files any analytic may read: whole kinds or single types. Unset, each reads all it can. */
+/** The only files any analytic may read: whole kinds or single types. Everything is ticked until the user unticks some. */
 export function FileFilter({
   files,
   filetypes,
@@ -19,24 +19,21 @@ export function FileFilter({
       filetypeGroup ? [{ filetype, filetypeGroup, fileCount: count }] : []
     )
   );
-  const selection: FilterTreeSelection = { groups: files?.filetypeGroups ?? [], items: files?.filetypes ?? [] };
+  const everything: FilterTreeSelection = { groups: nodes.map((node) => node.value), items: [] };
+  const selection = files ? { groups: files.filetypeGroups, items: files.filetypes } : everything;
   const choose = ({ groups, items }: FilterTreeSelection) => {
     const isAll = nodes.every((node) => groups.includes(node.value));
-    onChange(
-      isAll || (!groups.length && !items.length)
-        ? null
-        : { filetypeGroups: groups, filetypes: items, excludeFiletypes: [] }
-    );
+    onChange(isAll ? null : { filetypeGroups: groups, filetypes: items, excludeFiletypes: [] });
   };
   return (
     <FilterPill
       menu
       label="File types"
-      summary={treeSummary(nodes, selection) ?? "All"}
+      summary={files ? (treeSummary(nodes, selection) ?? "None") : "All"}
       active={files !== null}
       onClear={() => onChange(null)}
     >
-      <FilterTree nodes={nodes} selection={selection} onChange={choose} heading="Run on these files only" />
+      <FilterTree nodes={nodes} selection={selection} onChange={choose} heading="Only ticked files are read" />
     </FilterPill>
   );
 }

@@ -1,0 +1,9 @@
+# Every disk except the one Cipher runs from becomes read-only before the desktop or anything else hears of it, the
+# laptop's own disks included. External ones with a filesystem are then opened under /drives.
+ACTION!="add|change", GOTO="evidence_end"
+SUBSYSTEM!="block", GOTO="evidence_end"
+KERNEL!="sd*|nvme*|mmcblk*", GOTO="evidence_end"
+PROGRAM!="/usr/local/sbin/evidence-drive protect %k", GOTO="evidence_end"
+ENV{UDISKS_IGNORE}="1"
+RESULT=="external", ENV{ID_FS_TYPE}=="?*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="evidence-drive@%k.service"
+LABEL="evidence_end"

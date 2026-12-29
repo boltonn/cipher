@@ -16,6 +16,8 @@ export interface JsonSchema {
   enum?: (string | number)[];
   const?: string | number;
   default?: unknown;
+  example?: unknown;
+  examples?: unknown[];
 }
 
 export interface OpenApiDocument {
@@ -34,6 +36,8 @@ export interface SchemaField {
   required: boolean;
   description?: string;
   defaultValue?: string;
+  /** The field's value in the schema's example record, as text. */
+  example?: string;
   enumValues?: string[];
   /** Fields of the object (or of each array item). */
   fields?: SchemaField[];
@@ -54,16 +58,22 @@ interface Resolved {
   refDescription?: string;
 }
 
-function resolve(node: JsonSchema, schemas: Record<string, JsonSchema>, seen: ReadonlySet<string>): Resolved {
+/** `example` is the node's value in the enclosing example record; nested models show their part of it. */
+function resolve(
+  node: JsonSchema,
+  schemas: Record<string, JsonSchema>,
+  seen: ReadonlySet<string>,
+  example?: unknown
+): Resolved {
   const variants = node.anyOf ?? node.oneOf;
   if (variants) {
     const nonNull = variants.filter((v) => v.type !== "null");
     const nullable = nonNull.length < variants.length;
-    if (nonNull.length === 1) return { ...resolve(nonNull[0], schemas, seen), nullable };
+    if (nonNull.length === 1) return { ...resolve(nonNull[0], schemas, seen, example), nullable };
     const parts = nonNull.map((v) => resolve(v, schemas, seen));
     return { kind: "any", label: parts.map((p) => p.label).join(" | "), nullable };
   }
-  if (node.allOf?.length === 1) return resolve(node.allOf[0], schemas, seen);
+  if (node.allOf?.length === 1) return resolve(node.allOf[0], schemas, seen, example);
 
   if (node.$ref) {
     const name = refName(node.$ref);
@@ -79,7 +89,7 @@ function resolve(node: JsonSchema, schemas: Record<string, JsonSchema>, seen: Re
         kind: "object",
         label: displayName(name),
         nullable: false,
-        fields: schemaFields(name, schemas, new Set([...seen, name])),
+        fields: schemaFields(name, schemas, new Set([...seen, name]), example),
         refDescription,
       };
     }
@@ -93,7 +103,7 @@ function resolve(node: JsonSchema, schemas: Record<string, JsonSchema>, seen: Re
   switch (node.type) {
     case "array": {
       const item = node.items
-        ? resolve(node.items, schemas, seen)
+        ? resolve(node.items, schemas, seen, Array.isArray(example) ? example[0] : undefined)
         : { kind: "any" as const, label: "any", nullable: false };
       return {
         kind: "array",
@@ -106,7 +116,12 @@ function resolve(node: JsonSchema, schemas: Record<string, JsonSchema>, seen: Re
     }
     case "object": {
       if (node.properties) {
-        return { kind: "object", label: "object", nullable: false, fields: propertiesToFields(node, schemas, seen) };
+        return {
+          kind: "object",
+          label: "object",
+          nullable: false,
+          fields: propertiesToFields(node, schemas, seen, example),
+        };
       }
       const value =
         typeof node.additionalProperties === "object" ? resolve(node.additionalProperties, schemas, seen).label : "any";
@@ -127,27 +142,41 @@ function resolve(node: JsonSchema, schemas: Record<string, JsonSchema>, seen: Re
   }
 }
 
-function formatDefault(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (Array.isArray(value) && value.length === 0) return undefined;
-  if (typeof value === "object" && Object.keys(value as object).length === 0) return undefined;
-  return JSON.stringify(value);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Null, `[]` and `{}` say nothing worth a cell. */
+function isBlank(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return isRecord(value) && Object.keys(value).length === 0;
+}
+
+const formatDefault = (value: unknown) => (isBlank(value) ? undefined : JSON.stringify(value));
+
+function formatExample(value: unknown): string | undefined {
+  if (isBlank(value)) return undefined;
+  return typeof value === "string" ? value : JSON.stringify(value);
 }
 
 function propertiesToFields(
   node: JsonSchema,
   schemas: Record<string, JsonSchema>,
-  seen: ReadonlySet<string>
+  seen: ReadonlySet<string>,
+  example: unknown = node.example
 ): SchemaField[] {
   const required = new Set(node.required ?? []);
+  const record = isRecord(example) ? example : {};
   return Object.entries(node.properties ?? {}).map(([key, property]) => {
-    const { refDescription, ...resolved } = resolve(property, schemas, seen);
+    const value = property.examples?.[0] ?? property.example ?? record[key];
+    const { refDescription, ...resolved } = resolve(property, schemas, seen, value ?? undefined);
     return {
       key,
       ...resolved,
       required: required.has(key),
       description: property.description ?? refDescription,
       defaultValue: formatDefault(property.default),
+      example: formatExample(value),
     };
   });
 }
@@ -156,10 +185,11 @@ function propertiesToFields(
 export function schemaFields(
   name: string,
   schemas: Record<string, JsonSchema>,
-  seen: ReadonlySet<string> = new Set([name])
+  seen: ReadonlySet<string> = new Set([name]),
+  example?: unknown
 ): SchemaField[] {
   const schema = schemas[name];
-  return schema ? propertiesToFields(schema, schemas, seen) : [];
+  return schema ? propertiesToFields(schema, schemas, seen, example) : [];
 }
 
 /** Values a model produced rather than read from the data -- marked in the annotation colour. */

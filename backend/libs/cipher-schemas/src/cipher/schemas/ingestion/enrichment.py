@@ -327,7 +327,9 @@ READABLE_FILES: dict[EnrichmentType, FiletypeSelection] = {
     EnrichmentType.PLATE_DETECTION: _IMAGES,
     EnrichmentType.EMBLEM_DETECTION: _IMAGES,
     EnrichmentType.EMBLEM_MATCHING: _IMAGES,
-    EnrichmentType.TABLE_EXTRACTION: FiletypeSelection(filetype_groups=["table"], filetypes=["json", "jsonl"]),
+    EnrichmentType.TABLE_EXTRACTION: FiletypeSelection(
+        filetypes=["csv", "tsv", "xls", "xlsb", "xlsx", "ods", "parquet", "json", "jsonl"]
+    ),
     EnrichmentType.CONTACT_EXTRACTION: FiletypeSelection(filetype_groups=["contact"]),
     EnrichmentType.SIGNATURE_EXTRACTION: _EMAILS,
     EnrichmentType.RELATIONSHIP_EXTRACTION: _EMAILS,

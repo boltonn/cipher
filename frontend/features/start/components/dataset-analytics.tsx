@@ -56,13 +56,6 @@ export function DatasetAnalytics({ datasetId: id }: { datasetId: string }) {
       <ChooseAnalytics
         dataset={dataset}
         stats={stats}
-        completed={
-          new Set(
-            plans.flatMap((plan) =>
-              plan.steps.filter((step) => step.status === "completed").map((step) => step.stepType)
-            )
-          )
-        }
         lastFiles={analyzed?.filetypeSelection ?? null}
         choices={choices}
         onChoices={setChoices}

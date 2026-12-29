@@ -558,13 +558,9 @@ async def estimate_steps(
             for step in request.steps
             if step.step_type in EnrichmentType
         },
-        assumed_shares={
-            EnrichmentType(step.step_type): step.assumed_share
-            for step in request.steps
-            if step.assumed_share is not None
-        },
+        assumptions=request.assumptions,
         filetype_selection=request.filetype_selection,
-        is_ocr_planned=request.is_ocr_planned,
+        left_out=request.left_out,
     )
 
 

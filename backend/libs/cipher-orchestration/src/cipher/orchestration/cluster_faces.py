@@ -95,6 +95,7 @@ async def cluster_faces_workflow(
     face_repo = PostgresFaceRepository(session=session)
     person_repo = PostgresPersonRepository(session=session)
 
+    faces = min(await face_repo.count_unassigned(dataset_id=dataset_id), max_faces)
     edges = await face_repo.knn_face_edges(dataset_id=dataset_id, k=k, min_similarity=similarity, max_faces=max_faces)
     clusters = _clusters_from_edges(edges)
     logger.info(f"{len(edges)} similarity edges -> {len(clusters)} candidate clusters")
@@ -149,6 +150,7 @@ async def cluster_faces_workflow(
         await session.commit()
 
     counts = {
+        "faces": faces,
         "edges": len(edges),
         "candidate_clusters": len(clusters),
         "persons_created": created,

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Cipher
+Exec=google-chrome-stable --start-fullscreen --no-first-run --no-default-browser-check --password-store=basic --app=file:///opt/cipher/assets/bootable/starting.html
+Icon=/opt/cipher/frontend/public/cipher-logo-256.png

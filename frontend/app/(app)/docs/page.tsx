@@ -45,7 +45,7 @@ const PIPELINE = [
     services: ["face", "pyalpr", "pyiddoc"],
     ml: true,
     description:
-      "Faces are detected, embedded, matched to known persons and clustered into new ones. License plates on vehicles become license_plate selectors. Passports, ID cards, permits, visas and licences are read (MRZ checks win over what the model reads) into identity documents whose holder, number and portrait resolve to a person.",
+      "Faces are detected, embedded, matched to known persons and clustered into new ones. License plates on vehicles become license_plate selectors. Passports, identity cards, permits, visas and licences are read (MRZ checks win over what the model reads) into identity documents whose holder, number and portrait resolve to a person.",
   },
   {
     title: "Find mentions",

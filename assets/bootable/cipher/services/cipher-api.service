@@ -1,0 +1,15 @@
+[Unit]
+Description=Cipher: the API
+Requires=cipher-database.service
+After=cipher-database.service
+
+[Service]
+User=cipher
+WorkingDirectory=/opt/cipher/backend
+Environment=PATH=/opt/cipher/backend/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/cipher/backend/.venv/bin/cipher-serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

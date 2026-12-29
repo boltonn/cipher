@@ -122,20 +122,24 @@ class Image(ImageBase):
         "from_attributes": True,
         "json_schema_extra": {
             "example": {
-                "id": "e3b0c44298fc1c149afbfc8996fb92427ae41e4649b934ca495991b7852b855",
-                "file_id": "abc123",
-                "width": 1080,
-                "height": 2400,
+                "id": "d573336e6446931b4157df54994708bb3700549f659563dcf2418155e90e8edc",
+                "file_id": "5d20c8f7-6b14-4a39-8e7c-2f0a1b9d6e83",
+                "width": 4032,
+                "height": 3024,
                 "camera_make": "Apple",
                 "camera_model": "iPhone 14 Pro",
                 "focal_length": 6.9,
                 "aperture": 1.8,
                 "iso": 125,
-                "date_taken": "2024-07-17T11:38:55Z",
-                "gps_altitude": 12.3,
-                "tags": ["portrait", "outdoor"],
+                "date_taken": "2026-05-14T09:06:12Z",
+                "gps_latitude": 41.5021,
+                "gps_longitude": -81.6954,
+                "gps_altitude": 183.4,
+                "tags": ["outdoor", "vehicle"],
+                "negative_tags": ["screenshot"],
+                "tag_scores": {"outdoor": 0.97, "vehicle": 0.88},
                 "embedding_model": "clip-vit-base-patch16",
-            }
+            },
         },
     }
 
@@ -161,7 +165,7 @@ class ImagePublic(ImageBase):
         default=None, description="A file with this content -- set only for single-occurrence responses"
     )
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "json_schema_extra": Image.model_config["json_schema_extra"]}
 
 
 class BaseImageSearchParameters(PageParams):

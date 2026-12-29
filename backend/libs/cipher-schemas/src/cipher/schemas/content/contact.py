@@ -52,16 +52,18 @@ class Contact(ContactBase):
         "from_attributes": True,
         "json_schema_extra": {
             "example": {
-                "id": "123e4567-e89b-12d3-a456-426614174000",
-                "first_name": "John",
-                "last_name": "Doe",
-                "full_name": "John Doe",
-                "emails": ["john.doe@example.com"],
-                "phone_numbers": [{"number": "+1234567890", "type": "mobile"}],
-                "organization": "Acme Corp",
-                "address": "123 Main St",
-                "date_of_birth": "1990-01-01T00:00:00Z",
-                "date_created": "2024-01-01T12:00:00Z",
+                "id": "5c07e9d2-4f1b-4a86-b3e8-60d9f2a7c715",
+                "file_id": "5d20c8f7-6b14-4a39-8e7c-2f0a1b9d6e83",
+                "first_name": "Greg",
+                "last_name": "Wexley",
+                "full_name": "Greg Wexley",
+                "emails": ["gwexley04@corvane.example"],
+                "phone_numbers": [{"value": "2165550142", "type": "rawPhoneNumber", "label": "mobile"}],
+                "organization": "Corvane Freight",
+                "address": None,
+                "date_of_birth": None,
+                "note": "Call before 9",
+                "date_created": "2026-05-14T09:06:12Z",
             }
         },
     }

@@ -1,0 +1,13 @@
+[Unit]
+Description=Cipher: create or update the database
+Requires=postgresql@18-main.service
+After=postgresql@18-main.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/cipher/assets/bootable/cipher/setup-database.sh
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

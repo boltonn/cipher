@@ -1,5 +1,6 @@
 "use client";
 
+import { HAS_OFFLINE_MAP } from "@/features/locations/lib/offline-map";
 import { PageHeader } from "@/components/page-header";
 import { PageError, PageLoading } from "@/components/page-loading";
 import { Badge } from "@/components/ui/badge";
@@ -289,14 +290,18 @@ function DetailPanel({ entityType, detail }: { entityType: string; detail?: Enti
           <DetailRow
             label="Coordinates"
             value={
-              <a
-                href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=12/${lat}/${lon}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary hover:underline"
-              >
-                {Number(lat).toFixed(4)}, {Number(lon).toFixed(4)}
-              </a>
+              HAS_OFFLINE_MAP ? (
+                `${Number(lat).toFixed(4)}, ${Number(lon).toFixed(4)}`
+              ) : (
+                <a
+                  href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=12/${lat}/${lon}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary hover:underline"
+                >
+                  {Number(lat).toFixed(4)}, {Number(lon).toFixed(4)}
+                </a>
+              )
             }
           />
         )}

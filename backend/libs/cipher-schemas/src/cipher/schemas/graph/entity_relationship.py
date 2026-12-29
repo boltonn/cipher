@@ -79,7 +79,28 @@ class EntityRelationship(EntityRelationshipBase):
     reviewed_by: str | None = Field(default=None, description="The analyst who added, edited or accepted it")
     date_reviewed: datetime | None = Field(default=None, description="When an analyst last reviewed it")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "18e0b7c5-d43f-4a92-b6e8-c51f9a2d7034",
+                "dataset_ids": ["6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12"],
+                "src_entity_id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "dst_entity_id": "7e52f0ab-1c96-4835-b3d4-9f08c6a1e27d",
+                "relationship_type": "employed_by",
+                "directed": True,
+                "weight": 3.0,
+                "source": "extraction",
+                "attributes": {"role": "Driver"},
+                "date_observed_start": "2026-03-02T09:00:00Z",
+                "date_observed_end": "2026-05-14T07:45:00Z",
+                "reviewed_by": "d06f8b23-5e71-4c9a-a7f8-34b1e9c20d56",
+                "date_reviewed": "2026-05-16T14:05:00Z",
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-16T14:05:00Z",
+            },
+        },
+    }
 
 
 class RelationshipCandidateBase(BaseModel):

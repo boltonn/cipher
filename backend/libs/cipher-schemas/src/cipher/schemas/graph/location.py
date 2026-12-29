@@ -137,7 +137,46 @@ class Location(LocationBase):
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "82d5b0f6-3e9c-4c71-a8b4-6f17e2c09da5",
+                "dataset_ids": ["6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12"],
+                "file_id": "5d20c8f7-6b14-4a39-8e7c-2f0a1b9d6e83",
+                "latitude": 41.5021,
+                "longitude": -81.6954,
+                "altitude": 183.4,
+                "geo_json": None,
+                "geohash": None,
+                "precision_m": None,
+                "bearing": 212,
+                "pitch": None,
+                "velocity": 0.0,
+                "velocity_accuracy": None,
+                "horizontal_accuracy": 4.7,
+                "vertical_accuracy": None,
+                "name": None,
+                "category": None,
+                "address": None,
+                "city": None,
+                "admin_area": None,
+                "country": None,
+                "tags": ["depot"],
+                "attributes": {},
+                "source": "exif",
+                "source_id": None,
+                "date_recorded": "2026-05-14T09:06:12Z",
+                "duration_seconds": None,
+                "parent_id": None,
+                "sequence": None,
+                "selector_type": None,
+                "selector_value": None,
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-16T14:05:00Z",
+            },
+        },
+    }
 
 
 class Country(BaseModel):

@@ -114,6 +114,29 @@ async def test_a_step_another_computer_completed_is_not_queued_again(session, da
     assert (await _statuses(session, plan_id))["ocr"] == ["stopped", "completed"]
 
 
+async def test_what_ran_without_a_failed_step_runs_again_after_it(session, dataset_id, user_id):
+    plan_id = await _add_plan(
+        session,
+        {"selector_extraction": "completed", "plate_detection": "failed", "entity_resolution": "completed"},
+        dataset_id=dataset_id,
+    )
+    await session.execute(
+        text(
+            """UPDATE enrichment_run SET depends_on = '{selector_extraction,plate_detection}'
+               WHERE plan_id = :plan_id AND enrichment_type = 'entity_resolution'"""
+        ),
+        {"plan_id": plan_id},
+    )
+    runs = PostgresEnrichmentRunRepository(session=session)
+
+    assert await runs.requeue(plan_id=plan_id, queued_by=user_id, approved_on={}) == 2
+    assert await _statuses(session, plan_id) == {
+        "selector_extraction": ["completed"],
+        "plate_detection": ["queued"],
+        "entity_resolution": ["queued"],
+    }
+
+
 async def test_files_it_was_reading_when_paused_are_read_after_all(session, dataset_id):
     """Resumed, a step keeps its run id and is alive again: its claims from before must not look like its own."""
     plan_id = await _add_plan(session, {"ocr": "running", "text_embedding": "running"}, dataset_id=dataset_id)

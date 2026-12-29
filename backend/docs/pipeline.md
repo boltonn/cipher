@@ -117,19 +117,24 @@ estimate = startup + remaining_units × median(seconds per unit)   (low/high fro
 - **OCR** is timed by the page: the scanned pages text extraction recorded (`image_pages`), plus one per image. Before
   text extraction has read a PDF, any of its pages may be a scan: the high end counts them all (staging counted them),
   the low end none.
-- **Ranges:** where it isn't known yet how much needs work (images that may hold text, text OCR will add), the low end
+- **Ranges:** where it isn't known yet how much needs work (pages of unread PDFs, text OCR will add), the low end
   counts only what is sure to, the high end all of it. The text analytics count images this way too, so a folder of
   photos or scans gets a time for them through OCR alone.
-- **IDs and emblems** are only looked for in files that look like they show one, which image embedding (and OCR, when
-  it is planned, for IDs in scans) finds out. Until then they get no time (`isCounted: false`): the total counts only
-  their start-up (`startupSeconds`) and says they can add to it. Afterwards the likely ones are counted. Nothing assumes
-  a typical share, but a user can give their own (`assumedShare`), and the time then says it rests on their guess.
+- **What other analytics add** isn't known at the start: attachments in emails, images in documents, and which images
+  show text, a face, an emblem or an identity document. With `EstimateAssumptions` (the guided start sends them; the
+  pipeline card doesn't) each has a typical share until it is counted, and they chain: emails give attachments, those
+  documents give images, those images give faces to match. `expectedUnits` and `assumedUnits` say how much of an amount
+  is assumed. Without assumptions such work has no time (`isCounted: false`). The defaults were measured on rag; see
+  [run-findings-and-estimates.md](integration/run-findings-and-estimates.md).
+- **Steps without a status per file** (`SWEEP_STEPS`: face matching and clustering, emblems, tables) are done until
+  something newer than their last completed run turns up (`get_sweep_backlogs`).
 - **This computer's** runs are used when it has any (`enrichment_run.computer`, its hardware); otherwise other
   computers' runs, and the estimate says so.
 
 `cipher check-computer` gives a new computer its first rates: it runs the steps over the sample files
 (`SAMPLE_FILES_DIR`, the same on every computer; written on first use, and any files may be added) as a plan, then
-deletes the dataset and keeps the timings. Steps whose model isn't set up are left out.
+deletes the dataset and keeps the timings. Steps whose model isn't set up are left out. The set holds faces (a NASA
+portrait in the public domain) and drawn logos, so face and emblem steps are timed too.
 
 Rates are per `(enrichment_type, device)` and measured from the first run;
 **nothing is guessed**. An analytic with no history says "no run history yet", and totals say
@@ -137,8 +142,8 @@ Rates are per `(enrichment_type, device)` and measured from the first run;
 `cipher/schemas/ingestion/estimation.py`.
 
 Surfaces: the pipeline card on `/datasets/{id}` (`GET /datasets/{id}/enrichment-estimates?device=`), the guided start
-(`POST` to the same path with `{steps: [{stepType, parameters, assumedShare}], filetypeSelection, isOcrPlanned}`, to
-estimate steps as set; `isOcrPlanned: false` leaves out the text OCR would add), `cipher estimate`, `cipher rates`. The request wizard shows none: it fires before
+(`POST` to the same path with `{steps: [{stepType, parameters}], filetypeSelection, leftOut, assumptions}`, to
+estimate steps as set; `leftOut` names analytics that won't run, so what they would add isn't counted), `cipher estimate`, `cipher rates`. The request wizard shows none: it fires before
 any files exist.
 
 ---
@@ -173,14 +178,22 @@ step runs, and an admin turns it on afterwards. Point translation at the same mo
 
 **The worker** (`cipher worker --pool cpu|gpu`, `orchestration/worker.py`):
 
-1. claims, under one advisory lock, the oldest queued step for its pool whose dependencies are done,
-   whose services are under their cap, and that isn't a whole-dataset step already running on that
+1. claims, under one advisory lock, the oldest queued step for its pool whose `depends_on` steps have all
+   **ended**, whose services are under their cap, and that isn't a whole-dataset step already running on that
    dataset; on the gpu pool it also needs a free GPU slot;
 2. runs the `cipher` command as a subprocess (`CIPHER_RUN_ID` makes `record_run` adopt the row) with a
    log file per step;
 3. heartbeats every 30 s; a step being cancelled gets SIGINT, then SIGTERM, then SIGKILL (2 min apart);
 4. when nothing is queued, **joins** a running per-file step that still has pending files (up to
    `--max-hosts-per-step`); the per-file queue splits the work.
+
+**When a step fails**, only the steps that can't work without it are cancelled: its entries in `requires` (the
+dependency graph in §2) must **complete**. Everything else in `depends_on` is only waited for, so `resolve-entities` and
+`profile-dataset` still run on what the other analytics found.
+
+**What a step found.** When a step completes, `finish_run` counts its results (`step_findings`, one query per analytic)
+and keeps them in `enrichment_run.findings` as `{kind, count, total}`, e.g. 76 files with text out of 130. The counts
+are the dataset's, not only that run's.
 
 Whole-dataset steps (`match-faces`, `cluster-faces`, `resolve-entities`, `profile-dataset`,
 `graph-analytics`) never split. Each run row records the branch, commit and `uv.lock` hash it ran on, and
@@ -209,7 +222,10 @@ dataset, then chooses and follows its analytics. Nothing runs before someone pre
    times shown next are counted from the real files.
 4. **Analytics** lists them in the order they run, each with how much it reads here, its time and its settings: the
    `cipher` command's own options, less the ones that only tune speed (`isTuning` in
-   `features/datasets/request-types.ts`). Its info window shows what it does, needs and writes.
+   `features/datasets/request-types.ts`). Its info window shows what it does, needs and writes. **File types** limits
+   every analytic to the ticked groups or single types. **Estimate methodology** explains the time and
+   lets the user change what it assumes (`GET /enrichments/config` gives the defaults); that changes only the estimate.
+   While it runs, each finished analytic shows what it found.
 
 Then:
 

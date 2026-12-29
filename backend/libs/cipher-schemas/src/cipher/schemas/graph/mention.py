@@ -201,7 +201,37 @@ class Mention(MentionBase):
     date_created: datetime = Field(description="When the record was created")
     date_updated: datetime = Field(description="When the record was last changed")
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "f2b86d05-91e7-4c3a-a4d9-58c0e7f1b326",
+                "dataset_ids": ["6f1d2c34-8a5b-4e07-9c21-3b7f5a9e0d12"],
+                "entity_id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "mentioned_type": "extracted_text",
+                "mentioned_id": "40b53ac7a07e8a686a590b97c3ae7d7e2e834508557a1ae8592bbb84ef7ee699",
+                "file_id": None,
+                "surface_text": "Greg Wexley",
+                "entity_type": "person",
+                "entity_attribute": "name",
+                "selector_type": None,
+                "selector_subtype": None,
+                "normalized_value": "greg wexley",
+                "start_offset": 64,
+                "end_offset": 75,
+                "chunk_id": "1bd15eb55aded697edb1096b3d54ce49f478a24f636577154c3c9ec715e8394c",
+                "bounding_box": None,
+                "field_path": None,
+                "context": "on 14 May at 09:00.\n\nGreg Wexley\nCorvane Freight",
+                "extractor": "nerd",
+                "extraction_model": "nerd-canon-v3",
+                "extraction_confidence": 0.98,
+                "copy_file_ids": ["0b7e4a91-2c3d-4f58-a6b0-91d2e8c7f345"],
+                "date_created": "2026-05-15T08:30:00Z",
+                "date_updated": "2026-05-16T14:05:00Z",
+            },
+        },
+    }
 
     @computed_field
     @property

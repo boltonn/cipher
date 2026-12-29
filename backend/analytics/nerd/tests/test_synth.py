@@ -222,3 +222,34 @@ def test_a_known_company_name_is_labelled_before_capitalised_words_but_products_
         ("Quillpay", ORG),
         ("Quillpay Debit Card", PRODUCT),
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "places"),
+    [
+        ("Thistlebury, CA", ["Thistlebury", "CA"]),
+        ("Thistlebury, CA, USA", ["Thistlebury", "CA", "USA"]),
+        ("Сан-Антонио, Техас", ["Сан-Антонио", "Техас"]),
+        ("سان أنطونيو، تكساس", ["سان أنطونيو", "تكساس"]),
+        ("East Tower, Community Room", ["East Tower, Community Room"]),
+        ("CA", ["CA"]),
+    ],
+)
+def test_a_city_and_its_state_or_country_are_separate_places(monkeypatch, text, places):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from synth import split_regions  # ty: ignore[unresolved-import]
+
+    assert [text[s.start : s.end] for s in split_regions(text, [Span(0, len(text), PLACE)])] == places
+    assert split_regions(text, [Span(0, len(text), ADDRESS)]) == [Span(0, len(text), ADDRESS)]
+
+
+def test_dotted_abbreviations_keep_their_last_dot():
+    words = [
+        w for w, _, _ in words_with_tags("The (U.S.) team left Washington, D.C., for the U.S. Then J. Wexley.", [])
+    ]
+    assert words == [
+        *("The", "(", "U.S.", ")", "team", "left", "Washington", ",", "D.C.", ",", "for", "the", "U.S."),
+        *("Then", "J", ".", "Wexley", "."),
+    ]

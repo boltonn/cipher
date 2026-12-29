@@ -8,9 +8,10 @@ A plan is a set of `enrichment_run` rows sharing a `plan_id`. Each row is one st
 services it calls (the LLM), and the steps of the same plan it waits for.
 """
 
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple, Protocol
 
 from pydantic import Field, SerializationInfo, field_serializer, model_validator
 
@@ -39,7 +40,7 @@ from cipher.schemas.ingestion.enrichment import (
     EnrichmentType,
     FiletypeSelection,
 )
-from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER, files_to_read
+from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER, EstimateAssumptions, files_to_read
 
 STAGING_RUN = "staging"
 FACE_COOCCURRENCE_RUN = "face_cooccurrence"
@@ -268,6 +269,63 @@ def step_dependencies(step_type: str, planned: set[str], parameters: dict[str, A
     return sorted(waits)
 
 
+def required_steps(step_type: str) -> frozenset[str]:
+    """The steps this one can't do anything without. The others it waits for only have to end, however they end."""
+    if step_type == STAGING_RUN:
+        return frozenset()
+    if step_type in FOLLOW_UP_STEPS:
+        return frozenset({STAGING_RUN})
+    needs = ENRICHMENT_DEPENDENCIES.get(EnrichmentType(step_type), ())
+    # Without what is inside archives there are still the files outside them.
+    return frozenset({STAGING_RUN, *(need.value for need in needs if need is not EnrichmentType.ARCHIVE_EXTRACTION)})
+
+
+class PlannedRow(Protocol):
+    """What `plan_outlook` reads of an `enrichment_run` row."""
+
+    enrichment_type: Any
+    status: Any
+    depends_on: Any
+
+
+class PlanOutlook(NamedTuple):
+    """Which queued steps of a plan can start now, and which never will."""
+
+    ready: frozenset[str]
+    blocked: frozenset[str]
+
+
+def plan_outlook(rows: Iterable[PlannedRow]) -> PlanOutlook:
+    """Sort out a plan's queued steps. `rows` are all of its rows; a step several hosts shared has more than one."""
+    statuses: dict[str, set[str]] = defaultdict(set)
+    waits_for: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        statuses[row.enrichment_type].add(row.status)
+        waits_for[row.enrichment_type].update(row.depends_on or [])
+    live = {status.value for status in LIVE}
+    queued = {step for step, found in statuses.items() if RunStatus.QUEUED.value in found and not found & live}
+    running = {step for step, found in statuses.items() if found & live}
+    completed = {
+        step for step, found in statuses.items() if RunStatus.COMPLETED.value in found and step not in queued | running
+    }
+
+    blocked: set[str] = set()
+    while newly := {
+        step
+        for step in queued - blocked
+        if any(
+            need in blocked or need not in queued | running | completed
+            for need in waits_for[step] & required_steps(step)
+        )
+    }:
+        blocked |= newly
+    unfinished = (queued | running) - blocked
+    return PlanOutlook(
+        ready=frozenset(step for step in queued - blocked if not waits_for[step] & unfinished),
+        blocked=frozenset(blocked),
+    )
+
+
 def _reads_output_of(step: EnrichmentType, parameters: dict[str, Any]) -> tuple[EnrichmentType, ...]:
     """The analytics whose output a step reads file by file: files they leave out hold nothing for it."""
     if step in FILE_PRODUCERS:
@@ -362,28 +420,21 @@ def with_files(step_type: str, parameters: dict[str, Any], selection: FiletypeSe
     return parameters | {"filetypes": only, "excludeFiletypes": []}
 
 
-class EstimateStep(PlanStep):
-    """A step to estimate."""
-
-    assumed_share: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description="The share of its files the user expects it to read, used until they can be counted",
-    )
-
-
 class EstimateRequest(BaseModel):
     """What to estimate a dataset's analytics with, where it differs from their defaults."""
 
-    steps: list[EstimateStep] = Field(
+    steps: list[PlanStep] = Field(
         default_factory=list, description="The analytics with options of their own, or planned to run again"
     )
     filetype_selection: FiletypeSelection | None = Field(
         default=None, description="Limit every analytic to these files"
     )
-    is_ocr_planned: bool = Field(
-        default=True, description="Allow time for reading the text OCR adds to scans and images"
+    left_out: list[EnrichmentType] = Field(
+        default_factory=list,
+        description="Analytics that aren't going to run: what they would add for the others isn't counted",
+    )
+    assumptions: EstimateAssumptions | None = Field(
+        default=None, description="What the files are taken to hold where that isn't counted yet"
     )
 
 
@@ -414,6 +465,60 @@ class CodeVersion(BaseModel):
     lock_hash: str | None = Field(default=None, description="sha256 of uv.lock")
 
 
+class FindingKind(StrEnum):
+    """What a `StepFinding` counts."""
+
+    FILES_WITH_TEXT = "files_with_text"
+    SCANNED_FILES = "scanned_files"
+    ATTACHMENTS = "attachments"
+    IMAGES = "images"
+    DOCUMENTS_WITH_IMAGES = "documents_with_images"
+    IMAGES_WITH_TEXT = "images_with_text"
+    IMAGES_LIKE_IDS = "images_like_ids"
+    IMAGES_LIKE_EMBLEMS = "images_like_emblems"
+    PASSAGES = "passages"
+    LANGUAGES = "languages"
+    FILES_NOT_IN_ENGLISH = "files_not_in_english"
+    TABLE_LAYOUTS = "table_layouts"
+    TO_REVIEW = "to_review"
+    CONTACTS = "contacts"
+    EMAIL_ADDRESSES = "email_addresses"
+    PHONE_NUMBERS = "phone_numbers"
+    OTHER_SELECTORS = "other_selectors"
+    PERSON_NAMES = "person_names"
+    ORGANIZATION_NAMES = "organization_names"
+    PLACE_NAMES = "place_names"
+    EMAIL_LINKS = "email_links"
+    EMAILS_WITH_SIGNATURE = "emails_with_signature"
+    EVENTS = "events"
+    PHOTOS_WITH_LOCATION = "photos_with_location"
+    FACES = "faces"
+    IMAGES_WITH_FACES = "images_with_faces"
+    FACES_WITH_SUGGESTION = "faces_with_suggestion"
+    KNOWN_PEOPLE = "known_people"
+    GROUPED_PEOPLE = "grouped_people"
+    FACES_GROUPED = "faces_grouped"
+    PLATES = "plates"
+    IDENTITY_DOCUMENTS = "identity_documents"
+    IDENTITY_DOCUMENTS_VERIFIED = "identity_documents_verified"
+    EMBLEMS = "emblems"
+    EMBLEMS_WITH_SUGGESTION = "emblems_with_suggestion"
+    SUGGESTED_OWNERS = "suggested_owners"
+    SUMMARIES = "summaries"
+    TRANSLATIONS = "translations"
+    PEOPLE = "people"
+    ORGANIZATIONS = "organizations"
+    PLACES = "places"
+
+
+class StepFinding(BaseModel):
+    """One count of what a step has found in its dataset."""
+
+    kind: FindingKind
+    count: int
+    total: int | None = Field(default=None, description="Out of how many it looked at, where a share says something")
+
+
 class StepProcess(BaseModel):
     """Where a step runs: find it with `ps`, read it with `tail -f <log>` on that host."""
 
@@ -434,7 +539,10 @@ class PlanRun(BaseModel):
     position: int = Field(description="Order within the plan")
     pool: StepPool
     services: list[RunService] = Field(default_factory=list)
-    depends_on: list[EnumStr] = Field(default_factory=list, description="Steps that must finish first")
+    depends_on: list[EnumStr] = Field(default_factory=list, description="Steps that must end first, however they end")
+    requires: list[EnumStr] = Field(
+        default_factory=list, description="Those of `depends_on` that must complete: without them it can't run"
+    )
     parameters: dict[str, Any] = Field(
         default_factory=dict, description="The step's options, as on the request form and the cipher command"
     )
@@ -443,6 +551,9 @@ class PlanRun(BaseModel):
     unit: str | None = Field(default=None, description="What the step counts (files, chunks, images, ...)")
     unit_count: int = Field(default=0, description="How many units it has to process")
     progress: dict | None = Field(default=None, description="The step's live progress, per stage")
+    findings: list[StepFinding] | None = Field(
+        default=None, description="What its dataset held of what it looks for, when it completed"
+    )
     error_message: str | None = Field(default=None, description="Why it failed")
     log_tail: str | None = Field(default=None, description="The last lines the step printed, refreshed while it runs")
     date_heartbeat: datetime | None = Field(default=None, description="Last time its worker reported in")

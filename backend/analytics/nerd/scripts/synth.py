@@ -18,6 +18,7 @@ Faker is used offline and outside the project's dependencies::
 """
 
 import argparse
+import functools
 import hashlib
 import importlib
 import json
@@ -46,6 +47,7 @@ from nerd.model import _mask
 from tqdm import tqdm
 
 from cipher.places.address_spans import LabelledSpan, complete_addresses
+from cipher.places.gazetteer import Gazetteer, PlaceKind
 
 PROCESSED = Path.home() / "data" / "ner" / "processed"
 
@@ -168,9 +170,43 @@ def judged_orgs(path: Path | None, *, min_mentions: int = 5) -> frozenset[str]:
     )
 
 
+_LAST_PART = re.compile(r"\s*[,،，]\s*([^,،，]+)$")
+
+
+@functools.cache
+def _is_region(name: str) -> bool:
+    """Whether `name` can be a state, province or country (`CA`, `Техас`, `France`)."""
+    return any(p.kind in (PlaceKind.ADMIN1, PlaceKind.COUNTRY) for p in _gazetteer().candidates(name))
+
+
+@functools.cache
+def _gazetteer() -> Gazetteer:
+    return Gazetteer.load()
+
+
+def split_regions(text: str, spans: list[Span]) -> list[Span]:
+    """`Thistlebury, CA` -> `Thistlebury` and `CA`, as the public corpora label it; addresses stay whole.
+
+    `resolve-locations` reads the state or country beside a city, so the city still resolves to the right one.
+    """
+    out: list[Span] = []
+    for span in spans:
+        start, end = span.start, span.end
+        while (
+            span.label == PLACE
+            and (last := _LAST_PART.search(text[start:end]))
+            and last.start() > 0
+            and _is_region(last.group(1).strip())
+        ):
+            out.append(Span(start + last.start(1), end, PLACE))
+            end = start + last.start()
+        out.append(Span(start, end, span.label))
+    return sorted(out, key=lambda s: (s.start, s.end))
+
+
 def consistent(text: str, spans: list[Span], *, orgs: frozenset[str], products: frozenset[str]) -> list[Span]:
-    """Products, then organizations, labelled wherever a known name stands alone."""
-    spans = consistent_names(text, spans, label=PRODUCT, corpus=products)
+    """Products, then organizations, labelled wherever a known name stands alone; `City, State` as two places."""
+    spans = consistent_names(text, split_regions(text, spans), label=PRODUCT, corpus=products)
     return consistent_names(text, spans, label=ORG, corpus=orgs)
 
 

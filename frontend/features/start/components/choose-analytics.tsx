@@ -1,6 +1,7 @@
 "use client";
 
 import { PageHeader } from "@/components/page-header";
+import { EmptyState } from "@/components/empty-state";
 import { PageError, PageLoading } from "@/components/page-loading";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,16 +23,18 @@ import { AnalyticList, AnalyticRow } from "@/features/start/components/analytic-
 import { FileFilter } from "@/features/start/components/file-filter";
 import { StartPage } from "@/features/start/components/start-page";
 import { TimeEstimate } from "@/features/start/components/time-estimate";
+import { TimeFactors } from "@/features/start/components/time-factors";
 import {
   amountToRead,
   analyticCount,
+  ASSUMED_SHARE,
+  assume,
+  estimateRequest,
   fileCount,
-  isLeftEmpty,
   isUncounted,
   runnable,
   STAGING_STEPS,
   stepLabel,
-  stepsToEstimate,
   stepsToQueue,
   tickedAtFirst,
   timeText,
@@ -39,7 +42,7 @@ import {
   type Choices,
 } from "@/features/start/utils";
 import { cn, formatBytes } from "@/lib/utils";
-import { Check, Loader2, Play, SlidersHorizontal, Timer } from "lucide-react";
+import { FileX2, Check, Loader2, Play, SlidersHorizontal, Timer } from "lucide-react";
 import { Fragment, useState } from "react";
 
 const TEXT_EXTRACTION = "textExtraction";
@@ -53,7 +56,6 @@ const isOnDemand = (it: EnrichmentEstimate) => !!metaFor(typeOf(it)).isOnDemand;
 export function ChooseAnalytics({
   dataset,
   stats,
-  completed,
   lastFiles,
   choices,
   onChoices,
@@ -62,8 +64,6 @@ export function ChooseAnalytics({
 }: {
   dataset: Dataset;
   stats: DatasetStatsResponse;
-  /** The analytics that have run on these files before. */
-  completed: ReadonlySet<string>;
   /** The only files the last ones were let read. */
   lastFiles: FiletypeSelection | null;
   choices: Choices;
@@ -72,12 +72,11 @@ export function ChooseAnalytics({
   /** Back to what has run already; absent when nothing has. */
   onCancel?: () => void;
 }) {
-  const isOcrPlanned = choices.picked?.has(OCR) ?? true;
   const files = choices.files === undefined ? lastFiles : choices.files;
+  const isNothingTicked = !!files && !files.filetypeGroups.length && !files.filetypes.length;
   const estimatesQuery = useEnrichmentEstimates(dataset.id, {
-    steps: stepsToEstimate(choices),
-    isOcrPlanned,
-    filetypeSelection: files,
+    ...estimateRequest(choices),
+    filetypeSelection: isNothingTicked ? null : files,
   });
   const configQuery = useEnrichmentConfig();
   const { create } = useRunPlanActions();
@@ -126,18 +125,13 @@ export function ChooseAnalytics({
     );
   }
 
-  const { defaultFiles, runsAfter, dependencies: always } = configQuery.data;
+  const { defaultFiles, runsAfter, dependencies: always, assumptions: usual } = configQuery.data;
   const rows = estimatesQuery.data.items
     .filter((it) => !STAGING_STEPS.has(typeOf(it)))
     .toSorted((a, b) => Number(isOnDemand(a)) - Number(isOnDemand(b)));
   const byType = new Map(rows.map((it) => [typeOf(it), it]));
   const alwaysNeeds = (type: string) => (always[type] ?? []).filter((other) => byType.has(other));
-  const isEmpty = (it: EnrichmentEstimate) =>
-    !hasWork(it) ||
-    isLeftEmpty(
-      it,
-      alwaysNeeds(typeOf(it)).map((other) => byType.get(other))
-    );
+  const isEmpty = (it: EnrichmentEstimate) => !hasWork(it);
 
   /** Text extraction saves the files attached to emails, for every analytic after it: until then they aren't counted. */
   const textExtraction = byType.get(TEXT_EXTRACTION);
@@ -150,8 +144,14 @@ export function ChooseAnalytics({
     hasUnopenedEmails &&
     type !== TEXT_EXTRACTION &&
     (!!defaultFiles[type]?.filetypeGroups.some((group) => group !== "email") ||
+      !!defaultFiles[type]?.filetypes.length ||
       alwaysNeeds(type).some(canReadAttachments));
-  const attachmentsOnly = new Set(rows.filter((it) => isEmpty(it) && canReadAttachments(typeOf(it))).map(typeOf));
+  const attachmentsOnly = new Set(
+    rows
+      .filter((it) => isEmpty(it) || it.eligible.unitCount === it.eligible.expectedUnits)
+      .map(typeOf)
+      .filter(canReadAttachments)
+  );
 
   /** With nothing but photos and scans to read, a text analytic depends on OCR. Otherwise it only waits for it. */
   const ocr = byType.get(OCR);
@@ -189,16 +189,14 @@ export function ChooseAnalytics({
 
   const isOffered = (it: EnrichmentEstimate) =>
     (!isEmpty(it) || attachmentsOnly.has(typeOf(it)) || scansOnly.has(typeOf(it))) && !isDone(it);
-  /** How much is left can't be told, only that it has run: offered again, but not ticked. */
-  const isRepeat = (it: EnrichmentEstimate) => !it.eligible.estimable && completed.has(typeOf(it));
   const offered = rows.filter(isOffered);
   const offeredTypes = new Set(offered.map(typeOf));
   const shown = rows.filter((it) => isOffered(it) || isDone(it));
   const absent = rows.filter((it) => !shown.includes(it));
-  const suggested = tickedAtFirst(offered.filter((it) => !isRepeat(it)));
+  const suggested = tickedAtFirst(offered);
   const offer = { offered: offeredTypes, dependencies };
   const chosen = runnable(choices.picked ?? suggested, offer);
-  const selected = offered.filter((it) => chosen.has(typeOf(it)));
+  const selected = isNothingTicked ? [] : offered.filter((it) => chosen.has(typeOf(it)));
   const isOcrLeftOut = isOcrOffered && !chosen.has(OCR);
   const isOcrWithoutImages = isOcrPickingImages && offeredTypes.has(IMAGE_EMBEDDING) && !chosen.has(IMAGE_EMBEDDING);
 
@@ -216,16 +214,14 @@ export function ChooseAnalytics({
       { onSuccess: onStarted }
     );
 
-  const isVarying = (it: EnrichmentEstimate) => attachmentsOnly.has(typeOf(it)) || isUncounted(it) || isEmpty(it);
   const timeOf = (it: EnrichmentEstimate) => {
-    if (isDone(it) || isRepeat(it)) return "Done";
-    if (isVarying(it)) return "Varies";
+    if (isDone(it)) return "Done";
+    if (isUncounted(it) || isEmpty(it)) return "Varies";
     return it.estimateSeconds === null ? "Not timed yet" : timeText(it.lowSeconds ?? 0, it.highSeconds ?? 0);
   };
   const amountOf = (it: EnrichmentEstimate) => {
-    if (attachmentsOnly.has(typeOf(it))) return "Attachments";
+    if (attachmentsOnly.has(typeOf(it)) && isEmpty(it)) return "Attachments";
     if (scansOnly.has(typeOf(it)) && isEmpty(it)) return "Text OCR finds";
-    if (!it.eligible.estimable) return "What it finds";
     return it.eligible.unitCount > 0 ? amountToRead(it.eligible) : "Not counted yet";
   };
   const aboutOf = (it: EnrichmentEstimate) => {
@@ -244,7 +240,7 @@ export function ChooseAnalytics({
 
   const settings = (it: EnrichmentEstimate) => {
     const type = typeOf(it);
-    const canGuess = it.eligible.estimable && !it.eligible.isCounted && type !== OCR;
+    const share = it.eligible.isCounted ? undefined : ASSUMED_SHARE[type];
     return (
       <div className="animate-in px-5 pt-1.5 pb-4 duration-200 fade-in-0 slide-in-from-top-1 @3xl:pl-[17.75rem]">
         <div className="max-w-lg rounded-xl border border-border bg-card px-5 py-4">
@@ -254,14 +250,10 @@ export function ChooseAnalytics({
             filetypes={stats.byFiletype}
             readable={filesToChoose(type, defaultFiles[type], stats.byFiletype)}
             onChange={(options) => onChoices({ ...choices, options: { ...choices.options, [type]: options } })}
-            guess={choices.shares[type]}
+            guess={share && choices.assumptions[share]}
+            assumed={share && usual[share]}
             onGuess={
-              canGuess
-                ? (guess) => {
-                    const { [type]: _, ...shares } = choices.shares;
-                    onChoices({ ...choices, shares: guess === undefined ? shares : { ...shares, [type]: guess } });
-                  }
-                : undefined
+              share && ((guess) => onChoices({ ...choices, assumptions: assume(choices.assumptions, share, guess) }))
             }
           />
         </div>
@@ -273,7 +265,8 @@ export function ChooseAnalytics({
     const type = typeOf(it);
     const isPast = isDone(it);
     const isChosen = chosen.has(type);
-    const isChanged = Object.keys(choices.options[type] ?? {}).length > 0 || choices.shares[type] !== undefined;
+    const isChanged =
+      Object.keys(choices.options[type] ?? {}).length > 0 || choices.assumptions[ASSUMED_SHARE[type]] !== undefined;
     const isOpen = settingsOf === type;
     const canSet = hasSettings(type) || filesToChoose(type, defaultFiles[type], stats.byFiletype).length > 0;
     return (
@@ -331,17 +324,17 @@ export function ChooseAnalytics({
         facts={[
           {
             label: "In this dataset",
-            value: attachmentsOnly.has(type)
-              ? "Files attached to emails, once Text extraction has opened those"
-              : isEmpty(it)
-                ? scansOnly.has(type)
+            value: isEmpty(it)
+              ? attachmentsOnly.has(type)
+                ? "Files attached to emails, once Text extraction has opened those"
+                : scansOnly.has(type)
                   ? "The text OCR finds in images and scans"
                   : "Nothing for it to read"
-                : !eligible.estimable
-                  ? "Whatever the analytic it needs finds"
-                  : eligible.assumedUnits !== null
-                    ? `${amountToRead(eligible)}, by your guess`
-                    : (eligible.note ?? amountToRead(eligible)),
+              : eligible.assumedUnits !== null
+                ? `${amountToRead(eligible)}, assuming ${Math.round((choices.assumptions[ASSUMED_SHARE[type]] ?? usual[ASSUMED_SHARE[type]]) * 100)}% look like one`
+                : eligible.expectedUnits
+                  ? `${amountToRead(eligible)}, counting those other analytics are expected to add`
+                  : (eligible.note ?? amountToRead(eligible)),
           },
           ...(isOffered(it) ? [{ label: "Time", value: timeOf(it) }] : []),
           ...(isOcrOffered && readsOcrText(type)
@@ -392,8 +385,16 @@ export function ChooseAnalytics({
             config={configQuery.data}
             hasSelected={selected.length > 0}
             dateGenerated={estimatesQuery.data.dateGenerated}
-            isAnyVarying={selected.some(isVarying)}
-            hasAttachments={hasUnopenedEmails && chosen.has(TEXT_EXTRACTION)}
+            factors={
+              <TimeFactors
+                chosen={selected}
+                hasAttachments={hasUnopenedEmails && chosen.has(TEXT_EXTRACTION)}
+                picksOcrImages={isOcrPickingImages}
+                usual={usual}
+                assumed={choices.assumptions}
+                onChange={(assumptions) => onChoices({ ...choices, assumptions })}
+              />
+            }
             withoutScans={
               isOcrLeftOut && selected.some((it) => readsScans(typeOf(it), choices.options[typeOf(it)]))
                 ? (ocr?.eligible.note ?? undefined)
@@ -413,39 +414,45 @@ export function ChooseAnalytics({
       }
     >
       {header}
-      <AnalyticList
-        label="Analytics"
-        headings={["What it does", "To read", "Time"]}
-        lead={
-          offered.length > 0 && (
-            <Checkbox
-              aria-label="Select all"
-              title={isAll ? "Select none" : "Select all"}
-              checked={isAll || (selected.length > 0 && "indeterminate")}
-              onCheckedChange={() => pick(isAll ? new Set() : new Set([...chosen, ...suggested]))}
-            />
-          )
-        }
-      >
-        {shown.map(row)}
-      </AnalyticList>
-      {absent.length > 0 && (
-        <p className="mt-4 px-5 text-xs leading-relaxed text-muted-foreground">
-          Nothing {files ? "among these file types" : "here"} for{" "}
-          {absent.map((it, index) => (
-            <Fragment key={typeOf(it)}>
-              {index > 0 && ", "}
-              <button
-                type="button"
-                className="hover:text-foreground hover:underline"
-                onClick={() => setInfoOf(typeOf(it))}
-              >
-                {stepLabel(typeOf(it))}
-              </button>
-            </Fragment>
-          ))}
-          .
-        </p>
+      {isNothingTicked ? (
+        <EmptyState icon={FileX2} title="No file types are ticked" body="Tick the ones to read under File types." />
+      ) : (
+        <>
+          <AnalyticList
+            label="Analytics"
+            headings={["What it does", "To read", "Time"]}
+            lead={
+              offered.length > 0 && (
+                <Checkbox
+                  aria-label="Select all"
+                  title={isAll ? "Select none" : "Select all"}
+                  checked={isAll || (selected.length > 0 && "indeterminate")}
+                  onCheckedChange={() => pick(isAll ? new Set() : new Set([...chosen, ...suggested]))}
+                />
+              )
+            }
+          >
+            {shown.map(row)}
+          </AnalyticList>
+          {absent.length > 0 && (
+            <p className="mt-4 px-5 text-xs leading-relaxed text-muted-foreground">
+              Nothing {files ? "among these file types" : "here"} for{" "}
+              {absent.map((it, index) => (
+                <Fragment key={typeOf(it)}>
+                  {index > 0 && ", "}
+                  <button
+                    type="button"
+                    className="hover:text-foreground hover:underline"
+                    onClick={() => setInfoOf(typeOf(it))}
+                  >
+                    {stepLabel(typeOf(it))}
+                  </button>
+                </Fragment>
+              ))}
+              .
+            </p>
+          )}
+        </>
       )}
       {openInfo && info(openInfo)}
     </StartPage>

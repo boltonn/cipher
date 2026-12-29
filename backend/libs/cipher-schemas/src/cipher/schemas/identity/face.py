@@ -191,20 +191,29 @@ class Face(FaceBase):
         "from_attributes": True,
         "json_schema_extra": {
             "example": {
-                "id": "123e4567-e89b-12d3-a456-426614174000",
-                "imageId": "123e4567-e89b-12d3-a456-426614174001",
-                "personId": None,
-                "boundingBox": {"x": 0.32, "y": 0.18, "width": 0.22, "height": 0.3},
-                "landmarks": [{"x": 0.38, "y": 0.28, "label": "left_eye"}],
-                "detectorModel": "retinaface",
-                "detectionConfidence": 0.99,
-                "qualityScore": 0.87,
+                "id": "91c4e7d8-b205-4f3a-8d69-0e5a7b3f1c42",
+                "image_id": "d573336e6446931b4157df54994708bb3700549f659563dcf2418155e90e8edc",
+                "person_id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "bounding_box": {"x": 0.32, "y": 0.18, "width": 0.22, "height": 0.3},
+                "landmarks": [
+                    {"x": 0.38, "y": 0.28, "label": "left_eye"},
+                    {"x": 0.47, "y": 0.28, "label": "right_eye"},
+                    {"x": 0.43, "y": 0.34, "label": "nose_tip"},
+                ],
+                "detector_model": "insightface-buffalo_l",
+                "detection_confidence": 0.99,
+                "quality_score": 0.87,
                 "pose": {"yaw": 4.2, "pitch": -1.5, "roll": 0.3},
-                "embeddingModel": "arcface-r100",
-                "isRepresentative": False,
-                "isPrimary": False,
-                "dateCreated": "2024-01-01T12:00:00Z",
-            }
+                "embedding_model": "insightface-buffalo_l",
+                "assignment_method": "automatic",
+                "assignment_confidence": 0.86,
+                "is_representative": False,
+                "is_primary": False,
+                "date_rejected": None,
+                "rejection_method": None,
+                "rejection_confidence": None,
+                "date_created": "2026-05-15T08:30:00Z",
+            },
         },
     }
 
@@ -251,7 +260,38 @@ class FacePublic(FaceBase):
         default=None, description="Name of the person the best pending match points to"
     )
 
-    model_config = {"from_attributes": True}
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": "91c4e7d8-b205-4f3a-8d69-0e5a7b3f1c42",
+                "image_id": "d573336e6446931b4157df54994708bb3700549f659563dcf2418155e90e8edc",
+                "uri": "s3://my-bucket/evidence/loading-dock.jpg",
+                "person_id": "c3a95e17-4d82-4b6f-8f90-a27e51c0d83b",
+                "bounding_box": {"x": 0.32, "y": 0.18, "width": 0.22, "height": 0.3},
+                "landmarks": [
+                    {"x": 0.38, "y": 0.28, "label": "left_eye"},
+                    {"x": 0.47, "y": 0.28, "label": "right_eye"},
+                    {"x": 0.43, "y": 0.34, "label": "nose_tip"},
+                ],
+                "detector_model": "insightface-buffalo_l",
+                "detection_confidence": 0.99,
+                "quality_score": 0.87,
+                "pose": {"yaw": 4.2, "pitch": -1.5, "roll": 0.3},
+                "embedding_model": "insightface-buffalo_l",
+                "assignment_method": "automatic",
+                "is_representative": False,
+                "is_primary": False,
+                "date_rejected": None,
+                "rejection_method": None,
+                "rejection_confidence": None,
+                "person_name": "Greg Wexley",
+                "status": "matched",
+                "candidate_person_id": None,
+                "candidate_person_name": None,
+            }
+        },
+    }
 
 
 class BaseFaceSearchParameters(PageParams):

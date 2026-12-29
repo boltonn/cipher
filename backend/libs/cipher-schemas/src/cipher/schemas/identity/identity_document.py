@@ -142,6 +142,33 @@ class IdentityDocumentFields(BaseModel):
     is_specimen: bool = Field(default=False, description="Marked SPECIMEN or similar: never creates a person")
     details: dict[str, str] = Field(default_factory=dict, description="Type-specific fields (address, visa entries …)")
 
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "document_type": "passport",
+                "issuing_country": "UTO",
+                "issuing_authority": "Utopia Passport Office",
+                "document_number": "L898902C3",
+                "personal_number": "ZE184226B",
+                "surname": "ERIKSSON",
+                "given_names": "ANNA MARIA",
+                "surname_native": None,
+                "given_names_native": None,
+                "native_script": None,
+                "surname_mrz": "ERIKSSON",
+                "given_names_mrz": "ANNA MARIA",
+                "nationality": "UTO",
+                "date_of_birth": "1974-08-12",
+                "sex": "female",
+                "place_of_birth": "ZENITH",
+                "date_of_issue": "2007-04-16",
+                "date_of_expiry": "2012-04-15",
+                "is_specimen": True,
+                "details": {"passport_type": "P"},
+            },
+        },
+    }
+
 
 class IdentityDocumentCreate(IdentityDocumentFields):
     """A document as a pipeline step read it."""

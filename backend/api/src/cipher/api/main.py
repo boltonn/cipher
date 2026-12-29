@@ -3,9 +3,10 @@ from typing import Any
 
 import uvicorn
 from clir.api.deps import settings as text_model_settings
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi_offline import FastAPIOffline
 from pydantic.json_schema import models_json_schema
@@ -164,6 +165,15 @@ async def info() -> ServiceInfo:
 async def hello_world() -> str:
     """Simple hello world endpoint."""
     return "Hello, World!"
+
+
+@api.get("/map/world.pmtiles", include_in_schema=False)
+async def world_map() -> FileResponse:
+    """The offline map, which browsers read a few ranges of at a time."""
+    if settings.map_file is None or not (path := settings.map_file.expanduser()).is_file():
+        raise HTTPException(status_code=404, detail="No offline map on this computer (MAP_FILE)")
+    # A browser holding pieces of an earlier map would be sent the whole new one
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 app.include_router(api)
