@@ -488,7 +488,8 @@ class DocSwapper:
     def organization(self, text: str) -> str:
         """`text` with its distinctive words swapped; generic and ordinary words (`Inc`, `of`, `Space`) kept.
 
-        A word already swapped in a person name keeps that fake (`Wexley` and `Wexley Soccer Club`).
+        A word already swapped in a person name keeps that fake (`Wexley` and `Wexley Soccer Club`). Surnames are
+        used only beside a word that marks an organization, or `Quillpay Now` would come out as a person's name.
         """
         if text in self.orgs:
             return self.orgs[text]
@@ -497,7 +498,9 @@ class DocSwapper:
             return text
         fake = _faker(self._locale())
         fake.seed_instance(self.rng.random())
-        brand_like = self.rng.random() < 0.5
+        keys = [m.group().casefold().strip(".") for m in _NAME_WORD.finditer(text)]
+        is_marked = any(key in _ORG_KEEP for key in keys)
+        brand_like = self.rng.random() < 0.5 or not is_marked
 
         def swap(match: re.Match[str]) -> str:
             word = match.group()

@@ -30,9 +30,11 @@ from pathlib import Path
 import pandas as pd
 from nerd.data.bio_rows import rows, split_of, words_with_tags
 from nerd.data.pii_swap import (
+    _ORG_KEEP,
     ADDRESS,
     NAME_LOCALES,
     ORG,
+    PERSON,
     PLACE,
     PRODUCT,
     Span,
@@ -204,9 +206,55 @@ def split_regions(text: str, spans: list[Span]) -> list[Span]:
     return sorted(out, key=lambda s: (s.start, s.end))
 
 
+_SURNAME_FIRST = re.compile(  # `Wexley, Greg`, `Wexley III, Greg T.`
+    r"(?<![\w'’.-])([^\W\d_][\w'’-]+)(?: (?:II|III|IV|Jr\.?|Sr\.?))?, {1,2}([^\W\d_][\w'’-]+)(?: [A-Z]\b\.?)?(?![\w'’-])"
+)
+_LISTED_BEFORE = re.compile(r"(?:;|(?:^|\n)[ \t>*]*(?:To|Cc|Bcc|From|Sent by):)[\s>\"']*$", re.IGNORECASE)
+_LISTED_AFTER = re.compile(r"[\"' \t]*[;<\[]")
+_GREETINGS = frozenset(
+    [
+        "thanks",
+        "thank",
+        "regards",
+        "best",
+        "sincerely",
+        "cheers",
+        "love",
+        "hi",
+        "hello",
+        "hey",
+        "dear",
+        "yours",
+        "cordially",
+    ]
+)
+
+
+def join_surname_first(text: str, spans: list[Span]) -> list[Span]:
+    """`Wexley, Greg` in an address list (`To: Wexley, Greg; Wexley, Zoe`) as one person, never two or half of one."""
+    out = list(spans)
+    for match in _SURNAME_FIRST.finditer(text):
+        surname, given = match.groups()
+        listed = _LISTED_AFTER.match(text, match.end()) or _LISTED_BEFORE.search(text[: match.start()][-40:])
+        if not listed or not (surname[0].isupper() and given[0].isupper()) or surname.casefold() in _GREETINGS:
+            continue
+        start, end = match.span()
+        inside = [s for s in out if s.start < end and start < s.end]
+        if any(s.label != PERSON or s.start < start or s.end > end for s in inside):
+            continue
+        if not inside and (_is_region(given) or given.casefold() in _ORG_KEEP):
+            continue
+        out = [s for s in out if s not in inside] + [Span(start, end, PERSON)]
+    return sorted(out, key=lambda s: (s.start, s.end))
+
+
 def consistent(text: str, spans: list[Span], *, orgs: frozenset[str], products: frozenset[str]) -> list[Span]:
-    """Products, then organizations, labelled wherever a known name stands alone; `City, State` as two places."""
-    spans = consistent_names(text, split_regions(text, spans), label=PRODUCT, corpus=products)
+    """Products, then organizations, labelled wherever a known name stands alone.
+
+    `City, State` becomes two places and a listed `Surname, First` one person.
+    """
+    spans = join_surname_first(text, split_regions(text, spans))
+    spans = consistent_names(text, spans, label=PRODUCT, corpus=products)
     return consistent_names(text, spans, label=ORG, corpus=orgs)
 
 

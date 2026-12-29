@@ -253,3 +253,36 @@ def test_dotted_abbreviations_keep_their_last_dot():
         *("The", "(", "U.S.", ")", "team", "left", "Washington", ",", "D.C.", ",", "for", "the", "U.S."),
         *("Then", "J", ".", "Wexley", "."),
     ]
+
+
+def test_a_fake_company_never_reads_as_a_bare_surname_pair(monkeypatch):
+    from nerd.data import pii_swap
+
+    monkeypatch.setattr(pii_swap, "brand_word", lambda rng: "Quillbrand")
+    fakes = {
+        pii_swap.DocSwapper(rng=random.Random(seed), given_names=frozenset(), common_words=frozenset()).organization(
+            "Fennow Larkmoor"
+        )
+        for seed in range(20)
+    }
+    assert fakes == {"Quillbrand Quillbrand"}
+
+
+@pytest.mark.parametrize(
+    ("text", "labelled", "people"),
+    [
+        ("To: Wexley, Greg; Fennow, Zoe T.", ["Wexley", "Greg"], ["Wexley, Greg", "Fennow, Zoe T."]),
+        ("Wexley III, Greg <gwexley04@example.com>", ["Wexley"], ["Wexley III, Greg"]),
+        ("Thanks, Greg <gwexley04@example.com>", ["Greg"], ["Greg"]),
+        ("We saw Wexley, Greg and Zoe there", ["Wexley", "Greg", "Zoe"], ["Wexley", "Greg", "Zoe"]),
+        ("To: Quillpay, Inc; Thistlebury, Texas; done", [], []),
+    ],
+)
+def test_a_listed_surname_first_name_is_one_person(monkeypatch, text, labelled, people):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from synth import join_surname_first  # ty: ignore[unresolved-import]
+
+    spans = _spans(text, *((name, PERSON) for name in labelled))
+    assert [text[s.start : s.end] for s in join_surname_first(text, spans)] == people
