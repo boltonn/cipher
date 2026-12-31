@@ -20,11 +20,12 @@ echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packa
   > /etc/apt/sources.list.d/vscode.list
 apt-get update
 
+# First, because the NVIDIA packages update the kernel's startup files as they install
+apt-get install -y "linux-$KERNEL" cryptsetup-initramfs grub-efi-amd64 grub-efi-amd64-signed shim-signed
 # The kernel's own prebuilt NVIDIA modules are signed by Ubuntu, so they load with Secure Boot on.
 apt-get install -y \
-  "linux-$KERNEL" "linux-modules-nvidia-$NVIDIA-open-$KERNEL" "nvidia-driver-$NVIDIA-open" \
-  cryptsetup-initramfs grub-efi-amd64-signed shim-signed plymouth-theme-spinner \
-  ubuntu-desktop-minimal \
+  "linux-modules-nvidia-$NVIDIA-open-$KERNEL" "nvidia-driver-$NVIDIA-open" \
+  plymouth-theme-spinner ubuntu-desktop-minimal \
   bindfs \
   build-essential code git python3-venv
 

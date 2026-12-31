@@ -41,7 +41,7 @@ read -rp "This erases $what. Type $target to go on: " typed
 
 read -rsp "Passphrase for the drive: " passphrase; echo
 if [ $keep_data = 0 ]; then
-  [ ${#passphrase} -ge 12 ] || fail "Use at least 12 characters: it is all that protects a lost drive."
+  [ -n "$passphrase" ] || fail "The passphrase can't be empty."
   read -rsp "Again: " again; echo
   [ "$passphrase" = "$again" ] || fail "They don't match."
 fi

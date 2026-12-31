@@ -1,7 +1,5 @@
 # Installed for the drive user, newest version at build time. One per line.
 adpyke.vscode-sql-formatter
-anthropic.claude-code
-boto3typed.boto3-ide
 bradlc.vscode-tailwindcss
 brunnerh.insert-unicode
 charliermarsh.ruff
@@ -9,27 +7,16 @@ christian-kohler.npm-intellisense
 csstools.postcss
 cwan.native-ascii-converter
 dbaeumer.vscode-eslint
-docker.docker
 eamodio.gitlens
 esbenp.prettier-vscode
 grapecity.gc-excelviewer
 heybourn.headwind
 mechatroner.rainbow-csv
-ms-azuretools.vscode-containers
-ms-azuretools.vscode-docker
 ms-ceintl.vscode-language-pack-ru
 ms-python.debugpy
-ms-python.isort
 ms-python.python
 ms-python.vscode-pylance
-ms-toolsai.jupyter
-ms-toolsai.jupyter-keymap
-ms-toolsai.jupyter-renderers
-ms-toolsai.vscode-jupyter-cell-tags
-ms-toolsai.vscode-jupyter-slideshow
-ms-vscode-remote.remote-containers
 ms-vscode.makefile-tools
 redhat.vscode-yaml
-rust-lang.rust-analyzer
 sunaoka.json-unescaped-unicode
 wayou.vscode-todo-highlight

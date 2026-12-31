@@ -14,6 +14,8 @@ passphrase=/dev/shm/passphrase
 
 cleanup() {
   rm -f "$passphrase"
+  # Anything an install left running would keep the drive open. Only in the container, where this script is process 1.
+  if [ $$ = 1 ]; then kill -KILL -1 2> /dev/null || true; sleep 1; fi
   mountpoint -q "$root" && umount --recursive "$root"
   for name in cipher-data cipher-system; do [ ! -e /dev/mapper/$name ] || cryptsetup close $name; done
 }
@@ -56,7 +58,7 @@ mkfs.vfat -F 32 -n CIPHER-EFI "$(part 1)" > /dev/null
 mkdir -p "$root"
 mount /dev/mapper/cipher-system "$root"
 mmdebstrap --variant=minbase --components=main,restricted,universe,multiverse \
-  --include=ca-certificates,systemd-sysv,sudo noble "$root" \
+  --include=apt,ca-certificates,systemd-sysv,sudo noble "$root" \
   "deb http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse" \
   "deb http://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse" \
   "deb http://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse"
@@ -91,10 +93,19 @@ TAB
 cp -r --no-preserve=ownership "$here/files/." "$root/"
 chmod 440 "$root/etc/sudoers.d/cipher"
 cp -r /coding/. "$root/usr/local/"
-mount --bind /dev "$root/dev"
+# Packages set up a startup loader as they install, so the new system sees only the drive: not this computer's own
+# disks, nor its firmware's list of what to start.
+mount -t tmpfs -o mode=755 tmpfs "$root/dev"
+mkdir "$root/dev/pts" "$root/dev/shm" "$root/dev/mapper"
+cp -a /dev/{null,zero,full,random,urandom,tty} "$disk" "$(part 1)" "$(part 2)" "$(part 3)" "$(part 4)" "$root/dev/"
+cp -aL /dev/mapper/{control,cipher-system,cipher-data} "$root/dev/mapper/"
+ln -s /proc/self/fd "$root/dev/fd"
+ln -s pts/ptmx "$root/dev/ptmx"
 mount --bind /dev/pts "$root/dev/pts"
+mount -t tmpfs tmpfs "$root/dev/shm"
 mount -t proc proc "$root/proc"
 mount -t sysfs sys "$root/sys"
+[ ! -d "$root/sys/firmware" ] || mount -t tmpfs tmpfs "$root/sys/firmware"
 mount -t tmpfs tmpfs "$root/run"
 mkdir -p "$root/var/cache/apt/archives" "$root/run/bootable" "$root/cache"
 mount --bind /cache "$root/cache"
