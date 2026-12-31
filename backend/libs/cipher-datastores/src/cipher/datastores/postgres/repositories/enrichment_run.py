@@ -39,6 +39,7 @@ from cipher.schemas.ingestion.run_plan import (
     NOT_STARTED,
     STAGING_RUN,
     RunStatus,
+    StagingParams,
     plan_outlook,
     required_steps,
 )
@@ -669,6 +670,17 @@ class PostgresEnrichmentRunRepository:
             .limit(1)
         )
         return (await self.session.execute(stmt)).scalar()
+
+    async def latest_staging(self, *, dataset_id: str) -> StagingParams | None:
+        """What a dataset was last staged from, and how."""
+        stmt = (
+            select(EnrichmentRunTable.params)
+            .where(EnrichmentRunTable.enrichment_type == STAGING_RUN, EnrichmentRunTable.dataset_id == dataset_id)
+            .order_by(EnrichmentRunTable.date_created.desc())
+            .limit(1)
+        )
+        params = (await self.session.execute(stmt)).scalar()
+        return StagingParams.model_validate(params) if params else None
 
     async def dataset_ids_noted(self, note: str) -> list[str]:
         """Datasets that still exist and had a plan queued with this note."""

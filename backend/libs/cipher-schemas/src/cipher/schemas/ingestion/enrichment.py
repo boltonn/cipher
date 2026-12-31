@@ -340,6 +340,23 @@ READABLE_FILES: dict[EnrichmentType, FiletypeSelection] = {
 # analytic only when they actually have extracted text (OCR'd images, opted-in tables).
 TEXT_NATIVE_GROUPS: frozenset[str] = frozenset({"document", "email"})
 
+READ_LAST_BYTES = 16 * 1024 * 1024
+"""Staging can leave a file from this size for after the analytics, if none of them reads it (`is_read_last`)."""
+
+# `text` is only read when asked for (its types can be added to a text analytic), so it isn't left either.
+_READABLE_GROUPS: frozenset[str] = frozenset(
+    {
+        "text",
+        *(group for groups in DEFAULT_FILETYPE_GROUPS.values() for group in groups),
+        *(group for files in READABLE_FILES.values() for group in files.filetype_groups),
+    }
+)
+
+
+def is_read_last(*, filetype_group: str, size: int) -> bool:
+    """Whether a file is large and of a kind no analytic reads, such as a video."""
+    return size >= READ_LAST_BYTES and filetype_group not in _READABLE_GROUPS
+
 
 def enrichment_prerequisites(enrichment_type: EnrichmentType) -> list[EnrichmentType]:
     """Every enrichment that must complete before `enrichment_type`, transitively.

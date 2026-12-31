@@ -11,6 +11,8 @@ export type StepType = string;
 
 export const STAGING = "staging";
 export const ENTITY_RESOLUTION = "entityResolution";
+/** Stages the large files staging left for last. */
+export const REMAINING_FILES = "remainingFiles";
 
 export interface PlanStepInput {
   stepType: StepType;

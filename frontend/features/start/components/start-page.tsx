@@ -20,7 +20,7 @@ import { useMe } from "@/features/users/hooks/use-me";
 import { PAGE_CONTAINER } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 import { BatteryLow, FolderInput, TriangleAlert } from "lucide-react";
-import { usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
 
 /** The look of every card in the app's own dataset pages. */
 export const CARD = "rounded-2xl border border-border bg-muted/40 backdrop-blur-2xl";
@@ -44,11 +44,11 @@ const TITLES: Record<StartStep, string> = {
   analytics: "Analytics",
 };
 
-/** Where this page is on the way from a new computer to results. Earlier steps can be opened until staging starts. */
+/** Where this page is on the way from a new computer to results. Earlier steps can be opened until the files are staged. */
 function StartSteps({ current, outcomes = {} }: { current: StartStep; outcomes?: StepOutcomes }) {
   const { data: status } = useStartStatus();
   const { skippedOn, openStep } = useStartView();
-  const isHome = usePathname() === "/";
+  const router = useRouter();
   const position = START_STEPS.indexOf(current);
   const checked = status?.check.steps ?? [];
   const about: Record<StartStep, string> = {
@@ -67,11 +67,17 @@ function StartSteps({ current, outcomes = {} }: { current: StartStep; outcomes?:
 
   return (
     <nav aria-label="Steps" className="mb-10">
-      <Stepper value={position + 1} onValueChange={(value) => openStep(START_STEPS[value - 1])}>
+      <Stepper
+        value={position + 1}
+        onValueChange={(value) => {
+          openStep(START_STEPS[value - 1]);
+          router.push("/");
+        }}
+      >
         <StepperNav>
           {START_STEPS.map((step, index) => {
             const isCheck = step === "check";
-            const Item = isHome && index < position ? StepperTrigger : "div";
+            const Item = current !== "analytics" && index < position ? StepperTrigger : "div";
             return (
               <StepperItem
                 key={step}

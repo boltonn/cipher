@@ -1,7 +1,14 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { FiletypeRegistry } from "@/features/docs/components/filetype-registry";
 import { FiletypingSteps } from "@/features/docs/components/filetyping-steps";
 import { SectionLabel } from "@/features/start/components/start-page";
@@ -22,18 +29,22 @@ export function FiletypingInfo() {
           <Info className="size-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[88vh] gap-0 overflow-y-auto p-7 sm:max-w-5xl">
-        <DialogTitle className="text-lg tracking-tight normal-case">How files are identified</DialogTitle>
-        <DialogDescription className="mt-1 mb-6 text-sm">
-          A file&apos;s name can be wrong or missing, so Cipher checks what each file really is, in this order.
-        </DialogDescription>
-        <FiletypingSteps />
-        <section aria-label="File types" className="mt-7 border-t border-border pt-6">
-          <SectionLabel>Every type it can identify</SectionLabel>
-          <div className="mt-3">
-            <FiletypeRegistry />
+      <DialogContent className="flex h-[88vh] flex-col gap-0 p-0 sm:max-w-5xl">
+        <DialogHeader className="gap-1 border-b border-border px-7 py-5">
+          <DialogTitle className="text-lg tracking-tight normal-case">How files are identified</DialogTitle>
+          <DialogDescription>
+            A file&apos;s name can be wrong or missing, so Cipher checks what each file really is, in this order.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
+          <div className="pt-6">
+            <FiletypingSteps />
           </div>
-        </section>
+          <section aria-label="File types" className="mt-7 border-t border-border pt-6">
+            <SectionLabel>Every type it can identify</SectionLabel>
+            <FiletypeRegistry surface="bg-popover" />
+          </section>
+        </div>
       </DialogContent>
     </Dialog>
   );

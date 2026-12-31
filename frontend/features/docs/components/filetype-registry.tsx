@@ -11,6 +11,7 @@ import type { Filetype } from "@/features/docs/api";
 import { useFiletypes } from "@/features/docs/hooks/use-filetypes";
 import { FiletypeGroupIcon, filetypeGroupIcon } from "@/features/files/components/filetype-group-icon";
 import { filetypeGroupLabel, filetypeLabel } from "@/features/files/lib/filetype-tree";
+import { cn } from "@/lib/utils";
 import { Search } from "lucide-react";
 import { useState } from "react";
 
@@ -19,8 +20,11 @@ const GRID =
 const WIDE_ONLY = "@max-2xl:hidden";
 const NOTHING: FilterTreeSelection = { groups: [], items: [] };
 
-/** Every file type staging can identify, with the analytics that read it, to search and filter. */
-export function FiletypeRegistry() {
+/**
+ * Every file type staging can identify, with the analytics that read it, to search and filter. The page or window it is
+ * in scrolls, with the search kept in view.
+ */
+export function FiletypeRegistry({ surface = "bg-background" }: { /** What is behind it. */ surface?: string }) {
   const { data, isError, refetch } = useFiletypes();
   const { data: config } = useEnrichmentConfig();
   const [query, setQuery] = useState("");
@@ -59,63 +63,62 @@ export function FiletypeRegistry() {
     .toSorted((a, b) => b.readers.length - a.readers.length);
 
   return (
-    <div>
-      <FilterBar className="mb-3">
-        <SearchBarShell isActive={false} icon={<Search className="size-3.5" />} className="w-72">
-          <SearchInput
-            value={query}
-            onSearch={setQuery}
-            placeholder="Search a type or extension"
-            ariaLabel="Search file types"
-            historyKey={false}
-          />
-        </SearchBarShell>
-        <FilterPill menu label="Group" summary={treeSummary(nodes, selection)} onClear={() => setSelection(NOTHING)}>
-          <FilterTree nodes={nodes} selection={selection} onChange={setSelection} />
-        </FilterPill>
-        <p className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {shown.length === data.length ? `${data.length} file types` : `${shown.length} of ${data.length} file types`}
-        </p>
-      </FilterBar>
-      <div className="@container overflow-hidden rounded-lg border border-border">
+    <div className="@container">
+      <div className={cn("sticky top-0 z-10 pt-3", surface)}>
+        <FilterBar className="mb-3">
+          <SearchBarShell isActive={false} icon={<Search className="size-3.5" />} className="w-72">
+            <SearchInput
+              value={query}
+              onSearch={setQuery}
+              placeholder="Search a type or extension"
+              ariaLabel="Search file types"
+              historyKey={false}
+            />
+          </SearchBarShell>
+          <FilterPill menu label="Group" summary={treeSummary(nodes, selection)} onClear={() => setSelection(NOTHING)}>
+            <FilterTree nodes={nodes} selection={selection} onChange={setSelection} />
+          </FilterPill>
+          <p className="ml-auto text-xs text-muted-foreground tabular-nums">
+            {shown.length === data.length
+              ? `${data.length} file types`
+              : `${shown.length} of ${data.length} file types`}
+          </p>
+        </FilterBar>
         <div
-          className={`${GRID} border-b border-border bg-muted/30 px-4 py-2 text-[11px] font-medium text-muted-foreground`}
+          className={`${GRID} rounded-t-lg border border-border bg-muted/30 px-4 py-2 text-[11px] font-medium text-muted-foreground`}
         >
           <span>Type</span>
           <span className={WIDE_ONLY}>Group</span>
           <span>Extensions</span>
           <span className={WIDE_ONLY}>Read by</span>
         </div>
-        <ul className="max-h-120 divide-y divide-border/50 overflow-y-auto text-sm">
-          {shown.map((item) => {
-            const readers = item.readers.join(", ");
-            return (
-              <li key={item.filetype} className={`${GRID} items-center px-4 py-2`}>
-                <span
-                  className="flex min-w-0 items-center gap-2 font-medium text-foreground"
-                  title={item.mimeType ?? ""}
-                >
-                  <FiletypeGroupIcon
-                    filetypeGroup={item.filetypeGroup}
-                    className="size-3.5 shrink-0 text-muted-foreground"
-                  />
-                  <span className="truncate">{filetypeLabel(item.filetype)}</span>
-                </span>
-                <span className={`${WIDE_ONLY} truncate text-muted-foreground`}>
-                  {filetypeGroupLabel(item.filetypeGroup)}
-                </span>
-                <span className="truncate font-mono text-xs text-muted-foreground">
-                  {item.extensions.map((extension) => `.${extension}`).join(" ")}
-                </span>
-                <span className={`${WIDE_ONLY} truncate text-muted-foreground`} title={readers}>
-                  {readers || "Listed and searchable by name only"}
-                </span>
-              </li>
-            );
-          })}
-          {!shown.length && <li className="px-4 py-8 text-center text-muted-foreground">No file type matches</li>}
-        </ul>
       </div>
+      <ul className="divide-y divide-border/50 rounded-b-lg border border-t-0 border-border text-sm">
+        {shown.map((item) => {
+          const readers = item.readers.join(", ");
+          return (
+            <li key={item.filetype} className={`${GRID} items-center px-4 py-2`}>
+              <span className="flex min-w-0 items-center gap-2 font-medium text-foreground" title={item.mimeType ?? ""}>
+                <FiletypeGroupIcon
+                  filetypeGroup={item.filetypeGroup}
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate">{filetypeLabel(item.filetype)}</span>
+              </span>
+              <span className={`${WIDE_ONLY} truncate text-muted-foreground`}>
+                {filetypeGroupLabel(item.filetypeGroup)}
+              </span>
+              <span className="truncate font-mono text-xs text-muted-foreground">
+                {item.extensions.map((extension) => `.${extension}`).join(" ")}
+              </span>
+              <span className={`${WIDE_ONLY} truncate text-muted-foreground`} title={readers}>
+                {readers || "Listed and searchable by name only"}
+              </span>
+            </li>
+          );
+        })}
+        {!shown.length && <li className="px-4 py-8 text-center text-muted-foreground">No file type matches</li>}
+      </ul>
     </div>
   );
 }

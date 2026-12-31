@@ -69,6 +69,9 @@ export interface DriveSummary {
   fileCount: number;
   sizeBytes: number;
   byFiletypeGroup: FiletypeBreakdownItem[];
+  /** Large files no analytic reads, such as videos, which are read after the analytics. */
+  readLastCount: number;
+  readLastBytes: number;
   /** False when it holds too much to count in a few seconds: the numbers are "at least". */
   isComplete: boolean;
   /** The dataset this folder was already processed as. */

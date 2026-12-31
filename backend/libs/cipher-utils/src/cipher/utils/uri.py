@@ -149,6 +149,21 @@ def is_drive_connected(folder: "str | Path | UPath") -> bool:
     return not os.major(device) or not drives.is_dir() or (drives / f"{os.major(device)}:{os.minor(device)}").exists()
 
 
+def is_on_hard_disk(folder: "str | Path | UPath") -> bool:
+    """Whether a local folder is on a spinning disk, which reads several files at once slower than one by one.
+
+    False when Linux doesn't say, as for a network folder.
+    """
+    device = local_path(folder).stat().st_dev
+    disk = Path(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}").resolve()
+    if (disk / "partition").exists():
+        disk = disk.parent
+    try:
+        return (disk / "queue/rotational").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
 async def list_files(
     uri: "str | Path | UPath",
     *,

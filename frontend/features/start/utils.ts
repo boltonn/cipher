@@ -10,9 +10,17 @@ import {
   type FiletypeSelection,
   type ParamValues,
 } from "@/features/datasets/request-types";
-import type { EnrichmentProgress, SweepStep } from "@/features/datasets/types";
-import { ENTITY_RESOLUTION, STAGING, type PlanRun, type PlanStepInput, type RunPlan } from "@/features/runs/types";
-import { LIVE, stagingProgress } from "@/features/runs/utils";
+import type { EnrichmentProgress, FiletypeBreakdownItem, SweepStep } from "@/features/datasets/types";
+import { filetypeLabel } from "@/features/files/lib/filetype-tree";
+import {
+  ENTITY_RESOLUTION,
+  REMAINING_FILES,
+  STAGING,
+  type PlanRun,
+  type PlanStepInput,
+  type RunPlan,
+} from "@/features/runs/types";
+import { LIVE, stagingProgress, type LargeFiles } from "@/features/runs/utils";
 import type { CheckedStep, DriveFolder, DriveSummary } from "@/features/start/types";
 import { formatBytes } from "@/lib/utils";
 import { addSeconds, format, isSameDay, parseISO } from "date-fns";
@@ -22,8 +30,8 @@ const DATASET_PROFILE = "datasetProfile";
 /** What staging runs: listing and identifying the files, then the ones inside archives. */
 export const STAGING_STEPS: ReadonlySet<string> = new Set([STAGING, "archiveExtraction"]);
 
-/** The steps added after the chosen analytics, which make their results browsable. */
-export const FINISHING_STEPS: ReadonlySet<string> = new Set([ENTITY_RESOLUTION, DATASET_PROFILE]);
+/** The steps added after the chosen analytics: they make the results browsable, and stage what was left for last. */
+export const FINISHING_STEPS: ReadonlySet<string> = new Set([ENTITY_RESOLUTION, DATASET_PROFILE, REMAINING_FILES]);
 
 export const stepLabel = (stepType: string) =>
   stepType === STAGING
@@ -32,7 +40,9 @@ export const stepLabel = (stepType: string) =>
       ? "Entity resolution"
       : stepType === DATASET_PROFILE
         ? "Overview"
-        : metaFor(stepType).label;
+        : stepType === REMAINING_FILES
+          ? "Remaining files"
+          : metaFor(stepType).label;
 
 /** The parts of the backend's `NVIDIA GeForce RTX 5090 Laptop GPU 24 GB · Intel(R) Core(TM) Ultra 9 · 24 threads · 32 GB`. */
 export function describeComputer(computer: string): { gpu: string | null; processor: string; memory: string } {
@@ -142,6 +152,13 @@ export const datasetHref = (datasetId: string, plans: RunPlan[]): string =>
 
 export const fileCount = (count: number) => `${count.toLocaleString()} ${count === 1 ? "file" : "files"}`;
 
+/** `17 QT, 3 MP4`: how many of each filetype, without the ones there are fewest of. */
+export const typesText = (items: FiletypeBreakdownItem[], most = 3) =>
+  items
+    .slice(0, most)
+    .map(({ filetype, count }) => `${count.toLocaleString()} ${filetypeLabel(filetype)}`)
+    .join(", ") + (items.length > most ? " and others" : "");
+
 /** `12 of 14 analytics`, or `14 analytics` once they are all done. */
 export function analyticCount(done: number, total: number): string {
   const all = `${total} ${total === 1 ? "analytic" : "analytics"}`;
@@ -183,19 +200,29 @@ const DRIVE_SPEEDS = [
 const SECONDS_TO_IDENTIFY = 0.002;
 
 /** Roughly how long staging takes from a fast and from a slow drive. */
-export function stagingTimes({ fileCount, sizeBytes }: DriveSummary, checked: CheckedStep | undefined) {
+export function stagingTimes(
+  { fileCount, sizeBytes, readLastCount, readLastBytes }: DriveSummary,
+  checked: CheckedStep | undefined
+) {
   const identify =
     checked?.unitCount && checked.durationSeconds ? checked.durationSeconds / checked.unitCount : SECONDS_TO_IDENTIFY;
   return DRIVE_SPEEDS.map(({ label, bytesPerSecond, secondsPerFile }) => ({
     label,
-    seconds: fileCount * (identify + secondsPerFile) + sizeBytes / bytesPerSecond,
+    seconds: (fileCount - readLastCount) * (identify + secondsPerFile) + (sizeBytes - readLastBytes) / bytesPerSecond,
   }));
 }
 
+/** Before this, how fast it has gone says little. */
+const SECONDS_TO_JUDGE_SPEED = 3;
+
 /** Seconds until every file is staged, by how fast it has gone up to now. */
 export function stagingTimeLeft(step: PlanRun): number | undefined {
-  const { total, staged, alreadyStaged, unreadable, seconds } = stagingProgress(step);
-  return total && staged ? ((total - alreadyStaged - unreadable - staged) * seconds) / staged : undefined;
+  const { total, identified, alreadyStaged, unreadable, bytesRead, totalBytes, seconds } = stagingProgress(step);
+  if (seconds < SECONDS_TO_JUDGE_SPEED) return undefined;
+  const byFiles = total && identified ? (total - alreadyStaged - unreadable - identified) / identified : undefined;
+  const byBytes = totalBytes && bytesRead ? (totalBytes - bytesRead) / bytesRead : undefined;
+  const rest = byBytes ?? byFiles;
+  return rest === undefined ? undefined : rest * seconds;
 }
 
 /** What went wrong, from a step's output: a traceback's last line, without the name of the exception. */
@@ -247,9 +274,21 @@ export function assume(
   return value === undefined ? others : { ...others, [key]: value };
 }
 
-/** The analytics to queue with their options, plus the finishing steps that make their results browsable. */
-export function stepsToQueue(chosen: string[], options: Choices["options"]): PlanStepInput[] {
-  const finishing = chosen.includes("entityExtraction") ? [ENTITY_RESOLUTION, DATASET_PROFILE] : [DATASET_PROFILE];
+/** The large files staging left for last, until they are staged too. */
+export function filesLeft(plans: RunPlan[]): LargeFiles | null {
+  const byType = new Map(latestSteps(plans).map((step) => [step.stepType, step]));
+  const staging = byType.get(STAGING);
+  const large = staging && stagingProgress(staging).large;
+  return large?.isLeft && byType.get(REMAINING_FILES)?.status !== "completed" ? large : null;
+}
+
+/** The analytics to queue with their options, plus the finishing steps. */
+export function stepsToQueue(chosen: string[], options: Choices["options"], hasFilesLeft: boolean): PlanStepInput[] {
+  const finishing = [
+    ...(chosen.includes("entityExtraction") ? [ENTITY_RESOLUTION] : []),
+    DATASET_PROFILE,
+    ...(hasFilesLeft ? [REMAINING_FILES] : []),
+  ];
   return [...chosen, ...finishing].map((stepType) => ({ stepType, parameters: options[stepType] }));
 }
 
@@ -379,12 +418,24 @@ export function unfinishedSteps(steps: PlanRun[]): PlanRun[] {
 
 /** How far a step is: 0 to 1 once what it goes through is counted, and in words. */
 export function stepProgress(step: PlanRun, progress: EnrichmentProgress | undefined) {
-  if (step.stepType === STAGING) {
-    const { total, staged, alreadyStaged, unreadable } = stagingProgress(step);
-    const done = staged + alreadyStaged + unreadable;
-    return total
-      ? { share: done / total, detail: `${done.toLocaleString()} of ${fileCount(total)}` }
-      : { share: undefined, detail: done ? `${fileCount(done)} so far` : "Counting the files" };
+  if (step.stepType === STAGING || step.stepType === REMAINING_FILES) {
+    const { identified, unreadable, bytesRead, totalBytes, ...staging } = stagingProgress(step);
+    // of the remaining files, the ones staged before are not worth counting again
+    const before = step.stepType === STAGING ? 0 : staging.alreadyStaged;
+    const total = staging.total && staging.total - before;
+    const done = identified + staging.alreadyStaged - before + unreadable;
+    // a bucket is listed while it is read
+    if (!total) {
+      const read = bytesRead ? ` · ${formatBytes(bytesRead)} read` : "";
+      return { share: undefined, detail: done || read ? `${fileCount(done)} so far${read}` : "Counting the files" };
+    }
+    const files = done ? `${done.toLocaleString()} of ${fileCount(total)}` : fileCount(total);
+    return totalBytes
+      ? {
+          share: bytesRead / totalBytes,
+          detail: `${files} · ${formatBytes(bytesRead)} of ${formatBytes(totalBytes)} read`,
+        }
+      : { share: done / total, detail: files };
   }
   if (step.stepType === ENTITY_RESOLUTION) {
     const parts = (step.progress?.steps ?? []) as SweepStep[];

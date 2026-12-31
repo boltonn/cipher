@@ -29,7 +29,8 @@ disconnect. The drive's system has to turn off sleep and ignore the lid.
 started from the drive uses nothing installed on that laptop. The building computer needs Docker, an internet connection,
 the repo set up as in the [main README](../../README.md), and a Hugging Face login that can read the NER model.
 
-**Written but never run yet.** The first build downloads about 23 GB of models and a 141 GB street map of the world into
+**The base has started an HP Omen Max 16; Cipher opens there and lists an exFAT USB hard disk.** Models already in `~/models` are
+reused. Otherwise the first build downloads about 23 GB of them, and a 141 GB street map of the world, into
 `~/data/protomaps`; both go on where they stopped if the network drops. The SSD needs at least 400 GB.
 
 ```bash

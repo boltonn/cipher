@@ -21,8 +21,8 @@ apt-get update
 getent group postgres > /dev/null || groupadd --system --gid 150 postgres
 id postgres > /dev/null 2>&1 \
   || useradd --system --uid 150 --gid postgres --home-dir /var/lib/postgresql --shell /bin/bash postgres
-mkdir -p /etc/postgresql-common
-echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf
+mkdir -p /etc/postgresql-common/createcluster.d
+echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/cipher.conf
 curl -fsSL -o /tmp/pg_search.deb \
   "https://github.com/paradedb/paradedb/releases/download/v$PG_SEARCH/postgresql-18-pg-search_$PG_SEARCH-1PARADEDB-noble_amd64.deb"
 echo "$PG_SEARCH_SHA256  /tmp/pg_search.deb" | sha256sum --check --quiet
@@ -36,7 +36,7 @@ cp "$here/postgres.conf" /etc/postgresql/18/main/conf.d/cipher.conf
 
 mkdir -p $app /data/models /data/cipher /drives
 tar --extract --no-same-owner --file "$prepared/source.tar" --directory $app
-cat $app/assets/bootable/cipher.env $app/assets/bootable/cipher/drive.env > $app/backend/.env
+cat $app/assets/bootable/cipher.env $app/assets/bootable/cipher/drive.env "$prepared/models.env" > $app/backend/.env
 cp -r --update --no-preserve=ownership --preserve=timestamps "$prepared/models/." /data/models/
 # Stays on the data partition: an update only copies a newer one
 cp --update --no-preserve=ownership --preserve=timestamps "$prepared/world.pmtiles" /data/

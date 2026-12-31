@@ -151,7 +151,7 @@ from cipher.schemas.ingestion.estimation import (
     total_estimate_seconds,
 )
 from cipher.schemas.ingestion.file import ArchiveSandbox
-from cipher.schemas.ingestion.run_plan import STAGING_RUN, StepPool
+from cipher.schemas.ingestion.run_plan import REMAINING_FILES_RUN, STAGING_RUN, StagingParams, StepPool
 from cipher.schemas.ingestion.table_mapping import TableMapping
 from cipher.schemas.interaction.llm import DEFAULT_LLM_CONCURRENCY, LLMProvider
 from cipher.schemas.interaction.tag import HAS_TEXT_TAG, IDENTITY_DOCUMENT_TAG
@@ -326,6 +326,9 @@ def load_files_cmd(
     ] = None,
     exclude: Annotated[list[str] | None, typer.Option(help="Glob that drops a file, repeatable")] = None,
     limit: Annotated[int | None, typer.Option(help="Stop after this many files")] = None,
+    leave_large: Annotated[
+        bool, typer.Option(help="Leave large files no analytic reads, such as videos, for load-remaining-files")
+    ] = False,
 ):
     """Stage files into a dataset: crawl the uri, type and hash each file, write `file` rows. No analysis.
 
@@ -343,7 +346,9 @@ def load_files_cmd(
                 enrichment_type=STAGING_RUN,
                 dataset_id=resolved_id,
                 unit=WorkUnit.FILE,
-                params={"uri": uri, "include": include or [], "exclude": exclude or [], "limit": limit},
+                params=StagingParams(
+                    uri=uri, include=include or [], exclude=exclude or [], limit=limit, leave_large=leave_large
+                ).model_dump(),
             ) as run:
                 run.units = await load_files(
                     session,
@@ -353,8 +358,47 @@ def load_files_cmd(
                     include=include or [],
                     exclude=exclude or [],
                     limit=limit,
+                    leave_large=leave_large,
                     on_progress=progress_writer(run.run_id),
                 )
+
+    asyncio.run(_run())
+
+
+@app.command("load-remaining-files")
+def load_remaining_files_cmd(
+    dataset_name: Annotated[str | None, typer.Option(help="Dataset name to scope to")] = None,
+    dataset_id: Annotated[str | None, typer.Option(help="Dataset ID to scope to")] = None,
+):
+    """Stage what `load-files --leave-large` left: the same folder again, with the large files.
+
+    Files already staged are skipped. The dataset's profile is recomputed, so that its overview counts them.
+    """
+    ensure_stage_env("staging")
+    from filetyper.models.main import FileTyper
+
+    async def _run():
+        async with get_session_context() as session:
+            resolved_id = await _resolve_dataset_id(session, dataset_id, dataset_name)
+            staging = await PostgresEnrichmentRunRepository(session=session).latest_staging(dataset_id=resolved_id)
+            if staging is None:
+                raise typer.BadParameter("nothing was staged into this dataset yet: run load-files first")
+            async with record_run(
+                enrichment_type=REMAINING_FILES_RUN, dataset_id=resolved_id, unit=WorkUnit.FILE
+            ) as run:
+                run.units = await load_files(
+                    session,
+                    staging.uri,
+                    dataset_id=resolved_id,
+                    file_typer=FileTyper(),
+                    include=staging.include,
+                    exclude=staging.exclude,
+                    limit=staging.limit,
+                    on_progress=progress_writer(run.run_id),
+                )
+                if run.units:
+                    await PostgresDatasetProfileRepository(session=session).compute(dataset_id=resolved_id)
+                    await session.commit()
 
     asyncio.run(_run())
 

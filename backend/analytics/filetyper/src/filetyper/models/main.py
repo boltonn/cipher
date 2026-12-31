@@ -96,10 +96,15 @@ class FileTyper:
             raise ValueError(f"Unsupported file input type: {type(file)}")
 
     def get_file_info(
-        self, path: Path, strategy: FilteTyperStrategy = FilteTyperStrategy.DEFAULT, name: str | None = None
+        self,
+        path: Path,
+        strategy: FilteTyperStrategy = FilteTyperStrategy.DEFAULT,
+        name: str | None = None,
+        *,
+        on_read: Callable[[int], None] | None = None,
     ) -> dict:
         """Hashes, size and `describe` for a local file (hashes/size are of the file as found)."""
-        hashes = compute_hashes(path, [HashType.MD5, HashType.SHA256])
+        hashes = compute_hashes(path, [HashType.MD5, HashType.SHA256], on_read=on_read)
         size = path.stat().st_size
         described = self.describe(
             md5=hashes[HashType.MD5], sha256=hashes[HashType.SHA256], size=size, path=path, name=name, strategy=strategy

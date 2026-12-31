@@ -91,5 +91,10 @@ class DriveSummary(BaseModel):
     file_count: int
     size_bytes: int
     by_filetype_group: list[FiletypeBreakdownItem] = Field(default_factory=list, description="Largest first")
+    read_last_count: int = Field(
+        default=0,
+        description="Large files no analytic reads, by name: read after the analytics, unless there are no others",
+    )
+    read_last_bytes: int = Field(default=0, description="The size of those")
     is_complete: bool = Field(description="False when there was more than could be counted quickly")
     dataset_id: str | None = Field(default=None, description="The dataset this folder was last processed into")

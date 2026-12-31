@@ -6,12 +6,16 @@ import { CARD } from "@/features/start/components/start-page";
 import { stepLabel } from "@/features/start/utils";
 import { cn } from "@/lib/utils";
 import type { IconComponent } from "@/types/common";
-import { Boxes, FolderSearch, Info, LayoutDashboard } from "lucide-react";
+import { Boxes, Film, FolderSearch, Info, LayoutDashboard } from "lucide-react";
 
 /** The steps around the analytics, which the rest of the app doesn't list. */
 const OTHER_STEPS: Record<string, { Icon: IconComponent; description: string }> = {
   staging: { Icon: FolderSearch, description: "Goes through every file to see what it is." },
   entityResolution: { Icon: Boxes, description: "Joins names of the same person, organization or place." },
+  remainingFiles: {
+    Icon: Film,
+    description: "Hashes the large files no analytic reads, such as videos, to find copies and so that they open.",
+  },
   datasetProfile: { Icon: LayoutDashboard, description: "Prepares the dataset's overview page." },
 };
 

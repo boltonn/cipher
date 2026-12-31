@@ -20,6 +20,7 @@ from cipher.orchestration.computer_check import check_computer, clear_checks, is
 from cipher.orchestration.session import get_session_context
 from cipher.orchestration.settings import settings as pipeline_settings
 from cipher.schemas.ingestion.dataset import FiletypeBreakdownItem
+from cipher.schemas.ingestion.enrichment import is_read_last
 from cipher.schemas.ingestion.run_plan import STAGING_RUN, RunStatus
 from cipher.schemas.ingestion.start import (
     COMPUTER_CHECK_NOTE,
@@ -144,6 +145,7 @@ def summarize_drive_folder(path: str, *, seconds: float = SUMMARY_SECONDS) -> Dr
     deadline = time.monotonic() + seconds
     groups: Counter[str] = Counter()
     size = 0
+    last_count = last_bytes = 0
     is_complete = True
 
     def refuse(exc: OSError) -> None:
@@ -153,14 +155,23 @@ def summarize_drive_folder(path: str, *, seconds: float = SUMMARY_SECONDS) -> Dr
     for directory, _, names in os.walk(folder, onerror=refuse):
         for name in names:
             with suppress(OSError):
-                size += os.stat(os.path.join(directory, name)).st_size
-                groups[_type_by_name(name)[1]] += 1
+                file_size = os.stat(os.path.join(directory, name)).st_size
+                group = _type_by_name(name)[1]
+                size += file_size
+                groups[group] += 1
+                if is_read_last(filetype_group=group, size=file_size):
+                    last_count += 1
+                    last_bytes += file_size
             if time.monotonic() > deadline:
                 is_complete = False
                 break
         if not is_complete:
             break
+    if last_count == groups.total():
+        last_count = last_bytes = 0
     return DriveSummary(
+        read_last_count=last_count,
+        read_last_bytes=last_bytes,
         file_count=groups.total(),
         size_bytes=size,
         by_filetype_group=[FiletypeBreakdownItem(filetype=group, count=count) for group, count in groups.most_common()],

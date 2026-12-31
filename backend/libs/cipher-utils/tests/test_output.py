@@ -6,7 +6,15 @@ from pathlib import Path
 import pytest
 
 from cipher.utils.output import OutputStore
-from cipher.utils.uri import is_drive_connected, list_files, local_copy, local_path, matches, read_bytes
+from cipher.utils.uri import (
+    is_drive_connected,
+    is_on_hard_disk,
+    list_files,
+    local_copy,
+    local_path,
+    matches,
+    read_bytes,
+)
 
 
 def test_local_path_decodes_file_uris(tmp_path: Path) -> None:
@@ -98,3 +106,18 @@ def test_an_empty_or_missing_folder_is_no_connected_drive(tmp_path: Path) -> Non
     assert not is_drive_connected(tmp_path)
     (tmp_path / "a.txt").write_bytes(b"x")
     assert is_drive_connected(tmp_path)
+
+
+@pytest.mark.parametrize(("rotational", "expected"), [("1\n", True), ("0\n", False), (None, False)])
+def test_is_on_hard_disk_asks_the_disk_of_a_partition(tmp_path: Path, monkeypatch, rotational, expected):
+    partition = tmp_path / "sys/sda/sda1"
+    partition.mkdir(parents=True)
+    (partition / "partition").write_text("1")
+    if rotational:
+        (partition.parent / "queue").mkdir()
+        (partition.parent / "queue/rotational").write_text(rotational)
+    resolve = Path.resolve
+    monkeypatch.setattr(
+        Path, "resolve", lambda self, *a, **k: partition if "/dev/block/" in str(self) else resolve(self, *a, **k)
+    )
+    assert is_on_hard_disk(tmp_path) is expected

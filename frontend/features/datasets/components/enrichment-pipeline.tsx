@@ -25,7 +25,7 @@ import { RunStepsDialog } from "@/features/runs/components/run-steps-dialog";
 import { StageFilesDialog } from "@/features/runs/components/stage-files-dialog";
 import { StepMenu } from "@/features/runs/components/step-menu";
 import { useRunPlanActions, useRunPlans } from "@/features/runs/hooks/use-run-plans";
-import { ENTITY_RESOLUTION, STAGING } from "@/features/runs/types";
+import { ENTITY_RESOLUTION, REMAINING_FILES, STAGING } from "@/features/runs/types";
 import {
   LIVE,
   WAITING,
@@ -45,7 +45,7 @@ import {
 } from "@/features/datasets/request-types";
 import type { EnrichmentProgress } from "@/features/datasets/types";
 import { deriveState, metaFor, unitNoun, type StepState } from "@/features/datasets/enrichment-steps";
-import { cn, formatCompactNumber } from "@/lib/utils";
+import { cn, formatBytes, formatCompactNumber } from "@/lib/utils";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -65,7 +65,13 @@ import { useState } from "react";
 
 /** Display name of any plan step: an analytic, staging, or entity resolution. */
 const labelFor = (stepType: string) =>
-  stepType === STAGING ? "Staging" : stepType === ENTITY_RESOLUTION ? "Entity resolution" : metaFor(stepType).label;
+  stepType === STAGING
+    ? "Staging"
+    : stepType === ENTITY_RESOLUTION
+      ? "Entity resolution"
+      : stepType === REMAINING_FILES
+        ? "Remaining files"
+        : metaFor(stepType).label;
 
 /** A planned step that is waiting or running owns the row's status. */
 const isActive = (planned: PlannedStep | undefined) =>
@@ -214,8 +220,10 @@ function StagingRow({
       </div>
       {step && isPlannedActive && crawl && (
         <p className="mt-1 pl-14 text-[11px] text-muted-foreground">
-          {formatCompactNumber(crawl.staged)} staged of {formatCompactNumber(crawl.total ?? crawl.found)}{" "}
+          {formatCompactNumber(crawl.identified)} identified of {formatCompactNumber(crawl.total ?? crawl.found)}{" "}
           {crawl.total === null ? "found" : "files"}
+          {crawl.bytesRead > 0 &&
+            ` · ${formatBytes(crawl.bytesRead)}${crawl.totalBytes ? ` of ${formatBytes(crawl.totalBytes)}` : ""} read`}
           {crawl.alreadyStaged > 0 && ` · ${formatCompactNumber(crawl.alreadyStaged)} already staged`}
           {crawl.total === null && !crawl.isListingDone && " · still listing"}
         </p>

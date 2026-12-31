@@ -12,7 +12,7 @@ import { FiletypeGroupIcon } from "@/features/files/components/filetype-group-ic
 import { filetypeGroupLabel, filetypeLabel } from "@/features/files/lib/filetype-tree";
 import { useRunPlanActions } from "@/features/runs/hooks/use-run-plans";
 import { STAGING, type PlanRun, type RunPlan } from "@/features/runs/types";
-import { LIVE, stagingProgress } from "@/features/runs/utils";
+import { LIVE, stagingProgress, type LargeFiles } from "@/features/runs/utils";
 import { FiletypingInfo } from "@/features/start/components/filetyping-info";
 import { FiletypeCounts } from "@/features/start/components/file-counts";
 import { CARD, SectionLabel, StartPage } from "@/features/start/components/start-page";
@@ -24,6 +24,7 @@ import {
   datasetState,
   errorLine,
   fileCount,
+  filesLeft,
   freeName,
   latestSteps,
   STAGING_STEPS,
@@ -31,6 +32,7 @@ import {
   stagingTimes,
   stepProgress,
   timeText,
+  typesText,
 } from "@/features/start/utils";
 import { cn, formatBytes } from "@/lib/utils";
 import { formatDuration } from "@/features/datasets/request-types";
@@ -59,7 +61,8 @@ const PARTS = [
   {
     stepType: STAGING,
     title: "Identify every file",
-    about: "Reads each file in full to work out what it really is, whatever its name says.",
+    about:
+      "Works out what each file really is, whatever its name says, and reads it to the end to compute its hash, which finds copies. Large files no analytic reads, such as videos, are hashed after the analytics instead.",
     info: <FiletypingInfo />,
   },
   {
@@ -277,6 +280,14 @@ export function StageFiles({ folder, onBegun }: { folder: DriveFolder; onBegun: 
                 </>
               )}
               .
+              {summary.readLastCount > 0 && (
+                <>
+                  {" "}
+                  {fileCount(summary.readLastCount)} that no analytic reads, such as videos (
+                  {formatBytes(summary.readLastBytes)}), {summary.readLastCount === 1 ? "is" : "are"} hashed after your
+                  analytics, so {summary.readLastCount === 1 ? "it doesn't" : "they don't"} hold them up.
+                </>
+              )}
             </span>
           </p>
         )}
@@ -285,11 +296,25 @@ export function StageFiles({ folder, onBegun }: { folder: DriveFolder; onBegun: 
   );
 }
 
+/** Files counted by `keyOf`, most first. */
+function countBy(items: FiletypeBreakdownItem[], keyOf: (item: FiletypeBreakdownItem) => string) {
+  const counts = new Map<string, FiletypeBreakdownItem>();
+  for (const item of items) {
+    const key = keyOf(item);
+    counts.set(key, { ...item, filetype: key, count: item.count + (counts.get(key)?.count ?? 0) });
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count);
+}
+
+const groupsOf = (large: LargeFiles) => countBy(large.byFiletype, (item) => item.filetypeGroup ?? item.filetype);
+
 /** How many files there are of each kind, as bars, with the types that make up most of each. */
-function FoundFiles({ stats }: { stats: DatasetStatsResponse }) {
-  const most = Math.max(...stats.byFiletypeGroup.map((item) => item.count));
+function FoundFiles({ stats, left }: { stats: DatasetStatsResponse; left: LargeFiles | null }) {
+  const groups = countBy([...stats.byFiletypeGroup, ...(left ? groupsOf(left) : [])], (item) => item.filetype);
+  const types = countBy([...stats.byFiletype, ...(left?.byFiletype ?? [])], (item) => item.filetype);
+  const most = Math.max(...groups.map((item) => item.count));
   const typesOf = (group: string) =>
-    stats.byFiletype
+    types
       .filter((item) => item.filetypeGroup === group)
       .slice(0, 4)
       .map((item: FiletypeBreakdownItem) => filetypeLabel(item.filetype))
@@ -301,7 +326,7 @@ function FoundFiles({ stats }: { stats: DatasetStatsResponse }) {
         <FiletypingInfo />
       </div>
       <ul className="space-y-1">
-        {stats.byFiletypeGroup.map(({ filetype: group, count }) => (
+        {groups.map(({ filetype: group, count }) => (
           <li key={group} className="grid h-9 grid-cols-[11rem_minmax(0,1fr)_5rem_12rem] items-center gap-5 text-sm">
             <span className="flex items-center gap-3 font-medium text-foreground">
               <FiletypeGroupIcon filetypeGroup={group} className="size-4 text-primary" />
@@ -317,6 +342,13 @@ function FoundFiles({ stats }: { stats: DatasetStatsResponse }) {
           </li>
         ))}
       </ul>
+      {left && (
+        <p className="mt-4 text-sm text-muted-foreground">
+          {fileCount(left.count)} that no analytic reads ({typesText(left.byFiletype)}, {formatBytes(left.bytes)}){" "}
+          {left.count === 1 ? "is" : "are"} hashed after your analytics. Until then {left.count === 1 ? "it" : "they"}{" "}
+          can&apos;t be opened here.
+        </p>
+      )}
     </section>
   );
 }
@@ -341,6 +373,12 @@ export function StagingProgress({
   const secondsLeft = identifying && LIVE.includes(identifying.status) ? stagingTimeLeft(identifying) : undefined;
   const found = identifying && stagingProgress(identifying);
   const unreadable = found?.unreadable ?? 0;
+  const left = plan ? filesLeft([plan]) : null;
+  const chooseOthers = () => {
+    openTrail([]);
+    openStep("files");
+    router.push("/");
+  };
   const isEmpty = status === "notStarted" && !found?.staged && !found?.alreadyStaged && !stats.totalFiles;
   const isStaged = status === "notStarted" && stats.totalFiles > 0;
   const archives = progress?.find((entry) => entry.enrichmentType === "archiveExtraction")?.total ?? 0;
@@ -391,22 +429,27 @@ export function StagingProgress({
       description={text.description}
       footer={
         isEmpty ? (
-          <Button
-            className="h-10 px-5"
-            onClick={() => {
-              openTrail([]);
-              openStep("files");
-              router.push("/");
-            }}
-          >
+          <Button className="h-10 px-5" onClick={chooseOthers}>
             Choose other files
           </Button>
         ) : (
           <>
-            {plan && (isRunning || status === "pausing") && (
+            {!isStaged && (
               <Button
                 variant="outline"
                 className="mr-auto h-10 px-5"
+                disabled={cancelPlan.isPending}
+                onClick={() =>
+                  plan && isRunning ? cancelPlan.mutate(plan.planId, { onSuccess: chooseOthers }) : chooseOthers()
+                }
+              >
+                {isRunning ? "Stop and choose other files" : "Choose other files"}
+              </Button>
+            )}
+            {plan && (isRunning || status === "pausing") && (
+              <Button
+                variant="outline"
+                className="h-10 px-5"
                 disabled={isBusy}
                 onClick={() => cancelPlan.mutate(plan.planId)}
               >
@@ -443,7 +486,8 @@ export function StagingProgress({
               stats.totalFiles > 0 ? (
                 <>
                   <span className="shrink-0">
-                    {fileCount(stats.totalFiles)} · {formatBytes(stats.totalSizeBytes)}
+                    {fileCount(stats.totalFiles + (left?.count ?? 0))} ·{" "}
+                    {formatBytes(stats.totalSizeBytes + (left?.bytes ?? 0))}
                     {isStaged &&
                       archives > 0 &&
                       ` · ${archives.toLocaleString()} archive${archives === 1 ? "" : "s"} opened`}
@@ -451,7 +495,18 @@ export function StagingProgress({
                   {isRunning && <FiletypeCounts items={stats.byFiletypeGroup} />}
                 </>
               ) : (
-                isRunning && status !== "waiting" && "Counting the files…"
+                isRunning &&
+                status !== "waiting" &&
+                (found?.total && found.totalBytes ? (
+                  <>
+                    <span className="shrink-0">
+                      {fileCount(found.total)} · {formatBytes(found.totalBytes)} to read
+                    </span>
+                    {found.large && <FiletypeCounts items={groupsOf(found.large)} />}
+                  </>
+                ) : (
+                  "Counting the files…"
+                ))
               )
             }
           >
@@ -509,7 +564,7 @@ export function StagingProgress({
               </div>
             </div>
           )}
-          {isStaged && <FoundFiles stats={stats} />}
+          {isStaged && <FoundFiles stats={stats} left={left} />}
         </section>
       )}
     </StartPage>

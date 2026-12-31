@@ -60,3 +60,37 @@ def test_glued_leading_punctuation_does_not_tag_the_word():
     offs, word_tags, scores = NerdModel._pool_words(text, offsets, tags, [0.9] * len(tags), word_ids)
     spans = model._merge(text, offs, word_tags, scores)
     assert [text[s:e] for s, e, _, _ in spans] == ["Greg Wexley", "Zoe Wexley"]
+
+
+def test_scripts_without_spaces_are_not_pooled_into_one_word():
+    """`格雷格在上海 Wexley`: the tokenizer calls a whole Chinese run one word; a spaced name is still pooled whole."""
+    text = "格雷格在上海 Wexley"
+    offsets = [(0, 1), (1, 3), (3, 4), (4, 6), (7, 10), (10, 13)]
+    word_ids = [0, 0, 0, 0, 1, 1]
+    tags = ["B-person", "I-person", "O", "B-location", "B-person", "O"]
+    model = NerdModel.__new__(NerdModel)
+    offs, word_tags, scores = NerdModel._pool_words(text, offsets, tags, [0.9] * len(tags), word_ids)
+    spans = model._merge(text, offs, word_tags, scores)
+    assert [text[s:e] for s, e, _, _ in spans] == ["格雷格", "上海", "Wexley"]
+
+
+def test_a_slash_ends_a_word():
+    """`Greg Wexley/HOU/ECT@ECT`: the mail routing after the name keeps its own tags."""
+    text = "Greg Wexley/HOU/ECT@ECT"
+    offsets = [(0, 4), (5, 8), (8, 11), (11, 12), (12, 15), (15, 16), (16, 23)]
+    word_ids = [0, 1, 1, 1, 1, 1, 1]
+    tags = ["B-person", "I-person", "O", "O", "O", "O", "O"]
+    model = NerdModel.__new__(NerdModel)
+    offs, word_tags, scores = NerdModel._pool_words(text, offsets, tags, [0.9] * len(tags), word_ids)
+    spans = model._merge(text, offs, word_tags, scores)
+    assert [text[s:e] for s, e, _, _ in spans] == ["Greg Wexley"]
+
+
+def test_a_slash_after_one_letter_stays_in_the_name():
+    """`r/science` is one name, not `r` and `science`."""
+    text = "r/science"
+    model = NerdModel.__new__(NerdModel)
+    offs, tags, scores = NerdModel._pool_words(
+        text, [(0, 1), (1, 2), (2, 9)], ["B-organization", "O", "O"], [0.9] * 3, [0, 0, 0]
+    )
+    assert [text[s:e] for s, e, _, _ in model._merge(text, offs, tags, scores)] == [text]

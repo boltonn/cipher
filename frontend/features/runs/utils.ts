@@ -1,4 +1,5 @@
 import { formatDistanceToNowStrict } from "date-fns";
+import type { FiletypeBreakdownItem } from "@/features/datasets/types";
 import type { PlanRun, RunPlan, RunStatus } from "./types";
 
 export const LIVE: readonly RunStatus[] = ["running", "cancelling"];
@@ -65,19 +66,34 @@ export function versionNote(step: PlanRun, plan: RunPlan): string | null {
   return `Ran on ${step.ranOn.branch ?? "?"} @ ${shortSha(step.ranOn.sha)}; approved on ${approved?.branch ?? "?"} @ ${shortSha(approved?.sha)}`;
 }
 
+/** Large files no analytic reads, such as videos. */
+export interface LargeFiles {
+  count: number;
+  bytes: number;
+  byFiletype: FiletypeBreakdownItem[];
+  /** They are hashed after the analytics; false in a folder that holds nothing else. */
+  isLeft: boolean;
+}
+
 /** Staging's own progress; `total` is null for a bucket, and until a folder's files are counted. */
 export function stagingProgress(step: PlanRun) {
   const progress = (step.progress ?? {}) as Record<string, unknown>;
   return {
     found: Number(progress.found ?? 0),
+    /** What each file is, is known; `staged` ones are also written. */
+    identified: Number(progress.identified ?? progress.staged ?? 0),
     staged: Number(progress.staged ?? 0),
     alreadyStaged: Number(progress.alreadyStaged ?? 0),
     /** Left out as they couldn't be read, with the first few by name. */
     unreadable: Number(progress.unreadable ?? 0),
     unreadablePaths: (progress.unreadablePaths ?? []) as string[],
     total: progress.total == null ? null : Number(progress.total),
-    /** Spent on the `staged` ones. */
+    bytesRead: Number(progress.bytesRead ?? 0),
+    /** To read in all, without what was already staged; null where it isn't known. */
+    totalBytes: progress.totalBytes == null ? null : Number(progress.totalBytes),
+    /** Spent on the `identified` ones. */
     seconds: Number(progress.seconds ?? 0),
     isListingDone: Boolean(progress.isListingDone),
+    large: (progress.large ?? null) as LargeFiles | null,
   };
 }

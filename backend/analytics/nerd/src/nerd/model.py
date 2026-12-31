@@ -70,6 +70,14 @@ LABEL_FLOORS: dict[str, float] = {"organization.name": 0.6, "location.name": 0.6
 _WRAPPING_QUOTE_RE = re.compile(r"""(?<![^\W\d_])['"‘’“”«»„‚‹›`´]|['"‘’“”«»„‚‹›`´](?![^\W\d_])""")
 
 
+# Where a word ends without a space: a slash ("Greg Wexley/HOU", but not "r/science"), and characters and punctuation
+# of Chinese, Japanese, Thai, Lao, Burmese and Khmer
+_UNSPACED_RE = re.compile(
+    r"(?<=\w\w)/|"
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U0003ffff]"
+)
+
+
 def _mask(text: str) -> str:
     """URLs, email addresses and quotes around words blanked char-for-char, so offsets still index `text`."""
     text = _URL_RE.sub(lambda m: " " * len(m.group()), text)
@@ -122,22 +130,8 @@ class NerdModel:
             return ("B", tag)
         return (prefix, label)
 
-    # Below this fraction of (distinct word ids / real tokens), the tokenizer's
-    # word concept isn't meaningful -- e.g. SentencePiece only starts a new
-    # "word" at whitespace, so an unspaced CJK/Thai run comes back as a single
-    # giant word_id (ratio ~0.05-0.1 for a real sentence). Pooling that would
-    # glue the whole run into one entity, so this falls back to one-token-per-
-    # word (the original, pre-pooling behaviour, which already handles those
-    # scripts correctly via `_merge`'s zero-gap tolerance). Ordinary
-    # space-delimited text stays well clear of this even when dense with long
-    # words, numbers, or hyphenated codes (an address line with a lot of
-    # multi-piece words still measured ~0.43) -- 0.2 only fires on the
-    # genuinely no-word-boundary case.
-    _MIN_WORD_ID_RATIO = 0.2
-
-    @classmethod
+    @staticmethod
     def _pool_words(
-        cls,
         text: str,
         offsets: list[tuple[int, int]],
         tags: list[str],
@@ -149,14 +143,10 @@ class NerdModel:
         A word's tag/score come from its first sub-token holding a letter or digit (HF's ``"first"`` strategy,
         minus glued leading punctuation: in ``(Adam`` the ``(`` piece is tagged O while ``Adam`` is B-person);
         its span covers every sub-token's characters, so a mid-word tag flip can no longer truncate it.
+        The tokenizer starts a new word only at whitespace, so a word also ends at a slash, and scripts written
+        without spaces (Chinese, Japanese, Thai) keep one entry per sub-token.
         """
         real = [(o, t, s, w) for o, t, s, w in zip(offsets, tags, scores, word_ids, strict=True) if o[0] != o[1]]
-        if not real:
-            return [], [], []
-        distinct_words = len({w for *_, w in real if w is not None})
-        if distinct_words < cls._MIN_WORD_ID_RATIO * len(real):
-            return [o for o, *_ in real], [t for _, t, *_ in real], [s for _, _, s, _ in real]
-
         word_offsets: list[tuple[int, int]] = []
         word_tags: list[str] = []
         word_scores: list[float] = []
@@ -164,7 +154,8 @@ class NerdModel:
         word_has_alnum = False
         for (a, b), tag, sc, wid in real:
             is_alnum = any(c.isalnum() for c in text[a:b])
-            if wid == prev_word_id:
+            unspaced = a > 0 and _UNSPACED_RE.search(text, a - 1, a + 1) is not None
+            if wid == prev_word_id and not unspaced:
                 start, _ = word_offsets[-1]
                 word_offsets[-1] = (start, b)
                 if is_alnum and not word_has_alnum:

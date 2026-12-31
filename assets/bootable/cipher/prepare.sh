@@ -6,7 +6,41 @@ folder=$1
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 mkdir -p "$folder/models"
 
-echo "Fetching models (about 23 GB the first time)..."
+# Models this computer already has are linked in, so only the missing ones are downloaded.
+reuse() { # <model here> <its name on the drive>
+  if [ -d "$1" ]; then
+    mkdir -p "$folder/models/$2"
+    rsync --archive --ignore-existing --link-dest="$1" --exclude=.cache --exclude='*.bin' "$1/" "$folder/models/$2/"
+  elif [ -e "$1" ] && [ ! -e "$folder/models/$2" ]; then
+    mkdir -p "$(dirname "$folder/models/$2")"
+    cp --link "$1" "$folder/models/$2" 2> /dev/null || cp "$1" "$folder/models/$2"
+  fi
+}
+here=$HOME/models
+reuse "$here/translation/gemma-4-E4B-it" gemma-4-E4B-it
+reuse "$here/transformers/jina-embeddings-v5-text-small" jina-embeddings-v5-text-small
+reuse "$here/transformers/clip-vit-base-patch16" clip-vit-base-patch16
+reuse "$here/gliner/gliner2.5-multi-v1" gliner2.5-multi-v1
+reuse "$here/nerd/nerd-canon-v3" nerd-canon-v3
+reuse "$here/insightface/models/buffalo_l" insightface/models/buffalo_l
+reuse "$here/fasttext/lid.176.bin" fasttext/lid.176.bin
+for file in plate/cct_s_v2_global.onnx plate/cct_s_v2_global_plate_config.yaml \
+            plate/yolo-v9-t-384-license-plates-end2end.onnx detect/yolo26s.pt; do
+  reuse "$here/blackbox/$file" "plates/${file##*/}"
+done
+
+# The NER model this computer is set to use, which may be newer than the published one
+nerd=$(sed -n 's/^NERD_MODEL_DIR=//p' "$repo/backend/.env" 2> /dev/null | tail -1)
+nerd=${nerd//'${HOME}'/$HOME}
+: > "$folder/models.env"
+if [ -d "$nerd" ]; then
+  name=$(basename "$nerd")
+  rsync --archive --link-dest="$nerd" --exclude='*.bin' "$nerd/" "$folder/models/$name/"
+  echo "NERD_MODEL_DIR=/data/models/$name" > "$folder/models.env"
+  echo "NER model: $name"
+fi
+
+echo "Checking the models and fetching any that are missing (about 23 GB if none are here)..."
 (cd "$repo/backend" && uv run --no-sync cipher download-models --model-dir "$folder/models")
 
 # About 141 GB the first time. Linked, not copied, when both folders are on one disk.

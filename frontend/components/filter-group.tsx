@@ -38,7 +38,7 @@ export function FilterBar({ children, className }: { children: ReactNode; classN
 
 /** As tall and round as the search bar in the same `FilterBar`. */
 const BESIDE_SEARCH =
-  "group-has-data-[slot=search-bar]/filters:h-10 group-has-data-[slot=search-bar]/filters:rounded-lg group-has-data-[slot=search-bar]/filters:px-2";
+  "group-has-data-[slot=search-bar]/filters:h-10 group-has-data-[slot=search-bar]/filters:rounded-lg";
 
 const PILL_TINT = {
   primary: "border-primary/30 bg-primary/10 text-primary",
@@ -83,7 +83,7 @@ export function FilterPill({
   const hasSummary = summary != null && summary !== false;
   const isSet = active ?? hasSummary;
   const triggerClass = cn(
-    "flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring/50",
+    "flex h-full min-w-0 items-center gap-1.5 rounded-[inherit] px-2 outline-none group-has-data-[slot=search-bar]/filters:px-3 hover:bg-foreground/5",
     isSet && onClear && "rounded-r-none pr-1",
     !isSet && "hover:text-foreground"
   );
@@ -100,7 +100,7 @@ export function FilterPill({
     <span
       title={title}
       className={cn(
-        "flex h-7 max-w-80 items-center rounded-md border text-xs font-medium",
+        "flex h-7 max-w-80 items-center rounded-md border text-xs font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
         BESIDE_SEARCH,
         isSet ? PILL_TINT[tone] : "border-border text-muted-foreground"
       )}
@@ -125,7 +125,7 @@ export function FilterPill({
           type="button"
           aria-label={`Clear ${label}`}
           onClick={onClear}
-          className="flex h-full items-center rounded-r-md px-1.5 hover:bg-foreground/5"
+          className="flex h-full items-center rounded-r-md group-has-data-[slot=search-bar]/filters:rounded-r-lg px-1.5 outline-none group-has-data-[slot=search-bar]/filters:px-2.5 hover:bg-foreground/5 focus-visible:bg-foreground/10"
         >
           <X className="h-3 w-3" />
         </button>

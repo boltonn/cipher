@@ -79,7 +79,8 @@ async def post_start(
 ) -> Dataset:
     """Create the dataset, make you its first member, and queue staging its files.
 
-    That lists them, works out what each is and opens archives, so the ones inside count too.
+    That lists them, works out what each is and opens archives, so the ones inside count too. Large files no analytic
+    reads are left for the `remaining_files` step, queued with the analytics.
     """
     folder = drive_folder(request.path)
     if not await asyncio.to_thread(folder.is_dir):
@@ -89,13 +90,11 @@ async def post_start(
     created = await datasets.add_dataset(DatasetCreate(name=request.name))
     await users.grant_dataset_access(user_id=user.id, dataset_ids=[created.id])
     transaction.after_commit(partial(invalidate_access, user_id=user.id))
+    staging = {"uri": str(folder), "leave_large": True}
     await runs.create_plan(
         dataset_id=created.id,
         steps=plan_step_rows(
-            [
-                PlanStep(step_type=step, parameters={"uri": str(folder)} if step == STAGING_RUN else {})
-                for step in STAGING_STEPS
-            ]
+            [PlanStep(step_type=step, parameters=staging if step == STAGING_RUN else {}) for step in STAGING_STEPS]
         ),
         note="Guided start",
         queued_by=user.id,

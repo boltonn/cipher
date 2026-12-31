@@ -45,9 +45,8 @@ def test_staging_params_match_load_files():
         assert name in signature.parameters
         if name != "uri":
             cli_default = signature.parameters[name].default
-            assert field.get_default(call_default_factory=True) == (
-                cli_default or ([] if field.annotation == list[str] else None)
-            )
+            expected = [] if cli_default is None and field.annotation == list[str] else cli_default
+            assert field.get_default(call_default_factory=True) == expected
 
 
 def test_staging_command():
@@ -283,3 +282,28 @@ def test_a_step_waits_for_a_retry_of_what_it_needs():
     outlook = _outlook({"text_extraction": "queued", "text_embedding": "queued", "language_detection": "queued"})
     assert outlook.ready == {"text_extraction"}
     assert not outlook.blocked
+
+
+def test_the_remaining_files_wait_for_everything_else():
+    """Reading them slows every other step that reads the drive."""
+    planned = {"image_embedding", "entity_resolution", "dataset_profile", "remaining_files"}
+    assert step_dependencies("remaining_files", planned) == sorted(planned - {"remaining_files"})
+    assert "remaining_files" not in step_dependencies("dataset_profile", planned)
+    assert step_command("remaining_files", {}, dataset_id="d1") == ["load-remaining-files", "--dataset-id", "d1"]
+    assert step_command("staging", {"uri": "/x", "leave_large": True}, dataset_id="d1")[-1] == "--leave-large"
+
+
+def test_staging_progress_is_camel_case_all_the_way_down():
+    large = {"count": 1, "bytes": 9, "by_filetype": [{"filetype": "mp4", "count": 1, "filetype_group": "video"}]}
+    run = PlanRun(
+        id="r",
+        step_type="staging",
+        command="",
+        status=RunStatus.COMPLETED,
+        position=0,
+        pool=StepPool.CPU,
+        progress={"total_bytes": 5, "large": {**large, "is_left": True}},
+    )
+    progress = run.model_dump(mode="json", by_alias=True)["progress"]
+    assert (progress["totalBytes"], progress["large"]["isLeft"]) == (5, True)
+    assert progress["large"]["byFiletype"][0]["filetypeGroup"] == "video"

@@ -11,7 +11,7 @@ import { ProcessingProgress } from "@/features/start/components/processing-progr
 import { StagingProgress } from "@/features/start/components/stage-files";
 import { StartPage } from "@/features/start/components/start-page";
 import { useChoices, useStartView } from "@/features/start/store";
-import { datasetState, isStagingPlan, NO_CHOICES, STAGING_STEPS } from "@/features/start/utils";
+import { datasetState, filesLeft, isStagingPlan, NO_CHOICES, STAGING_STEPS } from "@/features/start/utils";
 import { FolderInput } from "lucide-react";
 
 /** A dataset on its way in: its files being staged, then its analytics to choose, then to follow. Safe to leave. */
@@ -57,6 +57,7 @@ export function DatasetAnalytics({ datasetId: id }: { datasetId: string }) {
         dataset={dataset}
         stats={stats}
         lastFiles={analyzed?.filetypeSelection ?? null}
+        left={filesLeft(plans)}
         choices={choices}
         onChoices={setChoices}
         onStarted={stopChoosing}

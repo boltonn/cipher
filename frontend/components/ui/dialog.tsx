@@ -37,6 +37,25 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
 }
 
 /**
+ * Clicking away from a menu or popover opened inside a dialog closes only the menu. The dialog acts on the click, when
+ * the menu has already closed, so its overlay notes on pointer down whether one was open.
+ */
+export function useKeepOpenUnderMenu() {
+  const isMenuOpen = React.useRef(false);
+  return {
+    noteOpenMenu: ({ currentTarget }: React.PointerEvent) => {
+      const menus = document.querySelectorAll("[data-radix-popper-content-wrapper] > [data-state=open]");
+      isMenuOpen.current = [...menus].some(
+        (menu) => currentTarget.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    },
+    keepOpenUnderMenu: (event: Event) => {
+      if (isMenuOpen.current) event.preventDefault();
+    },
+  };
+}
+
+/**
  * Marks a floating bar drawn outside a dialog (portaled to the body, e.g. the label-the-selection toolbar) as
  * part of whatever dialog it was opened from: clicking it doesn't close the dialog.
  */
@@ -47,21 +66,27 @@ function DialogContent({
   children,
   showCloseButton = true,
   overlayClassName,
+  onPointerDownOutside,
   onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
   overlayClassName?: string;
 }) {
+  const { noteOpenMenu, keepOpenUnderMenu } = useKeepOpenUnderMenu();
   return (
     <DialogPortal>
-      <DialogOverlay className={overlayClassName} />
+      <DialogOverlay className={overlayClassName} onPointerDownCapture={noteOpenMenu} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
+        onPointerDownOutside={(event) => {
+          keepOpenUnderMenu(event);
+          onPointerDownOutside?.(event);
+        }}
         onInteractOutside={(event) => {
           if ((event.target as Element | null)?.closest?.("[data-floating-over-dialog]")) event.preventDefault();
           onInteractOutside?.(event);

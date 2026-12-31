@@ -18,6 +18,7 @@ import {
 } from "@/features/datasets/request-types";
 import type { Dataset, DatasetStatsResponse } from "@/features/datasets/types";
 import { useRunPlanActions } from "@/features/runs/hooks/use-run-plans";
+import type { LargeFiles } from "@/features/runs/utils";
 import { AnalyticInfo } from "@/features/start/components/analytic-info";
 import { AnalyticList, AnalyticRow } from "@/features/start/components/analytic-row";
 import { FileFilter } from "@/features/start/components/file-filter";
@@ -39,6 +40,7 @@ import {
   tickedAtFirst,
   timeText,
   toggleAnalytic,
+  typesText,
   type Choices,
 } from "@/features/start/utils";
 import { cn, formatBytes } from "@/lib/utils";
@@ -57,6 +59,7 @@ export function ChooseAnalytics({
   dataset,
   stats,
   lastFiles,
+  left,
   choices,
   onChoices,
   onStarted,
@@ -66,6 +69,8 @@ export function ChooseAnalytics({
   stats: DatasetStatsResponse;
   /** The only files the last ones were let read. */
   lastFiles: FiletypeSelection | null;
+  /** Large files no analytic reads, to hash after these. */
+  left: LargeFiles | null;
   choices: Choices;
   onChoices: (choices: Choices) => void;
   onStarted: () => void;
@@ -93,7 +98,11 @@ export function ChooseAnalytics({
           <span className="font-medium">{dataset.name}</span> · {fileCount(stats.totalFiles)} ·{" "}
           {formatBytes(stats.totalSizeBytes)}
         </p>
-        <p>They run in this order, up to two at a time. Nothing starts until you press Run.</p>
+        <p>
+          They run in this order, up to two at a time. Nothing starts until you press Run.
+          {left &&
+            ` ${fileCount(left.count)} that no analytic reads (${typesText(left.byFiletype)}, ${formatBytes(left.bytes)}) ${left.count === 1 ? "is" : "are"} hashed after them.`}
+        </p>
       </>
     ),
   };
@@ -209,7 +218,7 @@ export function ChooseAnalytics({
         datasetId: dataset.id,
         note: "Guided start",
         filetypeSelection: files,
-        steps: stepsToQueue(selected.map(typeOf), choices.options),
+        steps: stepsToQueue(selected.map(typeOf), choices.options, !!left),
       },
       { onSuccess: onStarted }
     );

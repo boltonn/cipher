@@ -17,6 +17,7 @@ from pydantic import Field, SerializationInfo, field_serializer, model_validator
 
 from cipher.schemas._base.base import BaseModel, EnumStr, StrEnum, camelize_keys
 from cipher.schemas.graph.analytics import GRAPH_ANALYTICS_RUN
+from cipher.schemas.ingestion.dataset import FiletypeBreakdownItem
 from cipher.schemas.ingestion.dataset_request import (
     ANALYTIC_COMMANDS,
     ANALYTIC_PARAM_MODELS,
@@ -45,14 +46,20 @@ from cipher.schemas.ingestion.estimation import ESTIMATE_ORDER, EstimateAssumpti
 STAGING_RUN = "staging"
 FACE_COOCCURRENCE_RUN = "face_cooccurrence"
 DATASET_PROFILE_RUN = "dataset_profile"
+REMAINING_FILES_RUN = "remaining_files"
+"""Stages the large files staging left for last (`StagingParams.leave_large`)."""
 
 FOLLOW_UP_STEPS: tuple[str, ...] = (
     RESOLUTION_RUN,
     FACE_COOCCURRENCE_RUN,
     DATASET_PROFILE_RUN,
     GRAPH_ANALYTICS_RUN,
+    REMAINING_FILES_RUN,
 )
-"""Proposed after a plan finishes. Graph analytics is also queued on its own from the graph page."""
+"""Proposed after a plan finishes. Graph analytics is also queued on its own from the graph page.
+
+The remaining files come last: reading a large one slows whatever else reads the drive (on a USB hard disk photos went
+from 108 to 17 a second)."""
 
 STEP_COMMANDS: dict[str, str] = {
     STAGING_RUN: "load-files",
@@ -61,6 +68,7 @@ STEP_COMMANDS: dict[str, str] = {
     FACE_COOCCURRENCE_RUN: "link-face-cooccurrence",
     DATASET_PROFILE_RUN: "profile-dataset",
     GRAPH_ANALYTICS_RUN: "graph-analytics",
+    REMAINING_FILES_RUN: "load-remaining-files",
 }
 """The `cipher` command behind every plannable step."""
 
@@ -78,6 +86,19 @@ class StagingParams(_AnalyticParams):
     include: list[str] = Field(default_factory=list, description="Globs a file's path must match (any)")
     exclude: list[str] = Field(default_factory=list, description="Globs that drop a file (any)")
     limit: int | None = Field(default=None, ge=1, description="Stop after this many files")
+    leave_large: bool = Field(
+        default=False,
+        description="Leave large files that no analytic reads, such as videos, for `cipher load-remaining-files`",
+    )
+
+
+class LargeFiles(BaseModel):
+    """In staging's progress: the large files that no analytic reads, such as videos."""
+
+    count: int
+    bytes: int
+    by_filetype: list[FiletypeBreakdownItem] = Field(description="Most first")
+    is_left: bool = Field(description="Left for `remaining_files`; false when the folder holds nothing else")
 
 
 class StepPool(StrEnum):
@@ -257,7 +278,8 @@ def step_dependencies(step_type: str, planned: set[str], parameters: dict[str, A
         return []
     waits = {STAGING_RUN} & planned
     if step_type in FOLLOW_UP_STEPS:
-        return sorted((planned - {step_type} - set(FOLLOW_UP_STEPS)) | waits)
+        others = planned - {step_type}
+        return sorted(others if step_type == REMAINING_FILES_RUN else (others - set(FOLLOW_UP_STEPS)) | waits)
     step = EnrichmentType(step_type)
     runs_after = ENRICHMENT_RUNS_AFTER.get(step, ())
     if EnrichmentType.OCR in runs_after and not _gains_ocr_text(step, parameters or {}):
@@ -568,7 +590,12 @@ class PlanRun(BaseModel):
 
     @field_serializer("progress")
     def _camel_progress(self, progress: dict | None, info: SerializationInfo) -> dict | None:
-        return camelize_keys(progress) if progress is not None and info.by_alias else progress
+        if progress is None or not info.by_alias:
+            return progress
+        large = progress.get("large")
+        return camelize_keys(progress) | (
+            {"large": LargeFiles.model_validate(large).model_dump(mode="json", by_alias=True)} if large else {}
+        )
 
 
 class RunPlan(BaseModel):
